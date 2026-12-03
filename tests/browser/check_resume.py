@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import os
 import re
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from browser_support import NAV_TIMEOUT_MS, launch, settle, throttle
@@ -54,6 +55,14 @@ def check(name: str, ok: bool, detail: str = "") -> None:
         failures.append(name)
 
 
+def recorded(minutes_ago: float) -> str:
+    """A recorded time relative to now, never a fixed date: the Overview folds attention rows
+    older than a day (views_home.js, HOME_FOLD_AGE_MS), so a stub row dated on the day the
+    check was written fell into the "older than a day" fold the next day and its Resume link
+    was in the DOM but hidden."""
+    return (datetime.now(timezone.utc) - timedelta(minutes=minutes_ago)).isoformat(timespec="seconds")
+
+
 def row(*, check_state=None, owned=True, flow_state="stopped", resumed=None, attempts=None, sid=SID):
     check_state = check_state or {"available": True, "code": None, "message": None}
     stop = {"code": "flow.interrupted", "step": "look",
@@ -63,8 +72,8 @@ def row(*, check_state=None, owned=True, flow_state="stopped", resumed=None, att
         "session_id": sid, "name": "two-step", "kind": "flow", "label": "failed", "runtime": "flow",
         "state": {"process": "exited", "work": "done", "outcome": "failed"},
         "verification": {"status": "unavailable"}, "self_check": None, "pause": None,
-        "task": "Explain reconnect status", "workspace": "/w", "created_at": "2026-11-28T10:00:00+00:00",
-        "updated_at": "2026-11-28T10:05:00+00:00", "approvals": [], "starter_origin": False,
+        "task": "Explain reconnect status", "workspace": "/w", "created_at": recorded(10),
+        "updated_at": recorded(5), "approvals": [], "starter_origin": False,
         "event_log": {"native": False}, "crashed": False, "usage": "unknown", "cost": "unknown",
         "dashboard_operation": ({"start_operation_id": START, "resume_operation_id": resumed, "checks": False,
                                  "stop": "flow.interrupted", "resumable_stop": True} if owned else None),
