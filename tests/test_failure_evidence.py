@@ -658,3 +658,31 @@ def test_old_segment_with_int_version_still_loads(tmp_path):
                                     where="t").version == "unknown"
     projection = json.loads(DiagnosticService(store).export("legacy-int"))
     assert projection["identity"]["status"] == "present"
+
+
+def test_attach_and_handoff_segments_record_the_adapter_version(tmp_path):
+    from types import SimpleNamespace
+
+    from garuda.interfaces.runtime_cli import attach_acp_segment
+    from garuda.runtime.handoff import _target_segment
+
+    def acp(adapter_version):
+        return SimpleNamespace(runtime_id="fixture", kind=SimpleNamespace(value="acp"),
+                               version=1, adapter_version=adapter_version,
+                               native_session_id="n1", authority=None)
+
+    info = SimpleNamespace(capabilities=SimpleNamespace(names=frozenset()),
+                           native_session_id=None)
+    # A handoff to an ACP target: the adapter version, never the protocol int.
+    assert _target_segment(acp("2.3.4"), info).version == "2.3.4"
+    assert _target_segment(acp(None), info).version == "unknown"
+    native = SimpleNamespace(runtime_id="native", kind=SimpleNamespace(value="native"),
+                             version="0.9", native_session_id=None, authority=None)
+    assert _target_segment(native, info).version == "0.9"
+
+    # The runtime CLI attach path.
+    store = SessionStore(tmp_path / "sessions")
+    _session(store, "attach", tmp_path)
+    store.ensure_unified("attach")
+    attach_acp_segment(store, "attach", acp("2.3.4"))
+    assert store.load_meta("attach")["runtime_segments"][-1]["version"] == "2.3.4"
