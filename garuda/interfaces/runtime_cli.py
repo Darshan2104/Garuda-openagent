@@ -357,6 +357,33 @@ def cmd_handoff_preview(store, session_id: str, target_id: str) -> str:
     return "\n".join(lines) + "\n"
 
 
+def _settle_after_handoff(meta: dict) -> dict[str, Any]:
+    """`record_target_outcome` arguments that settle a cleanly handed-off session.
+
+    The target's turn ended normally and it closed cleanly, so the session's
+    terminal status is the target's (`completed`, no verification claimed, as
+    for `garuda run --runtime`), not the native source's (#654). The source's
+    own terminal facts stay visible as `source_outcome` in the handoff record.
+    """
+    from garuda.runtime.session_state import finished
+
+    state = meta.get("state") if isinstance(meta.get("state"), dict) else {}
+    source = {"status": meta.get("status"), "outcome": state.get("outcome")}
+    stale = ("stop_reason", "error_code", "error_detail")
+    source.update({key: meta.get(key) for key in stale})
+    updates: dict[str, Any] = {
+        "status": "completed",
+        "verified": False,
+        "state": finished(success=True),
+    }
+    # The source's error fields would otherwise read as this session's error.
+    updates.update({key: None for key in stale if meta.get(key) is not None})
+    return {
+        "source_outcome": {key: value for key, value in source.items() if value is not None},
+        "session_updates": updates,
+    }
+
+
 async def cmd_handoff_confirm(
     store,
     session_id: str,
@@ -381,7 +408,9 @@ async def cmd_handoff_confirm(
     target's first prompt (bounded by `delivery_timeout`, approvals via the
     broker; `approval=None` denies every ask, audited). A delivery failure is
     a target failure, never a rollback over the target's changes. The target
-    is closed when the command ends and `target_state: closed` is recorded.
+    is closed when the command ends and `target_state: closed` is recorded;
+    after a delivered turn and a clean close the session settles `completed`
+    (unverified), keeping the source's own result in `handoff.source_outcome`.
 
     ``catalog`` and ``target_argv_override`` are test seams: the override
     replaces the discovered argv for the protocol fixture only.
@@ -512,6 +541,9 @@ async def cmd_handoff_confirm(
             await target.close()
         except Exception as exc:
             close_error = exc
+        settle: dict[str, Any] = {}
+        if close_error is None and delivered.get("turn") is not None:
+            settle = _settle_after_handoff(store.load_meta(session_id))
         record_target_outcome(
             store,
             session_id,
@@ -519,6 +551,7 @@ async def cmd_handoff_confirm(
             "closed" if close_error is None else "failed",
             delivered_turn=delivered.get("turn"),
             **({"reason": f"close: {type(close_error).__name__}"} if close_error else {}),
+            **settle,
         )
         if close_error is not None:
             raise close_error

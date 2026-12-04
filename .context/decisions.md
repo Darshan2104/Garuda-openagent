@@ -6207,3 +6207,19 @@ gateway does; its dry proof is memoized per flow state and journal size for 5 s.
 
 Not detected (documented): a worker that escapes lineage (`env -i`, `sudo`,
 `systemd-run`, a container it starts itself with `docker run -d`).
+
+## 2026-12-04: A clean handoff settles the session as the target's turn (#654)
+
+After `garuda runtime handoff --confirm`, a delivered turn and a clean target
+close set the session to `status: completed`, `verified: false`,
+`state: finished(success=True)`. This happens whatever the native source's own
+result was. A source that had ended `success` also reads `completed` and
+unverified, because the target has acted since any earlier verification. The
+source's terminal facts (status, outcome, and any stop reason or error code)
+move into `handoff.source_outcome`. Top-level error fields the source left are
+cleared, so they don't read as the session's error. The status and the
+`target_state: closed` record are one meta write (`record_handoff`'s
+`session_updates`), so the two are never seen apart. A failed delivery or close
+writes no status. Recovery classification (`external`) is unchanged.
+Known gap: a source that ended `success` followed by a failed delivery still
+reads `success`.
