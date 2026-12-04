@@ -744,8 +744,8 @@ refused. Until then those values are ignored and the run says so
 than `agents.project_ceiling` allows, and a headless run can never create
 trust.
 
-`garuda run --role coder` (or `defaults.role`, unless you pass `--runtime` or
-`--model`) runs as that role. A native role sets the model, reasoning effort,
+`garuda run --role coder` (or `defaults.role`, unless you pass `--runtime`, `--model` or
+`--resume … --as`) runs as that role. A native role sets the model, reasoning effort,
 permission mode and profile exactly as the matching flags would; a
 `--permission-mode` you pass and the role's ceiling combine to the stricter
 of the two. Model ids are used exactly as written, never matched loosely.
