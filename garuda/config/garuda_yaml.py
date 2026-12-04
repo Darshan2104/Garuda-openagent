@@ -22,7 +22,8 @@ parallel group cannot be ``no-edits``.
 CLI request:
 
 - the selected role is the CLI's, else (unless a legacy ``--runtime`` /
-  ``--model`` flag was given) the nearest ``defaults.role``;
+  ``--model`` flag was given, or ``default_role=False`` for a
+  ``--resume … --as`` continuation) the nearest ``defaults.role``;
 - a named role or flow replaces the whole definition below it;
 - permission ceilings and consult limits intersect (the stricter wins);
 - ``check_limits`` (per check command and per check phase): the user file may
@@ -846,11 +847,14 @@ def resolve(
     legacy_capacity: dict | None = None,
     project_ceiling: str = "smart",
     files: dict[str, str] | None = None,
+    default_role: bool = True,
 ) -> Resolved:
     """Layer package < user < project < CLI. See the module docstring.
 
     ``files`` maps a layer (``USER``, ``PROJECT``) to the file it was read
     from, so a cross-reference error names the file like a parse error does.
+    ``default_role=False`` skips ``defaults.role`` (an explicit ``cli_role``
+    still applies), as for a ``--resume … --as`` continuation (#654).
     """
     layers = [(PACKAGE, package or {}), (USER, user or {}), (PROJECT, project or {})]
     config: dict[str, Any] = {"version": VERSION}
@@ -950,11 +954,12 @@ def resolve(
     if checks:
         config["checks"] = checks
 
-    # the selected role: CLI, else the nearest default unless legacy flags bypass it
+    # the selected role: CLI, else the nearest default unless legacy flags or an
+    # explicit continuation target (--as, default_role=False) bypass it
     role, role_source = None, None
     if cli_role:
         role, role_source = cli_role, CLI
-    elif not (cli_runtime or cli_model):
+    elif default_role and not (cli_runtime or cli_model):
         for source, doc in reversed(layers):
             if doc.get("defaults", {}).get("role"):
                 role, role_source = doc["defaults"]["role"], source
@@ -1007,7 +1012,7 @@ def _check_resolved(config: dict, prov: dict[str, str], files: dict[str, str]) -
 
 
 def load_effective(workspace, *, cli_role=None, cli_runtime=None, cli_model=None,
-                   cli_checks=()) -> Resolved | None:
+                   cli_checks=(), default_role=True) -> Resolved | None:
     """Both files layered with the CLI request; ``None`` when neither file exists.
 
     The project file is read once, without following symlinks; values that
@@ -1032,7 +1037,7 @@ def load_effective(workspace, *, cli_role=None, cli_runtime=None, cli_model=None
     resolved = resolve(user, project, cli_role=cli_role, cli_runtime=cli_runtime,
                        cli_model=cli_model, cli_checks=list(cli_checks),
                        legacy_capacity=capacity if isinstance(capacity, dict) else None,
-                       project_ceiling=ceiling,
+                       project_ceiling=ceiling, default_role=default_role,
                        files={USER: str(user_path()),
                               **({PROJECT: str(loaded.file.path)} if loaded.file else {})})
     resolved.withheld = loaded.withheld
