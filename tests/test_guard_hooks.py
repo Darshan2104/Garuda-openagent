@@ -6,7 +6,9 @@ that raised. Separately, permissions were checked before hooks ran, so a hook th
 rewrote a call ran the rewritten call without any decision of its own.
 """
 
+import asyncio
 import os
+import signal
 import time
 from pathlib import Path
 
@@ -62,20 +64,60 @@ def _alive(pid: int) -> bool:
     return True
 
 
-async def test_a_timed_out_guard_blocks_and_its_children_are_reaped(tmp_path):
+def _group_alive(pgid: int) -> bool:
+    try:
+        os.killpg(pgid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+async def test_a_timed_out_guard_blocks_and_its_children_are_reaped(tmp_path, monkeypatch):
+    # The guard backgrounds a child and publishes its pid atomically. The timeout
+    # clock (asyncio.wait_for) only starts once the subprocess has been created, so
+    # holding create_subprocess_shell until the pid is published guarantees the
+    # 0.5s timeout cannot kill the guard before the child exists and is known.
+    # Without that hold, a loaded machine could kill the shell before `echo $!`
+    # ran and the test read an empty or missing pid file.
     pidfile = tmp_path / "child.pid"
-    command = f"sh -c 'sleep 30 & echo $! > {pidfile}; sleep 30'"
+    command = f"sh -c 'sleep 30 & echo $! > {pidfile}.tmp && mv {pidfile}.tmp {pidfile}; sleep 30'"
     config = _settings(tmp_path / "s.yaml", _guard(command, "      timeout: 0.5\n"))
     registry = HookRegistry.from_config(config)
 
+    real_spawn = hooks_module.asyncio.create_subprocess_shell
+    groups: list[int] = []
+
+    async def spawn_then_wait_for_child_pid(*args, **kwargs):
+        process = await real_spawn(*args, **kwargs)
+        groups.append(process.pid)  # start_new_session: the shell leads its own group
+        deadline = time.monotonic() + 10
+        while not pidfile.exists():
+            if time.monotonic() > deadline:
+                _kill_group_quietly(process.pid)
+                pytest.fail("the guard never recorded its background child's pid")
+            await asyncio.sleep(0.01)
+        return process
+
+    monkeypatch.setattr(hooks_module.asyncio, "create_subprocess_shell", spawn_then_wait_for_child_pid)
+
     assert await registry.run_before_tool(CALL, {}) is None
 
+    assert len(groups) == 1
     child = int(pidfile.read_text())
-    for _ in range(50):
-        if not _alive(child):
-            break
+    deadline = time.monotonic() + 5
+    while (_alive(child) or _group_alive(groups[0])) and time.monotonic() < deadline:
         time.sleep(0.05)
     assert not _alive(child)
+    assert not _group_alive(groups[0])
+
+
+def _kill_group_quietly(pgid: int) -> None:
+    try:
+        os.killpg(pgid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):
+        pass
 
 
 async def test_a_crashing_programmatic_guard_blocks():
