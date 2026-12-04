@@ -529,7 +529,8 @@ def test_run_runtime_acp_headless_approvals_are_denied_and_audited(
     (meta,) = SessionStore().list_sessions()
     approvals = [v for k, v in meta.items() if k.startswith("approval:")]
     assert [(a["outcome"], a["runtime_id"]) for a in approvals] == [("deny", "fakeacp")]
-    assert "denied" in out
+    # #654: the tool's own output is not printed; its status and the warning are.
+    assert "[tool] rm -rf build failed" in out and "were not allowed" in out
 
 
 # -- garuda runtime handoff ---------------------------------------------------------

@@ -153,7 +153,7 @@ history, so both refuse it with `fork.source_not_native`.
     | `--deadline-sec N` | Wall-clock budget; the agent paces itself and reserves turns to finish. On an ACP runtime the turn is cancelled when it runs out and the session fails with `run.deadline_exceeded` |
     | `--max-run-tokens N` | Token budget (N ≥ 1) shared by the whole native run tree (main, auxiliary, collection worker, rigorous plan/critic and subagent calls); calls reserve before sending. Refused on an ACP runtime |
     | `--max-run-cost-usd X` | Stop admitting calls once reported spend reaches X (finite, > 0); unreported cost stops admission unless `--max-run-tokens` is set. Refused on an ACP runtime |
-    | `--json` | Print JSONL events to stdout. Disables native live text. ACP summaries and errors go to stderr; an ACP payload that is not strict JSON is coerced (non-finite numbers become `null`, other values strings, keys named as `json.dumps` names them) and marked `payload_coerced` |
+    | `--json` | Print JSONL events to stdout, each with its full payload. Disables native live text. ACP summaries and errors go to stderr; an ACP payload that is not strict JSON is coerced (non-finite numbers become `null`, other values strings, keys named as `json.dumps` names them) and marked `payload_coerced` |
     | `--no-stream` | Disable live assistant and subagent previews in a terminal; pipes automatically use ordinary output |
     | `--quiet` | Print the native final message without startup notices or live output |
     | `--trajectory PATH` | Also save the run's events to a JSONL file; for an external harness, the trail Garuda recorded (event kinds, turns, request digests) |
@@ -296,6 +296,15 @@ isolation boundary.
 
 `garuda run --runtime <id>` starts a trusted ACP catalog entry. A handoff without
 `--confirm` is a preview; a confirmed handoff transfers session ownership.
+
+Without `--json`, an ACP run prints readable lines: the agent's streamed reply
+joined into text per turn, `[thought]` summaries, one `[tool] <title> (<kind>,
+<status>)` line per tool call and one per status update, `[diff] <path> (+N -M)`
+for each file edit, `[approval]`, `[usage]`, `[lifecycle]` and `[error]` lines.
+Tool output and diff text are never printed there, and internal updates
+(prompt digests, available commands, session info) are omitted. `--json`
+prints every normalized event in full, diff text and tool output included; the
+persisted session events are the same either way.
 
 ACP completion means the harness ended its turn, not that Garuda verified the
 result. See [External harnesses](../guides/external-harnesses.md) for discovery,

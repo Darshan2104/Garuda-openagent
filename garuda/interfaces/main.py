@@ -2869,6 +2869,142 @@ def _acp_event_json(event) -> str:
         return json.dumps({**record, "payload": None, "payload_coerced": True}, allow_nan=False)
 
 
+def _one_line(value: object, limit: int = 200) -> str:
+    """A scalar as one bounded terminal line; containers never become a repr."""
+    if isinstance(value, (dict, list, tuple, set)) or value is None:
+        return ""
+    text = "".join(ch if ch.isprintable() else " " for ch in str(value))
+    text = " ".join(text.split())
+    return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
+def _diff_counts(old_text: object, new_text: object) -> tuple[int, int]:
+    """Added and removed line counts of a diff; the text itself is never kept."""
+    import difflib
+
+    old = old_text.splitlines() if isinstance(old_text, str) else []
+    new = new_text.splitlines() if isinstance(new_text, str) else []
+    added = removed = 0
+    for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, old, new, autojunk=False).get_opcodes():
+        if tag in ("replace", "delete"):
+            removed += i2 - i1
+        if tag in ("replace", "insert"):
+            added += j2 - j1
+    return added, removed
+
+
+def _acp_events_text(events) -> list[str]:
+    """Human lines for a batch of ACP events (the non-``--json`` run output).
+
+    Consecutive message chunks of one turn become one text block and thoughts one
+    ``[thought]`` line; each tool call is one line; a diff is its path with +/- line
+    counts. Tool output and diff text are never printed, nor any payload repr;
+    internal updates are dropped. ``--json`` keeps the full events.
+    """
+    from garuda.runtime.events import RuntimeEventKind as Kind
+
+    lines: list[str] = []
+    titles: dict[str, str] = {}
+    buffer: list[str] = []
+    buffer_kind = ""  # "text" or "thought"
+    buffer_turn = -1
+
+    def flush() -> None:
+        nonlocal buffer_kind
+        if buffer:
+            joined = "".join(buffer)
+            if buffer_kind == "thought":
+                thought = _one_line(joined)
+                if thought:
+                    lines.append(f"[thought] {thought}")
+            else:
+                joined = joined[:-1] if joined.endswith("\n") else joined
+                if joined.strip():
+                    lines.append(joined)
+        buffer.clear()
+        buffer_kind = ""
+
+    def add(kind: str, turn: int, text: str) -> None:
+        nonlocal buffer_kind, buffer_turn
+        if buffer and (kind != buffer_kind or turn != buffer_turn):
+            flush()
+        buffer_kind, buffer_turn = kind, turn
+        buffer.append(text)
+
+    def label(payload: dict) -> str:
+        call_id = payload.get("tool_call_id")
+        title = _one_line(payload.get("title"))
+        if title and isinstance(call_id, str):
+            titles[call_id] = title
+        return title or titles.get(call_id, "") or _one_line(call_id) or "tool"
+
+    for event in events:
+        payload = event.payload if isinstance(event.payload, dict) else {}
+        kind = event.kind
+        if kind is Kind.MESSAGE:
+            if isinstance(payload.get("chunk"), str):
+                content_type = _one_line(payload.get("content_type"), 40)
+                if content_type and not payload["chunk"]:
+                    flush()
+                    lines.append(f"[{content_type} content]")
+                else:
+                    add("text", event.turn, payload["chunk"])
+                continue
+            if isinstance(payload.get("thought"), str):
+                add("thought", event.turn, payload["thought"])
+                continue
+            usage = payload.get("usage") if payload.get("acp_update") == "usage_update" else None
+            if isinstance(usage, dict) and usage:
+                parts = []
+                if "context_used" in usage or "context_size" in usage:
+                    parts.append(f"context {_one_line(usage.get('context_used', '?'), 20)}"
+                                 f"/{_one_line(usage.get('context_size', '?'), 20)}")
+                if isinstance(usage.get("cost_usd"), (int, float)):
+                    parts.append(f"cost ${usage['cost_usd']:.4f}")
+                if usage.get("model"):
+                    parts.append(f"model {_one_line(usage['model'], 128)}")
+                if parts:
+                    flush()
+                    lines.append("[usage] " + ", ".join(parts))
+            # Other updates (commands, modes, plans, session info) are internal.
+            continue
+        if kind is Kind.OUTBOUND_PROMPT:
+            continue
+        flush()
+        if kind is Kind.TOOL_CALL:
+            details = ", ".join(part for part in (_one_line(payload.get("kind"), 40),
+                                                  _one_line(payload.get("status"), 40)) if part)
+            lines.append(f"[tool] {label(payload)}" + (f" ({details})" if details else ""))
+        elif kind is Kind.TOOL_RESULT:
+            status = _one_line(payload.get("status"), 40)
+            if status == "diff":
+                added, removed = _diff_counts(payload.get("old_text"), payload.get("new_text"))
+                path = _one_line(payload.get("path")) or "?"
+                lines.append(f"[diff] {path} (+{added} -{removed})")
+            elif status:
+                lines.append(f"[tool] {label(payload)} {status}")
+        elif kind is Kind.LIFECYCLE and payload.get("state") == "approval_settled":
+            outcome = {"allow": "allowed", "deny": "denied"}.get(payload.get("outcome"), "settled")
+            reason = _one_line(payload.get("reason"))
+            lines.append(f"[approval] {outcome}" + (f" ({reason})" if reason else ""))
+        elif kind is Kind.LIFECYCLE:
+            extra = [_one_line(payload.get(key)) for key in ("stop_reason", "outcome", "reason")]
+            state = _one_line(payload.get("state"), 60) or "update"
+            lines.append(" ".join(["[lifecycle]", state, *(part for part in extra if part)]))
+        elif kind is Kind.ERROR:
+            code = _one_line(payload.get("code"), 60)
+            message = _one_line(payload.get("message"), 500)
+            lines.append(f"[error] {code + ': ' if code else ''}{message}".rstrip())
+        elif kind is Kind.APPROVAL_REQUEST:
+            subject = (_one_line(payload.get("title")) or _one_line(payload.get("tool_kind"), 60)
+                       or label(payload))
+            lines.append(f"[approval] {subject}")
+        else:
+            lines.append(f"[{_one_line(getattr(kind, 'value', kind), 40)}]")
+    flush()
+    return lines
+
+
 async def run_acp_command(args, task: str, catalog) -> int:
     """Run one task on a named ACP runtime via loud, explicit selection."""
     import sys
@@ -2895,6 +3031,7 @@ async def run_acp_command(args, task: str, catalog) -> int:
             permission_ceiling=getattr(args, "permission_mode", None),
             emit=held.append if no_edits else print,
             format_event=_acp_event_json if json_output else None,
+            format_events=None if json_output else _acp_events_text,
             initial_selection=getattr(args, "_initial_selection", None),
             initial_plan=getattr(args, "_initial_plan", None),
             attached=getattr(args, "_attached", None),

@@ -697,6 +697,7 @@ async def run_acp_task(
     deadline_sec: float | None = None,
     emit=print,
     format_event=None,
+    format_events=None,
     initial_selection=None,
     initial_plan=None,
     attached=None,
@@ -753,6 +754,10 @@ async def run_acp_task(
     flight and whether an approval is parked when either changes
     (:meth:`AcpRuntime.report_status`); a flow step passes its attempt's
     :class:`garuda.flows.live_status.StatusWriter`. Without it nothing is reported.
+
+    ``format_event`` renders one event as one output line; ``format_events``, when
+    given, renders a whole turn's events as lines instead (the human ``garuda run``
+    output, which joins message chunks). With neither each event is a raw line.
 
     ``after_turn`` (flows only) is asked after each turn whether to finish, send
     another prompt in the same harness session, or rotate to a fresh harness
@@ -1131,6 +1136,18 @@ async def run_acp_task(
                 deadline_error.liveness = "deadline"
                 raise deadline_error from exc
 
+        def show(batch):
+            # ``format_events`` sees a whole turn (to join chunks); ``format_event``
+            # one event; neither keeps the legacy per-event line.
+            if format_events is not None:
+                lines = format_events(batch)
+            elif format_event is not None:
+                lines = [format_event(event) for event in batch]
+            else:
+                lines = [f"[{event.kind.value} t{event.turn}] {event.payload}" for event in batch]
+            for line in lines:
+                emit(line)
+
         if after_turn is None:
             turn = await one_turn(runtime, prompt_with(attached, first_message))
             events, _ = await runtime.poll_events(0)
@@ -1152,11 +1169,8 @@ async def run_acp_task(
                     store, session_id, fresh, options, adapter_version, required,
                     permission, readonly),
                 first_message=lambda text: prompt_with(attached, with_instructions(role_plan, text)),
-                emit=lambda event: emit(format_event(event) if format_event is not None
-                                        else f"[{event.kind.value} t{event.turn}] {event.payload}"))
-        for event in events:
-            emit(format_event(event) if format_event is not None
-                 else f"[{event.kind.value} t{event.turn}] {event.payload}")
+                emit=show)
+        show(events)
         # The agent's own words, bounded: what a brief of this session reports
         # as its output (B.7). Never a transcript.
         reply = _reply_of(events)
@@ -1350,8 +1364,7 @@ async def _turn_loop(after_turn, runtime, info, one_turn, first_prompt, *, swap,
             loop = {"turns": turns, "rotations": rotations, "continuations": continuations,
                     "harness_sessions": native_ids}
             return turn, events, total_events, loop
-        for event in events:
-            emit(event)
+        emit(events)
         if decision.action == "next":
             if not report.live:
                 raise RuntimeError("after_turn asked for another turn in a closed harness session")
