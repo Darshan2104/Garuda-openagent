@@ -594,3 +594,67 @@ def test_capture_refuses_an_overcrowded_diagnostic_directory(tmp_path):
     with pytest.raises(FailureEvidenceError, match="entry|file-count"):
         service.capture("crowded", categories=["causes"], preview_digest=preview["digest"])
     assert len(list(directory.iterdir())) == 65
+
+
+def _fake_acp(*extra: str) -> list[str]:
+    import sys
+
+    return [sys.executable, "-m", "garuda.acp.fake_agent", "--profile", "success", *extra]
+
+
+async def _bind_acp_segment(store: SessionStore, sid: str, workspace: Path, argv: list[str],
+                            **kwargs):
+    from garuda.acp.adapter import AcpRuntime
+
+    _session(store, sid, workspace)
+    store.ensure_unified(sid)
+    runtime = AcpRuntime(argv, runtime_id="fixture", store=store,
+                         persist_dir=str(store.session_dir(sid)), **kwargs)
+    try:
+        await runtime.start(task="t", session_id=sid)
+    finally:
+        await runtime.close()
+    return runtime
+
+
+async def test_acp_segment_records_the_reported_adapter_version(tmp_path):
+    store = SessionStore(tmp_path / "sessions")
+    runtime = await _bind_acp_segment(
+        store, "acp-version", tmp_path,
+        _fake_acp("--agent-info", '{"name": "fake-agent", "version": "9.8.7"}'),
+        discovered_version="0.0.1")
+    assert store.load_unified("acp-version").active.version == "9.8.7"
+    assert runtime.metrics.to_dict()["adapter_version"] == "9.8.7"
+    projection = json.loads(DiagnosticService(store).export("acp-version"))
+    row = projection["identity"]["value"]["runtime_segments"]["value"][-1]
+    assert row["version"] == "9.8.7"
+    assert row["coverage"]["version"]["status"] == "present"
+
+
+@pytest.mark.parametrize("discovered, expected", [("3.2.1", "3.2.1"), (None, "unknown"),
+                                                  ("unknown", "unknown")])
+async def test_acp_segment_falls_back_to_the_discovered_version(tmp_path, discovered, expected):
+    store = SessionStore(tmp_path / "sessions")
+    await _bind_acp_segment(store, "acp-fallback", tmp_path, _fake_acp(),
+                            discovered_version=discovered)
+    version = store.load_unified("acp-fallback").active.version
+    assert isinstance(version, str) and version == expected
+    assert store.load_meta("acp-fallback")["runtime_segments"][-1]["version"] == expected
+
+
+def test_old_segment_with_int_version_still_loads(tmp_path):
+    from garuda.runtime.session import RuntimeSegment
+
+    store = SessionStore(tmp_path / "sessions")
+    _session(store, "legacy-int", tmp_path)
+    store.ensure_unified("legacy-int")
+    segments = store.load_meta("legacy-int")["runtime_segments"]
+    segments.append({"runtime_id": "fixture", "kind": "acp", "version": 1,
+                     "native_session_id": "s1", "capabilities": []})
+    store.update_meta("legacy-int", {"runtime_segments": segments})
+    # The protocol int is not an adapter version, and "1" must not pose as one.
+    assert store.load_unified("legacy-int").active.version == "unknown"
+    assert RuntimeSegment.from_dict({"runtime_id": "x", "kind": "acp", "version": 1},
+                                    where="t").version == "unknown"
+    projection = json.loads(DiagnosticService(store).export("legacy-int"))
+    assert projection["identity"]["status"] == "present"

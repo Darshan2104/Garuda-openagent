@@ -6207,3 +6207,18 @@ gateway does; its dry proof is memoized per flow state and journal size for 5 s.
 
 Not detected (documented): a worker that escapes lineage (`env -i`, `sudo`,
 `systemd-run`, a container it starts itself with `docker run -d`).
+
+## 2026-12-04: An ACP runtime segment records the adapter's version, not the protocol (#654)
+
+A session's ACP runtime segment `version` (meta `runtime_segments[].version`)
+is the adapter's own version: what the agent reported in `agentInfo.version`
+at `initialize`, else the version host discovery found, else `"unknown"`. It
+is always a string. The ACP protocol int stays only in the causal record's
+`protocol_version` and `RuntimeInfo.version`. The direct start path, the
+runtime CLI attach path and a handoff to an ACP target all use
+`AcpRuntime.adapter_version`. An adapter that builds its own metrics recorder
+writes the same value to `metrics.json` `adapter_version`; an injected
+recorder is never changed. Confined and fixture launches (`argv_override`) have
+no discovered version, because the host catalog never saw that binary. Older
+segments that stored the protocol int read as `"unknown"`, never `"1"`, so
+the int cannot pose as an adapter version; loading them never fails.
