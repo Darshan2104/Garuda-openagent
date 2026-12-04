@@ -585,8 +585,8 @@ command line):
   a subset or remove them, never add.
 - `check_limits` may only be **lowered** by a project file
   (`config.project_widening` otherwise); see [Check time limits](#check-time-limits).
-- `--runtime` or `--model` on the command line skips an implicit
-  `defaults.role`.
+- `--runtime` or `--model` on the command line, or `--resume … --as`, skips
+  an implicit `defaults.role`.
 
 The file is strict: unknown or duplicate keys, YAML tags, values out of range
 and an `authority` key are refused with the full path of the value, before

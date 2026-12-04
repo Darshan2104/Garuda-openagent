@@ -22,7 +22,8 @@ parallel group cannot be ``no-edits``.
 CLI request:
 
 - the selected role is the CLI's, else (unless a legacy ``--runtime`` /
-  ``--model`` flag was given) the nearest ``defaults.role``;
+  ``--model`` flag was given, or ``default_role=False`` for a
+  ``--resume … --as`` continuation) the nearest ``defaults.role``;
 - a named role or flow replaces the whole definition below it;
 - permission ceilings and consult limits intersect (the stricter wins);
 - ``check_limits`` (per check command and per check phase): the user file may
