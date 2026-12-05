@@ -867,3 +867,19 @@ def test_the_run_a_claim_starts_reserves_the_same_slot_not_a_second_one(tmp_path
     # After release the holder is no longer adopted: a later reserve is an ordinary one.
     later = capacity.reserve("claude", "sess", 1)
     assert later.owner.epoch != again.owner.epoch
+
+
+def test_an_unreadable_ceiling_refuses_a_claim_without_leaving_its_intent(tmp_path):
+    # A bad `capacity` setting refuses the claim; it must not leave a pending
+    # claim intent that recovery then quarantines and every retry adds to.
+    from garuda.runtime.capacity import CapacityError
+
+    ceilings(claude=0)
+    store = _store(tmp_path)
+    store.enqueue("u:claude", "a")
+    for _ in range(2):
+        with pytest.raises(CapacityError):
+            store.try_claim("u:claude", "a")
+    assert store.snapshot()["pending"] == {}
+    ceilings(claude=1)
+    assert store.try_claim("u:claude", "a")

@@ -350,3 +350,26 @@ def test_confined_runs_record_adapter_usage_in_the_ledger(
     assert code == 0, out
     assert "Reported usage: USD 0.0025; model fake-model-1" in out
     assert "adapter-reported, not metered by Garuda" in out
+
+
+def test_a_timed_out_probe_removes_its_container(tmp_path, monkeypatch):
+    # The probe's `docker run` client is killed on a timeout; its container is not.
+    import subprocess as sp
+
+    from garuda.workspace import confined_acp as cacp
+
+    calls = []
+
+    def run(argv, **kwargs):
+        calls.append(list(argv))
+        if argv[1] == "run":
+            raise sp.TimeoutExpired(argv, kwargs.get("timeout"))
+        return sp.CompletedProcess(argv, 0, b"", b"")
+
+    monkeypatch.setattr(cacp.shutil, "which", lambda name: "/usr/bin/docker")
+    monkeypatch.setattr(sp, "run", run)
+    with pytest.raises(cacp.ConfinementRefused, match="did not run"):
+        cacp.preflight(tmp_path, cacp.Confinement(image="garuda-probe-test:local"), timeout=1)
+    name = calls[0][calls[0].index("--name") + 1]
+    assert name.startswith("garuda-probe-")
+    assert calls[1] == ["/usr/bin/docker", "rm", "--force", name]
