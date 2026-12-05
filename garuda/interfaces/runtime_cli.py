@@ -357,20 +357,23 @@ def cmd_handoff_preview(store, session_id: str, target_id: str) -> str:
     return "\n".join(lines) + "\n"
 
 
-def _settle_after_handoff(meta: dict) -> dict[str, Any]:
+def _settle_after_handoff(meta: dict, reply: str = "") -> dict[str, Any]:
     """`record_target_outcome` arguments that settle a cleanly handed-off session.
 
     The target's turn ended normally and it closed cleanly, so the session's
     terminal status is the target's (`completed`, no verification claimed, as
-    for `garuda run --runtime`), not the native source's (#654). The source's
-    own terminal facts stay visible as `source_outcome` in the handoff record.
+    for `garuda run --runtime`), not the native source's (#654). Its final
+    message is the target's reply, bounded as `garuda run --runtime` stores
+    it, so a `completed` session (and a brief of it) never leads with the
+    native run's last words. The source's own terminal facts, its final
+    message included, stay visible as `source_outcome` in the handoff record.
     """
     from garuda.runtime.session_state import finished
 
     state = meta.get("state") if isinstance(meta.get("state"), dict) else {}
     source = {"status": meta.get("status"), "outcome": state.get("outcome")}
     stale = ("stop_reason", "error_code", "error_detail")
-    source.update({key: meta.get(key) for key in stale})
+    source.update({key: meta.get(key) for key in (*stale, "final_message")})
     updates: dict[str, Any] = {
         "status": "completed",
         "verified": False,
@@ -378,8 +381,13 @@ def _settle_after_handoff(meta: dict) -> dict[str, Any]:
     }
     # The source's error fields would otherwise read as this session's error.
     updates.update({key: None for key in stale if meta.get(key) is not None})
+    if reply:
+        updates["final_message"] = reply[-2000:]
+    elif meta.get("final_message") is not None:
+        updates["final_message"] = None
     return {
-        "source_outcome": {key: value for key, value in source.items() if value is not None},
+        "source_outcome": {key: value for key, value in source.items()
+                           if value is not None and value != ""},
         "session_updates": updates,
     }
 
@@ -543,7 +551,9 @@ async def cmd_handoff_confirm(
             close_error = exc
         settle: dict[str, Any] = {}
         if close_error is None and delivered.get("turn") is not None:
-            settle = _settle_after_handoff(store.load_meta(session_id))
+            settle = _settle_after_handoff(
+                store.load_meta(session_id), delivered.get("reply", "")
+            )
         record_target_outcome(
             store,
             session_id,

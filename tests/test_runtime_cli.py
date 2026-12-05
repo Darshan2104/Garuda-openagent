@@ -734,7 +734,12 @@ def test_handoff_success_settles_a_failed_source_as_completed(tmp_path, monkeypa
     meta = SessionStore().load_meta("src-failed")
     assert meta["verified"] is False
     assert meta["handoff"]["target_state"] == "closed"
-    assert meta["handoff"]["source_outcome"] == {"status": "failed", "outcome": "failed"}
+    assert meta["handoff"]["source_outcome"] == {
+        "status": "failed", "outcome": "failed",
+        "final_message": "Budget exhausted before the task was verified.",
+    }
+    # The target's reply, not the native run's last words, is the final message.
+    assert "Budget exhausted" not in (meta.get("final_message") or "")
     code, out = _main(monkeypatch, capsys, "runtime", "recover", "--session", "src-failed", "--json")
     assert code == 0 and json.loads(out)["state"] == "external"
 

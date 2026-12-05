@@ -194,7 +194,8 @@ The confirmed transaction is one-shot:
 If the delivered turn ends normally and the target closes cleanly, the session's
 status and outcome become `completed`, even when the native source had failed.
 That status is unverified: the target's own checks aren't Garuda's verification.
-The source's earlier result is kept in the handoff record as
+The session's final message becomes the target's reply. The source's earlier
+result, including its final message, is kept in the handoff record as
 `handoff.source_outcome`, and the native segment's events are unchanged. If
 delivery or close fails, the session keeps its earlier status and the record
 shows `target_state: failed`. In both cases `garuda runtime recover` reports the

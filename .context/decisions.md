@@ -6215,8 +6215,9 @@ close set the session to `status: completed`, `verified: false`,
 `state: finished(success=True)`. This happens whatever the native source's own
 result was. A source that had ended `success` also reads `completed` and
 unverified, because the target has acted since any earlier verification. The
-source's terminal facts (status, outcome, and any stop reason or error code)
-move into `handoff.source_outcome`. Top-level error fields the source left are
+source's terminal facts (status, outcome, any stop reason or error code, and
+its final message) move into `handoff.source_outcome`; the session's
+`final_message` becomes the target's reply, as for `garuda run --runtime`. Top-level error fields the source left are
 cleared, so they don't read as the session's error. The status and the
 `target_state: closed` record are one meta write (`record_handoff`'s
 `session_updates`), so the two are never seen apart. A failed delivery or close
