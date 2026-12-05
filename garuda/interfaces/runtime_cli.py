@@ -358,6 +358,40 @@ def cmd_handoff_preview(store, session_id: str, target_id: str) -> str:
     return "\n".join(lines) + "\n"
 
 
+async def _record_handoff_evidence(store, session_id: str, workspace: str) -> str:
+    """Record the session's workspace delta after the handoff target closed.
+
+    Returns a one-line note for the command output; never raises. A failure is
+    recorded as ``workspace_delta_error`` (best-effort) and reported.
+
+    Only the delta fields change. The recorded end state stays the native
+    segment's: the session's self-check and verification ran on that tree, so
+    the brief must keep judging them stale against the target's changes, and
+    a native resume after `garuda runtime recover` keeps refusing to carry the
+    baseline over a workspace the target changed.
+    """
+    from garuda.workspace.evidence import FINAL_STATE_KEY, finish_session_evidence
+
+    try:
+        prior = store.load_meta(session_id)
+        keep: dict = {FINAL_STATE_KEY: prior.get(FINAL_STATE_KEY)}
+        if prior.get("workspace_delta_error") is not None:
+            keep["workspace_delta_error"] = None  # a fresh delta supersedes it
+        evidence = await asyncio.to_thread(
+            finish_session_evidence, store, session_id, workspace, extra_meta=keep
+        )
+    except Exception as exc:
+        logger.warning("Handoff workspace evidence failed for %s", session_id, exc_info=True)
+        try:
+            store.update_meta(session_id, {"workspace_delta_error": type(exc).__name__})
+        except Exception:
+            logger.warning("Could not record the handoff evidence error", exc_info=True)
+        return f"unavailable ({type(exc).__name__})"
+    if "changed" not in evidence:
+        return f"not attributable ({evidence.get('attribution', 'unknown')})"
+    return f"{len(evidence['changed'])} changed file(s) since the session baseline"
+
+
 async def cmd_handoff_confirm(
     store,
     session_id: str,
@@ -383,6 +417,9 @@ async def cmd_handoff_confirm(
     broker; `approval=None` denies every ask, audited). A delivery failure is
     a target failure, never a rollback over the target's changes. The target
     is closed when the command ends and `target_state: closed` is recorded.
+    After a clean close the session's workspace delta (cumulative from its
+    start baseline) is recorded, so its changed files include the target's;
+    a failed delivery or close records no new evidence.
 
     ``catalog`` and ``target_argv_override`` are test seams: the override
     replaces the discovered argv for the protocol fixture only.
@@ -523,6 +560,12 @@ async def cmd_handoff_confirm(
         )
         if close_error is not None:
             raise close_error
+        # The target's turn is over and its process is gone: record the
+        # session's workspace delta, as `run_acp_task` does after close. A
+        # failed delivery or close raised above and claims nothing. Ownership
+        # and `target_state` are already durable, so a failure here is
+        # reported, never raised.
+        evidence_note = await _record_handoff_evidence(store, session_id, workspace)
     finally:
         await lease.release()
     reply = " ".join(delivered.get("reply", "").split())
@@ -533,6 +576,7 @@ async def cmd_handoff_confirm(
         f"(phase={tx.phase.value}; package delivered as target turn "
         f"{delivered.get('turn')}; target closed)\n"
         f"  target reply: {reply or '(none)'}\n"
+        f"  workspace evidence: {evidence_note}\n"
         f"  ownership stays with {resolved.runtime_id}; native resume of this "
         "session is refused (see `garuda runtime recover`)\n"
     )
