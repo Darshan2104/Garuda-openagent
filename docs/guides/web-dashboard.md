@@ -30,6 +30,12 @@ native Garuda agent.
     directory by its allowlist index, never by a typed path, and may ask for
     the `--max-permission` posture or a stricter one.
 
+`garuda dashboard` is the same command. There is no `--host`: the dashboard
+always binds to `127.0.0.1`. To reach it from another machine, start it with
+`--no-browser` and forward the same port number (for example
+`ssh -L 8787:127.0.0.1:8787 HOST`; the `Host` check accepts only the
+dashboard's own port), then open the printed link locally.
+
 The command prints a URL with a one-time token (`http://127.0.0.1:8787/#t=…`);
 open that exact URL. It opens on the **Overview**. Right after it starts listening,
 the dashboard reads every session record and runs the harness discovery the
@@ -48,7 +54,7 @@ returns to the page you were on.
 |---|---|---|
 | `--read-only` | off | Serve without any control or conversation |
 | `--allow-workspace DIR` | current directory | A directory conversations and starter previews may use; repeatable, also in read-only mode |
-| `--max-permission` | `smart` | Loosest posture a browser request may ask for, including any subagents it starts |
+| `--max-permission` | `smart` | Loosest posture a browser request may ask for, including any subagents it starts and every step of a flow started here (a role with `permissions: auto`, such as an OpenCode role, needs `auto`) |
 | `--allow-agent NAME` | any you define | An agent a request may select by name; repeatable |
 | `--web-model` | your bindings | Default model for conversations |
 | `--web-agent` | `build` | Default agent for conversations |
@@ -57,6 +63,24 @@ returns to the page you were on.
 | `--sessions-dir DIR` | configured root | Read sessions from another store |
 | `--port` | `8787` | Port to listen on |
 | `--no-browser` | off | Don't open a browser automatically |
+
+## What you can do here
+
+| To | Go to | Needs |
+|---|---|---|
+| Start a configured flow | **Flows**, pick the flow, fill **Task**, **Preview**, then **Start flow** | Write mode on Linux; elsewhere **Copy** the `garuda flow run` command |
+| Run a task as a role, or ask a role a question | **Starters** → **Run a task as a chosen role** (**Start run**) or **Ask a configured role a question** (**Ask role**) | Write mode on Linux; elsewhere copy the command |
+| Answer an approval | **Approvals** (the tab's red count), or the operation panel on the session page | Write mode |
+| Resume a stopped dashboard flow | The flow's session page → **Resume** | Write mode, the dashboard that started it ([Resume a dashboard flow](#resume-a-dashboard-flow)) |
+| Stop a background session | **Sessions** → the session → **Stop** | Write mode |
+| Talk to the native agent | **Chat** | Write mode and a model key; external harnesses run only as roles |
+| Hand a session off or recover one | **Runtimes** | Write mode for prepare and recovery |
+| Watch runs, usage and setup | **Overview**, **Runs**, **Sessions**, **Usage**, **Setup**, **Providers** | Also read-only |
+
+A flow started here runs its steps on the harnesses its roles name (Claude
+Code, Codex, OpenCode and so on), so install and log in to them first
+([Vendor setup](external-harnesses.md#vendor-setup)); **Providers** shows
+whether each is logged in.
 
 ## Pages
 
@@ -1079,6 +1103,12 @@ Providers page discards it.
 | `GET`, `POST /api/runs/<id>/handoff` | Preview and prepare a handoff |
 | `GET /api/runs/<id>/diff` | Session workspace delta |
 | `GET`, `POST /api/runs/<id>/recover` | Classify and run recovery |
+| `GET /api/health`, `GET /api/config`, `GET /api/agents` | Version, mode and capabilities; what the chat form may offer (models this machine ran, modes, agents, allowlisted workspaces by index, permission modes up to the ceiling); agent list |
+| `POST /api/chat`, `GET /api/chat`, `GET`, `DELETE /api/chat/<id>` | Open, list, read (also the chat's heartbeat) and close a chat (write) |
+| `POST /api/chat/<id>/turn`, `POST /api/chat/<id>/stop` | Send one turn (`{"task": "…"}`; `409 turn_in_flight` while one runs), or stop the turn in flight without ending the chat (write) |
+| `GET`, `POST /api/chat/<id>/sources` | List, or add, a chat's grounding files and URLs (write) |
+| `GET /api/approvals`, `POST /api/approvals/<ask>` | A chat's pending asks (polling them is the heartbeat), and answer one with `approved`, `owner` and `digest` (write) |
+| `GET /api/jobs/<id>`, `POST /api/jobs/<id>/cancel` | One chat turn's job, and cancel it (write); `410 expired` once the job is no longer in memory (read its run instead) |
 
 Starter preview accepts field data, never runtime, flow or catalog definitions,
 and cannot grant cross-project context access. Explicit Build and check uses
@@ -1108,7 +1138,30 @@ records and makes no cursor progress, including a torn final append, and closes
 after a minute for the client to reconnect. A browser `EventSource` can't send
 the token header, so read it with `fetch`.
 
+**Jobs.** A chat turn returns a `job_id`. `GET /api/jobs/<id>` answers
+`job_id`, `session_id`, `task`, `state`, `done`, `error`, `success` and
+`turns`. `state` is `queued`, `running`, `succeeded`, `failed` or `cancelled`.
+`success` is `null` while the job is queued or running, `true` for
+`succeeded`, `false` for `failed` (the run raised, or ended unsuccessfully),
+and `null` for `cancelled`, which stopped before it reached a verdict. Read
+`state` or `done` to tell a cancelled job from an unfinished one. `garuda
+serve`'s `status` method uses the same rule.
+
 Resume refusals are listed in [Resume a dashboard flow](#resume-a-dashboard-flow).
+
+## The JSON-RPC service is separate
+
+`garuda serve` is not the dashboard. It is a JSON-RPC 2.0 service over HTTP
+POST for editors and scripts: bearer-token authentication (generated and
+printed on loopback when you set none), `submit`/`status`/`events`/`result`/
+`cancel` jobs, and the runtime list, inspect, handoff, recover and support
+methods. Its jobs run Garuda's native agent with a model key; it does not start
+flows or external harnesses. The main flags are `--host` and `--port` (default
+`127.0.0.1:8765`), `--token` (or `GARUDA_SERVE_TOKEN`), `--workspace`,
+`--agent`, `--allow-agent`, `--permission-ceiling` and `--max-jobs` (default
+4). Requests, methods and limits:
+[Call Garuda over HTTP](../use-cases/automate.md#call-garuda-over-http); every
+flag: [CLI reference](../reference/cli.md).
 
 ## Safety model
 

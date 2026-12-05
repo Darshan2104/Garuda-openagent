@@ -15,7 +15,8 @@ shipped trusted catalog includes `claude`, `codex`, `cursor`, `opencode`, `pi`,
       changes. "Completed" means the harness ended its turn. Explicit post-run
       acceptance checks can independently verify selected criteria; the native
       completion gate does not run inside the external harness.
-    - Quick recipes: [Level 7 · Advanced](../use-cases/advanced.md).
+    - Install and log in: [Vendor setup](#vendor-setup). Quick recipes:
+      [Level 7 · Advanced](../use-cases/advanced.md).
 
 ## Native and ACP behavior differ
 
@@ -29,26 +30,200 @@ shipped trusted catalog includes `claude`, `codex`, `cursor`, `opencode`, `pi`,
 | Credentials | Provider API key for the selected model | Your vendor CLI login |
 
 ACP execution doesn't place the harness inside a Garuda Docker or OS-sandbox
-workspace. It runs as its own subprocess. When running untrusted code, use the
-vendor's controls and an independently isolated workspace. See
+workspace. It runs as its own subprocess on the host. A role run refuses a
+`--workspace-kind` other than `local` (`role.workspace_unsupported`); a plain
+`--runtime` run ignores it and still runs on the host. Only
+[read-only runs](#read-only-acp-runs) go into Docker. When running untrusted
+code, use the vendor's controls and an independently isolated workspace. See
 [Safety and workspaces](safety-and-workspaces.md).
 
-## Discover installed runtimes
+## Vendor setup
+
+This section is where you install and log in to each harness. You do both
+yourself, with the vendor's own CLI; Garuda only launches it. Claude Code,
+Codex and OpenCode install with npm, so first install
+[Node.js 22+](https://nodejs.org/en/download) with npm and check
+`node --version`.
+
+=== "Claude Code"
+
+    ```bash
+    npm install -g @anthropic-ai/claude-code
+    claude auth login     # sign in with your Claude Pro/Max account
+    claude auth status    # should say "loggedIn": true
+    npm install -g @agentclientprotocol/claude-agent-acp@0.110.1
+    claude-agent-acp --version
+    garuda runtime inspect claude
+    ```
+
+    - Runtime id `claude`. Garuda launches the ACP adapter
+      `claude-agent-acp` (package `@agentclientprotocol/claude-agent-acp`),
+      which drives your Claude Code install, so you need both.
+    - Running `claude` and using its `/login` command logs in too.
+    - Pin the adapter to `0.110.1` (or `0.85.0`) to set a role's model,
+      effort and harness mode. On 0.110.1, `haiku` is Haiku 5.5 with effort
+      levels and `auto`; on 0.85.0 it is Haiku 4.5, with neither. Consult
+      forwarding is proven only on 0.85.0.
+    - Garuda checks the login with `claude auth status --json`.
+    - Authentication stays in the Claude Code login. Garuda doesn't pass
+      `ANTHROPIC_API_KEY` or `CLAUDE_CONFIG_DIR` to the adapter, so it always
+      uses your default Claude Code login.
+
+=== "Codex"
+
+    ```bash
+    npm install -g @openai/codex
+    codex login           # sign in with ChatGPT
+    codex login status    # should say "Logged in using ..."
+    npm install -g @agentclientprotocol/codex-acp@2.9.0
+    codex-acp --version
+    garuda runtime inspect codex
+    ```
+
+    - Runtime id `codex`. Garuda launches the ACP adapter `codex-acp`
+      (package `@agentclientprotocol/codex-acp`, the successor of
+      `@zed-industries/codex-acp`).
+    - Both 2.9.0 and 2.1.1 are proven for role model, effort, and harness mode.
+      Use 2.9.0 for `gpt-6.2-sol`. Codex quota-bound recovery and consult
+      forwarding are proven only on 2.1.1.
+    - Garuda checks the login with `codex login status`.
+    - Authentication stays in the Codex CLI login. Garuda doesn't pass
+      `CODEX_API_KEY` or `CODEX_HOME` to the adapter.
+
+=== "OpenCode"
+
+    ```bash
+    npm install -g opencode-ai
+    opencode auth login   # connect the provider account OpenCode should use
+    opencode auth list
+    opencode --version
+    garuda runtime inspect opencode
+    ```
+
+    - Runtime id `opencode`. Garuda launches `opencode acp`, OpenCode's own
+      ACP subcommand; there is no separate adapter package.
+    - OpenCode has no documented login check, so Garuda shows its login as
+      `unknown` and never refuses a run for it. Check it yourself with
+      `opencode auth list`.
+    - Authentication and the model stay in OpenCode's own configuration.
+      OpenCode names models `provider/model`; Garuda can't select one (see
+      [Name the harness and model in garuda.yaml](#name-the-harness-and-model-in-garudayaml)).
+    - Modes (OpenCode 2.3.2): `build` (default) and `plan`, both classified
+      `auto`; Garuda cannot select one, so runs need `--permission-mode auto`
+      (`permissions: auto` on a role) or `yolo`.
+    - OpenCode can start slowly, so its version probe may take up to 20
+      seconds.
+
+=== "Cursor Agent"
+
+    - Launch command: `agent acp`, a Cursor Agent CLI subcommand.
+    - Install and authenticate Cursor Agent, then verify `agent --version`.
+    - Garuda answers `session/request_permission`. Unsupported blocking
+      extensions such as `cursor/ask_question` and `cursor/create_plan` fail
+      closed with a method-not-found response.
+
+=== "Pi"
+
+    - Launch command: `pi-acp` from the `pi-acp` package
+      (`npm install -g pi-acp`).
+    - Install the package, authenticate Pi, then verify `pi-acp --version`.
+
+=== "Goose"
+
+    - Launch command: `goose acp`, a Goose CLI subcommand.
+    - Install and authenticate Goose, then verify `goose --version`.
+
+=== "oh-my-pi (omp)"
+
+    - Launch command: `omp acp`, omp's native stdio ACP subcommand. This is a
+      separate runtime from `pi`, which launches `pi-acp`.
+    - Install omp, run `omp login`, then verify `omp --version`. Only
+      `omp/18.16.0` was checked.
+    - Authentication stays in omp's own store. Garuda never reads `~/.omp` and
+      never runs `omp token` or `omp auth`.
+    - Only a no-prompt check was run: launch, handshake, `session/new`, idle
+      cancel and shutdown. Prompted turns, permission requests, harness modes
+      and `session/load` are unverified, and `session/new` runs omp's own model
+      discovery over the network. See the
+      [conformance report](../development/omp-acp-conformance.md).
+
+The exact package metadata and retrieval date behind these Node requirements
+are recorded in [Install a harness](../use-cases/advanced.md#install-a-harness).
+
+### Check that Garuda sees the login
 
 ```bash
 garuda runtime list
-garuda runtime inspect opencode
+garuda runtime inspect claude
+garuda doctor --runtime claude
 ```
 
-- Add `--json` for machine-readable health records.
-- Discovery reports whether the executable resolves, its declared capabilities
-  and version, setup guidance, and any login or quota information the vendor
-  reports.
+- `garuda runtime list` probes every catalog entry and prints, for each, whether
+  it is `available`, its version, `auth:` (`authenticated`,
+  `unauthenticated` or `unknown`), the executable it found, and setup steps
+  when the executable is missing.
+- `garuda runtime inspect ID` adds one login line: `logged in`, `logged out`
+  with how to log in, or `login state unknown`. It is the first
+  troubleshooting step for an entry that is unavailable because its
+  executable is missing, it is disabled in trusted global settings, or its
+  version probe failed. Add `--json` to either command for health records.
 - Missing login or quota data stays `unknown`. Garuda doesn't infer it from
   credential files or assume unknown cost is zero.
-- A catalog entry can be unavailable because its executable is missing, it is
-  disabled in trusted global configuration, or its version probe fails.
-  `garuda runtime inspect <id>` is the first troubleshooting step.
+- `garuda doctor` checks the harnesses your `garuda.yaml` roles and their
+  fallbacks use; `--runtime ID` adds another. Each reads `harness.ok` (logged
+  in), `harness.logged_out`, `harness.cli_missing`, `harness.login_unknown`
+  (no documented login check), or a warning when the check timed out, failed
+  or answered something unexpected.
+- Only Claude Code (`claude auth status --json`) and Codex
+  (`codex login status`) have a login check. Garuda runs it with a minimal
+  environment, keeps only the conclusion (for 60 seconds), and never reads a
+  credential file. Every other shipped harness shows `unknown`.
+- A run on a harness whose check says you are logged out stops before
+  anything starts with `harness.logged_out`; see
+  [Run a task directly on ACP](#run-a-task-directly-on-acp).
+- The dashboard's **Providers** and **Runtimes** pages show the last recorded
+  check and its age; **Refresh** runs it again
+  ([Web dashboard](web-dashboard.md#providers)).
+
+### Name the harness and model in garuda.yaml
+
+A role says which harness runs it and, for Claude Code and Codex, which model:
+
+```yaml
+# ~/.agent/garuda.yaml
+version: 1
+roles:
+  planner: {harness: claude, model_id: opus, effort: high, permissions: smart}
+  coder:   {harness: codex, model_id: gpt-6.2-sol, effort: high, permissions: smart}
+  helper:  {harness: opencode, permissions: auto}
+```
+
+- `harness:` is a runtime id: `claude`, `codex`, `opencode`, `cursor`, `pi`,
+  `goose`, `omp`, `native`, or one you registered in
+  [trusted global settings](#custom-acp-servers).
+- `model_id` is used exactly as written, and the adapter must offer it in that
+  session (`role.model_unavailable` otherwise):
+    - Claude Code takes aliases (`default`, `opus`, `sonnet`, `haiku`, and
+      `fable` on 0.110.1) or full ids such as `claude-opus-5` and
+      `claude-sonnet-5`.
+    - Codex takes exact model ids such as `gpt-6.2-sol` (2.9.0) or
+      `gpt-5.6-sol`.
+    - OpenCode, Cursor, Pi, Goose and omp take no `model_id`, `effort` or
+      `harness_mode`: `garuda config check` refuses them with
+      `role.options_unproven`. The harness uses the model from its own
+      configuration (for OpenCode, a `provider/model` name).
+- `effort` is `minimal`, `low`, `medium` or `high`, passed to the adapter as
+  written. Claude Code and Codex offer `low`, `medium` and `high`.
+- Model, effort and harness mode are set only on a proven adapter version
+  (the pins above); on another version the run refuses with
+  `role.options_unproven` before the first prompt.
+- `garuda config check` validates the file; `garuda config check --probe`
+  launches each harness once, without a prompt, to see what it offers.
+  `garuda init --model claude=opus` proposes roles with that model.
+
+Every key and default is in
+[Roles and flows: garuda.yaml](configuration.md#roles-and-flows-garudayaml);
+harness modes are in [A role's harness mode](configuration.md#a-roles-harness-mode).
 
 ## Run a task directly on ACP
 
@@ -64,6 +239,12 @@ which runs tools by your own OpenCode permission rules, so it needs
 `smart` run refuses. Garuda does not classify Cursor, Goose, oh-my-pi or Pi
 modes yet, so those run only with `--permission-mode yolo`. See
 [A role's harness mode](configuration.md#a-roles-harness-mode).
+
+`--check`, `--no-edits`, `--name`, `--bg`, `--deadline-sec`, `--json`,
+`--trajectory` and `--isolation worktree` (its own Git worktree, as for a
+native run) work with a harness. `--max-turns`, `--max-run-tokens` and
+`--max-run-cost-usd` can't be enforced, because the harness runs its own tool
+loop and model calls, so they refuse before anything starts (exit 2).
 
 For a standalone ACP task, select an acceptance check explicitly:
 
@@ -325,79 +506,6 @@ The opt-in check sends no prompt:
 python scripts/capture_consult_transport.py --name claude --out tests/fixtures/consult -- npx -y -p @agentclientprotocol/claude-agent-acp claude-agent-acp
 ```
 
-## Vendor setup
-
-=== "Claude Code"
-
-    - Launch command: `claude-agent-acp` from
-      `@agentclientprotocol/claude-agent-acp`.
-    - Install Node.js 22+, install and log in to Claude Code
-      (`npm install -g @anthropic-ai/claude-code`, then run `claude` once),
-      then install the pinned ACP package globally and verify
-      `claude-agent-acp --version`.
-    - Pin the ACP package to `@0.110.1` (or `@0.85.0`) to use role model,
-      effort, and harness mode options; see
-      [Install a harness](../use-cases/advanced.md#install-a-harness). On
-      0.110.1, `haiku` is Haiku 5.5 with effort levels and `auto`; on 0.85.0
-      it is Haiku 4.5, with neither. Consult forwarding is proven only on 0.85.0.
-    - Authentication stays in the Claude Code login. Don't set
-      `ANTHROPIC_API_KEY` when you intend to use subscription billing.
-
-=== "Codex"
-
-    - Launch command: `codex-acp` from `@agentclientprotocol/codex-acp`.
-    - Install Node.js 22+ (recommended) and the Codex CLI
-      (`npm install -g @openai/codex`), run `codex login`, then run
-      `npm install -g @agentclientprotocol/codex-acp@2.9.0`, and verify with
-      `codex-acp --version`.
-    - Both 2.9.0 and 2.1.1 are proven for role model, effort, and harness mode.
-      Use 2.9.0 for `gpt-6.2-sol`. Codex quota-bound recovery is proven only
-      on 2.1.1.
-    - Authentication stays in the Codex CLI login.
-
-=== "Cursor Agent"
-
-    - Launch command: `agent acp`, a Cursor Agent CLI subcommand.
-    - Install and authenticate Cursor Agent, then verify `agent --version`.
-    - Garuda answers `session/request_permission`. Unsupported blocking
-      extensions such as `cursor/ask_question` and `cursor/create_plan` fail
-      closed with a method-not-found response.
-
-=== "OpenCode"
-
-    - Launch command: `opencode acp` from the `opencode-ai` package.
-    - Install and authenticate OpenCode, then verify `opencode --version`.
-    - Authentication stays in OpenCode's own configuration.
-    - Modes (OpenCode 2.3.2): `build` (default) and `plan`, both classified
-      `auto`; Garuda cannot select one, so runs need `permissions: auto` or `yolo`.
-
-=== "Pi"
-
-    - Launch command: `pi-acp` from the `pi-acp` package.
-    - Install the package, authenticate Pi, then verify `pi-acp --version`.
-
-=== "Goose"
-
-    - Launch command: `goose acp`, a Goose CLI subcommand.
-    - Install and authenticate Goose, then verify `goose --version`.
-
-=== "oh-my-pi (omp)"
-
-    - Launch command: `omp acp`, omp's native stdio ACP subcommand. This is a
-      separate runtime from `pi`, which launches `pi-acp`.
-    - Install omp, run `omp login`, then verify `omp --version`. Only
-      `omp/18.16.0` was checked.
-    - Authentication stays in omp's own store. Garuda never reads `~/.omp` and
-      never runs `omp token` or `omp auth`.
-    - Only a no-prompt check was run: launch, handshake, `session/new`, idle
-      cancel and shutdown. Prompted turns, permission requests, harness modes
-      and `session/load` are unverified, and `session/new` runs omp's own model
-      discovery over the network. See the
-      [conformance report](../development/omp-acp-conformance.md).
-
-The exact package metadata and retrieval date behind these Node requirements
-are recorded in [Install a harness](../use-cases/advanced.md#install-a-harness).
-
 ## Usage and limit sources
 
 Garuda can only show a usage or limit value that a vendor documents and that
@@ -531,7 +639,7 @@ and worked; **declared** means it is advertised but not proven here;
 
 | Capability | Claude adapter `@agentclientprotocol/claude-agent-acp` 0.110.1 and 0.85.0 | Codex adapter `@agentclientprotocol/codex-acp` 2.9.0 and 2.1.1 | When not supported |
 |---|---|---|---|
-| Model selection | Supported: `session/set_config_option` id `model`; values are aliases such as `opus`, `sonnet`, `haiku`, `default`. `haiku` is Haiku 5.5 on 0.110.1 and Haiku 4.5 on 0.85.0 | Supported: id `model`; values are exact model ids, including `gpt-6.2-sol` on 2.9.0 | Refuse before the prompt |
+| Model selection | Supported: `session/set_config_option` id `model`; values are aliases such as `opus`, `sonnet`, `haiku`, `default`, or full ids such as `claude-opus-5`. `haiku` is Haiku 5.5 on 0.110.1 and Haiku 4.5 on 0.85.0 | Supported: id `model`; values are exact model ids, including `gpt-6.2-sol` on 2.9.0 | Refuse before the prompt |
 | Effort selection | Supported: id `effort` (category `thought_level`): `default`, `low` … `max` | Supported: id `reasoning_effort`: `low` … `ultra` | Refuse before the prompt |
 | `session/close` | Supported | Supported | Close the process |
 | `session/load` | Declared; an unprompted session isn't persisted, so load is unproven | Declared; load of an unprompted session returned an internal error | Start a linked session from a brief |

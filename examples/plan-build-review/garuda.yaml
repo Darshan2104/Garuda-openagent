@@ -1,0 +1,34 @@
+# Fable plans and reviews, Opus codes. Copy to ~/.agent/garuda.yaml (see README.md).
+version: 1
+roles:
+  planner:
+    harness: claude
+    model_id: fable
+    effort: high
+    permissions: smart
+    harness_mode: default    # Claude Code asks before every change; a flow step has no one
+                             # to answer, so the planner reads but cannot edit (a guardrail)
+  coder:
+    harness: claude
+    model_id: opus
+    effort: high
+    permissions: auto        # an unattended flow step must be able to edit
+    approvals:
+      allow: ["python -m pytest*"]   # commands the coder may run without you
+  reviewer:
+    harness: claude
+    model_id: fable          # a different model from the coder, so the review is independent
+    effort: high
+    permissions: smart
+    harness_mode: default
+flows:
+  plan-build-review-local:
+    description: Plan, build and review in your checkout, without Docker.
+    steps:
+      - {id: plan, role: planner, outputs: [plan]}
+      - id: build
+        role: coder
+        inputs: [plan]
+        outputs: [patch]
+        review: {by: reviewer, max_rounds: 1}   # the coder gets one more round if changes are requested
+      - {id: review, role: reviewer, inputs: [plan, patch], outputs: [review]}
