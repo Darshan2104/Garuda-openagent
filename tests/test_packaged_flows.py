@@ -86,7 +86,7 @@ def test_each_packaged_flow_runs_against_fake_runtimes(
                           "--workspace", str(repo))
     assert code == 0, out
     for step in steps:
-        assert f"[garuda] {step}: done" in out
+        assert f"[garuda] {step} (attempt 1): done" in out
     if "review" in steps:
         assert "review_approved after 1 round(s) (a review, not verification)" in out
     store = SessionStore()
@@ -112,7 +112,7 @@ def test_acp_artifacts_longer_than_the_stored_summary_reach_the_next_step(
                       "--workspace", str(repo))
 
     assert code == 0, out
-    assert "[garuda] scout: done" in out and "[garuda] plan: done" in out
+    assert "[garuda] scout (attempt 1): done" in out and "[garuda] plan (attempt 1): done" in out
 
 
 @pytest.mark.parametrize("role_fields, step_fields", [
@@ -219,7 +219,7 @@ def test_your_flow_replaces_a_packaged_one(repo, harnesses, monkeypatch, capsys)
     assert source == gy.USER and [s["id"] for s in flow["steps"]] == ["solo"]
     code, out = _main(monkeypatch, capsys, "flow", "run", "pair", "-t", "x",
                       "--workspace", str(repo))
-    assert code == 0 and "[garuda] solo: done" in out and "review" not in out
+    assert code == 0 and "[garuda] solo (attempt 1): done" in out and "review" not in out
 
 
 async def test_shared_flow_service_returns_recorded_review_and_state(repo, harnesses,
@@ -307,7 +307,7 @@ def test_plan_only_completes_with_an_agent_that_edits_unless_told_read_only(
                           "Fix the failing test in a.txt", "--workspace", str(repo))
 
     assert code == 0, out
-    assert "[garuda] scout: done" in out and "[garuda] plan: done" in out
+    assert "[garuda] scout (attempt 1): done" in out and "[garuda] plan (attempt 1): done" in out
     assert (repo / "a.txt").read_text() == "a\n"
 
 

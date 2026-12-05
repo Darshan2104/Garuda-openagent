@@ -6213,6 +6213,17 @@ gateway does; its dry proof is memoized per flow state and journal size for 5 s.
 Not detected (documented): a worker that escapes lineage (`env -i`, `sudo`,
 `systemd-run`, a container it starts itself with `docker run -d`).
 
+## 2026-12-04: Flow run/resume lines name the attempt (#661)
+
+`garuda flow run` and `garuda flow resume` print every receipt of the flow, so a
+retried or resumed step printed `build: stopped` and `build: done` with nothing
+to tell them apart. Each line is now `[garuda] {step} (attempt {n}): {status}`.
+A resume also marks the attempts that existed before it started with
+`(earlier run)`. Receipts carry no run id, so the CLI decides this from the
+receipts it reads before calling resume, and the receipt schema does not change.
+If that read fails, no attempt gets the marker, and resume reports the store
+error as before. The final JSON line and `flow show` are unchanged.
+
 ## 2026-12-04: A flow's starter result points at its artifacts, not a stored summary (#661)
 
 A flow parent session never stores a `final_message`, yet `starter result`
