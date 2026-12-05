@@ -6208,6 +6208,20 @@ gateway does; its dry proof is memoized per flow state and journal size for 5 s.
 Not detected (documented): a worker that escapes lineage (`env -i`, `sudo`,
 `systemd-run`, a container it starts itself with `docker run -d`).
 
+## 2026-12-04: Human ACP run output is a batch formatter that never prints tool output
+
+Without `--json`, `garuda run --runtime <acp>` used to print each event as
+`[kind tN] {payload repr}`: one line per streamed chunk, and diff bodies on
+stdout (#654). `main._acp_events_text` now renders a whole turn's events
+(`run_acp_task(format_events=...)`), joining message chunks, printing one line
+per tool call and a diff as path plus +/- line counts, and dropping internal
+updates. Tool output (`content`) and diff text are never printed on this path.
+This is a terminal-output guardrail, not a redaction boundary: `--json`, the
+persisted events and the agent's own message text still carry content. The
+`--json` path (`format_event=_acp_event_json`) is unchanged, and the
+`run_acp_task` library default (neither formatter) keeps the legacy line; no
+in-repo caller prints it.
+
 ## 2026-12-04: A clean handoff settles the session as the target's turn (#654)
 
 After `garuda runtime handoff --confirm`, a delivered turn and a clean target
