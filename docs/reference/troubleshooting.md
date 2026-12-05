@@ -613,6 +613,16 @@ Click a problem to see the fix.
     `garuda flow resume FLOW_ID`, which runs the reviewer again on the same
     candidate.
 
+??? question "`garuda flow resume` refuses with `flow.resume_in_progress`"
+
+    The flow is still running: its own `garuda flow run` (or an earlier
+    `garuda flow resume`) process holds its workspace lease, and the refusal
+    names that process by pid. Nothing was written; the running step is not
+    quarantined. Wait for that process to finish, or stop it (Ctrl-C or
+    SIGTERM), then run `garuda flow resume FLOW_ID` again. On the dashboard the
+    same code means the dashboard is still running the flow or another resume
+    of it is unfinished.
+
 ??? question "`garuda flow resume` stops with `flow.stop_not_resumable`"
 
     The checked flow stopped before its checks with a code that a resume does

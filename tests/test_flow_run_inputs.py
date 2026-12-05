@@ -24,7 +24,7 @@ def no_launch(monkeypatch):
 def captured_run(monkeypatch):
     calls = []
 
-    async def run(self, name, task, workspace, *, starter_record=None, checks=None):
+    async def run(self, name, task, workspace, *, starter_record=None, checks=None, **_waits):
         calls.append((name, task, workspace))
         raise ValueError("stub: stopped after input validation")
 

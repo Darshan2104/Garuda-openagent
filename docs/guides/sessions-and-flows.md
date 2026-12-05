@@ -1150,11 +1150,6 @@ stop, which `garuda flow resume` continues whenever you choose. An attempt
 whose process tree was not proved closed is quarantined as before
 (`flow.cleanup_unproved`) and never continued.
 
-`flow run` waits like this only when you gave `--check` on its command line. A
-flow checked only through `checks:` in `garuda.yaml` stops with
-`flow.quota_wait` and its resume checkpoint; `garuda flow resume FLOW_ID` then
-waits for the reset and continues it.
-
 If the waiting process stops (Ctrl-C, SIGTERM, a kill or a reboot), the flow
 stays stopped with `flow.quota_wait` and its resume checkpoint. `garuda flow
 resume FLOW_ID` continues it: before the reset it waits for it first, after
