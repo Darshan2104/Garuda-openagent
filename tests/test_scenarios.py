@@ -912,6 +912,26 @@ def test_starter_cli_discovery_and_preview_are_pure(configured, monkeypatch, cap
     assert _snapshot(*roots) == before
 
 
+
+@pytest.mark.parametrize('starter, fields, takes', [
+    ('build-review', ['--goal', 'g'], 'it takes no execution options'),
+    ('plan-change', ['--goal', 'g'], 'it takes no execution options'),
+    ('ask-role', ['--question', 'q'], 'it takes --name'),
+])
+def test_starter_cli_refuses_an_option_by_its_flag(configured, monkeypatch, capsys, starter, fields, takes):
+    """`--isolation` on a starter without it leaked `unknown fields: ['options']` (an
+    internal field); it is refused as `starter.option_unsupported`, naming the flag."""
+    code, out = _starter_cli(monkeypatch, capsys, 'run', starter, *fields, '--isolation', 'shared',
+                             '--workspace', str(configured), '--preview')
+    assert code == 2
+    assert out['error']['code'] == 'starter.option_unsupported'
+    message = out['error']['message']
+    assert f'starter {starter} does not take --isolation; {takes}' in message
+    assert "'options'" not in message
+    code, preview = _starter_cli(monkeypatch, capsys, 'run', 'run-with-role', '--goal', 'g',
+                                 '--isolation', 'shared', '--workspace', str(configured), '--preview')
+    assert code == 0 and preview['plan']['options'] == {'isolation': 'shared'}
+
 @pytest.mark.parametrize('damage', ['none', 'page', 'receipt', 'journal', 'child', 'child-lineage', 'child-schema', 'artifact', 'state'])
 def test_starter_result_projects_real_owner_evidence_without_execution(completed_plan, monkeypatch, capsys, damage):
     source = completed_plan

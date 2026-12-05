@@ -213,6 +213,65 @@ def test_a_second_publication_for_the_session_is_refused(repo, monkeypatch):
     with pytest.raises(WorktreeError) as caught:
         wt.merge_session(meta, checks=["true"], image=IMAGE)
     assert caught.value.code == "integration.ref_moved"
+    assert "was already merged" in str(caught.value) and "changed since" in str(caught.value)
+
+
+def test_a_second_merge_of_an_unchanged_session_says_it_was_already_merged(repo, monkeypatch):
+    """Merging an already-merged session again said only `integration.ref_moved` (twice);
+    it now says the session was already merged, names the commit, and runs no check."""
+    meta, tree = _session(repo)
+    (tree / "b.txt").write_text("b\n")
+    ran = []
+    monkeypatch.setattr(wt, "_run_check", lambda *a: ran.append(a[1]) or _passing(*a))
+    first = wt.merge_session(meta, checks=["true"], image=IMAGE)
+    with pytest.raises(WorktreeError) as caught:
+        wt.merge_session(meta, checks=["true"], image=IMAGE)
+    message = str(caught.value)
+    assert caught.value.code == "integration.already_merged"
+    assert message.startswith("integration.already_merged: session s1 was already merged")
+    assert message.count("integration.already_merged") == 1
+    assert f"merge --ff-only {first.commit}" in message
+    assert ran == ["true"]
+    assert sh(repo, "rev-parse", "refs/garuda/integration/s1") == first.commit
+
+
+def test_doctor_reports_only_worktrees_holding_unpublished_work(repo, monkeypatch):
+    """`garuda doctor` listed every session worktree as unpublished, merged or untouched,
+    with a merge hint missing the required `--check`."""
+    import json
+
+    from garuda.interfaces.onboarding import _state_diagnostics
+
+    store = SessionStore()
+
+    def recorded(session_id):
+        meta, tree = _session(repo, session_id)
+        store.session_dir(session_id).mkdir(parents=True, exist_ok=True)
+        (store.session_dir(session_id) / "meta.json").write_text(json.dumps(meta))
+        return meta, tree
+
+    recorded("untouched")
+    merged, merged_tree = recorded("merged")
+    (merged_tree / "b.txt").write_text("b\n")
+    monkeypatch.setattr(wt, "_run_check", _passing)
+    wt.merge_session(merged, checks=["true"], image=IMAGE)
+    _pending, pending_tree = recorded("pending")
+    (pending_tree / "c.txt").write_text("c\n")
+    _after, after_tree = recorded("after")  # merged, then changed again
+    (after_tree / "d.txt").write_text("d\n")
+    wt.merge_session(_after, checks=["true"], image=IMAGE)
+    (after_tree / "d.txt").write_text("changed\n")
+    _committed, committed_tree = recorded("commit")  # committed in the worktree, clean
+    (committed_tree / "e.txt").write_text("e\n")
+    sh(committed_tree, "add", "e.txt")
+    sh(committed_tree, "commit", "-qm", "work")
+
+    found = {Path(d.message.removeprefix("worktree ")).name: d
+             for d in _state_diagnostics() if d.code == "worktree.unpublished"}
+    assert sorted(found) == ["after", "commit", "pending"]
+    fix = found["pending"].fix
+    assert "`garuda sessions merge pending --check COMMAND`" in fix
+    assert "`garuda sessions remove-worktree pending --force`" in fix
 
 
 def test_removal_refuses_unpublished_work(repo, monkeypatch):

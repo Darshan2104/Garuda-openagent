@@ -13,12 +13,29 @@ import os
 from garuda.core.events import EventStore
 
 
+#: Run modes whose completion gates exist only in the native loop. On an ACP
+#: harness they would be silently dropped, so the CLI refuses them as the SDK
+#: does (``sdk.options_unsupported``).
+NATIVE_ONLY_MODES = ("eval", "rigorous")
+#: The refusal code of a native-only ``--mode`` on an ACP runtime.
+MODE_REFUSAL_CODE = "run.options_unsupported"
+
+
 def acp_limit_refusal(args, runtime_id: str) -> str | None:
-    """Why a run limit cannot be enforced on the ACP runtime, else None.
+    """Why a run limit or mode cannot be enforced on the ACP runtime, else None.
 
     Shared by the foreground run and `--bg` admission (#712), so a queued
     run is refused immediately with the same message a foreground run gives.
+    A native-only ``--mode`` (eval, rigorous) is refused with its own code,
+    ``run.options_unsupported``, which leads the message.
     """
+    mode = getattr(args, "mode", None)
+    if mode in NATIVE_ONLY_MODES:
+        # Run-mode gates (judge, acceptance contract, evidence) run in the native
+        # loop only; the harness would run ungated while the run read as eval.
+        return (f"{MODE_REFUSAL_CODE}: --mode {mode} cannot be applied on the ACP runtime "
+                f"'{runtime_id}': run-mode gates exist only in the native loop. Use "
+                "--runtime native (or a native role), or --mode interactive or readonly")
     if (getattr(args, "max_run_tokens", None), getattr(args, "max_run_cost_usd", None)) != (None, None):
         # The external agent makes its own model calls; Garuda cannot
         # admit or settle them, so a cap here would be a silent no-op.
@@ -36,6 +53,13 @@ def acp_limit_refusal(args, runtime_id: str) -> str | None:
         return ("--deadline-sec must be a finite number of seconds > 0 on the "
                 f"ACP runtime '{runtime_id}'")
     return None
+
+
+def acp_refusal_code(refusal: str) -> str:
+    """The session code of an :func:`acp_limit_refusal` message."""
+    if refusal.startswith(f"{MODE_REFUSAL_CODE}:"):
+        return MODE_REFUSAL_CODE
+    return "run.acp_limit_unenforceable"
 
 
 def logged_out_message(catalog, runtime_id: str, role: str | None) -> str:
@@ -283,7 +307,7 @@ async def run_task(args) -> int:
                                   f"but the run selected {selected.runtime_id}")
             refusal = acp_limit_refusal(args, args.runtime)
             if refusal is not None:
-                _settle_background_refusal(args, refusal)
+                _settle_background_refusal(args, refusal, acp_refusal_code(refusal))
                 print(f"Error: {refusal}", file=sys.stderr)
                 return 2
             try:

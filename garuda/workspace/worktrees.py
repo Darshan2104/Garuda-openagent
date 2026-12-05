@@ -57,6 +57,11 @@ class WorktreeError(Exception):
         super().__init__(f"{code}: {message}")
         self.code = code
 
+    @classmethod
+    def from_snapshot(cls, exc: SnapshotRefused) -> WorktreeError:
+        """The same refusal, its code said once (a ``SnapshotRefused`` message leads with it)."""
+        return cls(exc.code, str(exc).removeprefix(f"{exc.code}: "))
+
 
 @dataclass(frozen=True)
 class WorkspacePlan:
@@ -120,7 +125,7 @@ def prepare_workspace(
     try:
         return _create_worktree(repo, session_id)
     except SnapshotRefused as exc:
-        raise WorktreeError(exc.code, str(exc)) from exc
+        raise WorktreeError.from_snapshot(exc) from exc
 
 
 def _create_worktree(repo: Path, session_id: str) -> WorkspacePlan:
@@ -193,6 +198,39 @@ def remove_worktree(plan_meta: dict, *, force: bool = False) -> None:
         from garuda.flows.checkpoints import prune_refs
 
         prune_refs(repo, Path(path).name)  # a flow's checkpoints go with its worktree
+
+
+def _published(repo: str | Path, session_id: str) -> tuple[str, str] | None:
+    """``(commit, session tree)`` of ``refs/garuda/integration/<id>``, or None when unpublished."""
+    found = git(repo, "rev-parse", "--verify", "-q",
+                f"refs/garuda/integration/{session_id}^{{commit}}", check=False)
+    if found.returncode != 0:
+        return None
+    commit = found.stdout.decode().strip()
+    tree = git(repo, "rev-parse", "--verify", "-q", f"{commit}^2^{{tree}}", check=False)
+    return commit, tree.stdout.decode().strip() if tree.returncode == 0 else ""
+
+
+def holds_unpublished_work(path: str | Path, source_head: str | None) -> bool:
+    """Whether a session worktree holds work that `garuda sessions merge` has not published.
+
+    It has none when its contents (as a merge would capture them) are exactly the
+    published session side of ``refs/garuda/integration/<id>``, or the commit the
+    session started from (``source_head``: nothing was done). A worktree that
+    cannot be read counts as holding unpublished work.
+    """
+    path = Path(path)
+    try:
+        current = snap.capture(path).tree
+        published = _published(path, path.name)
+        known = {published[1]} if published is not None else set()
+        if source_head:
+            base = git(path, "rev-parse", "--verify", "-q", f"{source_head}^{{tree}}", check=False)
+            if base.returncode == 0:
+                known.add(base.stdout.decode().strip())
+    except (SnapshotRefused, OSError):
+        return True
+    return current not in known
 
 
 @dataclass
@@ -441,7 +479,7 @@ def merge_session(
         with exclusive_lock(lock_dir):
             return _merge_locked(repo_path, worktree, session_id, checks, image, destination, timeout)
     except SnapshotRefused as exc:
-        raise WorktreeError(exc.code, str(exc)) from exc
+        raise WorktreeError.from_snapshot(exc) from exc
 
 
 def _destination_ref(repo: Path, destination: str | None) -> str:
@@ -464,7 +502,28 @@ def _merge_locked(repo_path, worktree, session_id, checks, image, destination, t
     if found.returncode != 0:
         raise WorktreeError("integration.no_destination", f"branch {destination} does not exist")
     dest_commit = found.stdout.decode().strip()
-    source = snap.capture(worktree, message=f"garuda session {session_id}").commit
+    captured = snap.capture(worktree, message=f"garuda session {session_id}")
+    source = captured.commit
+    published = _published(repo_path, session_id)
+    if published is not None:
+        # A session publishes once (compare-and-swap from nothing); say why a second
+        # merge cannot, instead of a bare `integration.ref_moved` after the checks.
+        ref, (prior, prior_tree) = f"refs/garuda/integration/{session_id}", published
+        if prior_tree == captured.tree:
+            raise WorktreeError(
+                "integration.already_merged",
+                f"session {session_id} was already merged: its integration commit {prior} is "
+                f"published as {ref}, and the worktree has not changed since. Apply it with "
+                f"`git -C {repo_path} merge --ff-only {prior}`, or remove the worktree with "
+                f"`garuda sessions remove-worktree {session_id}`",
+            )
+        raise WorktreeError(
+            "integration.ref_moved",
+            f"session {session_id} was already merged (its integration commit {prior} is "
+            f"published as {ref}) and its worktree changed since; a session is published "
+            f"once. Apply the published commit, or delete {ref} with `git update-ref -d` "
+            "to publish the current work instead",
+        )
     preview = snap.preview_integration(repo_path, dest_commit, source)
     if not preview.clean:
         raise WorktreeError(
