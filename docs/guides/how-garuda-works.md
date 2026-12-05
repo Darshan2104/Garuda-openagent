@@ -22,7 +22,8 @@ flowchart LR
 ```
 
 An external (ACP) harness replaces steps 2–4 with its own process and
-authority. Garuda still records the session, but does not verify the result.
+authority. Garuda still records the session, but does not judge the result
+itself; only a check you add verifies it.
 
 ## 1. Runtime: who does the work
 
@@ -31,11 +32,13 @@ authority. Garuda still records the session, but does not verify the result.
 | Who drives | Garuda's own model-and-tool loop | Claude Code, Codex, Cursor, OpenCode, Pi, Goose, or oh-my-pi |
 | Credentials | An API key for your model provider | Your own login to the vendor's CLI |
 | Permission rules | Enforced by Garuda on every tool call | The harness acts with its own authority |
-| "Done" means | Garuda's completion checks accepted the result | The harness ended its turn. Garuda does **not** verify it |
+| "Done" means | Garuda's completion checks accepted the result | The harness ended its turn. Garuda does **not** verify it unless you add a check |
 | Recorded | Messages, events, baseline, workspace delta, metrics | Normalized events, baseline, and workspace delta |
 
-Pick one with `--runtime`. Without it, Garuda uses `native` unless trusted
-routing rules choose otherwise. See [External harnesses](external-harnesses.md).
+Pick one with `--runtime`, or run a `garuda.yaml` role with `--role` (its
+harness and exact model). Without either, Garuda uses your `defaults.role` if
+you set one, else `native` unless trusted routing rules choose otherwise. See
+[External harnesses](external-harnesses.md).
 
 **Verification is yours, not the agent's.** Passing the native completion
 gate, or an ACP agent's own checks, is a *self-check*. A session is
@@ -142,8 +145,9 @@ Each `garuda run` or `garuda chat` creates a session under
 event log. Use it to:
 
 - list runs with `garuda sessions`;
-- continue one with `--resume latest` (this project's newest session) or an ID
-  prefix;
+- continue one with `--resume latest` (this project's newest session), a name
+  or an ID prefix: a native session gets its transcript back, an external
+  harness's session continues from its brief;
 - give a new session another session's brief with `--with NAME` or `@name`
   in the task — its task, state, changed files, checks and final output,
   never its transcript, attached as labelled data. Other projects' sessions
@@ -155,7 +159,8 @@ Garuda also records the workspace's starting state, so the changes a session
 made can be told apart from changes that were already there.
 
 Four facts are kept apart for every session: whether its **process** is still
-running, where its **work** is (`queued`, `working`, `waiting`, `done`), its
+running, where its **work** is (`queued`, `working`, `waiting`, `done`,
+`stopped`), its
 **outcome** (`completed`, `failed`, `refused`, `cancelled`), and its
 **verification** by a check you trust (`passed`, `failed`, `unavailable`).
 `garuda sessions show NAME` prints them all. Sessions can also run in the
@@ -168,8 +173,12 @@ Once you use more than one model or harness, name **roles** in
 `~/.agent/garuda.yaml`: which harness and exact model a `planner`, `coder` or
 `reviewer` uses, with what permissions. A **flow** runs roles in order on one
 task (for example plan → build → independent review), each as its own session,
-passing only typed artifacts between them. A role can also **consult** another
-role with one read-only question. See [Level 5](../use-cases/teams.md) and the
+passing only typed artifacts between them. Run one with
+`garuda flow run NAME -t "…"`; a flow that stopped (a failed step, a usage
+limit) continues where it stopped with `garuda flow resume FLOW_ID`
+([how](sessions-and-flows.md#resume-after-an-interruption-or-usage-limit)). A
+role can also **consult** another role with one read-only question. See
+[Level 5](../use-cases/teams.md) and the
 [Sessions and flows guide](sessions-and-flows.md).
 
 ## Glossary

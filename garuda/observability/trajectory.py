@@ -1386,6 +1386,7 @@ class EventTail:
         self._lines = 0
         self._restarts = 0
         self._warnings: list[Anomaly] = []
+        self._torn_at: int | None = None  # the byte a held-back torn line starts at
 
     @property
     def path(self) -> Path:
@@ -1414,7 +1415,24 @@ class EventTail:
         self._offset = 0
         self._lines = 0
         self._inode = None
+        self._torn_at = None
         self._warnings.clear()
+
+    def _torn(self, position: int) -> None:
+        """Report a held-back torn line once, however many polls see it."""
+        if self._torn_at == position:
+            return
+        self._settle_torn()
+        self._torn_at = position
+        self._warnings.append(
+            Anomaly("torn_tail", f"{self._path} ends mid-line at byte {position}; held back.")
+        )
+
+    def _settle_torn(self) -> None:
+        """The held-back line is complete (or gone): its warning no longer applies."""
+        if self._torn_at is not None:
+            self._warnings = [w for w in self._warnings if w.code != "torn_tail"]
+            self._torn_at = None
 
     def read_new(self) -> list[dict[str, Any]]:
         """Events appended since ``offset``, advancing it. ``[]`` when unchanged."""
@@ -1434,6 +1452,7 @@ class EventTail:
             self._offset = 0
             self._lines = 0
             self._restarts += 1
+            self._settle_torn()
         self._inode = stat.st_ino
 
         if stat.st_size == self._offset:
@@ -1445,17 +1464,13 @@ class EventTail:
         cut = chunk.rfind(b"\n")
         if cut < 0:
             if chunk:
-                self._warnings.append(
-                    Anomaly("torn_tail",
-                            f"{self._path} ends mid-line at byte {self._offset}; held back.")
-                )
+                self._torn(self._offset)
             return []
         complete, remainder = chunk[: cut + 1], chunk[cut + 1:]
         if remainder:
-            self._warnings.append(
-                Anomaly("torn_tail",
-                        f"{self._path} ends mid-line at byte {self._offset + cut + 1}; held back.")
-            )
+            self._torn(self._offset + cut + 1)
+        else:
+            self._settle_torn()
         self._offset += cut + 1
 
         out: list[dict[str, Any]] = []
@@ -1464,12 +1479,18 @@ class EventTail:
                 continue  # blank lines are skipped silently, as EventStore.load does
             self._lines += 1
             try:
-                out.append(json.loads(raw.decode("utf-8", errors="replace")))
+                event = json.loads(raw.decode("utf-8", errors="replace"))
             except json.JSONDecodeError:
+                event = None
+            if not isinstance(event, dict):
+                # Valid JSON that is not an event object (`[1, 2]`, `null`) is no event either.
                 self._warnings.append(
                     Anomaly("malformed_line",
-                            f"Line {self._lines} of {self._path} is not valid JSON; skipped.")
+                            f"Line {self._lines} of {self._path} is not a JSON event object; "
+                            "skipped.")
                 )
+                continue
+            out.append(event)
         return out
 
 
