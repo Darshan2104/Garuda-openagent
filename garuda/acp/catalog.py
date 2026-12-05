@@ -170,7 +170,23 @@ class FailedProbeOutput(str):
     """
 
 
-def _run_probe(argv: tuple[str, ...], *, timeout: float) -> str | None:
+class ProbeTimedOut:
+    """A probe that did not finish within its timeout (#932).
+
+    Distinct from ``None`` (could not run) so discovery can say *why* a
+    version is unknown. Never matched against a pattern.
+    """
+
+    __slots__ = ()
+
+
+PROBE_TIMED_OUT = ProbeTimedOut()
+
+#: What a probe runner returns: output, a timeout marker, or ``None`` if it could not run.
+ProbeResult = str | ProbeTimedOut | None
+
+
+def _run_probe(argv: tuple[str, ...], *, timeout: float) -> ProbeResult:
     try:
         result = subprocess.run(
             list(argv),
@@ -182,7 +198,9 @@ def _run_probe(argv: tuple[str, ...], *, timeout: float) -> str | None:
             # prompt would otherwise block discovery until the timeout.
             stdin=subprocess.DEVNULL,
         )
-    except (OSError, subprocess.TimeoutExpired):
+    except subprocess.TimeoutExpired:
+        return PROBE_TIMED_OUT
+    except OSError:
         return None
     if result.returncode != 0:
         return FailedProbeOutput(result.stdout + result.stderr)
@@ -209,7 +227,7 @@ def discover(
     disabled: frozenset[str] | set[str] = frozenset(),
     project_disabled: frozenset[str] | set[str] = frozenset(),
     probe_timeout: float = PROBE_TIMEOUT,
-    run_probe: Callable[..., str | None] | None = None,
+    run_probe: Callable[..., ProbeResult] | None = None,
     cache_ttl: float | None = None,
 ) -> list[DiscoveredRuntime]:
     """Inspect configured harnesses without logging in, installing, or reading tokens.
@@ -363,6 +381,7 @@ def _probe_cache_key(manifest) -> str | None:
         list(manifest.command or ()),
         list(manifest.version_args or ()),
         manifest.version_pattern,
+        manifest.version_timeout_sec,
         list(auth.argv) if auth else None,
         auth.authenticated_pattern if auth else None,
         auth.unauthenticated_pattern if auth else None,
@@ -397,14 +416,15 @@ def _write_probe_cache(path: Path, data: dict) -> None:
 
 
 def _cached_inspect(
-    manifest, run: Callable[..., str | None], timeout: float, ttl: float
+    manifest, run: Callable[..., ProbeResult], timeout: float, ttl: float
 ) -> DiscoveredRuntime:
     """``_inspect`` with a short-lived cache of its *conclusions*.
 
     Only the derived fields of the record (availability, extracted version,
     auth/health status, capabilities, warnings) are stored — never raw probe
     output — owner-only, beside the global settings. Changing the executable
-    file, its path or the probe argv changes the key.
+    file, its path, the probe argv or the version-probe timeout changes the key.
+    A timed-out version probe is cached like any other conclusion.
     """
     import time
 
@@ -449,7 +469,7 @@ def _cached_inspect(
     return record
 
 
-def _inspect(manifest, run: Callable[..., str | None], timeout: float) -> DiscoveredRuntime:
+def _inspect(manifest, run: Callable[..., ProbeResult], timeout: float) -> DiscoveredRuntime:
     warnings: list[str] = list(manifest.warnings)
     if (
         manifest.kind is not RuntimeKind.NATIVE
@@ -487,7 +507,14 @@ def _inspect(manifest, run: Callable[..., str | None], timeout: float) -> Discov
         )
     version = manifest.version
     if manifest.version_args:
-        output = run(tuple(manifest.version_args), timeout=timeout)
+        version_timeout = manifest.version_timeout_sec or timeout
+        output = run(tuple(manifest.version_args), timeout=version_timeout)
+        if isinstance(output, ProbeTimedOut):
+            warnings.append(
+                f"version probe timed out after {version_timeout:g}s "
+                f"({' '.join(manifest.version_args)}); version unknown"
+            )
+            output = None
         if isinstance(output, FailedProbeOutput):
             output = None
         if output is not None and manifest.version_pattern:
@@ -502,6 +529,8 @@ def _inspect(manifest, run: Callable[..., str | None], timeout: float) -> Discov
     auth = AuthStatus.UNKNOWN
     if manifest.auth_probe is not None:
         output = run(tuple(manifest.auth_probe.argv), timeout=timeout)
+        if isinstance(output, ProbeTimedOut):
+            output = None
         if isinstance(output, FailedProbeOutput):
             # A non-zero exit is read only for the documented logged-out answer.
             if manifest.auth_probe.unauthenticated_pattern and re.search(
