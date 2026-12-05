@@ -1492,11 +1492,6 @@ def _apply_role(args, resolved, catalog):
     # the plan's identity; an external harness gets only what it can honour, or a refusal.
     agent_name = getattr(args, "agent", None)
     agent_file = getattr(args, "agent_file", None)
-    if (plan.kind == "acp" and (agent_name is not None or agent_file is not None)
-            and continuation and getattr(args, "resume", None)
-            and catalog.registry.get(continuation).kind.value == "native"):
-        # The explicit continuation will use the native agent selection path.
-        agent_name = agent_file = None
     plan = role_agent.bind(plan, args.workspace, getattr(args, "agents_dir", None),
                            agent_name=agent_name, agent_file=agent_file)
     admitted_agent = getattr(args, "_background_agent_digest", None)
