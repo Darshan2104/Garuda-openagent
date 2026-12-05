@@ -93,7 +93,7 @@ def _global_settings_diagnostics() -> list[Diagnostic]:
                   lambda key=key: configured_ceiling(key, settings))
     check("routing", lambda: parse_global_selection(settings, source=source))
     for key in ("load_project_tools", "trust_project_hooks"):
-        check(key, lambda key=key: trust_flag(settings, key))
+        check(key, lambda key=key: trust_flag(settings, key, located=False))
     models = check("models", lambda: parse_global_models(settings.get("models"), source=source))
     check("model_bindings", lambda: parse_model_bindings(
         settings.get("model_bindings"), models or {}, source=source))

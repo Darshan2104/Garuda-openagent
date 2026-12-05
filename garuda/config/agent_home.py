@@ -114,18 +114,20 @@ class AgentHome:
         return trust_flag(self.global_settings, "trust_project_hooks")
 
 
-def trust_flag(settings: dict, key: str) -> bool:
+def trust_flag(settings: dict, key: str, *, located: bool = True) -> bool:
     """A trust flag of the global settings: ``true`` or ``false`` only.
 
     Anything else refuses (``"false"`` is a non-empty string, so truthiness
-    would read it as yes and run the project's code).
+    would read it as yes and run the project's code). ``located=False`` leaves
+    the file and key out of the message, for a caller that already names them.
     """
     value = settings.get(key, False)
     if not isinstance(value, bool):
         from garuda.model.config import ConfigError
 
-        raise ConfigError(f"global settings ({global_settings_path()}) {key}: must be true or "
-                          f"false, got {value!r}")
+        reason = f"must be true or false, got {value!r}"
+        raise ConfigError(f"global settings ({global_settings_path()}) {key}: {reason}"
+                          if located else reason)
     return value
 
 
