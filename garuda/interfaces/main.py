@@ -2084,6 +2084,7 @@ def run_flow(args) -> int:
             print(line)
         for line in _review_approval_lines(meta):
             print(line)
+        from garuda.consult import view as consult_view
         from garuda.flows import measure
 
         measured_receipts: list[dict] = []
@@ -2111,6 +2112,8 @@ def run_flow(args) -> int:
                   f"outputs: {outs}{extra}")
             if (measured := measure.line(receipt)) is not None:
                 print(f"    {measured}")
+            for line in consult_view.step_exposure_lines(store, receipt):
+                print(f"    {line}")  # an inert consult grant, once per attempt (#927)
             measured_receipts.append(receipt)
         if any(isinstance(r.get("measure"), dict) for r in measured_receipts):
             print(f"  {measure.total_line(measure.flow_total(measured_receipts))}")
@@ -2171,11 +2174,16 @@ def run_flow(args) -> int:
         print(f"Error: flow.cleanup_unproved: {stop['message']}" if isinstance(stop, dict)
               else "Error: flow.cleanup_unproved: owned flow work did not settle", file=sys.stderr)
         return 2
+    from garuda.consult import view as consult_view
+
     result = outcome.flow
     for receipt in result.receipts:
         mark = " (earlier run)" if (receipt.get("step"), receipt.get("attempt")) in earlier else ""
         print(f"[garuda] {receipt['step']} (attempt {receipt.get('attempt', '?')}){mark}: "
               f"{receipt['status']}")
+        for line in consult_view.step_exposure_lines(store, receipt):  # inert grant (#927)
+            print(f"[garuda] {receipt['step']} (attempt {receipt.get('attempt', '?')}){mark}: "
+                  f"{line}")
     review = outcome.review
     if review:
         print(f"[garuda] {review['status']} after {review['rounds']} round(s) "

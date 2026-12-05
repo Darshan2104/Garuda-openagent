@@ -30,6 +30,7 @@ TOOL_NAME = "consult"
 #: The one stable code for a consult grant whose tool is not offered (the gate's own code).
 UNSUPPORTED = Exposure(exposed=False, reason="").code
 CONFINED_REASON = "a confined run has no host consult socket"
+FLOW_STEP_REASON = "flow steps do not attach a consult host"
 #: The reason can carry the adapter-reported name and version, so it is kept to one
 #: printable, bounded line before it is stored or printed.
 MAX_REASON = 300
@@ -171,3 +172,28 @@ def record_exposure(host, store, session_id: str, *, confined: bool = False,
         else:
             emit(line)
     return exposure
+
+
+class _Unattached:
+    """A consult grant with no host to offer it: never exposed, for ``record_exposure``."""
+
+    has_targets = True
+
+    def __init__(self, reason: str):
+        self._reason = reason
+
+    def exposure(self) -> dict:
+        return {"exposed": False, "code": UNSUPPORTED, "reason": self._reason}
+
+
+def record_unattached(store, session_id: str, *, targets, reason: str = FLOW_STEP_REASON,
+                      emit=None) -> dict | None:
+    """Report a consult grant that a caller attaching no consult host cannot use (#927).
+
+    A flow step never attaches a consult host, so its role's ``consult`` targets are inert;
+    this records the same ``consult_exposure`` (code ``consult.transport_unsupported``) as
+    :func:`record_exposure`. No targets records and prints nothing.
+    """
+    if not targets:
+        return None
+    return record_exposure(_Unattached(reason), store, session_id, emit=emit)

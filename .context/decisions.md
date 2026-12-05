@@ -6392,6 +6392,22 @@ close raises before this step and claims nothing. Ownership and
 stored as `workspace_delta_error`, never raised. Session `status` settling is
 not changed here.
 
+## 2026-12-05: An ACP flow step reports its role's inert consult grant (#927)
+
+Flow steps still attach no consult host, so a role's `consult` targets can't be
+used there. `plan_role` now carries them as `RolePlan.consult_targets` (outside
+`record()`; the digest already hashed `spec.consult`), and both flow launchers
+(in-process `_acp` and the owned worker) pass them to `run_acp_task` as the
+explicit `consult_unattached` keyword. After start, `run_acp_task` records
+`consult_exposure: {exposed: false, code: consult.transport_unsupported, reason:
+"flow steps do not attach a consult host"}` through
+`handshake.record_unattached`, which reuses `record_exposure`. The reason is
+always the flow-step reason, even for a confined step, and nothing is printed
+there (an owned worker's stderr stays clean). `flow run` and `flow show` read it
+back from each receipt's step session (and parallel members'), so the grant is
+reported once per attempt with no receipt schema change. Consulting from flow
+steps remains a separate feature; no `AcpConsultHost` is built for a step.
+
 ## 2026-12-05: An ACP role accepts an agent that drops its inherited output schema (#929)
 
 The ACP admission check (`role_agent.acp_unsupported`) refuses `output.schema`
