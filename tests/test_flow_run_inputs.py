@@ -110,3 +110,20 @@ def test_a_file_workspace_is_not_reported_as_a_symlink(tmp_path):
     with pytest.raises(GarudaConfigError) as refused:
         gy.load_effective(afile)
     assert "symlink" not in str(refused.value)
+
+
+@pytest.mark.parametrize("content", [None, b"\xff\xfe\x00binary"], ids=["missing", "not-utf8"])
+def test_run_reports_an_unreadable_task_file_like_flow_run(tmp_path, monkeypatch, capsys,
+                                                           content):
+    """`run -f` on a missing or non-text file was a FileNotFoundError or
+    UnicodeDecodeError traceback (exit 1); `flow run -f` already refused it."""
+    task_file = tmp_path / "task.md"
+    if content is not None:
+        task_file.write_bytes(content)
+    monkeypatch.chdir(tmp_path)
+    for argv in (["run"], ["flow", "run", "one"]):
+        code, out = _main(monkeypatch, capsys, *argv, "-f", str(task_file),
+                          "--workspace", str(tmp_path))
+        assert code == 2, (argv, out)
+        assert out.startswith("Error: task.file_unreadable:"), (argv, out)
+        assert "Traceback" not in out

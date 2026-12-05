@@ -307,3 +307,24 @@ async def test_a_remotely_answered_approval_keeps_the_session_readable(tmp_path,
     capsys.readouterr()
     assert run_sessions(parse(["sessions", "show", SID])) == 0
     assert "Traceback" not in capsys.readouterr().err
+
+
+async def test_the_cli_lists_a_requested_command_without_raw_escapes(tmp_path, capsys):
+    """An escape sequence in a requested command reached the approver's terminal raw,
+    where it could clear the screen or hide the rest of the command."""
+    from garuda.core.sessions import SessionStore
+    from garuda.interfaces.main import build_parser, run_approvals
+    from garuda.interfaces.run_guard import session_approval_channel
+
+    store = SessionStore()
+    store.begin(SID, task="t", model="m", agent="a", workspace=str(tmp_path))
+    channel = session_approval_channel(store, SID)
+    broker = ApprovalBroker(engine=PermissionEngine(), store=store, timeout_sec=3.0, channel=channel)
+    task = asyncio.ensure_future(broker.handler(session_id=SID)("bash(ls\x1b[2K\rrm -rf x)"))
+    await _parked(channel)
+    args = build_parser().parse_args(["approvals", "list", SID, "--workspace", str(tmp_path)])
+    assert run_approvals(args) == 0
+    listed = capsys.readouterr().out
+    assert "\x1b" not in listed and "\r" not in listed
+    assert "ls\\x1b[2K\\x0drm -rf x" in listed
+    task.cancel()
