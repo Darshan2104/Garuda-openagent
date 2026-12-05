@@ -389,7 +389,8 @@ tracked by the broker from the handshake on, #691), and `None` otherwise ("not
 recorded": native runs, pre-#691 sessions, an ACP run that failed before its
 handshake). A host ACP run's usage-ledger rows are keyed by the discovered
 adapter version, or by the handshake's reported version when discovery has none
-(`unknown`, e.g. opencode with no `version_pattern`). Mode/option proofs and
+(`unknown`: a harness whose manifest has no `version_pattern`,
+e.g. goose, cursor or pi, or a failed probe). Mode/option proofs and
 `role.adapter.version` still use the discovered version: a reported version is
 not proof for option support.
 
@@ -6207,3 +6208,14 @@ gateway does; its dry proof is memoized per flow state and journal size for 5 s.
 
 Not detected (documented): a worker that escapes lineage (`env -i`, `sudo`,
 `systemd-run`, a container it starts itself with `docker run -d`).
+
+## 2026-12-04: The opencode builtin manifest discovers its version (#651, #654)
+
+`garuda/acp/builtin/opencode.json` now has the anchored `version_pattern`
+`^(?:opencode )?v?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?)` for `opencode --version`
+(accepting `2.3.2`, `v2.3.2` and `opencode 2.3.2`), so `runtime list`,
+`role.adapter.version` and host ledger rows carry the discovered version rather
+than `unknown`. Unrecognised output still yields `unknown`. No
+`PROVEN_OPTIONS[(opencode, *)]` entry is added: opencode roles still refuse
+`model_id`/`effort` (`role.options_unproven`), now naming the real version. The
+discovery probe timeout stays at 10 s.
