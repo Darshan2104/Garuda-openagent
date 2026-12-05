@@ -64,6 +64,8 @@ class Job:
 JobRunner = Callable[[Job], Awaitable[AgentResult]]
 
 _REASON_FALLBACK = "run finished unsuccessfully"
+# A provider error body can be long and span lines; ``error`` is one bounded line.
+_REASON_LIMIT = 500
 
 
 def _unsuccessful_reason(result: AgentResult, events: list[dict[str, Any]]) -> str:
@@ -80,7 +82,8 @@ def _unsuccessful_reason(result: AgentResult, events: list[dict[str, Any]]) -> s
         if payload.get("success") is False and payload.get("reason"):
             reason = str(payload["reason"])
             error = payload.get("error")
-            return f"{reason}: {error}" if error else reason
+            text = f"{reason}: {error}" if error else reason
+            return " ".join(text.split())[:_REASON_LIMIT] or _REASON_FALLBACK
         break
     metadata = getattr(result, "metadata", None) or {}
     if metadata.get("error_code"):

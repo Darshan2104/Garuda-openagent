@@ -69,6 +69,16 @@ async def test_unsuccessful_reason_comes_from_this_runs_session_end():
     assert job.error == "max_turns"
 
 
+def test_unsuccessful_reason_from_session_end_is_one_bounded_line():
+    # A provider error body can be long and multi-line; error stays one short line.
+    body = "HTTP 500\n" + "x" * 5000
+    events = [{"type": EventType.SESSION_END.value,
+               "payload": {"success": False, "reason": "model_error", "error": body}}]
+    reason = _unsuccessful_reason(_result(success=False), events)
+    assert reason.startswith("model_error: HTTP 500 xxx")
+    assert "\n" not in reason and len(reason) == 500
+
+
 @pytest.mark.parametrize(
     ("metadata", "msg", "expected"),
     [

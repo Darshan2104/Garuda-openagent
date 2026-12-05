@@ -6217,4 +6217,6 @@ error text), else result metadata `error_code` / `spend_limit`, else the first
 line of the final message, else a fixed string, so it is never empty. Only
 events appended during the run are read, because dashboard chat turns share one
 event store. `status` gains `success` (`null` until done). The change applies to
-dashboard chat-turn jobs too, which use the same `JobManager`.
+dashboard chat-turn jobs too, which use the same `JobManager`; a chat turn emits no
+`SESSION_END` of its own, so its reason comes from result metadata or the final
+message. A `SESSION_END` reason is flattened to one line of at most 500 characters.
