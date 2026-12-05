@@ -976,6 +976,10 @@ resume FLOW_ID` continues after the last step that has a receipt; with a
 quarantined step it refuses, so you can look at the workspace first. The
 refusal names the step and attempt, says what is uncertain (a flow without
 `--check` cannot prove that step's processes are gone) and what to run next.
+A flow that is still running is never quarantined this way: while its own
+process holds its workspace lease, `garuda flow resume` from another terminal
+refuses with `flow.resume_in_progress`, names that process and changes
+nothing. Resume it once that process has finished or been stopped.
 
 #### Crash continuation (checked flows)
 
@@ -1022,7 +1026,8 @@ apply: it never runs checked flows.
 
 #### Usage limits in checked flows
 
-A Claude step of a checked flow (`--check`) that hits its usage limit stops
+A Claude step of a checked flow (`--check`, or `checks:` in `garuda.yaml`,
+which make every `flow run` checked) that hits its usage limit stops
 with `flow.quota_wait`, as it does without `--check`, and its stop records the
 reset Claude reported (`stop.cause.limit`). The attempt settles like any other
 checked attempt first: its worker and every descendant are proved closed, its

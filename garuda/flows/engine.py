@@ -614,6 +614,33 @@ def owned_resume_check(store, flow_session: str, meta: dict, *, now: float | Non
     return None
 
 
+def refuse_live_flow(leases, flow_session: str) -> None:
+    """Refuse a resume while the flow's own process still runs; read only.
+
+    A workspace lease that names the flow and whose owner process (its pid with
+    the same start identity) is alive is the flow running now: nothing about
+    its attempts may be decided, so ``flow.resume_in_progress`` is raised and
+    nothing is written. A dead owner's leftover lease is not live; its
+    unsettled attempt is quarantined by :func:`recover` as before.
+    """
+    from garuda.runtime.recovery import _process_identity, _process_live, same_process
+
+    for holder in leases.live_holders_for_session(flow_session):
+        if not isinstance(holder.identity, str) or holder.identity in ("", "unknown"):
+            continue
+        try:
+            alive = (_process_live(holder.pid) is True
+                     and same_process(holder.identity, _process_identity(holder.pid)))
+        except Exception:
+            alive = False
+        if alive:
+            raise FlowStopped(
+                "flow.resume_in_progress",
+                f"flow {flow_session} is still running (pid {holder.pid}); this resume "
+                "changed nothing. Wait for it to finish, or stop that process, then run "
+                f"`garuda flow resume {flow_session}`")
+
+
 def recover(store, flow_session: str) -> list[str]:
     """Quarantine every launched step that has no receipt. Never replays."""
     directory = flow_dir(store, flow_session) / "receipts"
@@ -1578,6 +1605,12 @@ class FlowRunner:
             # dashboard-owned flow without checks retries as `garuda flow run`
             # does: every attempt is its own proved-closed owned worker.
             raise FlowStopped(RETRIES_UNSUPPORTED, RETRIES_UNSUPPORTED_MESSAGE)
+        lease = WorkspaceLeaseGuard(self.workspace, self.flow_session, mode=self._lease_mode(),
+                                    ttl_sec=self.lease_ttl,
+                                    capacity_key=(self.background_admission.harness
+                                                  if self.background_admission else None),
+                                    queued_admission=self.background_admission)
+        early_lease = False
         if resume and not checked_resume and not crash_resume and not owned_resume:
             from garuda.runtime.strict_store import StorageError
 
@@ -1590,27 +1623,39 @@ class FlowRunner:
                 raise FlowStopped("flow.verification_reconciliation_required",
                                   "owned flow verification requires recovery from its durable phase; "
                                   "steps and checks are never replayed automatically")
-            await _settled_sync(recover, self.store, self.flow_session)
-            prior_receipts = await _settled_sync(receipts, self.store, self.flow_session)
-            held = [r["step"] for r in prior_receipts
-                    if r.get("status") == "quarantined"]
-            if held:
-                attempt = next(r.get("attempt") for r in prior_receipts
-                               if r.get("status") == "quarantined")
-                raise FlowStopped(
-                    "flow.quarantined",
-                    f"{', '.join(held)} (attempt {attempt}) was launched but the flow's process "
-                    "stopped before it settled; it is never replayed. Uncertain: this flow ran "
-                    "without --check, so Garuda cannot prove that step's process tree is gone "
-                    "(its harness may still be running or editing the workspace). Next: make sure "
-                    "nothing from it still runs, inspect the workspace (`git status`), then start "
-                    f"a new flow: `garuda flow run {self.name}`", step=held[0])
-        lease = WorkspaceLeaseGuard(self.workspace, self.flow_session, mode=self._lease_mode(),
-                                    ttl_sec=self.lease_ttl,
-                                    capacity_key=(self.background_admission.harness
-                                                  if self.background_admission else None),
-                                    queued_admission=self.background_admission)
-        lease.acquire()
+            # No recovery decision before the flow is proved not live: a second
+            # process resuming a flow that still runs would quarantine its running
+            # attempt. Take the lease first; when it is held elsewhere, refuse if
+            # the holder is this flow's own live process. A dead owner's leftover
+            # lease keeps every other resume out, so recovery below is as before.
+            try:
+                lease.acquire()
+                early_lease = True
+            except Exception:
+                await _settled_sync(refuse_live_flow, lease.leases, self.flow_session)
+            try:
+                await _settled_sync(recover, self.store, self.flow_session)
+                prior_receipts = await _settled_sync(receipts, self.store, self.flow_session)
+                held = [r["step"] for r in prior_receipts
+                        if r.get("status") == "quarantined"]
+                if held:
+                    attempt = next(r.get("attempt") for r in prior_receipts
+                                   if r.get("status") == "quarantined")
+                    raise FlowStopped(
+                        "flow.quarantined",
+                        f"{', '.join(held)} (attempt {attempt}) was launched but the flow's "
+                        "process stopped before it settled; it is never replayed. Uncertain: "
+                        "this flow ran without --check, so Garuda cannot prove that step's "
+                        "process tree is gone (its harness may still be running or editing the "
+                        "workspace). Next: make sure nothing from it still runs, inspect the "
+                        "workspace (`git status`), then start a new flow: "
+                        f"`garuda flow run {self.name}`", step=held[0])
+            except BaseException:
+                if early_lease:
+                    await lease.release()
+                raise
+        if not early_lease:
+            lease.acquire()
         lease.start_heartbeat()
         result = FlowResult(self.flow_session)
         begun = resume and not checked_resume and not crash_resume and not owned_resume
