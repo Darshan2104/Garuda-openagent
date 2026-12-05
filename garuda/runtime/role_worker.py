@@ -113,7 +113,10 @@ async def _execute(payload, control):
                 **({"after_turn": hook} if hook is not None else {}),
                 **_status_report(request.get("status_path")),
                 **({"approvals_allow": allow} if (allow := step_allow_list(
-                    role, no_edits=request["no_edits"])) else {}))
+                    role, no_edits=request["no_edits"])) else {}),
+                # The role's consult grant is inert here: recorded, never attached (#927).
+                **({"consult_unattached": grant} if (grant := tuple(
+                    getattr(role, "consult_targets", ()) or ())) else {}))
         except RuntimeStartError:
             raise  # a refusal before launch keeps its own code
         except AgentRuntimeError as exc:

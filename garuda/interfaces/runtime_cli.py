@@ -813,6 +813,7 @@ async def run_acp_task(
     after_turn=None,
     status_report=None,
     approvals_allow=(),
+    consult_unattached=(),
 ) -> dict[str, Any]:
     """Run one task on an ACP runtime under the same invariants as native.
 
@@ -858,6 +859,11 @@ async def run_acp_task(
     recorded with ``decided_by: allow_list`` (:mod:`garuda.acp.allow_list`).
     A read-only run never uses it. Without it, as for `garuda run` and the
     SDK, every ask goes to ``approval`` as before.
+
+    ``consult_unattached`` (flows only, #927) is the role's ``consult`` targets when the
+    caller attaches no ``consult_host``: the grant is inert, so the session records
+    ``consult_exposure`` (``consult.transport_unsupported``) once, after start, and prints
+    nothing; the flow CLI reports it from the step session. It never enables consulting.
     """
     import time
 
@@ -1170,6 +1176,10 @@ async def run_acp_task(
             from garuda.consult.handshake import record_exposure
 
             record_exposure(consult_host, store, session_id, confined=confinement is not None)
+        elif consult_unattached:  # a flow step's grant, with no host attached (#927)
+            from garuda.consult.handshake import record_unattached
+
+            record_unattached(store, session_id, targets=consult_unattached, emit=lambda _line: None)
         # What the agent offered, before any of it is applied: a run refused while its
         # role is applied still shows the options and modes on offer (#691).
         _record_negotiated(store, session_id, runtime)

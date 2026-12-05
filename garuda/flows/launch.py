@@ -15,6 +15,11 @@ An ACP step whose role has ``approvals.allow`` (#861) passes it to
 ``run_acp_task``, so allow-listed shell commands run without a person; a
 no-edits step or a read-only role never does.
 
+An ACP step whose role has ``consult`` targets (#927) passes them as
+``consult_unattached``: a flow step attaches no consult host, so the step
+session records the grant as inert (``consult.transport_unsupported``) and the
+flow CLI reports it once per attempt. Consulting from a flow step stays off.
+
 An ACP step with a turn spec (``launch.turns``: declared outputs or
 ``long_run``) passes :class:`garuda.flows.long_step.StepTurns` as
 ``run_acp_task``'s ``after_turn`` hook: one repair turn for bad output blocks
@@ -97,6 +102,7 @@ async def _acp(launch: StepLaunch) -> StepResult:
             **({"session_record": linked} if linked is not None else {}),
             **status_report(getattr(launch, "status_path", None)),
             **allow_list(launch),
+            **consult_grant(plan),
         )
     except RecoveryWaiting as exc:
         return StepResult(session_id, False, "", error=_redacted(exc), quota_wait=True,
@@ -131,6 +137,13 @@ def allow_list(launch: StepLaunch) -> dict:
 
     allow = step_allow_list(launch.role_plan, no_edits=launch.no_edits)
     return {"approvals_allow": allow} if allow else {}
+
+
+def consult_grant(plan) -> dict:
+    """``run_acp_task`` keywords for the role's inert ``consult`` grant (#927); none
+    without consult targets, so such a step launches exactly as before."""
+    targets = tuple(getattr(plan, "consult_targets", ()) or ())
+    return {"consult_unattached": targets} if targets else {}
 
 
 def acp_limits(limits) -> dict:

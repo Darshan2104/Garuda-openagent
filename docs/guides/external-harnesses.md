@@ -305,8 +305,12 @@ They can still be consulted, and Garuda's native roles can consult any role.
 `garuda run` with an external role that has consult targets prints
 `[garuda] consult not offered: consult.transport_unsupported: <reason>` once at
 start, and `garuda sessions show` repeats it, so the unused grant is visible.
-Flow steps do not attach a consult host, so an ACP flow step with consult
-targets records and prints nothing.
+Flow steps do not attach a consult host, so an ACP flow step whose role has
+consult targets can't consult either. Its step session records
+`consult.transport_unsupported` with the reason
+`flow steps do not attach a consult host`, and `garuda flow run` and
+`garuda flow show` print `consult not offered: …` once per step attempt.
+Owned (checked) steps behave the same.
 The opt-in check sends no prompt:
 
 ```bash
