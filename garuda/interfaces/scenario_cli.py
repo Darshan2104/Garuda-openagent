@@ -60,7 +60,7 @@ def add_parser(subparsers):
     run.add_argument('--allow-cross-project-context', action='store_true',
                      help="Allow sources from another project's sessions")
     for field in TEXT_FIELDS:
-        run.add_argument('--' + field.replace('_', '-'), help=FIELD_HELP[field])
+        run.add_argument('--' + field.replace('_', '-'), help=FIELD_HELP.get(field))
     run.add_argument('--source', action='append',
                      help='A source to attach (repeatable)')
     run.add_argument('--name', help='Name the session (unique in the project)')
