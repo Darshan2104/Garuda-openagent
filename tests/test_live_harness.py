@@ -88,6 +88,65 @@ async def test_smoke_runs_in_fixture_workspace_against_fake(tmp_path):
     assert report.turn == 1
 
 
+def _fake_argv(*extra):
+    import garuda.acp.fake_agent as fake_agent_mod
+
+    return [sys.executable, str(fake_agent_mod.__file__), *extra]
+
+
+async def test_smoke_records_the_model_the_usage_update_names(tmp_path):
+    workspace = tmp_path / "fixture-ws"
+    workspace.mkdir()
+    report = await run_smoke(
+        "claude",
+        argv=_fake_argv(
+            "--profile", "success", "--initial-mode", "acceptEdits", "--report-usage",
+            "--agent-info", json.dumps({"name": "fake", "version": "9.9.9"}),
+        ),
+        workspace=workspace,
+        timeout=30.0,
+    )
+    assert report.ok is True
+    assert report.turn == 1
+    assert report.events >= 2  # the usage event still counts
+    assert report.model == "fake-model-1"
+    assert report.reported_version == "9.9.9"
+    data = report.to_dict()
+    assert data["model"] == "fake-model-1"
+    assert data["reported_version"] == "9.9.9"
+
+
+async def test_smoke_model_is_none_when_the_harness_reports_none(tmp_path):
+    workspace = tmp_path / "fixture-ws"
+    workspace.mkdir()
+    report = await run_smoke(
+        "claude",
+        argv=_fake_argv("--profile", "success", "--initial-mode", "acceptEdits"),
+        workspace=workspace,
+        timeout=30.0,
+    )
+    assert report.ok is True
+    assert report.model is None
+    assert report.reported_version is None
+    data = report.to_dict()
+    assert data["model"] is None and data["reported_version"] is None
+    assert {"harness", "binary", "version", "auth", "elapsed_sec", "turn", "events",
+            "ok", "detail", "skipped"} <= data.keys()
+
+
+async def test_smoke_model_falls_back_to_the_adapters_reported_model(tmp_path):
+    workspace = tmp_path / "fixture-ws"
+    workspace.mkdir()
+    report = await run_smoke(
+        "claude",
+        argv=_fake_argv("--profile", "config-options", "--initial-mode", "acceptEdits"),
+        workspace=workspace,
+        timeout=30.0,
+    )
+    assert report.ok is True
+    assert report.model == "fake-small"
+
+
 async def test_missing_harness_is_an_explicit_skip(tmp_path, monkeypatch):
     class Missing:
         runtime_id = "claude"
@@ -105,6 +164,7 @@ async def test_missing_harness_is_an_explicit_skip(tmp_path, monkeypatch):
     assert report.skipped is True
     assert report.ok is False
     assert report.detail == "not installed or unavailable"
+    assert report.model is None and report.reported_version is None
 
 
 def test_fake_agent_script_has_no_package_imports():

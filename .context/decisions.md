@@ -2550,6 +2550,11 @@ Architecture, decisions, discoveries, and conventions are committed. Current tas
 - Missing binaries produce explicit per-harness skipped reports so an `all`
   sweep remains attributable without turning local installation gaps into
   product failures. The opt-in gate remains absent from CI.
+- (#651, 2026-12-04) The report's `model` comes from the turn's observed
+  `usage_update` first, then the adapter's session model option; it is never
+  guessed from the manifest or a requested model. `reported_version` (handshake
+  `agentInfo.version`) stays separate from the discovery `version`. Unknown
+  values stay `None`, and no extra prompt is sent to learn them.
 
 ## 2026-09-26 — Harness matrix is a persisted eval artifact
 
