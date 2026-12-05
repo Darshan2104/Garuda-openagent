@@ -431,6 +431,18 @@ def init_proposal(catalog, *, models: dict[str, str] | None = None,
     elif "confinement" in harness_config:
         lines.append(f"note: {', '.join(_NO_EDITS_ROLES)} are no-edits roles confined by "
                      f"{harness_config['confinement']['image']} (harnesses.{thinker}.confinement)")
+    else:
+        # A no-edits role on an external (ACP) harness runs read-only, which Garuda
+        # enforces only inside a Docker confinement image; without one it is refused
+        # at launch (workspace.readonly_unenforced). Say so before the first run does.
+        kinds = {m.runtime_id: m.kind.value for m in catalog.registry.manifests}
+        for harness in dict.fromkeys(role["harness"] for role in roles.values()):
+            confined = [name for name, role in roles.items() if role["harness"] == harness
+                        and role.get("write_policy") == "no-edits"]
+            if confined and kinds.get(harness) == "acp":
+                lines.append(f"note: {', '.join(confined)} are no-edits roles; on {harness} they run "
+                             f"only with a Docker confinement image (harnesses.{harness}.confinement"
+                             ".image), otherwise they are refused at launch")
     return doc, lines + notes
 
 

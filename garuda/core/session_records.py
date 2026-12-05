@@ -420,8 +420,27 @@ class BoundedSessionRecords(ReadOnlySessions):
         finally:
             os.close(root_fd)
 
-    def resolve_ref(self, reference: str) -> str:
-        """Select an id/prefix/latest without following session directory links."""
+    def _named_in_project(self, name: str, workspace, listed) -> str | None:
+        """The session ``name`` marks in ``workspace``'s project, else None; never allocates."""
+        from garuda.core.project_identity import ProjectIdentityError, session_for_name
+
+        try:
+            identity = self._resolution_identity(workspace, read_only=True)
+        except ProjectIdentityError:
+            return None  # no project key yet, so no session has a name in it
+        named = session_for_name(self.root, identity.project_id, name)
+        if named is None or named not in listed:
+            return None
+        if not self._in_project(self.load_meta(named), identity.project_id, identity.path):
+            raise RecordError("selected session does not belong to the authorized project")
+        return named
+
+    def resolve_ref(self, reference: str, *, workspace=None) -> str:
+        """Select an id/name/prefix/latest without following session directory links.
+
+        With ``workspace``, a session name is looked up within that project, as
+        :meth:`resolve_for_inspection` does: after an exact id, before a prefix (#661).
+        """
         validate_session_ref(reference)
         directory = None
         names = []
@@ -442,6 +461,9 @@ class BoundedSessionRecords(ReadOnlySessions):
                 os.close(directory)
         if reference != "latest":
             matching = [name for name in names if name == reference]
+            if not matching and workspace is not None:
+                named = self._named_in_project(reference, workspace, names)
+                matching = [named] if named else []
             if not matching:
                 matching = [name for name in names if name.startswith(reference)]
             if len(matching) != 1:

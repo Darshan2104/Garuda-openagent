@@ -1216,14 +1216,16 @@ async def test_shared_acp_launch_binds_the_compiled_role_and_complete_wire_reque
                                     "chars": len(wire_text)}]
 
 
-@pytest.mark.parametrize("reference", ["diagnostic-cli", "latest"])
+@pytest.mark.parametrize("reference", ["diagnostic-cli", "latest", "diag-name"])
 def test_selected_diagnostics_use_the_public_cli_without_execution_setup(tmp_path, monkeypatch, capsys, reference):
     from garuda.core.events import EventStore, EventType
     from garuda.core.failure_evidence import DIAGNOSTIC_DIR
 
     store = SessionStore(tmp_path / "sessions")
     monkeypatch.setenv("GARUDA_SESSIONS_DIR", str(store.root))
-    store.begin("diagnostic-cli", task="not exported", model="m", agent="a", workspace=str(tmp_path))
+    monkeypatch.chdir(tmp_path)  # a session name is looked up in this project (#661)
+    store.begin("diagnostic-cli", task="not exported", model="m", agent="a", workspace=str(tmp_path),
+                name="diag-name")
     foreign = SessionStore(tmp_path / "foreign")
     foreign.begin("foreign", task="t", model="m", agent="a", workspace=str(tmp_path / "other"))
     foreign.update_meta("foreign", {"updated_at": "9999-01-01"})
@@ -1257,7 +1259,9 @@ def test_selected_diagnostics_use_the_public_cli_without_execution_setup(tmp_pat
 
 @pytest.mark.parametrize("flags", [["--max-turns", "1"], ["--deadline-sec", "0"],
                                    ["--deadline-sec", "nan"], ["--max-run-tokens", "5000"],
-                                   ["--max-run-cost-usd", "1"]])
+                                   ["--max-run-cost-usd", "1"],
+                                   # #661: never dropped silently on an ACP run
+                                   ["--mcp-config", "broken-mcp.json"]])
 def test_bg_run_runtime_acp_refuses_limits_at_admission(tmp_path, monkeypatch, capsys, flags):
     """#712: `--bg` refuses an unenforceable ACP limit before queueing, with the
     foreground run's message, instead of queueing a session that later fails."""
@@ -1377,3 +1381,17 @@ async def test_bg_worker_refusal_settles_a_classifier_routed_session(tmp_path, m
     assert (meta["state"]["work"], meta["state"]["outcome"]) == ("stopped", "refused")
     assert meta["background_refusal"] == "run.acp_limit_unenforceable"
     assert "--max-turns" in meta["refusal_reason"] and "'fakeacp'" in meta["refusal_reason"]
+
+
+def test_inspect_of_an_unknown_runtime_is_one_clean_error_line(tmp_path, monkeypatch, capsys):
+    """It printed `Error: "unknown runtime 'nope'"` (a KeyError repr) on stdout,
+    which also corrupted `--json` output."""
+    for extra in ([], ["--json"]):
+        monkeypatch.setattr(sys, "argv", ["garuda", "runtime", "inspect", "nope",
+                                          "--workspace", str(tmp_path), *extra])
+        with pytest.raises(SystemExit) as stop:
+            main()
+        captured = capsys.readouterr()
+        assert stop.value.code == 2
+        assert captured.out == ""
+        assert captured.err == "Error: unknown runtime 'nope'; `garuda runtime list` shows the runtimes\n"

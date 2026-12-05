@@ -389,6 +389,10 @@ class FlowExecutionService:
     def _original_check_authority(cls, resolved, workspace, source_facts, permissions, request, saved):
         """Return the check authority that equals the one the stopped flow saved.
 
+        The request binds the exact bytes of the configuration files its checks
+        were resolved from, so any edit to them refuses (the design's source
+        identity); the refusal names the file that changed (#661).
+
         Requests saved before #768 bound the check ceiling to the directory the
         flow was started from. Such a flow resumes only from that same directory,
         where the same request is reproduced exactly; any other difference is a
@@ -403,11 +407,22 @@ class FlowExecutionService:
             legacy = cls._freeze_checks(resolved, workspace, source_facts, legacy_permissions)
             if legacy is not None and legacy.identity == saved["request"]:
                 return legacy_permissions, legacy
+        binding = saved.get("binding")
+        if not isinstance(binding, dict):
+            # Saved before the request kept its parts: the cause cannot be named,
+            # and the flow may predate the #768 workspace binding.
+            raise engine.FlowStopped(
+                "flow.verification_reconciliation_required",
+                "the stopped flow's check request changed (its checks, their configuration "
+                "sources or the check permission ceiling). A checked flow started before checks "
+                "were bound to the flow workspace resumes only from the directory it was "
+                "started in")
+        changes = request.changes_since(binding) or ["its check request changed"]
         raise engine.FlowStopped(
             "flow.verification_reconciliation_required",
-            "the stopped flow's check request changed (its checks, their configuration sources "
-            "or the check permission ceiling); a checked flow started before checks were bound "
-            "to the flow workspace resumes only from the directory it was started in")
+            "the stopped flow's checks run only under the configuration they started with, "
+            f"and since then {'; '.join(changes)}. Restore what changed and run `garuda flow "
+            "resume` again, or start the flow again to run it under the new configuration")
 
     @staticmethod
     def _validate_checks(checks: tuple[str, ...]) -> None:
