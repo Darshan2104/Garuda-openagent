@@ -658,6 +658,605 @@ Click a problem to see the fix.
     to the new key with their names; any others keep their old id and still
     resolve by full ID.
 
+## Error and stop codes
+
+Every refusal, failure and stop Garuda reports carries a stable code such as
+`flow.step_silent`. Codes are the contract: tools and tests match the code, never
+the message. This index lists every code the package can emit, grouped by area.
+A test (`tests/test_docs_reference.py`) fails when the code emits one that is
+missing here.
+
+Where a code shows up:
+
+- **CLI**: `Error: CODE: message` on stderr. A refusal before any work starts
+  exits 2; `garuda doctor`, `garuda config check` and `garuda agent check` print
+  `✗ CODE: message` with a `fix:` line and exit 1 on an error.
+- **Sessions**: `garuda sessions show S` prints a failed session's error code;
+  a refused `--bg` run reads `refused` with the code.
+- **Flows**: `garuda flow show FLOW` prints a stopped flow's stop code, its step
+  and, for a failed step, that step session's error code.
+- **Dashboard and JSON-RPC**: the code is in the error body
+  (`error.data.code` for JSON-RPC `-32602`).
+
+The usual next steps are: fix the named configuration key and run again; log
+in with the harness's own CLI; wait for a usage-limit reset (or let
+[quota recovery](cli.md#garuda-recovery-enable) do it); resume a stopped flow with
+`garuda flow resume FLOW`; or, for an integrity guard you should never normally
+see, leave Garuda's session files alone and attach
+`garuda runtime support --session S` to an issue.
+
+`acp.rpc_<number>` is an external harness's own JSON-RPC error number, recorded
+as a session error code when the harness reports one; the message carries the
+harness's text. A Python exception name (for example `RuntimeTimeoutError`) in
+the same place means the harness failed without a numbered error.
+
+### Setup and configuration
+
+| Code | Meaning | What to do |
+|---|---|---|
+| `config.ok` | `garuda doctor` read `garuda.yaml`; the line lists its roles. | Nothing to do. |
+| `config.missing` | `garuda doctor` found no user `garuda.yaml` (`~/.agent/garuda.yaml`), so no roles or flows are configured. Informational. | Run `garuda init` to propose one, or ignore it if you only use native runs. |
+| `config.invalid` | A value in `garuda.yaml` is wrong; the message names the path and the file. Refused at start and reported by `garuda doctor`. | Fix the named path in that file; `garuda config show` prints what Garuda read. |
+| `config.conflict` | Two settings disagree: a role names both `agent` and `profile` differently, a `settings.yaml` key sits in `garuda.yaml`, `harnesses.ID.max_parallel` differs from `capacity.ID` in `settings.yaml`, or `--runtime` or `--model` contradicts the selected role. | Keep each setting in one place: remove the value at the named path (`garuda config migrate` moves settings keys out of `garuda.yaml`), or drop the contradicting flag. |
+| `config.unsupported_version` | The `version:` in `garuda.yaml` is not one this Garuda reads. | Set `version: 1` in that file. |
+| `config.project_untrusted` | The project `garuda.yaml` asks Garuda to run something (checks, or a `native` model) and you have not trusted this exact file, so those parts are withheld. A warning. | Review and trust it at a terminal with `garuda config trust`. Any edit to the file needs trust again. |
+| `config.project_widening` | The project `garuda.yaml` tried to grant more than your user file: a role `permissions` above `agents.project_ceiling` (in `settings.yaml`), or new `fallback`, `consult` or `approvals.allow` entries. A project may only narrow. | Narrow the value in the project file, or set it in your user `~/.agent/garuda.yaml`. |
+| `config.trust_requires_terminal` | `garuda config trust` or `garuda init --project` ran without an interactive terminal. Trust needs a yes typed in a terminal, so nothing was written (exit 2). | Run the command again in an interactive terminal; `--yes` does not apply to `--project`. |
+| `settings.invalid` | `garuda doctor` found an invalid value in `~/.agent/settings.yaml` (or `GARUDA_GLOBAL_SETTINGS`). Errors from every section are collected with the file, key and a hint; exit 1, and harness probes are skipped. | Fix the named key as the hint says, then rerun `garuda doctor`. |
+| `init.requires_confirmation` | `garuda init` had no terminal to confirm in and `--yes` was not passed, so the proposed `garuda.yaml` was not written (exit 2). | Run it in a terminal, or pass `--yes` to write it without asking. |
+| `mcp.config_invalid` | `garuda mcp list` or `garuda mcp trust` could not read an MCP config file; the message gives the same refusal `garuda run` would (exit 2). | Fix the config file named in the message; `garuda mcp list --no-connect` shows which files were found. |
+| `agent.untrusted_project_code` | A project MCP server is not trusted for this repository. An optional server is skipped with this warning; a run whose agent requires the server (or whose entry is marked required) is refused. | Review the server, then run `garuda mcp trust --workspace W NAME`. |
+| `agent.untrusted_project_language_server` | The project's `settings.yaml` sets `language_servers`, which Garuda reads only from the global settings file, so the entry was ignored. A warning. | Move the `language_servers` entry to `~/.agent/settings.yaml` if you want it. |
+
+### Harnesses and runtimes
+
+| Code | Meaning | What to do |
+|---|---|---|
+| `harness.ok` | The harness is installed and its login check says you are logged in. | Nothing to do. |
+| `harness.cli_missing` | The harness's executable is not installed or not on `PATH`. An error for a harness a role uses, a warning for one used only as a fallback. | Install it as the fix line says, then rerun `garuda doctor`. |
+| `harness.disabled` | The harness is listed in `disabled_runtimes` in `settings.yaml`, so it is not checked and cannot run. A warning. | Remove it from `disabled_runtimes` in `~/.agent/settings.yaml` to use it. |
+| `harness.logged_out` | The harness's own login check (for Codex, `codex login status`) says you are logged out, so the run is refused before it starts (exit 2). A `--bg` session that waited reads `refused` with this code. | Log in with the harness's own CLI (for Codex, `codex login`), then run again. A role with a `fallback:` list moves to the next entry instead. |
+| `harness.login_probe_failed` | The harness's login check command failed, so Garuda cannot tell whether you are logged in. A `garuda doctor` warning, never reported as logged out. | Run the command named in the fix line yourself to see why it failed. |
+| `harness.login_timeout` | The login check did not answer within its timeout (10 seconds in `garuda doctor`). A warning, never reported as logged out. | Run the named command yourself; if it answers, the harness is usable. |
+| `harness.login_unrecognized` | The login check answered with output Garuda does not recognise. A warning, never reported as logged out. | Run the named command yourself and read its answer. |
+| `harness.login_unknown` | The harness has no documented login check, or the last recorded check ended in an unknown state (dashboard Setup page). Informational. | Run the harness once yourself to confirm you are logged in. |
+| `harness.not_checked` | The harness was not probed: no role uses it, its login has not been checked yet (dashboard Setup page), or its version and options are checked only at launch. Informational. | Check it with `garuda doctor --runtime ID`. |
+| `harness.unknown` | `--runtime` (in `garuda run` or `garuda doctor`) names no known harness id or alias. | Use one of the ids the message lists; `garuda runtime list` shows them. |
+| `harness.no_candidate` | A role has a `fallback:` list and no entry could start (each one was missing, logged out, out of quota or lacked the model). | Make at least one entry usable (install it, log in, or wait for its limit to reset), or change the role's `fallback:` list. |
+| `harness.limit_reached` | An external harness (Claude Code or Codex) refused the turn because the account's usage limit is reached. The message gives the reset time when the harness reports one (Claude's is in UTC, for example `the five_hour limit resets at 2026-11-26 15:00 UTC`). It is also the reason a role's `fallback:` chain skips a Codex entry whose limit Garuda has proved exhausted. | A `garuda run` or chat session is never resumed for you: wait for the reset and run again, or use another harness in the role's `fallback:` chain. A Claude flow step does not fail: the flow parks with `flow.quota_wait` and records the reset (`garuda flow show` prints it). It continues without you if quota recovery was enabled before the flow started (`garuda recovery enable`; the hourly tick resumes it about two minutes after the reset), or if it is a `--check` flow (its own `garuda flow run` process waits and then continues). Otherwise, or if that waiting process stopped, run `garuda flow resume FLOW` after the reset; a dashboard flow is resumed from the dashboard once the reset has passed. A Codex step stops with `flow.step_failed`: quota recovery resumes it once Codex's account read shows quota again; without recovery, run `garuda flow resume FLOW` after the reset. |
+| `runtime.selection_refused` | No runtime satisfies the request: an explicit `--runtime` (or an agent's pinned runtime) is not configured or not usable, or no rule, default or native fallback could start. Exit 2; a `--bg` session records the same code. | Read the reasons in the message, check the runtime with `garuda runtime inspect ID` or `garuda doctor --runtime ID`, or choose another with `--runtime`. |
+| `runtime.handoff_external_source` | `garuda runtime handoff` only hands off a session the native runtime owns; this one is owned by an external harness. | Continue it on another runtime with `garuda run --resume S --as RUNTIME -t "..."`, or take it back natively with `garuda runtime reclaim --session S` once the harness has stopped. |
+| `runtime.unknown` | Catch-all failure code for an error Garuda could not classify further. Shows as a turn's failure code or as a cause in `garuda runtime support`. | Read the detail in `garuda sessions show S`. If it does not explain the failure, collect `garuda runtime support --session S` and report it. |
+| `acp.timeout` | A call to an external harness over ACP passed its deadline, for example the startup handshake (`initialize exceeded its 30s deadline`). Recorded as the turn's failure code and as a cause in `garuda runtime support`. In a flow, a silent step is reported as `flow.step_silent` instead. | For a slow start, raise `harnesses.ID.handshake_timeout_sec` in your user `garuda.yaml` (5 to 600). Otherwise run again, or `garuda flow resume FLOW` for a flow step. |
+| `acp.process_exit` | The external harness process exited unexpectedly; the record keeps its exit code and the end of its stderr. | Check the harness on its own (`garuda doctor --runtime ID`, or run its CLI), then run again or `garuda flow resume FLOW`. |
+| `acp.cancelled` | A pending call to the harness was cancelled: the run was stopped (Ctrl-C, a cancel, a flow stop), or the agent ended its turn cancelled, often after Garuda denied an action it asked for. | Nothing if you stopped it. If an action was denied, see `permission.denied`, then run the task again. |
+| `permission.denied` | Garuda's permission broker denied an action the agent requested, and the turn ended. Recorded as a cause (boundary `permission-broker`) in the session's evidence. | Answer approvals where someone can (`garuda chat`, the dashboard, `garuda approvals answer`), or allow the action in the role's or agent's rules if it should be allowed. |
+
+### Roles
+
+| Code | Meaning | What to do |
+|---|---|---|
+| `role.model_not_allowed` | The role's (or a fallback's) `model_id` is not in `harnesses.ID.allowed_models`. Refused before any probe. | Add the model to `harnesses.ID.allowed_models`, or change the role's model. |
+| `role.model_unavailable` | The harness does not offer the role's model this session. A flow step stops with this code and releases its lease and slot. | Pick a model the agent offers (`garuda config check --probe` lists them) or add a `fallback:` entry; for a flow, then `garuda flow resume FLOW`. |
+| `role.options_unproven` | The role sets `model_id`, `effort` or a harness mode on an adapter version for which Garuda has not proven it can set them. | Remove those keys from the role, or use a proven adapter version. |
+| `role.option_missing` | The harness offers no option of that kind (for example effort) for this model in this session. Refused before the prompt. | Remove the option from the role, or choose a model that has it. |
+| `role.option_unavailable` | The value the role sets (effort or mode) is not among those the harness offers for this model; the message lists them and, for a mode, which `permissions` fit. | Use one of the listed values, or another model. |
+| `role.option_not_applied` | Garuda set an option but the harness reports a different value afterwards (for example the model does not support that mode). | Choose a model that supports the option, or the permissions the message suggests. |
+| `role.adapter_mismatch` | The ACP adapter reported a different version at `initialize` than the `--version` Garuda checked before launch, so no option was set and nothing was prompted. | Reinstall a single adapter version so `--version` and the running agent agree. |
+| `role.mode_unknown` | The requested `harness_mode` is not one Garuda knows for that harness, so it cannot check it against the role's permissions. | Use a mode from [A role's harness mode](../guides/configuration.md#a-roles-harness-mode). |
+| `role.mode_exceeds_permissions` | The role's `harness_mode` (or `--harness-mode`) needs more than the role's `permissions` or the step allows; a no-edits step allows only modes that cannot write. Refused before launch. | Pick a mode that fits (see [A role's harness mode](../guides/configuration.md#a-roles-harness-mode)), or raise the role's `permissions`. |
+| `role.mode_needs_role` | `--harness-mode` was given without a role. | Add `--role NAME`, or drop `--harness-mode`. |
+| `role.mode_unenforced` | Before the first prompt, the mode the harness reports needs more permission than the run allows, or the harness reports no mode or one Garuda cannot classify. | Use a proven adapter version (the message names them), or give the role `permissions` that cover the reported mode. |
+| `role.workspace_unsupported` | A role on an external harness cannot run in a non-local `--workspace-kind` (sandbox, tmux, docker or remote), because those flags do not confine an external harness. A `fallback:` chain skips such entries with this reason. | Run that role with the local workspace kind (read-only roles get Docker through `harnesses.ID.confinement.image`), or use a native role. |
+| `role.start_failed` | The role's harness could not start (for example logged out or timed out). A role is bound to its harness, so no other runtime is used. A flow step stops with this code and releases its lease and slot. | Fix the cause in the message (log in, install, raise the handshake timeout), then run again or `garuda flow resume FLOW`. |
+| `agent.field_unsupported` | A role on an external harness names an agent with a field the harness cannot honour (only effort, permission mode and added instructions pass; for example `tools.mcp`, `model.binding`, `instructions.mode: replace` or `output.schema` are refused), or sets `permissions.mode` on an adapter that cannot select modes. | Remove the named fields from that agent, give the role a separate agent, or run the role on the native harness. See [A role's agent](../guides/configuration.md#a-roles-agent). |
+
+### Agent definitions
+
+| Code | Meaning | What to do |
+|---|---|---|
+| `agent.ok` | `garuda agent check` resolved the definition; the message shows its `extends` chain. | Nothing to do. |
+| `agent.not_found` | No agent with that name, no file at that path, or an agent the definition `extends` is missing. | Check the name with `garuda agent list`, or the path to the file. `garuda/build` is always the packaged agent. |
+| `agent.invalid` | Fallback code when a role's agent definition is refused without a more specific code. Every current definition error carries its own code, so you should not normally see it. | Run `garuda agent check NAME` for the specific diagnostic. |
+| `agent.invalid_name` | The agent reference is not a valid name: empty, absolute, containing `..` or a backslash, or with an unknown namespace. | Use a plain name, or `garuda/`, `user/` or `project/NAME`. |
+| `agent.unsupported_version` | The definition's `version:` is not one this Garuda reads. | Set `version: 1`. |
+| `agent.unknown_field` | A field that does not exist, often a typo such as `limits.max_turn`. | Remove or rename it; `garuda agent show garuda/build` lists the real fields. |
+| `agent.unsupported_field` | A recognised field that is not supported yet, such as `hooks:` or `write_policy:`. It is refused rather than ignored. | Remove it: use settings hooks, or set `write_policy` on a role. |
+| `agent.invalid_value` | A field has the wrong type or a value outside its choices (the message says which), a rule list is malformed, or the definition is not a mapping or not a regular file. | Fix the value at the named path; `garuda agent show NAME` lists the fields. |
+| `agent.invalid_budget` | The context numbers do not add up (output reserve plus safety margin do not fit `context.max_tokens`), or a deadline is not positive. | Adjust the named budgets so they fit. |
+| `agent.invalid_yaml` | The definition's YAML has more than 64 aliases or is nested more than 16 levels deep. | Simplify the YAML (fewer aliases, less nesting). |
+| `agent.too_large` | The definition file is over 256 KiB. | Keep the definition under 256 KiB. |
+| `agent.ambiguous_instructions` | A Markdown definition has both a body and `instructions.text`. | Use either the Markdown body or `instructions.text`. |
+| `agent.instruction_file_missing` | A file listed in `instructions.files` does not exist. | Create the file, or remove it from the list. |
+| `agent.path_escapes` | The definition file, an `instructions.files` entry or the `output.schema` path resolves outside the agent's directory or repository, or is a symlink. | Keep the path inside the agent's own directory or repository, as a regular file. |
+| `agent.extends_cycle` | The `extends` chain leads back to an agent already in it. | Break the cycle at the named path; to build on a packaged agent, extend `garuda/NAME`. |
+| `agent.extends_too_deep` | The `extends` chain is longer than four levels. | Flatten the chain to at most four levels. |
+| `agent.unknown_tool` | `tools.add` names a tool that is not registered. | Use a registered tool name. |
+| `agent.unknown_tool_option` | `tools.options` sets an option the tool does not declare, or options for a tool that takes none. | Use an option the tool declares; `garuda agent show` lists them. |
+| `agent.unknown_skill` | `skills.include` names a skill Garuda cannot find. | Add the skill, or remove it from `skills.include`. |
+| `agent.unknown_subagent` | `tools.subagents` names an agent that does not exist. | Define the agent, or remove it from `tools.subagents`. |
+| `agent.unknown_mcp_server` | `tools.mcp` names a server that no MCP config defines. | Configure the server, or remove it from `tools.mcp`. |
+| `agent.mcp_tools_unknown` | The agent uses MCP servers whose tools are known only to a running server, so `garuda agent check` cannot list them. Informational. | Start a run (or `garuda mcp list`) to see the tools those servers provide. |
+| `skill.tool_not_granted` | A skill the agent loads names tools in `allowed-tools` that the agent does not have. A warning; `allowed-tools` is advisory. | Grant those tools to the agent, or expect the skill to work without them. |
+| `agent.project_widening` | A project agent asked for more permission than `agents.project_ceiling` allows. | Lower the permissions in the project file, or pass `--permission-mode` for one run. |
+| `agent.required_gate` | A project agent tried to turn off `completion.verifier`, or the acceptance contract in `eval` or `rigorous` mode. | Set it in your user agents, or pass a flag for one run. |
+| `agent.legacy_warning` | A legacy profile (no `version:`) has a key that version 1 reads differently or ignores. A warning from `garuda agent check`. | Fix the key, or run `garuda agent migrate PATH` to see the version 1 form. |
+| `agent.migrate_changes_behaviour` | `garuda agent migrate PATH --write` found that the version 1 form would behave differently, so it wrote nothing (exit 2). The preview lists each `changes behaviour` line. | Edit the file by hand using the preview, or keep the legacy file, which still works. |
+| `agent.migrate_conflict` | The file changed between `garuda agent migrate` reading it and writing it, so nothing was replaced. | Run `garuda agent migrate PATH --write` again. |
+| `agent.narrow_refused` | SDK only: `AgentSpec.narrow(...)` was asked for something looser than the spec (a looser permission mode, more tools, wider MCP, subagent or domain allowances, larger budgets, or a disabled check). | Pass only stricter values to `narrow`; write a separate definition for a looser agent. |
+| `agent.instructions_too_large` | The agent's instructions and skills alone are over `memory.max_total_chars`, after memory and context were trimmed. A version 1 definition is refused; a legacy profile logs a warning. | Shorten the instructions, or raise `memory.max_total_chars`. |
+| `agent.prompt_over_budget` | The instructions and skills alone do not fit the model's token budget (`context.max_tokens` minus the output reserve and safety margin), after memory and context were trimmed. A version 1 definition is refused. | Shorten the instructions or skills, or raise `context.max_tokens`. |
+| `memory.truncated` | A memory file is longer than `memory.max_chars` (default 8,000), so only its first part reaches the model. Shown by `garuda agent prompt NAME`. | Shorten the file, or move detail into files the agent can read. |
+| `memory.trimmed` | The whole prompt was over `memory.max_total_chars` or the model's token budget, so a section (the context pack first, then notes, then project memory) was shortened or dropped. Shown by `garuda agent prompt NAME`. | Shorten that file, or raise `memory.max_total_chars`. |
+| `memory.path_escapes` | A project memory file (`memory.project`) is an absolute or `..` path, resolves outside the workspace, or is an unreadable symlink. A version 1 agent is refused; a legacy profile skips the file with this diagnostic. | Point `memory.project` at a file inside the repository. |
+| `agent.output_schema_invalid` | The `output.schema` file is not a valid JSON Schema object, or a node in it has the wrong shape. | Fix the schema file named by the path. |
+| `agent.output_schema_unsupported` | The schema uses a keyword Garuda refuses rather than ignores: `format`, `pattern`, `patternProperties`, `content*`, `$id`, `$anchor` or `$dynamic*`. | Remove the keyword; see [Structured output](../guides/agents.md#structured-output). |
+| `agent.output_schema_ref` | A `$ref` leaves the file, does not resolve, or points into data such as `default`, `examples`, `const` or `enum`. | Use only same-file references to schema nodes (`#/$defs/...`). |
+| `agent.output_schema_too_large` | The schema is over 64 KiB, 32 levels deep or 64 references. | Shrink the schema (size, depth, references). |
+| `agent.output_invalid` | The agent's final `result` still did not match its `output.schema` after two repair turns, so the run failed and returned no output. | Tell the agent in its instructions what the result must look like, or relax the schema. |
+
+### Subagent delegation
+
+| Code | Meaning | What to do |
+|---|---|---|
+| `agent.subagent_not_allowed` | The agent asked `invoke_subagent` for an agent that is not in its `tools.subagents` list (or the list is empty). Returned to the model as a refused tool result. | Add the agent to `tools.subagents` if it should be allowed. |
+| `agent.delegation_too_deep` | The subagent would nest more than two levels deep. Returned to the model as a refused tool result. | Nothing to configure; the limit is fixed. Let the parent do that part of the work itself. |
+| `agent.delegation_exhausted` | The run's subagent tree has already started its eight children (every child in a batch counts). Returned to the model as a refused tool result. | Nothing to configure; start a new run for further delegated work. |
+| `agent.delegation_busy` | A subagent is already running; a run starts one child at a time. Returned to the model as a refused tool result. | Nothing; the agent can delegate again when the running child finishes. |
+| `agent.delegation_deadline` | The run's deadline passed before, or while, the child was prepared. Returned to the model as a refused tool result. | Raise `--deadline-sec` (or `limits.deadline_sec`) if the work needs longer. |
+
+### Memory notes
+
+| Code | Meaning | What to do |
+|---|---|---|
+| `agent.notes_unavailable` | `memory.notes: propose` cannot work: cross-process file locking or the redaction gate is missing (the definition is refused), the `remember` tool was called without notes enabled, or the proposal could not be stored. | Remove `memory.notes: propose` on a platform without file locking; for a storage error, make the session store (`~/.agent/sessions` or `GARUDA_SESSIONS_DIR`) writable. |
+| `memory.empty` | The agent called `remember` with no text. Refused tool result. | Nothing; the agent should send the note text. |
+| `memory.too_long` | A note, or your edit in `garuda memory review`, is empty or over 500 characters. | Keep the note to 1-500 characters. |
+| `memory.secret_shaped` | The note, or your edit, looks like it contains a secret, so nothing was recorded. | Reword it without the secret. |
+| `memory.invalid_scope` | `remember` was called with a scope other than `user` or `project`. | Use `user` or `project`. |
+| `memory.invalid_action` | `remember` was called with an action other than `propose` or `search`. | Use `propose` or `search`. |
+| `memory.limit` | The task already recorded ten proposals (its subagents share the count). | Review them with `garuda memory review`; a new task can propose more. |
+| `memory.invalid_provenance` | A proposal's evidence, sources, `supersedes` or `expires_at` is malformed or secret-shaped: more than eight sources, a path outside the workspace, or `supersedes` naming a note that is not accepted in the same project and scope. | Fix the named field in the proposal. |
+| `memory.source_refused` | The permission policy does not allow reading a source the proposal references, so no source was read. | Drop that source, or allow reading it in the agent's rules. |
+| `memory.source_unavailable` | Garuda could not fingerprint a referenced source (for example it does not exist). | Reference a file that exists in the workspace. |
+| `memory.invalid_budget` | A note search asked for `max_chars` outside 256-4000 or `limit` outside 1-10. | Use values in range (`garuda memory search QUERY --max-chars N --limit N`). |
+| `memory.invalid_query` | A note search query is over 200 characters or contains no word. | Search with 1-200 characters that include a word. |
+| `memory.invalid_proposal` | The proposal id is not a 32-character hex id. | Use an id shown by `garuda memory list`. |
+| `memory.unknown_proposal` | No proposal with that id exists in this project. | Check `garuda memory list`. |
+| `memory.not_pending` | The proposal was already accepted or rejected. | Nothing; it is decided. |
+| `memory.foreign_project` | The proposal, its directory or the run's workspace belongs to another project. | Run `garuda memory` from the project the note was proposed in, or pass `--workspace`. |
+| `memory.symlink_target` | The memory file (`~/.agent/memory.md` or `.agent/memory.md`) or its directory is a symbolic link, leaves the project or cannot be opened, so the note was not written or the file was not loaded. | Replace the link with a regular file inside the project. |
+| `memory.stale` | The proposal changed after it was shown, its record does not match its digest or filename, or the target of an interrupted acceptance changed. Integrity guard. | Run `garuda memory review` again. If it repeats, do not edit Garuda's session files; collect `garuda runtime support --session S` and report it. |
+| `memory.unavailable` | The proposal store or an accepted note could not be read safely (a symlinked or non-directory store, unreadable records, or an unconfirmed project identity). Integrity guard. | Do not edit Garuda's session files; collect `garuda runtime support --session S` and report it. |
+
+### Sessions, approvals, leases and capacity
+
+| Code | Meaning | What to do |
+|---|---|---|
+| `session.not_found` | The `--resume` reference (or `params.resume` over `garuda serve`) matches no session. | Run `garuda sessions` and pass the full id, a longer prefix, a name, or `latest`. |
+| `session.as_needs_resume` | `--as RUNTIME` was given without `--resume`. | Add `--resume S`. |
+| `session.live_owner` | The session you are resuming is still running. | Wait for it, or stop it with `garuda sessions cancel S`, then resume. |
+| `session.name_taken` | `--name` is already used by another session in this project. | Choose another name. |
+| `session.tag_unknown` | `--with NAME` or `--with-id ID` names no session (for `--with`, in this project). | Check the name or id with `garuda sessions`. |
+| `session.cross_project_context_denied` | `--with` or `--with-id` names a session of another project, and sharing it was not granted. | Use `--with-id ID --allow-cross-project-context`, or confirm when asked at a terminal. |
+| `session.tag_unsafe` | The name record of a tagged session is unsafe (a symlink or a malformed marker). Integrity guard. | Do not edit Garuda's session files; collect `garuda runtime support --session S` and report it. |
+| `session.project_identity` | Garuda could not settle the project identity: a `--name` is invalid (lowercase letters, digits and `-`, at most 48 characters), no automatic name was free, or the project key is unreadable or malformed. | Fix the session name. For a key error, do not edit Garuda's session files; collect `garuda runtime support --session S` and report it. |
+| `session.project_key_missing` | The key that names your projects (`.identity/key` in the session store) is gone, but saved sessions already use it, so every run refuses. | Stop any running sessions, then run `garuda doctor --recover-project-ids`. |
+| `approval.not_found` | `garuda approvals answer` found no parked approval with that id for the session. | List the current ones with `garuda approvals list S`. |
+| `approval.answered` | That approval already has an answer or a decision (from the terminal, the dashboard or an earlier command). | Nothing; the first answer stands. |
+| `approval.stale_request` | With `--digest`, the pending request is no longer the one you were shown. | Run `garuda approvals list S` again and answer the current request. |
+| `approval.expired` | The approval is past its expiry and has been denied. | Nothing to answer. To give background steps more time, set `approvals.park_timeout_sec` in `~/.agent/garuda.yaml` (30 to 86400). |
+| `approval.owner_gone` | The run that parked the approval has exited, so no one would act on an answer. | Nothing to answer; `garuda runtime recover --session S` withdraws it. |
+| `approval.invalid_id` | The approval id could leave the approvals directory, so it was refused before any file was touched. | Copy the id exactly from `garuda approvals list S`. |
+| `approval.refused` | The request file was modified, belongs to another session, or could not be read, so no answer was written. Integrity guard. | Do not edit Garuda's session files; collect `garuda runtime support --session S` and report it. |
+| `approval.unavailable` | The session's approvals directory could not be used (it is not owner-only, or an OS error occurred). | Make the session store owner-only (`chmod 700`) and writable, then answer again. |
+| `lease.held` | `garuda doctor`: a running session holds the lease on that workspace. Informational. | Wait for that session, or stop it; start yours with `--isolation worktree` meanwhile. |
+| `lease.overdue` | The lease is past its expiry, but its owner process is still running. A warning. | Wait for the owner, or stop that session. |
+| `lease.stale` | The lease's owner is dead (for example killed with `kill -9`, or its terminal closed). | Run `garuda runtime recover --session S`; it releases the lease once it proves no descendant survives. For a flow, `garuda flow resume FLOW` does the same. |
+| `lease.unknown` | Garuda cannot tell whether the lease's owner pid is alive. A warning. | Check that pid yourself; use `--isolation worktree` meanwhile. |
+| `lease.quarantined` | A session kept its lease on purpose because its cleanup or a phase was not reconciled. Recovery cannot release it. | See `garuda sessions show S`; use `--isolation worktree` (or `--no-edits`) meanwhile. |
+| `lease.unreadable` | A lease record could not be read; a corrupt lease blocks its workspace. A `garuda doctor` warning. | Do not delete lease records by hand; collect `garuda runtime support --session S` for the holding session and report it. |
+| `capacity.held` | `garuda doctor`: a running process holds a runtime capacity slot. Informational. | Nothing; the slot frees when its owner ends. |
+| `capacity.stale` | A capacity slot's owner is dead. | Run `garuda runtime recover --session S`; it releases the slot once no descendant survives. |
+| `capacity.retained` | A slot is not released automatically: its owner quarantined it, it is bound to a queued session or loaned, or its owner's liveness is unknown. A warning; the reason is in the message. | See `garuda sessions show S`; a queued session can be removed with `garuda sessions cancel S`. |
+| `capacity.unavailable` | A dashboard flow or role run was refused at start because its runtime had no free capacity slot; nothing was launched. | Wait for a running session to finish, or raise `capacity` in `~/.agent/settings.yaml`. |
+| `capacity.unreadable` | The capacity records could not be read; a corrupt record blocks its runtime. A `garuda doctor` warning. | Do not delete capacity records by hand; collect `garuda runtime support --session S` and report it. |
+
+### Serve, dashboard and recipes
+
+| Code | Meaning | What to do |
+|---|---|---|
+| `agent.inline_over_http` | A `garuda serve` or dashboard request sent a definition (`agent_file`, `agent_spec`, `definition` or a non-name `agent`). JSON-RPC `-32602` with the code in `error.data.code`; nothing is queued. | Select an agent by name instead. |
+| `agent.not_allowed` | The requested agent is not one the server's `--allow-agent` list allows. JSON-RPC `-32602` with the code in `error.data.code`. | Use an allowed agent, or restart the server with `--allow-agent NAME`. |
+| `serve.launch_override_refused` | The server was started with `--allow-agent` or `--permission-ceiling`, so a request may not change `workspace`, `workspace_kind`, `docker_host`, `docker_image`, `agents_dir` or `mcp_config`. JSON-RPC `-32602`; nothing is queued. | Drop the field, repeat the configured value, or restart the server with the setting you want. |
+| `mode.invalid` | A `garuda serve` request's `params.mode` is not `interactive`, `eval`, `rigorous`, `readonly` or `standard`. JSON-RPC `-32602`. | Send one of those values, or omit `mode` to use the agent's own. |
+| `model.invalid` | `params.model`, `params.reasoning_model` or `params.collection_model` is present but not a non-empty string. JSON-RPC `-32602`. | Send a model name, or omit the field. |
+| `params.invalid` | A `garuda serve` request's `params` is not an object, `params.no_collection` is not a boolean, or the `sessions` method's `limit` is not an integer of at least 1. JSON-RPC `-32602`. | Fix the named parameter. |
+| `recipe.not_found` | `garuda recipe run` found no recipe file at that path. | Check the recipe path. |
+| `recipe.unreadable` | The recipe file exists but could not be read. | Check the path and the file's permissions. |
+| `recipe.invalid` | The recipe has an unknown key, an empty `steps` list, a step without `agent` or `prompt`, an unknown `mode`, a `{{name}}` that is not a declared parameter, or is not valid YAML. Checked before anything runs. | Fix the field the message names. |
+| `recipe.agent_not_found` | A recipe step names an agent that does not exist. | Check the names with `garuda agent list`. |
+| `recipe.param_missing` | A declared parameter has no value and no `default`. | Pass `--param NAME=VALUE`, or give it a `default`. |
+| `recipe.param_unknown` | A `--param` is not declared under `parameters`. | Declare it in the recipe, or drop the flag. |
+
+### Flow start and configuration
+
+These refusals come before a flow's first step. The CLI prints `Error: CODE: message` and exits 2.
+
+| Code | Meaning | What to do |
+|---|---|---|
+| `flow.unknown` | No flow with that name is available here (packaged, user or project `garuda.yaml`). The dashboard reports it when a starter's flow is gone. | Run `garuda flow list` for the names, or define the flow under `flows:` in `garuda.yaml`. |
+| `flow.missing_roles` | The flow names roles that your `garuda.yaml` does not define. The message lists them. | Define the missing roles in `garuda.yaml`; `garuda init` proposes them. |
+| `flow.limits_invalid` | A step's `limits.deadline_min`, `silence_min` or `tool_silence_min` is not a positive number. Loading `garuda.yaml` normally refuses this first as `config.invalid`. | Fix the named `limits` key in `garuda.yaml`, then run the flow again. |
+| `flow.long_run_invalid` | A step's `long_run` has a key that is not a positive number, or `session_hours` longer than `max_hours`. Loading `garuda.yaml` normally refuses this first as `config.invalid`. | Fix the named `long_run` key in `garuda.yaml`, then run the flow again. |
+| `flow.long_run_unsupported` | The step sets `long_run` but its role runs on the native harness; the turn loop is for external (ACP) steps only. | Give the step an ACP role, or remove `long_run` from it. |
+| `flow.isolation_invalid` | The flow's `isolation` is not `shared` or `worktree`. Loading `garuda.yaml` normally refuses this first as `config.invalid`. | Set `isolation: shared` or `isolation: worktree` on the flow. |
+| `flow.isolation_resume` | Internal guard: a resume was asked to change the flow's isolation. A resumed flow keeps the workspace it ran in, and `garuda flow resume` has no `--isolation` flag. | Nothing; resume without changing isolation. If you see it, collect `garuda runtime support --session FLOW` and report it. |
+| `flow.retries_unsupported` | A step sets `retries`, but the flow runs checked (`--check` or a checked dashboard start), as a dashboard run parent or queued run, or under quota recovery. Their evidence assumes a stopped attempt ends the run. | Remove `retries` from the flow, or run it without `--check`. |
+| `flow.check_request_invalid` | The selected checks, or the configuration files they come from, do not fit the bounded check request: at most 16 commands of at most 2048 characters each. | Pass fewer or shorter `--check` commands, or trim `checks:` in `garuda.yaml`. |
+| `flow.verification_unavailable` | `--check` was given (or a checked dashboard flow has trusted checks), but flow checks need the Linux supervisor and this host is not Linux. Nothing ran. | Run the checked flow on Linux, or run it without `--check`. |
+| `flow.session_exists` | Internal guard: the new flow's session directory already exists, so Garuda refuses to reuse it. | Run the flow again (a new session ID is used). If it repeats, collect `garuda runtime support` and report it. |
+| `flow.session_not_found` | `garuda flow show`, `resume`, `export` or `rollback` found no flow session for that ID, prefix or `latest` in this project. | Use the `flow_session` ID that `garuda flow run` printed, or pass `--workspace` for the project it ran in. |
+| `flow.session_unresolved` | The flow reference could not be looked up: usually a prefix that matches more than one session, or a session store Garuda cannot read. Exit 2. | Pass a longer prefix or the full flow ID. If the store is unreadable, check the permissions of `~/.agent/sessions`. |
+| `flow.not_a_flow` | The ID names a session that is not a flow, for example one flow step's session. | Pass the parent flow's ID from `garuda flow run` output or `garuda sessions`. |
+| `flow.export_unavailable` | `garuda flow export` could not read the flow's trajectory records. Exit 2, nothing written. | Check `garuda flow show FLOW`; if its records are unreadable, collect `garuda runtime support --session FLOW` and report it. |
+| `flow.export_failed` | `garuda flow export --out FILE` could not write the file, for example a missing directory, no permission, or a symlink at that path (it is never followed). Exit 2. | Choose a writable path that is not a symlink, or use `--out -` for standard output. |
+| `flow.not_resolved` | The dashboard Flows page could not resolve this flow's roles, so it cannot be previewed or started. | Run `garuda config show` and `garuda init` to define the roles, then reload the page. |
+| `flow.project_source` | Dashboard notice: this flow comes from the project's `garuda.yaml`, not your own configuration, and may not be trusted. | Review the flow's steps before starting it; trust the file with `garuda config trust` if you accept it. |
+| `task.missing` | No task was given: `-t/--task` and `-f/--file` are both missing or blank. Over JSON-RPC, `params.task` is missing or blank (error -32602). | Pass `-t "..."` or `-f FILE`, or send a non-empty `task`. |
+| `task.file_unreadable` | The file given with `-f/--file` could not be read. Exit 2, nothing started. | Check the path and its permissions. |
+
+### Flow step stops
+
+A step stop ends the run with `[garuda] flow stopped: ...`, exit 3 (143 after SIGTERM), and a JSON line with the flow ID and `code`. `garuda flow show FLOW` prints the stop code.
+
+| Code | Meaning | What to do |
+|---|---|---|
+| `flow.step_failed` | The step's session failed. The stop carries the step session's own cause. With `retries` the step runs again first. | Read the cause in `garuda flow show FLOW` or `garuda sessions show STEP`, fix it, then `garuda flow resume FLOW`. |
+| `flow.output_missing` | The step did not end with the `<garuda-artifact type="...">` block a later step needs, and the repair turn did not supply it. | Give the role an agent that ends with that block, then `garuda flow resume FLOW`. |
+| `flow.artifact_malformed` | The step's answer has an unclosed `<garuda-artifact>` block or a stray closing tag; the message names the line. | Ask the role's agent to close each block once, then `garuda flow resume FLOW`. |
+| `flow.artifact_too_large` | An artifact the step produced is over the size limit after redaction. | Ask the role for a shorter artifact, then `garuda flow resume FLOW`. |
+| `flow.step_deadline` | The step ran past `limits.deadline_min` (or `long_run.max_hours`); Garuda cancelled the turn and stopped the agent. | Raise the limit in `garuda.yaml` if the work needs it, then `garuda flow resume FLOW`. |
+| `flow.step_silent` | The step's harness sent nothing for `limits.silence_min` (`tool_silence_min` while a tool ran), so Garuda stopped it. | Raise the limit if needed, then `garuda flow resume FLOW`. |
+| `flow.step_no_progress` | A `long_run` step paused after `no_progress_turns` turns with no change Garuda could measure. | Read the step's progress file, adjust the task or `long_run`, then `garuda flow resume FLOW`. |
+| `flow.step_max_turns` | A `long_run` step used `long_run.max_turns`. | Raise `max_turns` if the work needs it, then `garuda flow resume FLOW`. |
+| `flow.step_refused` | The model refused the step's task; Garuda never continues a refusal by itself. | Change the task or role, then `garuda flow resume FLOW`. |
+| `flow.quota_wait` | A Claude step hit its usage limit; the flow paused with the reset time (`garuda flow show` prints it). Also refuses a resume while another process is waiting for that reset. | Run `garuda flow resume FLOW` after the reset, or stop the waiting process to resume now. |
+| `flow.interrupted` | A checked step was stopped by SIGTERM or Ctrl-C after its worker tree was proved closed, or a crashed attempt was proved closed. | `garuda flow resume FLOW` runs the step again under the original checks. |
+| `flow.step_backstop` | A checked or dashboard step's worker was killed by the supervisor's backstop: one hour without `limits.deadline_min`, or 10 minutes past the deadline. The kill cannot prove cleanup, so the flow is quarantined; the CLI prints it after `flow.cleanup_unproved`. | Set `limits.deadline_min` for a step that runs that long. The flow is never resumed: inspect the workspace with `git status` and start a new flow. |
+| `flow.no_edits_changed` | A step with `write_policy: no-edits` changed the workspace. The receipt lists the changed paths; nothing was reverted. | Inspect and undo the changes (`git status`), and give the role an agent that does not edit. An unchecked flow can then `garuda flow resume FLOW`; a checked flow cannot. |
+| `flow.parallel_changed` | A member of a parallel review group changed the workspace or its snapshot. | Inspect with `git status` and make the group's roles read-only, then `garuda flow resume FLOW`. |
+| `flow.parallel_reviewer_not_readonly` | An external role in a parallel group is not `permissions: readonly`; parallel reviewers must run confined. | Set `permissions: readonly` on that role in `garuda.yaml`, then `garuda flow resume FLOW`. |
+| `flow.parallel_verification_unavailable` | A checked or dashboard-started flow reached a parallel group, which those flows never run. | Run the flow from a terminal without `--check`: `garuda flow run NAME`. |
+| `flow.snapshot_unavailable` | Garuda could not take the detached Git snapshot a parallel group reviews; the message says why (for example not a Git repository with a commit). | Run the flow in a Git repository with at least one commit, then `garuda flow resume FLOW`. |
+| `flow.input_missing` | Two cases: no earlier step produced an input this step declares, or the stored artifact file of an earlier step is gone from the flow's directory. | Do not edit Garuda's session files. Start a new flow; if it repeats, collect `garuda runtime support --session FLOW` and report it. |
+| `flow.input_stale` | A `review` or `findings` artifact from an earlier step was produced against a different version of the workspace than the one now there, usually because files changed between steps. | Do not edit the workspace while a flow runs. Start a new flow. |
+| `flow.input_forged` | Integrity guard: a stored artifact's bytes no longer match the digest its step recorded. | Do not edit Garuda's session files; collect `garuda runtime support --session FLOW` and report it. |
+| `flow.input_escapes` | Integrity guard: an artifact reference points outside the flow's directory. | Do not edit Garuda's session files; collect `garuda runtime support --session FLOW` and report it. |
+| `flow.input_not_regular` | Integrity guard: a stored artifact is a symlink, directory or other non-regular file, or could not be opened without following links. | Do not edit Garuda's session files; collect `garuda runtime support --session FLOW` and report it. |
+| `flow.input_version` | A stored artifact has an artifact version this Garuda does not read, for example from a different Garuda version. | Start a new flow. |
+| `flow.artifact_type` | Internal guard: a step tried to store an output whose type is not an artifact type. Config loading refuses unknown output types first. | Collect `garuda runtime support --session FLOW` and report it. |
+| `workspace.readonly_unenforced` | A read-only external role needs a proved Docker confinement and none is configured or available. A statically resolved step stops the flow before any step runs. | Set `harnesses.<id>.confinement.image` in `garuda.yaml` and make sure Docker runs. A checked flow then resumes with `garuda flow resume FLOW`. |
+
+### Reviews
+
+| Code | Meaning | What to do |
+|---|---|---|
+| `flow.review_invalid` | The reviewer's review block did not parse (it must be `verdict:` and `findings:` lines). | A checked flow: `garuda flow resume FLOW` runs the reviewer again on the same candidate. Otherwise start a new flow. |
+| `flow.review_changes_requested` | The reviewer still asked for changes after `review.max_rounds`. | Not resumable. Read the findings in `garuda flow show FLOW`, then start a new flow or raise `review.max_rounds`. |
+| `flow.review_not_independent` | The reviewer would run as the same harness and model as the reviewed role, one of its fallbacks, or a role it may consult. | Give the reviewer a different model, or remove it from the reviewed role's `consult:` list. |
+| `flow.review_candidate_unknown` | The reviewed step's workspace version cannot tell candidates apart, usually because the workspace is not a Git work tree. | Run the flow in a Git repository, or set `independent: false` on the review. |
+| `flow.review_unresolved` | On resume, a reviewed step had finished but its reviewer never approved it. | Start a new flow. |
+| `flow.review_stale_candidate` | The workspace changed after the reviewed step finished, or while the reviewer ran, so the review does not describe the current candidate. Never counted as an approval. | Do not edit the workspace during a review. Start a new flow. |
+| `flow.review_packet` | Internal guard: the reviewer was about to run with no receipt of the step it reviews. | Collect `garuda runtime support --session FLOW` and report it. |
+| `flow.recovery_checkpoint_invalid` | Internal guard: the saved review continuation (round, pending step, history) that a resume or quota recovery continues from is malformed. | Do not edit Garuda's session files; start a new flow and report it with `garuda runtime support --session FLOW`. |
+
+### Flow resume and recovery
+
+`garuda flow resume FLOW` never replays a step that has a receipt. A flow run without `--check` resumes after any settled stop and runs the first step that has no finished receipt, with the current `garuda.yaml`. It refuses a step that was launched and never settled (`flow.quarantined`) and a reviewed step without an approval (`flow.review_unresolved`). A checked flow resumes only from these stops before its checks began: `flow.step_failed`, `flow.output_missing`, `flow.artifact_malformed`, `flow.artifact_too_large`, `flow.review_invalid`, `flow.interrupted`, `flow.step_deadline`, `flow.step_silent`, `flow.step_no_progress`, `flow.step_max_turns`, `flow.step_refused`, `flow.quota_wait`, `workspace.readonly_unenforced`, and a role refusal such as `role.start_failed`. It also continues a crashed attempt it can prove closed, and runs an interrupted check phase again. Every other checked stop refuses with `flow.stop_not_resumable`. Quarantined flows (`flow.cleanup_unproved`, `flow.evidence_incomplete`, `flow.evidence_unavailable`, `flow.step_backstop`) are never resumed. A dashboard-started flow resumes only from the dashboard.
+
+| Code | Meaning | What to do |
+|---|---|---|
+| `flow.stop_not_resumable` | The checked flow stopped before its checks with a code a resume does not continue; the message names it. | Start a new flow. |
+| `flow.recovery_required` | The flow is still recorded `running` (or `quarantined` in its check phase); its process may have been killed. | `garuda runtime recover --session FLOW`, then `garuda flow resume FLOW`. |
+| `flow.interrupted_unsettled` | A step was launched and never settled, and Garuda cannot prove its processes are gone; the message says what is uncertain. | Stop the named survivor or remove the named container and resume again; otherwise start a new flow. |
+| `flow.quarantined` | A step was launched but never settled (an unchecked flow's process died mid-step), or Garuda could not prove a step's cleanup or evidence. Such a flow is never resumed. | Make sure nothing from the flow still runs, inspect the workspace with `git status`, and start a new flow. |
+| `flow.cleanup_unproved` | Garuda could not prove that owned flow work (a step worker, container or check) stopped, so the flow is quarantined. | Inspect the workspace and start a new flow. Older flows quarantined this way cannot be resumed. |
+| `flow.evidence_incomplete` | Integrity guard: a checked flow's step receipts do not cover every launched attempt, or a settled receipt changed. The flow and its workspace lease are quarantined. | Do not edit Garuda's session files; inspect the workspace with `git status`, start new work with `--isolation worktree`, and report `garuda runtime support --session FLOW`. |
+| `flow.evidence_unavailable` | A checked or dashboard flow could not publish a step attempt's evidence, or finalize the flow's evidence. The flow and its workspace lease are quarantined. | Inspect the workspace with `git status`, start new work with `--isolation worktree`, and report `garuda runtime support --session FLOW`. |
+| `flow.owner_lost` | Recorded by `garuda runtime recover` (or by `flow resume`, which does the same): the flow's process died, and its leases and slots were released. Its step sessions read `flow.owner_lost` too. | `garuda flow resume FLOW`. A checked flow reruns the crashed step; an unchecked flow that died mid-step refuses with `flow.quarantined`. |
+| `flow.owner_host_unproved` | The step that never settled ran on another host or PID namespace, or no record says where, so "absent here" proves nothing. | Resume from the host whose flow or dashboard ran it, or start a new flow. |
+| `flow.check_phase_interrupted` | Recorded by `garuda runtime recover`: the flow's process stopped during its check phase, and recovery proved it and every check process gone. | `garuda flow resume FLOW` runs the checks again (a dashboard flow: its Resume button). |
+| `flow.operation_managed` | `garuda flow resume` was used on a flow the dashboard started; only the dashboard's owned gateway resumes it. | Press Resume on its dashboard session page, or POST `/api/scenarios/resume` to the write-mode dashboard. |
+| `flow.workspace_changed` | The flow's workspace or worktree is gone, was replaced, or no longer has the identity the flow recorded. | The flow cannot continue there; start a new flow. |
+| `flow.check_authority_changed` | The configuration files that a checked flow's checks came from changed between admission and the first step. | Do not edit `garuda.yaml` while a checked flow starts; start a new flow. |
+| `flow.recovery_changed` | Quota recovery found its records, or the account, CLI version, configuration or workspace it admitted, changed or unreadable, so it stopped instead of guessing. | Read the reason with `garuda recovery status` or `garuda flow show FLOW`; `garuda recovery cancel FLOW`, then resume by hand or start a new flow. |
+| `flow.recovery_claim_invalid` | A quota recovery continuation claim is missing or changed, or recovery tried to continue a checked flow. | For a checked flow run `garuda flow resume FLOW` yourself; otherwise check `garuda recovery status`. |
+
+### Dashboard-started flows
+
+These come from the dashboard's owned flow gateway (start, preview or Resume button, or `POST /api/scenarios/resume`).
+
+| Code | Meaning | What to do |
+|---|---|---|
+| `flow.isolation_unsupported` | The flow sets `isolation: worktree`; dashboard flow starts and resumes run only in the shared checkout. | Run it from a terminal with `garuda flow run NAME`. |
+| `flow.ownership_unavailable` | Dashboard-owned flows need the Linux descendant supervisor, and this host is not Linux. | Run the dashboard on Linux, or run the flow with `garuda flow run`. |
+| `flow.authority_changed` | The configuration the dashboard admitted (`garuda.yaml`, agent definitions) changed before the first step or while a step ran. | Start a new run from the dashboard. |
+| `flow.authority_invalid` | Internal guard: the prepared start exceeds or disagrees with the authority the dashboard admitted. | Reload the Flows page and start again; if it repeats, report it with `garuda runtime support`. |
+| `flow.permission_ceiling_invalid` | Internal guard: the dashboard's permission ceiling is not one of `readonly`, `smart`, `auto` or `yolo`. | Restart the dashboard with a supported permission ceiling. |
+| `flow.prepared_invalid` | Internal guard: the admitted starter plan, flow context or operation binding disagree. | Reload the page and start again; if it repeats, report it with `garuda runtime support`. |
+| `flow.background_invalid` | Internal guard: a queued background flow's admission disagrees with its record, or a background start arrived without its queue owner. | Start the flow again; if it repeats, report it with `garuda runtime support`. |
+| `flow.role_unprepared` | Internal guard: a step's role is missing from the authority the dashboard admitted. | Start a new run from the Flows page; report it if it repeats. |
+| `flow.resume_invalid` | The resume request was malformed: it needs exactly `operation_id` and `session_id`, both canonical UUIDv4, and a new operation ID. HTTP 400. | Reload the page and resume again. |
+| `flow.resume_unknown` | This dashboard's session store has no such flow. HTTP 404. | Open the flow from Sessions in the dashboard that started it. |
+| `flow.resume_not_owned` | The flow was not started by a dashboard, so the dashboard cannot resume it. | Resume it from a terminal: `garuda flow resume FLOW`. |
+| `flow.resume_record_mismatch` | The flow's start record is missing, malformed or does not match the flow, so its admitted authority cannot be proved. | Start a new run of the flow. |
+| `flow.resume_start_unsettled` | The flow's start operation has not settled yet. | Wait until the start operation is terminal, then resume. |
+| `flow.resume_owner_unknown` | An unfinished start or resume of this flow belongs to a dashboard process that can be proved neither alive nor dead; the message names its pid. | Make sure that process and its group have exited, then resume again. |
+| `flow.resume_in_progress` | This dashboard is still running the flow, or another resume of it has not finished. | Follow that operation; resume again once it has stopped. |
+| `flow.resume_definition_changed` | The flow's definition, roles, checks or effective configuration changed since it started, so the plan is not the one admitted. | Start a new run (the Flows page previews the current plan). |
+| `flow.resume_authority_changed` | The dashboard's permission ceiling or a role's admitted authority changed since the flow started. | Restart the dashboard with the ceiling it started under, or start a new run. |
+| `flow.resume_completed` | The flow already completed; there is nothing to resume. | Run it again from the Flows page if you need another run. |
+| `flow.resume_quota_wait` | The flow is paused on a usage limit whose reset (plus Garuda's margin) has not passed yet. | Resume it after the reset time shown. |
+| `workspace.busy` | Reason on a dashboard flow operation that was refused before launch: another session holds the workspace lease. | Wait for that session to finish, then start again. |
+| `flow.stopped` | Reason on a dashboard flow operation that stopped before its flow session existed, when the stop's own code could not be recorded. | Read the server log for the stop, fix it, and start again. |
+| `flow.failed` | Reason on a dashboard flow operation that failed with an unexpected error before its flow session existed. | Read the dashboard's log for the error; start again, and report it if it repeats. |
+
+### Checks and verification
+
+| Code | Meaning | What to do |
+|---|---|---|
+| `verification.no_trusted_check` | No check you stand behind ran, so verification is `unavailable`. The dashboard's starter previews report it too. | Add a check to `garuda.yaml`, or pass `--check COMMAND`. |
+| `verification.unsupported_supervisor` | Flow checks need the Linux supervisor; on this host verification is `unavailable` and no check runs. | Run the checked flow on Linux. |
+| `verification.candidate_changed` | The workspace changed while the checks ran, so the verdict is `invalidated`. | Do not edit the workspace during checks; start a new checked flow. |
+| `verification.check_changed_tree` | A check changed the files it was checking (for example a cache or build output), so its result is void and verification `invalidated`. | Make the check write outside the workspace (for pytest, `-p no:cacheprovider`), then run it again. |
+| `verification.test_infra_changed` | The session changed test setup the check depends on (for example `conftest.py`, `pyproject.toml`, `package.json`), so the check counts as `unverified`. | Review those changes yourself; verify with a check that does not depend on them. |
+| `verification.authority_changed` | The check permission ceiling or the configuration the checks came from changed during the check phase, so verification is `invalidated`. | Leave `garuda.yaml` and the ceiling unchanged while checks run; start a new checked flow. |
+| `verification.cancelled` | The check phase was cancelled (Ctrl-C, SIGTERM) after proved cleanup; verification is `unavailable`. | For a checked flow, `garuda flow resume FLOW` runs the checks again. |
+| `verification.phase_timeout` | All of a checked flow's checks together ran past `check_limits.phase_timeout_sec` (default 3600); verification is `unavailable`. | Raise `check_limits.phase_timeout_sec` in your user `garuda.yaml` and start a new checked flow. |
+| `flow.verification_not_requested` | Internal guard: a checked flow reached its check phase with no check selected. | Collect `garuda runtime support --session FLOW` and report it. |
+| `flow.verification_interrupted` | The check phase stopped before it finished and cannot be run again from here, for example because the process that ran it is still alive. No check is replayed. | Stop the process still running the flow; run `garuda runtime recover --session FLOW` and `garuda flow resume FLOW`. Otherwise start a new flow. |
+| `flow.verification_uncertain` | A check of the interrupted phase may have launched without a terminal receipt, so its outcome cannot be known. Never replayed. | Inspect the workspace and start a new checked flow. |
+| `flow.verification_publication_incomplete` | The checks finished, but their result was never published to the flow. Never replayed. | Collect `garuda runtime support --session FLOW` and report it; start a new checked flow for a verdict. |
+| `flow.verification_reconciliation_required` | Garuda could not prove the original check request, the stopped workspace and evidence, or a consistent check phase. | Inspect the workspace and start a new flow. |
+
+### Worktrees, checkpoints and integration
+
+| Code | Meaning | What to do |
+|---|---|---|
+| `worktree.invalid_mode` | The isolation value is not `shared`, `worktree` or `auto`. The CLI's own choices normally refuse this first. | Use `--isolation shared`, `worktree` or `auto` (flows: `shared` or `worktree`). |
+| `worktree.no_commit` | Worktree isolation needs a Git repository with at least one commit. | Make a first commit, or run with `--isolation shared`. |
+| `worktree.branch_taken` | The `garuda/<session>` branch for the new worktree already exists. | Delete or rename that branch, or run again (a new session ID is used). |
+| `worktree.add_failed` | `git worktree add` failed; the message is Git's error. The branch it created is removed again. | Fix what Git reports (disk space, permissions, a locked worktree), then run again. |
+| `worktree.unsupported_kind` | `--isolation worktree` or `auto` was combined with a non-local workspace (Docker, remote). | Use a local workspace, or drop `--isolation`. |
+| `worktree.resume` | `--isolation` was given with `--resume`; a resumed session keeps the workspace it ran in. | Drop `--isolation`. |
+| `worktree.missing` | The session being resumed ran in a worktree that no longer exists. | Start a new session; the old worktree's work cannot be resumed. |
+| `worktree.unmerged` | `garuda sessions remove-worktree` refused: the worktree holds work that was never published with `sessions merge`. | Merge it with `garuda sessions merge S --check CMD`, or remove it with `--force`. |
+| `worktree.unpublished` | `garuda doctor` lists a session worktree still present under `~/.agent/worktrees`. | Merge it (`garuda sessions merge S --check CMD`), or remove it with `garuda sessions remove-worktree S` (`--force` if unpublished). |
+| `flow.rollback_shared` | `garuda flow rollback` works only on a flow that ran in its own worktree; this one ran in your checkout. | Nothing to roll back; use Git in your checkout instead. |
+| `flow.running` | `garuda flow rollback` refused: the flow is still running, or a step or check holds its worktree lease. | Stop the flow first; if its process was killed, `garuda runtime recover --session FLOW`. |
+| `flow.checkpoint_unknown` | The flow has no checkpoint with that number. | Pick a number from `garuda flow show FLOW`. |
+| `flow.checkpoint_pruned` | That checkpoint was pruned (a flow keeps at most 64). | Pick a checkpoint that `garuda flow show FLOW` lists without `pruned`. |
+| `flow.checkpoint_changed` | The checkpoint's ref `refs/garuda/<flow>/<n>` no longer points at the commit Garuda recorded. | Pick another checkpoint; do not move Garuda's checkpoint refs. |
+| `flow.rollback_incomplete` | After the restore, the worktree did not match the checkpoint, for example because something wrote to it meanwhile. The state before the rollback was checkpointed first. | Make sure nothing writes to the worktree, then roll back again; `garuda flow show FLOW` lists the "before rollback" checkpoint. |
+| `checkpoint.git_failed` | A Git command for a checkpoint or rollback failed; the message is Git's error. During a step the checkpoint is recorded as failed and the flow goes on; `flow rollback` exits 2. | Fix what Git reports (disk space, repository health), then roll back again. |
+| `integration.not_a_worktree` | `garuda sessions merge` was used on a session that did not run in a worktree. | Nothing to merge: its changes are already in your checkout. |
+| `integration.no_destination` | No branch to merge into: `HEAD` is detached, the `--into` name is not a branch name, or that branch does not exist. | Pass `--into BRANCH` with an existing branch. |
+| `integration.conflicts` | The session's work conflicts with the destination branch (the message lists files), or an editing worker's patch does not apply cleanly. Nothing was checked or published. | Resolve the conflict in the worktree or the destination branch, then merge again. |
+| `integration.preview_failed` | Git's `merge-tree` preview of the merge failed; the message is Git's error. | Check the repository with Git (Git 2.38 or later has `merge-tree --write-tree`), then merge again. |
+| `integration.check_failed` | A merge check failed in its Docker container (no network, read-only, non-root). | Fix the code, or build an image with your test tools and pass `--image`. |
+| `integration.no_confined_checker` | Docker is not available, so merge checks cannot run; a host check is never used instead. | Start Docker (`docker info`), then merge again. |
+| `integration.no_trusted_check` | `garuda sessions merge` was run without `--check`, or editing-worker integration (SDK) has no checks or image configured. A merge never publishes unchecked work. | Pass at least one `--check COMMAND` to `sessions merge` (configure `checks` and `image` for editing workers). |
+| `integration.check_changed_tree` | A merge or integration check changed the tree it was checking. | Make the check write outside the source tree, then merge again. |
+| `integration.destination_moved` | The destination branch moved while the merge checks ran. Nothing was published. | Merge again against the new branch tip. |
+| `integration.ref_moved` | `refs/garuda/integration/<session>` could not be created because it already exists, usually from an earlier merge of the same session. | Apply the earlier result with the `git merge --ff-only` command it printed, or delete that ref with `git update-ref -d` and merge again. |
+| `integration.flow_unsettled` | `sessions merge` refused a worktree flow that is still running or quarantined. | Merge it once the flow has settled. |
+| `integration.flow_unverified` | `sessions merge` refused a checked worktree flow whose checks have not passed. | Complete its checks with `garuda flow resume FLOW`, then merge. |
+| `integration.stale_base` | Editing-worker integration (SDK): the parent workspace, `HEAD` or index changed since the worker was admitted and cannot be safely rebased. | Integrate again from the current parent, or start a new worker. |
+| `integration.candidate_changed` | Editing-worker integration (SDK): the candidate's patch or worktree changed, or the patch does not produce the checked tree. | Do not edit a retained worker's files; start a new worker. |
+| `integration.invalid_candidate` | Editing-worker integration (SDK): the candidate is foreign, not ready, or its provenance digest does not match. | Use the `candidate_id` and `provenance_digest` from a `ready` worker receipt. |
+| `integration.permission_denied` | Editing-worker integration (SDK): the parent's permissions refused a changed path or an integration check, or no permission engine was given. | Allow those paths and checks in the parent's profile, or leave the candidate unintegrated. |
+| `integration.failed` | Editing-worker integration (SDK) ended with an error that carries no code of its own; the receipt keeps the message. | Read the message in the worker receipt; retry once the cause is fixed. |
+
+### Runs, workspaces and forks
+
+| Code | Meaning | What to do |
+|---|---|---|
+| `run.cancelled` | The run was stopped by Ctrl-C (exit 130) or SIGTERM (exit 143); the session is recorded `cancelled` and parked approvals are withdrawn. | Nothing; run again if needed. |
+| `run.deadline_exceeded` | Session error code: an ACP run passed `--deadline-sec`, or a flow step's native worker ran out of its deadline; the turn was cancelled. | Raise `--deadline-sec` (or the step's `limits.deadline_min`) and run again. |
+| `run.silence_exceeded` | Session error code of a flow step whose harness was silent past `limits.silence_min`; the flow itself stops with `flow.step_silent`. | Raise the step's silence limit, then `garuda flow resume FLOW`. |
+| `run.owner_lost` | Recorded by `garuda runtime recover`: the run's process exited without settling, and recovery proved it gone and recorded the session interrupted. | Inspect the workspace and run the task again (or continue it with `garuda run --resume S -t "..."`). |
+| `run.acp_limit_unenforceable` | A background run's worker refused because the runtime chosen at run time (by the classifier) is ACP, which cannot enforce `--max-turns`, an invalid `--deadline-sec` or the spend caps. `sessions show` reads `refused`. | Drop those limits, or name a native runtime with `--runtime`. |
+| `workspace.missing` | The workspace path does not exist. Over JSON-RPC (error -32602) it also means `params.workspace` is missing. | Pass an existing directory with `--workspace`. |
+| `workspace.not_directory` | The workspace path exists but is not a directory. | Pass a directory with `--workspace`. |
+| `workspace.unavailable` | The SDK's base error code for a workspace that is not an existing directory; raised errors carry `workspace.missing` or `workspace.not_directory`. | Pass an existing directory as the workspace. |
+| `workspace.start_failed` | A Docker, remote or tmux workspace could not start; the message has the cause. The session is settled failed and its lease released. | Fix the cause (`docker info`, the image name, `--docker-host`), then run again. |
+| `workspace.baseline_failed` | Garuda could not record the workspace's starting state before the run, so nothing was prompted. | Check the workspace exists and is readable (and the remote host for non-local workspaces), then run again. |
+| `fork.source_not_native` | A context fork was asked of a flow session or an external (ACP) harness session, which keep no native message history. | Fork a native session instead. |
+
+### Starters: inputs, sources and configuration
+
+These come from `garuda starter list`, `show`, `run` and `example`, and from the Starters and Flows previews in the dashboard. The CLI prints `Error: CODE: message` and exits 2 (with `--json`, one `{"error": {"code": ..., "message": ...}}` document); the dashboard shows the code with the message.
+
+| Code | Meaning | What to do |
+|---|---|---|
+| `starter.unknown` | The starter id is not an installed starter. `starter show` also refuses `run-flow`, which is reachable only through `starter run`. | Run `garuda starter list` and use one of the listed ids. |
+| `starter.invalid` | Fallback code that `garuda starter ... --json` prints for an error with no code of its own (for example an OS error while reading a file). The message says what failed. | Fix what the message names and run the command again. |
+| `starter.catalog_invalid` | A packaged starter definition failed validation. Starters are read only from the installed package, so this means a damaged or modified installation. | Reinstall Garuda. If it persists, report it with the message. |
+| `starter.input_invalid` | A starter input has the wrong shape: an unknown field, text containing NUL characters, sources that are not a list, an invalid `bg`, `isolation` or `checks` option (at most 16 checks of 2048 characters, without credential text), or a cross-project grant that is not a boolean. | Fix the field the message names. `garuda starter show STARTER` lists the fields the starter takes. |
+| `starter.input_required` | A required field, such as `--goal` or `--question`, is missing or empty. | Supply the named field. |
+| `starter.input_too_large` | A text field is longer than 32,768 characters, or the compiled task (inputs plus sources and briefs) exceeds 128,000 characters or 512,000 bytes. | Shorten the named field, or name fewer or smaller sources. |
+| `starter.option_unsupported` | The starter does not accept that execution option. Run starters take only the options they list (`--name`, `--isolation`, `--bg`, `--check`), `run-flow` takes only `--check`, and the other flow starters take none. | Drop the option, or run the equivalent `garuda flow run` or `garuda run` command that `--preview` prints. |
+| `starter.role_invalid` | `--role` is not a plain role name (lowercase letters, digits, `-` and `_`). | Pass the name of a role defined in your `garuda.yaml`. |
+| `starter.missing_roles` | The starter needs roles (for example `planner`, `coder` or `reviewer`) that your configuration does not define. The message lists them. | Define them with `garuda init`, or pick an existing role with `--role`. |
+| `starter.runtime_disabled` | A role the starter would run uses a harness that is disabled in `~/.agent/settings.yaml`. | Enable the harness in `settings.yaml`, or bind the role to another harness, then rerun `garuda init`. |
+| `starter.flow_invalid` | `run-flow` got no flow name, or a malformed one, in `--flow`. | Pass a name that `garuda flow list` shows. |
+| `starter.variant_invalid` | `--variant` names no variant of this starter. | Use a variant listed by `garuda starter show STARTER`. |
+| `starter.plan_required` | The `pair` variant of `build-review` was selected without a validated plan, or **Build and check** was asked to drop a selected plan handoff. | Pass `--plan-artifact FLOW:STEP:ATTEMPT` from a finished planning run, or choose another variant. |
+| `starter.plan_invalid` | The plan named by `--plan-artifact` could not be read or validated, or a queued starter's recorded metadata is unreadable. A `garuda starter result` offers "Inspect plan handoff evidence" with this code instead of an implement command. | Check the planning run with `garuda flow show FLOW`. If its plan is damaged, produce a new one with the `plan-change` starter. |
+| `starter.plan_constraints_required` | The selected plan comes from an older run that did not record its original inputs, so Garuda cannot carry its constraints forward. | Pass `--constraints` explicitly. |
+| `starter.source_invalid` | A `--source` is not a regular repository file reached without symlinks (absolute path, `~`, a symlink, a directory, an empty `#section`), there are more than 16 sources or one is longer than 1024 characters, or the file could not be read stably. | Name regular, non-symlink files relative to the workspace (`path#section`), or `session:NAME`. |
+| `starter.source_escapes` | A `--source` file does not exist, or resolves to a path outside the workspace. | Fix the path; sources must be inside `--workspace`. |
+| `starter.source_too_large` | A source file is larger than 16 MiB. | Name a smaller file. |
+| `starter.source_changed` | A source file changed while Garuda was reading it for the preview. | Preview again once nothing is writing the file. |
+| `starter.workspace_invalid` | The workspace is not an existing directory. In the dashboard, the workspace index is not one of its `--allow-workspace` directories, or that directory is gone or was replaced. | Pass an existing `--workspace`. In the dashboard, select an allowed workspace, or restart the dashboard if the directory moved. |
+| `starter.config_invalid` | A configuration file the starter reads (user or project `garuda.yaml`, `~/.agent/settings.yaml`, `.agent/settings.yaml`, `.garuda/settings.yaml`) is unreadable or not a regular file, or the project `garuda.yaml` is a symlink. | Fix the file's permissions, or replace the symlink with a regular file. |
+| `starter.config_too_large` | One of those configuration files is larger than 1 MiB. | Shrink the file. |
+| `starter.config_changed` | A configuration file changed while the preview was being compiled. | Preview again. |
+| `starter.preview_changed` | The starter's inputs, sources or configuration (including a step's `retries`) changed between preview and start, or before a queued starter's worker dispatched it, so the plan digest no longer matches. | Preview again and start from the new preview. |
+| `starter.not_ready` | At start time the starter's readiness has an error, for example a review that is not independent, checks on a host without the check supervisor, or a `long_run` step on a native role. | Run `garuda starter run STARTER ... --preview` (or **Preview** in the dashboard) and fix each error it lists. |
+| `starter.project_role` | `run-flow` selected a flow whose role has its harness, model, agent, mode or effort chosen by the project's `garuda.yaml`. A selected flow runs only roles you configured. | Define that role in your user `garuda.yaml`, or remove its definition from the project file. |
+| `starter.resolution_not_checked` | `garuda starter list` (or the Starters page) could not resolve a starter because the runtime registry or runtime settings failed to load, so its readiness reads "not checked". The message has the cause. | Run `garuda doctor`, review `garuda config show`, and rerun `garuda init`. |
+| `starter.live_checkout` | Warning on every `ask-role` preview: the question runs in the live checkout under the no-edits guard, so another writer changing files can make Garuda withhold the answer. | Nothing; informational. Ask from an idle checkout for a stable answer. |
+| `starter.launch_refused` | `garuda starter run` (without `--preview`) compiled the plan, but the role run refused before it created a session, for example on a busy workspace, a full runtime or a logged-out harness. The cause is printed on stderr. | Fix the cause printed before it and run the command again. |
+| `starter.example_conflict` | `garuda starter example reconnect DIR` refused because DIR already exists or lies inside an existing Git repository. Nothing is overwritten. | Choose a new directory outside any repository. |
+| `starter.example_invalid` | DIR cannot be resolved, its parent directory does not exist, or one of its parents is a symlink. | Create the parent directory first, or choose a path without symlinked parents. |
+| `starter.example_git_failed` | The example files were written, but `git init`, `add` or `commit` in the new directory failed. | Inspect the new directory (is `git` installed?), delete it, and run the command again. |
+
+### Dashboard starts and resumes
+
+These come only from a write-mode dashboard (`garuda web` without `--read-only`): its **Start flow**, **Start run**, **Ask role** and **Resume** buttons and the `POST /api/scenarios/start`, `POST /api/scenarios/resume` and `GET /api/scenario-operations/<id>` calls. See [Web dashboard](../guides/web-dashboard.md#resume-a-dashboard-flow) for the full resume rules.
+
+| Code | Meaning | What to do |
+|---|---|---|
+| `starter.start_invalid` | The start request did not carry exactly `operation_id`, `starter_id`, `inputs`, `workspace`, `preview_digest` and `authority_digest` with valid types (HTTP 400). | Reload the page, preview again and start. |
+| `starter.operation_invalid` | The operation id is not a canonical UUIDv4, or an operation lookup was malformed (HTTP 400). | Reload the page and try again. |
+| `starter.operation_conflict` | The operation id already names a different start or resume request (HTTP 409). | Reload the page and start or resume again; a new id is used. |
+| `starter.operation_scope_changed` | The operation's workspace left the dashboard's allowlist, is unavailable, or changed identity (HTTP 403). | Start the dashboard with that workspace allowed (`--allow-workspace DIR`) and retry. |
+| `starter.operation_unavailable` | The dashboard's launch operation store in the session store could not be read or written, or a finished resume could not be recorded (HTTP 503). Usually transient. | Retry; the same operation is reused. If it keeps failing, make sure the session store is writable. |
+| `starter.ownership_unavailable` | The host has no Linux descendant supervisor, so the dashboard cannot own a start or resume (HTTP 503). The Flows and Starters pages show such flows as copy-only. | Copy the equivalent command and run it in a terminal, or use a dashboard on Linux over the same session store. |
+| `starter.gateway_closing` | The dashboard is shutting down and admits no new start or resume (HTTP 503). | Retry once the dashboard is running again. |
+| `starter.gateway_unavailable` | The dashboard has no owned flow gateway (HTTP 503), or the gateway did not answer admission, resume or status in time (HTTP 504). | Retry; the same operation is reused, so nothing runs twice. |
+| `starter.workspace_changed` | The selected workspace was replaced (its device and inode changed) while the start or resume was compiled (HTTP 409). | Preview again. For a resume, check that the workspace directory was not moved or recreated. |
+| `starter.authority_changed` | The dashboard authority (its permission ceiling, a role's effective permission, its capabilities or its server epoch, which a dashboard restart renews) differs from the one the preview showed (HTTP 409). | Preview again and start from the new preview. |
+| `starter.permission_exceeds_ceiling` | A role, or one of its fallbacks, would run above the dashboard's `--max-permission` ceiling, so the flow or run is copy-only. | Tighten the role's permissions or agent profile, restart the dashboard with a higher `--max-permission`, or copy the command and run it in a terminal. |
+| `starter.permission_ceiling_invalid` | The dashboard's permission ceiling is not `readonly`, `smart`, `auto` or `yolo`. The CLI accepts only those values, so this is an internal guard. | Restart the dashboard with a supported `--max-permission`. |
+| `starter.approval_unavailable` | The dashboard has no approval broker, so it cannot own a start. A write-mode dashboard always attaches one, so this is an internal guard. | Restart the dashboard in write mode (without `--read-only`). |
+| `starter.fallback_unprepared` | A role's `fallback` chain did not resolve to one candidate per entry, so the preview cannot freeze it. | Preview again. If it persists, check the role's `fallback` list in `garuda config show`. |
+| `starter.isolation_unsupported` | The flow sets an `isolation` other than `shared`. A dashboard start runs only in the shared checkout, so the flow is copy-only. | Run `garuda flow run FLOW` in a terminal, or remove the flow's `isolation`. |
+| `starter.parallel_ownership_unavailable` | The flow has a parallel group, which a dashboard start never runs, so the flow is copy-only. | Run `garuda flow run FLOW` in a terminal, or make the step sequential. |
+| `starter.launch_kind_mismatch` | The preview's launch kind (flow or run) disagrees with what the start resolved. Internal consistency guard. | Preview the starter again. |
+| `starter.role_unprepared` | A run starter's target role was not resolved in the preview. Internal consistency guard. | Preview the starter again. |
+| `starter.record_invalid` | The start record kept by a dashboard-started flow is incomplete. A resume reports it as `flow.resume_record_mismatch`, so it is not shown on its own. | Start a new run of the flow. |
+| `starter.definition_changed` | The starter a dashboard-started flow used is no longer installed in the same version, for example after a Garuda upgrade. A resume reports it as `flow.resume_definition_changed`. | Start a new run of the flow. |
+
+### Dashboard operations and background runs
+
+The first eight codes are the `reason` of a dashboard start, resume or **Queue in background** operation, shown in its operation panel and in `GET /api/scenario-operations/<id>`. The last two refuse `--bg` runs from any surface.
+
+| Code | Meaning | What to do |
+|---|---|---|
+| `admission.pending` | A queued background run's worker is still claiming its queue slot, so it is not admitted yet. | Nothing; wait. |
+| `cleanup.pending` | The background worker is still releasing its queue slot and workspace after the run, so the operation is not terminal yet. | Nothing; wait for it to settle. |
+| `background.quarantined` | The background run's queue entry or flow is quarantined: its cleanup was not proved, so its slot stays held. | Inspect it with `garuda sessions show SESSION`, and check the workspace (`git status`) before starting a new run. |
+| `worker.dead` | The background run's recorded worker process is gone. A queued run reads `uncertain`; a running one reads `quarantined` and keeps its slot. It is never relaunched. | Inspect it with `garuda sessions show SESSION`, check the workspace, and start a new run if needed. |
+| `owner.uncertain` | The dashboard process that owns a start or resume is gone or cannot be proved alive, so the operation reads `uncertain`. | Start the dashboard again and resume the flow; no `garuda runtime recover` is needed first. |
+| `owner.lost` | A resume whose dashboard died before it ran any step was refused by the next resume. Nothing ran under it. | Nothing; informational. A later resume continues the flow. |
+| `publication.uncertain` | Garuda could not durably record how an operation ended (the session store refused a write, or the flow's records and the operation disagree), so its status is `uncertain`. It is never retried automatically. | Open the session to see what actually ran (`garuda flow show FLOW`), and make sure the session store is writable. |
+| `server.shutdown` | The dashboard shut down while the operation ran. One not yet launched reads `abandoned`; one that launched settles from its flow's state, or `uncertain`. | Start the dashboard again. If the flow's session page offers **Resume**, use it. |
+| `background.admission_changed` | A queued `--bg` run's worker found that its runtime binding or configuration no longer matches what was frozen when it was queued (for example `garuda.yaml` changed), so it refused. `garuda sessions show SESSION --json` shows `status: refused` with this `background_refusal`. | Queue the run again with the current configuration. |
+| `background.fallback_unbound` | `garuda run --bg` refused a role with a `fallback` chain: a background run needs its runtime fixed before it is queued. | Run it in the foreground, or use a role without `fallback`. |
+
+### Consults
+
+A refused consult is returned to the asking agent as the `consult` tool's result and counted on the `consults:` line of `garuda sessions show`. See [Consults](../guides/sessions-and-flows.md#consults).
+
+| Code | Meaning | What to do |
+|---|---|---|
+| `consult.not_granted` | The asking role's `consult:` list in your user `garuda.yaml` does not include the target. Projects cannot grant it. | Add the target to the role's `consult:` list in your user file. |
+| `consult.nested` | A consulted role tried to consult. | Nothing; consults cannot be nested. |
+| `consult.invalid` | The consult request was malformed: an unknown asking session, an asker outside that task, an empty question, extra fields, or an asking session that already ended. | Nothing for you to fix; the agent can ask again with a non-empty question while its session runs. |
+| `consult.too_long` | The question or brief is longer than the configured limit. | Shorten it, or raise the limit under `consults:` in your user file. |
+| `consult.limit` | `consults.max_per_session` was reached. | Raise `consults.max_per_session` in your user file. |
+| `consult.busy` | Another consult from this session, or the same request id, is still in progress; consults run one at a time per asker. | Wait for it to finish. |
+| `consult.payload_changed` | The same request id was reused with a different question. | Use a new request id. |
+| `consult.capacity_unavailable` | The target's harness is at its `max_parallel`; consults never wait for a slot. | Retry when a slot is free. |
+| `consult.target_unavailable` | No consultable role has that name (or it is the asker's own role), or the target's agent requires a final-output schema or a completion check, which a read-only question cannot satisfy. | Consult another role, or give the target an agent without those requirements. |
+| `consult.snapshot_unsupported` | The workspace is not a Git checkout Garuda can snapshot (the message carries the `snapshot.*` code), or the adapter cannot pause its workspace. The slot is returned. | Fix what the `snapshot.*` code names, or consult from a repository root Garuda can snapshot. |
+| `consult.snapshot_unstable` | The workspace changed, background processes ran, or pausing the asker failed while the snapshot was taken. Admission and slot are returned. | Retry when the workspace is quiet. |
+| `consult.isolation_unavailable` | An external target needs the Docker read-only confinement, and it is not available. Nothing ran on the host. | Configure the harness's confinement image and install Docker, or consult a native role. |
+| `consult.spend_unsupported` | A run-tree token or dollar cap is active, but the target runs on ACP, whose model calls Garuda cannot meter. | Choose a native consult target, or run without the cap. |
+| `consult.transport_unsupported` | An ACP role has consult targets, but its adapter has not proved MCP forwarding, permission identity and a workspace pause (or the run is confined), so the tool is not offered. Printed once on stderr and on the `consults` line of `sessions show`. | Use a native role for the asking side. |
+| `consult.unauthenticated` | The consult endpoint of an ACP session refused the token (old or wrong). The token is replaced whenever the session resumes. | Nothing; resume the session if consults keep failing. |
+| `consult.timeout` | The consulted role did not answer within `consults.timeout_sec`. The consult ran, and its receipt says so. | Raise `consults.timeout_sec` in your user file, or ask a narrower question. |
+| `consult.cancelled` | The asking run was cancelled (Ctrl-C, its deadline or a stop) while the consult was in progress. The receipt records it. | Nothing; ask again in a new run if you still need the answer. |
+| `consult.failed` | The consult ran but the consulted role produced no answer, or its admission storage failed. The receipt says so. | Check the `consults:` line in `garuda sessions show SESSION`, then ask again. |
+| `consult.unexpected_changes` | The consulted role answered, but its read-only snapshot changed or could not be compared, so the answer is withheld. | Retry. If it repeats, check what the target's agent can write. |
+| `consult.comparison_timeout` | The consulted role answered, but the snapshot check afterwards did not finish within its grace period, so the answer is withheld. Usually a very large or slow workspace. | Retry, or consult on a smaller checkout. |
+| `consult.interrupted` | Garuda was killed mid-consult. The request is never sent again, and its slot stays held. | Inspect it with `garuda sessions`. |
+| `consult.quarantined` | The consulted process could not be confirmed stopped, so its slot stays held. | Inspect it with `garuda sessions`. |
+
+### Workspace snapshots
+
+Snapshots back `--isolation worktree`, consults, parallel flow groups and editing workers. Worktree isolation reports these codes directly; consults wrap them in `consult.snapshot_unsupported` or `consult.snapshot_unstable`, and parallel groups in `flow.snapshot_unavailable`, with the code in the message.
+
+| Code | Meaning | What to do |
+|---|---|---|
+| `snapshot.not_git` | The workspace is not inside a Git work tree. | Run in a Git repository with at least one commit, or use `--isolation shared`. |
+| `snapshot.not_root` | The workspace is a subdirectory of a Git repository; snapshots are taken only at the repository root, which the message names. | Use the repository root as the workspace. |
+| `snapshot.submodules` | The repository has submodules (`.gitmodules` or gitlink entries), which snapshots do not support. | Use `--isolation shared` for this repository, or a checkout without submodules. |
+| `snapshot.sparse` | The repository is a sparse checkout (`core.sparseCheckout` is on), which snapshots do not support. | Disable the sparse checkout, or use `--isolation shared`. |
+| `snapshot.custom_filter` | A `.gitattributes` file or `.git/info/attributes` declares a `filter=` driver (Git LFS, for example), which a snapshot would not apply. | Use `--isolation shared` for this repository, or remove the filter attribute. |
+| `snapshot.too_large` | Tracked plus untracked, non-ignored files exceed a snapshot limit: more than 50,000 files, one file over 100 MiB, or more than 512 MiB in total. | Add large or generated files to `.gitignore`, or work in a smaller checkout. |
+| `snapshot.symlinked_parent` | A file to snapshot sits under a symlinked directory, named in the message. | Replace the symlinked directory with a real one, or add it to `.gitignore`. |
+| `snapshot.unsupported_type` | A path to snapshot is neither a regular file nor a symlink (a socket, FIFO or device). | Remove it, or add it to `.gitignore`. |
+| `snapshot.changed` | Files changed while the snapshot was being taken. | Retry when nothing else is writing to the workspace. |
+| `git.failed` | A Git command that Garuda runs for snapshots, worktrees or editing workers failed. The message names the command and Git's error. Garuda runs Git without your global or system Git configuration. | Run that Git command in the workspace to see the problem (for example a damaged repository or one owned by another user) and fix it. |
+
+### Editing workers and fan-out
+
+Editing workers and `fan_out_editing_workers` exist only in the Python API (`LocalEditingWorkers`, `AgentConfig(editing_workers=..., editing_worker_fanout=True)`); the CLI exposes only `garuda sessions show --json`, `cleanup-workers` and `discard-worker`. Fan-out codes are returned to the model in the tool's JSON result. See [Isolate a native editing worker](../use-cases/teams.md#isolate-a-native-editing-worker).
+
+| Code | Meaning | What to do |
+|---|---|---|
+| `fanout.not_enabled` | `fan_out_editing_workers` is not offered because the caller did not set `AgentConfig.editing_worker_fanout=True`. Logged only at debug level. | Set `editing_worker_fanout=True` together with `editing_workers=` in `AgentConfig`. |
+| `fanout.removed` | The tool is not offered because it is in the run's removed tools. Logged only at debug level. | Take `fan_out_editing_workers` out of the removed tools. |
+| `fanout.restricted_effects` | The tool is not offered because the run restricts which tool effects are allowed. Logged only at debug level. | Use a parent run without that restriction. |
+| `fanout.delegation_not_admitted` | `invoke_subagent` is not available to the parent or its permissions deny it, or a task's delegation check (including an approval answered no) refused before any worker launched. | Allow `invoke_subagent` for the parent and approve its asks. |
+| `fanout.denied` | The parent's permissions deny `fan_out_editing_workers` or `integrate_editing_worker`, or the call had no permission engine. | Allow both tools in the parent's permission rules. |
+| `fanout.readonly` | The parent runs in `readonly` mode, so it cannot fan out editing workers. | Run the parent with a permission mode that can edit. |
+| `fanout.invalid_arguments` | The call's arguments are invalid: `tasks` must be a non-empty list of `{profile, task}` items (each task at most 20,000 characters) and `integrate` must be `none` or `in_order`. Nothing launched. | Nothing for you to fix; the model can correct the call. |
+| `fanout.no_runner` | The tool was called without a subagent runner. Internal wiring guard. | Pass a configured `SubagentRunner`; if it appears through `DefaultAgent`, report it. |
+| `fanout.output_budget_too_small` | The live output budget cannot hold even compact receipts for this many workers, so nothing launched. | Ask for fewer tasks, or raise the tool output budget. |
+| `fanout.receipt_budget_exceeded` | The workers ran, but a custom worker service returned identities too large for the output budget even after compaction, so the result is `delivery_failed`. | Inspect the workers with `garuda sessions show SESSION --json`; use a service with fixed-size receipts. |
+| `fanout.halted_after_uncertain` | With `integrate: "in_order"`, an earlier candidate was quarantined, so this ready candidate was not integrated. It stays available. | Inspect the quarantined worker, then integrate the remaining candidates explicitly. |
+| `spend.exhausted` | The run-tree spend cap was already used up when the model called `fan_out_editing_workers`, so nothing launched. `cause` is `tokens`, `dollars` or `cost_unknown` (a dollar-only cap cannot be enforced with unknown costs). | Raise the run's token or dollar cap (add a token cap when costs are unknown), or start a new run. |
+| `worker.disabled` | Editing workers were requested, but the caller passed no `editing_workers` service. | Pass `editing_workers=LocalEditingWorkers(...)` to the runner or `AgentConfig`. |
+| `worker.unsupported_environment` | Editing workers need a local workspace; Docker, remote, sandbox and tmux environments refuse. | Use a local environment. |
+| `worker.environment_unavailable` | The parent's monitored environment reported that it is no longer alive. | Restart the parent run. |
+| `worker.foreign_parent` | The worker service or worker belongs to another parent session or workspace, or the parent's lease ownership changed. `sessions cleanup-workers` and `discard-worker` give it for another session's worker. | Use the service and session that own the worker; `garuda sessions show SESSION --json` lists them under `ownership.editing_workers`. |
+| `worker.no_parent_authority` | The runner has no parent permissions or parent tools to hand to the worker. | Pass `parent_permissions` and `parent_tools` to `SubagentRunner`. |
+| `worker.typed_output_required` | The editing profile declares no output schema. | Add `output: {schema: FILE}` to the profile. |
+| `worker.invalid_root` | The worker store root lies inside the parent workspace. | Use the default root, or a `root=` outside the workspace. |
+| `worker.busy` | An integration is running, all `max_concurrent` worker slots are taken, or integration was asked while a worker run was live. | Wait for running workers to settle, then integrate one candidate at a time. |
+| `worker.batch_invalid` | A batch was empty or larger than the service's `max_concurrent`, so nothing launched. | Send between 1 and `max_concurrent` requests. |
+| `worker.batch_failed` | A worker child raised an exception during a fan-out. Live siblings were quarantined and nothing was integrated. | Inspect with `garuda sessions show SESSION --json`, then run `garuda sessions cleanup-workers SESSION`. |
+| `worker.capacity_unavailable` | The native runtime had no free capacity slot for this worker. No ownership began, the worker settled as refused, and siblings can still finish. | Raise the native `capacity` in `~/.agent/settings.yaml`, or lower `max_concurrent`. |
+| `worker.admission_failed` | Worker admission failed on a lease or capacity store error that has no code of its own; the message says which. A started worker is quarantined. | Run `garuda doctor` to check leases and capacity, then retry. |
+| `worker.uncertain` | Garuda cannot prove a retained worker's ownership or cleanup (a missing or invalid receipt, an incomplete inventory, unproved settlement). New admission and integration refuse until it is resolved. | Run `garuda sessions cleanup-workers SESSION` after the parent run ends. Do not delete worker directories by hand; if it stays, collect `garuda runtime support --session SESSION` and report it. |
+| `worker.ownership_retained` | Cleanup or discard refused because the worker's own lease or capacity slot is still held. | Wait for the worker to stop; `garuda doctor` shows held leases and slots. |
+| `worker.parent_owned` | Cleanup or discard refused because the parent session still holds its workspace lease. | Wait for the parent run to end, then run `garuda sessions cleanup-workers SESSION` again. |
+| `worker.candidate_retained` | Cleanup kept a worker whose candidate is still ready and not integrated. | Integrate it, or discard it with `garuda sessions discard-worker SESSION CANDIDATE_ID`. |
+| `worker.unintegrated_changes` | The worker repository holds data beyond its recorded tree (commits, staged, untracked or ignored files, extra refs or reflogs), so cleanup does not remove it. | Inspect the repository path from `garuda sessions show SESSION --json`. To drop it, run `garuda sessions discard-worker SESSION CANDIDATE_ID`. |
+
+### Hooks, SDK, storage and usage ledger
+
+| Code | Meaning | What to do |
+|---|---|---|
+| `hook.failed_blocked` | A `before_tool` guard hook exited with a code other than 0 or 2, could not start, timed out or failed, or the run's deadline passed before it ran, so the tool call was blocked. Logged as a warning. | Fix the hook command (exit 0 allows, 2 blocks, finish within `timeout`), or set `on_failure: allow` on it in your global settings file to make it advisory. See [Permissions and hooks](../guides/configuration.md#permissions-and-hooks). |
+| `reminder.invalid` | A reminder rule or `reminders` block in a settings file is malformed or unreadable. It is skipped with a warning naming its source and location, or loading refuses when `reminders.strict: true`. | Fix the rule at the named location. See [Conditional reminders](../guides/configuration.md#conditional-reminders). |
+| `reminder.untrusted` | A project `.agent/settings.yaml` (or `.garuda/settings.yaml`) has reminders, but the global `trust_project_hooks: true` is not set, so they are ignored with a warning. | Set `trust_project_hooks: true` in `~/.agent/settings.yaml` (this also enables project hooks), or move the rules to your global file. |
+| `sdk.tools_unsupported` | Python SDK: custom tools or `load_project_tools=True` on an ACP runtime, which runs its own tools. Raised as `ToolsUnsupportedOnRuntime` before the harness starts. | Use `runtime="native"` for custom tools, or run without them. |
+| `sdk.options_unsupported` | Python SDK: a native-only option on an ACP runtime (`model=`, `reasoning_model=`, `collection_model=`, `model_binding=`, a non-default `agent=` or `mode=`, `mcp_config=`, `run(resume=...)`, `resume_all_projects=`, `events=`). Raised as `OptionsUnsupportedOnRuntime` before the harness starts. | Remove the option or use `runtime="native"`; to continue an ACP run, use a conversation. |
+| `storage.unavailable` | Garuda could not create or lock its session store (`~/.agent/sessions`, or `GARUDA_SESSIONS_DIR`), usually because you cannot write it. The CLI prints `Error: storage.unavailable: session store unavailable: ...` and exits 2; nothing was started or written. | Make the directory writable and owner-only (`chmod 700`), or point `GARUDA_SESSIONS_DIR` at one that is. |
+| `storage.corrupt_record` | A stored record is unreadable, malformed or from a newer Garuda version. Nothing was changed. | If a newer Garuda wrote it, upgrade. Otherwise do not edit Garuda's session files; collect `garuda runtime support --session S` and report it. |
+| `ledger.unavailable` | The usage ledger (`~/.agent/usage/`) could not be locked or written. The run continues; the record is logged at debug level and is missing from usage totals. | Make `~/.agent/usage` writable by you and owner-only. See [Usage ledger](../guides/configuration.md#usage-ledger). |
+| `ledger.unknown_kind` | The usage ledger refused a record of an unknown kind. Internal integrity guard; the run continues without that record. | Nothing to do unless usage totals look wrong; then report it with `garuda runtime support --session S`. |
+| `ledger.field_not_in_schema` | The usage ledger refused a record with a field outside its schema (it never stores text, prompts or paths). Internal integrity guard. | Nothing to do unless usage totals look wrong; then report it with `garuda runtime support --session S`. |
+| `ledger.invalid_value` | The usage ledger refused a record with an invalid field value. Internal integrity guard. | Nothing to do unless usage totals look wrong; then report it with `garuda runtime support --session S`. |
+| `ledger.missing_field` | The usage ledger refused a record without `version`, `kind`, `key` or `time`. Internal integrity guard. | Nothing to do unless usage totals look wrong; then report it with `garuda runtime support --session S`. |
+| `cleanup.uncertain` | Closing an external harness process or its consult host failed, so Garuda cannot prove it exited. Recorded in the session's failure evidence (`garuda runtime support`, the dashboard's session details). | Run `garuda runtime recover --session S`; if it names a surviving process, stop it and run the command again. |
+
 ## Still stuck?
 
 Generate a redacted support bundle and attach it to an

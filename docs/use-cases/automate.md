@@ -5,10 +5,10 @@ jobs, Python programs, and HTTP clients.
 
 | Approach | Best for | Starts with |
 |---|---|---|
-| Recipe | A fixed sequence of steps with parameters | `garuda recipe run file.yaml` |
+| Recipe | A fixed sequence of native-agent steps with parameters | `garuda recipe run file.yaml` |
 | Shell or CI | One task with an exit status and JSON output | `garuda run --json` |
 | Background queue | Many tasks started from a script, polled later | `garuda run --bg`, `garuda sessions show SESSION --json` |
-| Quota recovery | Continue eligible Codex flow steps after quota returns | `garuda recovery enable` |
+| Quota recovery | Continue eligible Codex and Claude Code flow steps after their limit resets | `garuda recovery enable` |
 | Python SDK | Embedding the agent in your own program | `SoftwareAgent` |
 | HTTP service | Submitting and polling jobs from another process | `garuda serve` |
 
@@ -39,7 +39,7 @@ steps:
     prompt: "Run {{test_command}} and fix any failures related to: {{issue}}"
 ```
 
-Run it:
+Run it (recipe steps are native agents, so this needs a provider API key):
 
 ```bash
 garuda recipe run fix-and-test.yaml --param issue="Login fails when the email has uppercase letters" --param test_command="pytest -q"
@@ -77,6 +77,15 @@ flow artifacts, independent review or a new session/resume engine.
 <p class="gd-facts">Exit status: 0 when the run succeeds, non-zero otherwise</p>
 
 **Use it when** another program decides what to do with the result.
+
+The shell, JSON and Actions examples run Garuda's native loop and need a
+provider API key. If your `garuda.yaml` sets `defaults: {role: …}` on an
+external harness, `garuda run` uses that harness instead: `--mode eval` then
+adds none of the native completion gates (the run reports what the harness
+ended with, plus any `--check` or trusted project checks), and `--mode
+readonly` needs the harness's Docker confinement image
+(`workspace.readonly_unenforced` otherwise). Pass `--runtime native` to pin the
+native loop.
 
 === "Shell script"
 
@@ -486,7 +495,7 @@ claimed; inspect recorded tick times after those transitions.
 
 ## Call Garuda from Python
 
-<p class="gd-facts">Async API · Runs the same native loop as the CLI</p>
+<p class="gd-facts">Async API · Runs the same native loop as the CLI (needs a provider API key), or one external harness with <code>runtime=</code></p>
 
 **Use it when** Garuda is one part of a larger Python program.
 
@@ -708,6 +717,7 @@ launches.
 **Use it when** an editor plugin, service, or another language needs to submit
 tasks.
 
+`garuda serve` jobs run Garuda's native loop, so they need a provider API key.
 Start the server with a token you choose:
 
 ```bash
@@ -805,11 +815,6 @@ garuda serve --workspace . --agent build --allow-agent build --allow-agent revie
   Choose these settings when starting the server. Without either explicit limit,
   authenticated callers retain control of these launch settings.
 
----
-
-**Next:** use external harnesses, handoffs, and routing in
-[Level 7 · Advanced](advanced.md).
-
 ## Read a bounded file page or tail
 
 For deterministic inspection without a model call:
@@ -856,3 +861,8 @@ history and working state during each turn. Closing persists the actual last
 turn outcome, including failure or cancellation. The held conversation owns
 one session event span, so a multi-turn chat can pass recovery audit and resume
 through `SoftwareAgent.run(..., resume=SESSION_ID)`.
+
+---
+
+**Next:** use external harnesses, handoffs, and routing in
+[Level 7 · Advanced](advanced.md).

@@ -1,427 +1,1179 @@
 # CLI reference
 
-Every command and its flags. `--help` on any command (for example `garuda run --help`) is the source of truth
-for your installed version. For ready-made examples, see the
-[Cheat sheet](cheat-sheet.md).
+Every public command, its flags, defaults and exit behaviour, with an example
+for each. `--help` on any command (for example `garuda flow run --help`) prints
+the same flags for your installed version. Task-shaped recipes are in the
+[Cheat sheet](cheat-sheet.md); error codes are explained in
+[Troubleshooting](troubleshooting.md#error-and-stop-codes); `garuda.yaml` keys
+are in the [Configuration reference](configuration.md).
 
-Top-level usage and help list public commands only. Internal worker and consult
-entry points remain callable by Garuda's subprocesses.
+Top-level usage lists public commands only. The internal worker and consult
+entry points (`__worker`, `_consult-mcp`) are callable by Garuda's own
+subprocesses and are not documented here. `tests/test_docs_reference.py` fails
+when a public command or flag is missing from this page.
 
-## Commands
+!!! note "Native loop or external harness"
 
-| Area | Command | Use |
-|---|---|---|
-| Run tasks | `garuda run -t "…"` | Execute one headless task |
-| | `garuda chat` | Interactive session with `y/N` permission prompts |
-| | `garuda recipe run file.yaml` | Execute a YAML workflow |
-| Starters | `garuda starter list [--workspace DIR] [--json]` | Discover the five packaged starters and configured readiness |
-| | `garuda starter show ID [--workspace DIR] [--json]` | Inspect fields, supported options, and readiness |
-| | `garuda starter run ID ... [--preview] [--json]` | Compile current inputs and sources; preview or explicitly launch through existing flow/role owners |
-| | `garuda starter result SESSION [--workspace DIR] [--json] [--limit N] [--offset N]` | Read selected session evidence, coverage, and an explicit next action |
-| Sessions | `garuda sessions [--json]` | List recent sessions with state and queue position; `--json` is the same model the dashboard serves |
-| | `garuda sessions show S [--json]` | One session in full: the four facts, queue, pending approvals, flow, and what it ran as (`workspace_kind`, `adapter`, `agent_segment`, `acp_session.session_request`, `acp_mode`, `initial_selection`, and `reported_model`: the model the ACP agent reported, beside `model`) |
-| | `garuda sessions fork-preview S --at N [--all-projects] [--json]` | Read-only validation of a context fork; effective checkpoint index, provenance and stale evidence, with admission and artifact inheritance not checked |
-| | `garuda sessions cancel S` | Stop a background session, or revoke a pending quota continuation through the shared session Stop path |
-| | `garuda sessions merge S --check CMD [--into BRANCH] [--image IMAGE] [--timeout SEC]` | Check a worktree session merged into a branch (in Docker, no network; default image `python:3.12-slim`, 600 s per check) and publish `refs/garuda/integration/<S>`; never changes your checkout |
-| | `garuda sessions cleanup-workers S` | Attempt cleanup of proved settled editing-worker repositories; retained or unknown ownership and unintegrated data remain |
-| | `garuda sessions discard-worker S CANDIDATE_ID` | Explicitly discard one proven orphan's repository; rechecks ownership and settlement, requires released parent ownership |
-| | `garuda sessions remove-worktree S [--force]` | Remove a worktree session's worktree; refuses unpublished work without `--force` |
-| | `garuda approvals list S` | List a running session's parked approvals with each request digest |
-| | `garuda approvals answer S ID --allow [--digest D]` | Answer one from another terminal (`--deny` refuses); bound to that exact request, one answer only; `--digest` refuses unless the pending request is the one you listed; an id that could name a file outside the session's approvals folder refuses with `approval.invalid_id` and an id with no parked request with `approval.not_found` (exit 2); a request whose run has exited is refused with `approval.owner_gone` (exit 2) |
-| | `garuda doctor [--runtime ID] [--json]` | Validate global settings and configuration, check the harnesses your roles use, fallbacks included (executable, version, login), leases and worktrees; exits 1 on an error |
-| | `garuda doctor --recover-project-ids` | Rebuild session project ids after the project key was lost |
-| Flows | `garuda flow list [--json] [--workspace W]` | The flows you can run here: packaged ones and those in the user or project `garuda.yaml` (a same-name one replaces a packaged flow), each with its source (`packaged`, `user` or `project`), step count, the roles it needs and any of them not defined. `--json` prints one object per flow (`name`, `source`, `description`, `steps`, `roles`, `missing_roles`) |
-| | `garuda flow run NAME -t TASK [--workspace W] [--check COMMAND] [--isolation worktree]` | Run a flow, then run repeatable owned checks on Linux before releasing its workspace. `--isolation worktree` (or the flow's `isolation: worktree`; `--isolation shared` overrides that) runs it in its own Git worktree from `HEAD` and checkpoints each step attempt; your checkout is untouched until `garuda sessions merge FLOW`. `-f FILE` reads the task from a file instead of `-t`. An empty or whitespace-only task refuses with `task.missing` (exit 1), and a `--workspace` that does not exist or is not a directory refuses with `workspace.missing` or `workspace.not_directory` (exit 2), before any session or agent starts. `garuda run` refuses the same inputs the same way |
-| | `garuda flow show FLOW [--workspace W]` | A flow's steps, attempts, receipts and outputs, a checked flow's verification status with one line per check (status, mode, exit code, duration, redacted command), and a stopped flow's stop code, step and message, with a failed step's cause (its session's error code and redacted detail). `FLOW` is the flow ID, a unique prefix, a name or `latest` (the newest flow in the project); an unknown one refuses with `flow.session_not_found`, a non-flow session with `flow.not_a_flow`. A worktree flow also lists its worktree and checkpoints (`--json`: `checkpoints`) |
-| | `garuda flow show FLOW --json` | The whole trajectory: journal, then every attempt in launch order with its role, runtime, model and `model_source` (`role`, `agent` or `session`), `adapter_version`, effort, fallback, `started_at`/`finished_at`/`duration_ms`, artifact digests, step session outcome, error code, approval counts and usage (metered and adapter-reported, kept apart), and the flow's `verification` (verdict and each check's id, redacted command, mode, exit code, duration and candidate, read only). See [Study a flow run](../guides/sessions-and-flows.md#study-a-flow-run) |
-| | `garuda flow export FLOW --out FILE` | The same trajectory as owner-only JSONL (`-` for standard output): `flow`, `journal`, each `attempt` followed by its step session's persisted ACP `event` records, one `check` record per flow check, and `summary`. Native transcripts are never exported |
-| | `garuda flow resume FLOW` | `FLOW` resolves as for `flow show`. Continue from settled steps. Checked CLI flows can retry a stopped step before checks start when their saved request, workspace and evidence still match. Interrupted steps and started checks are never replayed. A dashboard-started flow refuses with `flow.operation_managed`: only the dashboard's owned resume continues it. |
-| | `garuda flow rollback FLOW --to N` | Restore a worktree flow's files to checkpoint `N` (as `flow show` lists them) after checkpointing the current state. Refuses while the flow runs (`flow.running`) and for a shared flow (`flow.rollback_shared`). See [Worktree flows and checkpoints](../guides/sessions-and-flows.md#worktree-flows-and-checkpoints) |
-| Quota recovery | `garuda recovery enable [--root PATH]` | Enable future eligible flows and install the hourly user-cron entry; `--root` selects the store for this command only |
-| | `garuda recovery disable [--root PATH]` | Disable future automatic dispatch and remove Garuda's cron block; does not stop live work |
-| | `garuda recovery status [--root PATH]` | Print persisted enablement, verified local installation and mismatch reason, recorded tick health (last attempt, result, dispatch), plus continuation status; does not launch work or probe quota |
-| | `garuda recovery tick [--root PATH]` | Check quota now and dispatch at most one eligible continuation; exits 3 when a checked flow is blocked or uncertain |
-| | `garuda recovery cancel FLOW_ID [--root PATH]` | Cancel one pending continuation; refuses work that already dispatched |
-| Interfaces | `garuda web` | Serve the local dashboard (alias: `garuda dashboard`) |
-| | `garuda serve` | Run the authenticated JSON-RPC job service |
-| Agents | `garuda agent list` | Every agent, where it comes from, what it extends, and which ones a nearer file shadows |
-| | `garuda agent show NAME [--json]` | Each effective field with its source (`packaged`, `user`, `project`, `extends:<agent>`, `default`); secrets redacted, unsupported fields labelled |
-| | `garuda agent show NAME --instruction-sources [--json]` | Opt-in instruction inventory, actual native static loading, duplicates/shadowing, ignored fields and potential conflicts; foreign configuration is not imported |
-| | `garuda agent prompt NAME [--json] [--raw]` | The static system prompt by section, with bytes, characters, estimated tokens and a digest |
-| | `garuda agent check NAME_OR_PATH [--json]` | Every diagnostic, each with its code, field path and fix; exits 1 on an error. A qualified name such as `garuda/build` is an agent, not a path; a missing agent or file is `agent.not_found` |
-| | `garuda agent new NAME [--from AGENT] [--project]` | Write a minimal definition (your agents directory by default); never overwrites |
-| | `garuda agent migrate PATH [--write] [--accept-tightening]` | Preview a legacy profile as a version 1 definition (and confirm it resolves the same); `--write` replaces it with a backup, and refuses if behaviour would change. Where version 1 is only stricter, it also needs `--accept-tightening` |
-| Memory | `garuda memory list [--json]` | The note proposals waiting for your review in this project |
-| | `garuda memory review` | Accept, edit or reject each proposal; needs a terminal, and is the only way a note becomes memory |
-| | `garuda memory search QUERY [--workspace .] [--max-chars 2000] [--limit 5]` | Search accepted decisions in this project; labels stale/unknown sources and possible conflicts (maximum 4,000 characters, ten notes) |
-| Configuration | `garuda init [--project] [--model HARNESS=ID] [--yes]` | Propose a user `garuda.yaml` (roles) or, with `--project`, the project's checks; writes only after confirmation (without a terminal, `--yes` is required; otherwise it exits 2) |
-| | `garuda config show [--flow NAME] [--json]` | The effective `garuda.yaml` and where each value came from, or one flow to copy. `--json` prints the same as one object: `config`, `provenance` (key to source) and `withheld` (project keys left out until trusted); `config` is `null` when there is no `garuda.yaml` |
-| | `garuda config migrate [--write]` | Preview or write the user `garuda.yaml` that carries `settings.yaml`'s runtimes and capacity |
-| | `garuda config trust` | Review and trust this project's `garuda.yaml` checks and native models (exact bytes; needs a terminal) |
-| | `garuda mcp list` | Resolve and inspect MCP configuration |
-| | `garuda mcp trust` | Review and trust MCP servers the project's own config defines |
-| | `garuda lsp list [--workspace W]` | Show the globally configured language servers and ignored project entries; starts nothing |
-| Runtimes | `garuda runtime list [--json] [--workspace W]` | List configured runtimes with health (globally disabled ones read unavailable) |
-| | `garuda runtime inspect <id> [--json] [--workspace W]` | Inspect one runtime, login, and quota |
-| | `garuda runtime handoff --session S --to R [--workspace W] [--confirm]` | Preview (default) or execute a one-shot handoff of a native session to an ACP runtime; a session an external runtime owns refuses in both with `runtime.handoff_external_source` |
-| | `garuda runtime resume --session S -t TASK` | Resume a native session through the normal run lifecycle; refuses a session an external runtime owns |
-| | `garuda runtime recover --session S [--json]` | Classify and recover a session: `resumable`, `rolled_back`, or `external`. Also releases its workspace leases and capacity slots (and its flow steps' slots) once their owner is proved dead with no surviving descendant |
-| | `garuda runtime reclaim --session S` | Return an `external` session to native once the target is proven stopped |
-| | `garuda runtime support --session S` | Print a redacted support bundle with versioned failure evidence |
-| | `garuda runtime support --session S --select causes,identities --preview` | Preview the exact bounded diagnostic JSON, byte count, expiry and digest |
-| | `garuda runtime support --session S --select causes,identities --capture --confirm-digest DIGEST` | Capture the unchanged preview in the session-private seven-day snapshot store |
-| | `garuda runtime support --session S --select causes,identities --export` | Write selected sanitized JSON to stdout; choose any destination with shell redirection |
-| Evaluation | `garuda eval dual-model report ...` | Build a paired rollout report from completed native sessions |
+    Commands that run Garuda's own model loop (`garuda run` without a role or
+    `--runtime`, `garuda chat`, `garuda serve`, `garuda recipe run`,
+    `garuda runtime resume`, and dashboard conversations) need a provider API
+    key. A Claude Code or Codex subscription is not one: those run through a
+    `garuda.yaml` role or `--runtime` on an external harness over ACP. See the
+    [feature index](features.md#native-loop-or-external-harness).
 
-`--resume` continues a native session from its transcript. A session of an
-ACP runtime continues through the agent's own reload where that is proven for
-the adapter version, and otherwise through a new linked session started from
-its brief; a session whose owner is still running refuses.
+## Exit codes
 
-Session arguments (`--resume`, `--fork`, `--session`) accept a full ID, a unique prefix
-from `garuda sessions`, a session name, or `latest`. Names, prefixes and
-`latest` are looked up in the current project; add `--all-projects` to search
-every project. A full ID always resolves.
+| Code | Meaning |
+|---|---|
+| `0` | Success. |
+| `1` | The work ran and failed, or a check command (`doctor`, `config check`, `agent check`) found an error. |
+| `2` | Usage error (argparse) or a typed refusal before any work started: `Error: CODE: message` on stderr. |
+| `3` | The work finished but its result is held back or needs attention: a stopped flow, a `--no-edits` run that changed the workspace, a `recovery tick` with a blocked flow, or failed release gates with `--require-passing-gates`. |
+| `130`, `143` | Interrupted by SIGINT (Ctrl-C) or SIGTERM; the session is settled `cancelled` (flows `interrupted`). |
 
-`sessions fork-preview` accepts `--all-projects` with the same selection semantics
-as `run --fork`: `latest` selects the newest session anywhere and prefixes search
-across projects. Preview does not build resumed context or inherit artifacts;
-successful preview can still be refused by those steps after admission. Both
-fork only native sessions: an ACP harness or flow session keeps no message
-history, so both refuse it with `fork.source_not_native`.
+## Session references
 
-## Common `run` flags
+Session arguments (`--resume`, `--fork`, `--session`, and the `S`, `FLOW` and
+`SESSION` positionals) accept a full ID, a unique prefix from
+`garuda sessions`, a session name, or `latest`. Names, prefixes and `latest`
+are looked up in the current project (or `--workspace`); `--all-projects`,
+where offered, searches every project. A full ID always resolves.
+`garuda runtime` subcommands take an ID, a unique prefix or `latest`, not a
+name.
+
+## Run tasks
+
+### `garuda run`
+
+Run one headless task. Without `--role` or `--runtime` the task runs on the
+native loop (API key needed). With `--role NAME` it runs as that `garuda.yaml`
+role (its harness, exact model, effort and permission ceiling); with
+`--runtime ID` on a trusted runtime such as `claude` or `codex`.
+
+```bash
+garuda run --role coder -t "Add a --verbose flag to cli.py" --check "pytest -q"
+garuda run --runtime claude --isolation worktree -t "Fix the flaky retry test" --name retry-fix
+garuda run --resume retry-fix --as codex -t "Review what the last session changed"
+```
 
 === "Task and model"
 
     | Flag | Use |
     |---|---|
-    | `-t, --task TEXT` | Task text |
-    | `-f, --file PATH` | Read the task from a file |
-    | `--resume ID` | Continue a saved session (ID, prefix, or `latest`: this project's newest) |
-    | `--fork SESSION --fork-at MESSAGE_INDEX` | Context-only fork of a terminal native checkpoint through an inclusive zero-based message index; complete tool batches only, fresh workspace evidence, no file/process restoration. See [example](../use-cases/advanced.md#fork-an-earlier-conversation-context) |
+    | `-t, --task TEXT` | Task text. An empty or whitespace-only task refuses with `task.missing` (exit 1) |
+    | `-f, --file PATH` | Read the task from a file (`task.file_unreadable` if it cannot be read) |
+    | `--resume SESSION` | Continue a saved session. A native session continues from its transcript; an ACP session through the harness's own reload where proven for the adapter version, otherwise through a new linked session started from its brief. A session whose owner is still running refuses with `session.live_owner` |
+    | `--as RUNTIME` | With `--resume`, continue on another runtime: a new linked session started from the resumed session's brief. Without `--resume` it refuses with `session.as_needs_resume`. It does not apply `defaults.role`; pass `--role` for a role whose harness is that runtime (a role on another harness refuses with `config.conflict`) |
+    | `--fork SESSION` | Fork a saved native session's context into a new session (context only: no files or processes are restored). ACP and flow sessions refuse with `fork.source_not_native` |
+    | `--fork-at INDEX` | With `--fork`, keep messages through this zero-based index (inclusive); complete tool batches only. See [example](../use-cases/advanced.md#fork-an-earlier-conversation-context) |
     | `--all-projects` | With `--resume latest` or `--fork latest`, take the newest session from any project |
-    | `--as RUNTIME` | With `--resume`, continue on another runtime: a new linked session started from the resumed session's brief; does not apply `defaults.role`; pass `--role` to use a role whose harness is that runtime (a `--role` on another harness is refused with `config.conflict`) |
-    | `--name NAME` | Name the session (unique in the project; defaults to a slug of the task) |
-    | `--bg` | Queue the run and return at once; a detached worker waits without a workspace lease. Effective roles use their runtime’s lane; dynamic role fallback refuses. Activated or ambiguous worker death retains capacity pending cleanup. On an ACP runtime named by the role or `--runtime`, or selected by trusted routing (a rule or `default_runtime`), `--max-turns`, an invalid `--deadline-sec` and the spend caps are refused at admission, as in the foreground. When an enabled runtime classifier would choose, the worker refuses instead and settles the session as `refused` with `background_refusal: run.acp_limit_unenforceable`. Prints the session id |
-    | `--no-edits` | Run with read-only permissions and withhold output if the workspace changed (exit 3). ACP runs require Docker confinement |
-    | `--harness-mode MODE` | Run the selected external role in this mode of its harness for this run (Claude Code `acceptEdits`, Codex `read-only`, …); it must fit the role's permissions |
-    | `--check COMMAND` | An acceptance check run after the session (repeatable); its result is the session's verification |
-    | `--role NAME` | Run as a `garuda.yaml` role: its harness, exact model, effort and permission ceiling |
+    | `--name NAME` | Name the session (unique in the project, else `session.name_taken`); defaults to a slug of the task |
     | `--with NAME` | Attach the brief of a session in this project (repeatable); `@name` in the task does the same |
-    | `--with-id FULL_ID` | Attach a session's brief by full id; another project's needs `--allow-cross-project-context` or a yes when asked |
+    | `--with-id FULL_ID` | Attach a session's brief by full id (repeatable); another project's needs `--allow-cross-project-context` or a yes when asked |
     | `--allow-cross-project-context` | Grant `--with-id` sessions from other projects without asking (headless) |
-    | `--model MODEL` | Reasoning model, `provider/model` (alias of `--reasoning-model`) |
-    | `--collection-model MODEL` | Optional collection model (needs collection enabled in trusted settings) |
+    | `--role NAME` | Run as a `garuda.yaml` role: its harness, exact model, effort and permissions |
+    | `--harness-mode MODE` | Run the selected external role in this mode of its harness for this run (Claude Code `acceptEdits`, Codex `read-only`, …); it must fit the role's permissions (`role.mode_exceeds_permissions`) and needs a role (`role.mode_needs_role`) |
+    | `--model MODEL` | Reasoning model, `provider/model` (alias of `--reasoning-model`; explicit beats environment and bindings). Native loop |
+    | `--reasoning-model MODEL` | The reasoning model: owns the controller loop and all mutations. Native loop |
+    | `--collection-model MODEL` | Optional collection model for bounded read-only investigation jobs (needs collection enabled in trusted settings). Native loop |
     | `--no-collection` | Turn the collection role off for this run |
-    | `--reasoning-effort LEVEL` | `minimal`, `low`, `medium`, or `high` extended thinking |
-    | `--thinking-budget TOKENS` | Anthropic extended-thinking budget |
+    | `--reasoning-effort LEVEL` | `minimal`, `low`, `medium` or `high` extended thinking (cross-provider). Native loop |
+    | `--thinking-budget TOKENS` | Anthropic extended-thinking budget in tokens (enables thinking). Native loop |
 
 === "Workspace"
 
     | Flag | Use |
     |---|---|
-    | `--workspace DIR` | Workspace root (default: current directory) |
-    | `--isolation MODE` | `shared` (default): edit the workspace; `worktree`: a linked worktree on branch `garuda/<session>`; `auto`: a worktree only while another session edits. Uncommitted source changes are not carried over. Not confinement |
-    | `--workspace-kind KIND` | `local` (default), `sandbox`, `tmux`, `docker`, or `remote`. ACP roles require `local`; a role's native fallback may run otherwise |
-    | `--docker-image IMAGE` | Container image for docker/remote (default `ubuntu:22.04`) |
-    | `--docker-host HOST` | Remote Docker daemon host |
-    | `--docker-memory SIZE` | Container memory limit, e.g. `4g` (default `2g`) |
+    | `--workspace DIR` | Workspace root (default: current directory). A missing path refuses with `workspace.missing`, a file with `workspace.not_directory` (exit 2) |
+    | `--isolation MODE` | `shared` (default): edit the workspace; `worktree`: a linked Git worktree on branch `garuda/<session>` (merge it with `garuda sessions merge`); `auto`: a worktree only while another session edits. Uncommitted source changes are not carried over. Not confinement |
+    | `--workspace-kind KIND` | `local` (default), `sandbox`, `tmux`, `docker` or `remote`. ACP roles require `local`; the other kinds are for the native loop |
+    | `--docker-image IMAGE` | Container image for `docker` and `remote` (default `ubuntu:22.04`) |
+    | `--docker-host HOST` | Remote Docker daemon host (`DOCKER_HOST`) |
+    | `--docker-memory SIZE` | Container memory limit (default `2g`) |
     | `--docker-cpus N` | Container CPU limit (default `2`) |
-    | `--no-network` | Disable container networking for docker/remote (default: bridged) |
+    | `--no-network` | Disable container networking for `docker` and `remote` (default: bridged) |
     | `--allow-network` | Allow network inside the `sandbox` kind (default: denied) |
-    | `--allow-unsandboxed` | Run `sandbox` unconfined if no OS backend exists (default: refuse) |
+    | `--allow-unsandboxed` | Run the `sandbox` kind unconfined when no OS sandbox backend exists (default: refuse). It does not create an isolation boundary |
 
 === "Agent and permissions"
 
     | Flag | Use |
     |---|---|
     | `--agent NAME` | Agent definition, such as `build` (native default), `plan`, `explore`, `reviewer`, `harbor`, or your own. For an ACP role, the [role agent projection](../guides/configuration.md#a-roles-agent) applies |
-    | `--agent-file PATH` | Select a definition file for a run or chat without changing its trust. For an ACP role, the same [role agent projection](../guides/configuration.md#a-roles-agent) applies. The `agent` inspection commands also accept a path |
+    | `--agent-file PATH` | Run a definition file instead of a named agent; selects a source and grants no trust |
     | `--agents-dir DIR` | Profiles directory to use instead of `.agent/agents` and `.garuda/agents` (built-ins still apply) |
-    | `--mode MODE` | `interactive` (default), `readonly`, `eval`, or `rigorous` (`standard` = `interactive`) |
-    | `--permission-mode MODE` | `smart`, `readonly`, `auto`, or `yolo`; overrides the mode and profile. With a role, it can only lower the role's `permissions` |
-    | `--mcp-config PATH` | Explicit MCP config (skips discovery and merge). Native runs only: an ACP run refuses it |
-    | `--load-project-tools` | Import `.agent/tools/*.py` (runs repository code) |
-    | `--runtime ID` | A trusted runtime ID or alias. Naming one, including `native`, pins it; omit the flag to let routing rules choose (native is the default) |
+    | `--runtime ID` | A trusted runtime id or project alias. Naming one, including `native`, pins it; omitted, routing rules may choose (native is the default) |
+    | `--mode MODE` | Run posture: `interactive` (default), `readonly`, `eval` or `rigorous` (`standard` = `interactive`). The completion gates are native-loop features |
+    | `--permission-mode MODE` | `smart`, `readonly`, `auto` or `yolo`; overrides the mode and profile. With a role, it can only lower the role's `permissions` |
+    | `--no-edits` | Run with read-only permissions and compare the workspace afterwards; if it changed, output is withheld (exit 3). ACP runs require Docker confinement (`workspace.readonly_unenforced` otherwise) |
+    | `--check COMMAND` | An acceptance check to run after the session (repeatable); its result is the session's verification |
+    | `--mcp-config PATH` | Explicit MCP config (skips discovery of `.agent/mcp.*`, `.garuda/mcp.*`); a malformed entry refuses with `mcp.config_invalid`. Native runs only: an ACP run refuses it |
+    | `--load-project-tools` | Import `.agent/tools/*.py` (runs repository code; overrides the `load_project_tools` setting) |
 
 === "Limits and output"
 
     | Flag | Use |
     |---|---|
-    | `--max-turns N` | Agent turn limit. Refused on an ACP runtime |
-    | `--deadline-sec N` | Wall-clock budget; the agent paces itself and reserves turns to finish. On an ACP runtime the turn is cancelled when it runs out and the session fails with `run.deadline_exceeded` |
-    | `--max-run-tokens N` | Token budget (N ≥ 1) shared by the whole native run tree (main, auxiliary, collection worker, rigorous plan/critic and subagent calls); calls reserve before sending. Refused on an ACP runtime |
-    | `--max-run-cost-usd X` | Stop admitting calls once reported spend reaches X (finite, > 0); unreported cost stops admission unless `--max-run-tokens` is set. Refused on an ACP runtime |
-    | `--json` | Print JSONL events to stdout, each with its full payload. Disables native live text. ACP summaries and errors go to stderr; an ACP payload that is not strict JSON is coerced (non-finite numbers become `null`, other values strings, keys named as `json.dumps` names them) and marked `payload_coerced` |
-    | `--no-stream` | Disable live assistant and subagent previews in a terminal; pipes automatically use ordinary output |
+    | `--max-turns N` | Agent turn limit. Native loop; refused on an ACP runtime (`run.acp_limit_unenforceable`) |
+    | `--deadline-sec N` | Wall-clock budget. Native: the agent paces itself and reserves turns to finish. ACP: the turn is cancelled when it runs out and the session fails with `run.deadline_exceeded` |
+    | `--max-run-tokens N` | Token budget (N ≥ 1) shared by the whole native run tree; calls reserve before sending. Refused on an ACP runtime |
+    | `--max-run-cost-usd X` | Stop admitting model calls once reported spend reaches X (finite, > 0); unreported cost stops admission unless `--max-run-tokens` is set. Refused on an ACP runtime |
+    | `--bg` | Queue the run and return at once, printing the session id; a detached worker waits for its turn without a workspace lease, runs it, and releases its slot. ACP limits that cannot be enforced are refused at admission; a worker whose classifier picks an ACP runtime settles `refused` with `background_refusal: run.acp_limit_unenforceable` |
+    | `--json` | Print JSONL events to stdout, each with its full payload. ACP summaries and errors go to stderr; a payload that is not strict JSON is coerced and marked `payload_coerced` |
+    | `--no-stream` | Disable live assistant and subagent previews in a terminal; pipes use ordinary output |
     | `--quiet` | Print the native final message without startup notices or live output |
-    | `--trajectory PATH` | Also save the run's events to a JSONL file; for an external harness, the trail Garuda recorded (event kinds, turns, request digests) |
+    | `--trajectory PATH` | Also save the run's events to a JSONL file; for an external harness, the trail Garuda recorded |
 
 === "Advanced toggles"
 
     | Flag | Use |
     |---|---|
-    | `--persistent-shell` | Keep one shell alive across `bash` calls (local workspace) |
-    | `--no-post-edit-diagnostics` | Skip the syntax check after file edits |
-    | `--no-post-edit-lint` | Skip the fast Python lint after file edits |
+    | `--persistent-shell` | Keep one shell alive across `bash` calls (local workspace, native loop) |
+    | `--no-post-edit-diagnostics` | Skip the syntax check after `edit`/`write_file` |
+    | `--no-post-edit-lint` | Skip the fast Python (ruff) lint after file edits |
     | `--no-bootstrap` | Skip the session-start environment probe |
     | `--no-verifier` | Accept the model's first final answer without the completion gate |
     | `--no-three-step-summary` | Turn off the three-step summarizer used when context is compacted |
 
-The network and unsandboxed flags are accepted only by `garuda run`.
-`--docker-image` and `--docker-host` are also accepted by `garuda chat`,
-`garuda serve`, and `garuda recipe run`. `--allow-unsandboxed` permits execution
-without an OS sandbox when the backend is unavailable; it does not create an
-isolation boundary.
-
-## Other commands
-
-=== "chat"
-
-    `garuda chat` takes the model, workspace, agent, MCP, `--mode`, and
-    `--permission-mode` flags of `run`, plus `--json` and `--no-stream`.
-    Native assistant and labelled subagent text streams on a TTY; `--no-stream`
-    disables the live preview, and `--json` keeps stdout as JSONL. It has no `-t`: type
-    tasks at the `task>` prompt, and finish with an empty line or ++ctrl+d++.
-    `--with`, `--with-id` and `--allow-cross-project-context` attach briefs to
-    the first turn; `@name` in any message attaches that session's brief to
-    that turn.
-
-=== "sessions"
-
-    `garuda sessions [--limit N] [--json]` lists this project's recent
-    sessions with ID prefix, name, state, queue position, update time, and
-    task. `--limit` must be an integer >= 1 (default 20); `0`, a negative or a
-    non-integer value is a usage error (exit 2). The JSON-RPC `sessions`
-    method applies the same rule and answers `-32602` (invalid params).
-    `--json` prints the same model the dashboard serves. The
-    subcommands (`show`, `cancel`, `merge`, `remove-worktree`, `cleanup-workers`, `discard-worker`) take
-    `--workspace DIR` to pick the project.
-
-=== "web"
-
-    `garuda web` flags are listed in the
-    [Web dashboard guide](../guides/web-dashboard.md#start-the-dashboard).
-
-=== "serve"
-
-    | Flag | Use |
-    |---|---|
-    | `--host HOST` | Bind address (default `127.0.0.1`); non-loopback requires a token |
-    | `--port N` | Port (default `8765`) |
-    | `--token TOKEN` | Bearer token (or `GARUDA_SERVE_TOKEN`); generated on loopback when unset |
-    | `--max-jobs N` | Concurrent jobs (default `4`) |
-    | `--allow-agent NAME` | An agent a request may select by name; repeatable (unset: any the operator defines). A request never supplies a definition |
-    | `--permission-ceiling MODE` | Loosest permission mode a requested agent may run with (default: that of `--agent`) |
-    | `--model-max-concurrency N` | Cap concurrent model calls per provider across jobs (`0` = unlimited). A stream holds its slot until closed (a close that hangs past 5 s releases it) |
-
-    Plus the model, `--agent`, workspace, `--agents-dir`, and `--mcp-config`
-    flags. Methods are listed in
-    [Call Garuda over HTTP](../use-cases/automate.md#call-garuda-over-http).
-    With `--allow-agent` or an explicit `--permission-ceiling`, requests cannot
-    override the operator's workspace, workspace kind, Docker host/image,
-    agent directory, or MCP config (`serve.launch_override_refused`). They may
-    repeat the configured values.
-
-=== "mcp list"
-
-    `garuda mcp list [--workspace DIR] [--mcp-config PATH] [--no-connect]`
-    shows the resolved config files and each server's tools. `--no-connect`
-    lists servers without starting them. Untrusted project servers are listed
-    but never started. A malformed required entry refuses with
-    `mcp.config_invalid` (exit 2), the same named error `garuda run` gives.
-
-=== "mcp trust"
-
-    `garuda mcp trust [NAME]... [--workspace DIR] [--mcp-config PATH] [--yes]` shows each untrusted
-    project MCP server, what it would run or contact, and asks before trusting
-    it. Without a terminal it refuses unless you pass `--yes`.
-
-=== "recipe run"
-
-    `garuda recipe run FILE [--param KEY=VALUE]...` runs a recipe. It takes the
-    model, workspace, `--agents-dir`, and `--mcp-config` flags. An invalid
-    recipe, step agent or parameter refuses before any step runs with a typed
-    `recipe.*` error (exit 2). See
-    [Run a multi-step recipe](../use-cases/automate.md#run-a-multi-step-recipe).
-
-=== "recovery"
-
-    The `enable`, `disable`, `status`, and `tick` forms of `garuda recovery`,
-    plus `garuda recovery cancel FLOW_ID`, manage quota continuation for
-    eligible Codex-backed sequential CLI flows. Every subcommand accepts
-    `--root PATH`, but that flag selects the private store for that invocation
-    only. It does not change where later `flow run` commands enroll.
-
-    To use a custom store for both automatic enrollment and scheduler controls,
-    export the operator setting before enabling recovery and before starting
-    covered flows:
-
-    ```bash
-    export GARUDA_RECOVERY_ROOT=/srv/garuda/private-quota-recovery
-    garuda recovery enable
-    garuda flow run plan-build-review -t "Add bounded retry handling"
-    ```
-
-    The installed wrapper preserves `GARUDA_RECOVERY_ROOT` and also passes the
-    same absolute root to its tick. A one-off command such as `garuda recovery
-    status --root PATH` inspects only that store; it does not persist the choice
-    for flow enrollment.
-
-    `enable` records the current Python environment's absolute entry point and
-    the absolute Codex executable, then installs one user-cron job at minute 27
-    each hour. It enrolls only future flows; it does not adopt old unfinished
-    work. `status` and `tick` emit JSON.
-    A tick dispatches at most one flow and requires a fresh, same-account
-    observation from the verified Codex `0.159.3` or `0.163.0` interface, with
-    every reported quota window below exhaustion. `cancel` affects only a
-    pending continuation; `garuda sessions cancel FLOW_ID` reaches the same
-    cancellation path. `disable` prevents future automatic dispatch and removes
-    the cron entry, but neither command stops an already dispatched flow.
-
-    Missing or temporarily unavailable quota evidence remains
-    `waiting-for-quota`, records the reason and next check, and is checked again.
-    The resumed flow rechecks quota after the dispatch claim, so quota consumed
-    in that race returns to waiting rather than becoming permanently blocked.
-    Changed account/version identity, configuration or source identity,
-    workspace, or receipts blocks continuation. With recovery enabled,
-    owned/check-protected/dashboard flows and parallel flows project an explicit
-    `unsupported` state and reason.
-
-    See [Continue quota-stopped Codex and Claude flows](../use-cases/automate.md#continue-quota-stopped-codex-and-claude-flows)
-    for installation lifetime, continuation guarantees, visibility, and the
-    unsupported flow types.
-
-## ACP runs and handoffs
-
-`garuda run --runtime <id>` starts a trusted ACP catalog entry. A handoff without
-`--confirm` is a preview; a confirmed handoff transfers session ownership.
+Exit: `0` completed, `1` failed, `2` refused before start, `3` a `--no-edits`
+run changed the workspace, `130`/`143` interrupted.
 
 Without `--json`, an ACP run prints readable lines: the agent's streamed reply
 joined into text per turn, `[thought]` summaries, one `[tool] <title> (<kind>,
-<status>)` line per tool call and one per status update, `[diff] <path> (+N -M)`
-for each file edit, a `[plan] N steps: 1 done, 1 in progress, … - <step>`
-summary per plan update (counts by status plus the in-progress step's text,
-bounded), and `[approval]`, `[usage]`, `[lifecycle]` and `[error]` lines. A
-`[lifecycle]` line ends with the runtime's `detail` on one bounded line when it
-gives one; the task text on `started` is not echoed. Tool output and diff text
-are never printed there, and internal updates (prompt digests, available
-commands, session info) are omitted. `--json` prints every normalized event in
-full, diff text and tool output included; a plan event there carries the same
-bounded `plan` summary (counts and the current step), not the full entries. The
-persisted session events are the same either way.
+<status>)` line per tool call and status update, `[diff] <path> (+N -M)` per
+file edit, a bounded `[plan] N steps: …` summary per plan update, and
+`[approval]`, `[usage]`, `[lifecycle]` and `[error]` lines. Tool output and
+diff text are never printed there; `--json` prints every normalized event in
+full. The persisted session events are the same either way. ACP completion
+means the harness ended its turn, not that Garuda verified the result; see
+[External harnesses](../guides/external-harnesses.md).
 
-ACP completion means the harness ended its turn, not that Garuda verified the
-result. See [External harnesses](../guides/external-harnesses.md) for discovery,
-authentication, approvals, transaction ordering, failure behavior, recovery,
-reclaim, and support bundles.
+### `garuda chat`
 
-## Paired dual-model reports
+An interactive native session with `y/N` permission prompts (API key needed).
+There is no `-t`: type tasks at the `task>` prompt and finish with an empty
+line or ++ctrl+d++. `@name` in any message attaches that session's brief to
+that turn.
 
-`garuda eval dual-model report` is an offline, read-only command. Supply:
+```bash
+garuda chat --agent plan --permission-mode readonly --with retry-fix
+```
 
-- an exact task-mix manifest;
-- one `--baseline TASK=SESSION` and one `--candidate TASK=SESSION` for every
-  task;
-- pinned `--model-version` values, `--price-source`, `--prompt-revision`, and
-  `--output`.
+| Flag | Use |
+|---|---|
+| `--model`, `--reasoning-model`, `--collection-model`, `--no-collection` | As for `garuda run` |
+| `--workspace DIR` | Workspace root (default `.`) |
+| `--workspace-kind KIND` | `local` (default), `sandbox`, `tmux`, `docker` or `remote` |
+| `--docker-image IMAGE`, `--docker-host HOST` | As for `garuda run` (default image `ubuntu:22.04`) |
+| `--agent NAME` | Agent (default `build`) |
+| `--agent-file PATH` | Chat with a definition file instead of a named agent |
+| `--agents-dir DIR`, `--mcp-config PATH` | As for `garuda run` |
+| `--with NAME`, `--with-id FULL_ID`, `--allow-cross-project-context` | Attach briefs to the first turn, as for `garuda run` |
+| `--mode MODE` | Run posture (default `interactive`) |
+| `--permission-mode MODE` | Overrides the profile and `--mode` |
+| `--json` | Keep stdout as JSONL events |
+| `--no-stream` | Disable the live preview |
 
-It refuses incomplete or non-terminal input sessions, external-harness (ACP)
-sessions, and existing output unless
-`--overwrite` is set. It doesn't launch a model or read provider credentials.
-Add `--require-passing-gates` when a valid report with failed rollout gates must
-exit non-zero, and `--evidence-scores FILE` to include independent quality
-scores (JSON). See [dual-model evaluation](../evaluation/dual-model-routing.md)
-for the manifest and a full example.
+Exit: `0` when you end the session.
 
+### `garuda recipe run`
+
+Run a multi-step YAML recipe on the native loop (API key needed). An invalid
+recipe, step agent or parameter refuses before any step runs with a typed
+`recipe.*` error (exit 2). See
+[Run a multi-step recipe](../use-cases/automate.md#run-a-multi-step-recipe).
+
+```bash
+garuda recipe run recipes/triage.yaml --param issue=142 --workspace .
+```
+
+| Flag | Use |
+|---|---|
+| `RECIPE` | Path to the recipe YAML |
+| `--param KEY=VALUE` | Recipe parameter (repeatable) |
+| `--model`, `--reasoning-model`, `--collection-model`, `--no-collection` | As for `garuda run` |
+| `--workspace DIR`, `--workspace-kind KIND`, `--docker-image IMAGE`, `--docker-host HOST` | As for `garuda run` |
+| `--agents-dir DIR`, `--mcp-config PATH` | As for `garuda run` |
 
 ## Starters
 
-`plan-change --goal TEXT` and `plan-feedback --feedback TEXT` run the packaged
-`plan-only` flow. They accept requirements, exclusions (`--exclude`), constraints,
-and repeated `--source` references. Feedback also accepts `--current` and
-`--desired`. `build-review --goal TEXT` runs `plan-build-review`; its `--variant pair` requires an explicit `--plan-artifact FLOW:STEP:ATTEMPT`. Feedback can use the
-same reference. Full validated plans and earlier approved constraints are
-included in the actual task; neither preview nor result reading starts work.
+Starters are packaged, previewable journeys over the existing flow and role
+owners. See [Ready-to-use workflows](../use-cases/workflows.md).
+
+### `garuda starter list`
+
+The five packaged starters and whether your configuration can run each.
 
 ```bash
-garuda starter run plan-change --goal "Explain reconnect status" --constraints "Keep retry behavior" --workspace . --preview
-garuda starter run plan-feedback --feedback "Explain the unavailable state" --workspace . --preview
-garuda starter run build-review --goal "Add reconnect status" --workspace . --preview
-garuda starter run run-with-role --role coder --goal "Add reconnect status" --check "pytest -q" --workspace . --preview
-garuda starter run ask-role --question "Where is reconnect behavior defined?" --workspace . --preview
+garuda starter list --json
 ```
 
-`run-with-role --goal TEXT` defaults to the configured coder and accepts `--role`,
-`--name`, `--isolation shared|worktree|auto`, `--bg`, and repeated `--check`.
-It uses existing native/ACP execution, capacity, background queue, worktree, and
-acceptance owners. A worktree starts from committed source history; uncommitted
-source edits are retained in the source checkout. `ask-role --question TEXT`
-defaults to the reviewer, uses the existing no-edits guard in the live checkout,
-and accepts `--role`, `--name`, and repeated `--source` references. Output withheld
-by that guard stays withheld in the result. Use an idle checkout for questions.
-
-File sources are regular, non-symlink repository-relative paths (optionally
-`#section`); session sources use `session:NAME` or `session-id:FULL_ID`.
-Cross-project briefs require the explicit
-`--allow-cross-project-context` flag; full-plan handoffs remain same-project.
-Files are named context references with digests: supplied context does not prove
-that a runtime read a file. `--preview` performs no process, model, network,
-admission, or store write. Start recompiles and revalidates before dispatch. Background workers revalidate
-again after waiting for capacity, using the recorded explicit context grant.
-The packaged flow starters do not accept a check option. `build-review` automatically selects
-authorized configured checks; planning starters select none. The equivalent
-`garuda flow run` command accepts repeated `--check` arguments.
-
-`run-flow --flow NAME --goal TEXT` runs any flow `garuda flow list` shows: a
-packaged flow, one from your user `garuda.yaml`, or one from the project's
-`garuda.yaml`. The preview names where the flow is defined
-(`provenance.flow_origin`: source, file, and whether the project file is
-trusted), and a project flow adds the warning `flow.project_source`: review its
-steps before starting. Untrusted project checks stay withheld. Its roles must be
-yours: a role whose harness, model, agent, harness mode or effort the project
-file chose refuses (`starter.project_role`). It is reachable by id but is not one of the five listed starters, so
-`starter list` and `starter show` leave it out. It accepts repeated `--source` and
-`--check`; like `build-review`, it runs the effective checks at flow
-finalization (Linux only). Its preview adds a `pipeline`: each step's roles with
-their runtime, model, effort and effective permission, inputs, outputs, review,
-retries, limits, `long_run` and the owned one-hour backstop for a step without a
-deadline. The equivalent command is `garuda flow run NAME --task TASK --check …`
-with the same compiled task (the starter brief and the framed task field), so
-every step receives the same prompt. A dashboard start of any flow starter also
-refuses a non-shared `isolation` (`starter.isolation_unsupported`), parallel
-groups (`starter.parallel_ownership_unavailable`) and step retries in a checked
-flow (`flow.retries_unsupported`); step retries without checks run as
-`garuda flow run` runs them. A `long_run` step on a non-ACP role refuses
-everywhere (`flow.long_run_unsupported`).
-
-```bash
-garuda starter run run-flow --flow plan-only --goal "Explain reconnect status" --workspace . --preview
-```
-
-JSON runs put runtime progress on stderr and one result document on stdout.
-Results separate stored process/work/outcome, review and its independence policy,
-and verification. A review is not an acceptance receipt. Check-enabled flows
-include candidate-bound receipts on Linux. No checks leave verification
-`unavailable`; an unsupported supervisor refuses checked-flow admission. Role runs include their existing inline acceptance receipts. Missing or
-disagreeing receipt evidence remains unknown; the recorded execution outcome
-stays separate. This is historical evidence, without a current workspace probe.
-Stored summaries may be clipped by the existing session owner; validated plan
-artifacts are shown in full after redaction. Artifact validation describes
-historical bytes, without probing the current workspace or active process.
-Use a full session ID, or a project session name with `--workspace DIR`.
-Coverage concerns the selected session only. Missing or damaged records and a
-limited page remain incomplete and offer inspection rather than an all-clear.
-An implement-plan command is offered only after the existing handoff owner
-validates the producer; invoking it remains an explicit user action.
-
-`garuda starter example reconnect DIR` creates the installed retry-client project
-in a new directory outside existing repositories, without symlinked parents.
-It refuses existing targets, initializes and commits local Git, and installs no
-dependencies or harnesses. Run `python -m pytest` there. See
-[Ready-to-use workflows](../use-cases/workflows.md) for all five journeys.
+| Flag | Use |
+|---|---|
+| `--workspace DIR` | Project whose configuration readiness is checked (default `.`) |
+| `--json` | One JSON document |
 
 Static readiness also checks that a read-only ACP role has a configured
-confinement image and a Docker executable. This performs no Docker probe;
-runtime preflight must still prove confinement, and refusal is a typed error.
+confinement image and a Docker executable; it performs no Docker probe.
+
+### `garuda starter show`
+
+A starter's fields, supported options and readiness.
+
+```bash
+garuda starter show build-review
+```
+
+| Flag | Use |
+|---|---|
+| `STARTER_ID` | `plan-change`, `plan-feedback`, `build-review`, `run-with-role`, `ask-role` (or `run-flow`, reachable by id only) |
+| `--workspace DIR` | Project (default `.`) |
+| `--json` | One JSON document |
+
+### `garuda starter run`
+
+Compile the starter's inputs and sources, then preview (`--preview`) or start
+it through the existing flow or role owners. `--preview` performs no process,
+model, network, admission or store write; a start recompiles and revalidates
+before dispatch.
+
+```bash
+garuda starter run plan-change --goal "Explain reconnect status" --constraints "Keep retry behavior" --preview
+garuda starter run build-review --goal "Add reconnect status" --source docs/design.md
+garuda starter run run-with-role --role coder --goal "Add reconnect status" --check "pytest -q" --isolation worktree
+garuda starter run ask-role --question "Where is reconnect behavior defined?"
+garuda starter run run-flow --flow plan-only --goal "Explain reconnect status" --preview --json
+```
+
+| Flag | Use |
+|---|---|
+| `STARTER_ID` | The starter to run |
+| `--workspace DIR` | Project (default `.`) |
+| `--json` | Runtime progress on stderr and one result document on stdout |
+| `--preview` | Show the compiled task, roles and pipeline without starting anything |
+| `--goal TEXT` | The goal (`plan-change`, `build-review`, `run-with-role`, `run-flow`) |
+| `--requirements TEXT` | Requirements to include (planning starters) |
+| `--exclude TEXT` | What is out of scope (planning starters) |
+| `--constraints TEXT` | Constraints to keep (planning starters) |
+| `--feedback TEXT` | The feedback to act on (`plan-feedback`) |
+| `--current TEXT` | Current behaviour (`plan-feedback`) |
+| `--desired TEXT` | Desired behaviour (`plan-feedback`) |
+| `--question TEXT` | The question (`ask-role`) |
+| `--role NAME` | Role to use (`run-with-role` defaults to the coder, `ask-role` to the reviewer) |
+| `--variant NAME` | `build-review` variant; `pair` needs `--plan-artifact` |
+| `--plan-artifact FLOW:STEP:ATTEMPT` | A validated plan to build from (`build-review --variant pair`, `plan-feedback`) |
+| `--flow NAME` | The flow `run-flow` runs: any flow `garuda flow list` shows |
+| `--source REF` | Context reference (repeatable): a repository-relative regular file (optionally `#section`), `session:NAME` or `session-id:FULL_ID` |
+| `--allow-cross-project-context` | Allow a `session-id:` source from another project |
+| `--name NAME` | Session name (`run-with-role`) |
+| `--isolation MODE` | `shared`, `worktree` or `auto` (`run-with-role`) |
+| `--bg` | Queue it in the background (`run-with-role`) |
+| `--check COMMAND` | Acceptance check (repeatable; `run-with-role` and `run-flow`) |
+
+The flow starters (`plan-change`, `plan-feedback`, `build-review`) refuse
+`--check`, `--name`, `--bg` and `--isolation` with `starter.input_invalid`;
+`build-review` selects authorized configured checks itself and the equivalent
+`garuda flow run` command accepts `--check`. `run-flow` previews name where the
+flow is defined (`provenance.flow_origin`); a project flow adds the warning
+`flow.project_source`, and a role the project file chose refuses
+(`starter.project_role`). Its `--json` preview adds a `pipeline`: each step's
+roles with runtime, model, effort and effective permission, inputs, outputs,
+review, retries, `limits`, `long_run` and the owned one-hour backstop for a
+step without a deadline. A `long_run` step on a non-ACP role refuses
+(`flow.long_run_unsupported`). Exit: `0` on a preview or a completed start,
+`2` on a refusal.
+
+### `garuda starter result`
+
+Read a starter session's stored evidence: process, work and outcome, review
+(never an acceptance receipt), verification, coverage and an explicit next
+action. Historical evidence only; it does not probe the current workspace.
+
+```bash
+garuda starter result 3f2a9c1e --json
+```
+
+| Flag | Use |
+|---|---|
+| `SESSION` | Full session id, or a project session name with `--workspace` |
+| `--workspace DIR` | Project (default `.`) |
+| `--json` | One JSON document |
+| `--limit N` | Records per page (default `50`) |
+| `--offset N` | First record of the page (default `0`) |
+
+A limited page or missing records stay incomplete and offer inspection rather
+than an all-clear.
+
+### `garuda starter example`
+
+Create the packaged retry-client project in a new directory outside existing
+repositories, initialize and commit local Git, and install nothing.
+
+```bash
+garuda starter example reconnect ~/garuda-reconnect
+```
+
+| Argument | Use |
+|---|---|
+| `EXAMPLE` | `reconnect` |
+| `DIRECTORY` | A new directory; an existing target refuses (`starter.example_conflict`) |
+
+## Sessions
+
+### `garuda sessions`
+
+This project's recent sessions: ID prefix, name, state, queue position, update
+time and task.
+
+```bash
+garuda sessions --limit 5
+```
+
+| Flag | Use |
+|---|---|
+| `--limit N` | Most recent sessions to list; an integer ≥ 1 (default `20`); `0`, a negative or a non-integer value is a usage error (exit 2). The JSON-RPC `sessions` method answers `-32602` for the same input |
+| `--json` | The shared read model the dashboard serves |
+
+### `garuda sessions show`
+
+One session in full: state, queue, pending approvals, flow, and what it ran as
+(`workspace_kind`, `adapter`, `agent_segment`, `acp_session.session_request`,
+`acp_mode`, `initial_selection`, and `reported_model` beside `model`).
+
+```bash
+garuda sessions show retry-fix --json
+```
+
+| Flag | Use |
+|---|---|
+| `SESSION` | Session id, unique prefix or name |
+| `--workspace DIR` | Project (default `.`) |
+| `--json` | One JSON document |
+
+### `garuda sessions cancel`
+
+Stop a background session: remove it from the queue or stop its worker. It
+also revokes a pending quota continuation.
+
+```bash
+garuda sessions cancel retry-fix
+```
+
+| Flag | Use |
+|---|---|
+| `SESSION` | Session id, unique prefix or name |
+| `--workspace DIR` | Project (default `.`) |
+
+### `garuda sessions merge`
+
+Check a worktree session's work merged into a branch, in Docker with no
+network, and publish it as `refs/garuda/integration/<session>`. It never
+changes your checkout; it prints the command that applies the commit.
+
+```bash
+garuda sessions merge retry-fix --check "pytest -q" --into main
+```
+
+| Flag | Use |
+|---|---|
+| `SESSION` | Session id, unique prefix or name |
+| `--check COMMAND` | Check to run against the merged tree (repeatable; required, else `integration.no_trusted_check`) |
+| `--into BRANCH` | Destination branch (default: the current branch) |
+| `--image IMAGE` | Docker image for the checks (default `python:3.12-slim`) |
+| `--timeout SEC` | Per-check timeout (default `600`) |
+| `--workspace DIR` | Project (default `.`) |
+
+Exit: `0` published, `2` refused (`integration.*`, `worktree.*`). A flow that
+has not settled refuses with `integration.flow_unsettled`.
+
+### `garuda sessions remove-worktree`
+
+Remove a worktree session's worktree once its work is published.
+
+```bash
+garuda sessions remove-worktree retry-fix
+```
+
+| Flag | Use |
+|---|---|
+| `SESSION` | Session id, unique prefix or name |
+| `--force` | Remove even if the work was never published (otherwise `worktree.unpublished`) |
+| `--workspace DIR` | Project (default `.`) |
+
+### `garuda sessions fork-preview`
+
+Validate a context fork without launching work or restoring files: effective
+checkpoint index, provenance and stale evidence. Admission and artifact
+inheritance are not checked, so a successful preview can still be refused by
+the real fork. ACP and flow sessions refuse with `fork.source_not_native`.
+
+```bash
+garuda sessions fork-preview latest --at 12 --json
+```
+
+| Flag | Use |
+|---|---|
+| `SESSION` | Session id, unique prefix, name or `latest` |
+| `--at INDEX` | Inclusive zero-based checkpoint message index (required) |
+| `--all-projects` | Select across projects; with `latest`, the newest session anywhere |
+| `--workspace DIR` | Project (default `.`) |
+| `--json` | One JSON document |
+
+### `garuda sessions cleanup-workers`
+
+Retire proven settled editing-worker repositories of a parent session. Retained
+or unknown ownership and unintegrated data are kept.
+
+```bash
+garuda sessions cleanup-workers 3f2a9c1e
+```
+
+| Flag | Use |
+|---|---|
+| `SESSION` | Parent session id, unique prefix or name |
+| `--workspace DIR` | Project (default `.`) |
+
+### `garuda sessions discard-worker`
+
+Explicitly discard one proven-orphan editing-worker repository; rechecks
+ownership and settlement and requires released parent ownership.
+
+```bash
+garuda sessions discard-worker 3f2a9c1e worker-2
+```
+
+| Flag | Use |
+|---|---|
+| `SESSION` | Parent session id, unique prefix or name |
+| `CANDIDATE` | Exact editing-worker candidate id |
+| `--workspace DIR` | Project (default `.`) |
+
+### `garuda approvals list`
+
+A running session's parked approvals, each with its request digest.
+
+```bash
+garuda approvals list retry-fix
+```
+
+| Flag | Use |
+|---|---|
+| `SESSION` | Session id, unique prefix or name |
+| `--workspace DIR` | Project (default `.`) |
+| `--json` | Print the pending request records |
+
+### `garuda approvals answer`
+
+Answer one parked approval from another terminal. The answer is bound to that
+exact request and only the first answer counts.
+
+```bash
+garuda approvals answer retry-fix ap-7 --allow --digest 9b1c…
+```
+
+| Flag | Use |
+|---|---|
+| `SESSION` | Session id, unique prefix or name |
+| `APPROVAL_ID` | The id `approvals list` prints |
+| `--allow` | Allow the request |
+| `--deny` | Refuse the request |
+| `--digest D` | Refuse unless the pending request has this digest |
+| `--workspace DIR` | Project (default `.`) |
+
+Exit `2` with `approval.not_found` (no such parked request),
+`approval.invalid_id` (an id that could name a file outside the approvals
+folder), `approval.answered`, `approval.stale_request`, `approval.expired`,
+`approval.owner_gone` (the run that parked it has exited), `approval.refused`
+or `approval.unavailable`.
+
+## Flows
+
+### `garuda flow list`
+
+The flows you can run here: packaged ones and those in the user or project
+`garuda.yaml` (a same-name flow replaces a packaged one), each with its source
+(`packaged`, `user` or `project`), step count, roles and any roles not defined.
+
+```bash
+garuda flow list --json
+```
+
+| Flag | Use |
+|---|---|
+| `--workspace DIR` | Project (default `.`) |
+| `--json` | One object per flow: `name`, `source`, `description`, `steps`, `roles`, `missing_roles` |
+
+### `garuda flow run`
+
+Run a flow by name. Each step runs as its role; step `limits`
+(`deadline_min`, `silence_min`, `max_turns`, …) stop a step that overruns or
+goes silent, and a `long_run` step continues over several harness sessions.
+With `--check`, the checks run under the flow's retained workspace owner
+before the workspace is released (Linux only).
+
+```bash
+garuda flow run plan-build-review -t "Add bounded retry handling" --check "pytest -q"
+garuda flow run plan-build-review -f task.md --isolation worktree
+```
+
+| Flag | Use |
+|---|---|
+| `NAME` | A flow `garuda flow list` shows |
+| `-t, --task TEXT` | Task. An empty task refuses with `task.missing` (exit 1) |
+| `-f, --file PATH` | Read the task from a file |
+| `--workspace DIR` | Project (default `.`); `workspace.missing` or `workspace.not_directory` refuse (exit 2) |
+| `--check COMMAND` | Acceptance check run under the flow's retained workspace owner (repeatable; Linux only) |
+| `--isolation MODE` | `shared`: run in your checkout; `worktree`: run in the flow's own Git worktree from `HEAD`, checkpointing each step attempt. Default: the flow's `isolation`, else `shared` |
+
+Exit: `0` completed; `3` stopped (stderr names the stop code and the last
+stdout line is `{"flow_session": …, "state": "stopped", "code": …}`); `2`
+refused before the first step; `143` terminated (`flow.interrupted`). A Claude
+step that hits its usage limit parks as `flow.quota_wait`; see
+[`garuda recovery enable`](#garuda-recovery-enable).
+
+### `garuda flow show`
+
+A flow's steps, attempts, receipts and outputs; a checked flow's verification
+with one line per check; a stopped flow's stop code, step and message, with a
+failed step's cause. A worktree flow also lists its worktree and numbered
+checkpoints.
+
+```bash
+garuda flow show latest
+garuda flow show latest --json
+```
+
+| Flag | Use |
+|---|---|
+| `FLOW` | Flow session id, unique prefix, name or `latest`; an unknown one refuses with `flow.session_not_found`, a non-flow session with `flow.not_a_flow` |
+| `--workspace DIR` | Project whose sessions a prefix, name or `latest` is looked up in |
+| `--json` | The whole trajectory: journal, then every attempt with role, runtime, model and `model_source`, `adapter_version`, effort, fallback, timings, artifact digests, outcome, error code, approval counts and usage, plus `verification` and `checkpoints`. See [Study a flow run](../guides/sessions-and-flows.md#study-a-flow-run) |
+
+### `garuda flow export`
+
+Write the same trajectory as owner-only JSONL (mode 0600): `flow`, `journal`,
+each `attempt` followed by its step session's ACP `event` records, one `check`
+record per flow check, and `summary`. Native transcripts are never exported.
+
+```bash
+garuda flow export latest --out flow.jsonl
+```
+
+| Flag | Use |
+|---|---|
+| `FLOW` | Flow session id, unique prefix, name or `latest` |
+| `--out FILE` | File to write, or `-` for standard output (required) |
+| `--workspace DIR` | Project whose sessions a prefix, name or `latest` is looked up in |
+
+### `garuda flow resume`
+
+Continue a stopped flow after its last receipted step; a step is never
+replayed. An unchecked CLI flow resumes from any settled stop. A checked flow
+resumes only from the step stops listed under
+[Flow resume and recovery](troubleshooting.md#flow-resume-and-recovery), and
+continues a crashed attempt it can prove closed (`flow.owner_lost`).
+Interrupted steps with no settled outcome (`flow.quarantined`) and started
+checks are never replayed. A dashboard-started flow refuses with
+`flow.operation_managed`: only the dashboard's owned resume continues it.
+
+```bash
+garuda flow resume latest
+```
+
+| Flag | Use |
+|---|---|
+| `FLOW` | Flow session id, unique prefix, name or `latest` |
+| `--workspace DIR` | Project (default `.`) |
+
+Exit codes as for `garuda flow run`.
+
+### `garuda flow rollback`
+
+Restore a stopped worktree flow's files to checkpoint `N` after checkpointing
+the current state. Refuses while the flow runs (`flow.running`) and for a
+shared flow (`flow.rollback_shared`). See
+[Worktree flows and checkpoints](../guides/sessions-and-flows.md#worktree-flows-and-checkpoints).
+
+```bash
+garuda flow rollback latest --to 2
+```
+
+| Flag | Use |
+|---|---|
+| `FLOW` | Flow session id, unique prefix, name or `latest` |
+| `--to N` | Checkpoint number, as `garuda flow show` lists it (required) |
+| `--workspace DIR` | Project whose sessions a prefix, name or `latest` is looked up in |
+
+## Quota recovery
+
+`garuda recovery` continues eligible sequential CLI flows after a Codex or
+Claude Code usage limit resets, even when the original process has exited. It
+enrolls only flows started after it was enabled; dashboard, checked and
+parallel flows report an explicit `unsupported` state. Every subcommand
+accepts `--root PATH`, which selects the private store for that invocation
+only. To move the store for enrollment too, export `GARUDA_RECOVERY_ROOT`
+before enabling recovery and before starting flows. `status`, `tick` and
+`cancel` print JSON. See
+[Continue quota-stopped Codex and Claude flows](../use-cases/automate.md#continue-quota-stopped-codex-and-claude-flows).
+
+### `garuda recovery enable`
+
+Record the current Python entry point and Codex executable, and install one
+user-cron entry at minute 27 each hour (or a macOS LaunchAgent).
+
+```bash
+garuda recovery enable
+garuda recovery enable --backend launchd
+```
+
+| Flag | Use |
+|---|---|
+| `--root PATH` | Private recovery store for this command (operator override) |
+| `--backend NAME` | `cron` (default) or `launchd` (macOS only, opt-in) |
+
+### `garuda recovery disable`
+
+Disable automatic dispatch and remove Garuda's scheduler entry. It does not
+stop a flow that already dispatched.
+
+```bash
+garuda recovery disable
+```
+
+| Flag | Use |
+|---|---|
+| `--root PATH` | Private recovery store for this command |
+
+### `garuda recovery status`
+
+Persisted enablement, verified installation (with the mismatch reason), tick
+health (last attempt, result, dispatch) and each saved continuation. It does
+not launch work or probe quota.
+
+```bash
+garuda recovery status
+```
+
+| Flag | Use |
+|---|---|
+| `--root PATH` | Private recovery store for this command |
+
+### `garuda recovery tick`
+
+Check quota now and dispatch at most one eligible continuation. Missing or
+temporarily unavailable quota evidence stays `waiting-for-quota` with a reason.
+
+```bash
+garuda recovery tick
+```
+
+| Flag | Use |
+|---|---|
+| `--root PATH` | Private recovery store for this command |
+
+Exit: `3` when a flow is blocked or uncertain, `2` when the store or scheduler
+fails.
+
+### `garuda recovery cancel`
+
+Cancel one pending continuation; work that already dispatched is refused.
+`garuda sessions cancel FLOW` reaches the same path.
+
+```bash
+garuda recovery cancel 7c41d0aa-…
+```
+
+| Flag | Use |
+|---|---|
+| `FLOW_SESSION` | The flow session id |
+| `--root PATH` | Private recovery store for this command |
+
+## Configuration and setup
+
+### `garuda init`
+
+Propose a user `garuda.yaml` (roles for the harnesses it finds) or, with
+`--project`, the project's checks from marker files. It writes only after
+confirmation.
+
+```bash
+garuda init --model claude=claude-sonnet-4-5 --yes
+garuda init --project
+```
+
+| Flag | Use |
+|---|---|
+| `--workspace DIR` | Project (default `.`) |
+| `--project` | Propose the project file: checks from marker files (needs a terminal, since it needs trust) |
+| `--model HARNESS=ID` | Exact model id to use for a harness (repeatable) |
+| `--yes` | Confirm without asking (not for `--project`) |
+
+Exit `2` with `init.requires_confirmation` when there is no terminal and no
+`--yes`.
+
+### `garuda doctor`
+
+Validate global settings and `garuda.yaml`, check the harnesses your roles use
+(fallbacks included: executable, version, login), leases and worktrees. Each
+line carries a code and a fix.
+
+```bash
+garuda doctor --runtime codex --json
+garuda doctor --recover-project-ids
+```
+
+| Flag | Use |
+|---|---|
+| `--workspace DIR` | Project (default `.`) |
+| `--runtime ID` | Also check this harness (repeatable; by default only those your roles use) |
+| `--json` | One JSON document |
+| `--recover-project-ids` | Rebuild session project ids after the project key was lost |
+
+Exit `1` on an error.
+
+### `garuda config show`
+
+The effective `garuda.yaml` and where each value came from, or one flow to
+copy into your file.
+
+```bash
+garuda config show
+garuda config show --flow plan-build-review
+```
+
+| Flag | Use |
+|---|---|
+| `--workspace DIR` | Project (default `.`) |
+| `--flow NAME` | Print one flow (packaged or yours); an unknown one refuses with `flow.unknown` |
+| `--json` | `config`, `provenance` (key to source) and `withheld` (project keys left out until trusted); `config` is `null` without a `garuda.yaml` |
+
+### `garuda config check`
+
+Check each role and fallback before a run: model, effort and the harness mode
+its permissions select.
+
+```bash
+garuda config check --probe
+```
+
+| Flag | Use |
+|---|---|
+| `--workspace DIR` | Project (default `.`) |
+| `--probe` | Launch each external harness once, without a prompt, and check what it offers for the role model |
+| `--json` | One JSON document |
+
+Exit `1` on an error, `2` when the configuration cannot be loaded.
+
+### `garuda config trust`
+
+Review and trust this project's `garuda.yaml` checks and native models (exact
+bytes). Needs a terminal (`config.trust_requires_terminal`).
+
+```bash
+garuda config trust
+```
+
+| Flag | Use |
+|---|---|
+| `--workspace DIR` | Project (default `.`) |
+
+### `garuda config migrate`
+
+Preview or write the user `garuda.yaml` that carries `settings.yaml`'s runtimes
+and capacity. It never removes anything from `settings.yaml`.
+
+```bash
+garuda config migrate --write
+```
+
+| Flag | Use |
+|---|---|
+| `--write` | Write it, keeping a timestamped backup of any existing file |
+
+### `garuda mcp list`
+
+The resolved MCP config files and each server's tools. Untrusted project
+servers are listed but never started.
+
+```bash
+garuda mcp list --no-connect
+```
+
+| Flag | Use |
+|---|---|
+| `--workspace DIR` | Project (default `.`) |
+| `--mcp-config PATH` | Explicit config path (skips discovery and merge) |
+| `--no-connect` | Only show configured servers; do not connect to enumerate tools |
+
+A malformed required entry refuses with `mcp.config_invalid` (exit 2).
+
+### `garuda mcp trust`
+
+Show each untrusted project MCP server, what it would run or contact, and ask
+before trusting it.
+
+```bash
+garuda mcp trust github --yes
+```
+
+| Flag | Use |
+|---|---|
+| `NAMES` | Server names (default: every untrusted one) |
+| `--workspace DIR` | Project (default `.`) |
+| `--mcp-config PATH` | A project config file to review instead of the discovered ones |
+| `--yes` | Trust without asking; required without a terminal |
+
+### `garuda lsp list`
+
+The globally configured language servers, where each command resolves, and
+ignored project entries. It starts nothing.
+
+```bash
+garuda lsp list
+```
+
+| Flag | Use |
+|---|---|
+| `--workspace DIR` | Project (default `.`) |
+
+## Agents and memory
+
+### `garuda agent list`
+
+Every agent, where it comes from, what it extends, and which ones a nearer
+file shadows.
+
+```bash
+garuda agent list
+```
+
+| Flag | Use |
+|---|---|
+| `--workspace DIR` | Project (default `.`) |
+| `--json` | One JSON document |
+
+### `garuda agent show`
+
+Each effective field with its source (`packaged`, `user`, `project`,
+`extends:<agent>`, `default`); secrets redacted, unsupported fields labelled.
+
+```bash
+garuda agent show reviewer
+garuda agent show garuda/build --instruction-sources --json
+```
+
+| Flag | Use |
+|---|---|
+| `NAME` | Agent name or definition file path |
+| `--workspace DIR` | Project (default `.`) |
+| `--json` | One JSON document |
+| `--raw` | Show text unredacted (local only) |
+| `--instruction-sources` | Inspect instruction discovery and loading (native static loading, duplicates and shadowing, ignored fields, potential conflicts) without importing foreign configuration |
+
+### `garuda agent prompt`
+
+The static system prompt section by section, with bytes, characters,
+estimated tokens and a digest.
+
+```bash
+garuda agent prompt reviewer --json
+```
+
+| Flag | Use |
+|---|---|
+| `NAME` | Agent name or definition file path |
+| `--workspace DIR` | Project (default `.`) |
+| `--json` | One JSON document |
+| `--raw` | Show text unredacted (local only) |
+
+### `garuda agent check`
+
+Every diagnostic for an agent or file, each with its code, field path and fix.
+A qualified name such as `garuda/build` is an agent, not a path.
+
+```bash
+garuda agent check .agent/agents/careful-coder.yaml
+```
+
+| Flag | Use |
+|---|---|
+| `TARGET` | Agent name or definition file path (`agent.not_found` if neither) |
+| `--workspace DIR` | Project (default `.`) |
+| `--json` | One JSON document |
+
+Exit `1` on an error.
+
+### `garuda agent new`
+
+Write a minimal definition; never overwrites.
+
+```bash
+garuda agent new careful-coder --from garuda/build --project
+```
+
+| Flag | Use |
+|---|---|
+| `NAME` | New agent name |
+| `--from AGENT` | Agent to extend (default `garuda/build`) |
+| `--project` | Write into this project's `.agent/agents` instead of your agents directory |
+| `--workspace DIR` | Project (default `.`) |
+
+### `garuda agent migrate`
+
+Preview a legacy profile as a version 1 definition and confirm it resolves the
+same.
+
+```bash
+garuda agent migrate .agent/agents/old.yaml --write
+```
+
+| Flag | Use |
+|---|---|
+| `PATH` | The legacy profile |
+| `--write` | Replace the file, keeping a backup; refuses if behaviour would change (`agent.migrate_changes_behaviour`) |
+| `--accept-tightening` | Write even where version 1 is stricter than the old file |
+
+### `garuda memory list`
+
+The note proposals waiting for your review in this project.
+
+```bash
+garuda memory list --json
+```
+
+| Flag | Use |
+|---|---|
+| `--workspace DIR` | Project (default `.`) |
+| `--json` | One JSON document |
+
+### `garuda memory review`
+
+Accept, edit or reject each pending proposal. It needs a terminal and is the
+only way a note becomes memory.
+
+```bash
+garuda memory review
+```
+
+| Flag | Use |
+|---|---|
+| `--workspace DIR` | Project (default `.`) |
+
+### `garuda memory search`
+
+Search accepted notes in this project; stale or unknown sources and possible
+conflicts are labelled.
+
+```bash
+garuda memory search "retry policy" --limit 3
+```
+
+| Flag | Use |
+|---|---|
+| `QUERY` | 1–200 characters with at least one word |
+| `--workspace DIR` | Project (default `.`) |
+| `--max-chars N` | Output character budget, 256–4000 (default `2000`) |
+| `--limit N` | Maximum notes, 1–10 (default `5`) |
+
+## Interfaces
+
+### `garuda web`
+
+Serve the local dashboard (alias: `garuda dashboard`). Without `--read-only`
+it can also start flows and starters and hold native conversations (API key
+needed for conversations). See the [Web dashboard guide](../guides/web-dashboard.md#start-the-dashboard).
+
+```bash
+garuda web --read-only
+garuda web --allow-workspace . --max-permission smart --no-browser
+```
+
+| Flag | Use |
+|---|---|
+| `--port N` | Port (default `8787`) |
+| `--sessions-dir DIR` | Read runs from here instead of the configured sessions root |
+| `--agents-dir DIR` | Directory with custom agent profiles |
+| `--read-only` | Serve the run history only: no conversations, starts or answers |
+| `--allow-workspace DIR` | A directory the agent may work in (repeatable; default: the current directory) |
+| `--max-permission MODE` | Loosest posture a browser request may ask for: `readonly`, `smart` (default), `auto` or `yolo` |
+| `--web-model MODEL` | Default model for dashboard conversations (unset honours bindings) |
+| `--web-agent NAME` | Default agent profile for conversations (default `build`) |
+| `--allow-agent NAME` | An agent a request may select by name (repeatable) |
+| `--web-workspace-kind KIND` | Workspace kind for conversations (default `local`) |
+| `--no-browser` | Do not open a browser automatically |
+
+### `garuda serve`
+
+Run the authenticated JSON-RPC job service on the native loop (API key
+needed). Methods are listed in
+[Call Garuda over HTTP](../use-cases/automate.md#call-garuda-over-http).
+
+```bash
+export GARUDA_SERVE_TOKEN=change-me
+garuda serve --port 8765 --allow-agent reviewer --max-jobs 2
+```
+
+| Flag | Use |
+|---|---|
+| `--host HOST` | Bind address (default `127.0.0.1`); non-loopback requires a token |
+| `--port N` | Port (default `8765`) |
+| `--token TOKEN` | Bearer token (or `GARUDA_SERVE_TOKEN`); generated on loopback when unset |
+| `--max-jobs N` | Concurrent jobs for submit/status/result (default `4`) |
+| `--allow-agent NAME` | An agent a request may select by name (repeatable; unset: any the operator defines). A request never supplies a definition (`agent.inline_over_http`) |
+| `--permission-ceiling MODE` | Loosest permission mode a requested agent may run with (default: that of `--agent`) |
+| `--model-max-concurrency N` | Cap concurrent model calls per provider across jobs (`0` = unlimited) |
+| `--model`, `--reasoning-model`, `--collection-model`, `--no-collection` | As for `garuda run` |
+| `--agent NAME` | Default agent (default `build`) |
+| `--workspace DIR`, `--workspace-kind KIND`, `--docker-image IMAGE`, `--docker-host HOST` | As for `garuda run` |
+| `--agents-dir DIR`, `--mcp-config PATH` | As for `garuda run` |
+
+With `--allow-agent` or an explicit `--permission-ceiling`, requests cannot
+override the operator's workspace, workspace kind, Docker host or image, agent
+directory or MCP config (`serve.launch_override_refused`).
+
+## Runtimes
+
+`garuda run --runtime <id>` starts a trusted ACP catalog entry. These commands
+inspect runtimes and move sessions between them. See
+[External harnesses](../guides/external-harnesses.md).
+
+### `garuda runtime list`
+
+Configured runtimes with health; globally disabled ones read unavailable.
+
+```bash
+garuda runtime list --json
+```
+
+| Flag | Use |
+|---|---|
+| `--json` | JSON health records |
+| `--workspace DIR` | Workspace whose project runtime refs apply (default `.`) |
+
+### `garuda runtime inspect`
+
+One runtime: executable, version, login and quota.
+
+```bash
+garuda runtime inspect claude
+```
+
+| Flag | Use |
+|---|---|
+| `RUNTIME_ID` | Runtime id or alias |
+| `--json` | JSON health record |
+| `--workspace DIR` | Workspace whose project runtime refs apply (default `.`) |
+
+### `garuda runtime handoff`
+
+Preview (default) or execute a one-shot handoff of a native session to an ACP
+runtime. A session an external runtime owns refuses with
+`runtime.handoff_external_source`.
+
+```bash
+garuda runtime handoff --session latest --to claude
+garuda runtime handoff --session latest --to claude --confirm
+```
+
+| Flag | Use |
+|---|---|
+| `--session S` | Source session id (required) |
+| `--to RUNTIME` | Target runtime id (required) |
+| `--workspace DIR` | Workspace root (default: the session's recorded workspace) |
+| `--confirm` | Execute the handoff transaction; without it only a preview prints |
+
+### `garuda runtime resume`
+
+Resume a native session through the normal run lifecycle (API key needed); a
+session an external runtime owns refuses.
+
+```bash
+garuda runtime resume --session latest -t "Finish the remaining tests"
+```
+
+| Flag | Use |
+|---|---|
+| `--session S` | Session id (required) |
+| `-t, --task TEXT` | Continuation task (required) |
+| `--workspace DIR` | Workspace root (default `.`) |
+| `--agent NAME` | Agent profile (default `build`) |
+| `--model`, `--reasoning-model`, `--collection-model`, `--no-collection` | As for `garuda run` |
+
+### `garuda runtime recover`
+
+Classify and recover a session: `resumable`, `rolled_back` or `external`. It
+also releases the session's workspace leases and capacity slots (and its flow
+steps' slots) once their owner is proved dead with no surviving descendant.
+
+```bash
+garuda runtime recover --session 3f2a9c1e --json
+```
+
+| Flag | Use |
+|---|---|
+| `--session S` | Session id (required) |
+| `--json` | JSON report |
+
+### `garuda runtime reclaim`
+
+Return an `external` (handed-off) session to native once its target is proven
+stopped.
+
+```bash
+garuda runtime reclaim --session 3f2a9c1e
+```
+
+| Flag | Use |
+|---|---|
+| `--session S` | Session id (required) |
+
+### `garuda runtime support`
+
+A redacted support bundle with versioned failure evidence, or a bounded
+selection of it that you preview, capture or export.
+
+```bash
+garuda runtime support --session latest
+garuda runtime support --session latest --select causes,identities --preview
+garuda runtime support --session latest --select causes,identities --capture --confirm-digest DIGEST
+garuda runtime support --session latest --select causes,identities --export > diagnostic.json
+```
+
+| Flag | Use |
+|---|---|
+| `--session S` | Session id, unique prefix or `latest` (required) |
+| `--select LIST` | Comma-separated categories: `causes`, `identities`, `workspace`, `approvals`, `review`, `acceptance` |
+| `--preview` | Print the exact bounded JSON, byte count, expiry and digest |
+| `--capture` | Store the unchanged preview in the session-private seven-day snapshot store |
+| `--export` | Write the selected sanitized JSON to stdout |
+| `--confirm-digest DIGEST` | The digest `--preview` printed; required by `--capture` |
+
+## Evaluation
+
+### `garuda eval dual-model report`
+
+An offline, read-only paired-trial report from completed native sessions. It
+launches no model and reads no provider credentials. It refuses incomplete or
+non-terminal sessions, ACP sessions, and an existing output unless
+`--overwrite`. See [dual-model evaluation](../evaluation/dual-model-routing.md).
+
+```bash
+garuda eval dual-model report --task-mix mix.json \
+  --baseline fix-1=3f2a9c1e --candidate fix-1=8d0b4e77 \
+  --model-version reasoning=claude-sonnet-4-5 --price-source invoice-2026-11 \
+  --prompt-revision r42 --output report.json --require-passing-gates
+```
+
+| Flag | Use |
+|---|---|
+| `--baseline TASK=SESSION` | Baseline trial (one per task) |
+| `--candidate TASK=SESSION` | Candidate trial (one per task) |
+| `--task-mix FILE` | JSON manifest assigning every task to a mix category (required) |
+| `--model-version ROLE=VERSION` | Pinned model version provenance (repeatable; `reasoning` required) |
+| `--price-source TEXT` | Provider invoice or pinned price source (required) |
+| `--prompt-revision TEXT` | Pinned prompt revision identifier (required) |
+| `--evidence-scores FILE` | Optional JSON of independent quality scores |
+| `--output FILE` | Destination JSON report (required) |
+| `--overwrite` | Replace an existing report |
+| `--require-passing-gates` | Exit `3` after writing if the release gates do not pass |
+| `--sessions-dir DIR` | Root containing the persisted session directories |

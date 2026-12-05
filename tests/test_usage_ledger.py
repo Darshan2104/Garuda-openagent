@@ -504,3 +504,17 @@ async def test_interrupted_stream_records_usage_as_a_lower_bound(tmp_path, ledge
     [model] = used["rows"]
     assert model["calls"] == model["cost_unknown"] == 1
     assert model["cost_usd"] == 0.002
+
+
+def test_totals_count_every_call_a_native_record_stands_for():
+    """A collection attempt of three model calls is three calls, as the metrics count it."""
+    event = {"type": "collection", "session_id": "s1",
+             "timestamp": "2026-12-01T00:00:00+00:00",
+             "payload": {"attempt_metrics": [{
+                 "usage": {"prompt_tokens": 10, "completion_tokens": 5, "cost_usd": 0.01},
+                 "model": "m1", "model_binding_role": "collection",
+                 "call_purpose": "collector", "model_calls": 3, "elapsed_ms": 5}]}}
+    records = usage.native_records(event, 0, {"root_id": "s1", "origin": "run"})
+    metrics = aggregate_model_metrics([event])
+    assert totals(records)["native_calls"] == 3
+    assert totals(records)["native_calls"] == metrics["by_call_purpose"]["collector"]["calls"]

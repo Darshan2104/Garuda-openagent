@@ -338,7 +338,13 @@ def totals(records: list[dict]) -> dict:
         if kind == LIMIT:
             out["limit_events"] += 1
             continue
-        out["native_calls" if kind == NATIVE else "acp_delta_records"] += 1
+        if kind == NATIVE:
+            # One record may stand for several calls (a collection attempt's `calls`).
+            calls = record.get("calls")
+            out["native_calls"] += (calls if isinstance(calls, int) and not isinstance(calls, bool)
+                                    and calls > 0 else 1)
+        else:
+            out["acp_delta_records"] += 1
         for field in ("input_tokens", "output_tokens", "total_tokens", "cache_tokens"):
             out[field] += record.get(field) or 0
         unknown = record.get("usage_unknown") or []
