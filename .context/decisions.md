@@ -6479,3 +6479,19 @@ same `record_handoff` write, and `handoff.source_outcome` is kept in both
 cases. Ownership and the transaction are unchanged; the failure is printed,
 never raised, and the command still exits 0 because the handoff itself is
 durable.
+
+## 2026-12-06: Structured values under credential keys are redacted whole
+
+`redact_pack`, `validate_pack` and the support bundle judge a string stored
+under a mapping key (at any depth) as the text `key: value`: a strong
+credential key (`password`, `api_key`, `client_secret`) redacts any literal, a
+bare weak key (`token`, `secret`) only a secret-shaped one, and a type,
+reference or placeholder never (`field_is_secret`). `validate_pack` now scans
+nested frontmatter, not only top-level scalars. The token patterns add Stripe
+`sk_/rk_` live and test keys, AWS `ASIA` ids, Slack `xapp-` tokens and Azure
+`AccountKey=`; near misses (`pk_live_`, `ASIAPACIFIC...`, `AccountKey=<key>`)
+stay readable. An agent definition's `workspace.docker.memory` must be a
+positive Docker size: `0` (no limit to Docker) and an empty value are
+`agent.invalid_value`, since a definition may only narrow the grant. A project
+`harnesses.<id>.max_parallel` lower than yours is not `config.conflict`; only
+your own value is compared with `settings.yaml` `capacity`.

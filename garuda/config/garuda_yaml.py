@@ -37,8 +37,9 @@ CLI request:
   grants and a role's ``approvals.allow`` patterns (#861) are **user-only**: a
   project may keep a subset or remove them, never add
   (``config.project_widening``);
-- a legacy settings key in a ``garuda.yaml``, a ``max_parallel`` that
-  disagrees with the legacy ``capacity`` setting, or a CLI runtime or model
+- a legacy settings key in a ``garuda.yaml``, a user ``max_parallel`` that
+  disagrees with the legacy ``capacity`` setting (a project value may lower
+  it), or a CLI runtime or model
   that contradicts the selected role is ``config.conflict``.
 
 Every resolved leaf carries its provenance. Applying a role to a run arrives
@@ -803,7 +804,9 @@ def _narrow_role(name: str, user: dict | None, project: dict, ceiling: str) -> d
     return role
 
 
-def _narrow_harnesses(user: dict, project: dict) -> dict:
+def _narrow_harnesses(user: dict, project: dict, capacity: dict | None = None) -> dict:
+    """A project's narrowing of the user's harnesses. ``capacity`` is the legacy
+    settings ceiling, which bounds a project ``max_parallel`` the user left unset."""
     out = copy.deepcopy(user)
     for name, spec in project.items():
         path = f"harnesses.{name}"
@@ -818,7 +821,8 @@ def _narrow_harnesses(user: dict, project: dict) -> dict:
                       code="config.project_widening")
             base["allowed_models"] = spec["allowed_models"]
         if "max_parallel" in spec:
-            base["max_parallel"] = min(spec["max_parallel"], base.get("max_parallel", 64))
+            ceiling = base.get("max_parallel", (capacity or {}).get(name) or 64)
+            base["max_parallel"] = min(spec["max_parallel"], ceiling)
         if "confinement" in spec:
             _fail(f"{path}.confinement", "confinement is user-only",
                   code="config.project_widening")
@@ -879,16 +883,19 @@ def resolve(
     harnesses.update(copy.deepcopy((user or {}).get("harnesses", {})))
     for name in harnesses:
         prov[f"harnesses.{name}"] = USER if name in (user or {}).get("harnesses", {}) else PACKAGE
-    if (project or {}).get("harnesses"):
-        harnesses = _narrow_harnesses(harnesses, project["harnesses"])
-        for name in project["harnesses"]:
-            prov[f"harnesses.{name}"] = PROJECT
+    # The user's ceiling must agree with settings.yaml `capacity`; a project
+    # value only lowers the resolved view (capacity never reads it), so it is
+    # compared after this check, not against it.
     for name, spec in harnesses.items():
         legacy = (legacy_capacity or {}).get(name)
         if legacy is not None and "max_parallel" in spec and spec["max_parallel"] != legacy:
             _fail(f"harnesses.{name}.max_parallel",
                   f"is {spec['max_parallel']} but settings.yaml capacity.{name} is {legacy}",
                   code="config.conflict")
+    if (project or {}).get("harnesses"):
+        harnesses = _narrow_harnesses(harnesses, project["harnesses"], legacy_capacity)
+        for name in project["harnesses"]:
+            prov[f"harnesses.{name}"] = PROJECT
 
     sessions: dict[str, Any] = {}
     for source, doc in layers:

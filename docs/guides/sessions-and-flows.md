@@ -285,7 +285,8 @@ garuda doctor        # are those harnesses installed and logged in?
 ```
 
 See [Roles and flows: garuda.yaml](configuration.md#roles-and-flows-garudayaml)
-for the file itself.
+for the file itself, and [`roles`](../reference/configuration.md#roles) in the Configuration reference for
+every role key.
 
 ### Run a packaged flow
 
@@ -307,7 +308,8 @@ garuda flow export FLOW_ID --out trace.jsonl
 ```
 
 To write your own flow, add it under `flows:` in your `garuda.yaml`; the keys
-are in [Roles and flows: garuda.yaml](configuration.md#roles-and-flows-garudayaml).
+are in [Roles and flows: garuda.yaml](configuration.md#roles-and-flows-garudayaml)
+and, one by one, in [`flows`](../reference/configuration.md#flows).
 
 `flow run` prints a line per step attempt, the review result and the
 verification, then one JSON line with the flow ID:
@@ -670,7 +672,7 @@ each attempt its own owned worker with its own closure proof.
 A step can run for hours. Without `limits` it has no deadline and nothing
 watches whether its harness is still working, so an agent that is alive but
 silent holds the flow and its workspace lease until you stop it. Set
-[`limits`](configuration.md) on the step or the flow:
+[`limits`](../reference/configuration.md#flows) on the step or the flow:
 
 - **`deadline_min`**: when the step has run this long, Garuda cancels the
   agent's turn (`session/cancel`), stops the agent and stops the flow with
@@ -716,7 +718,7 @@ took over, or that expired, stops the step at once.
 
 ### Long steps
 
-A step with [`long_run`](configuration.md) runs over many turns of its ACP
+A step with [`long_run`](../reference/configuration.md#flows) runs over many turns of its ACP
 harness instead of one. Its first prompt ends with a `[garuda]` line asking the
 agent to work toward the next milestone and end each turn with a progress
 block, `<garuda-artifact type="progress">…</garuda-artifact>` (never an
@@ -1263,7 +1265,7 @@ to those roles. Each call:
   tools, and the snapshot is checked afterwards (`consult.unexpected_changes`
   withholds the answer, as does `consult.comparison_timeout` when that check
   does not finish in time);
-- is bounded by `consults:` limits (questions per session, timeout, question and
+- is bounded by [`consults:`](../reference/configuration.md#consults) limits (questions per session, timeout, question and
   answer size, child turns), with a deadline from admission to cleanup;
 - can't be nested: a consulted role can't consult;
 - returns the answer as labelled, untrusted advice. It is not verification;

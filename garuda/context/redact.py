@@ -55,7 +55,16 @@ _SECRET_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     # An npm token is `npm_` + 36 characters; `npm_lifecycle_event` is not one.
     ("api-token", re.compile(r"\bnpm_[A-Za-z0-9]{30,}")),
     ("api-token", re.compile(r"\bxox[bpas]-[A-Za-z0-9-]{8,}")),
+    # Slack app-level token: `xapp-<digit>-...`; `xapp-config` is not one.
+    ("api-token", re.compile(r"\bxapp-\d-[A-Za-z0-9-]{8,}")),
+    # Stripe secret and restricted keys (`pk_` publishable keys are public).
+    ("api-token", re.compile(r"\b[sr]k_(?:live|test)_[A-Za-z0-9]{10,}")),
     ("aws-key", re.compile(r"\bAKIA[0-9A-Z]{16}")),
+    # Temporary (STS) access key id: exactly 16 more characters, a whole word.
+    ("aws-key", re.compile(r"\bASIA[0-9A-Z]{16}\b")),
+    # Azure storage connection string: `AccountKey=<base64>`; a placeholder
+    # (`AccountKey=<key>`, `AccountKey=${KEY}`) has no 20-character base64 run.
+    ("azure-key", re.compile(r"\b(?i:AccountKey)=[A-Za-z0-9+/]{20,}={0,2}")),
     ("url-credential", re.compile(r"(?i)\b[a-z][a-z0-9+.-]*://[^\s/:@]+:[^\s/@]+@")),
     # The key is a whole name (never the tail of `bypass` or `compass`) whose
     # last part is a credential word; a Python/TypeScript annotation before
@@ -143,6 +152,12 @@ def _looks_secret(value: str) -> bool:
 
 
 def _credential_value(match: re.Match[str]) -> bool:
+    following = match.string[match.end():match.end() + 1]
+    return _credential_assignment(match.group("key"), match.group("sep"),
+                                  match.group("value"), following)
+
+
+def _credential_assignment(key: str, sep: str, value: str, following: str) -> bool:
     """Whether a `credential` match assigns what may be a real secret (#870).
 
     The key must name a credential: a strong word (`password`, `api_key`, ...)
@@ -158,7 +173,6 @@ def _credential_value(match: re.Match[str]) -> bool:
     (`PWD=/home/me`) need a quoted or high-entropy value. Everything else fails
     toward redacting, so `password: <any word>` is still redacted.
     """
-    key, sep, value = match.group("key"), match.group("sep"), match.group("value")
     found = _CREDENTIAL_WORD.search(key)
     if found is None:
         return False
@@ -177,7 +191,6 @@ def _credential_value(match: re.Match[str]) -> bool:
         return False
     if quoted:
         return True
-    following = match.string[match.end():match.end() + 1]
     if (inner.lower() in _NOT_SECRET or set(inner.lower()) <= set("x*.")
             or following in ("(", "[") or _CALL.match(inner)):
         return False
@@ -191,6 +204,35 @@ def _credential_value(match: re.Match[str]) -> bool:
             glued or sep == ":" or word.lower() == "pwd"):
         return secret_shaped
     return True
+
+
+#: A whole mapping key that names a credential (`password`, `db.api_key`).
+_CREDENTIAL_KEY = re.compile(rf"[A-Za-z0-9_.-]*?(?i:{_STRONG_WORDS}|{_WEAK_WORDS})")
+
+
+def field_is_secret(key: object, value: object) -> bool:
+    """Whether a string stored under a mapping key is a credential value.
+
+    Structured data (pack frontmatter, session metadata, metrics) loses the
+    `key: value` text the `credential` pattern needs, so `{"password": "x"}` is
+    judged here by the same rules as the text `password: x`: a strong key word
+    redacts any literal, a bare weak word (`token`, `secret`) only a
+    secret-shaped one, and a type, reference or placeholder never.
+    """
+    if not isinstance(key, str) or not isinstance(value, str):
+        return False
+    value = value.strip()
+    if not value or not _CREDENTIAL_KEY.fullmatch(key):
+        return False
+    return _credential_assignment(key, ":", value, "")
+
+
+def redact_field(key: object, value: str) -> tuple[str, list[RedactionFinding]]:
+    """Redact one string stored under ``key``: the whole value when the key names a
+    credential (see `field_is_secret`), otherwise its secret patterns."""
+    if field_is_secret(key, value):
+        return "[REDACTED:credential]", [RedactionFinding(kind="credential", count=1)]
+    return redact_text(value)
 
 
 def _substitute(kind: str, pattern: re.Pattern[str], text: str,
@@ -258,10 +300,8 @@ def validate_pack(
         if marker in lowered:
             errors.append(f"body: reasoning marker {marker!r} violates the no-reasoning policy")
             break
-    scanned = " ".join(
-        str(v) for v in frontmatter.values() if isinstance(v, (str, int, float, bool))
-    ) + "\n" + body
-    _, findings = redact_text(scanned)
+    # Every nested key and value, judged as `redact_pack` would redact them.
+    _, _, findings = redact_pack(frontmatter, body)
     kinds = {f.kind for f in findings}
     if kinds:
         errors.append(f"secrets detected ({sorted(kinds)}): redact before publishing")
@@ -288,7 +328,9 @@ def redact_pack(
     """Redact secrets in a compiled pack. Returns (frontmatter, body, findings).
 
     Recursive over every persisted string *and* key: top-level fields, nested
-    unknown-field mappings, lists, and tuples are all scrubbed. Structure is
+    unknown-field mappings, lists, and tuples are all scrubbed, and a string
+    under a credential key (`{"db": {"password": "..."}}`) is redacted whole
+    (`field_is_secret`). Structure is
     preserved exactly (same keys, same shapes, only string contents replaced).
     Callers set the schema `redacted` flag from whether findings are non-empty.
     Best-effort pattern redaction — see `_SECRET_PATTERNS`.
@@ -308,13 +350,24 @@ def redact_pack(
             findings.extend(found)
             return cleaned
         if isinstance(value, dict):
-            return {_redact_key(k): _redact_value(v) for k, v in value.items()}
+            return _redact_mapping(value)
         if isinstance(value, (list, tuple)):
             cleaned = [_redact_value(v) for v in value]
             return type(value)(cleaned) if isinstance(value, tuple) else cleaned
         return value
 
-    cleaned_front = {_redact_key(k): _redact_value(v) for k, v in frontmatter.items()}
+    def _redact_mapping(mapping: dict) -> dict:
+        out = {}
+        for key, value in mapping.items():
+            if isinstance(value, str):
+                cleaned, found = redact_field(key, value)
+                findings.extend(found)
+            else:
+                cleaned = _redact_value(value)
+            out[_redact_key(key)] = cleaned
+        return out
+
+    cleaned_front = _redact_mapping(frontmatter)
     cleaned_body, found = redact_text(body)
     findings.extend(found)
     totals: dict[str, int] = {}

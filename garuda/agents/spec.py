@@ -14,6 +14,7 @@ field is not supporting it.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import Any
 
@@ -24,6 +25,22 @@ MAX_EXTENDS_DEPTH = 4
 PERMISSIONS = ("readonly", "smart", "auto", "yolo")
 TOOL_RULES = ("allow", "deny", "ask")
 EFFORTS = ("minimal", "low", "medium", "high")
+
+
+#: A Docker memory size: a number with an optional k/m/g/t unit (`512m`, `2g`,
+#: `2GiB`), in the form Docker's own parser accepts.
+_DOCKER_SIZE = re.compile(r"(?i)(\d+(?:\.\d+)?) ?(?:([kmgt])i?)?b?")
+_SIZE_UNITS = {"": 1, "k": 1 << 10, "m": 1 << 20, "g": 1 << 30, "t": 1 << 40}
+
+
+def docker_size(value: Any) -> float | None:
+    """A Docker memory size in bytes, or None when ``value`` is not one."""
+    if isinstance(value, bool) or not isinstance(value, (str, int, float)):
+        return None
+    match = _DOCKER_SIZE.fullmatch(str(value))
+    if match is None:
+        return None
+    return float(match.group(1)) * _SIZE_UNITS[(match.group(2) or "").lower()]
 
 
 class AgentSpecError(ConfigError):
@@ -38,7 +55,7 @@ class AgentSpecError(ConfigError):
 
 @dataclass(frozen=True)
 class Field:
-    kind: str  # str | int | bool | choice | strs | rules | map | any
+    kind: str  # str | int | bool | choice | strs | rules | map | size | any
     profile: str | None = None  # the AgentProfile field it projects to
     supported: bool = True
     nullable: bool = False
@@ -136,7 +153,7 @@ FIELDS: dict[str, Field] = {
                          choices=("local", "sandbox", "tmux", "docker", "remote")),
     "workspace.docker.image": _f("str", "docker_image"),
     "workspace.docker.network": _f("bool", "docker_network"),
-    "workspace.docker.memory": _f("str", "docker_memory"),
+    "workspace.docker.memory": _f("size", "docker_memory"),
     "workspace.docker.cpus": _f("number", "docker_cpus"),
     # output
     "output.schema": _f("str", None, nullable=True),  # compiled by agents/output_schema.py
@@ -192,6 +209,13 @@ def _check_value(path: str, field: Field, value: Any, source: str) -> None:
                              or value != value or value in (float("inf"), float("-inf"))
                              or value <= 0):
         bad("must be a positive, finite number")
+    if kind == "size":
+        size = docker_size(value) if isinstance(value, str) else None
+        if size is None:
+            bad("must be a memory size such as 512m or 2g")
+        if size <= 0:
+            bad("must be above 0; 0 would lift the container memory limit, which a "
+                "definition can only narrow")
     if kind == "bool" and not isinstance(value, bool):
         bad("must be true or false")
     if kind == "choice" and value not in field.choices:

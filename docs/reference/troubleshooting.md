@@ -762,7 +762,7 @@ the same place means the harness failed without a numbered error.
 | `agent.unsupported_version` | The definition's `version:` is not one this Garuda reads. | Set `version: 1`. |
 | `agent.unknown_field` | A field that does not exist, often a typo such as `limits.max_turn`. | Remove or rename it; `garuda agent show garuda/build` lists the real fields. |
 | `agent.unsupported_field` | A recognised field that is not supported yet, such as `hooks:` or `write_policy:`. It is refused rather than ignored. | Remove it: use settings hooks, or set `write_policy` on a role. |
-| `agent.invalid_value` | A field has the wrong type or a value outside its choices (the message says which), a rule list is malformed, or the definition is not a mapping or not a regular file. | Fix the value at the named path; `garuda agent show NAME` lists the fields. |
+| `agent.invalid_value` | A field has the wrong type or a value outside its choices (the message says which), `workspace.docker.memory` is empty, `0` or not a size such as `2g`, a rule list is malformed, or the definition is not a mapping or not a regular file. | Fix the value at the named path; `garuda agent show NAME` lists the fields. |
 | `agent.invalid_budget` | The context numbers do not add up (output reserve plus safety margin do not fit `context.max_tokens`), or a deadline is not positive. | Adjust the named budgets so they fit. |
 | `agent.invalid_yaml` | The definition's YAML has more than 64 aliases or is nested more than 16 levels deep. | Simplify the YAML (fewer aliases, less nesting). |
 | `agent.too_large` | The definition file is over 256 KiB. | Keep the definition under 256 KiB. |

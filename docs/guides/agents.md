@@ -97,7 +97,7 @@ the effective value of each.
 | | `context.request_preflight`, `context.adaptive_output`, `context.working_state_card`, `context.three_step_summary` | Context management switches |
 | Limits | `limits.max_turns`, `limits.deadline_sec` | Turn and wall-clock budgets |
 | Completion | `completion.mode`, `completion.verifier`, `completion.acceptance_contract` | When work counts as done |
-| Workspace | `workspace.kind`, `workspace.docker.image`, `.network`, `.memory`, `.cpus` | Where commands run |
+| Workspace | `workspace.kind`, `workspace.docker.image`, `.network`, `.memory`, `.cpus` | Where commands run. `.memory` (a size such as `512m` or `2g`) and `.cpus` only narrow the limits you grant; an empty or `0` memory size, which Docker would read as no limit, is refused with `agent.invalid_value` |
 | Output | `output.schema` | A JSON Schema the final result must match ([below](#structured-output)) |
 
 Recognised but not supported yet: `write_policy` (set it on a

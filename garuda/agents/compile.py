@@ -91,25 +91,16 @@ def check(agent) -> None:
                 "your user agents or pass a flag for one run", source=str(origin.path))
 
 
-def _size(value) -> float | None:
-    """Docker memory like ``2g`` / ``512m`` in bytes, for comparing."""
-    if value is None:
-        return None
-    text = str(value).strip().lower()
-    units = {"k": 1 << 10, "m": 1 << 20, "g": 1 << 30, "t": 1 << 40}
-    try:
-        return float(text[:-1]) * units[text[-1]] if text[-1] in units else float(text)
-    except ValueError:
-        return None
-
-
 def narrow_docker(config, profile) -> None:
     """Apply a definition's Docker limits only where they narrow the grant."""
     if profile.docker_network is False:
         config.docker_network = "none"
     if profile.docker_memory is not None:
-        mine, granted = _size(profile.docker_memory), _size(config.docker_memory)
-        if mine is not None and (granted is None or mine < granted):
+        mine = spec.docker_size(profile.docker_memory)
+        granted = spec.docker_size(config.docker_memory)
+        # 0 would mean unlimited to Docker, so it can never narrow a grant; a
+        # granted 0 is unlimited, so any real limit narrows it.
+        if mine is not None and mine > 0 and (granted is None or granted <= 0 or mine < granted):
             config.docker_memory = str(profile.docker_memory)
     if profile.docker_cpus is not None:
         try:
