@@ -7,6 +7,11 @@ for your installed version. For ready-made examples, see the
 Top-level usage and help list public commands only. Internal worker and consult
 entry points remain callable by Garuda's subprocesses.
 
+`garuda --version` prints the installed version, plus the git commit when Garuda
+runs from a checkout. A command group named without its subcommand (for example
+`garuda flow` or `garuda eval`) prints that group's help on stderr and exits 2;
+bare `garuda sessions` is a command of its own and lists sessions.
+
 ## Commands
 
 | Area | Command | Use |
@@ -17,9 +22,9 @@ entry points remain callable by Garuda's subprocesses.
 | Starters | `garuda starter list [--workspace DIR] [--json]` | Discover the five packaged starters and configured readiness |
 | | `garuda starter show ID [--workspace DIR] [--json]` | Inspect fields, supported options, and readiness |
 | | `garuda starter run ID ... [--preview] [--json]` | Compile current inputs and sources; preview or explicitly launch through existing flow/role owners |
-| | `garuda starter result SESSION [--workspace DIR] [--json] [--limit N] [--offset N]` | Read selected session evidence, coverage, and an explicit next action |
+| | `garuda starter result SESSION [--workspace DIR] [--json] [--limit N] [--offset N]` | Read selected session evidence, coverage, and an explicit next action. `SESSION` is an id, unique prefix, name or `latest`, resolved as `sessions show` resolves it |
 | Sessions | `garuda sessions [--json]` | List recent sessions with state and queue position; `--json` is the same model the dashboard serves |
-| | `garuda sessions show S [--json]` | One session in full: the four facts, queue, pending approvals, flow, and what it ran as (`workspace_kind`, `adapter`, `agent_segment`, `acp_session.session_request`, `acp_mode`, `initial_selection`, and `reported_model`: the model the ACP agent reported, beside `model`) |
+| | `garuda sessions show S [--json]` | One session in full: the four facts, queue, pending approvals, flow, and what it ran as (`workspace_kind`, `adapter`, `agent_segment`, `acp_session.session_request`, `acp_mode`, `initial_selection`, and `reported_model`: the model the ACP agent reported, beside `model`). Nested values print as indented `key: value` lines; `--json` is the exact record |
 | | `garuda sessions fork-preview S --at N [--all-projects] [--json]` | Read-only validation of a context fork; effective checkpoint index, provenance and stale evidence, with admission and artifact inheritance not checked |
 | | `garuda sessions cancel S` | Stop a background session, or revoke a pending quota continuation through the shared session Stop path |
 | | `garuda sessions merge S --check CMD [--into BRANCH] [--image IMAGE] [--timeout SEC]` | Check a worktree session merged into a branch (in Docker, no network; default image `python:3.12-slim`, 600 s per check) and publish `refs/garuda/integration/<S>`; never changes your checkout |

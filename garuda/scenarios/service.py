@@ -296,13 +296,16 @@ class StarterService:
         if workspace is not None:
             import re
 
-            from garuda.context.tags import resolve
-            from garuda.core.session_records import ReadOnlySessions
+            from garuda.context.tags import TagError
 
             if not re.fullmatch(r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}', session_id):
-                (tag,) = resolve(ReadOnlySessions(self.store.root), workspace_path(workspace),
-                                 with_refs=[session_id], read_only=True)
-                session_id = tag.session_id
+                # The resolver `garuda sessions show` uses: a name, a unique id
+                # prefix or `latest`, scoped to this project, read-only.
+                try:
+                    session_id = self.store.resolve(session_id, workspace=workspace_path(workspace),
+                                                    read_only=True)
+                except (OSError, ValueError) as exc:
+                    raise TagError("session.tag_unknown", str(exc)) from None
         return starter_result(self.store, session_id, limit=limit, offset=offset)
 
     def list(self, workspace: str | Path) -> list[dict]:
