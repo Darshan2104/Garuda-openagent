@@ -65,6 +65,12 @@ def test_chunks_of_different_turns_are_not_joined():
     assert cli._acp_events_text(events) == ["first", "second"]
 
 
+def test_message_text_carries_no_terminal_control_sequences():
+    events = [_event(Kind.MESSAGE, {"chunk": "a\x1b]0;pwned\x07b\r\n"}),
+              _event(Kind.MESSAGE, {"chunk": "c\td"}, seq=1)]
+    assert cli._acp_events_text(events) == ["a ]0;pwned b\nc\td"]
+
+
 def test_thoughts_usage_and_errors_are_single_bounded_lines():
     events = [
         _event(Kind.MESSAGE, {"thought": "think\nhard "}),

@@ -2919,6 +2919,9 @@ def _acp_events_text(events) -> list[str]:
                     lines.append(f"[thought] {thought}")
             else:
                 joined = joined[:-1] if joined.endswith("\n") else joined
+                # Agent text goes to a terminal: no escape or control sequences.
+                joined = "".join(ch if ch.isprintable() or ch in "\n\t"
+                                 else "" if ch == "\r" else " " for ch in joined)
                 if joined.strip():
                     lines.append(joined)
         buffer.clear()
