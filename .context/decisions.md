@@ -6222,3 +6222,13 @@ recorder is never changed. Confined and fixture launches (`argv_override`) have
 no discovered version, because the host catalog never saw that binary. Older
 segments that stored the protocol int read as `"unknown"`, never `"1"`, so
 the int cannot pose as an adapter version; loading them never fails.
+
+## 2026-12-04: `--resume … --as` without `--role` skips `defaults.role`
+
+`--as` names the continuation's runtime explicitly, so, like legacy `--runtime`
+or `--model`, it bypasses the implicit `defaults.role` (#654): no role banner, no
+`role` in the new session, and the default role's model/effort options are never
+handed to the `--as` harness. It does so through a dedicated
+`resolve(..., default_role=False)` flag rather than `cli_runtime`, so `--as`
+never enters the "--runtime contradicts role" check. An explicit `--role` with
+`--as` behaves as before.
