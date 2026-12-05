@@ -24,8 +24,14 @@ function chip(label, value, cls) {
 var PAUSE_KINDS = {
   deadline: "ran past its deadline", silence: "went silent past its limit",
   no_progress: "made no measurable progress", max_turns: "used its whole turn budget",
-  refused: "was refused by its harness"
+  refused: "was refused by its harness", interrupted: "was interrupted (SIGTERM or Ctrl-C)"
 };
+
+/* The pill word for a flow on a resumable pause: "interrupted" for a step stopped by SIGTERM
+ * or Ctrl-C (`flow.interrupted`, which `garuda flow show` reports as such), else "paused". */
+function pauseLabel(pause) {
+  return pause && pause.kind === "interrupted" ? "interrupted" : "paused";
+}
 
 function pauseText(pause, stop) {
   if (!pause) return "";
@@ -46,6 +52,7 @@ function pauseLineHtml(pause, id) {
 
 /* The pause in a few words, for a marker that points to the Result. */
 function pauseShortText(pause) {
+  if (pause.kind === "interrupted") return "interrupted";
   return pause.kind === "quota" ? "usage limit" : (PAUSE_KINDS[pause.kind] || "paused");
 }
 
@@ -308,8 +315,8 @@ function sessionRowHtml(row) {
     '<div class="s-sub"><code>' + esc(id.slice(0, 8)) + "</code>" + (task ? " · " + esc(task) : "") + "</div>" +
     flowStepLinkHtml(row.flow_step) + "</td>" +
     '<td data-th="State"><span class="pill ' + (died ? died.cls : row.pause ? "paused" : (row.crashed ? "failed" : (state.work === "working" ? "running" : "unknown"))) +
-    '" data-state="' + esc(died ? died.label : row.pause ? "paused" : row.label) + '">' +
-    esc(died ? died.label : row.pause ? "paused" : row.label) + "</span>" + (row.queue ? '<div class="s-sub">' + esc(queueText(row.queue)) + "</div>" : "") +
+    '" data-state="' + esc(died ? died.label : row.pause ? pauseLabel(row.pause) : row.label) + '">' +
+    esc(died ? died.label : row.pause ? pauseLabel(row.pause) : row.label) + "</span>" + (row.queue ? '<div class="s-sub">' + esc(queueText(row.queue)) + "</div>" : "") +
     pauseLineHtml(row.pause, id) + (typeof resumeLinkHtml === "function" ? resumeLinkHtml(row) : "") + "</td>" +
     '<td class="s-clip" data-th="Runtime · role · model" title="' + esc(identityText(row)) + '">' + esc(identityText(row)) + "</td>" +
     '<td class="s-facts" data-th="Outcome / verification">' + chip("outcome", state.outcome || "—", row.pause ? "chip-pause" : outcomeClass(state.outcome)) + " " +
@@ -964,7 +971,12 @@ function liveTurnsHtml(turns) {
 function flowPausedBlockHtml(live, flowId) {
   var paused = live.paused || {};
   var known = FLOW_STOPS[paused.code] || {};
-  var resume = paused.code === "flow.quota_wait" ? "Quota recovery resumes the flow on its own once the limit resets."
+  // Quota recovery records its next check only while it waits for the reset; without one,
+  // only a checked run still waiting in its own process continues the flow by itself.
+  var resume = paused.code === "flow.quota_wait"
+    ? (typeof paused.next_check === "number"
+        ? "Quota recovery is waiting for the reset and resumes the flow at a check after it."
+        : "Unless the checked run that stopped is still waiting for the reset, resume after it with: garuda flow resume " + flowId)
     : (known.resume ? "Resume with: garuda flow resume " + flowId : "");
   return '<div class="live-step live-paused" id="flow-live" data-state="paused">' +
     '<p class="live-paused-reason"><span class="pill paused" data-state="paused">paused</span> <strong>Paused</strong>' +
@@ -1228,8 +1240,7 @@ var FLOW_STOPS = {
   "flow.interrupted": { text: "The step was interrupted by a signal after its workers were stopped.", resume: true },
   "flow.step_backstop": { text: "The step's worker did not stop in time, so the supervisor's backstop killed it and the step is quarantined.",
                           next: "Next: inspect the step's workspace; a step that runs this long must set limits.deadline_min." },
-  "flow.quota_wait": { text: "The flow is waiting for its harness's usage limit to reset.",
-                       next: "Next: nothing; quota recovery resumes it when the harness is available." }
+  "flow.quota_wait": { text: "The flow is waiting for its harness's usage limit to reset.", resume: true }
 };
 
 /* When a usage-limit pause resets: the quota-recovery record's reset_at, or the stop's own
@@ -1241,12 +1252,29 @@ function quotaResetAt(flow) {
   return typeof limit.resets_at === "number" ? limit.resets_at : null;
 }
 
+/* What ends a usage-limit pause, from what was recorded. Quota recovery continues only a flow
+ * it is waiting for (one without checks, started with recovery enabled); a checked flow is
+ * continued by its own run while that process waits; anything else, or a waiting process that
+ * was stopped, needs `garuda flow resume` after the reset. */
+function quotaNextSentence(flow, sessionId) {
+  var recovery = (flow && flow.quota_recovery) || {};
+  if (recovery.state === "waiting-for-quota" || recovery.state === "dispatch-reserved") {
+    return "Next: nothing; quota recovery is waiting for the reset and resumes the flow after it.";
+  }
+  return "Next: " + (recovery.state ? "quota recovery is " + recovery.state + " and will not resume it; " : "") +
+    "unless the checked run that stopped is still waiting for the reset, run garuda flow resume " + sessionId + " after it.";
+}
+
 function flowStopSentence(stop, sessionId, flow) {
   if (!stop || !stop.code) return null;
   var reset = stop.code === "flow.quota_wait" ? quotaResetAt(flow) : null;
   if (reset !== null) {
     return { cause: "Paused: usage limit, resets " + untilEpochText(reset) + " (" + new Date(reset * 1000).toLocaleString() + ").",
-             next: "Next: nothing; quota recovery resumes the flow once the limit has reset." };
+             next: quotaNextSentence(flow, sessionId) };
+  }
+  if (stop.code === "flow.quota_wait") {
+    return { cause: FLOW_STOPS[stop.code].text.replace(/\.$/, "") + (stop.step ? " (step " + stop.step + ")" : "") + ".",
+             next: quotaNextSentence(flow, sessionId) };
   }
   var known = FLOW_STOPS[stop.code];
   var where = stop.step ? " (step " + stop.step + ")" : "";
@@ -1307,7 +1335,7 @@ function recordedFailureSentence(row) {
   var flowStop = row.flow && row.flow.stop;
   if (row.pause) {
     var how = pauseResume(row.pause, row.session_id);
-    return { cause: "Paused: " + pauseText(row.pause, flowStop) + ".",
+    return { cause: (row.pause.kind === "interrupted" ? "Interrupted: " : "Paused: ") + pauseText(row.pause, flowStop) + ".",
              next: "Next (resume: " + how.resume + "): " + how.text + (how.command ? ": " + how.command : "") + "." };
   }
   var worded = row.kind === "flow" && flowStop && FLOW_STOPS[flowStop.code] ? flowStopSentence(flowStop, row.session_id, row.flow) : null;
@@ -1326,8 +1354,12 @@ function recordedFailureSentence(row) {
   else if (flowStop && (flowStop.code || flowStop.message)) cause = "The flow stopped: " + (flowStop.message || flowStop.code) + (flowStop.code && flowStop.message ? " (" + flowStop.code + ")." : ".");
   else cause = (row.state || {}).outcome === "refused" ? "Garuda refused to run it; no reason was recorded." : "It failed; no cause was recorded.";
   var next;
-  if (row.flow && row.flow.quota_recovery) next = "Next: quota recovery is " + row.flow.quota_recovery.state + "; the flow resumes when the harness is available.";
-  else if (row.kind === "flow") next = "Next: open the failed step's session below to see what it did.";
+  if (row.flow && row.flow.quota_recovery) {
+    var recovering = row.flow.quota_recovery.state === "waiting-for-quota" || row.flow.quota_recovery.state === "dispatch-reserved";
+    next = "Next: quota recovery is " + row.flow.quota_recovery.state + (recovering
+      ? "; the flow resumes when the harness is available."
+      : "; it does not resume the flow from this state (garuda recovery status says why).");
+  } else if (row.kind === "flow") next = "Next: open the failed step's session below to see what it did.";
   else if (row.event_log && (row.event_log.native || row.event_log.external)) next = "Next: open the Trace to see the turn where it went wrong, then start it again.";
   else next = "Next: start the task again; this session recorded no event log to inspect.";
   return { cause: cause, next: next };
@@ -1352,7 +1384,7 @@ function sessionHeadHtml(page) {
   }
   var died = typeof dashboardCrashPill === "function" ? dashboardCrashPill(row) : null;
   var labelCls = died ? died.cls : row.pause ? "paused" : (row.crashed || sessionFailed(row) ? "failed" : (isActive(state) ? "running" : (state.outcome === "completed" ? "success" : "unknown")));
-  var label = died ? died.label : row.pause ? "paused" : row.label;
+  var label = died ? died.label : row.pause ? pauseLabel(row.pause) : row.label;
   return '<h1>' + esc(row.name || String(row.session_id).slice(0, 8)) + "</h1>" +
     '<span class="pill ' + labelCls + '" id="session-label" data-state="' + esc(label) + '">' + esc(label) + "</span>" +
     (row.pause ? '<span class="stat-sub" id="session-pause">' + esc(pauseText(row.pause, row.flow && row.flow.stop)) + "</span>" : "") +

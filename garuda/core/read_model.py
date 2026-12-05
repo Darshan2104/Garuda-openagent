@@ -173,15 +173,18 @@ QUOTA_WAIT = "waiting-for-quota"
 
 def pause_kinds() -> dict[str, str]:
     """``{stop code: pause kind}`` for the stops a flow pauses on, from the engine's own
-    constants: its liveness stops and a long step's loop stops, each kept only while the
-    engine lists it in ``RESUMABLE_CHECKED_STOPS`` (so ``flow resume`` runs the step again).
-    An ordinary failed step is resumable too, but it is a failure, not a pause."""
-    from garuda.flows.engine import LIVENESS_STOPS, RESUMABLE_CHECKED_STOPS
+    constants: its liveness stops, a long step's loop stops and an interrupted step
+    (``flow.interrupted``, kind ``interrupted``: SIGTERM or Ctrl-C stopped it after its
+    worker and every descendant were proved closed), each kept only while the engine lists
+    it in ``RESUMABLE_CHECKED_STOPS`` (so ``flow resume`` runs the step again). An ordinary
+    failed step is resumable too, but it is a failure, not a pause."""
+    from garuda.flows.engine import INTERRUPTED_STOP, LIVENESS_STOPS, RESUMABLE_CHECKED_STOPS
     from garuda.flows.long_step import LOOP_STOPS
 
     kinds = {code: kind for kind, code in LIVENESS_STOPS.items()}
     for code in LOOP_STOPS:
         kinds.setdefault(code, code.removeprefix("flow.step_"))
+    kinds[INTERRUPTED_STOP] = "interrupted"
     return {code: kind for code, kind in kinds.items() if code in RESUMABLE_CHECKED_STOPS}
 
 

@@ -1258,3 +1258,49 @@ async def test_the_packaged_reviewer_receives_the_plan_after_a_resume(repo):
     assert resumed.completed
     assert script.sequence == [("plan", 1), ("build", 1), ("build", 2), ("review", 1)]
     _assert_reviewer_saw_plan_and_patch(script.prompts[("review", 1)], "patch 2")
+
+
+def test_bytecode_caches_are_counted_not_listed_and_the_digest_binds_the_count():
+    base = dict(task="review", step={"id": "build", "role": "coder"},
+                reviewer={"id": "review", "role": "reviewer"}, spec={},
+                candidate={"workspace_version": "v1"}, reviewer_plan=None, no_edits=True)
+    sources = ["calc.py", "__pycache__/notes.txt"]
+    bytecode = ["__pycache__/calc.cpython-312.pyc", "pkg/__pycache__/m.cpython-312.opt-1.pyc",
+                "legacy.PYO"]
+    packet = rv.build_packet(**base, changed=sources + bytecode, changed_total=5)
+    # A non-bytecode file stays listed even inside __pycache__/; nothing else is hidden.
+    assert packet["changed"]["files"] == sources
+    assert packet["changed"]["total"] == 5 and packet["changed"]["complete"] is True
+    assert packet["changed"]["bytecode_caches"]["count"] == 3
+    rendered = rv.render_packet(packet)
+    assert ".pyc" not in rendered.replace("*.pyc", "") and '"bytecode_caches":{"count":3' in rendered
+    # The digest binds what the reviewer sees, the count included.
+    fewer = rv.build_packet(**base, changed=sources + bytecode[:1], changed_total=3)
+    assert fewer["changed"]["files"] == sources and fewer["digest"] != packet["digest"]
+    # A packet without bytecode caches is exactly what it was before.
+    plain = rv.build_packet(**base, changed=sources, changed_total=2)
+    assert "bytecode_caches" not in plain["changed"] and plain["changed"]["complete"] is True
+    assert rv.build_packet(**base, changed=None)["changed"]["files"] is None
+
+
+async def test_the_engine_packet_leaves_out_bytecode_caches_the_step_left(repo):
+    import hashlib
+    import json as json_
+
+    edits = {1: {"calc.py": "def add(a, b):\n    return a + b\n",
+                 "__pycache__/calc.cpython-312.pyc": "\x00bytecode\n"}}
+    script = AttemptEditsScript([APPROVE], edits)
+    result = await _run(repo, script, _config(max_rounds=0)).run()
+    assert result.completed, result.stopped
+    prompt = script.prompts[("review", 1)]
+    shown = _packet_from_prompt(prompt)
+    assert shown["changed"]["files"] == ["calc.py"]
+    assert shown["changed"]["total"] == 2 and shown["changed"]["complete"] is True
+    assert shown["changed"]["bytecode_caches"]["count"] == 1
+    assert [f["path"] for f in shown["diff"]["files"]] == ["calc.py"]
+    assert shown["diff"]["files_omitted"] == 0 and shown["diff"]["complete"] is True
+    # The fence's digest is the digest of exactly this packet (with the task).
+    unsigned = {**{k: v for k, v in shown.items() if k != "digest"}, "task": "t"}
+    digest = "sha256:" + hashlib.sha256(
+        json_.dumps(unsigned, sort_keys=True, default=str).encode()).hexdigest()
+    assert f'<review-packet digest="{digest}"' in prompt and shown["digest"] == digest

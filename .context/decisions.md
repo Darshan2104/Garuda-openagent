@@ -6479,3 +6479,21 @@ same `record_handoff` write, and `handoff.source_outcome` is kept in both
 cases. Ownership and the transaction are unchanged; the failure is printed,
 never raised, and the command still exits 0 because the handoff itself is
 durable.
+
+## 2026-12-06: Bytecode caches in review packets; interrupted flows; usage settle
+
+- A review packet lists every changed path except Python bytecode caches
+  (`*.pyc`, `*.pyo`): `changed.bytecode_caches.count` counts them, `total` and
+  `complete` still account for them, and diff excerpts cover the listed files.
+  The block is present only when there are some, so other packets and their
+  digests are unchanged; the digest binds the count as shown. Any other file,
+  even one inside `__pycache__/`, stays listed. The diff already honours the
+  repository's `.gitignore` (`git status` without `--ignored`); this covers a
+  workspace that does not ignore its caches.
+- A flow stopped on a settled `flow.interrupted` (SIGTERM or Ctrl-C after its
+  worker tree was proved closed) is a resumable pause of kind `interrupted` in
+  the shared read model, drawn **interrupted**, not failed.
+- `usage.settle` reconciles a native session's ledger from its persisted log
+  when the run ends and when a resume recovers it, so records an observer
+  could not write are not lost. It never raises. `garuda chat` does not call it
+  yet.

@@ -205,6 +205,10 @@ class ConversationRecord:
         if evidence_failed:
             updates["workspace_delta_error"] = result.metadata["workspace_delta_error"]
         self.store.update_meta(self.session_id, updates)
+        # Records the ledger observer could not write are taken from the persisted log.
+        from garuda.observability import usage as usage_ledger
+
+        await asyncio.to_thread(usage_ledger.settle, self.store, self.session_id)
         if self.attempted:
             from garuda.core.events import EventType
 

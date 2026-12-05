@@ -9,7 +9,8 @@ only for the few it returns:
 
 * **attention**: sessions whose worker crashed, sessions waiting on an approval,
   and flows stopped on a resumable pause (a quota wait recorded by quota recovery,
-  or a step's own deadline, silence, progress, turn or refusal limit);
+  a step's own deadline, silence, progress, turn or refusal limit, or a step
+  SIGTERM or Ctrl-C interrupted once its workers were proved closed);
 * **running**: queued, working and waiting sessions that did not crash, with a
   flow's in-flight step when its journal names one;
 * **recent**: the newest finished sessions.

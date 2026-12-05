@@ -2483,6 +2483,10 @@ class FlowRunner:
             recorded_total = None if changed is None else len(changed)
         changed_total = None if changed is None else rv.change_list_total(changed, recorded_total)
         changed_complete = rv.change_list_complete(changed, recorded_total)
+        # Diff excerpts cover the listed files: bytecode caches are counted in the
+        # packet's change list instead (rv.bytecode_cache), never excerpted.
+        sources = rv.source_paths(changed)
+        bytecode = 0 if changed is None else len(changed) - len(sources)
         packet = rv.build_packet(
             task=self.task, step=step, reviewer=terminal, spec=spec,
             candidate={"step": step["id"], "session_id": reviewed.get("session_id"),
@@ -2504,8 +2508,9 @@ class FlowRunner:
             config=await _settled_sync(
                 config_evidence, self.workspace, changed, changed_complete=changed_complete),
             diff=await _settled_sync(
-                review_diff_evidence, self.store, base, self.workspace,
-                changed, changed_total=changed_total, changed_complete=changed_complete))
+                review_diff_evidence, self.store, base, self.workspace, sources,
+                changed_total=None if changed_total is None else changed_total - bytecode,
+                changed_complete=changed_complete))
         await self._publish(self.flow_session, {"review_packet": {
             "digest": packet["digest"], "candidate": packet["candidate"],
             "binding": packet["binding"], "changed_total": packet["changed"]["total"],

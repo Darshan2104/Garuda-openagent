@@ -160,23 +160,39 @@ def attach(events, store, *, ledger: Ledger | None = None, origin: str = "run") 
 
 def reconcile(store, session_id: str, *, ledger: Ledger | None = None) -> int:
     """Write any records a session's persisted log implies that the ledger lacks (after a
-    crash, or an observer that could not write). Idempotent; returns how many were added."""
+    crash, or an observer that could not write). Idempotent; returns how many were added.
+
+    The log is read line by line and written in one locked pass. Callers at a session's
+    boundaries use :func:`settle`, which never raises."""
     path = Path(store.events_path(session_id))
     if not path.is_file():
         return 0
     observer = NativeUsageObserver(ledger or Ledger(), store, root_id=session_id)
     context = {k: v for k, v in observer._context_for(session_id).items() if v is not None}
-    added = 0
-    for index, line in enumerate(path.read_text(encoding="utf-8").splitlines()):
-        try:
-            event = json.loads(line)
-        except ValueError:
-            continue
-        if isinstance(event, dict) and event.get("type") in (
-            "model_response", "model_call_failed", "collection"
-        ):
-            added += observer._ledger.append_many(_clean(native_records(event, index, context)))
-    return added
+    records: list[dict] = []
+    with path.open(encoding="utf-8", errors="replace") as log:
+        for index, line in enumerate(log):
+            try:
+                event = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(event, dict) and event.get("type") in (
+                "model_response", "model_call_failed", "collection"
+            ):
+                records += native_records(event, index, context)
+    return observer._ledger.append_many(_clean(records)) if records else 0
+
+
+def settle(store, session_id: str, *, ledger: Ledger | None = None) -> int | None:
+    """:func:`reconcile` at a native session's boundary: when its run ends (an observer
+    that could not write lost nothing) and when a resume has recovered it (a crash before
+    its end). Never raises, since accounting must not stop or fail a run; returns how
+    many records were added, or ``None`` when the ledger could not be reconciled."""
+    try:
+        return reconcile(store, session_id, ledger=ledger)
+    except Exception:
+        logger.warning("usage ledger not reconciled for session %s", session_id, exc_info=True)
+        return None
 
 
 def record_fallback_start(store, session_id: str, *, ledger: Ledger | None = None) -> bool:
