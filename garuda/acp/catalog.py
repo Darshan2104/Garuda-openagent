@@ -586,6 +586,7 @@ def adapter_for_manifest(
     agent_definition: dict | None = None,
     extra_env: dict[str, str] | None = None,
     permission: str = "smart",
+    discovered_version: str | None = None,
 ) -> AcpRuntime:
     """Build the generic adapter using the exact executable discovery accepted.
 
@@ -624,6 +625,7 @@ def adapter_for_manifest(
         handshake_hint=handshake_hint,
         permission=permission,
         declared_modes=dict(getattr(manifest, "modes", ()) or ()) or None,
+        discovered_version=discovered_version,
     )
 
 
@@ -712,6 +714,7 @@ def adapter_for_discovered(
     return adapter_for_manifest(
         manifest,
         executable=discovered.executable,
+        discovered_version=discovered.version,
         policy=policy,
         cwd=cwd,
         store=store,

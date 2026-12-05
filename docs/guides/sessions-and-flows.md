@@ -1175,7 +1175,18 @@ _consult-mcp`, over a private socket with a per-session token). It is offered
 only for an adapter version proven to forward the server, to name it in
 permission requests, and to pause its workspace for a snapshot. No installed
 adapter has proven the last two, so today the tool is never offered to an
-external role (`consult.transport_unsupported`). See
+external role (`consult.transport_unsupported`). When a role with consult
+targets runs on such an adapter, or in a confined run (which has no host consult
+socket), the run says so once on stderr at start:
+
+```text
+[garuda] consult not offered: consult.transport_unsupported: <reason>
+```
+
+The same result is kept in the session's meta as `consult_exposure`
+(`{exposed, code, reason}`), and `garuda sessions show` adds it to the
+`consults` line, for example `consults: none (consult not offered: ...)`. A
+role without consult targets prints nothing. See
 [External harnesses → consult transport](external-harnesses.md#consult-transport).
 
 **When a consult is refused.** Quiescing the asker means "tool calls run one

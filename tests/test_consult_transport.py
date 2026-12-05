@@ -258,6 +258,89 @@ async def test_a_role_without_targets_gets_no_tool_even_on_a_proved_adapter(cons
     assert recorded(record)[0]["mcpServers"] == [] and "no consult targets" in host.unavailable
 
 
+CLAUDE = {"name": "@agentclientprotocol/claude-agent-acp", "version": "0.85.0"}
+NOTICE = "[garuda] consult not offered: consult.transport_unsupported: "
+
+
+async def test_an_inert_consult_grant_is_announced_and_recorded(consult_world, tmp_path, capsys):
+    from garuda.consult.handshake import record_exposure
+    from garuda.consult.view import shown_line
+    from garuda.core import read_model
+
+    host = AcpConsultHost(service(consult_world, Recorder()), targets=["reviewer"],
+                          workspace=str(consult_world.ws))
+    runtime, _ = adapter(consult_world, host, tmp_path, info=CLAUDE)  # an unproved identity
+    await runtime.start(task="t", session_id=consult_world.asker)
+    try:
+        record_exposure(host, consult_world.store, consult_world.asker)
+    finally:
+        await runtime.close()
+    lines = capsys.readouterr().err.splitlines()
+    assert len(lines) == 1 and lines[0].startswith(NOTICE)
+    assert "has not proved permission_provenance, quiescence" in lines[0]
+    expected = {"exposed": False, "code": "consult.transport_unsupported",
+                "reason": host.unavailable}
+    assert consult_world.store.load_meta(consult_world.asker)["consult_exposure"] == expected
+    consults = read_model.session(consult_world.store, consult_world.asker)["consults"]
+    assert consults["exposure"] == expected
+    assert shown_line(consults["line"], consults["exposure"]) == (
+        f"none (consult not offered: consult.transport_unsupported: {host.unavailable})")
+
+
+def test_a_confined_run_announces_the_skipped_consult_host(consult_world, capsys):
+    from garuda.consult.handshake import CONFINED_REASON, record_exposure
+
+    host = AcpConsultHost(service(consult_world, Recorder()), targets=["reviewer"],
+                          workspace=str(consult_world.ws), policy=proved_policy())
+    record_exposure(host, consult_world.store, consult_world.asker, confined=True)
+    assert capsys.readouterr().err == NOTICE + CONFINED_REASON + "\n"
+    assert consult_world.store.load_meta(consult_world.asker)["consult_exposure"] == {
+        "exposed": False, "code": "consult.transport_unsupported", "reason": CONFINED_REASON}
+
+
+def test_a_role_without_consult_targets_prints_nothing(consult_world, capsys):
+    from garuda.consult.handshake import record_exposure
+    from garuda.consult.view import shown_line
+
+    assert record_exposure(None, consult_world.store, consult_world.asker) is None
+    host = AcpConsultHost(service(consult_world, Recorder()), targets=[],
+                          workspace=str(consult_world.ws))
+    assert record_exposure(host, consult_world.store, consult_world.asker, confined=True) is None
+    assert capsys.readouterr().err == ""
+    assert "consult_exposure" not in consult_world.store.load_meta(consult_world.asker)
+    assert shown_line("", None) == "none"
+
+
+def test_an_adapter_reported_reason_is_one_bounded_printable_line(consult_world, capsys):
+    from garuda.consult.handshake import MAX_REASON, record_exposure
+
+    host = AcpConsultHost(service(consult_world, Recorder()), targets=["reviewer"],
+                          workspace=str(consult_world.ws))
+    host.unavailable = "no transport record for \x1b[31mevil\x1b[0m\r\n" + "x" * 1000
+    exposure = record_exposure(host, consult_world.store, consult_world.asker)
+    err = capsys.readouterr().err
+    assert "\x1b" not in err and "\r" not in err and err.count("\n") == 1
+    assert len(exposure["reason"]) == MAX_REASON and "\x1b" not in exposure["reason"]
+    assert consult_world.store.load_meta(consult_world.asker)["consult_exposure"] == exposure
+
+
+async def test_an_exposed_consult_tool_prints_nothing(consult_world, tmp_path, capsys):
+    from garuda.consult.handshake import record_exposure
+
+    host = AcpConsultHost(service(consult_world, Recorder()), targets=["reviewer"],
+                          workspace=str(consult_world.ws), policy=proved_policy())
+    runtime, _ = adapter(consult_world, host, tmp_path)
+    await runtime.start(task="t", session_id=consult_world.asker)
+    try:
+        assert host.exposed
+        record_exposure(host, consult_world.store, consult_world.asker)
+    finally:
+        await runtime.close()
+    assert capsys.readouterr().err == ""
+    assert consult_world.store.load_meta(consult_world.asker)["consult_exposure"] == {
+        "exposed": True}
+
+
 async def test_a_fake_acp_asker_forwards_through_the_advertised_stdio_without_token_leaks(
         consult_world, tmp_path, caplog, monkeypatch):
     caplog.set_level(logging.DEBUG)
