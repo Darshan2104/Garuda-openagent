@@ -104,6 +104,7 @@ class AcpRuntime:
         handshake_hint: str = "",
         permission: str = "smart",
         declared_modes: dict[str, str] | None = None,
+        discovered_version: str | None = None,
     ):
         from garuda.observability.runtime_metrics import RuntimeMetrics
 
@@ -146,11 +147,20 @@ class AcpRuntime:
             from garuda.observability.trace_detail import configured_level
 
             self._trace_detail = configured_level()
+        # The adapter version host discovery reported, if any (#654); the
+        # agent's own ``agentInfo.version`` wins once the handshake reports it.
+        self._discovered_version = (
+            discovered_version
+            if isinstance(discovered_version, str) and discovered_version
+            and discovered_version != "unknown" else None
+        )
         # Always-on: every adapter run records its own timings and triage,
         # so metrics are observable in real runs without opt-in plumbing.
         # Callers (mostly tests) may inject their own recorder instead.
+        self._owns_metrics = metrics is None
         self._metrics = (
-            metrics if metrics is not None else RuntimeMetrics(adapter_version=self.version)
+            metrics if metrics is not None
+            else RuntimeMetrics(adapter_version=self._discovered_version or "unknown")
         )
         self._process: AcpProcess | None = None
         self._normalizer: AcpNormalizer | None = None
@@ -280,6 +290,8 @@ class AcpRuntime:
         means no tool; it never fails the session."""
         info = handshake.get("agentInfo")
         self._agent_info = info if isinstance(info, dict) else {}
+        if self._owns_metrics and self._metrics is not None:
+            self._metrics.adapter_version = self.adapter_version or "unknown"
         for source, target in (("name", "reported_agent"), ("version", "reported_version")):
             if isinstance(self._agent_info.get(source), str):
                 self._agent_segment[target] = self._agent_info[source]
@@ -329,6 +341,16 @@ class AcpRuntime:
     def reported_adapter_version(self) -> str:
         version = self._agent_info.get("version")
         return version if isinstance(version, str) else "unknown"
+
+    @property
+    def adapter_version(self) -> str | None:
+        """The adapter's own version (#654): what the agent reported at
+        ``initialize``, else what discovery found, else ``None``. Never the
+        ACP protocol version, which :attr:`version` carries."""
+        version = self._agent_info.get("version")
+        if isinstance(version, str) and version:
+            return version
+        return self._discovered_version
 
     def negotiated_session(self) -> dict[str, Any]:
         """What the agent reported at ``initialize`` and ``session/new`` (#691): its
@@ -694,7 +716,7 @@ class AcpRuntime:
             runtime_id=self._runtime_id,
             kind=self.kind.value,
             native_session_id=self._agent_session_id,
-            version=self.version,
+            version=self.adapter_version or "unknown",
             capabilities=self._authority.to_snapshot(),
         )
         unified = self._store.load_unified(self._garuda_session_id)
