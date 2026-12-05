@@ -748,13 +748,21 @@ Replace `JOB_ID` with the `job_id` returned by `submit`.
 |---|---|
 | `health` | Returns `{"status": "ok", "version": …}` |
 | `submit` | Starts a job. Params: `task`, plus optional `agent`, `mode`, `workspace`, `workspace_kind`, `model`, `resume` |
-| `status` | Job state, turn count, and event count |
+| `status` | Job `state`, `success`, `error`, turn count, and event count |
 | `events` | New events since `cursor`, for streaming progress |
-| `result` | `success`, `final_message`, and `turns` once the job is done |
+| `result` | `state`, `success`, `error`, `final_message`, and `turns` once the job is done |
 | `cancel` | Stops a job |
 | `run` | Runs a task and waits; returns the result and all events |
 | `jobs`, `sessions`, `list_agents` | Lists jobs, saved sessions, and profiles |
 | `runtime_list`, `runtime_inspect`, `runtime_handoff`, `runtime_recover`, `runtime_support` | Runtime operations; see [Level 7](advanced.md) |
+
+A job's `state` is `queued`, `running`, `succeeded`, `failed`, or `cancelled`.
+`succeeded` means the run finished and reported success. `failed` covers a run
+that raised and a run that finished unsuccessfully (turn budget or deadline
+exhausted, model error, spend limit, invalid output). In the second case
+`result` still returns `final_message` and `turns`, and `error` carries the stop
+reason, such as `max_turns`. `status` reports `success` as `null` until the job
+is done. Earlier versions reported such unsuccessful runs as `succeeded`.
 
 `submit` and `run` refuse bad input before any job or session exists, with the
 codes `garuda run` uses: `task.missing` (task absent, not a string, or blank),

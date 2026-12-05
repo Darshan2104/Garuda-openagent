@@ -4,8 +4,8 @@ import asyncio
 
 import pytest
 
-from garuda.core.events import EventStore
-from garuda.interfaces.jobs import JobManager, JobState
+from garuda.core.events import EventStore, EventType
+from garuda.interfaces.jobs import JobManager, JobState, _unsuccessful_reason
 from garuda.types import AgentResult
 
 
@@ -36,6 +36,52 @@ async def test_job_failure_is_captured():
     await job._task
     assert job.state == JobState.FAILED
     assert "RuntimeError" in job.error and "boom" in job.error
+
+
+async def test_unsuccessful_result_is_failed_and_keeps_the_result():
+    # #657: returning success=False is a failed job, not a succeeded one.
+    mgr = JobManager()
+
+    async def runner(job):
+        return _result(success=False, msg="Model call failed: boom")
+
+    job = mgr.submit(runner, task="t", events=EventStore())
+    await job._task
+    assert job.state == JobState.FAILED and job.done
+    assert job.result is not None and job.result.success is False
+    assert job.error == "Model call failed: boom"
+    assert job.finished_at is not None
+
+
+async def test_unsuccessful_reason_comes_from_this_runs_session_end():
+    mgr = JobManager()
+    events = EventStore()
+    # An earlier turn on a shared store must not explain this run.
+    events.append(EventType.SESSION_END, {"success": False, "reason": "stale"})
+
+    async def runner(job):
+        job.events.append(EventType.SESSION_END, {"success": False, "reason": "max_turns"})
+        return _result(success=False, msg="I was still reading files")
+
+    job = mgr.submit(runner, task="t", events=events)
+    await job._task
+    assert job.state == JobState.FAILED
+    assert job.error == "max_turns"
+
+
+@pytest.mark.parametrize(
+    ("metadata", "msg", "expected"),
+    [
+        ({"error_code": "invalid_output"}, "agent text", "invalid_output"),
+        ({"spend_limit": "budget"}, "agent text", "spend_limit: budget"),
+        ({}, "\n  first line  \nsecond", "first line"),
+        ({}, "", "run finished unsuccessfully"),
+    ],
+)
+def test_unsuccessful_reason_fallbacks(metadata, msg, expected):
+    result = _result(success=False, msg=msg)
+    result.metadata.update(metadata)
+    assert _unsuccessful_reason(result, []) == expected
 
 
 async def test_job_cancel_while_running():

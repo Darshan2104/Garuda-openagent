@@ -6207,3 +6207,14 @@ gateway does; its dry proof is memoized per flow state and journal size for 5 s.
 
 Not detected (documented): a worker that escapes lineage (`env -i`, `sudo`,
 `systemd-run`, a container it starts itself with `docker run -d`).
+
+## 2026-12-04: A serve job whose run is unsuccessful ends `failed` (#657)
+
+`JobManager` sets `failed`, not `succeeded`, when the runner returns a result
+with `success=False`; `job.result` is kept so `result` still returns
+`final_message` and `turns`. `error` is this run's `SESSION_END` reason (with its
+error text), else result metadata `error_code` / `spend_limit`, else the first
+line of the final message, else a fixed string, so it is never empty. Only
+events appended during the run are read, because dashboard chat turns share one
+event store. `status` gains `success` (`null` until done). The change applies to
+dashboard chat-turn jobs too, which use the same `JobManager`.

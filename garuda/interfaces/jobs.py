@@ -4,6 +4,10 @@ Turns the one-shot ``run`` (which holds the connection for the whole agent run)
 into submit → poll/stream → result/cancel. Each job runs as a background asyncio
 task on the server's loop, gated by a concurrency semaphore so a burst of
 submissions doesn't launch unbounded agents at once.
+
+``SUCCEEDED`` means the run finished and reported success. ``FAILED`` means the
+runner raised (``result`` is None) or returned an unsuccessful result (``result``
+is kept and ``error`` carries the stop reason).
 """
 
 from __future__ import annotations
@@ -15,8 +19,9 @@ import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from enum import Enum
+from typing import Any
 
-from garuda.core.events import EventStore
+from garuda.core.events import EventStore, EventType
 from garuda.types import AgentResult
 
 logger = logging.getLogger(__name__)
@@ -57,6 +62,35 @@ class Job:
 
 # A factory that, given the job, produces the awaitable performing the run.
 JobRunner = Callable[[Job], Awaitable[AgentResult]]
+
+_REASON_FALLBACK = "run finished unsuccessfully"
+
+
+def _unsuccessful_reason(result: AgentResult, events: list[dict[str, Any]]) -> str:
+    """A non-empty stop reason for a run that returned ``success=False``.
+
+    Prefers this run's ``SESSION_END`` reason, then result metadata, then the
+    first line of the final message (for ``max_turns`` that is agent text, so it
+    is only the last resort before a fixed string).
+    """
+    for event in reversed(events):
+        if event.get("type") != EventType.SESSION_END.value:
+            continue
+        payload = event.get("payload") or {}
+        if payload.get("success") is False and payload.get("reason"):
+            reason = str(payload["reason"])
+            error = payload.get("error")
+            return f"{reason}: {error}" if error else reason
+        break
+    metadata = getattr(result, "metadata", None) or {}
+    if metadata.get("error_code"):
+        return str(metadata["error_code"])
+    if metadata.get("spend_limit"):
+        return f"spend_limit: {metadata['spend_limit']}"
+    for line in (result.final_message or "").splitlines():
+        if line.strip():
+            return line.strip()[:200]
+    return _REASON_FALLBACK
 
 
 class JobManager:
@@ -103,12 +137,22 @@ class JobManager:
             # ever runs) -> handled by the except clause as CANCELLED.
             async with self._sem:
                 job.state = JobState.RUNNING
+                # Chat-turn jobs share one store across turns; only this run's
+                # events may explain why it stopped.
+                start = job.events.count()
                 job.result = await runner(job)
-                job.state = JobState.SUCCEEDED
+                if job.result.success:
+                    job.state = JobState.SUCCEEDED
+                else:
+                    # The run finished but did not succeed (budget, model error,
+                    # spend limit, invalid output): FAILED, result kept (#657).
+                    job.error = _unsuccessful_reason(job.result, job.events.get_since(start))
+                    job.state = JobState.FAILED
+                    logger.info("Job %s finished unsuccessfully: %s", job.id, job.error)
         except asyncio.CancelledError:
             job.state = JobState.CANCELLED
             raise
-        except Exception as exc:  # infra/agent error — task itself failed
+        except Exception as exc:  # the runner raised; job.result stays None
             job.state = JobState.FAILED
             job.error = f"{type(exc).__name__}: {exc}"
             logger.warning("Job %s failed", job.id, exc_info=True)
