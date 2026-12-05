@@ -287,6 +287,11 @@ are proven for the exact adapter version:
 Codex consult forwarding is proven only on adapter 2.1.1. Because two
 requirements are unknown, external harnesses can't start consults yet.
 They can still be consulted, and Garuda's native roles can consult any role.
+`garuda run` with an external role that has consult targets prints
+`[garuda] consult not offered: consult.transport_unsupported: <reason>` once at
+start, and `garuda sessions show` repeats it, so the unused grant is visible.
+Flow steps do not attach a consult host, so an ACP flow step with consult
+targets records and prints nothing.
 The opt-in check sends no prompt:
 
 ```bash

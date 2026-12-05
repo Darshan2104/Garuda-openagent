@@ -6208,6 +6208,20 @@ gateway does; its dry proof is memoized per flow state and journal size for 5 s.
 Not detected (documented): a worker that escapes lineage (`env -i`, `sudo`,
 `systemd-run`, a container it starts itself with `docker run -d`).
 
+## 2026-12-04: An inert consult grant is reported, not silent (#655)
+
+When an ACP role has consult targets but the consult tool is not offered (the
+adapter identity is unproven, or the run is confined and the host consult socket
+is skipped), `run_acp_task` calls `garuda.consult.handshake.record_exposure`
+once after start. It prints one stderr notice,
+`[garuda] consult not offered: consult.transport_unsupported: <reason>`, and
+records `consult_exposure: {exposed, code, reason}` in session meta. It also
+records `{exposed: true}` when the tool is offered, so a resumed session's
+earlier refusal is replaced. A confined run reuses `consult.transport_unsupported`
+and adds its own reason; no new code. The rules for which adapters are exposed
+are unchanged. The read model's `consults.line` is unchanged, and the exposure is
+a sibling field, `consults.exposure`. `sessions show` appends it to the text line.
+
 ## 2026-12-04: Dual-model reports refuse external-harness sessions by name (#659)
 
 `garuda eval dual-model report` reads native sessions only. A session whose

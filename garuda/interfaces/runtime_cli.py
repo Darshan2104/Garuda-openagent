@@ -1122,6 +1122,10 @@ async def run_acp_task(
             raise NativeStartupFallback(
                 store=store, events=events, selection=fallback
             ) from start_error
+        if consult_host is not None:  # a role's consult grant that is inert is said so (#655)
+            from garuda.consult.handshake import record_exposure
+
+            record_exposure(consult_host, store, session_id, confined=confinement is not None)
         # What the agent offered, before any of it is applied: a run refused while its
         # role is applied still shows the options and modes on offer (#691).
         _record_negotiated(store, session_id, runtime)
