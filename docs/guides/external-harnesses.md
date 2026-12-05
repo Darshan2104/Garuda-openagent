@@ -308,7 +308,7 @@ start, and `garuda sessions show` repeats it, so the unused grant is visible.
 Flow steps do not attach a consult host, so an ACP flow step whose role has
 consult targets can't consult either. Its step session records
 `consult.transport_unsupported` with the reason
-`flow steps do not attach a consult host`, and `garuda flow run` and
+`flow steps do not attach a consult host`, and `garuda flow run`, `garuda flow resume` and
 `garuda flow show` print `consult not offered: …` once per step attempt.
 Owned (checked) steps behave the same.
 The opt-in check sends no prompt:

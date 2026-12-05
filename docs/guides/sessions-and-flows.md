@@ -1127,7 +1127,7 @@ for setup, manual ticks, cancellation, and cron-host limitations.
   [Level 5](../use-cases/teams.md#run-a-plan-build-review-flow).
 - **Consults in flows.** Flow steps don't offer the `consult` tool yet; use
   consults from `garuda run --role NAME -t "…"`. An ACP step whose role has
-  consult targets says so: `garuda flow run` and `garuda flow show` print
+  consult targets says so: `garuda flow run`, `garuda flow resume` and `garuda flow show` print
   `consult not offered: consult.transport_unsupported: flow steps do not attach
   a consult host` once per step attempt.
 
