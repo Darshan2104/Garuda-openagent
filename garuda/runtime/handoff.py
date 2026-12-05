@@ -547,11 +547,16 @@ async def execute_handoff(
     return tx, target
 
 
-def record_target_outcome(store, session_id: str, tx: HandoffTransaction, state: str, **details) -> None:
+def record_target_outcome(
+    store, session_id: str, tx: HandoffTransaction, state: str, *,
+    session_updates: dict | None = None, **details,
+) -> None:
     """Record what became of an acknowledged target (delivered/closed/failed).
 
     Rewrites the `acknowledged` record with its original ownership evidence
     plus `target_state`, so recovery can report how the owner ended.
+    ``session_updates`` (top-level meta, e.g. the settled status) land in the
+    same write.
     """
     if tx.phase is not HandoffPhase.ACKNOWLEDGED:
         raise HandoffError(f"no acknowledged target to record (phase={tx.phase.value})")
@@ -559,6 +564,7 @@ def record_target_outcome(store, session_id: str, tx: HandoffTransaction, state:
         session_id,
         state="acknowledged",
         attempts=1,
+        session_updates=session_updates,
         **tx.ack_record,
         target_state=state,
         **details,
