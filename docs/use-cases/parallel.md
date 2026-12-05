@@ -27,12 +27,15 @@ garuda sessions show docstrings
 ```
 
 ```text
-[garuda] queued in the background; follow it with `garuda sessions`, stop it with `garuda sessions cancel 65c48099`
 65c48099-dc29-4c8d-8e87-e088d75fae9a
+[garuda] queued in the background; follow it with `garuda sessions`, stop it with `garuda sessions cancel 65c48099`
 
 ID         NAME                     STATE      QUEUE    UPDATED                          TASK
-65c48099   docstrings               working    -        2026-10-06T09:24:04+00:00        Add a one-line docstring to every…
+65c48099   docstrings               working    -        2026-10-06T09:24:04.512830+00:00 Add a one-line docstring to every function in src/calc/__...
 ```
+
+The session ID goes to stdout and the `[garuda]` line to stderr, so
+`id=$(garuda run --bg …)` captures only the ID.
 
 **What happens**
 
@@ -64,10 +67,12 @@ ID         NAME                     STATE      QUEUE    UPDATED                 
 - A background run has nobody to answer approvals, so an action that needs
   one is denied and recorded, as in any headless run.
 
-Stop one with `garuda sessions cancel NAME`:
+Stop one with `garuda sessions cancel NAME`. A queued session is removed; a
+running one is asked to stop and ends `cancelled`:
 
 ```text
 [garuda] removed from the queue before it started
+[garuda] asked the running worker to stop
 ```
 
 A running worker is stopped only after Garuda has matched its recorded
@@ -131,6 +136,10 @@ garuda run --bg --isolation worktree --name docstrings -t "Add docstrings to src
 garuda run --bg --isolation worktree --name usage-docs -t "Add a Usage section to README.md"
 ```
 
+Each command prints its session ID as above. `garuda sessions show NAME`
+names the branch, and the worker log records where it works. A foreground run
+(without `--bg`) prints the same at the end:
+
 ```text
 [garuda] worked in worktree ~/.agent/worktrees/ad541ef8…/d4f715c3-… on branch garuda/d4f715c3-… (a separate checkout, not a sandbox)
 [garuda] uncommitted changes in the source checkout were not carried over
@@ -139,7 +148,7 @@ garuda run --bg --isolation worktree --name usage-docs -t "Add a Usage section t
 
 **What happens**
 
-- Each session gets its own linked Git worktree on a `garuda/<session>`
+- Each session gets its own linked Git worktree on a `garuda/<session ID>`
   branch, under `~/.agent/worktrees/`. Your checkout isn't touched.
 - The worktree starts from your last commit. Uncommitted changes in your
   checkout are **not** carried over, so commit first if the task needs them.
@@ -192,9 +201,57 @@ garuda sessions remove-worktree docstrings
    fast-forward command. Your checkout and branches are never changed for
    you.
 
-`remove-worktree` refuses while the work is unpublished; `--force` removes it
-anyway. The default image is `python:3.12-slim`, and `--timeout` (seconds,
-default 600) bounds each check.
+`remove-worktree` refuses while the work is unpublished
+(`worktree.unmerged: … holds work that was never published; merge it or pass --force`);
+`--force` removes it anyway. The default image is `python:3.12-slim`, and
+`--timeout` (seconds, default 600) bounds each check.
+
+## Run a flow in its own worktree
+
+<p class="gd-facts">Changes: a separate Git worktree · Records: a checkpoint after every step attempt</p>
+
+**Use it when** a multi-step flow should edit on its own branch, and you want
+to be able to go back to the files as an earlier step left them.
+
+```bash
+garuda flow run plan-build-review --isolation worktree -t "Implement median(values)"
+garuda flow show latest
+garuda flow rollback FLOW_ID --to 1
+```
+
+```text
+[garuda] plan (attempt 1): done
+[garuda] build (attempt 1): done
+…
+[garuda] flow worked in worktree ~/.agent/worktrees/ad541ef8…/3af27275-… on branch garuda/3af27275-…; your checkout is unchanged (a separate checkout, not a sandbox)
+[garuda] to integrate: garuda sessions merge 3af27275 --check 'COMMAND'
+
+  checkpoint 1: plan attempt 1; 3e266b2448b4; 2026-12-05T19:18:27+00:00
+  checkpoint 2: build attempt 1; 23c30b8fa241; 2026-12-05T19:18:30+00:00
+
+[garuda] restored ~/.agent/worktrees/ad541ef8…/3af27275-… to checkpoint 1; the state before it is checkpoint 3 (`garuda flow rollback 3af27275 --to 3` undoes this)
+```
+
+**What happens**
+
+- `--isolation worktree` (or `isolation: worktree` in the flow's definition)
+  runs every step in one worktree made from your last commit. `--isolation
+  shared` overrides a flow's own setting; there is no `auto` for flows.
+- At the end of every step attempt Garuda commits the worktree's full state to
+  a private ref, `refs/garuda/<flow>/<n>`. `garuda flow show` lists the
+  checkpoints; your branch, index and HEAD are never touched.
+- `garuda flow rollback FLOW --to N` restores the worktree's files to
+  checkpoint N, only while the flow isn't running. The state it replaced
+  becomes a new checkpoint, so a rollback can be undone. A flow that ran in your
+  checkout refuses with `flow.rollback_shared`.
+- Integrate the result with `garuda sessions merge FLOW --check COMMAND`, as
+  for a worktree session above. A running or quarantined flow refuses
+  (`integration.flow_unsettled`), and a flow run with `--check` merges only
+  after its checks passed (`integration.flow_unverified`).
+- A dashboard start runs only in the shared checkout; a flow that sets
+  `isolation: worktree` runs from the terminal.
+
+More in [Worktree flows and checkpoints](../guides/sessions-and-flows.md#worktree-flows-and-checkpoints).
 
 ## Answer an approval from another terminal or the browser
 
@@ -315,8 +372,8 @@ capacity:
 
 ```text
 ID         NAME                     STATE      QUEUE    UPDATED                          TASK
-32283b4d   readme-badges            working    -        2026-10-06T10:08:43+00:00        Add a short 'Usage' section…
-c2222609   typo-pass                queued     #1       2026-10-06T10:08:42+00:00        Fix any typos in README.md
+32283b4d   readme-badges            working    -        2026-10-06T10:08:43.117402+00:00 Add a short 'Usage' section
+c2222609   typo-pass                queued     #1       2026-10-06T10:08:42.905113+00:00 Fix any typos in README.md
 ```
 
 **What happens**
@@ -324,7 +381,7 @@ c2222609   typo-pass                queued     #1       2026-10-06T10:08:42+00:0
 - Background runs wait in a first-in, first-out queue per runtime until a slot
   frees up (`#1` is next).
 - A foreground run that finds its runtime full is refused at once:
-  `runtime 'native' is at its capacity of 1`.
+  `runtime 'claude' is at its capacity of 1 (32283b4d-… reserved)`.
 - The limit covers the CLI, SDK, dashboard, `garuda serve` and handoffs. A
   runtime with no entry isn't limited, and a project file can't set one.
 

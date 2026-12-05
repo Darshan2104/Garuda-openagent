@@ -2,23 +2,49 @@
 
 Everyday commands, ready to copy. Run them from your project directory, or add
 `--workspace /path/to/project`. Every flag here is checked against the real
-CLI in CI.
+CLI in CI; the [CLI reference](cli.md) has every flag and its default.
+
+Sections marked **native loop** run Garuda's own model loop and need a
+provider API key. With only a Claude Code or Codex subscription, use roles
+(`--role`), `--runtime`, flows and starters, which run on those harnesses.
 
 ## Set up
 
 ```bash
 python -m pip install -e .                 # from a clone of the repository
-export OPENROUTER_API_KEY=sk-or-...        # default model's key (placeholder)
-export GARUDA_MODEL=anthropic/MODEL_ID     # optional: another LiteLLM model
 garuda --help
 garuda init                                # propose roles in ~/.agent/garuda.yaml
+garuda init --model claude=MODEL_ID --yes  # pin a harness's exact model without a prompt
 garuda doctor                              # global settings, configuration, harness logins, leases, worktrees
+garuda config check --probe                # each role's model, effort and mode, asked of its harness
+garuda doctor --recover-project-ids        # after the project key was lost
+```
+
+For the native loop only:
+
+```bash
+export OPENROUTER_API_KEY=sk-or-...        # default model's key (placeholder)
+export GARUDA_MODEL=anthropic/MODEL_ID     # optional: another LiteLLM model
 ```
 
 `garuda --help` lists public commands; internal process entry points are hidden
 from both usage and the command list.
 
-## Read and understand (read-only)
+## Use your Claude Code or Codex login
+
+```bash
+garuda run --role coder -t "Add input validation to the signup form"
+garuda run --role reviewer --no-edits -t "Explain how errors are reported"
+garuda run --runtime claude --check "python -m pytest -q" -t "Fix the failing tests"
+garuda run --role coder --harness-mode acceptEdits -t "Rename the helper and update callers"
+garuda run --role coder --deadline-sec 1800 -t "Fix the flaky test"
+```
+
+`--max-turns`, `--max-run-tokens` and `--max-run-cost-usd` are native-loop
+limits and are refused on a harness; use `--deadline-sec`, or step `limits` in
+a flow.
+
+## Read and understand (read-only, native loop)
 
 ```bash
 garuda run --mode readonly -t "Explain how this project is organized"
@@ -27,7 +53,7 @@ garuda run --agent plan -t "Plan how to add pagination to the list endpoint"
 garuda run --agent reviewer --mode readonly -t "Review the changes in review.diff"
 ```
 
-## Change code
+## Change code (native loop)
 
 ```bash
 garuda run -t "Fix the failing test in tests/test_parser.py"
@@ -44,7 +70,7 @@ garuda run --check "npm test" --check "npm run lint" -t "Fix the lint errors"
 garuda run --no-edits -t "Explain how errors are reported"
 ```
 
-## Choose where commands run
+## Choose where commands run (native loop)
 
 ```bash
 garuda run --workspace-kind sandbox -t "Run the tests"
@@ -54,7 +80,7 @@ garuda run --workspace-kind docker --docker-image python:3.12 --docker-memory 4g
 garuda run --workspace /srv/app --workspace-kind remote --docker-host ssh://builder.example -t "Run the test suite"
 ```
 
-## Limit a run
+## Limit a run (native loop)
 
 ```bash
 garuda run --deadline-sec 900 -t "Fix the flaky test"
@@ -78,6 +104,8 @@ garuda sessions show fix-login
 garuda sessions show latest --json
 garuda run --resume latest --all-projects -t "Continue the newest session anywhere"
 garuda run --resume fix-login --as claude -t "Finish it on Claude Code"
+garuda sessions fork-preview fix-login --at 12 --json
+garuda run --fork fix-login --fork-at 12 -t "Try the other approach"   # native sessions only
 ```
 
 ## Background and parallel work
@@ -106,8 +134,10 @@ garuda agent prompt docs-writer
 garuda agent migrate .agent/agents/old-profile.yaml
 garuda run --agent docs-writer -t "Update the install section"
 garuda run --agent-file ./agents/one-off.yaml -t "Try this definition once"
+garuda agent show garuda/build --instruction-sources
 garuda memory list
 garuda memory review
+garuda memory search "retry policy" --limit 3
 ```
 
 ## Roles and flows
@@ -128,9 +158,30 @@ garuda flow show FLOW_ID
 garuda flow show FLOW_ID --json
 garuda flow export FLOW_ID --out trace.jsonl
 garuda flow resume FLOW_ID
+garuda flow run plan-build-review -t "Add a --version flag" --check "python -m pytest -q"
 garuda flow run plan-build-review -t "Add a --version flag" --isolation worktree
 garuda flow rollback FLOW_ID --to 2
+garuda sessions merge FLOW_ID --check "python -m pytest -q"
 ```
+
+A step's `limits` (`deadline_min`, `silence_min`, `tool_silence_min`) and
+`long_run` are set in `garuda.yaml`; see the
+[Configuration reference](configuration.md).
+
+## Usage limits and quota recovery
+
+```bash
+garuda recovery enable                     # before starting the flows it should cover
+garuda recovery enable --backend launchd   # macOS LaunchAgent instead of cron
+garuda recovery status
+garuda recovery tick
+garuda recovery cancel FLOW_ID
+garuda recovery disable
+```
+
+A Claude step that hits its usage limit stops the flow with `flow.quota_wait`;
+recovery (or a `--check` flow's own process) continues it after the reset.
+Without either, run `garuda flow resume FLOW_ID` once the limit has reset.
 
 ## Dashboard
 
@@ -141,6 +192,8 @@ garuda web --allow-workspace ~/code/api --allow-workspace ~/code/web --port 8790
 ```
 
 ## Automation
+
+`recipe run` and `serve` are native loop.
 
 ```bash
 garuda run --json -t "List the public functions" > events.jsonl
@@ -176,9 +229,13 @@ garuda runtime handoff --session latest --to codex
 garuda runtime handoff --session latest --to codex --confirm
 garuda runtime recover --session latest
 garuda runtime reclaim --session latest
-garuda runtime resume --session latest -t "Continue natively"
+garuda runtime resume --session latest -t "Continue natively"   # native loop
 garuda runtime support --session latest
+garuda runtime support --session latest --select causes,identities --preview
 ```
+
+`garuda runtime handoff` moves a native session, so it needs a session that
+the native loop produced.
 
 ## Packaged starters
 
@@ -210,7 +267,7 @@ The packaged example command creates a new standalone repository:
 | Path | What it is |
 |---|---|
 | `AGENTS.md` or `GARUDA.md` | Project instructions added to every run |
-| `garuda.yaml` | Project checks and flows (used after `garuda config trust`) |
+| `garuda.yaml` at the project root | Project checks, roles and flows (checks and native models apply after `garuda config trust`) |
 | `.agent/agents/<name>.yaml` | The project's agents |
 | `.agent/skills/<name>/SKILL.md` | Skills |
 | `.agent/memory.md` | Project notes you accepted with `garuda memory review` |

@@ -146,11 +146,26 @@ garuda flow show FLOW_ID
 ```text
 [garuda] scout (attempt 1): done
 [garuda] plan (attempt 1): done
+[garuda] verification: unavailable
 {"flow_session": "1bf42dd5-db56-4259-86cd-407166a70cd7", "state": "completed"}
 
 flow plan-only: completed
-  scout (attempt 1): done; outputs: notes
-  plan (attempt 1): done; outputs: plan
+  scout (attempt 1): done; outputs: notes; claude; 15.6s
+    prompt ~406 tok (1624 chars); sessions 1, turns 1, tool calls 3; …
+  plan (attempt 1): done; outputs: plan; claude; 13.8s
+    prompt ~526 tok (2101 chars); sessions 1, turns 1, tool calls 2; …
+  measured 2 of 2 attempts: 2 session(s); …
+```
+
+The checked `plan-build-review` run adds the review and the check:
+
+```text
+[garuda] plan (attempt 1): done
+[garuda] build (attempt 1): done
+[garuda] review (attempt 1): done
+[garuda] review_approved after 1 round(s) (a review, not verification)
+[garuda] verification: passed (user-request)
+{"flow_session": "a98619bc-89ab-4709-ab72-67bc224cb3d0", "state": "completed"}
 ```
 
 Three flows ship with Garuda:
@@ -252,8 +267,14 @@ sequenceDiagram
   `flow.review_not_independent`. An explicit `independent: false` waiver retains
   `policy: waived`; unresolved configured evidence is labelled unknown, not an
   independent review. Actual launched and consulted identities remain recorded.
-- If Garuda is killed mid-step, that step is quarantined, never replayed.
-  `garuda flow resume FLOW_ID` continues after the last finished step. Before
+- If Garuda is killed mid-step, that step is quarantined, never replayed
+  blind. `garuda flow resume FLOW_ID` continues after the last finished step.
+  Ctrl-C or SIGTERM of a checked flow settles the step as a stopped
+  `flow.interrupted` attempt, which resume runs again. After a hard kill
+  (SIGKILL, the OOM killer, a reboot) of a checked flow, resume does the same
+  only once it proves the step's whole process tree is gone; otherwise it
+  refuses with `flow.interrupted_unsettled` and says what is uncertain. See
+  [Crash continuation](../guides/sessions-and-flows.md#crash-continuation-checked-flows). Before
   checks begin, a checked CLI flow can retry a settled step failure, a missing
   output, an invalid review, or a confinement refusal; any other stop refuses
   with `flow.stop_not_resumable`. A failed review step can retry against the
@@ -337,6 +358,39 @@ flows:
 A flow that needs a role you haven't defined refuses and lists the roles it
 needs. More in the [Sessions and flows guide](../guides/sessions-and-flows.md).
 
+A flow or a step can also set:
+
+```yaml
+flows:
+  plan-build-review:
+    isolation: worktree          # run in the flow's own Git worktree (or: shared)
+    limits: {deadline_min: 120}  # the default for every step
+    steps:
+    - {id: plan, role: planner, write_policy: no-edits, outputs: [plan]}
+    - id: build
+      role: coder
+      inputs: [plan]
+      outputs: [patch]
+      review: {by: reviewer, max_rounds: 2}
+      limits: {deadline_min: 240, silence_min: 15, tool_silence_min: 60}
+    - {id: review, role: reviewer, write_policy: no-edits, inputs: [plan, patch], outputs: [review]}
+```
+
+- `limits` bound a step in whole minutes. At `deadline_min` Garuda cancels the
+  turn and stops the flow with `flow.step_deadline`. An external step whose
+  harness sends nothing for `silence_min` (while no tool call runs and no
+  approval waits) stops with `flow.step_silent`; during a tool call
+  `tool_silence_min` (default 120) applies instead. `garuda flow resume` runs
+  the stopped step again. A checked step without `deadline_min` is killed by a
+  one-hour backstop and the flow is quarantined, so give a checked step that may
+  run longer a deadline. See [Step limits](../guides/sessions-and-flows.md#step-limits).
+- `isolation: worktree` works like `--isolation worktree`, with a checkpoint
+  after every step; see [Run a flow in its own worktree](parallel.md#run-a-flow-in-its-own-worktree).
+- `retries: N` (0 to 10) reruns a plain step that failed. A reviewed step
+  reruns through `review.max_rounds` instead, and the terminal reviewer of a
+  reviewed flow can't set it. A flow run with `--check` refuses step retries
+  (`flow.retries_unsupported`).
+
 ### Let one step work for hours
 
 A build that needs many turns can stay in one step. Give it `long_run`, and
@@ -409,6 +463,10 @@ garuda run --role coder -t "Use the consult tool to ask the planner which edge c
   ACP consult usage stays separate and may be unknown.
   An external harness can't *ask* yet; see
   [External harnesses](../guides/external-harnesses.md#consult-transport).
+- In a flow, an external step's `consult` grant is inert: flow steps attach no
+  consult host. The step session records `consult_exposure`, and `flow run` and
+  `flow show` print `consult not offered: consult.transport_unsupported: flow
+  steps do not attach a consult host` once per attempt.
 
 ## Get an advisor's second opinion when a run keeps failing
 
@@ -507,6 +565,7 @@ garuda config trust
 [garuda] /path/to/project/garuda.yaml (sha256 cff6f5f7e845bb49) would run:
   check: python -m pytest -q
 Trust exactly this file? Any later change needs trust again. [y/N] y
+[garuda] trusted /path/to/project/garuda.yaml at sha256 cff6f5f7e845bb49
 ```
 
 From then on, every run ends with the check:
