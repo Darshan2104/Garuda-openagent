@@ -330,6 +330,72 @@ async def test_agent_returned_cancelled_closes_the_runtime():
         await runtime.prompt("again")
 
 
+# A minimal v1 agent whose `session/prompt` misbehaves as argv[1] says.
+_ODD_AGENT = r"""
+import json, sys
+mode = sys.argv[1]
+def send(message):
+    sys.stdout.write(json.dumps(message) + "\n")
+    sys.stdout.flush()
+for line in sys.stdin:
+    message = json.loads(line)
+    if "id" not in message or "method" not in message:
+        continue
+    method = message["method"]
+    if method == "initialize":
+        send({"jsonrpc": "2.0", "id": message["id"],
+              "result": {"protocolVersion": 1, "agentCapabilities": {}}})
+    elif method == "session/new":
+        send({"jsonrpc": "2.0", "id": message["id"], "result": {"sessionId": "s1"}})
+    elif method == "session/prompt":
+        if mode == "params-not-object":
+            send({"jsonrpc": "2.0", "method": "session/update", "params": "oops"})
+        send({"jsonrpc": "2.0", "id": message["id"], "result": {"stopReason": "end_turn"}})
+        if mode == "garbage-after-turn":
+            sys.stdout.write("not json\n")
+            sys.stdout.flush()
+"""
+
+
+def _odd_adapter(mode: str) -> AcpRuntime:
+    return AcpRuntime([sys.executable, "-c", _ODD_AGENT, mode], runtime_id="odd-acp",
+                      permission="yolo")
+
+
+async def test_a_session_update_whose_params_is_not_an_object_fails_the_turn():
+    """A non-object `params` once raised a bare AttributeError out of the
+    drain, leaving the runtime RUNNING with a live child."""
+    runtime = _odd_adapter("params-not-object")
+    await runtime.start(task="t", session_id="p1")
+    try:
+        with pytest.raises(AcpProtocolError, match="params must be an object"):
+            await asyncio.wait_for(runtime.prompt("go"), 15)
+        assert runtime.state is LifecycleState.FAILED
+        assert await runtime.health() is HealthStatus.UNAVAILABLE
+    finally:
+        await runtime.close()
+
+
+async def test_a_prompt_after_the_reader_stopped_fails_instead_of_hanging():
+    """A broken frame between turns stops the reader; the next prompt (which
+    has no deadline of its own) once waited forever for a reply."""
+    runtime = _odd_adapter("garbage-after-turn")
+    await runtime.start(task="t", session_id="g1")
+    try:
+        await asyncio.wait_for(runtime.prompt("first"), 15)
+        reader = runtime._process._reader_task
+        for _ in range(100):
+            if reader.done():
+                break
+            await asyncio.sleep(0.05)
+        assert reader.done()
+        with pytest.raises(AcpProtocolError, match="output stream is closed or broken"):
+            await asyncio.wait_for(runtime.prompt("second"), 10)
+        assert runtime.state is LifecycleState.FAILED
+    finally:
+        await runtime.close()
+
+
 async def test_acp_process_identity_and_cancel_are_persisted(tmp_path):
     """A real spawned ACP child is recoverable only through its stored identity."""
     store = SessionStore(tmp_path / "sessions")

@@ -1116,7 +1116,14 @@ class AcpRuntime:
             for notification in notifications:
                 if notification.get("method") != "session/update":
                     continue
-                update = (notification.get("params") or {}).get("update")
+                params = notification.get("params")
+                if params is not None and not isinstance(params, dict):
+                    # Fail the turn like a malformed update does, never let a
+                    # bare AttributeError leave the runtime RUNNING.
+                    raise AcpProtocolError(
+                        "session/update params must be an object, "
+                        f"got {type(params).__name__}")
+                update = (params or {}).get("update")
                 if update:
                     if ((self._silence is not None or self._status_report is not None)
                             and isinstance(update, dict)):
