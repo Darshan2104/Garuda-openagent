@@ -311,6 +311,19 @@ def test_a_role_without_consult_targets_prints_nothing(consult_world, capsys):
     assert shown_line("", None) == "none"
 
 
+def test_an_adapter_reported_reason_is_one_bounded_printable_line(consult_world, capsys):
+    from garuda.consult.handshake import MAX_REASON, record_exposure
+
+    host = AcpConsultHost(service(consult_world, Recorder()), targets=["reviewer"],
+                          workspace=str(consult_world.ws))
+    host.unavailable = "no transport record for \x1b[31mevil\x1b[0m\r\n" + "x" * 1000
+    exposure = record_exposure(host, consult_world.store, consult_world.asker)
+    err = capsys.readouterr().err
+    assert "\x1b" not in err and "\r" not in err and err.count("\n") == 1
+    assert len(exposure["reason"]) == MAX_REASON and "\x1b" not in exposure["reason"]
+    assert consult_world.store.load_meta(consult_world.asker)["consult_exposure"] == exposure
+
+
 async def test_an_exposed_consult_tool_prints_nothing(consult_world, tmp_path, capsys):
     from garuda.consult.handshake import record_exposure
 

@@ -30,6 +30,9 @@ TOOL_NAME = "consult"
 #: The one stable code for a consult grant whose tool is not offered (the gate's own code).
 UNSUPPORTED = Exposure(exposed=False, reason="").code
 CONFINED_REASON = "a confined run has no host consult socket"
+#: The reason can carry the adapter-reported name and version, so it is kept to one
+#: printable, bounded line before it is stored or printed.
+MAX_REASON = 300
 
 
 def trusted_command() -> tuple[str, list[str]]:
@@ -153,13 +156,16 @@ def record_exposure(host, store, session_id: str, *, confined: bool = False,
         exposure = {"exposed": False, "code": UNSUPPORTED, "reason": CONFINED_REASON}
     else:
         exposure = host.exposure()
+    if not exposure["exposed"]:
+        text = "".join(ch if ch.isprintable() else " " for ch in str(exposure["reason"]))
+        exposure = {**exposure,
+                    "reason": " ".join(text.split())[:MAX_REASON] or "the consult tool was not offered"}
     try:
         store.update_meta(session_id, {"consult_exposure": exposure})
     except Exception:
         logger.warning("could not record the consult exposure for %s", session_id, exc_info=False)
     if not exposure["exposed"]:
-        reason = " ".join(str(exposure["reason"]).split())
-        line = f"[garuda] consult not offered: {exposure['code']}: {reason}"
+        line = f"[garuda] consult not offered: {exposure['code']}: {exposure['reason']}"
         if emit is None:
             print(line, file=sys.stderr)
         else:
