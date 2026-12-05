@@ -6,6 +6,14 @@ a command you can copy, explains what happens, and lists what to watch for.
 New to Garuda? Do the [Quickstart](../guides/getting-started.md) first, then
 start at Level 1.
 
+!!! note "Native loop or subscription harness"
+    A plain `garuda run`, `garuda chat`, `--agent`, `--mode` and recipes run
+    Garuda's own agent loop, which calls a model with a provider API key.
+    With only a Claude Code or Codex subscription, run tasks as
+    [roles](teams.md#run-a-task-as-a-role) or with `--runtime claude`, and use
+    flows ([Level 5](teams.md), [worked example](codex-and-claude.md)). Each
+    recipe says which it needs.
+
 <div class="grid cards" markdown>
 
 -   **Level 1 · Explore safely**
@@ -92,6 +100,7 @@ Garuda edits files and runs commands. [Open Level 2 →](change-code.md)
 | [Run untrusted code](change-code.md#run-untrusted-code-in-docker) | `garuda run --workspace-kind docker --no-network -t "…"` |
 | [Limit writes and network](change-code.md#limit-writes-and-network-with-the-os-sandbox) | `garuda run --workspace-kind sandbox -t "…"` |
 | [Cap time and turns](change-code.md#cap-time-turns-and-cost) | `garuda run --deadline-sec 900 --max-turns 30 -t "…"` |
+| [Refuse edits to files that changed](change-code.md#refuse-edits-to-files-that-changed-since-they-were-read) | `edit: {contract: versioned}` in an agent |
 | [Reuse what an earlier run did](change-code.md#name-a-session-and-build-on-it) | `garuda run -t "… @fix-tests …"` |
 | [Try another model](change-code.md#use-a-different-model-for-one-run) | `garuda run --model provider/model -t "…"` |
 
@@ -122,6 +131,7 @@ Background runs, separate worktrees, and checked merges.
 | [Let two tasks edit at once](parallel.md#let-two-tasks-edit-at-once) | `garuda run --isolation worktree -t "…"` |
 | [Merge only if checks pass](parallel.md#check-and-merge-a-worktree-session) | `garuda sessions merge <name> --check "…"` |
 | [Answer an approval from elsewhere](parallel.md#answer-an-approval-from-another-terminal-or-the-browser) | `garuda approvals answer <session> <id> --allow` |
+| [See who owns a stuck session](parallel.md#see-who-owns-a-session-and-whether-it-can-be-recovered) | `garuda sessions show <name> --json` |
 | [Cap runs per runtime](parallel.md#limit-how-many-runs-happen-at-once) | `capacity:` in `~/.agent/settings.yaml` |
 | [Watch everything](parallel.md#watch-it-all-in-the-dashboard) | `garuda web` |
 | [See usage, cost and limits](parallel.md#see-usage-cost-and-limits) | `garuda web --read-only` → Usage |
@@ -138,6 +148,8 @@ Roles, flows, reviews, consults, and project checks.
 | [Plan, build and review in one go](teams.md#run-a-plan-build-review-flow) | `garuda flow run plan-build-review -t "…"` |
 | [Verify a whole flow](teams.md#run-a-plan-build-review-flow) | `garuda flow run plan-build-review -t "…" --check "pytest -q"` |
 | [Write my own flow](teams.md#write-your-own-flow) | `garuda config show --flow <name>` |
+| [Let one step work for hours](teams.md#let-one-step-work-for-hours) | `long_run:` on a flow step |
+| [Undo a flow step's edits](codex-and-claude.md#7-inspect-and-recover) | `garuda flow rollback <flow> --to N` |
 | [Let one role ask another](teams.md#let-one-role-ask-another) | `consult: [planner]` on a role |
 | [Require checks in this project](teams.md#require-checks-for-every-run-in-this-project) | `garuda config trust` |
 | [Keep a role from changing anything](teams.md#keep-a-role-from-changing-anything) | `write_policy: no-edits` |
@@ -153,6 +165,7 @@ Run Garuda from files, scripts, and programs. [Open Level 6 →](automate.md)
 | [Start many and poll them](automate.md#use-garuda-in-scripts-and-ci) | `garuda run --bg`, `garuda sessions show SESSION --json` |
 | [Embed in a Python program](automate.md#call-garuda-from-python) | `SoftwareAgent` |
 | [Submit jobs over HTTP](automate.md#call-garuda-over-http) | `garuda serve` |
+| [Continue flows after a usage limit](automate.md#continue-quota-stopped-codex-and-claude-flows) | `garuda recovery enable` |
 
 ## Level 7 · Advanced
 

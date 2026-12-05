@@ -40,22 +40,44 @@ git clone https://github.com/Darshan2104/Garuda-openagent.git
 cd Garuda-openagent
 python3.12 -m venv .venv && source .venv/bin/activate
 python -m pip install -e .
+```
 
+Then connect a model in one of two ways.
+
+**With a Claude Code subscription (no API key).** Install Node.js 22+, then:
+
+```bash
+npm install -g @anthropic-ai/claude-code @agentclientprotocol/claude-agent-acp@0.110.1
+claude auth login
+mkdir -p ~/.agent && cp -n examples/single-agent-claude/garuda.yaml ~/.agent/garuda.yaml
+garuda runtime inspect claude
+garuda run -t "Summarize this repository in three short bullet points. Do not edit any file."
+```
+
+Codex and OpenCode work the same way; see
+[Vendor setup](docs/guides/external-harnesses.md#vendor-setup).
+
+**With a provider API key (Garuda's native loop).**
+
+```bash
 export OPENROUTER_API_KEY=sk-or-...
 garuda run -t "List all Python files in the current directory" --mode readonly
 ```
 
-Model-backed runs can incur provider charges. The built-in default is DeepSeek
-through OpenRouter; choose another supported model and matching credential with
-`--model` or `GARUDA_MODEL`.
+The native loop's built-in default is DeepSeek through OpenRouter; choose
+another model and matching credential with `--model` or `GARUDA_MODEL`.
+Model-backed runs can incur provider charges or use subscription quota.
 
-Using a Claude Code or Codex subscription instead of an API key? See
-[Install a harness](docs/use-cases/advanced.md#install-a-harness).
+Next, run a team of agents: [Your first flow](docs/guides/first-flow.md)
+defines a planner, coder and reviewer and runs them as one flow.
+[`examples/`](examples/) holds copy-paste configs for review loops, parallel
+reviewers, long runs in a worktree, mixed harnesses, the Python SDK and the
+dashboard. With the [plan-build-review example](examples/plan-build-review/)
+in your `~/.agent/garuda.yaml`:
 
 ```bash
-garuda chat --agent build
-garuda run -t "Fix the failing test" --mode rigorous
-garuda run -t "Map the authentication flow" --mode readonly
+garuda flow run plan-build-review-local -t "Fix the failing test" --check "python -m pytest -q"
+garuda flow show latest
 garuda web --allow-workspace .
 ```
 
@@ -70,7 +92,8 @@ Start with the [documentation index](docs/index.md), or read the searchable site
 
 | Start here | Then |
 |---|---|
-| [Quickstart](docs/guides/getting-started.md): install and run a safe first task | [Use cases](docs/use-cases/index.md): recipes from easy to hard |
+| [Quickstart](docs/guides/getting-started.md): install and run a first task | [Use cases](docs/use-cases/index.md): recipes from easy to hard |
+| [Your first flow](docs/guides/first-flow.md): plan, build and review with roles | [Examples](examples/): runnable configs with expected output |
 | [How Garuda works](docs/guides/how-garuda-works.md): runtimes, workspaces, modes, sessions | [Command builder](docs/guides/command-builder.md): click to build a command |
 | [Cheat sheet](docs/reference/cheat-sheet.md): everyday commands | [Troubleshooting](docs/reference/troubleshooting.md): common problems |
 | [Feature index](docs/reference/features.md): every feature and its demo | [Teams of roles](docs/use-cases/teams.md): roles, flows, reviews |

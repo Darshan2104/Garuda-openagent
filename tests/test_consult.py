@@ -985,3 +985,39 @@ async def test_confined_acp_consult_receipts_and_capacity(world, profile, expect
         assert record["state"] == "done" and record["result"]["receipt"] == result.receipt
     if profile == "success":
         assert "permission denied and denied operations" in result.text
+
+
+async def test_an_unexpected_error_settles_the_admission(world, monkeypatch):
+    """A non-refusal error refunds the reservation and frees the root for the next consult."""
+    real = ConsultService._snapshot
+    calls = []
+
+    def flaky(self, workspace, dest):
+        calls.append(dest)
+        snapshot = real(self, workspace, dest)
+        if len(calls) == 1:
+            raise UnicodeDecodeError("utf-8", b"\xe9", 0, 1, "invalid continuation byte")
+        return snapshot
+
+    monkeypatch.setattr(ConsultService, "_snapshot", flaky)
+    engine = service(world, Recorder())
+    with pytest.raises(ConsultRefused) as error:
+        await engine.consult(request(world, request_id="first"))
+    assert error.value.code == "consult.failed"
+    state = ConsultState(world.store, world.asker).snapshot()
+    assert state["active"] is None and state["count"] == 0
+    assert not calls[0].parent.exists(), "the scratch snapshot is removed"
+    result = await engine.consult(request(world, request_id="second"))
+    assert result.outcome == "answered"
+
+
+def test_a_clipped_answer_never_keeps_private_key_material():
+    """Clipping through a PEM block's footer must not leave its body unredacted."""
+    from garuda.consult import envelope
+
+    body = "MIIEowIBAAKCAQEAu1SU1LfVLPHCozMxH2Mo4lgOEePzNm0tRgeLezV6ffAt0gunVTLw7"
+    answer = ("Here is the key:\n-----BEGIN RSA PRIVATE KEY-----\n" + body + "\n" + body
+              + "\n-----END RSA PRIVATE KEY-----")
+    clipped = envelope.advice(answer, target="reviewer", limit=len(answer) - 10)
+    assert body not in clipped
+    assert "[REDACTED:private-key]" in clipped

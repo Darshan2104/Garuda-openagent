@@ -14,6 +14,19 @@ commands such as `ls`, `cat`, `grep`, `rg`, `head`, and `tree`.
     you, and use a [Docker workspace](change-code.md#run-untrusted-code-in-docker)
     for code you don't trust.
 
+!!! note "These recipes use Garuda's native model loop"
+    A plain `garuda run` (or one with `--agent` or `--mode`) runs Garuda's own
+    agent loop, which calls a model with your provider API key. To use a
+    Claude Code or Codex subscription instead, run the task as a
+    [role](teams.md#run-a-task-as-a-role) or with `--runtime claude`; see
+    [Level 7](advanced.md#run-a-task-with-claude-code-codex-or-another-harness).
+    The native-only tools on this page (`read_file` outlines, `web_fetch`,
+    the paged `grep`, the `investigate` subagent) belong to that loop; an
+    external harness uses its own tools. A read-only or `--no-edits` run on an
+    external harness runs only inside a
+    [Docker confinement image](../guides/safety-and-workspaces.md#read-only-external-harnesses-run-in-docker).
+    `garuda sessions` and the dashboard work for every run.
+
 ## Ask questions about a codebase
 
 <p class="gd-facts">Read-only · Runs on: your machine · Needs: a model key</p>
@@ -126,8 +139,16 @@ garuda run --no-edits -t "Explain how errors are reported to the user"
 
 **What happens**
 
-- Native runs screen tool requests with the `readonly` ceiling. ACP runs
-  require a proved Docker boundary and deny approval requests.
+- Native runs screen tool requests with the `readonly` ceiling.
+- An external harness (`--runtime claude`, a role) runs only inside the
+  harness's Docker confinement image, with the workspace mounted read-only.
+  There Garuda allows one-time requests to run, read, search or fetch, and
+  denies edits. Without an image the run refuses before it starts:
+
+    ```text
+    Error: workspace.readonly_unenforced: this harness has no confinement image configured (harnesses.<id>.confinement.image in your garuda.yaml)
+    ```
+
 - Before the run, Garuda records every file (ignored ones too) with its mode
   and change time, plus the Git refs, `HEAD`, hooks, config and index. After
   the run and everything it started have exited, it compares again.
@@ -202,6 +223,11 @@ garuda run --mode readonly --resume latest -t "Now explain how errors are report
   prefix such as `--resume 3f2a`. Add `--all-projects` to take the newest
   session from any project.
 - Garuda saves a new session linked to the old one; nothing is overwritten.
+- To continue on another runtime, add `--as`, for example
+  `garuda run --resume latest --as claude -t "…"`: the new run gets a brief of
+  the old session instead of its transcript. `--as` without `--resume` is
+  refused (`session.as_needs_resume`), and so is a `--role` on another
+  harness than `--as` names (`config.conflict`).
 
 To see everything about one session (its state, verification, queue,
 approvals, and flow), run `garuda sessions show latest`.
