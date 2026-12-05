@@ -10,8 +10,18 @@ from __future__ import annotations
 from collections.abc import Mapping
 
 
+def visible(text: str) -> str:
+    """Recorded text for a terminal: escape and control characters are shown as
+    ``\\xNN`` rather than sent raw, so stored agent or user text can neither
+    restyle, retitle or clear the terminal nor hide part of itself; newlines and
+    tabs are kept."""
+    return "".join(ch if ch.isprintable() or ch in "\n\t"
+                   else f"\\x{ord(ch):02x}" if ord(ch) < 0x100 else f"\\u{ord(ch):04x}"
+                   for ch in text)
+
+
 def _scalar(value) -> str:
-    return str(value)
+    return visible(str(value))
 
 
 def _is_scalar(value) -> bool:
@@ -29,6 +39,7 @@ def _text(value, pad: str) -> str:
 def field_lines(key, value, indent: int = 0) -> list[str]:
     """``key: value`` lines; mappings and lists nest by two spaces per level."""
     pad = "  " * indent
+    key = visible(str(key))
     if isinstance(value, Mapping):
         if not value:
             return [f"{pad}{key}: {{}}"]

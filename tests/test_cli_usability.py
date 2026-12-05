@@ -149,3 +149,13 @@ def test_starter_result_unknown_ref_is_refused(monkeypatch, capsys, finished_ses
     _, ws = finished_session
     code, out, err = _main(monkeypatch, capsys, "starter", "result", "ffffffff", "--workspace", str(ws))
     assert code == 2 and "No session found" in err
+
+
+def test_readable_fields_never_send_raw_escapes():
+    from garuda.interfaces.text_fields import render_fields
+
+    text = render_fields({"task": "fix\x1b]0;owned\x07 it", "nested": {"k\x1b[2J": ["a\x1bb"]},
+                          "multi": "line one\nline two"})
+    assert "\x1b" not in text and "\x07" not in text
+    assert "\\x1b]0;owned\\x07" in text and "\\x1b[2J" in text and "a\\x1bb" in text
+    assert "line one\nline two" in text

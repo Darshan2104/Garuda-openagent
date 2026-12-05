@@ -80,17 +80,66 @@ def test_changed_check_still_refuses_resume(harness, monkeypatch, capsys, tmp_pa
     assert [r["attempt"] for r in engine.receipts(SessionStore(), flow_id)] == [1]
 
 
+def test_a_config_edit_refusal_names_the_changed_file(harness, monkeypatch, capsys, tmp_path):  # noqa: F811
+    """#661 B4: the checks bind the exact bytes of the configuration they were
+    resolved from, so an unrelated edit still refuses; the refusal names the file
+    and what to do, without the pre-#768 clause, even from the flow workspace."""
+    flow_id, _started = _stopped_flow(harness, monkeypatch, capsys, tmp_path)
+    _shim(harness[1] / "out-shim", "success")
+    original = gy.user_path().read_text()
+    gy.user_path().write_text(original.replace("roles:\n", "roles:\n  extra: {harness: fakeout}\n"))
+    monkeypatch.chdir(harness[0])
+
+    rc, out = _run(monkeypatch, capsys, "resume", flow_id)
+
+    assert rc != 0 and "flow.verification_reconciliation_required" in out, out
+    assert f"the configuration file {gy.user_path().absolute()} changed" in out, out
+    assert "Restore what changed" in out and "start the flow again" in out, out
+    assert "started before checks were bound" not in out, out
+    assert [r["attempt"] for r in engine.receipts(SessionStore(), flow_id)] == [1]
+
+    # The same bytes again: the same checks under the same authority resume.
+    gy.user_path().write_text(original)
+    rc, out = _run(monkeypatch, capsys, "resume", flow_id)
+    assert rc == 0, out
+    _completed(flow_id)
+
+
+def test_a_changed_check_names_the_checks_not_the_legacy_rule(
+        harness, monkeypatch, capsys, tmp_path):  # noqa: F811
+    flow_id, _started = _stopped_flow(harness, monkeypatch, capsys, tmp_path)
+    gy.user_path().write_text(FLOW + "checks:\n  - {run: 'false'}\n")
+
+    rc, out = _run(monkeypatch, capsys, "resume", flow_id)
+
+    assert rc != 0 and "its checks changed" in out, out
+    assert "started before checks were bound" not in out, out
+
+
 def _pre_fix_requests(monkeypatch):
-    """Emulate a request saved before #768: the ceiling bound to the cwd."""
+    """Emulate a request saved before #768: the ceiling bound to the cwd, and
+    (as every request saved before #661) no ``binding`` parts beside its identity."""
     from garuda.core.permissions import PermissionEngine
 
     original = PermissionEngine.__init__
+    original_request = engine.FlowRunner._resume_request
 
     def cwd_bound(self, *args, workspace_root=None, **kwargs):
         original(self, *args, **kwargs)
 
+    def unbound(self):
+        request = original_request(self)
+        request.pop("binding")
+        return request
+
     monkeypatch.setattr(PermissionEngine, "__init__", cwd_bound)
-    return lambda: monkeypatch.setattr(PermissionEngine, "__init__", original)
+    monkeypatch.setattr(engine.FlowRunner, "_resume_request", unbound)
+
+    def restore():
+        monkeypatch.setattr(PermissionEngine, "__init__", original)
+        monkeypatch.setattr(engine.FlowRunner, "_resume_request", original_request)
+
+    return restore
 
 
 def test_pre_fix_request_resumes_from_its_original_directory(harness, monkeypatch, capsys, tmp_path):  # noqa: F811
