@@ -312,7 +312,8 @@ reclaim, and support bundles.
 - pinned `--model-version` values, `--price-source`, `--prompt-revision`, and
   `--output`.
 
-It refuses incomplete or non-terminal input sessions, and existing output unless
+It refuses incomplete or non-terminal input sessions, external-harness (ACP)
+sessions, and existing output unless
 `--overwrite` is set. It doesn't launch a model or read provider credentials.
 Add `--require-passing-gates` when a valid report with failed rollout gates must
 exit non-zero, and `--evidence-scores FILE` to include independent quality
