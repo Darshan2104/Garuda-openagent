@@ -59,11 +59,14 @@ class QueueJournal:
             ticket = QueueTicket.create(self.root, scope, entry, owner, uuid.uuid4().hex)
         except (TypeError, ValueError) as exc:
             raise JournalError(f"queue admission binding is malformed: {exc}") from exc
+        # A ceiling that cannot be read refuses before any intent is published,
+        # so it never leaves a pending claim behind for recovery to quarantine.
+        ceiling = self.queue.ceiling_for(ticket.key)
         journal = state["pending"]
         journal[ticket.transaction] = self._record("claim", scope, entry, ticket)
         self.queue._publish(state)
         try:
-            self.slots.reserve(ticket, self.queue.ceiling_for(ticket.key))
+            self.slots.reserve(ticket, ceiling)
         except CapacityUnavailable:
             del journal[ticket.transaction]
             self.queue._publish(state)
