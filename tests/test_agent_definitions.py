@@ -277,3 +277,76 @@ def test_migration_preserves_source_mode_and_private_backup(project, mode, mask)
     assert stat.S_IMODE(backup.stat().st_mode) == 0o600
     assert load_profile("explore", extra_dir=project).spec_version == 1
     assert not list(project.glob("*.tmp"))
+
+
+# --- front matter is read exactly or refused (never defaults) --------------------------
+
+
+@pytest.mark.parametrize("text", [
+    "---\npermission_mode: readonly\n---",  # the file ends right after the closing ---
+    "---\npermission_mode: readonly\n---   ",
+    "---\r\npermission_mode: readonly\r\n---",
+    "﻿---\npermission_mode: readonly\n---\n",
+    "---\npermission_mode: readonly\n---\nBody.\n",
+])
+def test_front_matter_closed_at_end_of_file_keeps_readonly(project, text):
+    (project / "ro.md").write_text(text, encoding="utf-8", newline="")
+    assert load_profile("ro", extra_dir=project).permission_mode == "readonly"
+
+
+def test_empty_front_matter_is_no_fields(project):
+    (project / "e.md").write_text("---\n---\nJust a body.\n")
+    assert load_profile("e", extra_dir=project).system_prompt == "Just a body."
+
+
+@pytest.mark.parametrize("text", [
+    "---\npermission_mode: readonly\nBody without a closing line.\n",
+    "---\npermission_mode: readonly\n--- trailing words\nbody\n",
+])
+def test_unclosed_front_matter_refuses_loudly(project, text):
+    _refuses(project, {"ro.md": text}, "ro", "has invalid front matter")
+
+
+@pytest.mark.parametrize("meta", ["false", "0", "[]", "just text"])
+def test_front_matter_that_is_not_a_mapping_refuses(project, meta):
+    _refuses(project, {"x.md": f"---\n{meta}\n---\nbody\n"}, "x", "must be a mapping")
+
+
+def test_parse_frontmatter_reads_a_closing_line_at_end_of_file():
+    assert parse_frontmatter("---\nname: a\n---") == ({"name": "a"}, "")
+    assert parse_frontmatter("---\nname: a\n---", unique_keys=True) == ({"name": "a"}, "")
+    from garuda.agents.frontmatter import FrontmatterError
+
+    with pytest.raises(FrontmatterError):
+        parse_frontmatter("---\nname: a\n", unique_keys=True)
+    assert parse_frontmatter("---\nname: a\n") == ({}, "---\nname: a")  # skills stay lenient
+
+
+def _alias_doc(levels: int, width: int) -> str:
+    lines = ["description: d", "a0: &a0 [" + ", ".join(["x"] * width) + "]"]
+    lines += [f"a{i}: &a{i} [" + ", ".join([f"*a{i - 1}"] * width) + "]"
+              for i in range(1, levels + 1)]
+    return "\n".join(lines) + "\n"
+
+
+@pytest.mark.parametrize("suffix", [".md", ".yaml"])
+def test_alias_limit_applies_to_markdown_and_yaml_definitions(project, suffix):
+    aliases = ", ".join(["*x"] * (resolve.MAX_ALIASES + 1))
+    meta = f"description: d\nanchor: &x [a]\nmany: [{aliases}]\n"
+    text = f"---\n{meta}---\nbody\n" if suffix == ".md" else meta
+    _refuses(project, {f"a{suffix}": text}, "a", "too many aliases")
+
+
+@pytest.mark.parametrize("suffix", [".md", ".yaml"])
+def test_nested_aliases_refuse_before_they_expand(project, suffix):
+    import time
+
+    meta = _alias_doc(levels=8, width=8)  # 64 aliases, ~19 million values once followed
+    text = f"---\n{meta}---\nbody\n" if suffix == ".md" else meta
+    started = time.monotonic()
+    _refuses(project, {f"a{suffix}": text}, "a", "agent.invalid_yaml")
+    assert time.monotonic() - started < 5
+
+
+def test_a_value_that_contains_itself_refuses(project):
+    _refuses(project, {"a.yaml": "description: d\nloop: &l [*l]\n"}, "a", "contains itself")

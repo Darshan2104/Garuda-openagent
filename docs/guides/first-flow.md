@@ -82,7 +82,9 @@ Garuda also ships a flow called `plan-build-review` that uses the same roles,
 with the planner and reviewer as `write_policy: no-edits`. On an external
 harness that needs a Docker confinement image, which is why this example
 defines its own flow. Print any flow with `garuda config show --flow NAME`.
-Every key is in [Roles and flows: garuda.yaml](configuration.md#roles-and-flows-garudayaml).
+The file is explained in [Roles and flows: garuda.yaml](configuration.md#roles-and-flows-garudayaml),
+and every key of [`roles`](../reference/configuration.md#roles) and [`flows`](../reference/configuration.md#flows) is in the
+[Configuration reference](../reference/configuration.md).
 
 ## 2. Check before you run
 

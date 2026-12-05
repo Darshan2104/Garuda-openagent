@@ -202,6 +202,36 @@ def test_acp_roles_refuse_nonlocal_workspaces(fake_acp, monkeypatch, capsys, wor
     assert SessionStore().list_sessions() == []
 
 
+@pytest.mark.parametrize("workspace_kind, extra", [
+    ("docker", ()),
+    ("docker", ("--bg",)),
+    ("sandbox", ()),
+    ("tmux", ()),
+])
+def test_a_named_acp_runtime_refuses_nonlocal_workspaces_like_a_role(
+        fake_acp, monkeypatch, capsys, workspace_kind, extra):
+    """`--runtime <acp>` used to drop `--workspace-kind docker` and run on the host."""
+    acp = AsyncMock(return_value=0)
+    native = AsyncMock(side_effect=AssertionError("native model setup was reached"))
+    worker = Mock(side_effect=AssertionError("background worker was reached"))
+    monkeypatch.setattr("garuda.interfaces.main.run_acp_command", acp)
+    monkeypatch.setattr("garuda.agents.setup.prepare_agent_run", native)
+    monkeypatch.setattr("garuda.interfaces.bg_sessions._spawn_worker", worker)
+
+    code, out = _run(monkeypatch, capsys, fake_acp, "--runtime", "fakecfg",
+                     "--workspace-kind", workspace_kind, *extra)
+
+    assert code == 2, out
+    assert out.splitlines() == [
+        "Error: role.workspace_unsupported: runtime fakecfg is an external harness, "
+        f"which cannot run in a {workspace_kind} workspace",
+    ]
+    acp.assert_not_called()
+    native.assert_not_called()
+    worker.assert_not_called()
+    assert SessionStore().list_sessions() == []
+
+
 def _start_as(fake_acp, tmp_path, monkeypatch, profile):
     """Run the fakecfg harness as a real fake ACP agent with `profile`."""
     shim = tmp_path / "bin" / f"fake-acp-{profile}"
@@ -657,6 +687,17 @@ def test_every_acp_run_has_a_required_authority(permissions, harness_mode, no_ed
         assert roles.required_authority(plan, no_edits=no_edits) == expected
 
 
+def test_an_explicit_run_permission_sets_a_role_less_run_and_only_lowers_a_role():
+    """#661 B1: ``--permission-mode`` is the run's own permission without a role."""
+    role = roles.RolePlan(role="r", runtime_id="opencode", kind="acp", permissions="smart")
+    assert roles.acp_permission(None, requested="auto", ceiling="auto") == "auto"
+    assert roles.acp_permission(None, requested="yolo", ceiling="yolo") == "yolo"
+    assert roles.acp_permission(None) == "smart"
+    assert roles.acp_permission(None, requested="yolo", ceiling="smart") == "smart"
+    assert roles.acp_permission(role, requested="auto", ceiling="auto") == "smart"
+    assert roles.acp_permission(None, requested="auto", no_edits=True) == "readonly"
+
+
 def test_the_required_authority_follows_the_mode_garuda_selects():
     def plan(runtime, permissions, mode=None):
         return roles.RolePlan(role="r", runtime_id=runtime, kind="acp",
@@ -878,6 +919,16 @@ def test_a_mode_garuda_does_not_know_refuses_before_the_prompt(
     ("roles: {oc-coder: {harness: opencode, permissions: smart}}\n", ("--role", "oc-coder"),
      True),
     ("", ("--runtime", "opencode"), True),
+    # #661 B1: an explicit --permission-mode sets a role-less run's permission
+    # (the documented way to run OpenCode)...
+    ("", ("--runtime", "opencode", "--permission-mode", "auto"), False),
+    ("", ("--runtime", "opencode", "--permission-mode", "yolo"), False),
+    ("", ("--runtime", "opencode", "--permission-mode", "smart"), True),
+    # ...but a role stays the authority: the flag never raises it, only lowers it.
+    ("roles: {oc-coder: {harness: opencode, permissions: smart}}\n",
+     ("--role", "oc-coder", "--permission-mode", "auto"), True),
+    ("roles: {oc-coder: {harness: opencode, permissions: auto}}\n",
+     ("--role", "oc-coder", "--permission-mode", "smart"), True),
 ])
 def test_opencode_build_needs_an_auto_run(fake_acp, monkeypatch, capsys, config, extra, refused):
     """#732: OpenCode starts in `build`, which runs tools by the user's own OpenCode
@@ -896,7 +947,7 @@ def test_opencode_build_needs_an_auto_run(fake_acp, monkeypatch, capsys, config,
         assert "Garuda cannot set a mode on opencode" in out
         return
     assert code == 0 and "done: hello" in out, out
-    required = "yolo" if "yolo" in config else "auto"
+    required = "yolo" if "yolo" in config + " ".join(extra) else "auto"
     assert meta["acp_mode"] == {"mode": "build", "authority": "auto", "required": required,
                                 "source": "agent"}
 
@@ -1508,3 +1559,65 @@ async def test_project_overlay_preserves_no_edits_at_launch(
     await runner.run()
     assert len(launches) == 1
     assert launches[0].no_edits
+
+
+def _error_line(out):
+    return next(line for line in out.splitlines() if line.startswith("Error:"))
+
+
+@pytest.mark.parametrize("mode", ["eval", "rigorous"])
+@pytest.mark.parametrize("select", [("--role", "coder"), ("--runtime", "fakecfg")])
+def test_a_native_only_mode_on_an_acp_harness_refuses_like_the_sdk(
+        fake_acp, monkeypatch, capsys, mode, select):
+    """eval/rigorous gates exist only in the native loop: on an ACP harness the run is
+    refused (as the SDK's `sdk.options_unsupported`), foreground and `--bg`, before any
+    session exists, instead of running ungated."""
+    from garuda.interfaces import bg_sessions
+
+    _user_file("version: 1\nroles:\n  coder: {harness: fakecfg}\n")
+    spawned = []
+    monkeypatch.setattr(bg_sessions, "_spawn_worker", lambda sid, **_kw: spawned.append(sid))
+    argv = (*select, "--mode", mode, "--workspace-kind", "local")
+
+    foreground = _run(monkeypatch, capsys, fake_acp, *argv)
+    background = _run(monkeypatch, capsys, fake_acp, *argv, "--bg")
+
+    assert foreground[0] == background[0] == 2, (foreground, background)
+    error = _error_line(foreground[1])
+    assert error.startswith(f"Error: run.options_unsupported: --mode {mode} cannot be applied "
+                            "on the ACP runtime 'fakecfg'"), error
+    assert _error_line(background[1]) == error
+    assert not spawned
+    assert SessionStore().list_sessions() == []
+
+
+def test_sessions_show_labels_the_offered_mode_apart_from_the_mode_that_ran(
+        fake_acp, monkeypatch, capsys):
+    """A role run in `edit` showed `acp_session ... 'current': 'ask'` (the agent's value at
+    session/new) beside `acp_mode ... 'mode': 'edit'`: two "current" modes that disagree.
+    The human view labels the offered values `at_start`; `--json` keeps the record."""
+    import json
+
+    from tests.test_runtime_cli import _main
+
+    _modes(monkeypatch)
+    _user_file("version: 1\nroles: {coder: {harness: fakecfg, harness_mode: edit}}\n")
+    assert _run(monkeypatch, capsys, fake_acp, "--role", "coder")[0] == 0
+    (meta,) = SessionStore().list_sessions()
+
+    code, out = _main(monkeypatch, capsys, "sessions", "show", meta["session_id"],
+                      "--workspace", str(fake_acp))
+    assert code == 0, out
+    lines = {line.split(":", 1)[0]: line for line in out.splitlines() if ": " in line}
+    offered, ran = lines["acp_session"], lines["acp_mode"]
+    assert "'current'" not in offered
+    assert "'modes': {'at_start': 'ask'" in offered
+    assert "{'id': 'mode', 'category': 'mode', 'at_start': 'ask'" in offered
+    assert ran.startswith("acp_mode: {'mode': 'edit'")
+    assert "'harness_mode': 'edit'" in lines["role"]
+
+    code, out = _main(monkeypatch, capsys, "sessions", "show", meta["session_id"],
+                      "--workspace", str(fake_acp), "--json")
+    shown = json.loads(out)
+    assert shown["acp_session"]["modes"]["current"] == "ask"
+    assert shown["acp_mode"]["mode"] == "edit"

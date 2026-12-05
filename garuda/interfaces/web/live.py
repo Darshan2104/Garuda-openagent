@@ -215,7 +215,7 @@ class LiveRuns:
             raise SpecError(
                 f"`permission_mode` {requested!r} is looser than this dashboard's ceiling "
                 f"({self.max_permission!r}). Relaunch with "
-                f"`garuda web --allow-run --max-permission {requested}` to allow it."
+                f"`garuda web --max-permission {requested}` to allow it."
             )
         return requested
 

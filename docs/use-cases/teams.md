@@ -35,9 +35,16 @@ garuda config check --probe
 **What happens**
 
 - `garuda init` looks up which harnesses are on your `PATH` (it runs nothing)
-  and proposes `scout`, `planner`, `coder` and `reviewer` roles on them. It
-  shows the file and writes it only after you say yes. Pass
-  `--model HARNESS=ID` to fill in exact model IDs.
+  and proposes `scout`, `planner`, `coder` and `reviewer` roles: all on Claude
+  Code when it is installed, otherwise spread over the harnesses it finds (and
+  it says so). Without a [confinement image](#keep-a-role-from-changing-anything),
+  the scout, planner and reviewer are read-only by a guardrail, not Docker:
+  `permissions: smart`, `harness_mode: default` and a read-only
+  `approvals.allow` list, so every edit asks and is denied inside a flow; the
+  packaged flows are copied into the file without their `no-edits` steps. With
+  `harnesses.claude.confinement.image` set, rerun `garuda init` for confined
+  `no-edits` roles. It shows the file and writes it only after you say yes.
+  Pass `--model HARNESS=ID` to fill in exact model IDs.
 - `garuda doctor` checks the configuration and, for each harness your roles
   use, that it is installed and logged in. Every problem comes with a fix. It
   exits `1` on an error, so you can use it in scripts.

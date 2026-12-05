@@ -40,13 +40,16 @@ from pathlib import Path
 from typing import Any
 
 from garuda.agents import spec
+from garuda.agents.frontmatter import MAX_ALIASES
 from garuda.config_sources import record_source
 
 logger = logging.getLogger(__name__)
 
 MAX_BYTES = 256 * 1024
-MAX_ALIASES = 64
 MAX_DEPTH = 16
+#: The most values a parsed definition may expand to once its aliases are
+#: followed: a few aliases nested in each other multiply (a "billion laughs").
+MAX_VALUES = 100_000
 _NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 NAMESPACES = ("garuda", "user", "project")
 PACKAGED, USER, PROJECT, INLINE = "packaged", "user", "project", "inline"
@@ -218,30 +221,56 @@ def locate(ref: str, project_dirs: list[Path]) -> tuple[Source, bytes]:
 # --- parsing --------------------------------------------------------------------------
 
 
-def _depth(value, level=0) -> int:
-    if isinstance(value, dict):
-        return max([level] + [_depth(v, level + 1) for v in value.values()])
-    if isinstance(value, list):
-        return max([level] + [_depth(v, level + 1) for v in value])
-    return level
+def _shape(value, where: str) -> None:
+    """Refuse parsed YAML nested deeper than :data:`MAX_DEPTH` or expanding to
+    more than :data:`MAX_VALUES` values. An alias is one shared object, measured
+    once, so this is linear in the file however its aliases multiply."""
+    measured: dict[int, tuple[int, int]] = {}
+    open_: set[int] = set()
+
+    def walk(node, level: int) -> tuple[int, int]:  # (depth below node, values)
+        if level > MAX_DEPTH:
+            raise spec.AgentSpecError("agent.invalid_yaml", "", f"{where}: nested too deeply")
+        if not isinstance(node, (dict, list)):
+            return 0, 1
+        key = id(node)
+        if key in measured:
+            return measured[key]
+        if key in open_:
+            raise spec.AgentSpecError("agent.invalid_yaml", "", f"{where}: a value contains itself")
+        open_.add(key)
+        depth, values = 0, 1
+        for child in (node.values() if isinstance(node, dict) else node):
+            child_depth, child_values = walk(child, level + 1)
+            depth, values = max(depth, child_depth + 1), values + child_values
+            if depth > MAX_DEPTH:
+                raise spec.AgentSpecError("agent.invalid_yaml", "", f"{where}: nested too deeply")
+            if values > MAX_VALUES:
+                raise spec.AgentSpecError(
+                    "agent.invalid_yaml", "",
+                    f"{where}: expands to more than {MAX_VALUES} values (aliases nested in aliases)")
+        open_.discard(key)
+        measured[key] = (depth, values)
+        return depth, values
+
+    walk(value, 0)
 
 
-def _yaml(text: str, where: str):
+def _yaml(text: str, where: str, *, invalid: str = "is not valid YAML"):
     import yaml
 
-    from garuda.agents.frontmatter import load_yaml_unique
+    from garuda.agents.frontmatter import alias_count, load_yaml_unique
 
     try:
-        aliases = sum(isinstance(e, yaml.AliasEvent) for e in yaml.parse(text))
-        if aliases > MAX_ALIASES:
-            raise spec.AgentSpecError("agent.invalid_yaml", "", f"{where}: too many aliases")
+        if alias_count(text) > MAX_ALIASES:
+            raise spec.AgentSpecError("agent.invalid_yaml", "",
+                                      f"{where}: too many aliases (more than {MAX_ALIASES})")
         data = load_yaml_unique(text)
     except yaml.YAMLError as exc:
         from garuda.agents.loader import _refuse
 
-        _refuse(Path(where), f"is not valid YAML: {exc}")
-    if _depth(data) > MAX_DEPTH:
-        raise spec.AgentSpecError("agent.invalid_yaml", "", f"{where}: nested too deeply")
+        _refuse(Path(where), f"{invalid}: {exc}")
+    _shape(data, where)
     return data
 
 
@@ -252,18 +281,17 @@ def parse_source(source: Source, data: bytes, *, ignored_fields: list | None = N
     where = str(source.path)
     body = None
     if source.path is not None and source.path.suffix == ".md":
-        import yaml
+        from garuda.agents.frontmatter import FrontmatterError, split_frontmatter
 
-        from garuda.agents.frontmatter import parse_frontmatter
-
+        # Front matter takes the same limits as a YAML definition; front matter
+        # that cannot be read refuses, never falls back to defaults.
         try:
-            meta, body = parse_frontmatter(text, unique_keys=True)
-        except yaml.YAMLError as exc:
+            raw, body = split_frontmatter(text, strict=True)
+        except FrontmatterError as exc:
             from garuda.agents.loader import _refuse
 
             _refuse(source.path, f"has invalid front matter: {exc}")
-        if _depth(meta) > MAX_DEPTH:
-            raise spec.AgentSpecError("agent.invalid_yaml", "", f"{where}: nested too deeply")
+        meta = None if raw is None else _yaml(raw, where, invalid="has invalid front matter")
         body = body or None
     else:
         meta = _yaml(text, where)

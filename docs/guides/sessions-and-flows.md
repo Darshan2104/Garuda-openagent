@@ -83,7 +83,9 @@ allowed any of them. An ACP run that raised none reads `requested: 0`;
 run, or one from before they were). A run whose tool calls were refused can still end its
 turn `completed`, so `garuda run` then prints a warning such as `1 of 1 tool
 approval requests were not allowed (every one was blocked)`; its exit status is
-unchanged. `acp_session` is what the agent offered at start, and `error` the code
+unchanged. `acp_session` is what the agent offered at start (the text view of
+`sessions show` labels its options' and modes' values `at_start`, because
+`acp_mode` is the mode that ran; `--json` keeps the recorded `current`), and `error` the code
 and message of a failed run, for example `role.option_missing` with the options
 the agent did offer. See [Study traces](configuration.md#study-traces) for the
 opt-in tool detail.
@@ -285,7 +287,8 @@ garuda doctor        # are those harnesses installed and logged in?
 ```
 
 See [Roles and flows: garuda.yaml](configuration.md#roles-and-flows-garudayaml)
-for the file itself.
+for the file itself, and [`roles`](../reference/configuration.md#roles) in the Configuration reference for
+every role key.
 
 ### Run a packaged flow
 
@@ -307,7 +310,8 @@ garuda flow export FLOW_ID --out trace.jsonl
 ```
 
 To write your own flow, add it under `flows:` in your `garuda.yaml`; the keys
-are in [Roles and flows: garuda.yaml](configuration.md#roles-and-flows-garudayaml).
+are in [Roles and flows: garuda.yaml](configuration.md#roles-and-flows-garudayaml)
+and, one by one, in [`flows`](../reference/configuration.md#flows).
 
 `flow run` prints a line per step attempt, the review result and the
 verification, then one JSON line with the flow ID:
@@ -670,7 +674,7 @@ each attempt its own owned worker with its own closure proof.
 A step can run for hours. Without `limits` it has no deadline and nothing
 watches whether its harness is still working, so an agent that is alive but
 silent holds the flow and its workspace lease until you stop it. Set
-[`limits`](configuration.md) on the step or the flow:
+[`limits`](../reference/configuration.md#flows) on the step or the flow:
 
 - **`deadline_min`**: when the step has run this long, Garuda cancels the
   agent's turn (`session/cancel`), stops the agent and stops the flow with
@@ -716,7 +720,7 @@ took over, or that expired, stops the step at once.
 
 ### Long steps
 
-A step with [`long_run`](configuration.md) runs over many turns of its ACP
+A step with [`long_run`](../reference/configuration.md#flows) runs over many turns of its ACP
 harness instead of one. Its first prompt ends with a `[garuda]` line asking the
 agent to work toward the next milestone and end each turn with a progress
 block, `<garuda-artifact type="progress">…</garuda-artifact>` (never an
@@ -1017,9 +1021,11 @@ the step) is **quarantined** when you resume: Garuda cannot prove that the
 step's harness is gone, so it never runs that step again and the flow cannot
 be resumed. The refusal (`flow.quarantined`) names the step and attempt, says
 what is uncertain and what to do: make sure nothing from the step still runs,
-inspect the workspace (`git status`), then start a new flow. Resume
-quarantines a step without a receipt even while its process still runs, so
-resume an unchecked flow only after its `garuda flow run` process has exited.
+inspect the workspace (`git status`), then start a new flow. A flow that is
+still running is never quarantined this way: while its own `garuda flow run`
+process holds its workspace lease, `garuda flow resume` from another terminal
+refuses with `flow.resume_in_progress`, names that process and changes
+nothing. Resume it once that process has finished or been stopped.
 An interruption between two steps leaves no such step, and resume continues.
 
 A checked flow runs each step in a supervised worker, so it can settle an
@@ -1121,7 +1127,8 @@ apply: it never runs checked flows.
 
 #### Usage limits in checked flows
 
-A Claude step of a checked flow (`--check`) that hits its usage limit stops
+A Claude step of a checked flow (`--check`, or `checks:` in `garuda.yaml`,
+which make every `flow run` checked) that hits its usage limit stops
 with `flow.quota_wait`, as it does without `--check`, and its stop records the
 reset Claude reported (`stop.cause.limit`). The attempt settles like any other
 checked attempt first: its worker and every descendant are proved closed, its
@@ -1146,11 +1153,6 @@ passed or no reported reset at all leaves the plain resumable `flow.quota_wait`
 stop, which `garuda flow resume` continues whenever you choose. An attempt
 whose process tree was not proved closed is quarantined as before
 (`flow.cleanup_unproved`) and never continued.
-
-`flow run` waits like this only when you gave `--check` on its command line. A
-flow checked only through `checks:` in `garuda.yaml` stops with
-`flow.quota_wait` and its resume checkpoint; `garuda flow resume FLOW_ID` then
-waits for the reset and continues it.
 
 If the waiting process stops (Ctrl-C, SIGTERM, a kill or a reboot), the flow
 stays stopped with `flow.quota_wait` and its resume checkpoint. `garuda flow
@@ -1263,7 +1265,7 @@ to those roles. Each call:
   tools, and the snapshot is checked afterwards (`consult.unexpected_changes`
   withholds the answer, as does `consult.comparison_timeout` when that check
   does not finish in time);
-- is bounded by `consults:` limits (questions per session, timeout, question and
+- is bounded by [`consults:`](../reference/configuration.md#consults) limits (questions per session, timeout, question and
   answer size, child turns), with a deadline from admission to cleanup;
 - can't be nested: a consulted role can't consult;
 - returns the answer as labelled, untrusted advice. It is not verification;

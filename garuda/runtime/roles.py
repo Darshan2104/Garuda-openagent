@@ -214,12 +214,18 @@ def plan_role(resolved, catalog) -> RolePlan | None:
 
 
 def acp_permission(plan: RolePlan | None = None, *, mode: str | None = None,
-                   no_edits: bool = False, ceiling: str | None = None) -> str:
-    """Resolve ACP launch authority from the strictest run and role settings."""
+                   no_edits: bool = False, ceiling: str | None = None,
+                   requested: str | None = None) -> str:
+    """Resolve ACP launch authority from the strictest run and role settings.
+
+    ``requested`` is the user's own permission for a run with no role (the CLI's
+    ``--permission-mode``): it replaces that run's ``smart`` default. A role stays
+    the authority of a role run, so there it is ignored and only ``ceiling`` lowers it.
+    """
     if mode == "readonly" or no_edits or (plan and plan.write_policy == "no-edits"):
         return "readonly"
-    return min((plan.permissions if plan else None) or "smart", ceiling or "yolo",
-               key=PERMISSIONS.index)
+    own = plan.permissions if plan else requested
+    return min(own or "smart", ceiling or "yolo", key=PERMISSIONS.index)
 
 
 def step_allow_list(plan: RolePlan | None, *, no_edits: bool = False) -> tuple[str, ...]:
@@ -461,3 +467,19 @@ def check_mode(runtime_id: str, required: str, reported: str | None, *,
                       f"{runtime_id} {adapter_version} {found}; this run allows "
                       f"permissions: {required} at most (run permissions: {permission})"
                       f"{remedy}")
+
+
+def require_acp_workspace_kind(runtime_id: str, workspace_kind: str | None) -> None:
+    """Refuse a non-local ``--workspace-kind`` for a named external (ACP) harness.
+
+    An ACP harness runs on the host in the user's checkout; it never enters a
+    Docker, sandbox, tmux or remote workspace. Without this a `--runtime` run
+    dropped the requested kind and ran on the host. A role run refuses the same
+    request through :meth:`RolePlan.require_workspace_kind`, with the same code.
+    """
+    if (workspace_kind or "local") != "local":
+        raise RoleRefused(
+            "role.workspace_unsupported",
+            f"runtime {runtime_id} is an external harness, "
+            f"which cannot run in a {workspace_kind} workspace",
+        )

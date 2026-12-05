@@ -106,11 +106,11 @@ garuda run --resume retry-fix --as codex -t "Review what the last session change
     | `--agent-file PATH` | Run a definition file instead of a named agent; selects a source and grants no trust |
     | `--agents-dir DIR` | Profiles directory to use instead of `.agent/agents` and `.garuda/agents` (built-ins still apply) |
     | `--runtime ID` | A trusted runtime id or project alias. Naming one, including `native`, pins it; omitted, routing rules may choose (native is the default) |
-    | `--mode MODE` | Run posture: `interactive` (default), `readonly`, `eval` or `rigorous` (`standard` = `interactive`). The completion gates are native-loop features |
-    | `--permission-mode MODE` | `smart`, `readonly`, `auto` or `yolo`; overrides the mode and profile |
+    | `--mode MODE` | Run posture: `interactive` (default), `readonly`, `eval` or `rigorous` (`standard` = `interactive`). The completion gates are native-loop features: `eval` and `rigorous` on an ACP runtime refuse with `run.options_unsupported` |
+    | `--permission-mode MODE` | `smart`, `readonly`, `auto` or `yolo`; overrides the mode and profile. With a role, it can only lower the role's `permissions` |
     | `--no-edits` | Run with read-only permissions and compare the workspace afterwards; if it changed, output is withheld (exit 3). ACP runs require Docker confinement (`workspace.readonly_unenforced` otherwise) |
     | `--check COMMAND` | An acceptance check to run after the session (repeatable); its result is the session's verification |
-    | `--mcp-config PATH` | Explicit MCP config (skips discovery of `.agent/mcp.*`, `.garuda/mcp.*`); a malformed entry refuses with `mcp.config_invalid` |
+    | `--mcp-config PATH` | Explicit MCP config (skips discovery of `.agent/mcp.*`, `.garuda/mcp.*`); a malformed entry refuses with `mcp.config_invalid`. Native runs only: an ACP run refuses it |
     | `--load-project-tools` | Import `.agent/tools/*.py` (runs repository code; overrides the `load_project_tools` setting) |
 
 === "Limits and output"
@@ -274,7 +274,8 @@ garuda starter run run-flow --flow plan-only --goal "Explain reconnect status" -
 | `--check COMMAND` | Acceptance check (repeatable; `run-with-role` and `run-flow`) |
 
 The flow starters (`plan-change`, `plan-feedback`, `build-review`) refuse
-`--check`, `--name`, `--bg` and `--isolation` with `starter.input_invalid`;
+`--check`, `--name`, `--bg` and `--isolation`, and `ask-role` and `run-flow` refuse
+the flags they do not list, with `starter.option_unsupported` naming the flag;
 `build-review` selects authorized configured checks itself and the equivalent
 `garuda flow run` command accepts `--check`. `run-flow` previews name where the
 flow is defined (`provenance.flow_origin`); a project flow adds the warning
@@ -401,7 +402,7 @@ garuda sessions remove-worktree retry-fix
 | Flag | Use |
 |---|---|
 | `SESSION` | Session id, unique prefix or name |
-| `--force` | Remove even if the work was never published (otherwise `worktree.unpublished`) |
+| `--force` | Remove even if the work was never published (otherwise `worktree.unmerged`) |
 | `--workspace DIR` | Project (default `.`) |
 
 ### `garuda sessions fork-preview`
@@ -577,7 +578,8 @@ resumes only from the step stops listed under
 [Flow resume and recovery](troubleshooting.md#flow-resume-and-recovery), and
 continues a crashed attempt it can prove closed (`flow.owner_lost`).
 Interrupted steps with no settled outcome (`flow.quarantined`) and started
-checks are never replayed. A dashboard-started flow refuses with
+checks are never replayed. A flow whose own process still runs refuses with
+`flow.resume_in_progress` and is left untouched. A dashboard-started flow refuses with
 `flow.operation_managed`: only the dashboard's owned resume continues it.
 
 ```bash
@@ -1145,7 +1147,7 @@ garuda runtime support --session latest --select causes,identities --export > di
 
 | Flag | Use |
 |---|---|
-| `--session S` | Session id, unique prefix or `latest` (required) |
+| `--session S` | Session id, unique prefix, session name (in the current project) or `latest` (required) |
 | `--select LIST` | Comma-separated categories: `causes`, `identities`, `workspace`, `approvals`, `review`, `acceptance` |
 | `--preview` | Print the exact bounded JSON, byte count, expiry and digest |
 | `--capture` | Store the unchanged preview in the session-private seven-day snapshot store |

@@ -167,6 +167,31 @@ def test_a_checked_flow_waits_for_the_reset_and_continues_under_its_checks(
     assert QUOTA_NOTE not in h.script.prompts[("build", 1)]
 
 
+def test_a_flow_checked_by_its_config_waits_like_one_checked_by_flag(checked, monkeypatch, capsys):
+    """`checks:` in garuda.yaml make every `flow run` checked; it waits out the limit too."""
+    from tests.test_runtime_cli import _main
+
+    h = checked
+    gy.user_path().write_text(_config(False) + "checks: [\"true\"]\n")
+    code, out = _main(monkeypatch, capsys, "flow", "run", "checked", "-t", "ship it",
+                      "--workspace", str(h.repo))  # no --check
+    assert code == 0, out
+    assert h.script.launches == [("plan", 1), ("build", 1), ("build", 2)]
+    assert sum(h.sleeps) == pytest.approx(3600 + CLAUDE_RESET_MARGIN_SEC)
+    assert f"paused on the Claude five_hour limit until {RESET_TEXT}" in out
+    flow_id = _flow_id(out)["flow_session"]
+    store = SessionStore()
+    meta = store.load_meta(flow_id)
+    assert meta["flow_state"] == "completed"
+    assert meta["state"]["verification"]["status"] == "passed"
+    assert len(meta["acceptance_receipts"]) == 1
+    entries = engine.journal(store, flow_id)
+    assert [(e["step"], e["attempt"], e["event"]) for e in entries] == [
+        (step, attempt, event) for step, attempt in [("plan", 1), ("build", 1), ("build", 2)]
+        for event in ("intent", "receipt")]
+    assert meta.get(checked_quota.WAIT_KEY) is None
+
+
 def test_a_limit_hit_again_waits_again_for_the_later_reset(checked, monkeypatch, capsys):
     h = checked
     later = RESETS_AT + 5 * 3600

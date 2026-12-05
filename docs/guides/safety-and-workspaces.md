@@ -410,7 +410,8 @@ comparison reports **no changes detected**.
 ## What a role's allow-list allows
 
 A role's `approvals.allow` (see
-[Commands a flow step may run without you](configuration.md#commands-a-flow-step-may-run-without-you))
+[Commands a flow step may run without you](configuration.md#commands-a-flow-step-may-run-without-you)
+and [`roles`](../reference/configuration.md#roles))
 lets an unattended flow step run matching shell commands without anyone
 answering. It is opt-in, set in your user `garuda.yaml` only (a project may
 only remove patterns), and used only by flow steps that may edit.
@@ -451,7 +452,7 @@ before the harness starts:
 
 The harness inside the image must be one you installed and logged in to
 there yourself; Garuda passes no host credential in. Name the image in your
-user `garuda.yaml`:
+user `garuda.yaml` (every key: [`harnesses`](../reference/configuration.md#harnesses)):
 
 ```yaml
 harnesses:

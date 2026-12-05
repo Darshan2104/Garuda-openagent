@@ -47,7 +47,7 @@ def _global_settings_diagnostics() -> list[Diagnostic]:
     """Validate global settings with the same loaders/parsers as a run, without execution."""
     from garuda.acp.catalog import load_trusted_disabled, load_trusted_runtime_settings
     from garuda.agents.authority import project_ceiling
-    from garuda.config.agent_home import global_settings_path
+    from garuda.config.agent_home import global_settings_path, trust_flag
     from garuda.config.routing import parse_global_models, parse_model_bindings
     from garuda.lsp.config import parse_language_servers
     from garuda.model.config import parse_collection_policy
@@ -92,6 +92,8 @@ def _global_settings_diagnostics() -> list[Diagnostic]:
             check(f"capacity.{key}" if isinstance(capacity, dict) else "capacity",
                   lambda key=key: configured_ceiling(key, settings))
     check("routing", lambda: parse_global_selection(settings, source=source))
+    for key in ("load_project_tools", "trust_project_hooks"):
+        check(key, lambda key=key: trust_flag(settings, key, located=False))
     models = check("models", lambda: parse_global_models(settings.get("models"), source=source))
     check("model_bindings", lambda: parse_model_bindings(
         settings.get("model_bindings"), models or {}, source=source))
@@ -218,16 +220,30 @@ def _state_diagnostics() -> list[Diagnostic]:
                 else "lease.stale" if state is False else "lease.unknown")
         out.append(diagnostic(code, message, level="warning", session=session, pid=holder.pid))
     out += _capacity_diagnostics(owner_liveness)
-    from garuda.workspace.worktrees import worktrees_root
+    from garuda.workspace.worktrees import holds_unpublished_work, worktrees_root
 
     root = worktrees_root()
     if root.is_dir():
         for repo_dir in sorted(p for p in root.iterdir() if p.is_dir()):
             for tree in sorted(p for p in repo_dir.iterdir() if p.is_dir()
                                and not p.name.startswith(".")):
-                out.append(diagnostic("worktree.unpublished", f"worktree {tree}",
-                                      session=tree.name[:8]))
+                # Only a worktree holding work no merge published (a merged or
+                # untouched one has nothing to lose).
+                if holds_unpublished_work(tree, _source_head(tree.name)):
+                    out.append(diagnostic("worktree.unpublished", f"worktree {tree}",
+                                          session=tree.name[:8]))
     return out
+
+
+def _source_head(session_id: str) -> str | None:
+    """The commit a worktree session started from, from its session record if readable."""
+    from garuda.core.sessions import SessionStore
+
+    try:
+        head = SessionStore().load_meta(session_id).get("source_head")
+    except Exception:  # no record, or an unreadable one: the worktree is reported
+        return None
+    return head if isinstance(head, str) else None
 
 
 def _capacity_diagnostics(liveness) -> list[Diagnostic]:
@@ -327,25 +343,89 @@ def available_harnesses(catalog) -> list[str]:
     return found
 
 
-def init_proposal(catalog, *, models: dict[str, str] | None = None) -> tuple[dict, list[str]]:
-    """The proposed user garuda.yaml and the lines that explain it."""
+#: The commands a read-only role on Claude Code may run without asking when no
+#: confinement image is configured. Exact commands, not globs, for git: a
+#: pattern cannot exclude ``git diff --output=FILE`` (which writes) or
+#: ``git grep -O CMD`` (which runs a program); ``ls`` and ``grep`` have neither.
+#: Everything else asks, and inside a flow nobody answers, so it is denied.
+GUARDRAIL_ALLOW = ("git status", "git status --short", "git diff", "git diff --stat",
+                   "git diff --cached", "git log --oneline", "git show --stat", "ls", "ls *",
+                   "grep *")
+#: Where building and naming a confinement image is described.
+CONFINEMENT_DOCS = ("https://darshan2104.github.io/Garuda-openagent/guides/safety-and-workspaces/"
+                    "#read-only-external-harnesses-run-in-docker")
+_NO_EDITS_ROLES = ("scout", "planner", "reviewer")
+
+
+def _guardrail_flows() -> dict:
+    """The packaged flows without ``write_policy: no-edits`` on their steps.
+
+    A no-edits step on an external harness runs only in Docker confinement, so
+    without an image no packaged flow could start; these copies run the
+    read-only roles under the ask-first guardrail instead.
+    """
+    from garuda.flows.packaged import FLOWS
+
+    return {name: {**flow, "steps": [{k: v for k, v in step.items() if k != "write_policy"}
+                                     for step in flow["steps"]],
+                   "description": f"{flow['description']} Read-only steps are a guardrail here, "
+                                  "not Docker confinement."}
+            for name, flow in FLOWS.items()}
+
+
+def init_proposal(catalog, *, models: dict[str, str] | None = None,
+                  existing: dict | None = None) -> tuple[dict, list[str]]:
+    """The proposed user garuda.yaml and the lines that explain it.
+
+    Every role is on Claude Code when it is installed. Its read-only roles
+    (scout, planner, reviewer) are confined ``no-edits`` roles when ``existing``
+    (the current user file) names a confinement image for it; otherwise they
+    take the guardrail shape that runs unconfined: Claude Code's ``default``
+    mode, which asks before every edit or command outside a short read-only
+    ``approvals.allow`` list, and the packaged flows without no-edits steps.
+    Without Claude Code, roles are spread over the harnesses found, as before.
+    """
     from garuda.config import garuda_yaml as gy
 
     harnesses = available_harnesses(catalog)
-    builder = next((h for h in ("codex", "claude") if h in harnesses), None) or (
-        harnesses[0] if harnesses else "native")
-    thinker = next((h for h in ("claude", "codex") if h in harnesses), None) or builder
     models = models or {}
-    roles = {
-        "scout": {"harness": thinker, "permissions": "readonly", "write_policy": "no-edits"},
-        "planner": {"harness": thinker, "permissions": "smart", "write_policy": "no-edits"},
-        "coder": {"harness": builder},
-        "reviewer": {"harness": thinker, "permissions": "smart", "write_policy": "no-edits"},
-    }
+    notes = []
+    if "claude" in harnesses:
+        builder = thinker = "claude"
+    else:
+        builder = next((h for h in ("codex", "claude") if h in harnesses), None) or (
+            harnesses[0] if harnesses else "native")
+        thinker = next((h for h in ("claude", "codex") if h in harnesses), None) or builder
+        notes.append("note: Claude Code (claude-agent-acp) was not found on PATH, so the roles "
+                     "use the harnesses that were; install it and run `garuda init` again to "
+                     "put every role on Claude")
+    harness_config = ((existing or {}).get("harnesses") or {}).get(thinker) or {}
+    guardrail = thinker == "claude" and "confinement" not in harness_config
+    if guardrail:
+        def read_only() -> dict:
+            return {"harness": thinker, "permissions": "smart", "harness_mode": "default",
+                    "approvals": {"allow": list(GUARDRAIL_ALLOW)}}
+
+        roles = {"scout": read_only(), "planner": read_only(), "coder": {"harness": builder},
+                 "reviewer": read_only()}
+    else:
+        roles = {
+            "scout": {"harness": thinker, "permissions": "readonly", "write_policy": "no-edits"},
+            "planner": {"harness": thinker, "permissions": "smart", "write_policy": "no-edits"},
+            "coder": {"harness": builder},
+            "reviewer": {"harness": thinker, "permissions": "smart", "write_policy": "no-edits"},
+        }
     for role in roles.values():
         if models.get(role["harness"]):
             role["model_id"] = models[role["harness"]]
-    doc = gy.parse({"version": 1, "defaults": {"role": "coder"}, "roles": roles})
+    proposal: dict = {"version": 1, "defaults": {"role": "coder"}}
+    if harness_config and "confinement" in harness_config:
+        # Keep the image the confined roles need; writing without it would refuse them.
+        proposal["harnesses"] = {thinker: harness_config}
+    proposal["roles"] = roles
+    if guardrail:
+        proposal["flows"] = _guardrail_flows()
+    doc = gy.parse(proposal)
     lines = [f"harnesses found: {', '.join(harnesses) or 'none (native only)'}"]
     for name, role in roles.items():
         lines.append(f"role {name}: {role['harness']}, model "
@@ -354,18 +434,32 @@ def init_proposal(catalog, *, models: dict[str, str] | None = None) -> tuple[dic
         parts = ", ".join(f"{role} ×{n}" for role, n in counts.items())
         lines.append(f"flow {flow}: at most {sum(counts.values())} invocations ({parts}); "
                      "cost unknown")
-    # A no-edits role on an external (ACP) harness runs read-only, which Garuda
-    # enforces only inside a Docker confinement image; without one it is refused
-    # at launch (workspace.readonly_unenforced). Say so before the first run does.
-    kinds = {m.runtime_id: m.kind.value for m in catalog.registry.manifests}
-    for harness in dict.fromkeys(role["harness"] for role in roles.values()):
-        confined = [name for name, role in roles.items() if role["harness"] == harness
-                    and role.get("write_policy") == "no-edits"]
-        if confined and kinds.get(harness) == "acp":
-            lines.append(f"note: {', '.join(confined)} are no-edits roles; on {harness} they run "
-                         f"only with a Docker confinement image (harnesses.{harness}.confinement"
-                         ".image), otherwise they are refused at launch")
-    return doc, lines
+    if guardrail:
+        lines.append(
+            f"note: {', '.join(_NO_EDITS_ROLES)} are read-only by a guardrail, NOT by Docker "
+            "confinement: they run in Claude Code's default mode, which asks before every edit "
+            "and every command outside approvals.allow, and nobody answers inside a flow, so "
+            "those asks are denied. The packaged flows are copied here without "
+            "`write_policy: no-edits`, which needs confinement. For enforced read-only roles, "
+            "build an image with Claude Code installed and logged in, set "
+            "harnesses.claude.confinement.image in this file, and run `garuda init` again "
+            f"(see {CONFINEMENT_DOCS})")
+    elif "confinement" in harness_config:
+        lines.append(f"note: {', '.join(_NO_EDITS_ROLES)} are no-edits roles confined by "
+                     f"{harness_config['confinement']['image']} (harnesses.{thinker}.confinement)")
+    else:
+        # A no-edits role on an external (ACP) harness runs read-only, which Garuda
+        # enforces only inside a Docker confinement image; without one it is refused
+        # at launch (workspace.readonly_unenforced). Say so before the first run does.
+        kinds = {m.runtime_id: m.kind.value for m in catalog.registry.manifests}
+        for harness in dict.fromkeys(role["harness"] for role in roles.values()):
+            confined = [name for name, role in roles.items() if role["harness"] == harness
+                        and role.get("write_policy") == "no-edits"]
+            if confined and kinds.get(harness) == "acp":
+                lines.append(f"note: {', '.join(confined)} are no-edits roles; on {harness} they run "
+                             f"only with a Docker confinement image (harnesses.{harness}.confinement"
+                             ".image), otherwise they are refused at launch")
+    return doc, lines + notes
 
 
 def project_proposal(workspace) -> tuple[dict, list[str]]:

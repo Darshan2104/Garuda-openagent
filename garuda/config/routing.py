@@ -35,6 +35,15 @@ class ProjectOrchestration:
     collection: CollectionPolicy | None = None
 
 
+def _ref(value: object, where: str) -> object:
+    """A model or binding alias reference: a name (or absent), never a list or mapping."""
+    try:
+        hash(value)
+    except TypeError:
+        raise ConfigError(f"{where}: must be an alias name, not a {type(value).__name__}") from None
+    return value
+
+
 def parse_model_bindings(
     data: object, models: dict[str, ModelSpec], *, source: str
 ) -> dict[str, ModelBindings]:
@@ -50,10 +59,10 @@ def parse_model_bindings(
         unknown = set(body) - {"reasoning", "collection"}
         if unknown:
             raise ConfigError(f"{where}: unknown fields {sorted(unknown)}")
-        reasoning_ref = body.get("reasoning")
+        reasoning_ref = _ref(body.get("reasoning"), f"{where}.reasoning")
         if not reasoning_ref or reasoning_ref not in models:
             raise ConfigError(f"{where}.reasoning: unknown model alias {reasoning_ref!r}")
-        collection_ref = body.get("collection")
+        collection_ref = _ref(body.get("collection"), f"{where}.collection")
         collection = None
         if collection_ref is not None:
             if collection_ref not in models:
@@ -105,7 +114,7 @@ def parse_project_orchestration(    data: object, global_orch: GlobalOrchestrati
     for forbidden in ("models", "model_bindings", "executables", "commands", "api_base", "credentials"):
         if forbidden in data:
             raise ConfigError(f"{source}: must not define {forbidden!r}")
-    binding = data.get("model_binding")
+    binding = _ref(data.get("model_binding"), f"{source}.model_binding")
     if binding is not None and binding not in global_orch.model_bindings:
         raise ConfigError(f"{source}.model_binding: unknown alias {binding!r}")
     collection = None

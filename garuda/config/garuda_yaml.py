@@ -37,8 +37,9 @@ CLI request:
   grants and a role's ``approvals.allow`` patterns (#861) are **user-only**: a
   project may keep a subset or remove them, never add
   (``config.project_widening``);
-- a legacy settings key in a ``garuda.yaml``, a ``max_parallel`` that
-  disagrees with the legacy ``capacity`` setting, or a CLI runtime or model
+- a legacy settings key in a ``garuda.yaml``, a user ``max_parallel`` that
+  disagrees with the legacy ``capacity`` setting (a project value may lower
+  it), or a CLI runtime or model
   that contradicts the selected role is ``config.conflict``.
 
 Every resolved leaf carries its provenance. Applying a role to a run arrives
@@ -129,11 +130,15 @@ def _str(value, path) -> str:
     return value
 
 
+#: The longest name (role, step id, ...) ``_name`` accepts.
+NAME_MAX = 48
+
+
 def _name(value, path) -> str:
     import re
 
     value = _str(value, path)
-    if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,47}", value):
+    if not re.fullmatch(rf"[a-z0-9][a-z0-9_-]{{0,{NAME_MAX - 1}}}", value):
         _fail(path, f"{value!r} is not a name (lowercase letters, digits, '-', '_')")
     return value
 
@@ -180,7 +185,8 @@ def _confinement(value, path) -> dict:
 
 
 def _harness(value, path) -> dict:
-    data = _mapping(value or {}, path, ("allowed_models", "max_parallel", "confinement",
+    # An empty entry (``claude:``) means no options; any other non-mapping refuses.
+    data = _mapping({} if value is None else value, path, ("allowed_models", "max_parallel", "confinement",
                                         "handshake_timeout_sec"))
     out: dict[str, Any] = {}
     if "confinement" in data:
@@ -403,12 +409,23 @@ def _check_silences(limits: dict, path: str) -> None:
         _fail(f"{path}.tool_silence_min", "must not be shorter than silence_min")
 
 
+def auto_step_id(step: dict, index: int) -> str:
+    """The id of a step without one: ``ROLE-N`` (``group-N`` for a parallel group).
+
+    A role name near :data:`NAME_MAX` would give an id longer than a step id may
+    be, which ``inputs`` could then not name; the role part is cut so the id fits.
+    The ``-N`` suffix keeps it unique, and every id that already fit is unchanged.
+    """
+    suffix = f"-{index + 1}"
+    return (step.get("role") or "group")[:NAME_MAX - len(suffix)] + suffix
+
+
 def effective_flow_steps(flow: dict, *, path: str = "flow.steps") -> list[dict]:
     """Freeze the IDs used by admission, execution, receipts and resume."""
     steps = []
     seen = set()
     for index, step in enumerate(flow["steps"]):
-        sid = step.get("id") or (step.get("role") or "group") + f"-{index + 1}"
+        sid = step.get("id") or auto_step_id(step, index)
         if sid in seen:
             _fail(path, f"step ids must be unique (duplicate {sid!r})")
         seen.add(sid)
@@ -596,7 +613,8 @@ def parse(data: Any, *, source: str = "") -> dict:
                        "(see `garuda config migrate`)", code="config.conflict")
     _mapping(data, "", ("version", "defaults", "harnesses", "roles", "flows", "checks",
                         "check_limits", "consults", "sessions", "approvals"))
-    if data.get("version") != VERSION:
+    # An integer only: ``true`` and ``1.0`` compare equal to 1 but are not a version.
+    if type(data.get("version")) is not int or data.get("version") != VERSION:
         _fail("version", f"must be {VERSION}", code="config.unsupported_version")
     out: dict[str, Any] = {"version": VERSION}
     if "defaults" in data:
@@ -671,10 +689,20 @@ def load_text(text: str, *, source: str = "") -> dict:
     """Parse YAML text safely (no tags, unique keys) and validate it."""
     import yaml
 
-    from garuda.agents.frontmatter import load_yaml_unique
+    from garuda.agents.frontmatter import (
+        MAX_ALIASES,
+        UnhashableKeyError,
+        alias_count,
+        load_yaml_unique,
+    )
 
     try:
+        if alias_count(text) > MAX_ALIASES:
+            _fail("", f"uses more than {MAX_ALIASES} YAML aliases")
         data = load_yaml_unique(text)
+    except UnhashableKeyError as exc:
+        _fail(exc.key_path if exc.key_path != "(top level)" else "",
+              f"a key must be a scalar, not a {exc.kind} (line {exc.line})")
     except yaml.YAMLError as exc:
         _fail("", f"not valid YAML: {exc}")
     return parse(data, source=source)
@@ -803,7 +831,9 @@ def _narrow_role(name: str, user: dict | None, project: dict, ceiling: str) -> d
     return role
 
 
-def _narrow_harnesses(user: dict, project: dict) -> dict:
+def _narrow_harnesses(user: dict, project: dict, capacity: dict | None = None) -> dict:
+    """A project's narrowing of the user's harnesses. ``capacity`` is the legacy
+    settings ceiling, which bounds a project ``max_parallel`` the user left unset."""
     out = copy.deepcopy(user)
     for name, spec in project.items():
         path = f"harnesses.{name}"
@@ -818,7 +848,8 @@ def _narrow_harnesses(user: dict, project: dict) -> dict:
                       code="config.project_widening")
             base["allowed_models"] = spec["allowed_models"]
         if "max_parallel" in spec:
-            base["max_parallel"] = min(spec["max_parallel"], base.get("max_parallel", 64))
+            ceiling = base.get("max_parallel", (capacity or {}).get(name) or 64)
+            base["max_parallel"] = min(spec["max_parallel"], ceiling)
         if "confinement" in spec:
             _fail(f"{path}.confinement", "confinement is user-only",
                   code="config.project_widening")
@@ -879,16 +910,19 @@ def resolve(
     harnesses.update(copy.deepcopy((user or {}).get("harnesses", {})))
     for name in harnesses:
         prov[f"harnesses.{name}"] = USER if name in (user or {}).get("harnesses", {}) else PACKAGE
-    if (project or {}).get("harnesses"):
-        harnesses = _narrow_harnesses(harnesses, project["harnesses"])
-        for name in project["harnesses"]:
-            prov[f"harnesses.{name}"] = PROJECT
+    # The user's ceiling must agree with settings.yaml `capacity`; a project
+    # value only lowers the resolved view (capacity never reads it), so it is
+    # compared after this check, not against it.
     for name, spec in harnesses.items():
         legacy = (legacy_capacity or {}).get(name)
         if legacy is not None and "max_parallel" in spec and spec["max_parallel"] != legacy:
             _fail(f"harnesses.{name}.max_parallel",
                   f"is {spec['max_parallel']} but settings.yaml capacity.{name} is {legacy}",
                   code="config.conflict")
+    if (project or {}).get("harnesses"):
+        harnesses = _narrow_harnesses(harnesses, project["harnesses"], legacy_capacity)
+        for name in project["harnesses"]:
+            prov[f"harnesses.{name}"] = PROJECT
 
     sessions: dict[str, Any] = {}
     for source, doc in layers:
@@ -1103,7 +1137,9 @@ def migrate(settings: dict, existing: dict | None) -> dict:
 def semantic_diff(before: dict | None, after: dict) -> list[str]:
     """Leaf-level changes, as ``+ path: value`` / ``~ path: old -> new``."""
     def leaves(doc, prefix=""):
-        if isinstance(doc, dict) and doc:
+        if isinstance(doc, dict) and (doc or not prefix):
+            # An empty mapping is a leaf, except the whole document: an empty
+            # document has no leaves (not one named "").
             for key, value in doc.items():
                 yield from leaves(value, f"{prefix}.{key}" if prefix else key)
         else:
