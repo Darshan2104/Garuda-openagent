@@ -2182,7 +2182,8 @@ def run_flow(args) -> int:
         print(f"[garuda] {receipt['step']} (attempt {receipt.get('attempt', '?')}){mark}: "
               f"{receipt['status']}")
         for line in consult_view.step_exposure_lines(store, receipt):  # inert grant (#927)
-            print(f"[garuda] {receipt['step']} (attempt {receipt.get('attempt', '?')}): {line}")
+            print(f"[garuda] {receipt['step']} (attempt {receipt.get('attempt', '?')}){mark}: "
+                  f"{line}")
     review = outcome.review
     if review:
         print(f"[garuda] {review['status']} after {review['rounds']} round(s) "

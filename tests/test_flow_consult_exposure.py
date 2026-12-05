@@ -149,3 +149,48 @@ async def test_an_owned_worker_passes_the_role_consult_grant(tmp_path, monkeypat
     got = {k: list(v) for k, v in seen.items() if k == "consult_unattached"}
     assert got == expected
     assert "consult_host" not in seen  # consulting stays off in flow steps
+
+
+def test_flow_run_and_resume_print_the_exposure_with_its_attempt(monkeypatch, capsys, tmp_path):
+    # flow run prints the inert grant under its attempt; a resume reprints it marked
+    # "(earlier run)", like the receipt line it belongs to.
+    import uuid
+
+    from garuda.flows.engine import StepResult
+    from tests.test_flows import CONFIG, Fake, _block, _git, _plan
+    from tests.test_runtime_cli import _main
+
+    path = tmp_path / "repo"
+    path.mkdir()
+    _git(path, "init", "-q")
+    (path / "a.txt").write_text("a\n")
+    _git(path, "add", ".")
+    _git(path, "commit", "-qm", "base")
+    gy.user_path().write_text(gy.dump(CONFIG))
+
+    async def plan(launch):
+        result = await _plan(launch)
+        SessionStore().update_meta(result.session_id, {"consult_exposure": INERT})
+        return result
+
+    async def failing(launch):
+        return StepResult(str(uuid.uuid4()), False, "")
+
+    monkeypatch.setattr("garuda.flows.launch.launch_step", Fake(path, {"plan": plan, "build": failing}))
+    code, out = _main(monkeypatch, capsys, "flow", "run", "pbr", "-t", "ship it",
+                      "--workspace", str(path))
+    assert code == 3, out
+    assert out.splitlines().count(f"[garuda] plan (attempt 1): {LINE}") == 1
+    assert "build (attempt 1): consult" not in out
+    flow_id = next(m["session_id"] for m in SessionStore().list_sessions() if m.get("flow"))
+
+    async def build(launch):
+        return StepResult(str(uuid.uuid4()), True, _block("patch", "x"))
+
+    monkeypatch.setattr("garuda.flows.launch.launch_step", Fake(path, {"build": build}))
+    code, out = _main(monkeypatch, capsys, "flow", "resume", flow_id)
+    assert code == 0, out
+    lines = out.splitlines()
+    assert lines.count(f"[garuda] plan (attempt 1) (earlier run): {LINE}") == 1
+    assert LINE not in "\n".join(x for x in lines if "(earlier run)" not in x)
+    assert json.loads(lines[-1]) == {"flow_session": flow_id, "state": "completed"}
