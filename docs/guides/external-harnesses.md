@@ -149,7 +149,8 @@ the one you named, or the targets of your rules, classifier candidates, and
 default and fallback runtimes. A plain native run with none of these starts no
 vendor CLI. Results are reused for 60 seconds from an owner-only cache beside
 your global settings that keeps conclusions, never probe output.
-`garuda runtime list` always probes every runtime.
+`garuda runtime list` always probes every runtime; a probe that hangs costs at
+most its timeout and then shows the version as `unknown`.
 
 ## Hand off a native session
 
@@ -571,6 +572,13 @@ runtimes:
     modes: {ask: readonly, edit: smart, auto: auto, full: yolo}
 disabled_runtimes: [codex]
 ```
+
+A version probe may take 10 seconds. For a CLI that starts slowly, set
+`version_timeout_sec` (greater than 0, at most 60) on its manifest; it applies
+only to the version probe. The shipped OpenCode manifest uses 20. A probe that
+runs out of time shows `version: unknown` with a `version probe timed out`
+warning in `garuda runtime list` and `garuda runtime inspect`; the runtime stays
+available.
 
 Garuda checks the mode a custom server reports before every first prompt. It
 cannot know what a new server's modes allow, so without `modes:` such a server

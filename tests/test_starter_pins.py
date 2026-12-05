@@ -45,28 +45,32 @@ REFUSALS = [
 ]
 PINS = {
     "default": {
-        # Moved on purpose (#651/#654): the built-in opencode manifest gained a
-        # version_pattern, which moves only plan.provenance.configuration_digest;
-        # every preview, command and refusal is otherwise byte-identical.
-        "ask-role": "c4d5ad5a41c246d5891160d72dcc88e0c7d3f02619e04dcd9af68ef1432c94f3",
-        "build-review": "312d1a08270f202eab5699d647a696ab4107c0a2dc73e01c89cd452fa4012180",
-        "plan-change": "dd5b1279cd82af96aecc02fc8ad5fb252ac421535e69915d4f2e53e6386cb795",
-        "plan-feedback": "b67e1abfa32e77d130b2c137fee77a7d3a5f68ebe2008cd84c944a606ca883f6",
+        # Moved on purpose (#651/#654, then #932): the built-in opencode manifest
+        # gained a version_pattern and then a version_timeout_sec, each of which
+        # moves only plan.provenance.configuration_digest; every preview, command
+        # and refusal is otherwise byte-identical.
+        "ask-role": "52f5216944c30243352b0e755822333581ad9b6ae64781fe081fcc9b690c6c5e",
+        "build-review": "842e4042c39d1752fd1420106333c7cc67ebc03f638ee9da6750e47533de914a",
+        "plan-change": "6ddc3ec42c0916231212a5dcde264ffd2a320dcf233d12685465c7c1bdfceffe",
+        "plan-feedback": "79f5701c2426b319325838ad9f581b5f1fd38caf56e0b11ad2f4815563d76597",
         "refusals": "299630589b6938fd618ec74c8ba70e8e2b156acb96fc706180223486b150be5e",
-        # Moved on purpose: the session is named after the user's task (#886).
-        "run-with-role": "192d31a8139e7d42e2aa590b8b1577dcbc8413a1ea879d6124627d024c256fd7",
+        # Moved on purpose: the session is named after the user's task (#886),
+        # then the opencode version_timeout_sec digest move (#932).
+        "run-with-role": "97edfb6518c5d35993d868702da5e6cad8b4454be57fda232d92e78fec5e4598",
     },
     "checked": {
-        # Moved on purpose (#651/#654): the built-in opencode manifest gained a
-        # version_pattern, which moves only plan.provenance.configuration_digest;
-        # every preview, command and refusal is otherwise byte-identical.
-        "ask-role": "b0ea7486ca0d72a311d071bde3fa681d42aeaa9f50ad65b1f27159fd0ddaef03",
-        "build-review": "f7b678b0ab371e62a8b766f028007811a6e5073505420d75a423c83fc3cc969f",
-        "plan-change": "1618769c1c8ccddf6dd813360f5c4a139bf29d4dda292e30176d478e817a7acc",
-        "plan-feedback": "c93d855695c10ea3678d9bc743151be5d9367416914d5d64253f023d072ce88f",
+        # Moved on purpose (#651/#654, then #932): the built-in opencode manifest
+        # gained a version_pattern and then a version_timeout_sec, each of which
+        # moves only plan.provenance.configuration_digest; every preview, command
+        # and refusal is otherwise byte-identical.
+        "ask-role": "6167bcc047e3c9917286c50bbd1866336a96ca8119f6eeddada6adeba4556394",
+        "build-review": "95e6d9dfb3ce2475797b57f51a1fc3a667a5597b5565d170651704be2a96ef9e",
+        "plan-change": "300243d5a7c93e23d27757fd8d64d4d36a2b7d08b8b93df3017263fbcfe7e40b",
+        "plan-feedback": "48c5ac6195b1e0a7755918a8ccc01b744cdac982588996cfbadb6e61e591216e",
         "refusals": "299630589b6938fd618ec74c8ba70e8e2b156acb96fc706180223486b150be5e",
-        # Moved on purpose: the session is named after the user's task (#886).
-        "run-with-role": "5e9b69059341482d8f95850877514bcf6ae4fc78a42fbadb7580e07b0071a31a",
+        # Moved on purpose: the session is named after the user's task (#886),
+        # then the opencode version_timeout_sec digest move (#932).
+        "run-with-role": "55fe1a3577b5e53a58abbb716d3a0d416cf2c8d53fb469f0e19566ac4a09ca45",
     },
 }
 

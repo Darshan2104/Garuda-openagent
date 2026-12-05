@@ -6389,3 +6389,17 @@ close raises before this step and claims nothing. Ownership and
 `target_state` are already durable, so an evidence failure is reported and
 stored as `workspace_delta_error`, never raised. Session `status` settling is
 not changed here.
+
+## 2026-12-05: Per-manifest version-probe timeout; opencode uses 20 s (#932)
+
+A trusted global manifest may set `version_timeout_sec` (a number, greater than 0
+and at most `MAX_VERSION_TIMEOUT_SEC` = 60; anything else is a `RegistryError`).
+It applies to the version probe only; the auth probe and every other manifest
+keep the shared 10 s `PROBE_TIMEOUT` (the issue's "5 s" was really 10 s). The
+shipped OpenCode manifest sets 20. A probe that times out yields
+`version: unknown` plus a `version probe timed out after Ns (...)` warning,
+never an error, and does not change availability or health; `_run_probe`
+returns a `ProbeTimedOut` marker for it, distinct from `None` (could not run).
+The field is part of the probe cache key. `garuda runtime list` and `inspect`
+still bypass the cache (#148), so a hung OpenCode probe can cost them up to
+20 s; selection paths keep their 60 s cache, timed-out conclusions included.

@@ -356,7 +356,10 @@ Click a problem to see the fix.
     Run `garuda runtime inspect <id>`. Common causes: the vendor CLI isn't
     installed or isn't on `PATH`, the runtime is disabled in
     `~/.agent/settings.yaml`, or its version check fails. Login and quota often
-    show as `unknown`; that alone does not make a runtime unavailable.
+    show as `unknown`; that alone does not make a runtime unavailable. A
+    `version probe timed out` warning means the CLI's `--version` was slower
+    than its probe timeout; set `version_timeout_sec` on its manifest (see
+    [Custom ACP servers](../guides/external-harnesses.md#custom-acp-servers)).
 
 ??? question "A harness fails to start: `initialize exceeded its 30s deadline`"
 

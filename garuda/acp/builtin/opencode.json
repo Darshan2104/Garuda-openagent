@@ -10,6 +10,7 @@
   ],
   "version_args": ["opencode", "--version"],
   "version_pattern": "^(?:opencode )?v?(\\d+\\.\\d+\\.\\d+(?:-[0-9A-Za-z.]+)?)",
+  "version_timeout_sec": 20,
   "auth_probe": null,
   "setup": "1. Install the OpenCode CLI (registry package opencode-ai) and log in. 2. Verify: opencode --version. Garuda never reads your OpenCode auth configuration.",
   "login": {
