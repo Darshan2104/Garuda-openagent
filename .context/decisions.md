@@ -6287,3 +6287,6 @@ lives in `_apply_role` rather than the "--runtime contradicts role" check, so an
 `--as` alias resolves through the registry before comparison. It applies to
 `--as native` too: a `--role` on an ACP harness with `--as native`, which #679
 let through, is now refused; use a native role or drop `--role`.
+The same refusal applies after the role's fallback choice: a role whose
+primary is the `--as` runtime but whose chain takes another harness (the primary
+skipped as logged out, say) is refused too, since the run would still go to `--as`.

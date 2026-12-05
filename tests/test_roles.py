@@ -1256,6 +1256,32 @@ def test_resume_as_native_refuses_a_role_on_an_acp_harness(fake_acp, monkeypatch
     assert len(SessionStore().list_sessions()) == 1
 
 
+def test_resume_as_refuses_a_role_whose_fallback_leaves_the_as_harness(
+        fake_acp, monkeypatch, capsys):
+    # The check also holds after the fallback choice: a role whose primary is the
+    # --as harness but whose chain takes another one must not run there (#654).
+    import garuda.agents.fallbacks as fallbacks
+
+    _prove(monkeypatch)
+    settings = Path(os.environ["GARUDA_GLOBAL_SETTINGS"])
+    settings.write_text(settings.read_text() + "  - runtime_id: fakeb\n    kind: acp\n"
+                        "    command: [fake-acp-shim]\n    version: '1'\n    setup: shim\n")
+    _user_file("version: 1\nroles:\n"
+               "  coder: {harness: fakecfg, model_id: fake-large, fallback: [{harness: fakeb}]}\n")
+    code, out = _run(monkeypatch, capsys, fake_acp, "--runtime", "fakecfg", "--name", "source")
+    assert code == 0, out
+    monkeypatch.setattr(fallbacks, "_skip_reason", lambda _catalog, runtime_id, **_kw:
+                        "harness.logged_out" if runtime_id == "fakecfg" else None)
+
+    code, out = _run(monkeypatch, capsys, fake_acp, "--resume", "source", "--as", "fakecfg",
+                     "--role", "coder")
+
+    assert code != 0, out
+    assert "config.conflict" in out and "fakeb" in out
+    assert "[garuda] role " not in out
+    assert [m.get("name") for m in SessionStore().list_sessions()] == ["source"]
+
+
 @pytest.mark.parametrize("shape", ["unchanged", "named", "inherited", "file"])
 def test_native_role_cli_executes_its_bound_source_snapshot(tmp_path, monkeypatch, capsys, shape):
     import garuda.model.factory as factory

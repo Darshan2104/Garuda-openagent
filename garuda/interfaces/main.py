@@ -1459,6 +1459,7 @@ def _apply_role(args, resolved, catalog):
                               "--harness-mode applies to a role; select one with --role")
         return None
     continuation = getattr(args, "as_runtime", None)
+    target = None
     if continuation and getattr(args, "resume", None):
         # With --as, only an explicit --role yields a plan (#654); it must name a role on the
         # continuation's harness, or the banner, meta and options would describe another one.
@@ -1478,6 +1479,11 @@ def _apply_role(args, resolved, catalog):
                   no_edits=getattr(args, "no_edits", False),
                   ceiling=getattr(args, "permission_mode", None), workspace_kind=workspace_kind)
     plan.require_workspace_kind(workspace_kind)  # a single, unchained ACP role refuses here
+    if target is not None and plan.runtime_id != target:
+        # The role's fallback chain took another harness, yet the run would go to --as.
+        raise RoleRefused("config.conflict",
+                          f"--as {target} contradicts role {plan.role}: {target} was skipped "
+                          f"and its fallback is {plan.runtime_id}; drop --role or --as")
     from garuda.agents import role_agent
 
     # The role's agent, resolved for the harness that will actually run (H.10): its digest joins
