@@ -1141,7 +1141,7 @@ garuda runtime support --session latest --select causes,identities --export > di
 
 | Flag | Use |
 |---|---|
-| `--session S` | Session id, unique prefix or `latest` (required) |
+| `--session S` | Session id, unique prefix, session name (in the current project) or `latest` (required) |
 | `--select LIST` | Comma-separated categories: `causes`, `identities`, `workspace`, `approvals`, `review`, `acceptance` |
 | `--preview` | Print the exact bounded JSON, byte count, expiry and digest |
 | `--capture` | Store the unchanged preview in the session-private seven-day snapshot store |
