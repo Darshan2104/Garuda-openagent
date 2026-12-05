@@ -14,6 +14,16 @@ flowchart LR
   click docker "#run-untrusted-code-in-docker"
 ```
 
+!!! note "Native loop or external harness"
+    Unless a recipe says otherwise, the commands here run Garuda's native
+    agent loop, which needs a provider API key (`--model`, `--mode`, `--agent`,
+    `garuda chat`, the dashboard chat, Docker and sandbox workspaces, the
+    token and dollar caps, streaming previews). With a Claude Code or Codex
+    subscription, run the task as a [role](teams.md#run-a-task-as-a-role) or
+    with `--runtime claude`: `--check`, `--deadline-sec`, `--name`, `@name`
+    and `--with` work there too, and the harness edits on your machine with
+    its own tools.
+
 ## Fix a bug with a Git safety net
 
 <p class="gd-facts">Changes files: yes · Runs on: your machine · Needs: Git</p>
@@ -205,21 +215,6 @@ Project-aware commands retain their existing trust requirements.
 
 ## Make Garuda prove the fix
 
-Interactive and readonly runs allow a summary without evidence. To inspect that
-distinction after a run:
-
-```bash
-garuda sessions show latest
-garuda sessions show latest --json
-```
-
-An approved completion records `self_check: passed` only when this attempt has
-verification command results examined by the gate. Otherwise it records
-`self_check: no_evidence`; tool results, workspace changes, and summary claims
-do not count. The run summary and dashboard show the same status; exit
-code 0 still means completion was accepted. Choose eval or rigorous for required
-evidence, and `--check` for independent verification.
-
 <p class="gd-facts">Changes files: yes · Costs: extra model calls</p>
 
 **Use it when** "it says it's done" isn't good enough and you want the agent
@@ -238,6 +233,21 @@ garuda run --mode rigorous -t "Fix the date parsing bug and show evidence that i
 | `rigorous` | Everything in `eval`, plus a plan → execute → critique → repair cycle | More than `eval` |
 
 If a check fails, the agent goes back to work instead of finishing.
+
+Interactive and readonly runs allow a summary without evidence. To inspect that
+distinction after a run:
+
+```bash
+garuda sessions show latest
+garuda sessions show latest --json
+```
+
+An approved completion records `self_check: passed` only when this attempt has
+verification command results examined by the gate. Otherwise it records
+`self_check: no_evidence`; tool results, workspace changes, and summary claims
+do not count. The run summary and dashboard show the same status; exit
+code 0 still means completion was accepted. Choose eval or rigorous for required
+evidence, and `--check` for independent verification.
 
 ## Run untrusted code in Docker
 
@@ -258,6 +268,10 @@ garuda run --workspace-kind docker --docker-image python:3.12 --no-network -t "R
 - Default limits are 2 GiB of memory and 2 CPUs. Change them with
   `--docker-memory 4g --docker-cpus 4`.
 - The default image is `ubuntu:22.04`. Pick one that already has your toolchain.
+- This is a native-loop workspace. A role on an external harness refuses it
+  before starting (`role.workspace_unsupported`); a read-only external run
+  uses its own [confinement image](teams.md#keep-a-role-from-changing-anything)
+  instead.
 
 !!! warning "What Docker does not cover"
     - **The host side.** Garuda itself, model calls, `web_fetch` and
@@ -359,10 +373,20 @@ garuda run --deadline-sec 900 --max-turns 30 -t "Fix the flaky test in tests/tes
   the run says no plan was produced and shows the planner's output as is.
 - On an ACP runtime, `--deadline-sec` is the run's wall-clock budget from
   launch. When it runs out, Garuda sends the harness `session/cancel`, stops its
-  process, and exits with status 1. The session is saved as `failed`, with
-  `stop_reason: deadline` and `error_code: run.deadline_exceeded`. The budget is
-  saved under `limits.deadline_sec`. A value that is not a finite number above 0
-  is refused.
+  process, and exits with status 1:
+
+    ```text
+    Error: the run exceeded --deadline-sec 900; the ACP turn was cancelled and the agent stopped
+    ```
+
+    The session is saved as `failed`; its `meta.json` records
+    `stop_reason: deadline`, `error_code: run.deadline_exceeded` and the budget
+    under `limits.deadline_sec`. A value that is not a finite number above 0
+    is refused.
+- In a flow, bound each step in `garuda.yaml` instead: `limits:
+  {deadline_min: 90, silence_min: 15}` stops a step that runs too long
+  (`flow.step_deadline`) or whose harness goes quiet (`flow.step_silent`). See
+  [Step limits](../guides/sessions-and-flows.md#step-limits).
 - `--max-turns` caps the number of agent turns. An ACP harness runs its own tool
   loop inside one Garuda turn, so `garuda run` refuses `--max-turns` on an ACP
   runtime; use `--deadline-sec` there. When the role or `--runtime` names an ACP
@@ -774,11 +798,6 @@ The session metrics and usage ledger count known subtotals once and expose unkno
 coverage separately; usage views label incomplete cost as partial or unknown.
 No new option is needed, and retry counts and fallback behavior stay the same.
 
----
-
-**Next:** make every run understand your project in
-[Level 3 · Teach it your project](customize.md).
-
 ## Preview a Python import migration
 
 The opt-in `python_codemod` tool renames an imported API name across an explicit
@@ -838,3 +857,8 @@ attempts restoration before propagating. This is a bounded restoration protocol,
 not a filesystem transaction: other processes can observe intermediate writes,
 and concurrent external writers, process death, or an unavailable Environment
 can prevent restoration. Review any `restoration_failed` report before continuing.
+
+---
+
+**Next:** make every run understand your project in
+[Level 3 · Teach it your project](customize.md).
