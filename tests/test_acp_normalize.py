@@ -190,3 +190,15 @@ def test_a_plan_update_carries_only_a_bounded_summary():
     assert "later" not in str(event.payload) and "queued" not in str(event.payload)
     [bare] = normalizer.feed({"sessionUpdate": "plan", "entries": "nope"})
     assert bare.payload == {"text": "", "acp_update": "plan"}
+
+
+@pytest.mark.parametrize("detail", ["metadata", "commands"])
+def test_a_plan_summary_never_reaches_the_durable_trail(detail):
+    # #934: the summary is for live output only; stored events, and so trajectory,
+    # flow export, sessions show and the dashboard trail, stay as they were.
+    from garuda.acp.normalize import evidence_payload
+
+    [event] = _normalizer().feed({"sessionUpdate": "plan", "entries": [
+        {"content": "SECRET STEP", "status": "in_progress"}]})
+    assert event.payload["plan"]["current"] == "SECRET STEP"
+    assert evidence_payload(event, detail) == {}
