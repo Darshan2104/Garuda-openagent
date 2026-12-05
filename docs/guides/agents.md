@@ -184,7 +184,9 @@ output:
   `pattern`, `patternProperties`, `content*`, `$id`, `$anchor` and `$dynamic*`
   are refused rather than ignored.
 - The accepted value is `AgentResult.output` in Python. A child agent inherits
-  the schema; `schema: null` drops it. Native runs only.
+  the schema; `schema: null` drops it. Native runs only: a role on an external
+  harness refuses an agent with a schema in effect, and accepts one that drops
+  it with `schema: null`.
 - A valid shape is not verification; checks still apply.
 
 ## Memory notes
