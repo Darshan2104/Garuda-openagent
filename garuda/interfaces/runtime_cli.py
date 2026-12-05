@@ -616,9 +616,18 @@ async def cmd_handoff_confirm(
         evidence_note = "not recorded"
         evidence_error: str | None = None
         if close_error is None:
-            evidence_note, evidence_error = await _record_handoff_evidence(
-                store, session_id, workspace
-            )
+            try:
+                evidence_note, evidence_error = await _record_handoff_evidence(
+                    store, session_id, workspace
+                )
+            except BaseException:
+                # Interrupted (cancelled) mid-evidence: the target is closed, so
+                # keep `target_state` durable; no status is claimed, as
+                # `run_acp_task` claims none when cancelled at this step.
+                record_target_outcome(
+                    store, session_id, tx, "closed", delivered_turn=delivered.get("turn")
+                )
+                raise
             if delivered.get("turn") is not None:
                 settle = _settle_after_handoff(
                     store.load_meta(session_id),

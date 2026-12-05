@@ -762,6 +762,35 @@ async def test_handoff_evidence_failure_settles_the_session_failed(tmp_path, mon
     assert unified.handoff["source_outcome"]["status"] == source_status
 
 
+async def test_handoff_interrupted_during_evidence_keeps_the_target_closed(
+    tmp_path, monkeypatch
+):
+    """#928: evidence now runs before the outcome write; a cancellation there
+    still records `target_state: closed` and claims no settled status."""
+    from garuda.interfaces import runtime_cli
+
+    ws = _git_workspace(tmp_path)
+    await asyncio.to_thread(_native_session, ws, "src-ecancel")
+    _on_path(monkeypatch, tmp_path / "bin")
+    _install_shim(tmp_path / "bin")
+    _trusted_settings(tmp_path, monkeypatch)
+    store = SessionStore()
+    source_status = store.load_meta("src-ecancel").get("status")
+
+    async def _cancelled(*_args, **_kwargs):
+        raise asyncio.CancelledError("interrupted")
+
+    monkeypatch.setattr(runtime_cli, "_record_handoff_evidence", _cancelled)
+    with pytest.raises(asyncio.CancelledError):
+        await runtime_cli.cmd_handoff_confirm(
+            store, "src-ecancel", "fakeacp", workspace=str(ws)
+        )
+    unified = store.load_unified("src-ecancel")
+    assert unified.active.runtime_id == "fakeacp"
+    assert unified.handoff["target_state"] == "closed"
+    assert store.load_meta("src-ecancel").get("status") == source_status
+
+
 async def test_handoff_evidence_reports_a_non_attributable_baseline(tmp_path, monkeypatch):
     from garuda.interfaces.runtime_cli import cmd_handoff_confirm
     from garuda.workspace import evidence
