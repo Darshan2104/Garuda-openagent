@@ -2198,7 +2198,10 @@ def run_flow(args) -> int:
                 args.name, args.task, args.workspace, checks=tuple(args.checks),
                 # Only when asked: without the flag the call is the one it always was.
                 **({"isolation": args.isolation} if getattr(args, "isolation", None) else {}),
-                **(waits if args.checks else {})),
+                # Checks from garuda.yaml `checks:` make the flow checked as `--check`
+                # does, so it waits out a usage limit the same way; a flow without
+                # checks never has a stop to wait out (checked_quota.pending).
+                **waits),
                 terminated))
     except asyncio.CancelledError:
         # SIGTERM reached a point with no settled stop: the engine recorded the

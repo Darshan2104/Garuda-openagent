@@ -573,7 +573,8 @@ resumes only from the step stops listed under
 [Flow resume and recovery](troubleshooting.md#flow-resume-and-recovery), and
 continues a crashed attempt it can prove closed (`flow.owner_lost`).
 Interrupted steps with no settled outcome (`flow.quarantined`) and started
-checks are never replayed. A dashboard-started flow refuses with
+checks are never replayed. A flow whose own process still runs refuses with
+`flow.resume_in_progress` and is left untouched. A dashboard-started flow refuses with
 `flow.operation_managed`: only the dashboard's owned resume continues it.
 
 ```bash
