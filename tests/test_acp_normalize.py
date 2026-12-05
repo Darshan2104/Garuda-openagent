@@ -170,3 +170,35 @@ def test_usage_updates_keep_only_plain_numbers_and_the_reported_model(update, us
     (event,) = _normalizer().feed(update)
     assert event.kind is RuntimeEventKind.MESSAGE
     assert event.payload == {"text": "", "acp_update": "usage_update", "usage": usage}
+
+
+def test_a_plan_update_carries_only_a_bounded_summary():
+    normalizer = _normalizer()
+    [event] = normalizer.feed({"sessionUpdate": "plan", "entries": [
+        {"content": "done step", "status": "completed", "priority": "high"},
+        "not an entry",
+        {"content": "  now\n  " + "w" * 900, "status": "in_progress", "_meta": {"x": 1}},
+        {"content": "later", "status": "in_progress"},
+        {"content": "queued", "status": "pending"},
+        {"content": "odd", "status": "blocked"},
+    ]})
+    assert event.kind is RuntimeEventKind.MESSAGE
+    plan = event.payload["plan"]
+    assert {k: v for k, v in plan.items() if k != "current"} == {
+        "total": 5, "completed": 1, "in_progress": 2, "pending": 1}
+    assert plan["current"].startswith("now www") and len(plan["current"]) == 300
+    assert "later" not in str(event.payload) and "queued" not in str(event.payload)
+    [bare] = normalizer.feed({"sessionUpdate": "plan", "entries": "nope"})
+    assert bare.payload == {"text": "", "acp_update": "plan"}
+
+
+@pytest.mark.parametrize("detail", ["metadata", "commands"])
+def test_a_plan_summary_never_reaches_the_durable_trail(detail):
+    # #934: the summary is for live output only; stored events, and so trajectory,
+    # flow export, sessions show and the dashboard trail, stay as they were.
+    from garuda.acp.normalize import evidence_payload
+
+    [event] = _normalizer().feed({"sessionUpdate": "plan", "entries": [
+        {"content": "SECRET STEP", "status": "in_progress"}]})
+    assert event.payload["plan"]["current"] == "SECRET STEP"
+    assert evidence_payload(event, detail) == {}

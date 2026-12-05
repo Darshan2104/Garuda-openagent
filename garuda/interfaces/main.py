@@ -2926,13 +2926,22 @@ def _diff_counts(old_text: object, new_text: object) -> tuple[int, int]:
     return added, removed
 
 
+def _plan_count(plan: dict, key: str) -> int:
+    """A plan summary count; anything but a non-negative int reads as zero."""
+    value = plan.get(key)
+    return value if type(value) is int and value >= 0 else 0
+
+
 def _acp_events_text(events) -> list[str]:
     """Human lines for a batch of ACP events (the non-``--json`` run output).
 
     Consecutive message chunks of one turn become one text block and thoughts one
     ``[thought]`` line; each tool call is one line; a diff is its path with +/- line
-    counts. Tool output and diff text are never printed, nor any payload repr;
-    internal updates are dropped. ``--json`` keeps the full events.
+    counts; a plan update is one ``[plan]`` summary line (counts by status and the
+    in-progress step); a lifecycle line carries its bounded one-line ``detail``.
+    Tool output and diff text are never printed, nor any payload repr, nor the
+    task text on ``started``; internal updates are dropped. ``--json`` keeps the
+    full events.
     """
     from garuda.runtime.events import RuntimeEventKind as Kind
 
@@ -2941,6 +2950,7 @@ def _acp_events_text(events) -> list[str]:
     buffer: list[str] = []
     buffer_kind = ""  # "text" or "thought"
     buffer_turn = -1
+    last_error = ""
 
     def flush() -> None:
         nonlocal buffer_kind
@@ -3002,7 +3012,18 @@ def _acp_events_text(events) -> list[str]:
                 if parts:
                     flush()
                     lines.append("[usage] " + ", ".join(parts))
-            # Other updates (commands, modes, plans, session info) are internal.
+            plan = payload.get("plan") if payload.get("acp_update") == "plan" else None
+            if isinstance(plan, dict):
+                total = _plan_count(plan, "total")
+                parts = [f"{n} {name}" for n, name in ((_plan_count(plan, "completed"), "done"),
+                                                        (_plan_count(plan, "in_progress"), "in progress"),
+                                                        (_plan_count(plan, "pending"), "pending")) if n]
+                line = f"[plan] {total} step{'' if total == 1 else 's'}"
+                line += f": {', '.join(parts)}" if parts else ""
+                current = _one_line(plan.get("current"))
+                flush()
+                lines.append(line + (f" - {current}" if current else ""))
+            # Other updates (commands, modes, session info) are internal.
             continue
         if kind is Kind.OUTBOUND_PROMPT:
             continue
@@ -3026,10 +3047,14 @@ def _acp_events_text(events) -> list[str]:
         elif kind is Kind.LIFECYCLE:
             extra = [_one_line(payload.get(key)) for key in ("stop_reason", "outcome", "reason")]
             state = _one_line(payload.get("state"), 60) or "update"
-            lines.append(" ".join(["[lifecycle]", state, *(part for part in extra if part)]))
+            line = " ".join(["[lifecycle]", state, *(part for part in extra if part)])
+            # A failed turn already printed its detail as the preceding error.
+            detail = _one_line(payload.get("detail"))
+            lines.append(line + (f": {detail}" if detail and detail != last_error else ""))
         elif kind is Kind.ERROR:
             code = _one_line(payload.get("code"), 60)
             message = _one_line(payload.get("message"), 500)
+            last_error = _one_line(payload.get("message"))
             lines.append(f"[error] {code + ': ' if code else ''}{message}".rstrip())
         elif kind is Kind.APPROVAL_REQUEST:
             subject = (_one_line(payload.get("title")) or _one_line(payload.get("tool_kind"), 60)

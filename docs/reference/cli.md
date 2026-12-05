@@ -301,10 +301,15 @@ isolation boundary.
 Without `--json`, an ACP run prints readable lines: the agent's streamed reply
 joined into text per turn, `[thought]` summaries, one `[tool] <title> (<kind>,
 <status>)` line per tool call and one per status update, `[diff] <path> (+N -M)`
-for each file edit, `[approval]`, `[usage]`, `[lifecycle]` and `[error]` lines.
-Tool output and diff text are never printed there, and internal updates
-(prompt digests, available commands, session info) are omitted. `--json`
-prints every normalized event in full, diff text and tool output included; the
+for each file edit, a `[plan] N steps: 1 done, 1 in progress, … - <step>`
+summary per plan update (counts by status plus the in-progress step's text,
+bounded), and `[approval]`, `[usage]`, `[lifecycle]` and `[error]` lines. A
+`[lifecycle]` line ends with the runtime's `detail` on one bounded line when it
+gives one; the task text on `started` is not echoed. Tool output and diff text
+are never printed there, and internal updates (prompt digests, available
+commands, session info) are omitted. `--json` prints every normalized event in
+full, diff text and tool output included; a plan event there carries the same
+bounded `plan` summary (counts and the current step), not the full entries. The
 persisted session events are the same either way.
 
 ACP completion means the harness ended its turn, not that Garuda verified the
