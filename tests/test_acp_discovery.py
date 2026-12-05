@@ -115,6 +115,35 @@ def test_builtin_manifests_discover_the_proven_adapter_version(
     assert (runtime_id, found.version) in PROVEN_OPTIONS
 
 
+@pytest.mark.parametrize("output,version", [
+    ("2.3.2\n", "2.3.2"),
+    ("v2.3.2\n", "2.3.2"),
+    ("opencode 2.3.2\n", "2.3.2"),
+    ("2.4.0-beta.1\n", "2.4.0-beta.1"),
+    ("nonsense\n", "unknown"),
+])
+def test_builtin_opencode_manifest_discovers_its_version(tmp_path, monkeypatch, output, version):
+    """#651/#654: opencode's version is discovered, but its options stay unproven."""
+    import json
+
+    from garuda.acp.catalog import BUILTIN_DIR
+    from garuda.runtime import roles
+
+    _fake_binary(tmp_path, name="opencode", version_output=output)
+    monkeypatch.setenv("PATH", str(tmp_path / "bin") + os.pathsep + os.environ.get("PATH", ""))
+    with open(os.path.join(BUILTIN_DIR, "opencode.json"), encoding="utf-8") as handle:
+        manifests = parse_global_manifests([json.load(handle)])
+
+    (found,) = [d for d in discover(manifests) if d.runtime_id == "opencode"]
+
+    assert found.version == version
+    assert not any(rid == "opencode" for rid, _ in roles.PROVEN_OPTIONS)
+    plan = roles.RolePlan(role="r", runtime_id="opencode", kind="acp", model_id="some-model")
+    with pytest.raises(roles.RoleRefused) as refused:
+        roles.acp_options(plan, found.version)
+    assert refused.value.code == "role.options_unproven"
+
+
 def test_auth_probe_matching_and_unknown(tmp_path, monkeypatch):
     binary = _fake_binary(tmp_path, auth_output="logged in as tester")
     assert binary

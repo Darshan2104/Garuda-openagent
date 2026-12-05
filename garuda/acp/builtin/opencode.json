@@ -9,7 +9,7 @@
     "Vendor capability mediation is negotiated at handshake; strict garuda-only policies may be refused — review before mutating runs."
   ],
   "version_args": ["opencode", "--version"],
-  "version_pattern": "",
+  "version_pattern": "^(?:opencode )?v?(\\d+\\.\\d+\\.\\d+(?:-[0-9A-Za-z.]+)?)",
   "auth_probe": null,
   "setup": "1. Install the OpenCode CLI (registry package opencode-ai) and log in. 2. Verify: opencode --version. Garuda never reads your OpenCode auth configuration.",
   "login": {

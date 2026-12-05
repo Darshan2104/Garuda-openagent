@@ -45,22 +45,28 @@ REFUSALS = [
 ]
 PINS = {
     "default": {
-        "ask-role": "ec4ed80dd4306c8d8064b475826b3d3192c263a9a4c3a41d71b236443195219b",
-        "build-review": "8900cc92d51114493d2aca1856ba5e33fcaa6529ef00c6e47bccaaad1041feb5",
-        "plan-change": "bd8c0d4321b29e35b44a3fa2932fdb9c000d8642e5eaa40b3f656af3bb91ad64",
-        "plan-feedback": "9560ec057fdc4dda5b5e4918fb49f3144454a2fcc73fda86c2f13fc4604479bf",
+        # Moved on purpose (#651/#654): the built-in opencode manifest gained a
+        # version_pattern, which moves only plan.provenance.configuration_digest;
+        # every preview, command and refusal is otherwise byte-identical.
+        "ask-role": "c4d5ad5a41c246d5891160d72dcc88e0c7d3f02619e04dcd9af68ef1432c94f3",
+        "build-review": "312d1a08270f202eab5699d647a696ab4107c0a2dc73e01c89cd452fa4012180",
+        "plan-change": "dd5b1279cd82af96aecc02fc8ad5fb252ac421535e69915d4f2e53e6386cb795",
+        "plan-feedback": "b67e1abfa32e77d130b2c137fee77a7d3a5f68ebe2008cd84c944a606ca883f6",
         "refusals": "299630589b6938fd618ec74c8ba70e8e2b156acb96fc706180223486b150be5e",
         # Moved on purpose: the session is named after the user's task (#886).
-        "run-with-role": "eb022cd2c0dc8ff76f3efe743e5a9c5b0ef7cf00575874791d6535350f2a3a99",
+        "run-with-role": "192d31a8139e7d42e2aa590b8b1577dcbc8413a1ea879d6124627d024c256fd7",
     },
     "checked": {
-        "ask-role": "c3d9ad3e28becf8ef9309327dc078a08b5866db52c417ac3dd6eeafe88d2e8cf",
-        "build-review": "339885a0f3bda708a4ac17c40cb2f7ea69ca432516be561276ef8a0344285cc3",
-        "plan-change": "6f22f7e823fe5a223ab4b6b24e2ffb373ebd9f1af6aa6e867881438519a1d65a",
-        "plan-feedback": "a57aa04f407e3186e28ade5a096e513bca56ea3a073a88965a1a4539d1b9146c",
+        # Moved on purpose (#651/#654): the built-in opencode manifest gained a
+        # version_pattern, which moves only plan.provenance.configuration_digest;
+        # every preview, command and refusal is otherwise byte-identical.
+        "ask-role": "b0ea7486ca0d72a311d071bde3fa681d42aeaa9f50ad65b1f27159fd0ddaef03",
+        "build-review": "f7b678b0ab371e62a8b766f028007811a6e5073505420d75a423c83fc3cc969f",
+        "plan-change": "1618769c1c8ccddf6dd813360f5c4a139bf29d4dda292e30176d478e817a7acc",
+        "plan-feedback": "c93d855695c10ea3678d9bc743151be5d9367416914d5d64253f023d072ce88f",
         "refusals": "299630589b6938fd618ec74c8ba70e8e2b156acb96fc706180223486b150be5e",
         # Moved on purpose: the session is named after the user's task (#886).
-        "run-with-role": "2af91e67eae97e3d493e6bef8e3968fe5bdae2744f570f7ac6ab2fdb88b70b4b",
+        "run-with-role": "5e9b69059341482d8f95850877514bcf6ae4fc78a42fbadb7580e07b0071a31a",
     },
 }
 

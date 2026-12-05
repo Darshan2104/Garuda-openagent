@@ -74,7 +74,7 @@ def test_host_run_ledger_uses_the_reported_version_when_discovery_has_none(
     _install_shim(tmp_path / "bin", profile="success", extra=(
         "--report-usage", "--agent-info", json.dumps({"name": "OpenCode", "version": "2.3.2"})))
     settings = tmp_path / "settings.yaml"
-    # No version and no version probe: discovery reports `unknown`, as for opencode.
+    # No version and no version probe: discovery reports `unknown`, as for a harness with no version probe.
     settings.write_text(f"runtimes:\n  - {{runtime_id: fakeacp, kind: acp, command: [{SHIM}], "
                         "setup: shim}\n")
     monkeypatch.setenv("GARUDA_GLOBAL_SETTINGS", str(settings))
