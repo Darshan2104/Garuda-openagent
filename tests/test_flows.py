@@ -546,7 +546,7 @@ def test_a_flow_runs_from_the_cli_with_acp_roles(repo, tmp_path, monkeypatch, ca
                       "--workspace", str(repo))
 
     assert code == 0, out
-    assert "[garuda] plan: done" in out and "[garuda] build: done" in out
+    assert "[garuda] plan (attempt 1): done" in out and "[garuda] build (attempt 1): done" in out
     flow_id = json.loads(out.strip().splitlines()[-1])["flow_session"]
     code, out = _main(monkeypatch, capsys, "flow", "show", flow_id)
     assert code == 0
@@ -590,6 +590,38 @@ def test_resuming_a_failed_flow_through_cli_runs_a_new_attempt(repo, monkeypatch
     assert attempts == [("plan", 1, "done"), ("build", 1, "stopped"), ("build", 2, "done")]
     sessions = {r["session_id"] for r in receipts}
     assert len(sessions) == 3  # every attempt is its own session
+
+
+def test_flow_run_and_resume_label_each_attempt(repo, monkeypatch, capsys):
+    # #661: a resume reprints every receipt; without the attempt it read like a loop.
+    from tests.test_runtime_cli import _main
+
+    gy.user_path().write_text(gy.dump(CONFIG))
+
+    async def failing(launch):
+        return StepResult(str(uuid.uuid4()), False, "")
+
+    monkeypatch.setattr("garuda.flows.launch.launch_step", Fake(repo, {"plan": _plan, "build": failing}))
+    code, out = _main(monkeypatch, capsys, "flow", "run", "pbr", "-t", "ship it",
+                      "--workspace", str(repo))
+    assert code == 3, out
+    assert "[garuda] plan (attempt 1): done" in out
+    assert "[garuda] build (attempt 1): stopped" in out
+    assert "(earlier run)" not in out
+    flow_id = next(m["session_id"] for m in SessionStore().list_sessions() if m.get("flow"))
+
+    async def build(launch):
+        return StepResult(str(uuid.uuid4()), True, _block("patch", "x"))
+
+    monkeypatch.setattr("garuda.flows.launch.launch_step", Fake(repo, {"build": build}))
+    code, out = _main(monkeypatch, capsys, "flow", "resume", flow_id)
+    assert code == 0, out
+    lines = out.splitlines()
+    assert "[garuda] plan (attempt 1) (earlier run): done" in lines
+    assert "[garuda] build (attempt 1) (earlier run): stopped" in lines
+    assert "[garuda] build (attempt 2): done" in lines
+    assert "[garuda] build: " not in out
+    assert json.loads(lines[-1]) == {"flow_session": flow_id, "state": "completed"}
 
 
 @pytest.mark.parametrize("checks", [(), ("--check", "true")], ids=["unchecked", "checked"])

@@ -6225,6 +6225,17 @@ than `unknown`. Unrecognised output still yields `unknown`. No
 `model_id`/`effort` (`role.options_unproven`), now naming the real version. The
 discovery probe timeout stays at 10 s.
 
+## 2026-12-04: Flow run/resume lines name the attempt (#661)
+
+`garuda flow run` and `garuda flow resume` print every receipt of the flow, so a
+retried or resumed step printed `build: stopped` and `build: done` with nothing
+to tell them apart. Each line is now `[garuda] {step} (attempt {n}): {status}`.
+A resume also marks the attempts that existed before it started with
+`(earlier run)`. Receipts carry no run id, so the CLI decides this from the
+receipts it reads before calling resume, and the receipt schema does not change.
+If that read fails, no attempt gets the marker, and resume reports the store
+error as before. The final JSON line and `flow show` are unchanged.
+
 ## 2026-12-04: A flow's starter result points at its artifacts, not a stored summary (#661)
 
 A flow parent session never stores a `final_message`, yet `starter result`
@@ -6346,3 +6357,20 @@ handed to the `--as` harness. It does so through a dedicated
 `resolve(..., default_role=False)` flag rather than `cli_runtime`, so `--as`
 never enters the "--runtime contradicts role" check. An explicit `--role` with
 `--as` behaves as before.
+
+## 2026-12-05: A confirmed handoff records the session's cumulative workspace delta
+
+`garuda runtime handoff --confirm` runs `finish_session_evidence` after the
+target closes cleanly, as `run_acp_task` does after `close()` (#654). It diffs
+against the session's start baseline, so `delta_changed` becomes the session's
+cumulative delta (native plus target); no per-segment baseline is introduced,
+and the native segment's handoff evidence is left alone. The step keeps the
+session's `final_workspace_state` as the native segment recorded it rather
+than the post-target tree: the native self-check and verification ran on that
+tree, so the brief must keep judging them stale, and a native resume after
+recovery keeps refusing to carry the baseline over the target's changes.
+A successful recording clears an earlier `workspace_delta_error`. A failed delivery or
+close raises before this step and claims nothing. Ownership and
+`target_state` are already durable, so an evidence failure is reported and
+stored as `workspace_delta_error`, never raised. Session `status` settling is
+not changed here.
