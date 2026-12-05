@@ -6389,3 +6389,18 @@ close raises before this step and claims nothing. Ownership and
 `target_state` are already durable, so an evidence failure is reported and
 stored as `workspace_delta_error`, never raised. Session `status` settling is
 not changed here.
+
+## 2026-12-05: A job's `success` is derived from its state; cancelled is `null` (#933)
+
+`success` on a job is `null` while it is queued or running, `true` for
+`succeeded`, `false` for `failed` (the runner raised or returned an
+unsuccessful result), and `null` for `cancelled`. It is implemented once as
+`Job.success` and used by serve `status` and the dashboard's `job_payload`, which
+had disagreed. Cancelled is `null` because a cancelled run was stopped before it
+produced a verdict: `false` would make it indistinguishable from a failure, and
+the dashboard already draws cancelled as an end that is neither success nor
+failure. Clients tell an unfinished job from a cancelled one by `state` or `done`.
+Two values change: serve `status` now reports `null` (was `false`) for a
+cancelled job, refining the #657 entry's "`null` until done", and the dashboard
+now reports `false` (was `null`) for a job whose runner raised. Serve `result`
+is unchanged and still reports `success: false` for a cancelled job.

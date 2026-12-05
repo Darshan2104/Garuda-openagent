@@ -761,8 +761,14 @@ A job's `state` is `queued`, `running`, `succeeded`, `failed`, or `cancelled`.
 that raised and a run that finished unsuccessfully (turn budget or deadline
 exhausted, model error, spend limit, invalid output). In the second case
 `result` still returns `final_message` and `turns`, and `error` carries the stop
-reason, such as `max_turns`. `status` reports `success` as `null` until the job
-is done. Earlier versions reported such unsuccessful runs as `succeeded`.
+reason, such as `max_turns`. Earlier versions reported such unsuccessful runs
+as `succeeded`.
+
+`status` reports `success` as `null` while the job is `queued` or `running`,
+`true` for `succeeded`, `false` for `failed`, and `null` for `cancelled`: a
+cancelled run was stopped before it produced a verdict, so read `state` to tell
+it from an unfinished job. The dashboard's `GET /api/jobs/<id>` uses the same
+rule. `result` keeps `success` a boolean and reports `false` for a cancelled job.
 
 `submit` and `run` refuse bad input before any job or session exists, with the
 codes `garuda run` uses: `task.missing` (task absent, not a string, or blank),
