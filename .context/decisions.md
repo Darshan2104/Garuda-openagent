@@ -6358,6 +6358,21 @@ handed to the `--as` harness. It does so through a dedicated
 never enters the "--runtime contradicts role" check. An explicit `--role` with
 `--as` behaves as before.
 
+## 2026-12-05: `--resume … --as R --role X` refuses a role on another harness
+
+An explicit `--role` whose harness differs from the `--as` runtime is refused with
+`config.conflict` before anything launches, naming both harnesses; previously the
+run went to the `--as` runtime while the banner, the session's `role` record and
+the role's model/effort options still described the role's own harness. This
+supersedes "An explicit `--role` with `--as` behaves as before" above. The check
+lives in `_apply_role` rather than the "--runtime contradicts role" check, so an
+`--as` alias resolves through the registry before comparison. It applies to
+`--as native` too: a `--role` on an ACP harness with `--as native`, which #679
+let through, is now refused; use a native role or drop `--role`.
+The same refusal applies after the role's fallback choice: a role whose
+primary is the `--as` runtime but whose chain takes another harness (the primary
+skipped as logged out, say) is refused too, since the run would still go to `--as`.
+
 ## 2026-12-05: A confirmed handoff records the session's cumulative workspace delta
 
 `garuda runtime handoff --confirm` runs `finish_session_evidence` after the

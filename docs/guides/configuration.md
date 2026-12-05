@@ -586,7 +586,8 @@ command line):
 - `check_limits` may only be **lowered** by a project file
   (`config.project_widening` otherwise); see [Check time limits](#check-time-limits).
 - `--runtime` or `--model` on the command line, or `--resume … --as`, skips
-  an implicit `defaults.role`.
+  an implicit `defaults.role`. An explicit `--role` with `--resume … --as` must
+  name a role on the `--as` runtime (`config.conflict` otherwise).
 
 The file is strict: unknown or duplicate keys, YAML tags, values out of range
 and an `authority` key are refused with the full path of the value, before
@@ -745,7 +746,8 @@ than `agents.project_ceiling` allows, and a headless run can never create
 trust.
 
 `garuda run --role coder` (or `defaults.role`, unless you pass `--runtime`, `--model` or
-`--resume … --as`) runs as that role. A native role sets the model, reasoning effort,
+`--resume … --as`) runs as that role; with `--resume … --as`, `--role` must name a role on
+the `--as` runtime, else `config.conflict`. A native role sets the model, reasoning effort,
 permission mode and profile exactly as the matching flags would; a
 `--permission-mode` you pass and the role's ceiling combine to the stricter
 of the two. Model ids are used exactly as written, never matched loosely.
