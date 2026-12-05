@@ -716,6 +716,7 @@ def test_handoff_confirm_records_the_target_turns_workspace_evidence(
     assert meta["delta_changed"] == ["work-1.txt"]
     assert meta["delta_changed_total"] == 1
     assert meta.get("workspace_delta_error") is None
+    assert meta["status"] == "completed"
     # The end state stays the native segment's: its checks ran on that tree.
     assert meta.get("final_workspace_state") == native_end
     unified = store.load_unified("src-ev")
@@ -724,9 +725,10 @@ def test_handoff_confirm_records_the_target_turns_workspace_evidence(
     assert "workspace evidence: 1 changed file(s) since the session baseline" in out
 
 
-async def test_handoff_evidence_failure_is_reported_not_raised(tmp_path, monkeypatch):
-    """Evidence is best-effort after the handoff is durable: a failure is
-    reported and recorded, never undoing ownership or the target outcome."""
+async def test_handoff_evidence_failure_settles_the_session_failed(tmp_path, monkeypatch):
+    """#928: as for `garuda run --runtime`, a delta that cannot be recorded
+    settles the session `failed`; it is reported, never raised, and the
+    handoff record (ownership, target outcome, source outcome) stays intact."""
     from garuda.interfaces.runtime_cli import cmd_handoff_confirm
     from garuda.workspace import evidence
 
@@ -735,20 +737,29 @@ async def test_handoff_evidence_failure_is_reported_not_raised(tmp_path, monkeyp
     _on_path(monkeypatch, tmp_path / "bin")
     _install_shim(tmp_path / "bin")
     _trusted_settings(tmp_path, monkeypatch)
+    store = SessionStore()
+    source_status = store.load_meta("src-everr").get("status")
 
     def _boom(*_args, **_kwargs):
         raise OSError("no workspace")
 
     monkeypatch.setattr(evidence, "finish_session_evidence", _boom)
-    store = SessionStore()
     out = await asyncio.wait_for(
         cmd_handoff_confirm(store, "src-everr", "fakeacp", workspace=str(ws)), 60
     )
     assert "workspace evidence: unavailable (OSError)" in out
+    assert "authoritative workspace delta could not be recorded (OSError)" in out
+    meta = store.load_meta("src-everr")
+    assert meta["status"] == "failed"
+    assert meta["state"]["outcome"] == "failed"
+    assert meta["verified"] is False
+    assert meta["workspace_delta_error"] == "OSError"
+    assert "authoritative workspace delta could not be recorded (OSError)" in meta["final_message"]
     unified = store.load_unified("src-everr")
     assert unified.active.runtime_id == "fakeacp"
+    assert unified.handoff["state"] == "acknowledged"
     assert unified.handoff["target_state"] == "closed"
-    assert store.load_meta("src-everr")["workspace_delta_error"] == "OSError"
+    assert unified.handoff["source_outcome"]["status"] == source_status
 
 
 async def test_handoff_evidence_reports_a_non_attributable_baseline(tmp_path, monkeypatch):
@@ -768,6 +779,12 @@ async def test_handoff_evidence_reports_a_non_attributable_baseline(tmp_path, mo
         cmd_handoff_confirm(SessionStore(), "src-na", "fakeacp", workspace=str(ws)), 60
     )
     assert "workspace evidence: not attributable (baseline was not captured)" in out
+    # Not an error: `run --runtime` settles a non-attributable workspace completed.
+    meta = SessionStore().load_meta("src-na")
+    assert meta["status"] == "completed"
+    assert meta["state"]["outcome"] == "completed"
+    assert meta.get("workspace_delta_error") is None
+    assert "session failed" not in out
 
 
 async def _failed_native_session(ws: Path, session_id: str) -> None:

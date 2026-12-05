@@ -358,11 +358,16 @@ def cmd_handoff_preview(store, session_id: str, target_id: str) -> str:
     return "\n".join(lines) + "\n"
 
 
-async def _record_handoff_evidence(store, session_id: str, workspace: str) -> str:
+async def _record_handoff_evidence(
+    store, session_id: str, workspace: str
+) -> tuple[str, str | None]:
     """Record the session's workspace delta after the handoff target closed.
 
-    Returns a one-line note for the command output; never raises. A failure is
-    recorded as ``workspace_delta_error`` (best-effort) and reported.
+    Runs before the session is settled, as `run_acp_task` records its delta
+    before settling (#928). Returns ``(note, error)``: a one-line note for the
+    command output and, when recording failed, the exception type name, which
+    settles the session `failed`. Never raises. A non-attributable workspace
+    is not an error: `run --runtime` settles it `completed` too.
 
     Only the delta fields change. The recorded end state stays the native
     segment's: the session's self-check and verification ran on that tree, so
@@ -382,17 +387,15 @@ async def _record_handoff_evidence(store, session_id: str, workspace: str) -> st
         )
     except Exception as exc:
         logger.warning("Handoff workspace evidence failed for %s", session_id, exc_info=True)
-        try:
-            store.update_meta(session_id, {"workspace_delta_error": type(exc).__name__})
-        except Exception:
-            logger.warning("Could not record the handoff evidence error", exc_info=True)
-        return f"unavailable ({type(exc).__name__})"
+        return f"unavailable ({type(exc).__name__})", type(exc).__name__
     if "changed" not in evidence:
-        return f"not attributable ({evidence.get('attribution', 'unknown')})"
-    return f"{len(evidence['changed'])} changed file(s) since the session baseline"
+        return f"not attributable ({evidence.get('attribution', 'unknown')})", None
+    return f"{len(evidence['changed'])} changed file(s) since the session baseline", None
 
 
-def _settle_after_handoff(meta: dict, reply: str = "") -> dict[str, Any]:
+def _settle_after_handoff(
+    meta: dict, reply: str = "", *, evidence_error: str | None = None
+) -> dict[str, Any]:
     """`record_target_outcome` arguments that settle a cleanly handed-off session.
 
     The target's turn ended normally and it closed cleanly, so the session's
@@ -402,6 +405,11 @@ def _settle_after_handoff(meta: dict, reply: str = "") -> dict[str, Any]:
     it, so a `completed` session (and a brief of it) never leads with the
     native run's last words. The source's own terminal facts, its final
     message included, stay visible as `source_outcome` in the handoff record.
+
+    When the session's workspace delta could not be recorded
+    (``evidence_error``), the session settles `failed` instead, as
+    `garuda run --runtime` does (#928), with the error as its final message
+    and `workspace_delta_error`.
     """
     from garuda.runtime.session_state import finished
 
@@ -416,7 +424,17 @@ def _settle_after_handoff(meta: dict, reply: str = "") -> dict[str, Any]:
     }
     # The source's error fields would otherwise read as this session's error.
     updates.update({key: None for key in stale if meta.get(key) is not None})
-    if reply:
+    if evidence_error is not None:
+        updates.update(
+            status="failed",
+            state=finished(success=False),
+            workspace_delta_error=evidence_error,
+            final_message=(
+                "Handoff failed: authoritative workspace delta could not be "
+                f"recorded ({evidence_error})."
+            ),
+        )
+    elif reply:
         updates["final_message"] = reply[-2000:]
     elif meta.get("final_message") is not None:
         updates["final_message"] = None
@@ -451,12 +469,14 @@ async def cmd_handoff_confirm(
     target's first prompt (bounded by `delivery_timeout`, approvals via the
     broker; `approval=None` denies every ask, audited). A delivery failure is
     a target failure, never a rollback over the target's changes. The target
-    is closed when the command ends and `target_state: closed` is recorded;
-    after a delivered turn and a clean close the session settles `completed`
-    (unverified), keeping the source's own result in `handoff.source_outcome`,
-    and its workspace delta (cumulative from its start baseline) is recorded,
-    so its changed files include the target's; a failed delivery or close
-    records no new evidence.
+    is closed when the command ends and `target_state: closed` is recorded.
+    After a clean close the session's workspace delta (cumulative from its
+    start baseline) is recorded first, so its changed files include the
+    target's; then a delivered turn settles the session `completed`
+    (unverified) when that delta was recorded or is honestly not attributable,
+    and `failed` when recording it failed, as `garuda run --runtime` does. The
+    source's own result stays in `handoff.source_outcome` either way. A failed
+    delivery or close records no new evidence.
 
     ``catalog`` and ``target_argv_override`` are test seams: the override
     replaces the discovered argv for the protocol fixture only.
@@ -587,11 +607,24 @@ async def cmd_handoff_confirm(
             await target.close()
         except Exception as exc:
             close_error = exc
+        # The target's turn is over and its process is gone: record the
+        # session's workspace delta before settling, as `run_acp_task` does
+        # after close (#928). A failed close records no evidence and no status.
+        # An evidence failure settles the session `failed` and is reported,
+        # never raised: ownership and the handoff transaction are unchanged.
         settle: dict[str, Any] = {}
-        if close_error is None and delivered.get("turn") is not None:
-            settle = _settle_after_handoff(
-                store.load_meta(session_id), delivered.get("reply", "")
+        evidence_note = "not recorded"
+        evidence_error: str | None = None
+        if close_error is None:
+            evidence_note, evidence_error = await _record_handoff_evidence(
+                store, session_id, workspace
             )
+            if delivered.get("turn") is not None:
+                settle = _settle_after_handoff(
+                    store.load_meta(session_id),
+                    delivered.get("reply", ""),
+                    evidence_error=evidence_error,
+                )
         record_target_outcome(
             store,
             session_id,
@@ -603,12 +636,6 @@ async def cmd_handoff_confirm(
         )
         if close_error is not None:
             raise close_error
-        # The target's turn is over and its process is gone: record the
-        # session's workspace delta, as `run_acp_task` does after close. A
-        # failed delivery or close raised above and claims nothing. Ownership
-        # and `target_state` are already durable, so a failure here is
-        # reported, never raised.
-        evidence_note = await _record_handoff_evidence(store, session_id, workspace)
     finally:
         await lease.release()
     reply = " ".join(delivered.get("reply", "").split())
@@ -620,7 +647,13 @@ async def cmd_handoff_confirm(
         f"{delivered.get('turn')}; target closed)\n"
         f"  target reply: {reply or '(none)'}\n"
         f"  workspace evidence: {evidence_note}\n"
-        f"  ownership stays with {resolved.runtime_id}; native resume of this "
+        + (
+            "  session failed: authoritative workspace delta could not be "
+            f"recorded ({evidence_error})\n"
+            if evidence_error is not None
+            else ""
+        )
+        + f"  ownership stays with {resolved.runtime_id}; native resume of this "
         "session is refused (see `garuda runtime recover`)\n"
     )
 
