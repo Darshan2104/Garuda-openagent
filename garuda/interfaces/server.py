@@ -425,12 +425,13 @@ class JsonRpcServer:
                                        f"params.{forbidden} is not accepted from a request")
         # A restricted client selects work, never launch authority. Reject
         # before resolving project definitions or starting any MCP subprocess.
+        # A launch override has its own code, not the inline-definition one (#657).
         if self._config.allowed_agents is not None or self._config.permission_ceiling is not None:
             for field in ("agents_dir", "mcp_config", "workspace", "workspace_kind",
                           "docker_host", "docker_image"):
                 if field in params and params[field] != getattr(self._config, field):
                     raise SelectionRefused(
-                        "agent.inline_over_http",
+                        "serve.launch_override_refused",
                         f"params.{field} cannot override a restricted server's launch settings",
                     )
         mode = params.get("mode")  # None -> honor the profile's own mode
@@ -577,6 +578,8 @@ class JsonRpcServer:
             "job_id": job.id,
             "state": job.state.value,
             "done": job.done,
+            # None while queued/running; a bool once the job is terminal.
+            "success": job.result.success if job.result else (False if job.done else None),
             "session_id": job.session_id,
             "turns": job.result.turns if job.result else 0,
             "error": job.error,

@@ -71,7 +71,10 @@ garuda eval dual-model report \
 ```
 
 Repeat the two trial flags for every task. The command reads only terminal
-persisted sessions; it never starts a model or loads provider credentials. It
+persisted sessions; it never starts a model or loads provider credentials. A
+session whose active runtime is an external harness (ACP, for example one run
+with `garuda run --runtime claude`) is refused with a message naming the harness,
+because the report reads native sessions only. It
 requires one baseline and one candidate for every manifest task, writes no raw
 event payloads (but records the referenced session IDs), and refuses to replace
 an existing report unless `--overwrite` is explicit. Use

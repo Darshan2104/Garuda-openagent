@@ -215,6 +215,8 @@ def test_checks_accumulate_without_duplicates():
     ({"cli_role": "reviewer"}, "reviewer", CLI),
     ({"cli_runtime": "native"}, None, None),  # explicit native bypasses the implicit default
     ({"cli_model": "some/model"}, None, None),
+    ({"default_role": False}, None, None),  # `--resume … --as` skips the default (#654)
+    ({"default_role": False, "cli_role": "reviewer"}, "reviewer", CLI),
 ])
 def test_role_selection_precedence(kwargs, role, source):
     package = _user(roles=ROLES, defaults={"role": "reviewer"})

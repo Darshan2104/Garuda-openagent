@@ -47,11 +47,38 @@ async def test_submit_poll_result_flow(monkeypatch):
     status = await _call(server, "status", job_id=job_id)
     assert status["done"] is True and status["state"] == JobState.SUCCEEDED.value
     assert status["turns"] == 2
+    assert status["success"] is True and status["error"] is None
 
     res = await _call(server, "result", job_id=job_id)
     assert res["ready"] is True and res["success"] is True
     assert res["final_message"] == "all done"
     assert len(res["events"]) == 2
+
+
+async def test_unsuccessful_run_reports_failed_state(monkeypatch):
+    # #657: a run that finishes with success=False must not poll as "succeeded".
+    server = _server()
+
+    async def fake_execute(params, events: EventStore):
+        return AgentResult(success=False, final_message="gave up", messages=[], turns=3)
+
+    monkeypatch.setattr(server, "_execute", fake_execute)
+
+    job_id = (await _call(server, "submit", task="t"))["job_id"]
+    await server._jobs().get(job_id)._task
+
+    status = await _call(server, "status", job_id=job_id)
+    assert status["state"] == JobState.FAILED.value and status["done"] is True
+    assert status["success"] is False and status["error"]
+    assert status["turns"] == 3
+
+    res = await _call(server, "result", job_id=job_id)
+    assert res["ready"] is True and res["state"] == JobState.FAILED.value
+    assert res["success"] is False and res["error"]
+    assert res["final_message"] == "gave up"
+
+    listed = await _call(server, "jobs")
+    assert [j["state"] for j in listed["jobs"] if j["job_id"] == job_id] == ["failed"]
 
 
 async def test_events_cursor_is_incremental(monkeypatch):

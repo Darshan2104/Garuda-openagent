@@ -399,10 +399,13 @@ Click a problem to see the fix.
       can't satisfy.
     - `consult.isolation_unavailable`: an external target needs the Docker
       read-only confinement and it is not available.
-    - `consult.transport_unsupported`: an ACP role asked to consult, but its
-      adapter version has not proved MCP forwarding, structured permission
-      identity and a workspace-pause handshake, so the tool is not offered. Use
-      a native role for the asking side.
+    - `consult.transport_unsupported`: an ACP role has consult targets, but
+      its adapter version has not proved MCP forwarding, structured permission
+      identity and a workspace-pause handshake (or the run is confined and has
+      no host consult socket), so the tool is not offered. The run prints
+      `[garuda] consult not offered: consult.transport_unsupported: <reason>`
+      once on stderr at start, and `sessions show` repeats it on the
+      `consults` line. Use a native role for the asking side.
     - `consult.unauthenticated`: the consult endpoint of an ACP session refused
       the token (old or wrong); it is replaced whenever the session resumes.
     - `consult.payload_changed`: the same request id was reused with a different
@@ -434,6 +437,22 @@ Click a problem to see the fix.
       a reference outside the file.
 
     See the [Agent definitions guide](../guides/agents.md#checks-before-a-run).
+
+??? question "A `garuda serve` request is refused with `serve.launch_override_refused` or `agent.inline_over_http`"
+
+    Both are JSON-RPC `-32602` refusals with the code in `error.data.code`;
+    nothing is queued.
+
+    - `serve.launch_override_refused`: the server was started with
+      `--allow-agent` or `--permission-ceiling`, so a request may not change
+      `workspace`, `workspace_kind`, `docker_host`, `docker_image`, `agents_dir`
+      or `mcp_config`. Drop the field, repeat the configured value, or restart
+      the server with the setting you want.
+    - `agent.inline_over_http`: the request sent `agent_file`, `agent_spec`,
+      `definition` or a non-name `agent`. Every server refuses a definition
+      over HTTP; select an agent by name instead.
+
+    See [Call Garuda over HTTP](../use-cases/automate.md#call-garuda-over-http).
 
 ??? question "`garuda recipe run` refuses with `recipe.*`"
 
