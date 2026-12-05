@@ -132,6 +132,13 @@ garuda starter result FLOW_ID --json
 garuda flow show FLOW_ID
 ```
 
+A flow stores no summary of its own, so its result has `output.text: null` and
+`output.scope: "artifacts"`: the content is the validated `artifacts` entries in
+the same result, and `output.pointer` names that field and the
+`garuda flow show FLOW_ID` command. A single-session result keeps
+`scope: "stored-summary"` with its possibly clipped stored final message. Withheld
+output stays `scope: "withheld"` with no text in both cases.
+
 No implementation starts automatically. To implement the selected plan, use the
 result's explicit `FLOW:STEP:ATTEMPT` reference:
 

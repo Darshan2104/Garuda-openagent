@@ -6207,3 +6207,16 @@ gateway does; its dry proof is memoized per flow state and journal size for 5 s.
 
 Not detected (documented): a worker that escapes lineage (`env -i`, `sudo`,
 `systemd-run`, a container it starts itself with `docker run -d`).
+
+## 2026-12-04: A flow's starter result points at its artifacts, not a stored summary (#661)
+
+A flow parent session never stores a `final_message`, yet `starter result`
+reported `output.scope: stored-summary` with `text: null`. For `kind == "flow"`
+the output is now `{text: null, scope: "artifacts", may_be_clipped: false,
+pointer: {field: "artifacts", command: "garuda flow show FLOW_ID"}}`; withheld
+output stays `scope: "withheld"` with no text and no pointer. Text is not filled
+from the last step's `final_message`: that needs an extra child-session read, is
+ambiguous under paging and parallel members, needs per-step withheld handling,
+and the step content is already in the same row's validated `artifacts[]`. A
+stray `final_message` on a flow parent is never surfaced. Single-session output
+is unchanged.
