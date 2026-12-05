@@ -6221,3 +6221,45 @@ persisted events and the agent's own message text still carry content. The
 `--json` path (`format_event=_acp_event_json`) is unchanged, and the
 `run_acp_task` library default (neither formatter) keeps the legacy line; no
 in-repo caller prints it.
+
+## 2026-12-04: A clean handoff settles the session as the target's turn (#654)
+
+After `garuda runtime handoff --confirm`, a delivered turn and a clean target
+close set the session to `status: completed`, `verified: false`,
+`state: finished(success=True)`. This happens whatever the native source's own
+result was. A source that had ended `success` also reads `completed` and
+unverified, because the target has acted since any earlier verification. The
+source's terminal facts (status, outcome, any stop reason or error code, and
+its final message) move into `handoff.source_outcome`; the session's
+`final_message` becomes the target's reply, as for `garuda run --runtime`. Top-level error fields the source left are
+cleared, so they don't read as the session's error. The status and the
+`target_state: closed` record are one meta write (`record_handoff`'s
+`session_updates`), so the two are never seen apart. A failed delivery or close
+writes no status. Recovery classification (`external`) is unchanged.
+Known gap: a source that ended `success` followed by a failed delivery still
+reads `success`.
+
+## 2026-12-04: An ACP runtime segment records the adapter's version, not the protocol (#654)
+
+A session's ACP runtime segment `version` (meta `runtime_segments[].version`)
+is the adapter's own version: what the agent reported in `agentInfo.version`
+at `initialize`, else the version host discovery found, else `"unknown"`. It
+is always a string. The ACP protocol int stays only in the causal record's
+`protocol_version` and `RuntimeInfo.version`. The direct start path, the
+runtime CLI attach path and a handoff to an ACP target all use
+`AcpRuntime.adapter_version`. An adapter that builds its own metrics recorder
+writes the same value to `metrics.json` `adapter_version`; an injected
+recorder is never changed. Confined and fixture launches (`argv_override`) have
+no discovered version, because the host catalog never saw that binary. Older
+segments that stored the protocol int read as `"unknown"`, never `"1"`, so
+the int cannot pose as an adapter version; loading them never fails.
+
+## 2026-12-04: `--resume … --as` without `--role` skips `defaults.role`
+
+`--as` names the continuation's runtime explicitly, so, like legacy `--runtime`
+or `--model`, it bypasses the implicit `defaults.role` (#654): no role banner, no
+`role` in the new session, and the default role's model/effort options are never
+handed to the `--as` harness. It does so through a dedicated
+`resolve(..., default_role=False)` flag rather than `cli_runtime`, so `--as`
+never enters the "--runtime contradicts role" check. An explicit `--role` with
+`--as` behaves as before.

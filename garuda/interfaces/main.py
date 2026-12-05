@@ -1350,7 +1350,9 @@ def check_garuda_config(args):
     resolved = load_effective(getattr(args, "workspace", "."),
                               cli_role=getattr(args, "role", None),
                               cli_runtime=getattr(args, "runtime", None), cli_model=model,
-                              cli_checks=getattr(args, "checks", None) or ())
+                              cli_checks=getattr(args, "checks", None) or (),
+                              # --as names the continuation's runtime: skip defaults.role (#654)
+                              default_role=not getattr(args, "as_runtime", None))
     if resolved is not None and resolved.withheld:
         print("[garuda] config.project_untrusted: this project's garuda.yaml is not trusted "
               f"as it is now; ignoring {', '.join(resolved.withheld)} "

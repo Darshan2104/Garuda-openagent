@@ -547,11 +547,16 @@ async def execute_handoff(
     return tx, target
 
 
-def record_target_outcome(store, session_id: str, tx: HandoffTransaction, state: str, **details) -> None:
+def record_target_outcome(
+    store, session_id: str, tx: HandoffTransaction, state: str, *,
+    session_updates: dict | None = None, **details,
+) -> None:
     """Record what became of an acknowledged target (delivered/closed/failed).
 
     Rewrites the `acknowledged` record with its original ownership evidence
     plus `target_state`, so recovery can report how the owner ended.
+    ``session_updates`` (top-level meta, e.g. the settled status) land in the
+    same write.
     """
     if tx.phase is not HandoffPhase.ACKNOWLEDGED:
         raise HandoffError(f"no acknowledged target to record (phase={tx.phase.value})")
@@ -559,6 +564,7 @@ def record_target_outcome(store, session_id: str, tx: HandoffTransaction, state:
         session_id,
         state="acknowledged",
         attempts=1,
+        session_updates=session_updates,
         **tx.ack_record,
         target_state=state,
         **details,
@@ -578,11 +584,17 @@ def _target_segment(target, info):
     native = getattr(target, "native_session_id", None) or getattr(
         info, "native_session_id", None
     )
+    # An ACP target's ``version`` is the protocol int; its segment records the
+    # adapter's own version instead (#654).
+    if hasattr(target, "adapter_version"):
+        version = getattr(target, "adapter_version", None) or "unknown"
+    else:
+        version = str(getattr(target, "version", "") or "unknown")
     return RuntimeSegment(
         runtime_id=target.runtime_id,
         kind=str(kind),
         native_session_id=native,
-        version=str(getattr(target, "version", "") or "unknown"),
+        version=version,
         capabilities=capabilities,
     )
 
