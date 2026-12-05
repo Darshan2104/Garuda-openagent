@@ -497,6 +497,25 @@ def test_starter_result_does_not_verify_from_missing_or_disagreeing_inline_recei
         assert row['next_action']['id'] == 'inspect-records'
 
 
+def test_a_flow_starter_result_points_at_artifacts_not_a_stored_summary(world):
+    """#661: a flow parent stores no final_message, so it must not claim a stored summary."""
+    store, _queue, ids = world
+    flow_sid = ids['flow']
+    output = read_model.starter_result(store, flow_sid)['output']
+    assert output == {'text': None, 'scope': 'artifacts', 'may_be_clipped': False,
+                      'pointer': {'field': 'artifacts', 'command': f'garuda flow show {flow_sid}'}}
+    # A stray final_message on the flow parent is never surfaced as its summary.
+    store.update_meta(flow_sid, {'final_message': 'stray'})
+    output = read_model.starter_result(store, flow_sid)['output']
+    assert output['text'] is None and output['scope'] == 'artifacts'
+    store.update_meta(flow_sid, {'outputs_withheld': True})
+    output = read_model.starter_result(store, flow_sid)['output']
+    assert output['text'] is None and output['scope'] == 'withheld' and 'pointer' not in output
+    # A single session keeps its stored, possibly clipped summary.
+    output = read_model.starter_result(store, ids['done'])['output']
+    assert output == {'text': 'ok', 'scope': 'stored-summary', 'may_be_clipped': True}
+
+
 # --- ownership, progress and reconciliation in one read-only projection (#376) -----------------
 
 
