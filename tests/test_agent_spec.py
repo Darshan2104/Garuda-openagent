@@ -261,7 +261,7 @@ async def test_the_operator_allowlist_limits_which_names_a_caller_may_pick(ws):
                                         allowed_agents=["careful"]))
     with pytest.raises(SelectionRefused, match="agent.not_allowed"):
         await server._execute({"task": "t", "agent": "garuda/harbor"}, EventStore())
-    with pytest.raises(SelectionRefused, match="agent.inline_over_http"):
+    with pytest.raises(SelectionRefused, match="serve.launch_override_refused"):
         await server._execute({"task": "t", "agent": "careful", "agents_dir": "/tmp/other"},
                               EventStore())
 

@@ -6207,3 +6207,17 @@ gateway does; its dry proof is memoized per flow state and journal size for 5 s.
 
 Not detected (documented): a worker that escapes lineage (`env -i`, `sudo`,
 `systemd-run`, a container it starts itself with `docker run -d`).
+
+## 2026-12-04: Restricted-serve launch overrides use `serve.launch_override_refused` (#657)
+
+On a `garuda serve` started with `--allow-agent` or `--permission-ceiling`, a
+request whose `workspace`, `workspace_kind`, `docker_host`, `docker_image`,
+`mcp_config` or `agents_dir` differs from the configured value is now refused
+with `serve.launch_override_refused` instead of `agent.inline_over_http`. It is
+still `SelectionRefused`, so still JSON-RPC -32602 with `error.data.code`, and
+the message text is unchanged. `agent.inline_over_http` now means only that a
+request tried to supply a definition (`agent_file`, `agent_spec`, `definition`
+or a non-string `agent`), which every server refuses. `agents_dir` counts as a
+launch setting: it sits in the same check, an unrestricted server accepts it,
+repeating the configured value is accepted, and the docs already list it among
+launch settings. Clients matching the old code for launch overrides must switch.
