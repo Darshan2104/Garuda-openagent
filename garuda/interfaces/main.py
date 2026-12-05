@@ -150,6 +150,23 @@ def _harness_model_arg(value: str) -> str:
     return value
 
 
+def _port_arg(value: str) -> int:
+    """A ``--port`` value: a whole number 0-65535 (0 lets the system choose).
+
+    Checked at parse time, so an out-of-range port is a usage error rather than an
+    ``OverflowError`` traceback from the socket layer.
+    """
+    import argparse
+
+    try:
+        port = int(value)
+    except ValueError:
+        port = -1
+    if not 0 <= port <= 65535:
+        raise argparse.ArgumentTypeError(f"must be a port number from 0 to 65535, got {value!r}")
+    return port
+
+
 def build_parser():
     import argparse
     import os
@@ -419,7 +436,7 @@ def build_parser():
 
     serve_parser = subparsers.add_parser("serve", help="Start JSON-RPC HTTP server for IDE integrations")
     serve_parser.add_argument("--host", default="127.0.0.1")
-    serve_parser.add_argument("--port", type=int, default=8765)
+    serve_parser.add_argument("--port", type=_port_arg, default=8765)
     _add_model_flags(serve_parser)
     serve_parser.add_argument("--agent", default="build")
     serve_parser.add_argument(
@@ -470,7 +487,7 @@ def build_parser():
     )
     # No --host: the bind address is 127.0.0.1 and not configurable. See
     # interfaces/web/http.py::BIND_HOST for why.
-    web_parser.add_argument("--port", type=int, default=WEB_DEFAULT_PORT)
+    web_parser.add_argument("--port", type=_port_arg, default=WEB_DEFAULT_PORT)
     web_parser.add_argument(
         "--sessions-dir", help="Read runs from here instead of the configured sessions root"
     )
@@ -3355,6 +3372,30 @@ def _run_web_until_interrupted(args) -> int:
     except (KeyboardInterrupt, asyncio.CancelledError):
         print("\nGaruda dashboard stopped.", file=sys.stderr, flush=True)
         return 0
+    except OSError as exc:
+        # No port could be bound (all busy, or not permitted): a refusal to
+        # start, printed as one line rather than a traceback.
+        print(f"Error: {exc}", file=sys.stderr)
+        return 2
+
+
+def _run_serve_until_interrupted(args) -> int:
+    """``garuda serve`` until Ctrl-C, which ends it with one line and no traceback.
+
+    A refusal to start (a non-loopback host without a token, a busy port) is one
+    ``Error:`` line and exit 2, not a traceback.
+    """
+    import asyncio
+    import sys
+
+    try:
+        return asyncio.run(run_serve(args))
+    except (KeyboardInterrupt, asyncio.CancelledError):
+        print("\nGaruda JSON-RPC server stopped.", file=sys.stderr, flush=True)
+        return 0
+    except (ValueError, OSError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 2
 
 
 def _enable_consults(args, config) -> None:
@@ -3579,7 +3620,7 @@ def main() -> None:
     if args.command == "chat":
         raise SystemExit(asyncio.run(chat_loop(args)))
     if args.command == "serve":
-        raise SystemExit(asyncio.run(run_serve(args)))
+        raise SystemExit(_run_serve_until_interrupted(args))
     if args.command in ("web", "dashboard"):
         raise SystemExit(_run_web_until_interrupted(args))
     if args.command == "runtime":

@@ -22,7 +22,8 @@ blocks). This mode requires the package to be installed; the default remains
 stdlib-only.
 
 Exceptions must be explicit: add the path to ``ALLOWED_NESTED_READMES`` below
-and get it reviewed — there is currently no exception.
+and get it reviewed. The only exceptions are the runnable examples under
+``examples/``, whose folders are browsed on their own.
 
 Usage:
     python scripts/check_docs.py [--root PATH] [--commands]
@@ -56,9 +57,20 @@ EXCLUDED_DIRS = frozenset(
     }
 )
 
-# Explicit, reviewed exceptions to the nested-README ban. Empty by design:
-# add a POSIX path here only with reviewer approval (issue #9).
-ALLOWED_NESTED_READMES: tuple[str, ...] = ()
+# Explicit, reviewed exceptions to the nested-README ban: add a POSIX path here
+# only with reviewer approval (issue #9). Each runnable example folder carries a
+# README.md because people browse and copy that folder on its own; the examples
+# are tested by tests/test_examples.py.
+ALLOWED_NESTED_READMES: tuple[str, ...] = (
+    "examples/dashboard-flow/README.md",
+    "examples/long-run-worktree/README.md",
+    "examples/mixed-harnesses/README.md",
+    "examples/parallel-review/README.md",
+    "examples/plan-build-review/README.md",
+    "examples/python-sdk/README.md",
+    "examples/review-loop/README.md",
+    "examples/single-agent-claude/README.md",
+)
 
 # Historical records are exempt from the test-count ban; they describe a past
 # measurement, not the current release.

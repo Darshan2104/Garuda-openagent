@@ -226,6 +226,8 @@ class JsonRpcServer:
                 result = {"sessions": SessionStore().list_sessions(limit=limit)}
             elif method == "list_agents":
                 agents_dir = params.get("agents_dir", self._config.agents_dir)
+                if agents_dir is not None and not isinstance(agents_dir, str):
+                    raise InvalidParams("params.invalid", "params.agents_dir must be a path string")
                 result = {
                     "agents": list_profiles(
                         extra_dir=Path(agents_dir) if agents_dir else None
@@ -301,8 +303,8 @@ class JsonRpcServer:
         from garuda.acp.catalog import discover, health_of
         from garuda.interfaces.runtime_cli import RUNTIME_API_VERSION
         runtime_id = params.get("runtime")
-        if not runtime_id:
-            raise ValueError("params.runtime is required")
+        if not runtime_id or not isinstance(runtime_id, str):
+            raise InvalidParams("params.invalid", "params.runtime must be a runtime id string")
         registry = self._runtime_registry(params)
         found = {
             entry.runtime_id: entry
@@ -448,6 +450,12 @@ class JsonRpcServer:
         workspace = params.get("workspace", self._config.workspace)
         if not isinstance(workspace, str) or not workspace:
             raise InvalidParams("workspace.missing", "params.workspace must be a directory path")
+        from garuda.workspace.factory import WORKSPACE_KINDS
+
+        workspace_kind = params.get("workspace_kind", self._config.workspace_kind)
+        if workspace_kind not in WORKSPACE_KINDS:
+            raise InvalidParams("params.invalid", "params.workspace_kind must be one of "
+                                f"{', '.join(WORKSPACE_KINDS)}; got {workspace_kind!r}")
         refusal = workspace_refusal(workspace)
         if refusal:
             code, _, message = refusal.partition(": ")
@@ -476,6 +484,14 @@ class JsonRpcServer:
                                  default_agent=self._config.agent)
         except FileNotFoundError as exc:
             raise InvalidParams("agent.not_found", str(exc)) from exc
+        except SelectionRefused:
+            raise
+        except ValueError as exc:
+            # A malformed agent name or definition (a ConfigError); its message
+            # may already carry its code, which InvalidParams adds once.
+            code = getattr(exc, "code", None) or "agent.invalid"
+            message = str(exc).removeprefix(f"{code}: ")
+            raise InvalidParams(code, message) from exc
         return {"task": task, "workspace": workspace, "agents_path": agents_path,
                 "mode": mode, "agent": agent_name, "capped": capped}
 
@@ -554,8 +570,8 @@ class JsonRpcServer:
 
     def _require_job(self, params: dict[str, Any]) -> "Job":
         job_id = params.get("job_id")
-        if not job_id:
-            raise ValueError("params.job_id is required")
+        if not job_id or not isinstance(job_id, str):
+            raise InvalidParams("params.invalid", "params.job_id must be a non-empty string")
         job = self._jobs().get(job_id)
         if job is None:
             raise ValueError(f"Unknown job_id: {job_id}")

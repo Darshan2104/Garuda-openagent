@@ -92,6 +92,7 @@ nav:
   - Blog: https://darshan2104.github.io/Garuda-openagent/blog/
   - Get started:
       - Quickstart: guides/getting-started.md
+      - Your first flow: guides/first-flow.md
       - How Garuda works: guides/how-garuda-works.md
       - Command builder: guides/command-builder.md
   - Use cases:
@@ -115,6 +116,7 @@ nav:
   - Reference:
       - CLI reference: reference/cli.md
       - Cheat sheet: reference/cheat-sheet.md
+      - Configuration reference: reference/configuration.md
       - Feature index: reference/features.md
       - Troubleshooting: reference/troubleshooting.md
   - Evaluation:
