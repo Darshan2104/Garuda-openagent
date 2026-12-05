@@ -444,6 +444,10 @@ async def _retire_refused_admission(store, queue, session_id: str, document: dic
         return
 
 
+#: How long a failed run's worker lets a pending cancel signal arrive before settling.
+CANCEL_SETTLE_SEC = 0.05
+
+
 async def run_worker_async(session_id: str, *, store=None, queue=None, runner=None,
                            poll_max: float = POLL_MAX) -> int:
     from garuda.core.sessions import SessionStore
@@ -532,14 +536,16 @@ async def run_worker_async(session_id: str, *, store=None, queue=None, runner=No
         if runner is None:
             from garuda.interfaces.main import run_task_guarded as runner
         code = await runner(args)
-        current = asyncio.current_task()
-        if code != 0 and current is not None and current.cancelling():
-            # A cancel arrived while the run was in synchronous work: `sessions cancel`
-            # signals the worker's process group, so that work's own subprocess (for
-            # example git, taking the workspace baseline) died of the same signal and
-            # the run returned an error before the cancel could be delivered. It is
-            # the cancel, not a failure.
-            raise asyncio.CancelledError
+        if code != 0:
+            # `sessions cancel` signals the worker's process group, so a subprocess the
+            # run waits on synchronously (for example git, taking the workspace baseline)
+            # dies of the same signal and the run returns an error first. The loop runs
+            # the signal's cancel only on a later iteration: give it that chance, so the
+            # run settles as the cancel it was, not as a failure.
+            await asyncio.sleep(CANCEL_SETTLE_SEC)
+            current = asyncio.current_task()
+            if current is not None and current.cancelling():
+                raise asyncio.CancelledError
         if not _terminal(store, session_id):
             store.update_meta(session_id, {
                 "status": "success" if code == 0 else "failed",
