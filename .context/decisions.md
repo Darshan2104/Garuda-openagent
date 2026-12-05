@@ -6345,3 +6345,20 @@ handed to the `--as` harness. It does so through a dedicated
 `resolve(..., default_role=False)` flag rather than `cli_runtime`, so `--as`
 never enters the "--runtime contradicts role" check. An explicit `--role` with
 `--as` behaves as before.
+
+## 2026-12-05: A confirmed handoff records the session's cumulative workspace delta
+
+`garuda runtime handoff --confirm` runs `finish_session_evidence` after the
+target closes cleanly, as `run_acp_task` does after `close()` (#654). It diffs
+against the session's start baseline, so `delta_changed` becomes the session's
+cumulative delta (native plus target); no per-segment baseline is introduced,
+and the native segment's handoff evidence is left alone. The step keeps the
+session's `final_workspace_state` as the native segment recorded it rather
+than the post-target tree: the native self-check and verification ran on that
+tree, so the brief must keep judging them stale, and a native resume after
+recovery keeps refusing to carry the baseline over the target's changes.
+A successful recording clears an earlier `workspace_delta_error`. A failed delivery or
+close raises before this step and claims nothing. Ownership and
+`target_state` are already durable, so an evidence failure is reported and
+stored as `workspace_delta_error`, never raised. Session `status` settling is
+not changed here.

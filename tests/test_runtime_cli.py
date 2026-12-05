@@ -690,6 +690,86 @@ def test_handoff_confirm_then_recover_end_to_end(tmp_path, monkeypatch, capsys):
     assert code == 1 and "not externally owned" in out
 
 
+def test_handoff_confirm_records_the_target_turns_workspace_evidence(
+    tmp_path, monkeypatch, capsys
+):
+    """After `--confirm`, the session's changed files include what the
+    handoff target changed, not only the native segment's (#654)."""
+    ws = _git_workspace(tmp_path)
+    _native_session(ws, "src-ev")
+    _on_path(monkeypatch, tmp_path / "bin")
+    _install_shim(tmp_path / "bin", profile="multi-turn", state_file=tmp_path / "turns.json")
+    _trusted_settings(tmp_path, monkeypatch)
+    store = SessionStore()
+    assert "work-1.txt" not in (store.load_meta("src-ev").get("delta_changed") or [])
+    native_end = store.load_meta("src-ev").get("final_workspace_state")
+    assert native_end  # the native run recorded the tree its checks ran on
+    store.update_meta("src-ev", {"workspace_delta_error": "OSError"})  # an earlier failure
+
+    code, out = _main(
+        monkeypatch, capsys, "runtime", "handoff", "--session", "src-ev", "--to", "fakeacp",
+        "--workspace", str(ws), "--confirm",
+    )
+    assert code == 0, out
+    assert (ws / "work-1.txt").is_file()
+    meta = store.load_meta("src-ev")
+    assert meta["delta_changed"] == ["work-1.txt"]
+    assert meta["delta_changed_total"] == 1
+    assert meta.get("workspace_delta_error") is None
+    # The end state stays the native segment's: its checks ran on that tree.
+    assert meta.get("final_workspace_state") == native_end
+    unified = store.load_unified("src-ev")
+    assert unified.handoff["target_state"] == "closed"
+    assert unified.handoff["baseline_commit"]
+    assert "workspace evidence: 1 changed file(s) since the session baseline" in out
+
+
+async def test_handoff_evidence_failure_is_reported_not_raised(tmp_path, monkeypatch):
+    """Evidence is best-effort after the handoff is durable: a failure is
+    reported and recorded, never undoing ownership or the target outcome."""
+    from garuda.interfaces.runtime_cli import cmd_handoff_confirm
+    from garuda.workspace import evidence
+
+    ws = _git_workspace(tmp_path)
+    await asyncio.to_thread(_native_session, ws, "src-everr")
+    _on_path(monkeypatch, tmp_path / "bin")
+    _install_shim(tmp_path / "bin")
+    _trusted_settings(tmp_path, monkeypatch)
+
+    def _boom(*_args, **_kwargs):
+        raise OSError("no workspace")
+
+    monkeypatch.setattr(evidence, "finish_session_evidence", _boom)
+    store = SessionStore()
+    out = await asyncio.wait_for(
+        cmd_handoff_confirm(store, "src-everr", "fakeacp", workspace=str(ws)), 60
+    )
+    assert "workspace evidence: unavailable (OSError)" in out
+    unified = store.load_unified("src-everr")
+    assert unified.active.runtime_id == "fakeacp"
+    assert unified.handoff["target_state"] == "closed"
+    assert store.load_meta("src-everr")["workspace_delta_error"] == "OSError"
+
+
+async def test_handoff_evidence_reports_a_non_attributable_baseline(tmp_path, monkeypatch):
+    from garuda.interfaces.runtime_cli import cmd_handoff_confirm
+    from garuda.workspace import evidence
+
+    ws = _git_workspace(tmp_path)
+    await asyncio.to_thread(_native_session, ws, "src-na")
+    _on_path(monkeypatch, tmp_path / "bin")
+    _install_shim(tmp_path / "bin")
+    _trusted_settings(tmp_path, monkeypatch)
+    monkeypatch.setattr(
+        evidence, "finish_session_evidence",
+        lambda *_a, **_k: {"attribution": "baseline was not captured"},
+    )
+    out = await asyncio.wait_for(
+        cmd_handoff_confirm(SessionStore(), "src-na", "fakeacp", workspace=str(ws)), 60
+    )
+    assert "workspace evidence: not attributable (baseline was not captured)" in out
+
+
 async def _failed_native_session(ws: Path, session_id: str) -> None:
     """A real native run that ended `failed`: one turn, no `task_complete`."""
     from garuda.core.events import EventStore
@@ -860,6 +940,8 @@ async def test_handoff_delivery_timeout_is_a_target_failure(tmp_path, monkeypatc
     _install_shim(tmp_path / "bin", profile="slow")
     _trusted_settings(tmp_path, monkeypatch)
     store = SessionStore()
+    evidence_keys = ("delta_changed", "delta_changed_total", "delta_attribution")
+    before = {key: store.load_meta("src-slow").get(key) for key in evidence_keys}
     with pytest.raises(HandoffDeliveryError, match="deadline"):
         await asyncio.wait_for(
             cmd_handoff_confirm(
@@ -870,9 +952,13 @@ async def test_handoff_delivery_timeout_is_a_target_failure(tmp_path, monkeypatc
     unified = store.load_unified("src-slow")
     assert unified.active.runtime_id == "fakeacp"
     assert unified.handoff["target_state"] == "failed"
-    (child,) = store.load_meta("src-slow")["runtime_children"]
+    meta = store.load_meta("src-slow")
+    (child,) = meta["runtime_children"]
     assert child["state"] == "exited" and _pid_gone(child["pid"])
     assert LeaseStore().holders_of(ws) == []
+    # A failed delivery claims no workspace evidence for the target's turn.
+    assert {key: meta.get(key) for key in evidence_keys} == before
+    assert "workspace_delta_error" not in meta
 
 
 async def test_handoff_confirm_refuses_unknown_disabled_and_native(tmp_path):
