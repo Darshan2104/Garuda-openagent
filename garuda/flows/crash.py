@@ -223,12 +223,12 @@ def prove(store, flow_session: str, meta: dict, *, recover=None, owned: bool = F
             "A process that is absent here may still run there, so the attempt stays "
             f"quarantined and is never replayed. Next: resume from the host (and pid "
             f"namespace) whose dashboard or flow ran it, or {new_flow}", step=step)
-    for label, who in (("subreaper supervisor", record["supervisor"]), ("worker", command)):
+    for role, who in (("subreaper supervisor", record["supervisor"]), ("worker", command)):
         if who is None:
             continue
         alive = owner_liveness(who)
         if alive is not False:
-            refuse(f"the step's {label} (pid {who['pid']}) "
+            refuse(f"the step's {role} (pid {who['pid']}) "
                    + ("is still running" if alive else "cannot be proved gone"),
                    "wait for it to exit (it closes its tree when its parent dies), then "
                    f"{resume} again")

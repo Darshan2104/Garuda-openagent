@@ -13,7 +13,7 @@ from garuda.core import read_model
 from garuda.core.sessions import SessionStore
 from garuda.flows import engine
 from garuda.runtime import ownership
-from tests.test_web_flow_resume import RESUME, _resume_body, _stopped_owned_flow
+from tests.test_web_flow_resume import RESUME, _gateway, _resume_body, _stopped_owned_flow
 from tests.test_web_flow_starts import _body, _call
 from tests.test_web_flow_starts import write_context as write_context  # noqa: F401 - fixture
 from tests.test_web_resume import _flow
@@ -122,18 +122,38 @@ def test_the_read_models_dry_proof_is_memoized_per_flow_state(tmp_path, monkeypa
     assert uuid.UUID(running)
 
 
-async def _held_resumes(monkeypatch):
-    """Resume dispatches that start and then hold (the flow service is not reached twice)."""
+async def _held_resumes(monkeypatch, *, delay: float = 0.0):
+    """Resume dispatches that start and then hold (the flow service is not reached twice).
+
+    ``delay`` holds each dispatch back before it is counted, as a slow runner does.
+    """
     from garuda.flows.service import FlowExecutionService
 
     calls = []
 
     async def held(_service, *_args, **_kwargs):
+        await asyncio.sleep(delay)
         calls.append(1)
         await asyncio.Event().wait()
 
     monkeypatch.setattr(FlowExecutionService, "resume_prepared", held)
     return calls
+
+
+async def _dispatched_once(calls, *, timeout: float = 10.0, quiet: float = 0.2) -> None:
+    """Wait (bounded) for the resume's one dispatch, then confirm no second one arrives.
+
+    A 201/202 never says the flow service was reached: the gateway answers once the
+    flow is admitted or ``admission_wait`` (.05 here) passes, and its task
+    dispatches on its own, after any number of worker-thread hops (#922).
+    """
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout
+    while not calls:
+        assert loop.time() < deadline, "the resume was never dispatched"
+        await asyncio.sleep(0.01)
+    await asyncio.sleep(quiet)
+    assert calls == [1]  # dispatched once
 
 
 async def test_a_duplicate_during_admission_gets_the_same_operation(write_context, monkeypatch):
@@ -145,7 +165,8 @@ async def test_a_duplicate_during_admission_gets_the_same_operation(write_contex
 
     ctx = write_context
     _start_id, session = await _stopped_owned_flow(ctx, monkeypatch)
-    calls = await _held_resumes(monkeypatch)
+    # The dispatch lands after both answers, as on a slow runner (#922).
+    calls = await _held_resumes(monkeypatch, delay=0.3)
     real = compile_module.recompile_recorded
     entered, gate = threading.Event(), threading.Event()
 
@@ -171,7 +192,7 @@ async def test_a_duplicate_during_admission_gets_the_same_operation(write_contex
     assert responses[0].status in {201, 202} and responses[1].status in {200, 202}, [_body(r) for r in responses]
     assert {_body(r)["operation_id"] for r in responses} == {body["operation_id"]}
     assert _body(responses[1])["duplicate"] is True
-    assert len(calls) == 1  # dispatched once
+    await _dispatched_once(calls)
 
 
 async def test_a_duplicate_while_its_resume_runs_is_never_in_progress(write_context, monkeypatch):
@@ -184,11 +205,7 @@ async def test_a_duplicate_while_its_resume_runs_is_never_in_progress(write_cont
     body = _resume_body(session)
     first = await _call(ctx, RESUME, method="POST", body=body)
     assert first.status in {201, 202}, _body(first)
-    for _ in range(100):
-        if calls:
-            break
-        await asyncio.sleep(0.02)
-    assert calls == [1]
+    await _dispatched_once(calls)
     gateway = ctx.flow_starts
     real_read = gateway.intents.read
     missed = []
@@ -208,4 +225,46 @@ async def test_a_duplicate_while_its_resume_runs_is_never_in_progress(write_cont
     other = await _call(ctx, RESUME, method="POST", body=_resume_body(session))
     assert other.status == 409, _body(other)
     assert _body(other)["error"]["code"] == "flow.resume_in_progress"
+    assert calls == [1]
+
+
+async def test_another_resume_while_this_dashboards_resume_settles_a_crash_is_in_progress(
+        write_context, monkeypatch):
+    """Forced (#922): this dashboard's resume of a crashed flow takes the workspace lease
+    before it settles the crashed attempt and records the flow running. Another
+    operation's read-only crash proof in that window meets the live lease. It is
+    refused as in progress, never as an unsettled crash to recover by hand."""
+    from garuda.flows import crash
+
+    ctx = write_context
+    _start_id, session = await _stopped_owned_flow(ctx, monkeypatch)
+    calls = await _held_resumes(monkeypatch)
+    first = await _call(ctx, RESUME, method="POST", body=_resume_body(session))
+    assert first.status in {201, 202}, _body(first)
+    await _dispatched_once(calls)
+    # The window: the flow still reads as crashed, and its dry proof meets the lease
+    # the running resume holds.
+    proofs = []
+
+    def crashed(*_args, **_kwargs):
+        raise engine.FlowStopped(crash.UNSETTLED, "step look (attempt 1) never settled")
+
+    def leased(*_args, **kwargs):
+        proofs.append(kwargs)
+        raise engine.FlowStopped(crash.UNSETTLED, "recovery would refuse (a live lease)")
+
+    monkeypatch.setattr(engine, "owned_resume_check", crashed)
+    monkeypatch.setattr(crash, "prove", leased)
+    other = await _call(ctx, RESUME, method="POST", body=_resume_body(session))
+    assert proofs and proofs[-1]["dry"] is True
+    assert other.status == 409, _body(other)
+    assert _body(other)["error"]["code"] == "flow.resume_in_progress", _body(other)
+    assert calls == [1]
+    # With no operation of the flow running here, the same proof is the crash refusal.
+    await ctx.flow_starts.aclose()
+    ctx.flow_starts = _gateway(ctx, admission_wait=.05)
+    proofs.clear()
+    after = await _call(ctx, RESUME, method="POST", body=_resume_body(session))
+    assert proofs and after.status == 409, _body(after)
+    assert _body(after)["error"]["code"] == crash.UNSETTLED, _body(after)
     assert calls == [1]

@@ -408,9 +408,12 @@ class FlowStartGateway:
         return True
 
     def _active_session(self, session_id: str) -> bool:
-        """Whether this gateway still owns a task for the flow session."""
+        """Whether this gateway still owns a task for the flow session.
+
+        Called from a worker thread (``_resumable``): it iterates a snapshot.
+        """
         return any(self._sessions.get(operation) == session_id and not task.done()
-                   for operation, task in self._tasks.items())
+                   for operation, task in list(self._tasks.items()))
 
     def _resumable(self, session_id: str, meta: dict) -> None:
         try:
@@ -441,9 +444,15 @@ class FlowStartGateway:
             _refuse_beside_waiter(meta)
             owned_resume_check(self.store, session_id, meta)
         except FlowStopped as exc:
+            # While this dashboard still runs an operation of the flow, what the
+            # read-only checks see is that operation's work, not a crash: its
+            # resume takes the workspace lease before it settles the crashed
+            # attempt and records the flow running, so a dry crash proof read in
+            # that window meets a live lease (#922).
+            in_progress = FlowStartError("flow.resume_in_progress",
+                                         "This dashboard is still running the flow.")
             if exc.code == "flow.recovery_required" and self._active_session(session_id):
-                raise FlowStartError("flow.resume_in_progress",
-                                     "This dashboard is still running the flow.") from exc
+                raise in_progress from exc
             if exc.code in {"flow.recovery_required", "flow.interrupted_unsettled"}:
                 # A dashboard killed hard mid-step: admitted only if every process
                 # fact of the crash proof holds already. Read only; the full proof,
@@ -453,6 +462,8 @@ class FlowStartGateway:
                     if crash.prove(self.store, session_id, meta, owned=True, dry=True):
                         return
                 except FlowStopped as refusal:
+                    if self._active_session(session_id):
+                        raise in_progress from refusal
                     raise FlowStartError(refusal.code, str(refusal)) from refusal
             raise FlowStartError(exc.code, str(exc)) from exc
 
