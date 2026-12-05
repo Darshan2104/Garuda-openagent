@@ -578,8 +578,8 @@ class JsonRpcServer:
             "job_id": job.id,
             "state": job.state.value,
             "done": job.done,
-            # None while queued/running; a bool once the job is terminal.
-            "success": job.result.success if job.result else (False if job.done else None),
+            # None while queued/running or cancelled; a bool once the run finished.
+            "success": job.success,
             "session_id": job.session_id,
             "turns": job.result.turns if job.result else 0,
             "error": job.error,
