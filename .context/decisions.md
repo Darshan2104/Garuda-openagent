@@ -6389,3 +6389,10 @@ close raises before this step and claims nothing. Ownership and
 `target_state` are already durable, so an evidence failure is reported and
 stored as `workspace_delta_error`, never raised. Session `status` settling is
 not changed here.
+
+The ACP admission check (`role_agent.acp_unsupported`) refuses `output.schema`
+only when a schema is in effect (`resolved.output_schema is not None`), not
+whenever the leaf is present (#929, follow-up to #656 / PR #911). An agent that
+drops an inherited schema with `output: {schema: null}` is accepted on an
+external harness. `ResolvedAgent.leaves` still records the null override, since
+inheritance, provenance, `garuda agent show` and digests rely on it.
