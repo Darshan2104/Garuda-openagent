@@ -339,7 +339,10 @@ def bind(ctx: DashboardContext, port: int) -> tuple[_Server, int]:
     """
     handler = type("DashboardHandler", (_Handler,), {"ctx": ctx})
     last: OSError | None = None
-    for candidate in range(port, port + PORT_WALK_LIMIT):
+    # Never walk past the last valid port: the socket layer raises OverflowError
+    # (not OSError) for 65536 and up.
+    last_port = min(port + PORT_WALK_LIMIT, 65536) - 1
+    for candidate in range(port, last_port + 1):
         try:
             server = _Server((BIND_HOST, candidate), handler)
         except OSError as exc:
@@ -348,7 +351,7 @@ def bind(ctx: DashboardContext, port: int) -> tuple[_Server, int]:
         ctx.port = candidate  # the gate compares against the bound port, not the ask
         return server, candidate
     raise OSError(
-        f"No free port in {port}-{port + PORT_WALK_LIMIT - 1}; pass --port to choose another."
+        f"No free port in {port}-{last_port}; pass --port to choose another."
     ) from last
 
 
