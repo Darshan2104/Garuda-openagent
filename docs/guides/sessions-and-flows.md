@@ -1019,9 +1019,11 @@ the step) is **quarantined** when you resume: Garuda cannot prove that the
 step's harness is gone, so it never runs that step again and the flow cannot
 be resumed. The refusal (`flow.quarantined`) names the step and attempt, says
 what is uncertain and what to do: make sure nothing from the step still runs,
-inspect the workspace (`git status`), then start a new flow. Resume
-quarantines a step without a receipt even while its process still runs, so
-resume an unchecked flow only after its `garuda flow run` process has exited.
+inspect the workspace (`git status`), then start a new flow. A flow that is
+still running is never quarantined this way: while its own `garuda flow run`
+process holds its workspace lease, `garuda flow resume` from another terminal
+refuses with `flow.resume_in_progress`, names that process and changes
+nothing. Resume it once that process has finished or been stopped.
 An interruption between two steps leaves no such step, and resume continues.
 
 A checked flow runs each step in a supervised worker, so it can settle an
@@ -1123,7 +1125,8 @@ apply: it never runs checked flows.
 
 #### Usage limits in checked flows
 
-A Claude step of a checked flow (`--check`) that hits its usage limit stops
+A Claude step of a checked flow (`--check`, or `checks:` in `garuda.yaml`,
+which make every `flow run` checked) that hits its usage limit stops
 with `flow.quota_wait`, as it does without `--check`, and its stop records the
 reset Claude reported (`stop.cause.limit`). The attempt settles like any other
 checked attempt first: its worker and every descendant are proved closed, its
@@ -1148,11 +1151,6 @@ passed or no reported reset at all leaves the plain resumable `flow.quota_wait`
 stop, which `garuda flow resume` continues whenever you choose. An attempt
 whose process tree was not proved closed is quarantined as before
 (`flow.cleanup_unproved`) and never continued.
-
-`flow run` waits like this only when you gave `--check` on its command line. A
-flow checked only through `checks:` in `garuda.yaml` stops with
-`flow.quota_wait` and its resume checkpoint; `garuda flow resume FLOW_ID` then
-waits for the reset and continues it.
 
 If the waiting process stops (Ctrl-C, SIGTERM, a kill or a reboot), the flow
 stays stopped with `flow.quota_wait` and its resume checkpoint. `garuda flow

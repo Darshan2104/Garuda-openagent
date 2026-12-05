@@ -118,7 +118,7 @@ class FlowVerificationRecords:
             request = read_record(directory, RESUME_REQUEST)
         finally:
             os.close(directory)
-        if (request is None or set(request) != {"version", "checks", "request", "flow"}
+        if (request is None or set(request) - {"binding"} != {"version", "checks", "request", "flow"}
                 or not isinstance(request["checks"], list) or digest(request) != reference):
             raise CorruptRecord("original flow check request is missing or changed")
         return request
@@ -170,7 +170,7 @@ class FlowVerificationRecords:
                     continue
                 return None
             request = read_record(directory, RESUME_REQUEST)
-            if (request is None or set(request) != {"version", "checks", "request", "flow"}
+            if (request is None or set(request) - {"binding"} != {"version", "checks", "request", "flow"}
                     or not isinstance(request["checks"], list)
                     or digest(request) != meta["flow_resume_request"]):
                 raise CorruptRecord("original flow check request is missing or changed")

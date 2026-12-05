@@ -184,7 +184,8 @@ def _confinement(value, path) -> dict:
 
 
 def _harness(value, path) -> dict:
-    data = _mapping(value or {}, path, ("allowed_models", "max_parallel", "confinement",
+    # An empty entry (``claude:``) means no options; any other non-mapping refuses.
+    data = _mapping({} if value is None else value, path, ("allowed_models", "max_parallel", "confinement",
                                         "handshake_timeout_sec"))
     out: dict[str, Any] = {}
     if "confinement" in data:
@@ -611,7 +612,8 @@ def parse(data: Any, *, source: str = "") -> dict:
                        "(see `garuda config migrate`)", code="config.conflict")
     _mapping(data, "", ("version", "defaults", "harnesses", "roles", "flows", "checks",
                         "check_limits", "consults", "sessions", "approvals"))
-    if data.get("version") != VERSION:
+    # An integer only: ``true`` and ``1.0`` compare equal to 1 but are not a version.
+    if type(data.get("version")) is not int or data.get("version") != VERSION:
         _fail("version", f"must be {VERSION}", code="config.unsupported_version")
     out: dict[str, Any] = {"version": VERSION}
     if "defaults" in data:
@@ -686,10 +688,20 @@ def load_text(text: str, *, source: str = "") -> dict:
     """Parse YAML text safely (no tags, unique keys) and validate it."""
     import yaml
 
-    from garuda.agents.frontmatter import load_yaml_unique
+    from garuda.agents.frontmatter import (
+        MAX_ALIASES,
+        UnhashableKeyError,
+        alias_count,
+        load_yaml_unique,
+    )
 
     try:
+        if alias_count(text) > MAX_ALIASES:
+            _fail("", f"uses more than {MAX_ALIASES} YAML aliases")
         data = load_yaml_unique(text)
+    except UnhashableKeyError as exc:
+        _fail(exc.key_path if exc.key_path != "(top level)" else "",
+              f"a key must be a scalar, not a {exc.kind} (line {exc.line})")
     except yaml.YAMLError as exc:
         _fail("", f"not valid YAML: {exc}")
     return parse(data, source=source)
@@ -1118,7 +1130,9 @@ def migrate(settings: dict, existing: dict | None) -> dict:
 def semantic_diff(before: dict | None, after: dict) -> list[str]:
     """Leaf-level changes, as ``+ path: value`` / ``~ path: old -> new``."""
     def leaves(doc, prefix=""):
-        if isinstance(doc, dict) and doc:
+        if isinstance(doc, dict) and (doc or not prefix):
+            # An empty mapping is a leaf, except the whole document: an empty
+            # document has no leaves (not one named "").
             for key, value in doc.items():
                 yield from leaves(value, f"{prefix}.{key}" if prefix else key)
         else:

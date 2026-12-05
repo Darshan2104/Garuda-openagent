@@ -75,3 +75,17 @@ def test_partial_project_overlay_narrows_without_tripping_on_defaults():
         parse_project_orchestration(
             {"collection": {"budget": {"max_tokens_per_job": 1001}}}, orch
         )
+
+
+@pytest.mark.parametrize("ref", [["strong"], {"strong": 1}])
+@pytest.mark.parametrize("field", ["reasoning", "collection"])
+def test_an_unhashable_model_ref_is_a_config_error(ref, field):
+    bindings = {"default": {"reasoning": "strong", field: ref}}
+    with pytest.raises(ConfigError, match=f"model_bindings.default.{field}: must be an alias"):
+        parse_global_orchestration({**GLOBAL, "model_bindings": bindings})
+
+
+def test_an_unhashable_project_binding_is_a_config_error():
+    with pytest.raises(ConfigError, match="model_binding: must be an alias"):
+        parse_project_orchestration({"model_binding": ["default"]},
+                                    parse_global_orchestration(GLOBAL))

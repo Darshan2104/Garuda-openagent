@@ -80,9 +80,9 @@ def _metadata(data: bytes) -> tuple[list[str] | None, str]:
     if text.partition("\n")[0].rstrip() != "---":
         return [], "plain text; no structured fields mapped"
     match = _FRONTMATTER_RE.match(text)
-    if match is None or len(match.group(1)) > 16 * 1024:
+    raw = (match.group(1) or "") if match is not None else None
+    if raw is None or len(raw) > 16 * 1024:
         return None, "unknown: malformed or oversized front matter"
-    raw = match.group(1)
     import yaml
 
     from garuda.agents.resolve import _yaml

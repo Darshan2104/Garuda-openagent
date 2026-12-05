@@ -601,6 +601,12 @@ Click a problem to see the fix.
     to change configuration to fix a confinement refusal, use a new checked
     flow with the updated configuration.
 
+    The checks are bound to the exact bytes of the configuration files they
+    were resolved from, including the user `garuda.yaml`: any edit to one while
+    the flow is stopped (even adding an unused role) refuses the resume, and the
+    message names the file that changed. Restore its earlier contents and
+    resume again, or start a new flow under the new configuration.
+
 ??? question "A flow stops with `flow.review_invalid`"
 
     The review block must be plain lines: `verdict: approve` or
@@ -612,6 +618,16 @@ Click a problem to see the fix.
     only. A checked flow (`--check`) stopped this way resumes with
     `garuda flow resume FLOW_ID`, which runs the reviewer again on the same
     candidate.
+
+??? question "`garuda flow resume` refuses with `flow.resume_in_progress`"
+
+    The flow is still running: its own `garuda flow run` (or an earlier
+    `garuda flow resume`) process holds its workspace lease, and the refusal
+    names that process by pid. Nothing was written; the running step is not
+    quarantined. Wait for that process to finish, or stop it (Ctrl-C or
+    SIGTERM), then run `garuda flow resume FLOW_ID` again. On the dashboard the
+    same code means the dashboard is still running the flow or another resume
+    of it is unfinished.
 
 ??? question "`garuda flow resume` stops with `flow.stop_not_resumable`"
 
@@ -704,6 +720,7 @@ the same place means the harness failed without a numbered error.
 | `config.trust_requires_terminal` | `garuda config trust` or `garuda init --project` ran without an interactive terminal. Trust needs a yes typed in a terminal, so nothing was written (exit 2). | Run the command again in an interactive terminal; `--yes` does not apply to `--project`. |
 | `settings.invalid` | `garuda doctor` found an invalid value in `~/.agent/settings.yaml` (or `GARUDA_GLOBAL_SETTINGS`). Errors from every section are collected with the file, key and a hint; exit 1, and harness probes are skipped. | Fix the named key as the hint says, then rerun `garuda doctor`. |
 | `init.requires_confirmation` | `garuda init` had no terminal to confirm in and `--yes` was not passed, so the proposed `garuda.yaml` was not written (exit 2). | Run it in a terminal, or pass `--yes` to write it without asking. |
+| `init.model_unused` | `garuda init --model HARNESS=ID` named a harness that init did not find on `PATH` (with none found, only `native` is accepted), so nothing was written (exit 2). | Check the spelling against the `harnesses found` line, install the harness, or drop that `--model`. |
 | `mcp.config_invalid` | `garuda mcp list` or `garuda mcp trust` could not read an MCP config file; the message gives the same refusal `garuda run` would (exit 2). | Fix the config file named in the message; `garuda mcp list --no-connect` shows which files were found. |
 | `agent.untrusted_project_code` | A project MCP server is not trusted for this repository. An optional server is skipped with this warning; a run whose agent requires the server (or whose entry is marked required) is refused. | Review the server, then run `garuda mcp trust --workspace W NAME`. |
 | `agent.untrusted_project_language_server` | The project's `settings.yaml` sets `language_servers`, which Garuda reads only from the global settings file, so the entry was ignored. A warning. | Move the `language_servers` entry to `~/.agent/settings.yaml` if you want it. |
@@ -953,10 +970,11 @@ A step stop ends the run with `[garuda] flow stopped: ...`, exit 3 (143 after SI
 
 ### Flow resume and recovery
 
-`garuda flow resume FLOW` never replays a step that has a receipt. A flow run without `--check` resumes after any settled stop and runs the first step that has no finished receipt, with the current `garuda.yaml`. It refuses a step that was launched and never settled (`flow.quarantined`) and a reviewed step without an approval (`flow.review_unresolved`). A checked flow resumes only from these stops before its checks began: `flow.step_failed`, `flow.output_missing`, `flow.artifact_malformed`, `flow.artifact_too_large`, `flow.review_invalid`, `flow.interrupted`, `flow.step_deadline`, `flow.step_silent`, `flow.step_no_progress`, `flow.step_max_turns`, `flow.step_refused`, `flow.quota_wait`, `workspace.readonly_unenforced`, and a role refusal such as `role.start_failed`. It also continues a crashed attempt it can prove closed, and runs an interrupted check phase again. Every other checked stop refuses with `flow.stop_not_resumable`. Quarantined flows (`flow.cleanup_unproved`, `flow.evidence_incomplete`, `flow.evidence_unavailable`, `flow.step_backstop`) are never resumed. A dashboard-started flow resumes only from the dashboard.
+`garuda flow resume FLOW` never replays a step that has a receipt. A flow run without `--check` resumes after any settled stop and runs the first step that has no finished receipt, with the current `garuda.yaml`. It refuses a flow whose own process still runs (`flow.resume_in_progress`, nothing is written), a step that was launched and never settled (`flow.quarantined`) and a reviewed step without an approval (`flow.review_unresolved`). A checked flow resumes only from these stops before its checks began: `flow.step_failed`, `flow.output_missing`, `flow.artifact_malformed`, `flow.artifact_too_large`, `flow.review_invalid`, `flow.interrupted`, `flow.step_deadline`, `flow.step_silent`, `flow.step_no_progress`, `flow.step_max_turns`, `flow.step_refused`, `flow.quota_wait`, `workspace.readonly_unenforced`, and a role refusal such as `role.start_failed`. It also continues a crashed attempt it can prove closed, and runs an interrupted check phase again. Every other checked stop refuses with `flow.stop_not_resumable`. Quarantined flows (`flow.cleanup_unproved`, `flow.evidence_incomplete`, `flow.evidence_unavailable`, `flow.step_backstop`) are never resumed. A dashboard-started flow resumes only from the dashboard.
 
 | Code | Meaning | What to do |
 |---|---|---|
+| `flow.resume_in_progress` | `garuda flow resume` found the flow still running: its own process (named by pid) holds its workspace lease. Nothing was written and the running step was not quarantined. | Wait for that process to finish, or stop it, then resume again. |
 | `flow.stop_not_resumable` | The checked flow stopped before its checks with a code a resume does not continue; the message names it. | Start a new flow. |
 | `flow.recovery_required` | The flow is still recorded `running` (or `quarantined` in its check phase); its process may have been killed. | `garuda runtime recover --session FLOW`, then `garuda flow resume FLOW`. |
 | `flow.interrupted_unsettled` | A step was launched and never settled, and Garuda cannot prove its processes are gone; the message says what is uncertain. | Stop the named survivor or remove the named container and resume again; otherwise start a new flow. |

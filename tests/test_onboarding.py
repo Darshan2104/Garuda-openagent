@@ -301,6 +301,15 @@ def test_doctor_refuses_unreadable_global_settings(tmp_path, monkeypatch, capsys
                and str(path) in item["message"] for item in report)
 
 
+@pytest.mark.parametrize("key", ["load_project_tools", "trust_project_hooks"])
+def test_doctor_reports_a_trust_flag_that_is_not_a_boolean(tmp_path, monkeypatch, capsys, key):
+    Path(os.environ["GARUDA_GLOBAL_SETTINGS"]).write_text(f'{key}: "false"\n')
+    code, out = _main(monkeypatch, capsys, "doctor", "--workspace", str(tmp_path), "--json")
+    assert code == 1
+    assert any(item["code"] == "settings.invalid" and item["level"] == "error"
+               and f"{key}: must be true or false" in item["message"] for item in json.loads(out))
+
+
 def test_invalid_global_settings_prevent_harness_probes(tmp_path, monkeypatch, capsys):
     marker = tmp_path / "probed"
     command = tmp_path / "harness"
@@ -418,3 +427,33 @@ def test_init_declined_in_a_terminal_still_exits_zero(two_harnesses, monkeypatch
     code, out = _main(monkeypatch, capsys, "init", "--workspace", str(two_harnesses),
                       "--model", "fakea=m-exact")
     assert code == 0 and "not written" in out and not gy.user_path().exists()
+
+
+@pytest.mark.parametrize("value", ["fakea", "fakea=", "=m", "  =m"])
+def test_init_refuses_a_malformed_model_as_a_usage_error(two_harnesses, monkeypatch, capsys, value):
+    """`--model fakea` (no `=`) used to be dropped silently."""
+    from garuda.interfaces.main import build_parser
+
+    with pytest.raises(SystemExit) as stop:
+        build_parser().parse_args(["init", "--model", value])
+    assert stop.value.code == 2
+    assert "must be HARNESS=ID" in capsys.readouterr().err
+
+
+def test_init_refuses_a_model_for_a_harness_it_did_not_find(two_harnesses, monkeypatch, capsys):
+    """A typo'd harness used to be ignored, writing roles on the harness default."""
+    code, out = _main(monkeypatch, capsys, "init", "--workspace", str(two_harnesses),
+                      "--model", "fakx=m-exact", "--yes")
+    assert code == 2 and not gy.user_path().exists()
+    assert "init.model_unused" in out and "fakx" in out and "fakea, fakeb" in out
+
+
+def test_init_names_the_next_step_and_the_roles_that_need_confinement(
+        two_harnesses, monkeypatch, capsys):
+    code, out = _main(monkeypatch, capsys, "init", "--workspace", str(two_harnesses), "--yes")
+    assert code == 0
+    assert "next: `garuda doctor`" in out
+    # scout, planner and reviewer are no-edits roles on an ACP harness: they are
+    # refused at launch without a confinement image, so init says so first.
+    assert ("note: scout, planner, reviewer are no-edits roles; on fakea they run only with a "
+            "Docker confinement image (harnesses.fakea.confinement.image)") in out

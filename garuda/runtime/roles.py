@@ -214,12 +214,18 @@ def plan_role(resolved, catalog) -> RolePlan | None:
 
 
 def acp_permission(plan: RolePlan | None = None, *, mode: str | None = None,
-                   no_edits: bool = False, ceiling: str | None = None) -> str:
-    """Resolve ACP launch authority from the strictest run and role settings."""
+                   no_edits: bool = False, ceiling: str | None = None,
+                   requested: str | None = None) -> str:
+    """Resolve ACP launch authority from the strictest run and role settings.
+
+    ``requested`` is the user's own permission for a run with no role (the CLI's
+    ``--permission-mode``): it replaces that run's ``smart`` default. A role stays
+    the authority of a role run, so there it is ignored and only ``ceiling`` lowers it.
+    """
     if mode == "readonly" or no_edits or (plan and plan.write_policy == "no-edits"):
         return "readonly"
-    return min((plan.permissions if plan else None) or "smart", ceiling or "yolo",
-               key=PERMISSIONS.index)
+    own = plan.permissions if plan else requested
+    return min(own or "smart", ceiling or "yolo", key=PERMISSIONS.index)
 
 
 def step_allow_list(plan: RolePlan | None, *, no_edits: bool = False) -> tuple[str, ...]:

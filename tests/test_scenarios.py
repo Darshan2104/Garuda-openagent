@@ -1203,3 +1203,26 @@ def test_starter_cli_readiness_collision_refuses_before_admission(configured, mo
                              '--workspace', str(configured))
     assert code == 2 and row['error']['code'] == 'starter.not_ready'
     assert _snapshot(configured, SessionStore().root, gy.user_path().parent) == before
+
+
+def test_starter_run_help_describes_every_flag():
+    """Every `starter run` flag used to print with no help text at all."""
+    from garuda.interfaces.main import build_parser
+
+    parser = build_parser()
+    starter = next(a for a in parser._subparsers._group_actions[0].choices.values()
+                   if a.prog.endswith(' starter'))
+    run = starter._subparsers._group_actions[0].choices['run']
+    missing = [a.dest for a in run._actions if a.dest != 'help' and not a.help]
+    assert missing == []
+
+
+def test_starter_list_points_at_preview_when_one_needs_setup(capsys):
+    from garuda.interfaces.scenario_cli import render
+
+    row = {'id': 'x', 'title': 'X', 'readiness': {'status': 'ready', 'review_label': 'no review'}}
+    render([row])
+    assert '--preview' not in capsys.readouterr().out
+    render([row, {**row, 'readiness': {'status': 'needs-setup', 'review_label': 'no review'}}])
+    assert capsys.readouterr().out.splitlines()[-1] == (
+        'Run `garuda starter run <id> --preview` to see what a starter needs.')
