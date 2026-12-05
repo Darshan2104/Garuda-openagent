@@ -182,8 +182,23 @@ The confirmed transaction is one-shot:
 3. start the exact target executable found during the pre-check;
 4. persist the target segment and acknowledgement, then record its child;
 5. close the native source;
-6. send the bounded handoff package as the target's first prompt; and
-7. close and retire the target after its turn.
+6. send the bounded handoff package as the target's first prompt;
+7. close and retire the target after its turn; and
+8. record the session's workspace delta, so its changed files include what
+   the target changed.
+
+The recorded delta is cumulative from the session's start baseline: the
+native segment's files plus the target's. The native segment's own evidence
+(the handoff package and its baseline commit) stays as it was, and so does
+the session's recorded end state: the native self-check and verification ran
+on that tree, so the session brief keeps showing them as stale once the target
+has changed files, and a native resume after `garuda runtime recover` still
+refuses to carry the baseline over the target's changes. A failed
+delivery or a failed close records no new evidence. If recording the delta
+itself fails, the command still succeeds, prints
+`workspace evidence: unavailable (<error>)`, and stores the error as
+`workspace_delta_error`; the handoff isn't undone. A later successful
+recording clears that error.
 
 !!! warning "Acknowledgement is the point of no return"
     A failure **before** acknowledgement rolls back to the native source. A
@@ -287,6 +302,11 @@ are proven for the exact adapter version:
 Codex consult forwarding is proven only on adapter 2.1.1. Because two
 requirements are unknown, external harnesses can't start consults yet.
 They can still be consulted, and Garuda's native roles can consult any role.
+`garuda run` with an external role that has consult targets prints
+`[garuda] consult not offered: consult.transport_unsupported: <reason>` once at
+start, and `garuda sessions show` repeats it, so the unused grant is visible.
+Flow steps do not attach a consult host, so an ACP flow step with consult
+targets records and prints nothing.
 The opt-in check sends no prompt:
 
 ```bash

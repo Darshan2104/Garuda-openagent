@@ -2,7 +2,8 @@
 
 Runs one trivial prompt against an installed, user-authenticated harness and
 reports exactly what ran: harness id, binary path, adapter version probe,
-auth state, elapsed time, and the roundtrip outcome. Strict caps keep a smoke
+the adapter version reported at the handshake, the model that answered, auth
+state, elapsed time, and the roundtrip outcome. Strict caps keep a smoke
 test a smoke test: one prompt of fixed trivial text, a bounded deadline, and
 a fixture workspace far from any real checkout.
 
@@ -43,6 +44,8 @@ class LiveReport:
     ok: bool
     detail: str = ""
     skipped: bool = False
+    model: str | None = None
+    reported_version: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -56,7 +59,33 @@ class LiveReport:
             "ok": self.ok,
             "detail": self.detail,
             "skipped": self.skipped,
+            "model": self.model,
+            "reported_version": self.reported_version,
         }
+
+
+def _answering_model(events: list[Any], runtime: Any) -> str | None:
+    """The model that answered: the last ``usage_update`` naming one, else the
+    model option the adapter reported for the session, else ``None``."""
+    model: str | None = None
+    for event in events:
+        if event.kind.value != "message":
+            continue
+        payload = event.payload
+        if payload.get("acp_update") != "usage_update":
+            continue
+        usage = payload.get("usage")
+        if isinstance(usage, dict):
+            named = usage.get("model")
+            if isinstance(named, str) and named:
+                model = named
+    if model is not None:
+        return model
+    for option in runtime.negotiated_session().get("config_options", []):
+        if option.get("id") == "model" or option.get("category") == "model":
+            current = option.get("current")
+            return current if isinstance(current, str) and current else None
+    return None
 
 
 def selected_harnesses() -> list[str]:
@@ -128,6 +157,7 @@ async def run_smoke(
                 if event.kind.value == "message"
             ]
             ok = any(text.strip() for text in response)
+            reported = runtime.reported_adapter_version
             return LiveReport(
                 harness=runtime_id,
                 binary=resolved,
@@ -138,6 +168,8 @@ async def run_smoke(
                 events=len(events),
                 ok=ok,
                 detail="response observed" if ok else "no response event observed",
+                model=_answering_model(events, runtime),
+                reported_version=None if reported == "unknown" else reported,
             )
         finally:
             await runtime.close()

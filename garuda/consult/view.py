@@ -147,3 +147,13 @@ def line(rows: list[dict]) -> str:
     info = summary(rows)
     parts = ", ".join(f"{n} {status.replace('_', ' ')}" for status, n in info["by_status"].items())
     return f"consults: {info['count']} ({parts})"
+
+
+def shown_line(text: str | None, exposure) -> str:
+    """The ``sessions show`` consults value: the line (or ``none``), plus why the consult tool
+    was not offered when the role's grant was inert (#655)."""
+    shown = text or "none"
+    if isinstance(exposure, dict) and exposure.get("exposed") is False:
+        shown += (f" (consult not offered: {exposure.get('code') or UNKNOWN}: "
+                  f"{exposure.get('reason') or UNKNOWN})")
+    return shown

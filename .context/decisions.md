@@ -389,7 +389,8 @@ tracked by the broker from the handshake on, #691), and `None` otherwise ("not
 recorded": native runs, pre-#691 sessions, an ACP run that failed before its
 handshake). A host ACP run's usage-ledger rows are keyed by the discovered
 adapter version, or by the handshake's reported version when discovery has none
-(`unknown`, e.g. opencode with no `version_pattern`). Mode/option proofs and
+(`unknown`: a harness whose manifest has no `version_pattern`,
+e.g. goose, cursor or pi, or a failed probe). Mode/option proofs and
 `role.adapter.version` still use the discovered version: a reported version is
 not proof for option support.
 
@@ -2550,6 +2551,11 @@ Architecture, decisions, discoveries, and conventions are committed. Current tas
 - Missing binaries produce explicit per-harness skipped reports so an `all`
   sweep remains attributable without turning local installation gaps into
   product failures. The opt-in gate remains absent from CI.
+- (#651, 2026-12-04) The report's `model` comes from the turn's observed
+  `usage_update` first, then the adapter's session model option; it is never
+  guessed from the manifest or a requested model. `reported_version` (handshake
+  `agentInfo.version`) stays separate from the discovery `version`. Unknown
+  values stay `None`, and no extra prompt is sent to learn them.
 
 ## 2026-09-26 — Harness matrix is a persisted eval artifact
 
@@ -6208,6 +6214,82 @@ gateway does; its dry proof is memoized per flow state and journal size for 5 s.
 Not detected (documented): a worker that escapes lineage (`env -i`, `sudo`,
 `systemd-run`, a container it starts itself with `docker run -d`).
 
+## 2026-12-04: The opencode builtin manifest discovers its version (#651, #654)
+
+`garuda/acp/builtin/opencode.json` now has the anchored `version_pattern`
+`^(?:opencode )?v?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?)` for `opencode --version`
+(accepting `2.3.2`, `v2.3.2` and `opencode 2.3.2`), so `runtime list`,
+`role.adapter.version` and host ledger rows carry the discovered version rather
+than `unknown`. Unrecognised output still yields `unknown`. No
+`PROVEN_OPTIONS[(opencode, *)]` entry is added: opencode roles still refuse
+`model_id`/`effort` (`role.options_unproven`), now naming the real version. The
+discovery probe timeout stays at 10 s.
+
+## 2026-12-04: Flow run/resume lines name the attempt (#661)
+
+`garuda flow run` and `garuda flow resume` print every receipt of the flow, so a
+retried or resumed step printed `build: stopped` and `build: done` with nothing
+to tell them apart. Each line is now `[garuda] {step} (attempt {n}): {status}`.
+A resume also marks the attempts that existed before it started with
+`(earlier run)`. Receipts carry no run id, so the CLI decides this from the
+receipts it reads before calling resume, and the receipt schema does not change.
+If that read fails, no attempt gets the marker, and resume reports the store
+error as before. The final JSON line and `flow show` are unchanged.
+
+## 2026-12-04: A flow's starter result points at its artifacts, not a stored summary (#661)
+
+A flow parent session never stores a `final_message`, yet `starter result`
+reported `output.scope: stored-summary` with `text: null`. For `kind == "flow"`
+the output is now `{text: null, scope: "artifacts", may_be_clipped: false,
+pointer: {field: "artifacts", command: "garuda flow show FLOW_ID"}}`; withheld
+output stays `scope: "withheld"` with no text and no pointer. Text is not filled
+from the last step's `final_message`: that needs an extra child-session read, is
+ambiguous under paging and parallel members, needs per-step withheld handling,
+and the step content is already in the same row's validated `artifacts[]`. A
+stray `final_message` on a flow parent is never surfaced. Single-session output
+is unchanged.
+
+## 2026-12-04: A serve job whose run is unsuccessful ends `failed` (#657)
+
+`JobManager` sets `failed`, not `succeeded`, when the runner returns a result
+with `success=False`; `job.result` is kept so `result` still returns
+`final_message` and `turns`. `error` is this run's `SESSION_END` reason (with its
+error text), else result metadata `error_code` / `spend_limit`, else the first
+line of the final message, else a fixed string, so it is never empty. Only
+events appended during the run are read, because dashboard chat turns share one
+event store. `status` gains `success` (`null` until done). The change applies to
+dashboard chat-turn jobs too, which use the same `JobManager`; a chat turn emits no
+`SESSION_END` of its own, so its reason comes from result metadata or the final
+message. A `SESSION_END` reason is flattened to one line of at most 500 characters.
+
+## 2026-12-04: Restricted-serve launch overrides use `serve.launch_override_refused` (#657)
+
+On a `garuda serve` started with `--allow-agent` or `--permission-ceiling`, a
+request whose `workspace`, `workspace_kind`, `docker_host`, `docker_image`,
+`mcp_config` or `agents_dir` differs from the configured value is now refused
+with `serve.launch_override_refused` instead of `agent.inline_over_http`. It is
+still `SelectionRefused`, so still JSON-RPC -32602 with `error.data.code`, and
+the message text is unchanged. `agent.inline_over_http` now means only that a
+request tried to supply a definition (`agent_file`, `agent_spec`, `definition`
+or a non-string `agent`), which every server refuses. `agents_dir` counts as a
+launch setting: it sits in the same check, an unrestricted server accepts it,
+repeating the configured value is accepted, and the docs already list it among
+launch settings. Clients matching the old code for launch overrides must switch.
+
+## 2026-12-04: An inert consult grant is reported, not silent (#655)
+
+When an ACP role has consult targets but the consult tool is not offered (the
+adapter identity is unproven, or the run is confined and the host consult socket
+is skipped), `run_acp_task` calls `garuda.consult.handshake.record_exposure`
+once after start. It prints one stderr notice,
+`[garuda] consult not offered: consult.transport_unsupported: <reason>`, and
+records `consult_exposure: {exposed, code, reason}` in session meta. It also
+records `{exposed: true}` when the tool is offered, so a resumed session's
+earlier refusal is replaced. A confined run reuses `consult.transport_unsupported`
+and adds its own reason; no new code. The rules for which adapters are exposed
+are unchanged. The read model's `consults.line` is unchanged, and the exposure is
+a sibling field, `consults.exposure`. `sessions show` appends it to the text line.
+
 ## 2026-12-04: Dual-model reports refuse external-harness sessions by name (#659)
 
 `garuda eval dual-model report` reads native sessions only. A session whose
@@ -6290,3 +6372,20 @@ let through, is now refused; use a native role or drop `--role`.
 The same refusal applies after the role's fallback choice: a role whose
 primary is the `--as` runtime but whose chain takes another harness (the primary
 skipped as logged out, say) is refused too, since the run would still go to `--as`.
+
+## 2026-12-05: A confirmed handoff records the session's cumulative workspace delta
+
+`garuda runtime handoff --confirm` runs `finish_session_evidence` after the
+target closes cleanly, as `run_acp_task` does after `close()` (#654). It diffs
+against the session's start baseline, so `delta_changed` becomes the session's
+cumulative delta (native plus target); no per-segment baseline is introduced,
+and the native segment's handoff evidence is left alone. The step keeps the
+session's `final_workspace_state` as the native segment recorded it rather
+than the post-target tree: the native self-check and verification ran on that
+tree, so the brief must keep judging them stale, and a native resume after
+recovery keeps refusing to carry the baseline over the target's changes.
+A successful recording clears an earlier `workspace_delta_error`. A failed delivery or
+close raises before this step and claims nothing. Ownership and
+`target_state` are already durable, so an evidence failure is reported and
+stored as `workspace_delta_error`, never raised. Session `status` settling is
+not changed here.

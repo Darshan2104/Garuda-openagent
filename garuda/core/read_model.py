@@ -1012,7 +1012,7 @@ def session(store, session_id: str, *, queue=None) -> dict:
 
     consults = conversation.consult_rows(store, session_id, meta)
     row["consults"] = {"summary": view.summary(consults), "line": view.line(consults),
-                       "entries": consults}
+                       "entries": consults, "exposure": meta.get("consult_exposure")}
     try:
         from garuda.core.artifact_read_model import project_session_artifacts
 

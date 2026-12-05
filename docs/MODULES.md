@@ -1117,7 +1117,8 @@ labeled simulated, support needs zero failures plus a PASS; per-adapter JSON
 reports; the shared lifecycle itself lives in `garuda/runtime/conformance.py`).
 `live_harness.py` (P1.11: opt-in single-prompt smoke runs against installed
 harnesses with exact reporting, fixture workspaces, fake-agent script path
-so linked checkouts work; CI never sets the gate variable).
+so linked checkouts work; the report names the answering model and the
+handshake-reported adapter version; CI never sets the gate variable).
 `harness_matrix.py` (P1.12: model × harness comparison fed by real eval runs,
 unknown costs/completions kept unknown, true medians, validated ingestion,
 hashed prompts, per-cell trial counts, and handoff rates).

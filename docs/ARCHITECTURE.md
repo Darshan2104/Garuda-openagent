@@ -778,6 +778,7 @@ fastest way to learn the system.
    `starter result` extends the shared read model with bounded selected-record
    coverage and historical artifact validation, without active-process or Git
    probes. Missing evidence remains unknown; review never becomes verification.
+   A flow's output points at its artifacts instead of claiming a stored summary.
    Work can continue only through an explicit validated launch command.
    `scenarios/service.py` projects starter readiness from that same static
    resolution, using `setup_view.configuration` and the existing review predicate.
