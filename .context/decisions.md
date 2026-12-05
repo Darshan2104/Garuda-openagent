@@ -1,5 +1,24 @@
 # Durable decisions
 
+## 2026-12-06 — `--permission-mode` sets a role-less ACP run; `--mcp-config` refuses on ACP (#661)
+
+A `garuda run` on an ACP harness with no role takes its permission from an
+explicit `--permission-mode` (default `smart`), as cli.md documents and as the
+OpenCode guide (`--runtime opencode --permission-mode auto`) requires. Before, the
+flag reached `run_acp_task` only as a ceiling over the `smart` default, so it
+could only lower the run. A role run is unchanged: the role's `permissions` stay
+the authority and the flag may only lower them (`acp_permission(requested=)` is
+ignored when a role exists). The dashboard and SDK ceilings are unchanged.
+
+An ACP `garuda run` (foreground or `--bg` admission) with `--mcp-config` now
+refuses before launch, as the SDK's `sdk.options_unsupported` does: Garuda does
+not forward MCP servers to an external harness, so the explicit config and any
+required server in it were dropped silently. A stdio MCP entry with no `command`
+is malformed configuration (`mcp.config_invalid` when required, skipped when
+optional) instead of failing at launch with `PermissionError: ''`.
+`garuda runtime support --session` resolves a session name in the current
+project (after an exact id, before a prefix), like `sessions show`.
+
 ## 2026-11-28 — Owned flows run step `retries`; parallel groups stay CLI-only
 
 **Retries.** A dashboard-owned flow without checks (owned start and owned resume)

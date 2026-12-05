@@ -140,8 +140,8 @@ history, so both refuse it with `fork.source_not_native`.
     | `--agent-file PATH` | Select a definition file for a run or chat without changing its trust. For an ACP role, the same [role agent projection](../guides/configuration.md#a-roles-agent) applies. The `agent` inspection commands also accept a path |
     | `--agents-dir DIR` | Profiles directory to use instead of `.agent/agents` and `.garuda/agents` (built-ins still apply) |
     | `--mode MODE` | `interactive` (default), `readonly`, `eval`, or `rigorous` (`standard` = `interactive`) |
-    | `--permission-mode MODE` | `smart`, `readonly`, `auto`, or `yolo`; overrides the mode and profile |
-    | `--mcp-config PATH` | Explicit MCP config (skips discovery and merge) |
+    | `--permission-mode MODE` | `smart`, `readonly`, `auto`, or `yolo`; overrides the mode and profile. With a role, it can only lower the role's `permissions` |
+    | `--mcp-config PATH` | Explicit MCP config (skips discovery and merge). Native runs only: an ACP run refuses it |
     | `--load-project-tools` | Import `.agent/tools/*.py` (runs repository code) |
     | `--runtime ID` | A trusted runtime ID or alias. Naming one, including `native`, pins it; omit the flag to let routing rules choose (native is the default) |
 

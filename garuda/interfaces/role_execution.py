@@ -14,7 +14,7 @@ from garuda.core.events import EventStore
 
 
 def acp_limit_refusal(args, runtime_id: str) -> str | None:
-    """Why a run limit cannot be enforced on the ACP runtime, else None.
+    """Why a run limit or option cannot be enforced on the ACP runtime, else None.
 
     Shared by the foreground run and `--bg` admission (#712), so a queued
     run is refused immediately with the same message a foreground run gives.
@@ -35,6 +35,13 @@ def acp_limit_refusal(args, runtime_id: str) -> str | None:
     if deadline is not None and not (math.isfinite(deadline) and deadline > 0):
         return ("--deadline-sec must be a finite number of seconds > 0 on the "
                 f"ACP runtime '{runtime_id}'")
+    if getattr(args, "mcp_config", None):
+        # The harness gets no MCP servers from Garuda, so an explicit config
+        # (and any required server in it) would be dropped silently (#661),
+        # as the SDK's `sdk.options_unsupported` refusal says.
+        return (f"--mcp-config cannot be applied on the ACP runtime '{runtime_id}': "
+                "Garuda does not forward MCP servers to an external harness. Configure "
+                "them in the harness, use --runtime native, or leave it unset")
     return None
 
 

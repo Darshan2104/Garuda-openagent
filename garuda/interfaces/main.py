@@ -2712,9 +2712,10 @@ async def _run_runtime_command(args) -> int:
             if command == "support":
                 from garuda.core.session_records import BoundedSessionRecords
 
+                # A session name is looked up in the current project (#661).
                 session_id = BoundedSessionRecords(
                     store.root, byte_budget=16 * 1024 * 1024
-                ).resolve_ref(args.session)
+                ).resolve_ref(args.session, workspace=os.getcwd())
             else:
                 try:
                     session_id = store.resolve(args.session)
@@ -3089,6 +3090,9 @@ async def run_acp_command(args, task: str, catalog) -> int:
             approval=deny_all if no_edits else interactive_approval(),
             mode=getattr(args, "mode", None),
             no_edits=no_edits,
+            # An explicit --permission-mode sets a role-less run's permission;
+            # a role stays the authority and the flag may only lower it.
+            permission=getattr(args, "permission_mode", None),
             permission_ceiling=getattr(args, "permission_mode", None),
             emit=held.append if no_edits else print,
             format_event=_acp_event_json if json_output else None,
