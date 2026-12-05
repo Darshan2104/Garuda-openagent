@@ -306,7 +306,7 @@ def test_the_worker_log_is_bounded(tmp_path):
 def _proc_state(pid):
     try:
         text = Path(f"/proc/{pid}/stat").read_text()
-    except FileNotFoundError:
+    except (FileNotFoundError, ProcessLookupError):  # reaped mid-read raises ESRCH (#921)
         return None
     return text[text.rfind(")") + 2:].split()[0]
 

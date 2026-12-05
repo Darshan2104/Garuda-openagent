@@ -101,8 +101,11 @@ def _wait_for(path: Path, proc, timeout=60):
 
 def _wait_dead(pid, timeout=20):
     deadline = time.monotonic() + timeout
-    while Path(f"/proc/{pid}").exists():
-        status = Path(f"/proc/{pid}/status").read_text() if Path(f"/proc/{pid}/status").exists() else ""
+    while True:
+        try:  # the process can be reaped between the probes (#921)
+            status = Path(f"/proc/{pid}/status").read_text()
+        except (FileNotFoundError, ProcessLookupError):
+            return
         if "State:\tZ" in status:
             return
         assert time.monotonic() < deadline, f"pid {pid} survived"

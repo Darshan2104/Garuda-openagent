@@ -185,13 +185,16 @@ def _wait_gone(pid, timeout=30.0):
 
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
+        # The process can vanish between any two probes; reading the stat file of
+        # a reaped process raises ESRCH (#921). Gone at any step is what we wait for.
         try:
             os.kill(pid, 0)
-        except ProcessLookupError:
+            with open(f"/proc/{pid}/stat") as handle:
+                state = handle.read().rsplit(")", 1)[1].split()[0]
+        except (ProcessLookupError, FileNotFoundError):
             return
-        with open(f"/proc/{pid}/stat") as handle:
-            if handle.read().rsplit(")", 1)[1].split()[0] in {"Z", "X"}:
-                return
+        if state in {"Z", "X"}:
+            return
         time.sleep(0.1)
     raise AssertionError(f"pid {pid} still alive ({owner_liveness({'pid': pid})})")
 
@@ -357,3 +360,43 @@ def test_a_live_flow_owner_is_never_recovered(flow_owner, monkeypatch, capsys):
         proc.send_signal(signal.SIGTERM)
         proc.communicate(timeout=120)
     assert proc.returncode == 143
+
+
+@pytest.fixture
+def sleeper():
+    proc = subprocess.Popen(["sleep", "60"])
+    yield proc
+    if proc.poll() is None:
+        proc.kill()
+        proc.wait()
+
+
+def test_wait_gone_counts_a_process_reaped_while_its_stat_is_read_as_gone(sleeper, monkeypatch):
+    """#921: reading /proc/<pid>/stat raises ESRCH once the process is reaped."""
+    real_open = open
+
+    def open_then_reap(path, *args, **kwargs):
+        handle = real_open(path, *args, **kwargs)
+        sleeper.kill()
+        sleeper.wait()
+        return handle
+
+    monkeypatch.setattr(sys.modules[_wait_gone.__module__], "open", open_then_reap, raising=False)
+    _wait_gone(sleeper.pid, timeout=5)
+
+
+def test_wait_gone_counts_a_process_reaped_after_the_kill_probe_as_gone(sleeper, monkeypatch):
+    real_kill = os.kill
+
+    def probe_then_reap(pid, sig):
+        real_kill(pid, signal.SIGKILL)
+        sleeper.wait()
+
+    monkeypatch.setattr(os, "kill", probe_then_reap)
+    _wait_gone(sleeper.pid, timeout=5)
+
+
+def test_wait_gone_fails_on_a_process_still_alive_at_the_timeout(sleeper):
+    with pytest.raises(AssertionError, match=f"pid {sleeper.pid} still alive"):
+        _wait_gone(sleeper.pid, timeout=0.3)
+    assert sleeper.poll() is None
