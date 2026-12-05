@@ -1067,6 +1067,10 @@ mid-publication shows its previous version, or with none is listed under
 reported unreadable rather than read. `/api/runs/<id>/buffers` and
 `/api/memory/proposals` take `limit` (default 200, at most 1000) and report
 `total`; `/api/runs/<id>/raw` refuses a document over 16 MiB with `413 too_large`.
+Every list route reads `limit` the same way: an integer >= 1, and anything else
+(`0`, a negative number or a non-integer) is `400 invalid_request` rather than an
+empty page or an ignored value. `/api/inbox` returns every pending approval
+unless `limit` caps the rows (longest waiting first); its `total` counts them all.
 
 **Runtime discovery.** `/api/runtimes`, `/api/runtimes/<id>` and
 `/api/providers` share one harness discovery for 30 seconds, so moving between

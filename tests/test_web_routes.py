@@ -206,7 +206,6 @@ def test_run_list_filters(ctx, store):
 def test_the_limit_is_clamped_and_a_bad_limit_is_a_400(ctx, store):
     _finished_session(store, "one1")
     assert body(call(ctx, "/api/runs", query="limit=999999"))["limit"] == reads.MAX_LIMIT
-    assert body(call(ctx, "/api/runs", query="limit=0"))["runs"] == []
     response = call(ctx, "/api/runs", query="limit=abc")
     assert response.status == 400
     assert body(response)["error"]["code"] == "invalid_request"
@@ -361,6 +360,21 @@ def test_session_api_transports_spend_snapshot(ctx, store, path):
     assert spend["scope"] == "native_run_tree" and spend["cost_usd"] == "unknown"
     assert spend["cost_unknown_calls"] == 1 and spend["prior_spend_unknown"] is True
     assert spend["inherited"]["source"] == "unavailable"
+
+
+@pytest.mark.parametrize("path", [
+    "/api/sessions", "/api/runs", "/api/inbox", "/api/memory/proposals",
+    "/api/runs/lim1/events", "/api/runs/lim1/buffers",
+])
+@pytest.mark.parametrize("query", ["limit=0", "limit=-1", "limit=abc", "limit=1.5"])
+def test_every_list_endpoint_refuses_a_bad_limit_alike(ctx, store, path, query):
+    """`/api/runs?limit=0` was an empty page and `/api/inbox?limit=x` ignored the value,
+    while `/api/sessions` refused both: every list endpoint now answers a 400."""
+    store.begin("lim1", task="t", model="m", agent="build", workspace="/tmp")
+    response = call(ctx, path, query=query)
+    assert response.status == 400, (path, query, response.status)
+    assert body(response)["error"]["message"] == "`limit` must be an integer >= 1."
+    assert call(ctx, path, query="limit=1").status == 200
 
 
 @pytest.mark.parametrize("query", ["limit=0", "limit=-1", "limit=abc"])

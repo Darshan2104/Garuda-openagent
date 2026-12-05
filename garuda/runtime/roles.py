@@ -467,3 +467,19 @@ def check_mode(runtime_id: str, required: str, reported: str | None, *,
                       f"{runtime_id} {adapter_version} {found}; this run allows "
                       f"permissions: {required} at most (run permissions: {permission})"
                       f"{remedy}")
+
+
+def require_acp_workspace_kind(runtime_id: str, workspace_kind: str | None) -> None:
+    """Refuse a non-local ``--workspace-kind`` for a named external (ACP) harness.
+
+    An ACP harness runs on the host in the user's checkout; it never enters a
+    Docker, sandbox, tmux or remote workspace. Without this a `--runtime` run
+    dropped the requested kind and ran on the host. A role run refuses the same
+    request through :meth:`RolePlan.require_workspace_kind`, with the same code.
+    """
+    if (workspace_kind or "local") != "local":
+        raise RoleRefused(
+            "role.workspace_unsupported",
+            f"runtime {runtime_id} is an external harness, "
+            f"which cannot run in a {workspace_kind} workspace",
+        )

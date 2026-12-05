@@ -903,7 +903,8 @@ An ACP role selected through `--role` or `defaults.role` requires
 `--workspace-kind local` (the default). With another workspace kind, its
 ACP harness is not used: a configured `fallback:` entry that is native may
 run, and a role without one refuses with `role.workspace_unsupported` before
-starting. For read-only ACP roles, configure
+starting. A run that names an ACP harness with `--runtime` refuses another
+workspace kind the same way, with the same code, rather than running on the host. For read-only ACP roles, configure
 [Docker confinement](safety-and-workspaces.md#read-only-external-harnesses-run-in-docker)
 in the user file.
 
