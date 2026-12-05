@@ -12,7 +12,6 @@ import os
 
 from garuda.core.events import EventStore
 
-
 #: Run modes whose completion gates exist only in the native loop. On an ACP
 #: harness they would be silently dropped, so the CLI refuses them as the SDK
 #: does (``sdk.options_unsupported``).
