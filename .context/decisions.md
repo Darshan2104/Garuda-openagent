@@ -6320,7 +6320,9 @@ in-repo caller prints it.
 
 After `garuda runtime handoff --confirm`, a delivered turn and a clean target
 close set the session to `status: completed`, `verified: false`,
-`state: finished(success=True)`. This happens whatever the native source's own
+`state: finished(success=True)`, provided its workspace delta was recorded or
+is not attributable; an evidence failure settles `failed` instead (see the
+#928 entry). This happens whatever the native source's own
 result was. A source that had ended `success` also reads `completed` and
 unverified, because the target has acted since any earlier verification. The
 source's terminal facts (status, outcome, any stop reason or error code, and
@@ -6398,3 +6400,23 @@ whenever the leaf is present (#929, follow-up to #656 / PR #911). An agent that
 drops an inherited schema with `output: {schema: null}` is accepted on an
 external harness. `ResolvedAgent.leaves` still records the null override, since
 inheritance, provenance, `garuda agent show` and digests rely on it.
+
+close records no evidence and claims nothing. An evidence failure is reported,
+never raised; since #928 it settles the session `failed` (see that entry).
+
+
+## 2026-12-05: A handoff whose workspace evidence fails settles `failed` (#928)
+
+`garuda runtime handoff --confirm` now records the session's workspace delta
+after the target closes cleanly and **before** settling the session, as
+`run_acp_task` records its delta before its settle. When recording raises, the
+session settles `status: failed`, `verified: false`,
+`state: finished(success=False)`, `workspace_delta_error: <ExcType>`, with
+final message `Handoff failed: authoritative workspace delta could not be
+recorded (<ExcType>).` (the wording native `run`/`chat` use). A
+non-attributable delta is not an error, so it settles `completed`, matching
+`run --runtime`. The status, the error and `target_state: closed` ride in the
+same `record_handoff` write, and `handoff.source_outcome` is kept in both
+cases. Ownership and the transaction are unchanged; the failure is printed,
+never raised, and the command still exits 0 because the handoff itself is
+durable.

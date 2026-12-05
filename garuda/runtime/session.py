@@ -194,3 +194,33 @@ def load_unified(meta: dict[str, Any]) -> UnifiedSession:
         handoff=handoff,
         legacy={k: v for k, v in meta.items() if k not in ("runtime_segments", "baseline", "handoff")},
     )
+
+
+def external_runtime_id(meta: dict[str, Any]) -> str | None:
+    """Return the external (ACP) harness id when the session's active runtime is external, else None.
+
+    The last runtime segment decides; metadata written before segments existed
+    falls back to an ``acp:<harness>[/<model>]`` model prefix. A harness whose id
+    was not recorded is named by ``agent``, else ``"unknown"``. Never raises.
+    """
+    if not isinstance(meta, dict):
+        return None
+    segments = meta.get("runtime_segments")
+    last = (
+        segments[-1]
+        if isinstance(segments, list) and segments and isinstance(segments[-1], dict)
+        else None
+    )
+    model = meta.get("model")
+    if last is not None:
+        if last.get("kind") != "acp":
+            return None
+        runtime = last.get("runtime_id")
+    elif isinstance(model, str) and model.startswith("acp:"):
+        runtime = model[len("acp:"):].split("/", 1)[0]
+    else:
+        return None
+    if not isinstance(runtime, str) or not runtime:
+        agent = meta.get("agent")
+        runtime = agent if isinstance(agent, str) and agent else "unknown"
+    return runtime
