@@ -520,7 +520,8 @@ capacity:
 - A runtime with no entry isn't limited. Only the global settings file can set
   this. The same ceiling can be written as `harnesses.<id>.max_parallel` in
   your own `garuda.yaml`; `capacity` wins when both exist, and a project file
-  can set neither.
+  can change neither (a lower project `max_parallel` shows only in
+  `garuda config show`). See [`harnesses`](../reference/configuration.md#harnesses) in the reference.
 - A runtime alias shares its target's limit and queue.
 - Background runs fix their effective `garuda.yaml` role before they queue. A
   role with a dynamic `fallback` chain is refused by `garuda run --bg` (run it
@@ -573,6 +574,9 @@ unchanged beside it.
 - A **project** file `garuda.yaml` at the repository root may add checks and
   flows and narrow your roles.
 
+This section explains the file; the [Configuration reference](../reference/configuration.md) lists every
+key with its type, default, allowed values and how the two files combine.
+
 `garuda init` proposes a user file (`--project`: a project file with checks
 from marker files), `garuda config show` prints the effective configuration
 and where each value came from, and `garuda config show --flow NAME` prints a
@@ -617,14 +621,16 @@ command line):
 The file is strict: unknown or duplicate keys, YAML tags, values out of range
 and an `authority` key are refused with the full path of the value, before
 anything starts. A `settings.yaml` key such as `routing` in a `garuda.yaml`, a
-`max_parallel` that disagrees with `capacity`, or a `--runtime` that
+`max_parallel` of yours that disagrees with `capacity`, or a `--runtime` that
 contradicts the selected role is refused as `config.conflict`. A `version`
 other than `1` is `config.unsupported_version`.
 
 ### Keys and values
 
 Role, flow, harness and step names are lowercase letters, digits, `-` and `_`,
-starting with a letter or digit, at most 48 characters.
+starting with a letter or digit, at most 48 characters. This table is a
+summary; the [Configuration reference](../reference/configuration.md) has every key, including each
+step, `limits` and `long_run` key.
 
 | Key | Values | Notes |
 |---|---|---|
@@ -657,7 +663,7 @@ starting with a letter or digit, at most 48 characters.
 
 A flow step has a `role` or a `parallel` list of roles, and may name
 `inputs` and `outputs` (artifact types), `write_policy: no-edits`, a `review`
-and `retries` (0 to 10). Every input must be an output of an earlier step;
+and `retries` (0 to 10) (every step key: [`flows`](../reference/configuration.md#flows)). Every input must be an output of an earlier step;
 after a parallel group, a step receives every member's artifact of that type.
 An input is a type (`notes`: the latest earlier one) or a mapping that names
 its producer, `{type: notes, from: scout-api}`, where `from` is an earlier step
@@ -715,7 +721,8 @@ flows:
 ### Step limits
 
 A step, or a flow as the default for all its steps, may set `limits` in whole
-minutes, so a long step cannot hang the flow:
+minutes, so a long step cannot hang the flow (ranges and defaults:
+[`flows`](../reference/configuration.md#flows)):
 
 ```yaml
 flows:
@@ -747,7 +754,7 @@ no deadline and no silence watchdog, as before.
 
 An external (ACP) step, or a flow as the default for its ACP steps, may set
 `long_run` to run over many turns in one step (whole numbers; `{}` takes every
-default):
+default; ranges: [`flows`](../reference/configuration.md#flows)):
 
 ```yaml
       - id: build
@@ -783,7 +790,8 @@ This covers background and dashboard flow steps, whose approvals are answered
 outside the terminal. A step started from the dashboard in the foreground waits
 on the dashboard's own 5-minute timeout instead. It is whole seconds from 30 to 86400 (24 hours), and the
 default is 300. A project file may only lower it: a project value at or above
-yours (or above the default, if you set none) is ignored.
+yours (or above the default, if you set none) is ignored. See
+[`approvals`](../reference/configuration.md#approvals).
 
 ### Worktree isolation
 
@@ -829,7 +837,8 @@ checks:
   groups and `retries`.
 - A project file's checks run only after `garuda config trust`.
 
-See [Verification](sessions-and-flows.md#verification).
+See [Verification](sessions-and-flows.md#verification) and
+[`checks`](../reference/configuration.md#checks) in the reference.
 
 ### Check time limits
 
@@ -852,7 +861,8 @@ the key it tried to raise). A check that runs out fails as timed out; a check
 phase that runs out stops verification with `verification.phase_timeout`. The
 limits are part of the flow's frozen check request, so `flow resume` runs the
 original checks under the limits they started with. Which checks run, and the
-trust a project's checks need, are unchanged.
+trust a project's checks need, are unchanged. See
+[`check_limits`](../reference/configuration.md#check_limits).
 
 ### Harness startup timeout
 
@@ -903,7 +913,8 @@ An ACP role selected through `--role` or `defaults.role` requires
 `--workspace-kind local` (the default). With another workspace kind, its
 ACP harness is not used: a configured `fallback:` entry that is native may
 run, and a role without one refuses with `role.workspace_unsupported` before
-starting. For read-only ACP roles, configure
+starting. A run that names an ACP harness with `--runtime` refuses another
+workspace kind the same way, with the same code, rather than running on the host. For read-only ACP roles, configure
 [Docker confinement](safety-and-workspaces.md#read-only-external-harnesses-run-in-docker)
 in the user file.
 
@@ -1216,5 +1227,7 @@ step also cannot remove its role's no-edits restriction. Project roles and steps
 can narrow editable roles to no-edits.
 
 Flow step IDs must be unique after unnamed steps receive `ROLE-N` (or
-`group-N`) IDs, where `N` is their one-based position. A collision with an
-explicit ID refuses configuration before any step launches.
+`group-N`) IDs, where `N` is their one-based position; a role name too long
+for the 48-character ID limit is cut so the ID fits, and IDs that already fit
+are unchanged. A collision with an explicit ID refuses configuration before
+any step launches.

@@ -1069,7 +1069,18 @@ def run_init(args) -> int:
             print(f"Error: init.model_unused: --model names {', '.join(unused)}, not a harness "
                   f"init found (found: {', '.join(found) or 'none, so only native'})", file=sys.stderr)
             return 2
-        doc, lines = init_proposal(catalog, models=models)
+        try:  # the current file says whether a confinement image is configured
+            existing = gy.load_file(gy.user_path())
+        except gy.GarudaConfigError:
+            existing = None
+        doc, lines = init_proposal(catalog, models=models, existing=existing)
+        used = sorted({role.get("harness") for role in (doc.get("roles") or {}).values()} - {None})
+        idle = sorted(set(models) - set(used))
+        if idle:
+            # Found but given no role (every role is on Claude when it is installed).
+            print(f"Error: init.model_unused: --model names {', '.join(idle)}, which no proposed "
+                  f"role uses (roles use: {', '.join(used)})", file=sys.stderr)
+            return 2
         target = gy.user_path()
     text = gy.dump(doc)
     print(f"[garuda] proposed {target}:")
@@ -1178,7 +1189,8 @@ def run_sessions(args) -> int:
             from garuda.observability.usage import reported_usage_line
 
             consults = row.get("consults") or {}
-            shown = {**row, "consults": shown_line(consults.get("line"), consults.get("exposure"))}
+            shown = {**row, "consults": shown_line(consults.get("line"), consults.get("exposure")),
+                     "acp_session": read_model.offered_acp_session(row.get("acp_session"))}
             if shown.get("trace_detail") is None:
                 shown["trace_detail"] = "unknown (not recorded)"
             reported = shown.pop("reported_usage", None)

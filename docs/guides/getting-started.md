@@ -109,7 +109,8 @@ flow can mix them step by step. The full split is in
 
     expects `[ok] coder: claude haiku — claude 0.110.1 offers effort=low, ...`.
     `model_id` is an exact Claude Code model id: `haiku`, `sonnet`, `opus`, or
-    a full id. `defaults.role` makes a plain `garuda run` use this role.
+    a full id. `defaults.role` makes a plain `garuda run` use this role. Every
+    `garuda.yaml` key is in the [Configuration reference](../reference/configuration.md).
 
 === "Codex or OpenCode (no API key)"
 

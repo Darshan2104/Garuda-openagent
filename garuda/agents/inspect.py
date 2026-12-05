@@ -278,7 +278,9 @@ def _from_error(exc: Exception) -> Diagnostic:
     code = getattr(exc, "code", None) or "agent.invalid_value"
     if code not in REGISTRY:
         code = "agent.invalid_value"
-    return diagnostic(code, str(exc), level="error", path=getattr(exc, "path", "") or "(file)")
+    # A typed error's message already leads with its code; the diagnostic shows it once.
+    message = str(exc).removeprefix(f"{code}: ")
+    return diagnostic(code, message, level="error", path=getattr(exc, "path", "") or "(file)")
 
 
 def _is_definition_path(target: str) -> bool:

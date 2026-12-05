@@ -124,6 +124,37 @@ def test_redact_pack_preserves_structure():
     assert findings and findings[0].kind == "credential"
 
 
+def test_redact_pack_redacts_values_under_nested_credential_keys():
+    """A mapping loses the `key: value` text the patterns need (batch-2 review)."""
+    front = {
+        "task": "T",
+        "token": "FAKEab12cd34EF",
+        "provider": {"auth": {"password": "hunter2hunter2", "api_key": "opaque-provider-key"}},
+        "lanes": [{"client_secret": "opaque-oauth-secret"}],
+    }
+    cleaned, _, findings = redact_pack(front, "")
+    blob = repr(cleaned)
+    for secret in ("FAKEab12cd34EF", "hunter2hunter2", "opaque-provider-key", "opaque-oauth-secret"):
+        assert secret not in blob, secret
+    assert cleaned["provider"]["auth"]["password"] == "[REDACTED:credential]"
+    assert cleaned["task"] == "T"
+    assert [(f.kind, f.count) for f in findings] == [("credential", 4)]
+    assert not validate_pack({"provider": {"auth": {"password": "hunter2hunter2"}}}, "ok").valid
+    assert not validate_pack({"nested": {"note": "sk-FAKEnested01234567"}}, "ok").valid
+
+
+def test_redact_pack_keeps_non_secret_values_under_credential_keys():
+    front = {"limits": {
+        "token": "kind-name", "secret": "rotate this", "max_tokens": "4096",
+        "password": "<your-password>", "api_key": "${OPENAI_API_KEY}", "bypass": "true",
+        "token_count": "512", "password_hash": "sha256", "api_key_env": "OPENAI_API_KEY",
+    }}
+    cleaned, _, findings = redact_pack(front, "")
+    assert cleaned == front
+    assert findings == ()
+    assert validate_pack(front, "ok").valid
+
+
 def test_full_pem_block_is_redacted_not_just_header():
     body = (
         "-----BEGIN RSA PRIVATE KEY-----\n"
@@ -300,6 +331,15 @@ TRUE_POSITIVES = [
     ('SECRET_KEY = "django-insecure-FAKEkey"', "django-insecure-FAKEkey"),
     ("password=changeme", "changeme"),
     ("tests pass: token=FAKEchained1", "FAKEchained1"),
+    # Token shapes added after the batch-2 review. Every value is fake.
+    ("STRIPE_KEY sk_live_FAKEabcdefghijklmnop", "sk_live_FAKEabcdefghijklmnop"),
+    ("use rk_live_FAKEabcdefghijklmnop here", "rk_live_FAKEabcdefghijklmnop"),
+    ("stripe sk_test_FAKE4eC39HqLyjWDarjt", "sk_test_FAKE4eC39HqLyjWDarjt"),
+    ("sts id ASIAFAKEFAKEFAKE0000 expires", "ASIAFAKEFAKEFAKE0000"),
+    ("xapp-1-AFAKE0123-1234567890-fakefakefake", "AFAKE0123-1234567890-fakefakefake"),
+    ("DefaultEndpointsProtocol=https;AccountName=acct;"
+     "AccountKey=FAKEFAKEfakefake0123456789abcdEXAMPLE+/==;EndpointSuffix=core.windows.net",
+     "FAKEFAKEfakefake0123456789abcdEXAMPLE"),
 ]
 
 TRUE_NEGATIVES = [
@@ -361,6 +401,16 @@ TRUE_NEGATIVES = [
     "passed: 42",
     "token_count: 512",
     '<input type="password" name="pass">',
+    # Near misses of the batch-2 token shapes.
+    "pk_live_FAKEabcdefghijklmnop",
+    "disk_live_status_is_green",
+    "sk_live_short",
+    "ASIAPACIFICDATACENTERS",
+    "ASIA_PACIFIC_REGION_0001",
+    "xapp-config-loader",
+    "AccountKey=<your-storage-key>",
+    "AccountKey=${STORAGE_ACCOUNT_KEY}",
+    "AccountKeyRotation=enabled",
 ]
 
 

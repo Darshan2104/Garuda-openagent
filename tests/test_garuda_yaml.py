@@ -247,6 +247,22 @@ def test_a_legacy_capacity_that_disagrees_conflicts():
     assert caught.value.code == "config.conflict"
 
 
+def test_a_project_may_lower_max_parallel_beside_a_matching_legacy_capacity():
+    """A project narrowing `max_parallel` is not a disagreement with `capacity`."""
+    user = gy.parse({"version": 1, "harnesses": {"claude": {"max_parallel": 4}, "codex": {}}})
+    project = gy.parse({"version": 1, "harnesses": {"claude": {"max_parallel": 2},
+                                                    "codex": {"max_parallel": 8}}})
+    resolved = gy.resolve(user, project, legacy_capacity={"claude": 4, "codex": 3})
+    assert resolved.config["harnesses"]["claude"]["max_parallel"] == 2
+    # Unset in your file, the legacy capacity bounds the project's value.
+    assert resolved.config["harnesses"]["codex"]["max_parallel"] == 3
+    raised = gy.parse({"version": 1, "harnesses": {"claude": {"max_parallel": 9}}})
+    resolved = gy.resolve(user, raised, legacy_capacity={"claude": 4})
+    assert resolved.config["harnesses"]["claude"]["max_parallel"] == 4
+    with pytest.raises(gy.GarudaConfigError, match="config.conflict"):
+        gy.resolve(user, project, legacy_capacity={"claude": 3})
+
+
 def test_references_and_allowed_models_are_checked():
     with pytest.raises(GarudaConfigError, match="names no role 'ghost'"):
         gy.resolve(_user(roles=ROLES, flows={"f": {"steps": [{"role": "ghost"}]}}), None)
@@ -555,3 +571,21 @@ def test_semantic_diff_of_a_new_file_has_no_empty_path_line():
     # An empty mapping below the top is still a leaf.
     assert gy.semantic_diff({"version": 1}, {"version": 1, "harnesses": {"claude": {}}}) == [
         "+ harnesses.claude: {}"]
+
+
+@pytest.mark.parametrize("length", [46, 47, 48])
+def test_an_automatic_step_id_of_a_long_role_is_a_step_id_inputs_can_name(length):
+    """A role name of 47-48 characters gave `ROLE-N` ids over the 48-character step-id
+    limit, so `inputs: [{from: ...}]` could not name the step. The derived id is cut to
+    fit (unique by its suffix); an id that already fit (46 characters + `-1`) is unchanged."""
+    role = "a" * length
+    first = role[:46] + "-1"
+    flow = {"steps": [{"role": role, "outputs": ["notes"]},
+                      {"role": role, "outputs": ["notes"]},
+                      {"role": "coder", "inputs": [{"type": "notes", "from": first}]}]}
+    parsed = _user(roles={**ROLES, role: {"harness": "claude"}}, flows={"f": flow})
+    ids = [s["id"] for s in gy.effective_flow_steps(parsed["flows"]["f"])]
+    assert ids == [first, role[:46] + "-2", "coder-3"]
+    assert all(len(sid) <= 48 for sid in ids)
+    if length == 46:
+        assert first == f"{role}-1"

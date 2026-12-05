@@ -45,32 +45,34 @@ REFUSALS = [
 ]
 PINS = {
     "default": {
-        # Moved on purpose (#651/#654, then #932): the built-in opencode manifest
-        # gained a version_pattern and then a version_timeout_sec, each of which
-        # moves only plan.provenance.configuration_digest; every preview, command
-        # and refusal is otherwise byte-identical.
-        "ask-role": "52f5216944c30243352b0e755822333581ad9b6ae64781fe081fcc9b690c6c5e",
-        "build-review": "842e4042c39d1752fd1420106333c7cc67ebc03f638ee9da6750e47533de914a",
-        "plan-change": "6ddc3ec42c0916231212a5dcde264ffd2a320dcf233d12685465c7c1bdfceffe",
-        "plan-feedback": "79f5701c2426b319325838ad9f581b5f1fd38caf56e0b11ad2f4815563d76597",
+        # Moved on purpose (#651/#654, then #932, then the Claude login hint): the
+        # built-in opencode manifest gained a version_pattern and a version_timeout_sec,
+        # and the claude manifest's login instructions now say `claude auth login`;
+        # each moves only plan.provenance.configuration_digest; every preview,
+        # command and refusal is otherwise byte-identical.
+        "ask-role": "7954ae309570ee8ae0758af7810188196e0aefa1990085a26ef210fac13ea1b9",
+        "build-review": "443534aea3183469ea2f25ea5940e968210f2723c070c9e1163a18125f0f0efd",
+        "plan-change": "2bbfd88f229ad10615970c2475524e52713e03d1591cd705291085d72cc2e79f",
+        "plan-feedback": "50b4591dd9824b4e17677d9246fa20f0c472bd036ee8003a87223639d04bb23a",
         "refusals": "299630589b6938fd618ec74c8ba70e8e2b156acb96fc706180223486b150be5e",
         # Moved on purpose: the session is named after the user's task (#886),
-        # then the opencode version_timeout_sec digest move (#932).
-        "run-with-role": "97edfb6518c5d35993d868702da5e6cad8b4454be57fda232d92e78fec5e4598",
+        # then the configuration_digest moves above.
+        "run-with-role": "bf061a9b0873468e8213a0dd1e7c333dddf51b1a4c8e6d1ce61f2f0ab5235e32",
     },
     "checked": {
-        # Moved on purpose (#651/#654, then #932): the built-in opencode manifest
-        # gained a version_pattern and then a version_timeout_sec, each of which
-        # moves only plan.provenance.configuration_digest; every preview, command
-        # and refusal is otherwise byte-identical.
-        "ask-role": "6167bcc047e3c9917286c50bbd1866336a96ca8119f6eeddada6adeba4556394",
-        "build-review": "95e6d9dfb3ce2475797b57f51a1fc3a667a5597b5565d170651704be2a96ef9e",
-        "plan-change": "300243d5a7c93e23d27757fd8d64d4d36a2b7d08b8b93df3017263fbcfe7e40b",
-        "plan-feedback": "48c5ac6195b1e0a7755918a8ccc01b744cdac982588996cfbadb6e61e591216e",
+        # Moved on purpose (#651/#654, then #932, then the Claude login hint): the
+        # built-in opencode manifest gained a version_pattern and a version_timeout_sec,
+        # and the claude manifest's login instructions now say `claude auth login`;
+        # each moves only plan.provenance.configuration_digest; every preview,
+        # command and refusal is otherwise byte-identical.
+        "ask-role": "cdb0b822fbcfab21910b0c733c8fd73ee3816d1818690106a42e717005648420",
+        "build-review": "5a43334ce074999412294dd3e96f26646e85ecbfd9019445cc8d9743b67a04e1",
+        "plan-change": "6a5e04f0081f80d9639462605d72ecf0e94757e3c79afab7e4a11add780353f3",
+        "plan-feedback": "584fbbbdef78b123be6e13545ddd17719a62ed9f70ec5a247fde2aad583b2327",
         "refusals": "299630589b6938fd618ec74c8ba70e8e2b156acb96fc706180223486b150be5e",
         # Moved on purpose: the session is named after the user's task (#886),
-        # then the opencode version_timeout_sec digest move (#932).
-        "run-with-role": "55fe1a3577b5e53a58abbb716d3a0d416cf2c8d53fb469f0e19566ac4a09ca45",
+        # then the configuration_digest moves above.
+        "run-with-role": "e8fa4df9f9f1bf3be6af9a090df62bc5f38d9796b678b1da697f0a3d2c484c10",
     },
 }
 

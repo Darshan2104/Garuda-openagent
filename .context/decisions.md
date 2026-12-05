@@ -6532,3 +6532,19 @@ durable.
   when the run ends and when a resume recovers it, so records an observer
   could not write are not lost. It never raises. `garuda chat` does not call it
   yet.
+
+## 2026-12-06: Structured values under credential keys are redacted whole
+
+`redact_pack`, `validate_pack` and the support bundle judge a string stored
+under a mapping key (at any depth) as the text `key: value`: a strong
+credential key (`password`, `api_key`, `client_secret`) redacts any literal, a
+bare weak key (`token`, `secret`) only a secret-shaped one, and a type,
+reference or placeholder never (`field_is_secret`). `validate_pack` now scans
+nested frontmatter, not only top-level scalars. The token patterns add Stripe
+`sk_/rk_` live and test keys, AWS `ASIA` ids, Slack `xapp-` tokens and Azure
+`AccountKey=`; near misses (`pk_live_`, `ASIAPACIFIC...`, `AccountKey=<key>`)
+stay readable. An agent definition's `workspace.docker.memory` must be a
+positive Docker size: `0` (no limit to Docker) and an empty value are
+`agent.invalid_value`, since a definition may only narrow the grant. A project
+`harnesses.<id>.max_parallel` lower than yours is not `config.conflict`; only
+your own value is compared with `settings.yaml` `capacity`.

@@ -88,7 +88,9 @@ new transition tests while retaining retry attempts and delays. Existing tests
 protect retry behavior; passing them alone does not prove the new feature.
 Neither the project nor these docs contain a staged agent result.
 
-`garuda init` proposes a read-only scout. **An ACP role with `permissions:
+`garuda init` proposes a read-only scout: confined when you have configured a
+confinement image, otherwise an ask-first guardrail on Claude Code that runs
+unconfined (see [Set up your roles](teams.md#set-up-your-roles)). **An ACP role with `permissions:
 readonly`, and any ACP step that must change nothing (`write_policy: no-edits`,
 such as the scout, planner and reviewer in the packaged flows and the
 `ask-role` specialist), requires configured Docker confinement**; having a

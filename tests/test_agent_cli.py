@@ -194,6 +194,9 @@ def test_check_reports_each_problem_by_code(ws, monkeypatch, capsys):
     path = ws / ".agent" / "agents" / "bad.yaml"
     code, out = _main(monkeypatch, capsys, "agent", "check", str(path), "--workspace", str(ws))
     assert code == 1 and "limits.max_tunrs" in out
+    # The code is printed once, not again at the head of the message.
+    assert out.count("agent.unknown_field") == 1, out
+    assert out.startswith(f"✗ agent.unknown_field: {path}: limits.max_tunrs"), out
 
 
 def test_instruction_source_inspection_reports_actual_loading_and_nested_aliases(ws, monkeypatch, capsys):

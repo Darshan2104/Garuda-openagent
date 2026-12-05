@@ -42,7 +42,7 @@ and [Sessions and flows](../guides/sessions-and-flows.md#flows).
   withheld (`config.project_untrusted`); everything else in it still applies.
   Any change to the file needs trust again, and a headless run cannot grant it.
 - **Error codes.** `config.invalid` (bad value or reference),
-  `config.conflict` (a `settings.yaml` key in this file, a `max_parallel` that
+  `config.conflict` (a `settings.yaml` key in this file, your `max_parallel` that
   disagrees with `capacity`, or a CLI flag that contradicts the selected role),
   `config.unsupported_version`, `config.project_widening` (a project tried to
   add or raise something only you may set) and `config.project_untrusted`.
@@ -88,7 +88,7 @@ other id is `config.project_widening`.
 | `harnesses` | mapping | none | harness id to settings | User-only; a project may narrow existing entries only. |
 | `harnesses.<id>` | mapping or null | none | `allowed_models`, `max_parallel`, `confinement`, `handshake_timeout_sec` | One harness's settings; an empty entry (`claude:` or `claude: {}`) is allowed and sets nothing. |
 | `harnesses.<id>.allowed_models` | list of strings | unset (any model) | exact model ids | Every `model_id` on a role or fallback entry for this harness must be in the list (`config.invalid` at load, `role.model_not_allowed` at run). A project may replace the list with a subset of yours. |
-| `harnesses.<id>.max_parallel` | integer | unset (no ceiling) | 1 to 64 | How many runs of this harness may be active at once. `capacity.<id>` in `settings.yaml` wins when set and must agree (`config.conflict` otherwise). Capacity reads only your file; a project value keeps the lower of the two in the resolved view but does not change capacity. |
+| `harnesses.<id>.max_parallel` | integer | unset (no ceiling) | 1 to 64 | How many runs of this harness may be active at once. `capacity.<id>` in `settings.yaml` wins when set and must agree (`config.conflict` otherwise). Capacity reads only your file; a project value keeps the lower of the two (or of it and `capacity`) in the resolved view, never conflicts, and does not change capacity. |
 | `harnesses.<id>.confinement` | mapping | unset | `image`, `command`, `mounts` | *ACP only.* The Docker container for read-only runs of this harness and for consults it answers. User-only (`config.project_widening` from a project). Without it a read-only ACP run refuses with `workspace.readonly_unenforced`. |
 | `harnesses.<id>.confinement.image` | string | required when `confinement` is set | a Docker image | The image that holds the harness, installed and logged in by you; Garuda passes no host credential in. |
 | `harnesses.<id>.confinement.command` | list of strings | the harness manifest's command | an argv list | The command that starts the ACP adapter inside the image. |
@@ -233,7 +233,7 @@ may not be shorter than the flow's `silence_min`).
 | `flows.<name>.long_run.max_turns` | integer | 200 | 1 to 1000 | The most turns the step sends; it pauses with `flow.step_max_turns`. |
 | `flows.<name>.long_run.no_progress_turns` | integer | 3 | 1 to 50 | Turns without a measurable change before the step pauses (`flow.step_no_progress`). |
 | `flows.<name>.steps` | list of mappings | required | 1 to 32 steps | The steps, run in order. A step cannot be a flow (a `flow` key is refused). |
-| `flows.<name>.steps[].id` | name | `<role>-<N>` for a role step, `group-<N>` for a parallel group (N is the step's 1-based position) | unique within the flow | The step's id, used by `inputs[].from`, receipts and resume. |
+| `flows.<name>.steps[].id` | name | `<role>-<N>` for a role step, `group-<N>` for a parallel group (N is the step's 1-based position; a role name too long for a 48-character id is cut to fit) | unique within the flow | The step's id, used by `inputs[].from`, receipts and resume. |
 | `flows.<name>.steps[].role` | name | none | a role name | The role that runs the step. Exactly one of `role` and `parallel` is required. |
 | `flows.<name>.steps[].parallel` | list of names | none | 1 to 16 distinct role names | Roles that run side by side on one snapshot, usually reviewers. A parallel group cannot be reviewed, retried, given `long_run` or set `no-edits`. |
 | `flows.<name>.steps[].write_policy` | string | `edits` | `edits`, `no-edits` | The step is no-edits when either the step or its role says `no-edits`. Refused as `no-edits` on a parallel group. |
