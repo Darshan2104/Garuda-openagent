@@ -284,7 +284,7 @@ async def run_task(args) -> int:
             from garuda.runtime.roles import require_acp_workspace_kind
 
             # Refused before any session exists, not dropped: the harness would run on the host.
-            require_acp_workspace_kind(selected.runtime_id, getattr(args, "workspace_kind", "local"))
+            require_acp_workspace_kind(args.runtime, getattr(args, "workspace_kind", "local"))
             refusal = acp_limit_refusal(args, args.runtime)
             if refusal is not None:
                 _settle_background_refusal(args, refusal)
