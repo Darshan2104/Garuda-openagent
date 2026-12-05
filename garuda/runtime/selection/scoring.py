@@ -141,7 +141,8 @@ def parse_selection_rules(
                 raise SelectionError(
                     f"{where}.when.{raw_key}: task patterns are global-trust-only"
                 )
-            values = _norm_set(raw_value, where=f"{where}.when.{raw_key}")
+            values = _norm_set(raw_value, where=f"{where}.when.{raw_key}",
+                               lower=canonical != "task_regexes")
             if canonical == "task_regexes":
                 if len(values) > MAX_PATTERNS_PER_RULE:
                     raise SelectionError(
@@ -367,7 +368,8 @@ def rule_matches_request(
     ):
         return False, f"task matches none of {len(rule.task_globs)} globs"
     if rule.path_globs:
-        pairs = [(path, Path(path).name.lower()) for path in traits.files]
+        # Globs are lower-cased when parsed, so the paths they match are too.
+        pairs = [(path.lower(), Path(path).name.lower()) for path in traits.files]
         matched = any(
             fnmatch.fnmatchcase(path, pattern) or fnmatch.fnmatchcase(base, pattern)
             for pattern in rule.path_globs
