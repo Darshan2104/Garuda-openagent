@@ -934,6 +934,30 @@ def sessions(store, *, limit: int | None = 20, queue=None) -> list[dict]:
     return [listed_row(store, meta, queue_index=index) for meta in store.list_sessions(limit=limit)]
 
 
+def offered_acp_session(acp_session):
+    """``acp_session`` for the human ``sessions show``: what the agent offered at start.
+
+    Its options' and modes' ``current`` are the agent's values at ``session/new``,
+    before Garuda applied the run's options, so beside ``acp_mode`` (what ran) they
+    read as a contradiction (a role run in ``edit`` showed ``current: ask``). They are
+    shown as ``at_start``; the JSON row keeps the recorded keys.
+    """
+    if not isinstance(acp_session, dict):
+        return acp_session
+    shown = dict(acp_session)
+
+    def relabel(entry):
+        if not isinstance(entry, dict) or "current" not in entry:
+            return entry
+        return {("at_start" if key == "current" else key): value for key, value in entry.items()}
+
+    if isinstance(shown.get("config_options"), list):
+        shown["config_options"] = [relabel(option) for option in shown["config_options"]]
+    if "modes" in shown:
+        shown["modes"] = relabel(shown["modes"])
+    return shown
+
+
 def trace_detail(meta: dict) -> str | None:
     """The recorded ``observability.trace_detail`` level of a session's ACP events
     (#691): ``metadata``, ``commands``, or ``None`` when it was not recorded."""

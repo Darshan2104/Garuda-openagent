@@ -233,7 +233,7 @@ may not be shorter than the flow's `silence_min`).
 | `flows.<name>.long_run.max_turns` | integer | 200 | 1 to 1000 | The most turns the step sends; it pauses with `flow.step_max_turns`. |
 | `flows.<name>.long_run.no_progress_turns` | integer | 3 | 1 to 50 | Turns without a measurable change before the step pauses (`flow.step_no_progress`). |
 | `flows.<name>.steps` | list of mappings | required | 1 to 32 steps | The steps, run in order. A step cannot be a flow (a `flow` key is refused). |
-| `flows.<name>.steps[].id` | name | `<role>-<N>` for a role step, `group-<N>` for a parallel group (N is the step's 1-based position) | unique within the flow | The step's id, used by `inputs[].from`, receipts and resume. |
+| `flows.<name>.steps[].id` | name | `<role>-<N>` for a role step, `group-<N>` for a parallel group (N is the step's 1-based position; a role name too long for a 48-character id is cut to fit) | unique within the flow | The step's id, used by `inputs[].from`, receipts and resume. |
 | `flows.<name>.steps[].role` | name | none | a role name | The role that runs the step. Exactly one of `role` and `parallel` is required. |
 | `flows.<name>.steps[].parallel` | list of names | none | 1 to 16 distinct role names | Roles that run side by side on one snapshot, usually reviewers. A parallel group cannot be reviewed, retried, given `long_run` or set `no-edits`. |
 | `flows.<name>.steps[].write_policy` | string | `edits` | `edits`, `no-edits` | The step is no-edits when either the step or its role says `no-edits`. Refused as `no-edits` on a parallel group. |

@@ -571,3 +571,21 @@ def test_semantic_diff_of_a_new_file_has_no_empty_path_line():
     # An empty mapping below the top is still a leaf.
     assert gy.semantic_diff({"version": 1}, {"version": 1, "harnesses": {"claude": {}}}) == [
         "+ harnesses.claude: {}"]
+
+
+@pytest.mark.parametrize("length", [46, 47, 48])
+def test_an_automatic_step_id_of_a_long_role_is_a_step_id_inputs_can_name(length):
+    """A role name of 47-48 characters gave `ROLE-N` ids over the 48-character step-id
+    limit, so `inputs: [{from: ...}]` could not name the step. The derived id is cut to
+    fit (unique by its suffix); an id that already fit (46 characters + `-1`) is unchanged."""
+    role = "a" * length
+    first = role[:46] + "-1"
+    flow = {"steps": [{"role": role, "outputs": ["notes"]},
+                      {"role": role, "outputs": ["notes"]},
+                      {"role": "coder", "inputs": [{"type": "notes", "from": first}]}]}
+    parsed = _user(roles={**ROLES, role: {"harness": "claude"}}, flows={"f": flow})
+    ids = [s["id"] for s in gy.effective_flow_steps(parsed["flows"]["f"])]
+    assert ids == [first, role[:46] + "-2", "coder-3"]
+    assert all(len(sid) <= 48 for sid in ids)
+    if length == 46:
+        assert first == f"{role}-1"

@@ -220,16 +220,30 @@ def _state_diagnostics() -> list[Diagnostic]:
                 else "lease.stale" if state is False else "lease.unknown")
         out.append(diagnostic(code, message, level="warning", session=session, pid=holder.pid))
     out += _capacity_diagnostics(owner_liveness)
-    from garuda.workspace.worktrees import worktrees_root
+    from garuda.workspace.worktrees import holds_unpublished_work, worktrees_root
 
     root = worktrees_root()
     if root.is_dir():
         for repo_dir in sorted(p for p in root.iterdir() if p.is_dir()):
             for tree in sorted(p for p in repo_dir.iterdir() if p.is_dir()
                                and not p.name.startswith(".")):
-                out.append(diagnostic("worktree.unpublished", f"worktree {tree}",
-                                      session=tree.name[:8]))
+                # Only a worktree holding work no merge published (a merged or
+                # untouched one has nothing to lose).
+                if holds_unpublished_work(tree, _source_head(tree.name)):
+                    out.append(diagnostic("worktree.unpublished", f"worktree {tree}",
+                                          session=tree.name[:8]))
     return out
+
+
+def _source_head(session_id: str) -> str | None:
+    """The commit a worktree session started from, from its session record if readable."""
+    from garuda.core.sessions import SessionStore
+
+    try:
+        head = SessionStore().load_meta(session_id).get("source_head")
+    except Exception:  # no record, or an unreadable one: the worktree is reported
+        return None
+    return head if isinstance(head, str) else None
 
 
 def _capacity_diagnostics(liveness) -> list[Diagnostic]:

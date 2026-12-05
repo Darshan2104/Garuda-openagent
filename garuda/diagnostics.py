@@ -93,7 +93,8 @@ REGISTRY: dict[str, str] = {
     "capacity.held": "Its owner (pid {pid}) is still running; the slot frees when it ends.",
     "capacity.retained": "The slot is not released automatically ({reason}); see "
                          "`garuda sessions show {session}`.",
-    "worktree.unpublished": "Merge it (`garuda sessions merge {session}`) or remove it with --force.",
+    "worktree.unpublished": "Merge it (`garuda sessions merge {session} --check COMMAND`), or "
+                            "discard it with `garuda sessions remove-worktree {session} --force`.",
     "session.project_key_missing": "Run `garuda doctor --recover-project-ids`.",
     "verification.no_trusted_check": "Add a check to garuda.yaml, or pass --check COMMAND.",
 }

@@ -1227,5 +1227,7 @@ step also cannot remove its role's no-edits restriction. Project roles and steps
 can narrow editable roles to no-edits.
 
 Flow step IDs must be unique after unnamed steps receive `ROLE-N` (or
-`group-N`) IDs, where `N` is their one-based position. A collision with an
-explicit ID refuses configuration before any step launches.
+`group-N`) IDs, where `N` is their one-based position; a role name too long
+for the 48-character ID limit is cut so the ID fits, and IDs that already fit
+are unchanged. A collision with an explicit ID refuses configuration before
+any step launches.

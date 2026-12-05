@@ -90,8 +90,36 @@ def _inputs(args):
     if args.check is not None:
         options['checks'] = args.check
     if options:
-        inputs['options'] = options
+        field = _refuse_unsupported_options(args.starter_id, options)
+        inputs[field] = options
     return inputs
+
+
+#: The `starter run` flag of each execution option.
+OPTION_FLAGS = {'name': '--name', 'isolation': '--isolation', 'bg': '--bg', 'checks': '--check'}
+
+
+def _refuse_unsupported_options(starter_id, options):
+    """The starter's execution-options field, after refusing a flag it does not take.
+
+    Named by its flag, with the flags the starter does take, rather than an internal
+    field name (``unknown fields: ['options']``). An unknown starter is left to the
+    service's own refusal.
+    """
+    entry = load_catalog().get(starter_id)
+    if entry is None:
+        return 'options'
+    field = next((name for name, spec in entry.fields.items()
+                  if spec.get('type') == 'execution-options'), None)
+    allowed = entry.launch.get('options', []) if field is not None else []
+    refused = [OPTION_FLAGS[name] for name in options if name not in allowed]
+    if refused:
+        takes = ', '.join(OPTION_FLAGS[name] for name in allowed if name in OPTION_FLAGS)
+        raise StarterError('starter.option_unsupported',
+                           f"starter {starter_id} does not take {', '.join(refused)}; "
+                           + (f"it takes {takes}" if takes else "it takes no execution options")
+                           + "; drop it, or run the equivalent garuda command that `--preview` prints without it")
+    return field
 
 
 def render(data, *, as_json=False):

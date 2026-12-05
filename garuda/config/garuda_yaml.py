@@ -130,11 +130,15 @@ def _str(value, path) -> str:
     return value
 
 
+#: The longest name (role, step id, ...) ``_name`` accepts.
+NAME_MAX = 48
+
+
 def _name(value, path) -> str:
     import re
 
     value = _str(value, path)
-    if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,47}", value):
+    if not re.fullmatch(rf"[a-z0-9][a-z0-9_-]{{0,{NAME_MAX - 1}}}", value):
         _fail(path, f"{value!r} is not a name (lowercase letters, digits, '-', '_')")
     return value
 
@@ -405,12 +409,23 @@ def _check_silences(limits: dict, path: str) -> None:
         _fail(f"{path}.tool_silence_min", "must not be shorter than silence_min")
 
 
+def auto_step_id(step: dict, index: int) -> str:
+    """The id of a step without one: ``ROLE-N`` (``group-N`` for a parallel group).
+
+    A role name near :data:`NAME_MAX` would give an id longer than a step id may
+    be, which ``inputs`` could then not name; the role part is cut so the id fits.
+    The ``-N`` suffix keeps it unique, and every id that already fit is unchanged.
+    """
+    suffix = f"-{index + 1}"
+    return (step.get("role") or "group")[:NAME_MAX - len(suffix)] + suffix
+
+
 def effective_flow_steps(flow: dict, *, path: str = "flow.steps") -> list[dict]:
     """Freeze the IDs used by admission, execution, receipts and resume."""
     steps = []
     seen = set()
     for index, step in enumerate(flow["steps"]):
-        sid = step.get("id") or (step.get("role") or "group") + f"-{index + 1}"
+        sid = step.get("id") or auto_step_id(step, index)
         if sid in seen:
             _fail(path, f"step ids must be unique (duplicate {sid!r})")
         seen.add(sid)

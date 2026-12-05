@@ -83,7 +83,9 @@ allowed any of them. An ACP run that raised none reads `requested: 0`;
 run, or one from before they were). A run whose tool calls were refused can still end its
 turn `completed`, so `garuda run` then prints a warning such as `1 of 1 tool
 approval requests were not allowed (every one was blocked)`; its exit status is
-unchanged. `acp_session` is what the agent offered at start, and `error` the code
+unchanged. `acp_session` is what the agent offered at start (the text view of
+`sessions show` labels its options' and modes' values `at_start`, because
+`acp_mode` is the mode that ran; `--json` keeps the recorded `current`), and `error` the code
 and message of a failed run, for example `role.option_missing` with the options
 the agent did offer. See [Study traces](configuration.md#study-traces) for the
 opt-in tool detail.

@@ -1189,7 +1189,8 @@ def run_sessions(args) -> int:
             from garuda.observability.usage import reported_usage_line
 
             consults = row.get("consults") or {}
-            shown = {**row, "consults": shown_line(consults.get("line"), consults.get("exposure"))}
+            shown = {**row, "consults": shown_line(consults.get("line"), consults.get("exposure")),
+                     "acp_session": read_model.offered_acp_session(row.get("acp_session"))}
             if shown.get("trace_detail") is None:
                 shown["trace_detail"] = "unknown (not recorded)"
             reported = shown.pop("reported_usage", None)
