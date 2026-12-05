@@ -22,6 +22,22 @@ from garuda.workspace.confined_acp import ConfinementRefused
 TEXT_FIELDS = ('goal', 'requirements', 'exclude', 'constraints', 'feedback', 'current',
                'desired', 'question', 'role', 'variant', 'plan_artifact', 'flow')
 
+#: ``starter run`` help per field; which fields a starter takes is in ``starter show <id>``.
+FIELD_HELP = {
+    'goal': 'The goal or task (required by build-review, plan-change, run-with-role)',
+    'requirements': 'Requirements the work must meet',
+    'exclude': 'What is out of scope',
+    'constraints': 'Constraints to preserve',
+    'feedback': 'Feedback to turn into a plan (required by plan-feedback)',
+    'current': 'Current behavior (plan-feedback)',
+    'desired': 'Desired behavior (plan-feedback)',
+    'question': 'The question to ask (required by ask-role)',
+    'role': 'The garuda.yaml role to run as (ask-role, run-with-role)',
+    'variant': 'Flow variant (build-review)',
+    'plan_artifact': 'A selected plan, as FLOW:STEP:ATTEMPT (build-review, plan-feedback)',
+    'flow': 'The flow to run',
+}
+
 
 def add_parser(subparsers):
     parser = subparsers.add_parser('starter', help='Discover, preview and run packaged Garuda starters')
@@ -33,19 +49,28 @@ def add_parser(subparsers):
     show.add_argument('starter_id')
     show.add_argument('--workspace', default='.')
     show.add_argument('--json', action='store_true')
-    run = commands.add_parser('run', help='Preview or explicitly start a starter')
-    run.add_argument('starter_id')
-    run.add_argument('--workspace', default='.')
-    run.add_argument('--json', action='store_true')
-    run.add_argument('--preview', action='store_true')
-    run.add_argument('--allow-cross-project-context', action='store_true')
+    run = commands.add_parser('run', help='Preview or explicitly start a starter',
+                              description='Preview or start a starter. `garuda starter show <id>` '
+                              'lists the fields a starter takes; --preview starts nothing.')
+    run.add_argument('starter_id', help='A starter from `garuda starter list`')
+    run.add_argument('--workspace', default='.', help='The project to run in (default: .)')
+    run.add_argument('--json', action='store_true', help='Print the result as JSON')
+    run.add_argument('--preview', action='store_true',
+                     help='Show the plan, readiness and equivalent command; start nothing')
+    run.add_argument('--allow-cross-project-context', action='store_true',
+                     help="Allow sources from another project's sessions")
     for field in TEXT_FIELDS:
-        run.add_argument('--' + field.replace('_', '-'))
-    run.add_argument('--source', action='append')
-    run.add_argument('--name')
-    run.add_argument('--isolation', choices=['shared', 'worktree', 'auto'])
-    run.add_argument('--bg', action='store_true', default=None)
-    run.add_argument('--check', action='append')
+        run.add_argument('--' + field.replace('_', '-'), help=FIELD_HELP[field])
+    run.add_argument('--source', action='append',
+                     help='A source to attach (repeatable)')
+    run.add_argument('--name', help='Name the session (unique in the project)')
+    run.add_argument('--isolation', choices=['shared', 'worktree', 'auto'],
+                     help='Edit the checkout (shared), a Git worktree, or a worktree only when '
+                     'another session is editing (auto)')
+    run.add_argument('--bg', action='store_true', default=None,
+                     help='Queue the run and return at once')
+    run.add_argument('--check', action='append',
+                     help='An acceptance check to run after the session (repeatable)')
     result = commands.add_parser('result', help='Read selected session evidence and next action')
     result.add_argument('session')
     result.add_argument('--json', action='store_true')
@@ -77,6 +102,8 @@ def render(data, *, as_json=False):
         for row in data:
             state = row['readiness']
             print(f"{row['id']:<18} {state['status']:<12} {row['title']}; {state['review_label']}")
+        if any(row['readiness']['status'] != 'ready' for row in data):
+            print("Run `garuda starter run <id> --preview` to see what a starter needs.")
         return
     if 'plan' in data:
         plan, state = data['plan'], data['readiness']

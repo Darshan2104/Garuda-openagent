@@ -140,6 +140,16 @@ def _session_tags(args, task: str, *, exclude: str | None = None):
     )
 
 
+def _harness_model_arg(value: str) -> str:
+    """An ``init --model`` value: ``HARNESS=ID`` with both parts non-empty."""
+    import argparse
+
+    harness, sep, model = value.partition("=")
+    if not sep or not harness.strip() or not model.strip():
+        raise argparse.ArgumentTypeError(f"must be HARNESS=ID (for example claude=haiku), got {value!r}")
+    return value
+
+
 def build_parser():
     import argparse
     import os
@@ -528,6 +538,7 @@ def build_parser():
     init_parser.add_argument("--project", action="store_true",
                              help="Propose the project file: checks from marker files")
     init_parser.add_argument("--model", action="append", default=[], metavar="HARNESS=ID",
+                             type=_harness_model_arg,
                              help="Exact model id to use for a harness (repeatable)")
     init_parser.add_argument("--yes", action="store_true",
                              help="Confirm without asking (not for --project, which needs trust)")
@@ -1027,8 +1038,19 @@ def run_init(args) -> int:
         doc, lines = project_proposal(args.workspace)
         target = gy.project_path(args.workspace)
     else:
-        models = dict(m.split("=", 1) for m in args.model if "=" in m)
-        doc, lines = init_proposal(prepare_runtime_catalog(args.workspace), models=models)
+        from garuda.interfaces.onboarding import available_harnesses
+
+        models = dict(m.split("=", 1) for m in args.model)
+        catalog = prepare_runtime_catalog(args.workspace)
+        found = available_harnesses(catalog)
+        unused = sorted(set(models) - set(found))
+        if unused:
+            # Silently dropping a typo'd harness would write roles on the
+            # harness default model the user meant to replace.
+            print(f"Error: init.model_unused: --model names {', '.join(unused)}, not a harness "
+                  f"init found (found: {', '.join(found) or 'none'})", file=sys.stderr)
+            return 2
+        doc, lines = init_proposal(catalog, models=models)
         target = gy.user_path()
     text = gy.dump(doc)
     print(f"[garuda] proposed {target}:")
@@ -1066,6 +1088,8 @@ def run_init(args) -> int:
         print(f"[garuda] wrote and trusted {target}")
     else:
         print(f"[garuda] wrote {target}")
+        print("[garuda] next: `garuda doctor` checks the harnesses these roles use; then "
+              "`garuda run -t \"<task>\"` runs the default role")
     return 0
 
 
@@ -1144,7 +1168,9 @@ def run_sessions(args) -> int:
                 for key in ("usage", "cost"):
                     if shown.get(key) == "unknown":
                         shown[key] = "unknown (not metered by Garuda; see Reported usage)"
-            print("\n".join(f"{k}: {v}" for k, v in shown.items() if k != "spend"))
+            # A string value may be recorded agent or user text: never raw escapes.
+            print("\n".join(f"{k}: {_visible(v) if isinstance(v, str) else v}"
+                            for k, v in shown.items() if k != "spend"))
             if reported:
                 print(f"Reported usage: {reported_usage_line(reported)}")
             if steps_reported is not None:
@@ -1186,14 +1212,14 @@ def run_sessions(args) -> int:
         return 0
     print(f"{'ID':<10} {'NAME':<24} {'STATE':<10} {'QUEUE':<8} {'UPDATED':<32} TASK")
     for row in rows:
-        task = " ".join((row.get("task") or "").split())
+        task = _visible(" ".join((row.get("task") or "").split()))
         if len(task) > 60:
             task = task[:57] + "..."
         queue_cell = (f"#{row['queue']['position']}" if (row["queue"] or {}).get("state") == "queued"
                       else "-")
         print(
             f"{row['session_id'][:8]:<10} "
-            f"{(row.get('name') or '-')[:24]:<24} "
+            f"{_visible((row.get('name') or '-')[:24]):<24} "
             f"{row['label']:<10} "
             f"{queue_cell:<8} "
             f"{row.get('updated_at') or '':<32} "
@@ -1334,7 +1360,12 @@ def task_text(args) -> str | None:
     empty or only whitespace: such a task is refused before any agent starts."""
     task = getattr(args, "task", None)
     if getattr(args, "file", None):
-        task = Path(args.file).read_text(encoding="utf-8")
+        try:
+            task = Path(args.file).read_text(encoding="utf-8")
+        except UnicodeDecodeError as exc:
+            # Raised as the OSError every caller already reports as
+            # ``task.file_unreadable``, not a ValueError traceback.
+            raise OSError(f"{args.file} is not UTF-8 text ({exc.reason})") from exc
     return task if task and task.strip() else None
 
 
@@ -2290,7 +2321,9 @@ def run_approvals(args) -> int:
                      f"depth {requester.get('depth', 'unknown')}")
         if request["owner_gone"]:
             label += "  (owner gone: not answerable; `garuda runtime recover` withdraws it)"
-        print(f"{request['approval_id']}  {request['family']:<10} {request['action']}"
+        # The action is the requested command: shown escaped, so it cannot hide
+        # part of itself from the person approving it.
+        print(f"{request['approval_id']}  {request['family']:<10} {_visible(str(request['action']))}"
               f"  digest={request.get('digest')}{label}")
     return 0
 
@@ -2703,7 +2736,12 @@ async def _run_runtime_command(args) -> int:
                 end="",
             )
         except KeyError as exc:
-            print(f"Error: {exc}")
+            # On stderr, so `--json` stdout is never human text; the message
+            # itself, not the KeyError repr with its extra quotes.
+            import sys
+
+            print(f"Error: {exc.args[0]}; `garuda runtime list` shows the runtimes",
+                  file=sys.stderr)
             return 2
         return 0
     store = SessionStore()
@@ -2900,6 +2938,18 @@ def _acp_event_json(event) -> str:
         return json.dumps({**record, "payload": payload, "payload_coerced": True}, allow_nan=False)
     except (TypeError, ValueError, RecursionError):
         return json.dumps({**record, "payload": None, "payload_coerced": True}, allow_nan=False)
+
+
+def _visible(text: str) -> str:
+    """Stored text (a task, an agent's message, a requested command) for a terminal.
+
+    Escape and control characters are shown as ``\\xNN`` rather than sent raw, so
+    recorded text can neither restyle, retitle or clear the terminal nor hide part
+    of itself; newlines and tabs are kept.
+    """
+    return "".join(ch if ch.isprintable() or ch in "\n\t"
+                   else f"\\x{ord(ch):02x}" if ord(ch) < 0x100 else f"\\u{ord(ch):04x}"
+                   for ch in text)
 
 
 def _one_line(value: object, limit: int = 200) -> str:
