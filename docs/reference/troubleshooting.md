@@ -601,6 +601,12 @@ Click a problem to see the fix.
     to change configuration to fix a confinement refusal, use a new checked
     flow with the updated configuration.
 
+    The checks are bound to the exact bytes of the configuration files they
+    were resolved from, including the user `garuda.yaml`: any edit to one while
+    the flow is stopped (even adding an unused role) refuses the resume, and the
+    message names the file that changed. Restore its earlier contents and
+    resume again, or start a new flow under the new configuration.
+
 ??? question "A flow stops with `flow.review_invalid`"
 
     The review block must be plain lines: `verdict: approve` or
