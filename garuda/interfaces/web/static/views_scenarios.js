@@ -458,7 +458,8 @@ function starterResultHtml(row, split) {
   var again = typeof flowRunAgainHtml === "function" ? flowRunAgainHtml(row) : "";
   var result = '<details><summary>Stored output · ' + esc((row.output || {}).scope || "unknown") + '</summary><p class="stat-sub">Stored summaries may be clipped. Missing or withheld output is not success evidence.</p><pre class="starter-data">' +
     esc((row.output || {}).text != null ? row.output.text :
-      (row.output || {}).scope === "artifacts" ? "This flow stores no summary; its output is the step artifacts listed above." :
+      (row.output || {}).scope === "artifacts" ? "This flow stores no summary of its own. Its output is the step artifacts in the starter evidence" +
+        ((row.output.pointer || {}).command ? "; `" + row.output.pointer.command + "` lists them." : ".") :
       "Output unavailable or withheld.") + '</pre></details>' +
     // "Run again" (a flow started from the Flows page) is a real next action on its own.
     (realAction || again ? '<h3>Next action</h3>' : "") +
