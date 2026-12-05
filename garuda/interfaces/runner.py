@@ -332,6 +332,11 @@ async def run_agent_task(
                 context, initial_state = await _recover_resumed_context(
                     store, source_records, resumed_from, lease, context, task, model, config,
                 )
+                # A crashed run never reached its own end: settle its usage now that
+                # recovery has proved it is not running (idempotent, never raises).
+                from garuda.observability import usage as usage_ledger
+
+                await asyncio.to_thread(usage_ledger.settle, store, resumed_from)
         except BaseException as exc:
             try:
                 run_scope.__exit__(type(exc), exc, exc.__traceback__)
@@ -658,6 +663,10 @@ async def run_agent_task(
                     store, events.session_id, {"status": "failed", "state": interrupted()}
                 )
                 summary = {"session_id": events.session_id, "success": False, "turns": 0}
+            # Records the ledger observer could not write are taken from the persisted log.
+            from garuda.observability import usage as usage_ledger
+
+            await asyncio.to_thread(usage_ledger.settle, store, events.session_id)
             try:
                 await runtime.close()
             except Exception:

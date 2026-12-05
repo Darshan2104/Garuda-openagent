@@ -374,3 +374,51 @@ console.log(JSON.stringify({
     assert out["paused"].startswith('<span class="pill paused" data-state="paused">paused</span>')
     assert out["line"] in out["paused"] and "resume: manual" in out["paused"] and "usage limit, resets" in out["paused"]
     assert "paused" not in out["failed"] and 'data-status="failed"' in out["failed"]
+
+
+def _sigterm_flow(store, flow_id="flow-sigterm"):
+    """A checked flow stopped by SIGTERM once its worker tree was proved closed: the engine
+    settles the attempt as flow.interrupted and records the flow stopped and resumable."""
+    store.begin(flow_id, task="checked build", model="flow", agent="flow:soak", workspace="/tmp")
+    store.update_meta(flow_id, {
+        "kind": "flow", "flow": {"name": "soak", "steps": ["build"]}, "flow_state": "stopped",
+        "status": "failed", "state": session_state.finished(success=False),
+        "flow_stop": {"code": engine.INTERRUPTED_STOP, "step": "build",
+                      "message": "flow.interrupted: step build was interrupted (SIGTERM or Ctrl-C) "
+                                 "after its worker and every descendant were proved closed; "
+                                 "`garuda flow resume` runs it again"}})
+    (engine.flow_dir(store, flow_id) / "receipts").mkdir(parents=True)
+    return flow_id
+
+
+def test_a_sigterm_interrupted_flow_is_a_resumable_pause_not_a_failure(ctx, store):
+    """`garuda flow show` says the step was interrupted and that `flow resume` runs it again;
+    the dashboard's rows carry the same fact instead of a bare failure with no pause."""
+    flow_id = _sigterm_flow(store)
+    assert engine.INTERRUPTED_STOP in engine.RESUMABLE_CHECKED_STOPS
+    row = body(call(ctx, f"/api/sessions/{flow_id}"))
+    assert row["pause"] == {"kind": "interrupted"}
+    assert body(call(ctx, "/api/sessions"))["sessions"][0]["pause"] == row["pause"]
+    paused = body(call(ctx, "/api/overview"))["attention"]["paused"]["items"]
+    assert [r["session_id"] for r in paused] == [flow_id]
+    assert row["state"]["outcome"] == "failed"  # the recorded outcome is left as stored
+
+
+def test_a_sigterm_interrupted_flow_is_drawn_interrupted_with_its_resume_command():
+    out = _node(r"""
+const row = {session_id: "f-5", kind: "flow", label: "failed", usage: "-", cost: "-",
+  state: {process: "exited", work: "done", outcome: "failed"}, pause: {kind: "interrupted"},
+  flow: {name: "soak", state: "stopped", stop: {code: "flow.interrupted", step: "build"},
+         steps: [{id: "build", attempts: [{attempt: 1, status: "stopped", pause: "interrupted",
+                                           stop: {code: "flow.interrupted"}}]}]}};
+console.log(JSON.stringify({list: context.sessionRowHtml(row), sentence: context.failureSentence(row),
+  label: context.pauseLabel(row.pause), quota: context.pauseLabel({kind: "quota"}),
+  flow: context.flowHtml(row.flow, null, {pause: row.pause, id: "f-5"})}));
+""")
+    assert out["label"] == "interrupted" and out["quota"] == "paused"
+    assert 'data-state="interrupted">interrupted</span>' in out["list"]
+    assert ">failed</span>" not in out["list"]
+    assert out["sentence"]["cause"] == "Interrupted: step build was interrupted (SIGTERM or Ctrl-C)."
+    assert "garuda flow resume f-5" in out["sentence"]["next"]
+    assert "stopped: was interrupted (SIGTERM or Ctrl-C)" in out["flow"]
+    assert "chip-bad" not in out["flow"]

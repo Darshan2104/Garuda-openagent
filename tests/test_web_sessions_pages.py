@@ -349,12 +349,14 @@ def test_a_usage_limit_pause_reports_when_it_resets(ctx, store):
 
 
 def test_the_pause_kinds_come_from_the_engines_constants():
-    from garuda.flows.engine import LIVENESS_STOPS, RESUMABLE_CHECKED_STOPS
+    from garuda.flows.engine import INTERRUPTED_STOP, LIVENESS_STOPS, RESUMABLE_CHECKED_STOPS
     from garuda.flows.long_step import LOOP_STOPS
     from garuda.interfaces.web.overview import _pause_kinds
 
     kinds = _pause_kinds()
-    assert set(kinds) == ({*LIVENESS_STOPS.values(), *LOOP_STOPS} & RESUMABLE_CHECKED_STOPS)
+    assert set(kinds) == ({*LIVENESS_STOPS.values(), *LOOP_STOPS, INTERRUPTED_STOP}
+                          & RESUMABLE_CHECKED_STOPS)
+    assert kinds[INTERRUPTED_STOP] == "interrupted"
     assert "flow.step_failed" not in kinds  # resumable, but a failure rather than a pause
 
 
@@ -381,4 +383,45 @@ console.log(JSON.stringify(context.failureSentence({kind: "flow", session_id: "f
     assert result.returncode == 0, result.stderr
     worded = json.loads(result.stdout)
     assert worded["cause"].startswith("Paused: usage limit, resets in 3h (")
-    assert "quota recovery resumes" in worded["next"]
+    # No quota-recovery record waits for it: only `garuda flow resume` (or a checked run's
+    # own wait) continues it, never "quota recovery resumes" (bug).
+    assert "quota recovery" not in worded["next"]
+    assert "garuda flow resume f1" in worded["next"]
+
+
+@pytest.mark.parametrize("recovery,automatic", [
+    (None, False), ({"state": "waiting-for-quota"}, True), ({"state": "blocked"}, False),
+    ({"state": "cancelled"}, False)])
+def test_a_quota_stop_says_it_resumes_by_itself_only_while_quota_recovery_waits(recovery, automatic):
+    import shutil
+    import subprocess
+
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node is required to execute the shipped session renderer")
+    from garuda.interfaces.web.http import STATIC_DIR
+
+    script = r"""
+const fs = require("fs"), vm = require("vm");
+const context = vm.createContext({sessionStorage: {getItem: () => ""}, location: {hash: ""}});
+for (const name of ["core.js", "views_sessions.js"]) {
+  vm.runInContext(fs.readFileSync(process.argv[1] + "/" + name, "utf8"), context);
+}
+const recovery = JSON.parse(process.argv[2]);
+const reset = Math.floor(Date.now() / 1000) + 3600;
+const flow = r => ({stop: {code: "flow.quota_wait", step: "code", limit: r ? {} : {resets_at: reset}},
+                    quota_recovery: recovery ? Object.assign({reset_at: r ? reset : null}, recovery) : null});
+const row = r => ({kind: "flow", session_id: "f2", state: {outcome: "failed"}, flow: flow(r)});
+console.log(JSON.stringify({withReset: context.failureSentence(row(false)),
+                            recorded: context.failureSentence(row(true))}));
+"""
+    result = subprocess.run([node, "-e", script, str(STATIC_DIR), json.dumps(recovery)],
+                            capture_output=True, text=True, timeout=20)
+    assert result.returncode == 0, result.stderr
+    for worded in json.loads(result.stdout).values():
+        if automatic:
+            assert "quota recovery is waiting for the reset" in worded["next"]
+            assert "garuda flow resume" not in worded["next"]
+        else:
+            assert "garuda flow resume f2" in worded["next"]
+            assert "resumes the flow" not in worded["next"]

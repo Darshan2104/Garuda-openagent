@@ -256,7 +256,10 @@ const block = code => context.flowLiveHtml({session_id: "f-9", state: {work: "do
 console.log(JSON.stringify({quota: block("flow.quota_wait"), progress: block("flow.step_no_progress"),
                             backstop: block("flow.step_backstop")}));
 """)
-    assert "in 3h" in out["quota"] and "Quota recovery resumes" in out["quota"]
+    assert "in 3h" in out["quota"]
+    # Nothing recorded says quota recovery waits for it: never "resumes on its own" (bug).
+    assert "Quota recovery" not in out["quota"] and "garuda flow resume f-9" in out["quota"]
+    assert "checked run that stopped is still waiting" in out["quota"]
     assert "garuda flow resume f-9" in out["progress"]
     assert "flow resume" not in out["backstop"]  # quarantined, not resumable
 
@@ -271,8 +274,6 @@ Object.keys(context.FLOW_STOPS).forEach(k => { flags[k] = !!context.FLOW_STOPS[k
 console.log(JSON.stringify(flags));
 """)
     for code, resumable in out.items():
-        if code == "flow.quota_wait":
-            continue  # resumed by quota recovery on its own, not by the person
         assert resumable == (code in RESUMABLE_CHECKED_STOPS), code
 
 
@@ -341,3 +342,20 @@ def test_a_quiet_running_step_reaches_the_overview_with_the_readers_judgement(ct
     assert live["silence_state"] == "over"
     for key in ("silence_state", "silence_limit_sec", "idle_sec", "tool_in_flight", "approval_parked"):
         assert row["in_flight"][key] == live[key], key
+
+
+def test_a_quota_pause_says_quota_recovery_resumes_it_only_while_recovery_waits():
+    """Quota recovery continues only a flow it waits for (its record's next check); a checked
+    flow, an unchecked one without recovery, or a waiting process that was killed needs
+    `garuda flow resume` after the reset, so the block never promises an automatic resume."""
+    out = _node(r"""
+const reset = Math.floor(Date.now() / 1000) + 3 * 3600;
+const block = next => context.flowLiveHtml({session_id: "f-7", state: {work: "done"}, flow: {in_flight: {
+  step: "build", attempt: 1, paused: {code: "flow.quota_wait", step: "build", message: "usage limit",
+  reset_at: reset, next_check: next}}}});
+console.log(JSON.stringify({waiting: block(reset + 120), none: block(null)}));
+""")
+    assert "Quota recovery is waiting for the reset" in out["waiting"]
+    assert "garuda flow resume" not in out["waiting"]
+    assert "resumes the flow on its own" not in out["none"]
+    assert "garuda flow resume f-7" in out["none"]

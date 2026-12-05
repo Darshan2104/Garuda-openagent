@@ -518,3 +518,88 @@ def test_totals_count_every_call_a_native_record_stands_for():
     metrics = aggregate_model_metrics([event])
     assert totals(records)["native_calls"] == 3
     assert totals(records)["native_calls"] == metrics["by_call_purpose"]["collector"]["calls"]
+
+
+def _native_run_kwargs(tmp_path, store, calls=2):
+    from garuda.core.loop import DefaultAgent
+    from garuda.core.permissions import PermissionEngine
+    from garuda.tools import tools_for_names
+    from garuda.types import AgentConfig, ToolCall
+
+    responses = [ModelResponse(content=None, tool_calls=[ToolCall(id=str(n), name="bash", arguments={
+                     "command": "true"})], usage={"prompt_tokens": 10 + n, "completion_tokens": 1,
+                                                  "total_tokens": 11 + n}) for n in range(calls - 1)]
+    responses.append(ModelResponse(content=None, tool_calls=[ToolCall(
+        id="done", name="task_complete", arguments={"summary": "done"})],
+        usage={"prompt_tokens": 5, "completion_tokens": 1, "total_tokens": 6}))
+    return dict(model=ScriptModel(responses), agent=DefaultAgent(),
+                tools=tools_for_names(["bash", "task_complete"]),
+                config=AgentConfig(max_turns=5, enable_verifier=False, permission_mode="yolo"),
+                permissions=PermissionEngine(mode="yolo"), workspace=str(tmp_path / "ws"),
+                store=store)
+
+
+def _logged_calls(store, sid):
+    lines = store.events_path(sid).read_text(encoding="utf-8").splitlines()
+    return sum(1 for line in lines if json.loads(line).get("type") == "model_response")
+
+
+def _ledger_rows(sid):
+    return [r for r in Ledger().records() if r.get("session_id") == sid]
+
+
+async def test_a_run_whose_ledger_observer_could_not_write_loses_no_records(tmp_path, monkeypatch):
+    """`reconcile` had no caller: a call the observer could not record was lost for good.
+    The run's end now settles the ledger from the persisted log, once per call."""
+    from garuda.interfaces.runner import run_agent_task
+
+    (tmp_path / "ws").mkdir()
+    store = SessionStore(tmp_path / "sessions")
+
+    def unwritable(self, event, events):
+        raise OSError("ledger unavailable")
+
+    monkeypatch.setattr(usage.NativeUsageObserver, "__call__", unwritable)
+    events = EventStore(session_id="lost-calls")
+    result = await run_agent_task(task="t", events=events, **_native_run_kwargs(tmp_path, store))
+    assert result.success
+    calls = _logged_calls(store, "lost-calls")
+    assert calls == 2
+    rows = _ledger_rows("lost-calls")
+    assert len(rows) == calls and len({r["key"] for r in rows}) == calls
+    assert sum(r["input_tokens"] for r in rows) == 10 + 5
+    assert usage.reconcile(store, "lost-calls") == 0
+
+
+async def test_settling_a_run_the_observer_recorded_adds_nothing(tmp_path):
+    """The observer's keys and the log's line numbers agree, so the end-of-run settle never
+    writes a call twice."""
+    from garuda.interfaces.runner import run_agent_task
+
+    (tmp_path / "ws").mkdir()
+    store = SessionStore(tmp_path / "sessions")
+    result = await run_agent_task(task="t", events=EventStore(session_id="observed"),
+                                  **_native_run_kwargs(tmp_path, store, calls=3))
+    assert result.success
+    rows = _ledger_rows("observed")
+    assert len(rows) == _logged_calls(store, "observed") == 3
+    assert usage.reconcile(store, "observed") == 0
+
+
+async def test_a_resume_settles_the_ledger_of_the_run_that_crashed(tmp_path, monkeypatch):
+    """A run that died before its end (simulated: neither the observer nor the end-of-run
+    settle wrote) has its calls recorded when a resume recovers it."""
+    from garuda.interfaces.runner import run_agent_task
+
+    (tmp_path / "ws").mkdir()
+    store = SessionStore(tmp_path / "sessions")
+    with monkeypatch.context() as crash:
+        crash.setattr(usage.NativeUsageObserver, "__call__", lambda self, event, events: None)
+        crash.setattr(usage, "settle", lambda *args, **kwargs: None)
+        await run_agent_task(task="t", events=EventStore(session_id="crashed"),
+                             **_native_run_kwargs(tmp_path, store))
+    assert _ledger_rows("crashed") == []
+    result = await run_agent_task(task="go on", events=EventStore(session_id="resumed"),
+                                  resume="crashed", **_native_run_kwargs(tmp_path, store))
+    assert result.success
+    assert len(_ledger_rows("crashed")) == _logged_calls(store, "crashed") == 2

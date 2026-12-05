@@ -182,7 +182,7 @@ function updateFlowTrace(payload, row, first) {
   TRACE_DEFERRED = false;
   keepScrollPosition(function () {
     patchRegion(el("trace-status"),
-      '<span class="pill ' + flowPillClass(row) + '">' + esc(row.pause ? "paused" : (row.label || "unknown")) + "</span>" +
+      '<span class="pill ' + flowPillClass(row) + '">' + esc(row.pause ? pauseLabel(row.pause) : (row.label || "unknown")) + "</span>" +
       tracePauseHtml(row.pause, row.flow && row.flow.stop, row.session_id), first);
     patchRegion(el("flow-progress"), active ? flowProgressHtml(row) : "", first);
     patchRegion(el("trace-tiles"), flowTilesHtml(payload.run, row, ctx), first);

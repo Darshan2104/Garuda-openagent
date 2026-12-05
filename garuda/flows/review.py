@@ -250,6 +250,26 @@ PACKET_VERSION = 2
 MAX_PACKET_FILES = 200
 
 
+#: Python bytecode caches: ``*.pyc``/``*.pyo`` files directly inside a ``__pycache__/``
+#: directory, where CPython writes them whenever code runs. Generated, never source: a
+#: review packet counts them instead of listing them. Any other file stays listed, even
+#: one inside ``__pycache__/`` and above all a ``*.pyc`` anywhere else: a sourceless
+#: ``module.pyc`` beside the code is importable, so it is reviewed like source.
+BYTECODE_SUFFIXES = (".pyc", ".pyo")
+
+
+def bytecode_cache(path) -> bool:
+    """Whether ``path`` is a bytecode cache file inside ``__pycache__/`` (:data:`BYTECODE_SUFFIXES`)."""
+    parts = str(path).replace("\\", "/").split("/")
+    return (len(parts) >= 2 and parts[-2] == "__pycache__"
+            and parts[-1].lower().endswith(BYTECODE_SUFFIXES))
+
+
+def source_paths(changed: list | None) -> list | None:
+    """``changed`` without its bytecode caches (``None`` stays unknown)."""
+    return None if changed is None else [p for p in changed if not bytecode_cache(p)]
+
+
 def change_list_total(changed: list, recorded) -> int | None:
     """How many files really changed: the recorded total, else unknown at the cut."""
     from garuda.workspace.evidence import META_PATH_LIMIT
@@ -291,10 +311,17 @@ def build_packet(*, task: str, step: dict, reviewer: dict, spec: dict, candidate
     earlier rounds (:func:`garuda.flows.memory.earlier_reviews`, #816); it is
     present from round 2 only, so a round-1 packet is unchanged, and the digest
     covers it.
+
+    Python bytecode caches in ``changed`` (:func:`bytecode_cache`) are not listed:
+    ``changed.bytecode_caches`` counts them, and ``total`` and ``complete`` still
+    account for them. That block is present only when there are some, so a packet
+    without bytecode caches is unchanged, and the digest covers it like the rest.
     """
     import hashlib
 
-    files = None if changed is None else [str(p) for p in changed][:MAX_PACKET_FILES]
+    listed = source_paths(changed)
+    bytecode = 0 if changed is None else len(changed) - len(listed)
+    files = None if listed is None else [str(p) for p in listed][:MAX_PACKET_FILES]
     total = None if changed is None else change_list_total(changed, changed_total)
     enforced = candidate.get("workspace_version") is not None and version_binds
     packet = {
@@ -313,8 +340,14 @@ def build_packet(*, task: str, step: dict, reviewer: dict, spec: dict, candidate
                     else "the candidate workspace version is unknown or cannot tell "
                          "workspaces apart; a change to the workspace cannot be detected"},
         "changed": {"files": files, "total": total,
-                    "complete": None if total is None else total == len(files),
-                    "status": "unknown" if changed is None else "recorded"},
+                    "complete": None if total is None else total == len(files) + bytecode,
+                    "status": "unknown" if changed is None else "recorded",
+                    **({"bytecode_caches": {
+                        "count": bytecode,
+                        "note": "Python bytecode caches (*.pyc, *.pyo inside "
+                                "__pycache__/) changed; they are generated when code runs, so "
+                                "they are counted here and not listed or excerpted"}}
+                       if bytecode else {})},
         "reviewer": {"step": reviewer["id"], "role": reviewer["role"], "no_edits": no_edits,
                      "plan": reviewer_plan},
         "config": config or {"status": "unknown", "files": []},

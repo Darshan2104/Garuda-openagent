@@ -406,7 +406,8 @@ function runStatusPill(run) {
   // A flow paused on a resumable stop (the read model's `pause`), drawn as the Sessions list
   // draws it; its recorded outcome (failed) still answers the status filter and counts.
   if (run.pause) {
-    return '<span class="pill paused" data-state="paused">paused</span>' + pauseLineHtml(run.pause, run.session_id);
+    var word = pauseLabel(run.pause);
+    return '<span class="pill paused" data-state="' + word + '">' + word + "</span>" + pauseLineHtml(run.pause, run.session_id);
   }
   if (run.stale) {
     return '<span class="pill unknown" title="meta.json still says running, but the log ' +

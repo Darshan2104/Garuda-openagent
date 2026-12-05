@@ -755,11 +755,22 @@ A session's page leads with the work, and keeps the evidence below:
   callout is for failures only), and the header, the flow trace, the Overview's paused rows and
   the Sessions list keep one line each. A flow paused on its own pause (a usage limit, a
   deadline, silence, no progress, the turn budget or a refusal) says **paused**
-  in its header; its recorded outcome stays as stored (`failed`) and the
-  session row's `pause` field says why, the same in `garuda sessions --json`.
+  in its header; a checked flow whose step SIGTERM or Ctrl-C stopped after its
+  worker tree was proved closed (`flow.interrupted`) says **interrupted**, with
+  the `garuda flow resume <id>` command that runs the step again, as `garuda
+  flow show` does. Its recorded outcome stays as stored (`failed`) and the
+  session row's `pause` field says why (`{"kind": "interrupted"}` for the
+  latter), the same in `garuda sessions --json`.
   A failed step is a failure, not a pause. An interrupted attempt shows the
   counts its receipt recovered from the step's progress file, labelled **last
   known, from the progress file**, with its last turn's decision and time.
+  A usage-limit stop the session row has no `pause` for says it resumes by
+  itself only while quota recovery waits for it (its record's state, or the
+  live block's next check); otherwise it gives the `garuda flow resume <id>`
+  command for after the reset, unless the checked run that stopped is still
+  waiting for the reset. Quota recovery never runs a checked flow, a flow
+  started before `garuda recovery enable`, or one whose waiting process was
+  killed.
   A flow whose process stopped mid-step (`interrupted`, no recorded stop) says
   so: **Interrupted: the flow's process stopped before step build finished**
   and, for an attempt settled as `flow.interrupted`, that `garuda flow resume

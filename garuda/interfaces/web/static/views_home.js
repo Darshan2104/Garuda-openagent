@@ -362,7 +362,7 @@ function homeSessionAttention(o) {
       : ' · <span class="home-resume" data-resume="' + esc(how.resume) + '">' + esc(how.text) +
         (how.command ? ': <code>' + esc(how.command) + "</code>" : "") + "</span>";
     pausedRows.push({ row: r, item: homeRow("paused:" + r.session_id, "paused",
-      '<span class="pill paused">paused</span> ' + homeSessionLink(r) +
+      '<span class="pill paused">' + esc(pauseLabel(r.pause)) + "</span> " + homeSessionLink(r) +
       '<span class="home-what">' + what + "</span>" +
       '<span class="home-age">updated ' + esc(fmt.when(r.updated_at)) + "</span>") });
   });
