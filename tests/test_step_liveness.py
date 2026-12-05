@@ -331,13 +331,17 @@ def _acp_runner(repo, limits, **kw):
                       launcher=launch_step, **kw)
 
 
-@pytest.mark.parametrize("profile, limits, code, error_code", [
-    ("silent", {"silence_min": 0.01, "tool_silence_min": 1}, "flow.step_silent",
-     "run.silence_exceeded"),
-    ("silent", {"deadline_min": 0.02}, "flow.step_deadline", "run.deadline_exceeded"),
+# Each tight limit stops the silent first attempt (which would sleep 60 s). The deadline
+# also counts harness start-up, so a resume under the same 1.2 s could run out on a slow
+# host (#925): as the troubleshooting guide says, the limit is raised before the resume.
+@pytest.mark.parametrize("profile, limits, resume_limits, code, error_code", [
+    ("silent", {"silence_min": 0.01, "tool_silence_min": 1},
+     {"silence_min": 1, "tool_silence_min": 1}, "flow.step_silent", "run.silence_exceeded"),
+    ("silent", {"deadline_min": 0.02}, {"deadline_min": 1}, "flow.step_deadline",
+     "run.deadline_exceeded"),
 ])
 async def test_an_acp_step_stops_on_its_limit_and_resume_reruns_it(
-        repo, tmp_path, monkeypatch, profile, limits, code, error_code):
+        repo, tmp_path, monkeypatch, profile, limits, resume_limits, code, error_code):
     from tests.test_runtime_cli import _install_shim, _on_path, _pid_gone, _trusted_settings
 
     _on_path(monkeypatch, tmp_path / "bin")
@@ -359,11 +363,14 @@ async def test_an_acp_step_stops_on_its_limit_and_resume_reruns_it(
     assert children and all(_pid_gone(c["pid"]) for c in children)
     assert LeaseStore().holders_of(repo) == []
 
+    # `garuda flow resume` reads the flow from garuda.yaml again, so the raised limit applies.
     resumed = await asyncio.wait_for(
-        _acp_runner(repo, limits, flow_session=result.flow_session).run(resume=True), 60)
+        _acp_runner(repo, resume_limits, flow_session=result.flow_session).run(resume=True), 60)
     assert resumed.completed, resumed.stopped
     rows = engine.receipts(store, result.flow_session)
     assert [(r["attempt"], r["status"]) for r in rows] == [(1, "stopped"), (2, "done")]
+    assert [r["limits"] for r in rows] == [
+        step_limits({"limits": lim}, {}).record() for lim in (limits, resume_limits)]
     assert [e["event"] for e in engine.journal(store, result.flow_session)] == [
         "intent", "receipt", "intent", "receipt"]
 
