@@ -492,3 +492,34 @@ def test_reclaim_recovers_the_record_a_double_fault_leaves(tmp_path):
     report = reclaim_native(store, "df")
     assert report.state is RestartState.RESUMABLE
     assert store.load_unified("df").handoff["reclaimed_from"] == "ext"
+
+
+def test_record_handoff_merges_session_updates_in_the_same_write(tmp_path):
+    """#654: the settled status and the handoff record land together; the
+    seam refuses an ownership move or a second handoff record."""
+    from garuda.core.sessions import SessionStore
+    from garuda.runtime.session import RuntimeSegment
+
+    store = SessionStore(tmp_path / "sessions")
+    store.begin("su", task="t", model="m", agent="a", workspace=str(tmp_path))
+    store.ensure_unified("su")
+    writes = []
+    real_update = store.update_meta
+    store.update_meta = lambda sid, updates: (writes.append(dict(updates)), real_update(sid, updates))
+    store.record_handoff(
+        "su", state="acknowledged", attempts=1, target_state="closed",
+        session_updates={"status": "completed"},
+    )
+    assert len(writes) == 1
+    meta = store.load_meta("su")
+    assert meta["status"] == "completed"
+    assert meta["handoff"]["target_state"] == "closed"
+    assert "session_updates" not in meta["handoff"]
+    with pytest.raises(ValueError, match="ownership move"):
+        store.record_handoff(
+            "su", state="acknowledged",
+            active_segment=RuntimeSegment(runtime_id="ext", kind="acp"),
+            session_updates={"status": "completed"},
+        )
+    with pytest.raises(ValueError, match="handoff record"):
+        store.record_handoff("su", state="acknowledged", session_updates={"handoff": {}})

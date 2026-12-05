@@ -768,7 +768,10 @@ is done. Earlier versions reported such unsuccessful runs as `succeeded`.
 codes `garuda run` uses: `task.missing` (task absent, not a string, or blank),
 `workspace.missing` / `workspace.not_directory`, `agent.not_found`,
 `session.not_found` (`resume`), `model.invalid`, and `mode.invalid` (a mode
-other than the `--mode` choices). The error is JSON-RPC `-32602` with the code
+other than the `--mode` choices). A request that sends a definition or file
+(`agent_file`, `agent_spec`, `definition`, or a non-name `agent`) is refused
+with `agent.inline_over_http`; the limits below add `agent.not_allowed` and
+`serve.launch_override_refused`. The error is JSON-RPC `-32602` with the code
 in `error.data.code` and as the message prefix. An unknown method is `-32601`.
 A request without an `id` is a notification: it runs, and the reply is an
 empty HTTP 204.
@@ -791,7 +794,8 @@ garuda serve --workspace . --agent build --allow-agent build --allow-agent revie
   server's authority.
 - With either limit configured, launch settings stay with the operator: requests
   cannot change `workspace`, `workspace_kind`, `docker_host`, `docker_image`,
-  `agents_dir`, or `mcp_config`. Repeating the configured value is accepted.
+  `agents_dir`, or `mcp_config`. Repeating the configured value is accepted;
+  a differing value is refused with `serve.launch_override_refused`.
   Choose these settings when starting the server. Without either explicit limit,
   authenticated callers retain control of these launch settings.
 

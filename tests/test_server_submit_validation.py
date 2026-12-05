@@ -58,6 +58,7 @@ async def _rpc(server, method, params=None, **extra):
     ({"task": "x", "reasoning_model": None}, "model.invalid"),
     ({"task": "x", "mode": "bogus"}, "mode.invalid"),
     ({"task": "x", "agent": {"name": "x"}}, "agent.inline_over_http"),
+    ({"task": "x", "agent_file": "x.yaml"}, "agent.inline_over_http"),
 ])
 async def test_submit_refuses_invalid_params_before_queueing(server, params, code):
     response = await _rpc(server, "submit", params)
@@ -70,6 +71,37 @@ async def test_submit_refuses_invalid_params_before_queueing(server, params, cod
     assert server.executed == []
     # The listing keeps working for every caller (#790).
     assert (await _rpc(server, "jobs"))["result"] == {"jobs": []}
+
+
+@pytest.mark.parametrize("limits", [{"allowed_agents": ["build"]},
+                                    {"permission_ceiling": "readonly"}])
+@pytest.mark.parametrize("params,code", [
+    ({"workspace": "/tmp/other"}, "serve.launch_override_refused"),
+    ({"mcp_config": "/tmp/mcp.yaml"}, "serve.launch_override_refused"),
+    ({"workspace_kind": "docker"}, "serve.launch_override_refused"),
+    ({"docker_host": "tcp://other:2375"}, "serve.launch_override_refused"),
+    ({"docker_image": "other/image"}, "serve.launch_override_refused"),
+    ({"agents_dir": "/tmp/agents"}, "serve.launch_override_refused"),
+    ({"agent_file": "x.yaml"}, "agent.inline_over_http"),
+    ({"agent_spec": {}}, "agent.inline_over_http"),
+    ({"definition": {}}, "agent.inline_over_http"),
+])
+async def test_restricted_server_codes_launch_overrides_separately(
+        tmp_path, monkeypatch, limits, params, code):
+    """#657: a launch override is not an inline definition."""
+    monkeypatch.setenv("GARUDA_SESSIONS_DIR", str(tmp_path / "sessions"))
+    srv = JsonRpcServer(ServerConfig(token=None, workspace=str(tmp_path), **limits))
+
+    async def fake_execute(params, events: EventStore):
+        raise AssertionError("a refused request was executed")
+
+    monkeypatch.setattr(srv, "_execute", fake_execute)
+    response = await _rpc(srv, "submit", {"task": "x", **params})
+    error = response["error"]
+    assert error["code"] == INVALID_PARAMS_CODE
+    assert error["data"] == {"code": code}
+    assert error["message"].startswith(f"{code}: ")
+    assert srv._jobs().list() == []
 
 
 async def test_submit_refuses_a_workspace_file(server, tmp_path):

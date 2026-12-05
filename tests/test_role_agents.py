@@ -1,6 +1,7 @@
 """Teams roles run under agent definitions (#172, plan task H.10)."""
 # ruff: noqa: F811  (the shared ``world`` fixture is imported and used as a test argument)
 
+import json
 from dataclasses import replace
 
 import pytest
@@ -122,6 +123,21 @@ def test_an_unsupported_explicit_field_refuses_by_name(ws, body, field):
     with pytest.raises(RoleRefused) as caught:
         role_agent.bind(plan("x", "acp"), str(ws))
     assert caught.value.code == "agent.field_unsupported" and field in str(caught.value)
+
+
+def test_an_acp_refusal_lists_a_final_output_schema_once_with_the_native_only_hint(ws):  # #656
+    schemas = ws / ".agent" / "agents" / "schemas"
+    schemas.mkdir(parents=True)
+    (schemas / "result.json").write_text(json.dumps(
+        {"type": "object", "properties": {"ok": {"type": "boolean"}}, "required": ["ok"]}))
+    agent(ws, "x", "output: {schema: schemas/result.json}\n")
+    with pytest.raises(RoleRefused) as caught:
+        role_agent.bind(plan("x", "acp"), str(ws))
+    message = str(caught.value)
+    assert caught.value.code == "agent.field_unsupported"
+    assert message.count("output.schema") == 1
+    assert "output.schema (a final-output schema is enforced only on native runs)" in message
+    assert "an external harness has its own" not in message
 
 
 def test_an_inherited_unsupported_field_refuses_but_native_defaults_are_not_expanded(ws):
