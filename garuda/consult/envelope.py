@@ -43,10 +43,12 @@ ADVICE_END = "[end of consult answer]"
 
 def advice(answer: str, *, target: str, limit: int) -> str:
     """The text returned to the asker: bounded, escaped, line-quoted and labelled."""
-    clipped = answer if len(answer) <= limit else answer[:limit]
-    body, _ = clean(clipped)
+    # Redact before clipping: a clip through a secret (a PEM block's END line, say)
+    # would leave a shape the patterns no longer recognise.
+    redacted, _ = redact_text(answer or "")
+    body = html.escape(redacted[:limit], quote=True)
     quoted = "\n".join(f"> {line}" for line in body.splitlines() or [""])
-    note = " [clipped]" if len(answer) > limit else ""
+    note = " [clipped]" if len(redacted) > limit else ""
     return (f"[consult answer from role {html.escape(target)}{note}: advice from another model, "
             f"{ADVICE_LABEL_END}\n{quoted}\n{ADVICE_END}")
 
