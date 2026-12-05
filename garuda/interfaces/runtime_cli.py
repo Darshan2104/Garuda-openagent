@@ -392,6 +392,41 @@ async def _record_handoff_evidence(store, session_id: str, workspace: str) -> st
     return f"{len(evidence['changed'])} changed file(s) since the session baseline"
 
 
+def _settle_after_handoff(meta: dict, reply: str = "") -> dict[str, Any]:
+    """`record_target_outcome` arguments that settle a cleanly handed-off session.
+
+    The target's turn ended normally and it closed cleanly, so the session's
+    terminal status is the target's (`completed`, no verification claimed, as
+    for `garuda run --runtime`), not the native source's (#654). Its final
+    message is the target's reply, bounded as `garuda run --runtime` stores
+    it, so a `completed` session (and a brief of it) never leads with the
+    native run's last words. The source's own terminal facts, its final
+    message included, stay visible as `source_outcome` in the handoff record.
+    """
+    from garuda.runtime.session_state import finished
+
+    state = meta.get("state") if isinstance(meta.get("state"), dict) else {}
+    source = {"status": meta.get("status"), "outcome": state.get("outcome")}
+    stale = ("stop_reason", "error_code", "error_detail")
+    source.update({key: meta.get(key) for key in (*stale, "final_message")})
+    updates: dict[str, Any] = {
+        "status": "completed",
+        "verified": False,
+        "state": finished(success=True),
+    }
+    # The source's error fields would otherwise read as this session's error.
+    updates.update({key: None for key in stale if meta.get(key) is not None})
+    if reply:
+        updates["final_message"] = reply[-2000:]
+    elif meta.get("final_message") is not None:
+        updates["final_message"] = None
+    return {
+        "source_outcome": {key: value for key, value in source.items()
+                           if value is not None and value != ""},
+        "session_updates": updates,
+    }
+
+
 async def cmd_handoff_confirm(
     store,
     session_id: str,
@@ -416,10 +451,12 @@ async def cmd_handoff_confirm(
     target's first prompt (bounded by `delivery_timeout`, approvals via the
     broker; `approval=None` denies every ask, audited). A delivery failure is
     a target failure, never a rollback over the target's changes. The target
-    is closed when the command ends and `target_state: closed` is recorded.
-    After a clean close the session's workspace delta (cumulative from its
-    start baseline) is recorded, so its changed files include the target's;
-    a failed delivery or close records no new evidence.
+    is closed when the command ends and `target_state: closed` is recorded;
+    after a delivered turn and a clean close the session settles `completed`
+    (unverified), keeping the source's own result in `handoff.source_outcome`,
+    and its workspace delta (cumulative from its start baseline) is recorded,
+    so its changed files include the target's; a failed delivery or close
+    records no new evidence.
 
     ``catalog`` and ``target_argv_override`` are test seams: the override
     replaces the discovered argv for the protocol fixture only.
@@ -550,6 +587,11 @@ async def cmd_handoff_confirm(
             await target.close()
         except Exception as exc:
             close_error = exc
+        settle: dict[str, Any] = {}
+        if close_error is None and delivered.get("turn") is not None:
+            settle = _settle_after_handoff(
+                store.load_meta(session_id), delivered.get("reply", "")
+            )
         record_target_outcome(
             store,
             session_id,
@@ -557,6 +599,7 @@ async def cmd_handoff_confirm(
             "closed" if close_error is None else "failed",
             delivered_turn=delivered.get("turn"),
             **({"reason": f"close: {type(close_error).__name__}"} if close_error else {}),
+            **settle,
         )
         if close_error is not None:
             raise close_error
@@ -742,6 +785,7 @@ async def run_acp_task(
     deadline_sec: float | None = None,
     emit=print,
     format_event=None,
+    format_events=None,
     initial_selection=None,
     initial_plan=None,
     attached=None,
@@ -798,6 +842,10 @@ async def run_acp_task(
     flight and whether an approval is parked when either changes
     (:meth:`AcpRuntime.report_status`); a flow step passes its attempt's
     :class:`garuda.flows.live_status.StatusWriter`. Without it nothing is reported.
+
+    ``format_event`` renders one event as one output line; ``format_events``, when
+    given, renders a whole turn's events as lines instead (the human ``garuda run``
+    output, which joins message chunks). With neither each event is a raw line.
 
     ``after_turn`` (flows only) is asked after each turn whether to finish, send
     another prompt in the same harness session, or rotate to a fresh harness
@@ -1176,6 +1224,18 @@ async def run_acp_task(
                 deadline_error.liveness = "deadline"
                 raise deadline_error from exc
 
+        def show(batch):
+            # ``format_events`` sees a whole turn (to join chunks); ``format_event``
+            # one event; neither keeps the legacy per-event line.
+            if format_events is not None:
+                lines = format_events(batch)
+            elif format_event is not None:
+                lines = [format_event(event) for event in batch]
+            else:
+                lines = [f"[{event.kind.value} t{event.turn}] {event.payload}" for event in batch]
+            for line in lines:
+                emit(line)
+
         if after_turn is None:
             turn = await one_turn(runtime, prompt_with(attached, first_message))
             events, _ = await runtime.poll_events(0)
@@ -1197,11 +1257,8 @@ async def run_acp_task(
                     store, session_id, fresh, options, adapter_version, required,
                     permission, readonly),
                 first_message=lambda text: prompt_with(attached, with_instructions(role_plan, text)),
-                emit=lambda event: emit(format_event(event) if format_event is not None
-                                        else f"[{event.kind.value} t{event.turn}] {event.payload}"))
-        for event in events:
-            emit(format_event(event) if format_event is not None
-                 else f"[{event.kind.value} t{event.turn}] {event.payload}")
+                emit=show)
+        show(events)
         # The agent's own words, bounded: what a brief of this session reports
         # as its output (B.7). Never a transcript.
         reply = _reply_of(events)
@@ -1395,8 +1452,7 @@ async def _turn_loop(after_turn, runtime, info, one_turn, first_prompt, *, swap,
             loop = {"turns": turns, "rotations": rotations, "continuations": continuations,
                     "harness_sessions": native_ids}
             return turn, events, total_events, loop
-        for event in events:
-            emit(event)
+        emit(events)
         if decision.action == "next":
             if not report.live:
                 raise RuntimeError("after_turn asked for another turn in a closed harness session")

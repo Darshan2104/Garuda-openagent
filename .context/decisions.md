@@ -6208,6 +6208,49 @@ gateway does; its dry proof is memoized per flow state and journal size for 5 s.
 Not detected (documented): a worker that escapes lineage (`env -i`, `sudo`,
 `systemd-run`, a container it starts itself with `docker run -d`).
 
+## 2026-12-04: Dual-model reports refuse external-harness sessions by name (#659)
+
+`garuda eval dual-model report` reads native sessions only. A session whose
+last `runtime_segments` entry has `kind == "acp"` (or, for older metadata with
+no segments, whose `model` starts with `acp:`) is refused with "ran on external
+harness <id>; dual-model reports read native sessions only". The check runs
+before the terminal-status check and applies whatever the status is, so an SDK
+ACP session ending in `success` is refused too instead of being read as a
+native session without model-call attribution. A session whose last segment is
+native (including one reclaimed from ACP) is read as before. Detection mirrors
+`garuda/core/session_fork.py`.
+
+## 2026-12-04: Human ACP run output is a batch formatter that never prints tool output
+
+Without `--json`, `garuda run --runtime <acp>` used to print each event as
+`[kind tN] {payload repr}`: one line per streamed chunk, and diff bodies on
+stdout (#654). `main._acp_events_text` now renders a whole turn's events
+(`run_acp_task(format_events=...)`), joining message chunks, printing one line
+per tool call and a diff as path plus +/- line counts, and dropping internal
+updates. Tool output (`content`) and diff text are never printed on this path.
+This is a terminal-output guardrail, not a redaction boundary: `--json`, the
+persisted events and the agent's own message text still carry content. The
+`--json` path (`format_event=_acp_event_json`) is unchanged, and the
+`run_acp_task` library default (neither formatter) keeps the legacy line; no
+in-repo caller prints it.
+
+## 2026-12-04: A clean handoff settles the session as the target's turn (#654)
+
+After `garuda runtime handoff --confirm`, a delivered turn and a clean target
+close set the session to `status: completed`, `verified: false`,
+`state: finished(success=True)`. This happens whatever the native source's own
+result was. A source that had ended `success` also reads `completed` and
+unverified, because the target has acted since any earlier verification. The
+source's terminal facts (status, outcome, any stop reason or error code, and
+its final message) move into `handoff.source_outcome`; the session's
+`final_message` becomes the target's reply, as for `garuda run --runtime`. Top-level error fields the source left are
+cleared, so they don't read as the session's error. The status and the
+`target_state: closed` record are one meta write (`record_handoff`'s
+`session_updates`), so the two are never seen apart. A failed delivery or close
+writes no status. Recovery classification (`external`) is unchanged.
+Known gap: a source that ended `success` followed by a failed delivery still
+reads `success`.
+
 ## 2026-12-04: An ACP runtime segment records the adapter's version, not the protocol (#654)
 
 A session's ACP runtime segment `version` (meta `runtime_segments[].version`)

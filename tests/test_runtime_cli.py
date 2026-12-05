@@ -529,7 +529,8 @@ def test_run_runtime_acp_headless_approvals_are_denied_and_audited(
     (meta,) = SessionStore().list_sessions()
     approvals = [v for k, v in meta.items() if k.startswith("approval:")]
     assert [(a["outcome"], a["runtime_id"]) for a in approvals] == [("deny", "fakeacp")]
-    assert "denied" in out
+    # #654: the tool's own output is not printed; its status and the warning are.
+    assert "[tool] rm -rf build failed" in out and "were not allowed" in out
 
 
 # -- garuda runtime handoff ---------------------------------------------------------
@@ -767,6 +768,84 @@ async def test_handoff_evidence_reports_a_non_attributable_baseline(tmp_path, mo
         cmd_handoff_confirm(SessionStore(), "src-na", "fakeacp", workspace=str(ws)), 60
     )
     assert "workspace evidence: not attributable (baseline was not captured)" in out
+
+
+async def _failed_native_session(ws: Path, session_id: str) -> None:
+    """A real native run that ended `failed`: one turn, no `task_complete`."""
+    from garuda.core.events import EventStore
+    from garuda.interfaces.runner import run_agent_task
+    from garuda.model.protocol import ModelResponse
+    from garuda.model.script_model import ScriptModel
+    from garuda.types import AgentConfig, ToolCall
+
+    stack = _native_stack(ws)
+    stack["model"] = ScriptModel(
+        responses=[ModelResponse(content=None, tool_calls=[ToolCall(id="1", name="nope", arguments={})])]
+    )
+    stack["config"] = AgentConfig(max_turns=1, enable_verifier=False, permission_mode="yolo")
+    result = await run_agent_task(
+        task="move it", events=EventStore(session_id=session_id), store=SessionStore(), **stack
+    )
+    assert not result.success
+    meta = SessionStore().load_meta(session_id)
+    assert meta["status"] == "failed" and meta["state"]["outcome"] == "failed"
+
+
+def test_handoff_success_settles_a_failed_source_as_completed(tmp_path, monkeypatch, capsys):
+    """#654: the target's clean turn, not the native failure, is the session's
+    terminal status; the native result stays in the handoff record."""
+    ws = _git_workspace(tmp_path)
+    asyncio.run(_failed_native_session(ws, "src-failed"))
+    _on_path(monkeypatch, tmp_path / "bin")
+    _install_shim(tmp_path / "bin", profile="strict-v1")
+    _trusted_settings(tmp_path, monkeypatch)
+
+    code, out = _main(
+        monkeypatch, capsys, "runtime", "handoff", "--session", "src-failed", "--to", "fakeacp",
+        "--workspace", str(ws), "--confirm",
+    )
+    assert code == 0, out
+    code, out = _main(monkeypatch, capsys, "sessions", "show", "src-failed", "--json",
+                      "--workspace", str(ws))
+    assert code == 0, out
+    row = json.loads(out)
+    assert row["status"] == "completed"
+    assert row["state"]["outcome"] == "completed"
+    assert row["error"] is None
+    meta = SessionStore().load_meta("src-failed")
+    assert meta["verified"] is False
+    assert meta["handoff"]["target_state"] == "closed"
+    assert meta["handoff"]["source_outcome"] == {
+        "status": "failed", "outcome": "failed",
+        "final_message": "Budget exhausted before the task was verified.",
+    }
+    # The target's reply, not the native run's last words, is the final message.
+    assert "Budget exhausted" not in (meta.get("final_message") or "")
+    code, out = _main(monkeypatch, capsys, "runtime", "recover", "--session", "src-failed", "--json")
+    assert code == 0 and json.loads(out)["state"] == "external"
+
+
+async def test_handoff_failed_delivery_keeps_the_source_failed(tmp_path, monkeypatch):
+    from garuda.interfaces.runtime_cli import cmd_handoff_confirm
+    from garuda.runtime.handoff import HandoffDeliveryError
+
+    ws = _git_workspace(tmp_path)
+    await _failed_native_session(ws, "src-failed-slow")
+    _on_path(monkeypatch, tmp_path / "bin")
+    _install_shim(tmp_path / "bin", profile="slow")
+    _trusted_settings(tmp_path, monkeypatch)
+    store = SessionStore()
+    with pytest.raises(HandoffDeliveryError, match="deadline"):
+        await asyncio.wait_for(
+            cmd_handoff_confirm(
+                store, "src-failed-slow", "fakeacp", workspace=str(ws), delivery_timeout=0.5
+            ),
+            60,
+        )
+    meta = store.load_meta("src-failed-slow")
+    assert meta["status"] == "failed" and meta["state"]["outcome"] == "failed"
+    assert meta["handoff"]["target_state"] == "failed"
+    assert "source_outcome" not in meta["handoff"]
 
 
 def test_handoff_refuses_a_foreign_mutating_lease_before_moving(

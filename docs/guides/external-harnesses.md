@@ -206,6 +206,16 @@ recording clears that error.
     records the failure, but doesn't undo changes the target may have made. The
     session belongs to the target after acknowledgement in either case.
 
+If the delivered turn ends normally and the target closes cleanly, the session's
+status and outcome become `completed`, even when the native source had failed.
+That status is unverified: the target's own checks aren't Garuda's verification.
+The session's final message becomes the target's reply. The source's earlier
+result, including its final message, is kept in the handoff record as
+`handoff.source_outcome`, and the native segment's events are unchanged. If
+delivery or close fails, the session keeps its earlier status and the record
+shows `target_state: failed`. In both cases `garuda runtime recover` reports the
+session as `external`.
+
 Handoff packages contain bounded task state, evidence references, workspace
 delta context, and redacted metadata. They never contain vendor credentials,
 raw secrets, or an unbounded copy of the transcript.

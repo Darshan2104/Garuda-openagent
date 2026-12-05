@@ -566,6 +566,7 @@ class SessionStore:
         state: str,
         attempts: int = 0,
         active_segment: RuntimeSegment | None = None,
+        session_updates: dict | None = None,
         **extra,
     ) -> None:
         """Record handoff transaction state. Unknown states fail closed.
@@ -573,14 +574,21 @@ class SessionStore:
         With ``active_segment`` the same locked meta write appends that
         segment as the session's new active runtime, so an ownership move and
         the handoff state it records can never be observed apart.
+        ``session_updates`` are top-level meta fields (e.g. the settled status)
+        merged in that same write as the handoff record.
         """
         if state not in HANDOFF_STATES:
             raise ValueError(f"Unknown handoff state {state!r}")
         if not isinstance(attempts, int) or attempts < 0:
             raise ValueError("Handoff attempts must be >= 0")
+        if session_updates is not None:
+            if active_segment is not None:
+                raise ValueError("session_updates cannot accompany an ownership move")
+            if "handoff" in session_updates:
+                raise ValueError("session_updates cannot replace the handoff record")
         handoff = {"state": state, "attempts": attempts, **extra}
         if active_segment is None:
-            self.update_meta(session_id, {"handoff": handoff})
+            self.update_meta(session_id, {**(session_updates or {}), "handoff": handoff})
             return
 
         def _move(meta: dict) -> dict:
