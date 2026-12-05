@@ -261,6 +261,9 @@ def _dict_to_server_configs(
             transport = normalize_transport(
                 entry.get("transport") or entry.get("type"), has_url=bool(url)
             )
+            if transport == "stdio" and not command.strip():
+                # Launching "" fails far from the cause (PermissionError: '').
+                raise ValueError("a stdio server needs a command (or give a url)")
             trusted_tool_effects = _trusted_tool_effects(
                 entry, str(name), trusted_source=trusted_source
             )

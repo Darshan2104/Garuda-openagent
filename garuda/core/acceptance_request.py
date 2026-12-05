@@ -128,6 +128,33 @@ class FrozenCheckRequest:
     def ceiling_digest(self):
         return digest(json.loads(self.ceiling_policy))
 
+    def binding(self):
+        """What :attr:`identity` binds, by part: the configuration sources (path and
+        byte digest), the checks, the check permission ceiling and the limits. A
+        resume compares identities; these only name what changed (#661)."""
+        document = self.document()
+        return {"sources": document["sources"], "checks": [c.identity for c in self.checks],
+                "ceiling": self.ceiling_digest, "limits": document["limits"]}
+
+    def changes_since(self, binding) -> list[str]:
+        """The parts of a saved :meth:`binding` this request no longer matches."""
+        changed = []
+        current = self.binding()
+        saved_sources = {s.get("path"): s.get("digest") for s in binding.get("sources", ())
+                         if isinstance(s, dict)}
+        sources = {s["path"]: s["digest"] for s in current["sources"]}
+        paths = sorted(str(path) for path in saved_sources.keys() | sources.keys()
+                       if saved_sources.get(path, "?") != sources.get(path, "?"))
+        if paths:
+            changed.append(f"the configuration file{'s' if len(paths) > 1 else ''} "
+                           f"{', '.join(paths)} changed")
+        for key, what in (("checks", "its checks changed"),
+                          ("ceiling", "the check permission ceiling changed"),
+                          ("limits", "the check limits changed")):
+            if binding.get(key) != current[key]:
+                changed.append(what)
+        return changed
+
     def validate_ceiling(self, permissions):
         if canonical(permissions.snapshot_policy()) != self.ceiling_policy:
             raise ValueError("effective check permission ceiling changed")

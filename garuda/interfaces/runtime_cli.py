@@ -848,6 +848,7 @@ async def run_acp_task(
     mode: str | None = None,
     no_edits: bool = False,
     permission_ceiling: str | None = None,
+    permission: str | None = None,
     require_cleanup: bool = False,
     codex_executable: str | None = None,
     before_prompt=None,
@@ -902,6 +903,10 @@ async def run_acp_task(
     A read-only run never uses it. Without it, as for `garuda run` and the
     SDK, every ask goes to ``approval`` as before.
 
+    ``permission`` is the run's own permission when it has no role (the CLI's
+    explicit ``--permission-mode``); a role run ignores it, and
+    ``permission_ceiling`` caps either.
+
     ``consult_unattached`` (flows only, #927) is the role's ``consult`` targets when the
     caller attaches no ``consult_host``: the grant is inert, so the session records
     ``consult_exposure`` (``consult.transport_unsupported``) once, after start, and prints
@@ -933,7 +938,7 @@ async def run_acp_task(
     if catalog is None:
         catalog = configured_catalog(workspace)
     permission = acp_permission(role_plan, mode=mode, no_edits=no_edits,
-                                ceiling=permission_ceiling)
+                                ceiling=permission_ceiling, requested=permission)
     readonly = permission == "readonly"
     # Readonly ACP runs use the adapter in the confinement image.
     confinement = None

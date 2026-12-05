@@ -47,7 +47,7 @@ def _global_settings_diagnostics() -> list[Diagnostic]:
     """Validate global settings with the same loaders/parsers as a run, without execution."""
     from garuda.acp.catalog import load_trusted_disabled, load_trusted_runtime_settings
     from garuda.agents.authority import project_ceiling
-    from garuda.config.agent_home import global_settings_path
+    from garuda.config.agent_home import global_settings_path, trust_flag
     from garuda.config.routing import parse_global_models, parse_model_bindings
     from garuda.lsp.config import parse_language_servers
     from garuda.model.config import parse_collection_policy
@@ -92,6 +92,8 @@ def _global_settings_diagnostics() -> list[Diagnostic]:
             check(f"capacity.{key}" if isinstance(capacity, dict) else "capacity",
                   lambda key=key: configured_ceiling(key, settings))
     check("routing", lambda: parse_global_selection(settings, source=source))
+    for key in ("load_project_tools", "trust_project_hooks"):
+        check(key, lambda key=key: trust_flag(settings, key, located=False))
     models = check("models", lambda: parse_global_models(settings.get("models"), source=source))
     check("model_bindings", lambda: parse_model_bindings(
         settings.get("model_bindings"), models or {}, source=source))
@@ -354,6 +356,17 @@ def init_proposal(catalog, *, models: dict[str, str] | None = None) -> tuple[dic
         parts = ", ".join(f"{role} ×{n}" for role, n in counts.items())
         lines.append(f"flow {flow}: at most {sum(counts.values())} invocations ({parts}); "
                      "cost unknown")
+    # A no-edits role on an external (ACP) harness runs read-only, which Garuda
+    # enforces only inside a Docker confinement image; without one it is refused
+    # at launch (workspace.readonly_unenforced). Say so before the first run does.
+    kinds = {m.runtime_id: m.kind.value for m in catalog.registry.manifests}
+    for harness in dict.fromkeys(role["harness"] for role in roles.values()):
+        confined = [name for name, role in roles.items() if role["harness"] == harness
+                    and role.get("write_policy") == "no-edits"]
+        if confined and kinds.get(harness) == "acp":
+            lines.append(f"note: {', '.join(confined)} are no-edits roles; on {harness} they run "
+                         f"only with a Docker confinement image (harnesses.{harness}.confinement"
+                         ".image), otherwise they are refused at launch")
     return doc, lines
 
 

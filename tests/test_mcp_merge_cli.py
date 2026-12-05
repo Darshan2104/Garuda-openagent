@@ -4,6 +4,8 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 from garuda.interfaces.main import run_mcp_list
 from garuda.mcp.config import (
     load_and_merge_mcp_configs,
@@ -130,6 +132,23 @@ async def test_mcp_list_reports_a_malformed_required_entry_as_a_typed_error(
         assert err.startswith("Error: mcp.config_invalid: Required MCP server 'r' "
                               "has malformed configuration")
         assert "env must be a mapping" in err
+
+
+@pytest.mark.parametrize("entry", [{"required": True}, {"command": "  ", "required": True}])
+async def test_mcp_list_reports_a_required_entry_without_a_command_as_config_invalid(
+    tmp_path: Path, monkeypatch, capsys, entry
+):
+    """#661: no command is malformed configuration, not `failed: PermissionError: ''`."""
+    monkeypatch.delenv("GARUDA_MCP_MERGE", raising=False)
+    _global(tmp_path, monkeypatch, {"bad": entry})
+    for no_connect in (True, False):
+        args = SimpleNamespace(workspace=str(tmp_path / "empty"), mcp_config=None,
+                               no_connect=no_connect)
+        assert await run_mcp_list(args) == 2
+        err = capsys.readouterr().err
+        assert err.startswith("Error: mcp.config_invalid: Required MCP server 'bad' "
+                              "has malformed configuration")
+        assert "needs a command" in err and "PermissionError" not in err
 
 
 async def test_mcp_list_and_trust_refuse_an_unparseable_config(tmp_path: Path, monkeypatch, capsys):
