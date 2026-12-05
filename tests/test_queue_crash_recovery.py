@@ -647,3 +647,78 @@ def test_empty_legacy_capacity_upgrades_only_after_a_verified_exact_archive(tmp_
         assert capacity.holders("native") == ["foreground"]
         capacity.release(reservation)
         assert capacity.holders("native") == []
+
+
+def test_a_cancel_that_lands_in_synchronous_work_settles_cancelled_not_failed(tmp_path):
+    """`sessions cancel` signals the worker's group; work running synchronously (git for
+    the baseline) dies of it and the run returns an error before the cancel is
+    delivered. That run was cancelled, not failed."""
+    import argparse
+    import asyncio
+
+    from garuda.core.sessions import SessionStore
+    from garuda.interfaces import bg_sessions
+    from garuda.runtime.capacity import CapacityStore
+    from garuda.runtime.queue import QueueStore
+
+    store = SessionStore(tmp_path / "sessions")
+    queue = QueueStore(tmp_path / "queue", capacity=CapacityStore(tmp_path / "capacity"),
+                       ceiling=lambda _: 1)
+    args = argparse.Namespace(command="run", task="t", file=None, workspace=str(tmp_path),
+                              runtime=None, agent="build", model=None, name=None, resume=None,
+                              trajectory=None, json=False, bg=True)
+    session = bg_sessions.launch(args, store=store, queue=queue,
+                                 spawn=lambda sid: type("P", (), {"pid": os.getpid(),
+                                                                 "args": ["worker", sid]})())
+
+    async def runner(args):
+        asyncio.current_task().cancel()  # the signal handler's cancel, still pending
+        return 2  # the killed subprocess's error, returned with no await in between
+
+    async def worker():
+        task = asyncio.ensure_future(
+            bg_sessions.run_worker_async(session, store=store, queue=queue, runner=runner))
+        try:
+            return await task
+        except asyncio.CancelledError:
+            return "cancelled"
+
+    asyncio.run(worker())
+    state = store.load_meta(session)["state"]
+    assert (state["work"], state["outcome"]) == ("stopped", "cancelled")
+
+
+def test_a_run_that_finished_keeps_its_success_when_a_cancel_arrives_at_the_end(tmp_path):
+    import argparse
+    import asyncio
+
+    from garuda.core.sessions import SessionStore
+    from garuda.interfaces import bg_sessions
+    from garuda.runtime.capacity import CapacityStore
+    from garuda.runtime.queue import QueueStore
+
+    store = SessionStore(tmp_path / "sessions")
+    queue = QueueStore(tmp_path / "queue", capacity=CapacityStore(tmp_path / "capacity"),
+                       ceiling=lambda _: 1)
+    args = argparse.Namespace(command="run", task="t", file=None, workspace=str(tmp_path),
+                              runtime=None, agent="build", model=None, name=None, resume=None,
+                              trajectory=None, json=False, bg=True)
+    session = bg_sessions.launch(args, store=store, queue=queue,
+                                 spawn=lambda sid: type("P", (), {"pid": os.getpid(),
+                                                                 "args": ["worker", sid]})())
+
+    async def runner(args):
+        asyncio.current_task().cancel()
+        return 0
+
+    async def worker():
+        task = asyncio.ensure_future(
+            bg_sessions.run_worker_async(session, store=store, queue=queue, runner=runner))
+        try:
+            return await task
+        except asyncio.CancelledError:
+            return "cancelled"
+
+    asyncio.run(worker())
+    state = store.load_meta(session)["state"]
+    assert state["outcome"] == "completed"

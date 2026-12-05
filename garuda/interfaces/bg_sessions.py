@@ -532,6 +532,14 @@ async def run_worker_async(session_id: str, *, store=None, queue=None, runner=No
         if runner is None:
             from garuda.interfaces.main import run_task_guarded as runner
         code = await runner(args)
+        current = asyncio.current_task()
+        if code != 0 and current is not None and current.cancelling():
+            # A cancel arrived while the run was in synchronous work: `sessions cancel`
+            # signals the worker's process group, so that work's own subprocess (for
+            # example git, taking the workspace baseline) died of the same signal and
+            # the run returned an error before the cancel could be delivered. It is
+            # the cancel, not a failure.
+            raise asyncio.CancelledError
         if not _terminal(store, session_id):
             store.update_meta(session_id, {
                 "status": "success" if code == 0 else "failed",
