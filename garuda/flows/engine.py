@@ -1181,7 +1181,16 @@ class FlowRunner:
         from garuda.core.acceptance_records import digest
 
         return {"version": 1, "checks": list(self.verification_cli_checks),
-                "request": self.verification_request.identity, "flow": digest(self.flow)}
+                "request": self.verification_request.identity, "flow": digest(self.flow),
+                "binding": self.verification_request.binding()}
+
+    def _same_resume_request(self, saved) -> bool:
+        """``saved`` is this run's request; one saved before it kept its
+        ``binding`` (#661) is compared without it."""
+        current = self._resume_request()
+        if isinstance(saved, dict) and "binding" not in saved:
+            current.pop("binding")
+        return saved == current
 
     def _verification_records(self):
         from garuda.flows.verification_records import FlowVerificationRecords
@@ -1217,7 +1226,7 @@ class FlowRunner:
         try:
             prior = self.store.load_meta(self.flow_session)
             owned = self.operation_binding is not None
-            if self._verification_records().resume_request(prior, owned=owned) != self._resume_request():
+            if not self._same_resume_request(self._verification_records().resume_request(prior, owned=owned)):
                 raise CorruptRecord("the original check authority or flow definition changed")
             if owned:
                 self._owned_start(prior)
@@ -1322,7 +1331,7 @@ class FlowRunner:
 
         try:
             prior = self.store.load_meta(self.flow_session)
-            if self._verification_records().saved_request(prior) != self._resume_request():
+            if not self._same_resume_request(self._verification_records().saved_request(prior)):
                 raise CorruptRecord("the original check authority or flow definition changed")
             if self.operation_binding is not None:
                 self._owned_start(prior)
@@ -1924,7 +1933,7 @@ class FlowRunner:
         try:
             prior = self.store.load_meta(self.flow_session)
             records = self._verification_records()
-            if records.saved_request(prior) != self._resume_request():
+            if not self._same_resume_request(records.saved_request(prior)):
                 raise CorruptRecord("the original check authority or flow definition changed")
             if unsettled_attempts(self.store, self.flow_session):
                 raise CorruptRecord("a launched step attempt never settled")
