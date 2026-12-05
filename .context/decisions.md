@@ -6389,3 +6389,17 @@ close raises before this step and claims nothing. Ownership and
 `target_state` are already durable, so an evidence failure is reported and
 stored as `workspace_delta_error`, never raised. Session `status` settling is
 not changed here.
+
+## 2026-12-05: Readable ACP output shows a plan summary and lifecycle detail (#934)
+
+The ACP normalizer used to turn a `plan` update into `{"text": "", "acp_update":
+"plan"}` and discard its entries, so no output could show a plan. It now adds a
+bounded `plan` summary: counts by status (`total`, `completed`, `in_progress`,
+`pending`) and the first in-progress step's text as `current`, whitespace-
+collapsed and cut at 300 characters. No other entry text, priority or `_meta` is
+kept. The key is additive on the `--json` payload of plan events only; every
+other event is byte-identical. It is not persisted, because `evidence_payload`
+drops non-usage messages. The readable formatter prints it as one `[plan]` line
+and appends a lifecycle `detail` (bounded, one line, skipped when it repeats the
+preceding error). Both are terminal guardrails, not a redaction boundary, like
+message text.

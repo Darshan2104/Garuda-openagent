@@ -2,7 +2,7 @@
 
 Transforms ACP v1 `session/update` payloads — keyed by `sessionUpdate`:
 message/thought chunks carrying content blocks, tool calls and their updates
-(whose `content` may hold diffs), plans and mode/command updates — into the
+(whose `content` may hold diffs), plans (as a bounded summary) and mode/command updates — into the
 `RuntimeEvent` vocabulary, so one reader renders native and external trails.
 Permission requests are JSON-RPC *requests* in v1, not updates; the adapter
 turns them into `APPROVAL_REQUEST` events. Raw updates are not kept: only the
@@ -288,6 +288,7 @@ class AcpNormalizer:
             "tool_call": self._on_tool_call,
             "tool_call_update": self._on_tool_call_update,
             "usage_update": self._on_usage,
+            "plan": self._on_plan,
         }.get(kind, self._on_unknown)
         return handler(update)
 
@@ -452,8 +453,30 @@ class AcpNormalizer:
                            {"text": "", "acp_update": "usage_update", "usage": usage,
                             **({"evidence_status": statuses} if statuses else {})})]
 
+    def _on_plan(self, update: dict[str, Any]) -> list[RuntimeEvent]:
+        """A plan update as a bounded summary: counts by status and the first
+        in-progress step's text. No other entry text, priority or `_meta`."""
+        payload: dict[str, Any] = {"text": "", "acp_update": "plan"}
+        entries = update.get("entries")
+        if isinstance(entries, list):
+            items = [entry for entry in entries if isinstance(entry, dict)]
+            summary: dict[str, Any] = {"total": len(items), "completed": 0,
+                                       "in_progress": 0, "pending": 0}
+            current = ""
+            for entry in items:
+                status = entry.get("status")
+                if status in ("completed", "in_progress", "pending"):
+                    summary[status] += 1
+                content = entry.get("content")
+                if status == "in_progress" and not current and isinstance(content, str):
+                    current = " ".join(content.split())[:_TEXT_BOUND]
+            if current:
+                summary["current"] = current
+            payload["plan"] = summary
+        return [self._emit(RuntimeEventKind.MESSAGE, payload)]
+
     def _on_unknown(self, update: dict[str, Any]) -> list[RuntimeEvent]:
-        # `plan`, `available_commands_update`, `current_mode_update`,
+        # `available_commands_update`, `current_mode_update`,
         # `user_message_chunk` (history replay) and future kinds.
         return [
             self._emit(

@@ -93,6 +93,67 @@ def test_json_output_is_unchanged():
     assert [cli._acp_event_json(e) for e in events] == expected
 
 
+def _plan_event(*entries):
+    from garuda.acp.normalize import AcpNormalizer
+
+    normalizer = AcpNormalizer("n1")
+    normalizer.new_turn()
+    [event] = normalizer.feed({"sessionUpdate": "plan", "entries": list(entries)})
+    return event
+
+
+def test_plan_update_prints_a_bounded_summary():
+    event = _plan_event({"content": "Read the code", "status": "completed", "priority": "high"},
+                        {"content": "Write the tests", "status": "in_progress", "priority": "high"},
+                        {"content": "PENDING STEP", "status": "pending", "priority": "low"})
+    assert cli._acp_events_text([event]) == [
+        "[plan] 3 steps: 1 done, 1 in progress, 1 pending - Write the tests"]
+    long = _plan_event({"content": "z" * 5000, "status": "in_progress"},
+                       {"content": "PENDING STEP", "status": "pending"})
+    [line] = cli._acp_events_text([long])
+    assert line.startswith("[plan] 2 steps: 1 in progress, 1 pending - zzz")
+    assert line.endswith("…") and len(line) <= 260 and "PENDING" not in line
+
+
+def test_plan_summary_neutralises_control_characters():
+    event = _plan_event({"content": "a\x1b]0;pwned\x07b\nc", "status": "in_progress"})
+    [line] = cli._acp_events_text([event])
+    assert line == "[plan] 1 step: 1 in progress - a ]0;pwned b c"
+    hostile = [{"text": "", "acp_update": "plan", "plan": ["x"]},
+               {"text": "", "acp_update": "plan", "plan": "steps"},
+               {"text": "", "acp_update": "plan",
+                "plan": {"total": True, "completed": "9", "in_progress": {"a": 1},
+                         "pending": -3, "current": {"k": "v"}}}]
+    lines = cli._acp_events_text([_event(Kind.MESSAGE, p, seq=i) for i, p in enumerate(hostile)])
+    assert lines == ["[plan] 0 steps"]
+    assert "{'" not in "\n".join(lines)
+
+
+def test_lifecycle_detail_is_printed_bounded_on_one_line():
+    events = [
+        _event(Kind.LIFECYCLE, {"state": "plan_produced", "chars": 9, "mode": "plan",
+                                "detail": "x\n\x1b[31m" + "y" * 900}),
+        _event(Kind.LIFECYCLE, {"state": "started", "task": "SECRET PROMPT"}, seq=1),
+        _event(Kind.ERROR, {"message": "boom"}, seq=2),
+        _event(Kind.LIFECYCLE, {"state": "failed", "stop_reason": "error", "detail": "boom"},
+               seq=3),
+    ]
+    lines = cli._acp_events_text(events)
+    assert lines[0].startswith("[lifecycle] plan_produced: x [31myyy")
+    assert len(lines[0]) < 260 and not any(not ch.isprintable() for ch in lines[0])
+    assert lines[1:] == ["[lifecycle] started", "[error] boom", "[lifecycle] failed error"]
+    assert "SECRET PROMPT" not in "\n".join(lines)
+
+
+def test_json_output_is_unchanged_for_plan_and_lifecycle_detail():
+    events = [_plan_event({"content": "Write the tests", "status": "in_progress"}),
+              _event(Kind.LIFECYCLE, {"state": "plan_produced", "detail": "a\nb"}, seq=1)]
+    expected = [json.dumps({"session_id": e.session_id, "kind": e.kind.value, "turn": e.turn,
+                            "seq": e.seq, "payload": e.payload}) for e in events]
+    assert [cli._acp_event_json(e) for e in events] == expected
+    assert json.loads(cli._acp_event_json(events[1]))["payload"]["detail"] == "a\nb"
+
+
 def _run_diff_profile(tmp_path, monkeypatch, capsys, *flags):
     """``garuda run`` on the fake agent's diff scenario; returns (code, stdout, stderr)."""
     ws = _git_workspace(tmp_path)
