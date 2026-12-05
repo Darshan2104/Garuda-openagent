@@ -1131,9 +1131,11 @@ def run_sessions(args) -> int:
         if args.json:
             print(_json.dumps(row, indent=2, default=str))
         else:
+            from garuda.consult.view import shown_line
             from garuda.observability.usage import reported_usage_line
 
-            shown = {**row, "consults": row.get("consults", {}).get("line") or "none"}
+            consults = row.get("consults") or {}
+            shown = {**row, "consults": shown_line(consults.get("line"), consults.get("exposure"))}
             if shown.get("trace_detail") is None:
                 shown["trace_detail"] = "unknown (not recorded)"
             reported = shown.pop("reported_usage", None)

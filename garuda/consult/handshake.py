@@ -21,12 +21,15 @@ import sys
 from pathlib import Path
 
 from garuda.consult.broker import ConsultBroker
-from garuda.consult.transports import DEFAULT, TransportPolicy
+from garuda.consult.transports import DEFAULT, Exposure, TransportPolicy
 
 logger = logging.getLogger(__name__)
 
 SERVER_NAME = "garuda-consult"
 TOOL_NAME = "consult"
+#: The one stable code for a consult grant whose tool is not offered (the gate's own code).
+UNSUPPORTED = Exposure(exposed=False, reason="").code
+CONFINED_REASON = "a confined run has no host consult socket"
 
 
 def trusted_command() -> tuple[str, list[str]]:
@@ -70,6 +73,17 @@ class AcpConsultHost:
     @property
     def exposed(self) -> bool:
         return self._broker is not None
+
+    @property
+    def has_targets(self) -> bool:
+        return bool(self._targets)
+
+    def exposure(self) -> dict:
+        """What ``session meta`` records about whether the consult tool was offered."""
+        if self.exposed:
+            return {"exposed": True}
+        return {"exposed": False, "code": UNSUPPORTED,
+                "reason": self.unavailable or "the consult tool was not offered"}
 
     async def mcp_servers(self, agent_info, *, session_id: str, pid: int | None) -> list[dict]:
         info = agent_info if isinstance(agent_info, dict) else {}
@@ -122,3 +136,32 @@ class AcpConsultHost:
         broker, self._broker = self._broker, None
         if broker is not None:
             await broker.close()
+
+
+def record_exposure(host, store, session_id: str, *, confined: bool = False,
+                    emit=None) -> dict | None:
+    """Report a role's consult grant that is not usable, instead of leaving it silent (#655).
+
+    Records ``consult_exposure`` in the session's meta (also when exposed, so a resumed
+    session's earlier refusal is replaced) and, when the tool is not offered, prints one
+    stderr notice. A role without consult targets records and prints nothing. Which adapters
+    are exposed is decided elsewhere; this only reports the outcome.
+    """
+    if host is None or not host.has_targets:
+        return None
+    if confined:
+        exposure = {"exposed": False, "code": UNSUPPORTED, "reason": CONFINED_REASON}
+    else:
+        exposure = host.exposure()
+    try:
+        store.update_meta(session_id, {"consult_exposure": exposure})
+    except Exception:
+        logger.warning("could not record the consult exposure for %s", session_id, exc_info=False)
+    if not exposure["exposed"]:
+        reason = " ".join(str(exposure["reason"]).split())
+        line = f"[garuda] consult not offered: {exposure['code']}: {reason}"
+        if emit is None:
+            print(line, file=sys.stderr)
+        else:
+            emit(line)
+    return exposure
