@@ -179,6 +179,34 @@ def _read_events(path: Path) -> list[dict[str, Any]]:
     return events
 
 
+def _external_runtime_id(meta: dict[str, Any]) -> str | None:
+    """Return the external harness id when the session's active runtime is ACP, else None.
+
+    Mirrors the detection in ``garuda.core.session_fork``: the last runtime
+    segment wins; older metadata without segments falls back to an ``acp:``
+    model prefix.
+    """
+    segments = meta.get("runtime_segments")
+    last = (
+        segments[-1]
+        if isinstance(segments, list) and segments and isinstance(segments[-1], dict)
+        else None
+    )
+    model = meta.get("model")
+    if last is not None:
+        if last.get("kind") != "acp":
+            return None
+        runtime = last.get("runtime_id")
+    elif isinstance(model, str) and model.startswith("acp:"):
+        runtime = model[len("acp:"):].split("/", 1)[0]
+    else:
+        return None
+    if not isinstance(runtime, str) or not runtime:
+        agent = meta.get("agent")
+        runtime = agent if isinstance(agent, str) and agent else "unknown"
+    return runtime
+
+
 def _result_from_session(
     store: SessionStore,
     reference: TrialReference,
@@ -191,6 +219,12 @@ def _result_from_session(
         raise PairedReportError(f"cannot load session {reference.session_id!r}: {exc}") from exc
     if not isinstance(meta, dict):
         raise PairedReportError(f"session {reference.session_id!r} metadata is not an object")
+    external = _external_runtime_id(meta)
+    if external is not None:
+        raise PairedReportError(
+            f"session {reference.session_id!r} ran on external harness {external}; "
+            "dual-model reports read native sessions only"
+        )
     status = meta.get("status")
     if status not in {"success", "failed"}:
         raise PairedReportError(
