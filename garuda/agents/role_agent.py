@@ -40,6 +40,7 @@ _HINTS = {
     "tools.mcp": "forwarding MCP servers to an external harness is not enabled",
     "model.binding": "a model binding is native-only; an ACP role uses the role's exact model_id",
     "instructions.mode": "an external harness's system prompt cannot be replaced; use append",
+    "output.schema": "a final-output schema is enforced only on native runs",
 }
 
 
@@ -114,8 +115,6 @@ def acp_unsupported(resolved) -> list[tuple[str, str]]:
         found.append((path, _HINTS.get(path, "an external harness has its own")))
     if own_instructions(resolved)[1]:
         found.append(("instructions.mode", _HINTS["instructions.mode"]))
-    if resolved.output_schema is not None:
-        found.append(("output.schema", "a final-output schema is enforced only on native runs"))
     if resolved.tools is not None and not any(p.startswith("tools.") for p in resolved.leaves):
         found.append(("tools", "a tool list applies only to native runs"))
     return found

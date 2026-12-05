@@ -88,7 +88,10 @@ class RuntimeSegment:
             runtime_id=data["runtime_id"],
             kind=data["kind"],
             native_session_id=data.get("native_session_id"),
-            version=data.get("version", "unknown") or "unknown",
+            # Older ACP segments stored the protocol int here (#654); it is
+            # not an adapter version, so any non-string reads as unknown.
+            version=version if isinstance(version := data.get("version"), str) and version
+            else "unknown",
             capabilities=frozenset(capabilities),
             event_cursor=cursor,
         )

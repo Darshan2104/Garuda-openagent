@@ -399,10 +399,13 @@ Click a problem to see the fix.
       can't satisfy.
     - `consult.isolation_unavailable`: an external target needs the Docker
       read-only confinement and it is not available.
-    - `consult.transport_unsupported`: an ACP role asked to consult, but its
-      adapter version has not proved MCP forwarding, structured permission
-      identity and a workspace-pause handshake, so the tool is not offered. Use
-      a native role for the asking side.
+    - `consult.transport_unsupported`: an ACP role has consult targets, but
+      its adapter version has not proved MCP forwarding, structured permission
+      identity and a workspace-pause handshake (or the run is confined and has
+      no host consult socket), so the tool is not offered. The run prints
+      `[garuda] consult not offered: consult.transport_unsupported: <reason>`
+      once on stderr at start, and `sessions show` repeats it on the
+      `consults` line. Use a native role for the asking side.
     - `consult.unauthenticated`: the consult endpoint of an ACP session refused
       the token (old or wrong); it is replaced whenever the session resumes.
     - `consult.payload_changed`: the same request id was reused with a different
