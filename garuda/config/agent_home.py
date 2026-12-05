@@ -100,7 +100,7 @@ class AgentHome:
         A user who trusts a given project should set it globally, or pass the
         per-run ``--load-project-tools`` / SDK ``load_project_tools`` override.
         """
-        return bool(self.global_settings.get("load_project_tools", False))
+        return trust_flag(self.global_settings, "load_project_tools")
 
     @property
     def trust_project_hooks(self) -> bool:
@@ -111,7 +111,22 @@ class AgentHome:
         ``before_tool``/``session_start`` hook is an arbitrary shell command, so a
         cloned repo's own config must not be able to self-authorize running it.
         """
-        return bool(self.global_settings.get("trust_project_hooks", False))
+        return trust_flag(self.global_settings, "trust_project_hooks")
+
+
+def trust_flag(settings: dict, key: str) -> bool:
+    """A trust flag of the global settings: ``true`` or ``false`` only.
+
+    Anything else refuses (``"false"`` is a non-empty string, so truthiness
+    would read it as yes and run the project's code).
+    """
+    value = settings.get(key, False)
+    if not isinstance(value, bool):
+        from garuda.model.config import ConfigError
+
+        raise ConfigError(f"global settings ({global_settings_path()}) {key}: must be true or "
+                          f"false, got {value!r}")
+    return value
 
 
 def _first_dir(candidates) -> Path | None:

@@ -301,6 +301,15 @@ def test_doctor_refuses_unreadable_global_settings(tmp_path, monkeypatch, capsys
                and str(path) in item["message"] for item in report)
 
 
+@pytest.mark.parametrize("key", ["load_project_tools", "trust_project_hooks"])
+def test_doctor_reports_a_trust_flag_that_is_not_a_boolean(tmp_path, monkeypatch, capsys, key):
+    Path(os.environ["GARUDA_GLOBAL_SETTINGS"]).write_text(f'{key}: "false"\n')
+    code, out = _main(monkeypatch, capsys, "doctor", "--workspace", str(tmp_path), "--json")
+    assert code == 1
+    assert any(item["code"] == "settings.invalid" and item["level"] == "error"
+               and f"{key}: must be true or false" in item["message"] for item in json.loads(out))
+
+
 def test_invalid_global_settings_prevent_harness_probes(tmp_path, monkeypatch, capsys):
     marker = tmp_path / "probed"
     command = tmp_path / "harness"
