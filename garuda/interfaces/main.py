@@ -1043,12 +1043,14 @@ def run_init(args) -> int:
         models = dict(m.split("=", 1) for m in args.model)
         catalog = prepare_runtime_catalog(args.workspace)
         found = available_harnesses(catalog)
-        unused = sorted(set(models) - set(found))
+        # With no harness found every role runs on the native loop, so
+        # `--model native=...` is the one name that is used then.
+        unused = sorted(set(models) - (set(found) or {"native"}))
         if unused:
             # Silently dropping a typo'd harness would write roles on the
             # harness default model the user meant to replace.
             print(f"Error: init.model_unused: --model names {', '.join(unused)}, not a harness "
-                  f"init found (found: {', '.join(found) or 'none'})", file=sys.stderr)
+                  f"init found (found: {', '.join(found) or 'none, so only native'})", file=sys.stderr)
             return 2
         doc, lines = init_proposal(catalog, models=models)
         target = gy.user_path()
