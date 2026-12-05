@@ -138,6 +138,30 @@ def test_docker_limits_only_narrow_the_grant(project):
         assert (config.docker_network, config.docker_memory, config.docker_cpus) == expected
 
 
+@pytest.mark.parametrize("memory", ['"0"', '"0g"', '""', '"  "', '"lots"', '"-1g"', '" 2g"', "0", "2"])
+def test_docker_memory_refuses_unlimited_empty_and_malformed(project, memory):
+    """`memory: "0"` meant an unlimited container and `""` crashed the narrowing."""
+    with pytest.raises(ConfigError, match=r"agent.invalid_value: .*workspace.docker.memory"):
+        _agent(project, f"workspace: {{docker: {{memory: {memory}}}}}\n")
+
+
+@pytest.mark.parametrize("memory,expected", [
+    ("512m", "512m"), ("1GiB", "1GiB"), ("1.5g", "1.5g"), ("4g", "2g"), ("2gb", "2g"), ("1024 m", "1024 m"),
+])
+def test_docker_memory_sizes_narrow_by_bytes(project, memory, expected):
+    profile = _agent(project, f"workspace: {{docker: {{memory: '{memory}'}}}}\n")
+    config = AgentConfig(docker_memory="2g")
+    narrow_docker(config, profile)
+    assert config.docker_memory == expected
+
+
+def test_a_definition_limit_narrows_an_unlimited_grant(project):
+    profile = _agent(project, "workspace: {docker: {memory: 1g}}\n")
+    config = AgentConfig(docker_memory="0")
+    narrow_docker(config, profile)
+    assert config.docker_memory == "1g"
+
+
 @pytest.mark.parametrize("kind", ["tmux", "sandbox", "remote", "docker"])
 def test_legacy_workspace_kinds_are_kept(project, kind):
     (project / "legacy.yaml").write_text(f"workspace_kind: {kind}\nmax_turns: 3\n")

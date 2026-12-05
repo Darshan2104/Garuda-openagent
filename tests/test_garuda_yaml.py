@@ -247,6 +247,22 @@ def test_a_legacy_capacity_that_disagrees_conflicts():
     assert caught.value.code == "config.conflict"
 
 
+def test_a_project_may_lower_max_parallel_beside_a_matching_legacy_capacity():
+    """A project narrowing `max_parallel` is not a disagreement with `capacity`."""
+    user = gy.parse({"version": 1, "harnesses": {"claude": {"max_parallel": 4}, "codex": {}}})
+    project = gy.parse({"version": 1, "harnesses": {"claude": {"max_parallel": 2},
+                                                    "codex": {"max_parallel": 8}}})
+    resolved = gy.resolve(user, project, legacy_capacity={"claude": 4, "codex": 3})
+    assert resolved.config["harnesses"]["claude"]["max_parallel"] == 2
+    # Unset in your file, the legacy capacity bounds the project's value.
+    assert resolved.config["harnesses"]["codex"]["max_parallel"] == 3
+    raised = gy.parse({"version": 1, "harnesses": {"claude": {"max_parallel": 9}}})
+    resolved = gy.resolve(user, raised, legacy_capacity={"claude": 4})
+    assert resolved.config["harnesses"]["claude"]["max_parallel"] == 4
+    with pytest.raises(gy.GarudaConfigError, match="config.conflict"):
+        gy.resolve(user, project, legacy_capacity={"claude": 3})
+
+
 def test_references_and_allowed_models_are_checked():
     with pytest.raises(GarudaConfigError, match="names no role 'ghost'"):
         gy.resolve(_user(roles=ROLES, flows={"f": {"steps": [{"role": "ghost"}]}}), None)

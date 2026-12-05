@@ -221,8 +221,8 @@ roles:
   launches each harness once, without a prompt, to see what it offers.
   `garuda init --model claude=opus` proposes roles with that model.
 
-Every key and default is in
-[Roles and flows: garuda.yaml](configuration.md#roles-and-flows-garudayaml);
+Every key and default is in the [Configuration reference](../reference/configuration.md)
+(explained in [Roles and flows: garuda.yaml](configuration.md#roles-and-flows-garudayaml));
 harness modes are in [A role's harness mode](configuration.md#a-roles-harness-mode).
 
 ## Run a task directly on ACP

@@ -6,6 +6,7 @@ import math
 from pathlib import Path
 from typing import Any
 
+from garuda.context.redact import field_is_secret
 from garuda.core.failure_evidence import (
     MAX_AGGREGATE_SOURCE_BYTES,
     SessionFailureEvidence,
@@ -39,7 +40,10 @@ def _bounded_scrub(value: Any, depth: int = 0) -> tuple[Any, bool]:
                 out["[withheld diagnostic subtree]"] = None
                 clipped = True
                 continue
-            safe, item_clipped = _bounded_scrub(item, depth + 1)
+            if field_is_secret(key, item):
+                safe, item_clipped = "[REDACTED:credential]", False
+            else:
+                safe, item_clipped = _bounded_scrub(item, depth + 1)
             out[safe_key] = safe
             clipped = clipped or key_clipped or item_clipped
         return out, clipped

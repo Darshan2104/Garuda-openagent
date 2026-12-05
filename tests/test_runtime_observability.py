@@ -292,6 +292,22 @@ def test_bundle_scrubs_every_public_string(tmp_path):
     assert bundle["garuda_version"] == "1.2.0 [REDACTED:credential]"
 
 
+def test_support_bundle_redacts_values_under_nested_credential_keys(tmp_path):
+    from garuda.core.sessions import SessionStore
+
+    store = SessionStore(tmp_path / "sessions")
+    store.begin("s1", task="t", model="m", agent="a", workspace="w")
+    bundle = build_support_bundle(
+        store.session_dir("s1"),
+        metrics={"provider": {"auth": {"api_key": "opaque-nested-key", "token": "FAKEab12cd34EF"}},
+                 "phases": {"turn": {"count": 1, "token": "kind-name"}}},
+    )
+    blob = json.dumps(bundle)
+    assert "opaque-nested-key" not in blob and "FAKEab12cd34EF" not in blob
+    assert bundle["metrics"]["provider"]["auth"]["api_key"] == "[REDACTED:credential]"
+    assert bundle["metrics"]["phases"]["turn"] == {"count": 1, "token": "kind-name"}
+
+
 def test_support_bundle_entry_point(tmp_path, monkeypatch):
     import json as _json
 
