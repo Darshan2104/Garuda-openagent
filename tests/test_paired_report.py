@@ -195,3 +195,66 @@ def test_manifest_and_session_inputs_fail_closed(tmp_path):
             price_source="provider invoice",
             prompt_revision="sha256:revision",
         )
+
+
+def _raw_session(store, session_id, meta):
+    directory = store.session_dir(session_id)
+    directory.mkdir(parents=True)
+    (directory / "meta.json").write_text(json.dumps(meta), encoding="utf-8")
+    (directory / "events.jsonl").write_text("{}\n", encoding="utf-8")
+
+
+def _build_with_session(store, tmp_path, session_id):
+    manifest_path, assignments = _manifest(tmp_path / f"{session_id}-manifest")
+    build_paired_report(
+        store=store,
+        baselines=[
+            parse_trial_reference(f"{task}={session_id}", trial="baseline") for task in assignments
+        ],
+        candidates=[
+            parse_trial_reference(f"{task}={session_id}", trial="candidate") for task in assignments
+        ],
+        task_manifest=load_task_manifest(manifest_path),
+        model_versions={"reasoning": "provider/model@2026-09-29"},
+        price_source="provider invoice",
+        prompt_revision="sha256:revision",
+    )
+
+
+def test_external_harness_session_is_refused_with_clear_message(tmp_path):
+    store = SessionStore(tmp_path / "sessions")
+    _raw_session(
+        store,
+        "acp-run",
+        {
+            "status": "completed",
+            "turns": 1,
+            "model": "acp:claude",
+            "agent": "claude",
+            "runtime_segments": [{"runtime_id": "claude", "kind": "acp"}],
+        },
+    )
+    with pytest.raises(PairedReportError) as excinfo:
+        _build_with_session(store, tmp_path, "acp-run")
+    message = str(excinfo.value)
+    assert "ran on external harness claude; dual-model reports read native sessions only" in message
+    assert "not terminal" not in message
+
+    # Older metadata without runtime segments is detected from the acp: model.
+    _raw_session(store, "acp-legacy", {"status": "completed", "turns": 1, "model": "acp:codex/gpt-x"})
+    with pytest.raises(PairedReportError, match=r"ran on external harness codex;"):
+        _build_with_session(store, tmp_path, "acp-legacy")
+
+    # A native session that is not terminal keeps the original message.
+    _raw_session(
+        store,
+        "native-open",
+        {
+            "status": "completed",
+            "turns": 1,
+            "runtime_segments": [{"runtime_id": "native", "kind": "native"}],
+        },
+    )
+    with pytest.raises(PairedReportError, match="not terminal") as native_exc:
+        _build_with_session(store, tmp_path, "native-open")
+    assert "external harness" not in str(native_exc.value)

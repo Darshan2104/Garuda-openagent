@@ -132,7 +132,9 @@ def test_confined_readonly_approvals_are_kind_checked_and_audited(
     if kind == "execute":
         (result,) = [row["payload"] for row in rows if row["kind"] == "tool_result"]
         assert result["status"] == "completed"
-        assert f"'content': {str(repo)!r}" in out
+        # #654: the human output shows the tool's status, never its output.
+        assert "[tool] abort if permission is denied completed" in out
+        assert "'content'" not in out and "{'" not in out
     code, out = _main(monkeypatch, capsys, "sessions", "show", meta["session_id"],
                       "--workspace", str(repo), "--json")
     assert code == 0, out

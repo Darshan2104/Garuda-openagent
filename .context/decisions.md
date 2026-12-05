@@ -2550,6 +2550,11 @@ Architecture, decisions, discoveries, and conventions are committed. Current tas
 - Missing binaries produce explicit per-harness skipped reports so an `all`
   sweep remains attributable without turning local installation gaps into
   product failures. The opt-in gate remains absent from CI.
+- (#651, 2026-12-04) The report's `model` comes from the turn's observed
+  `usage_update` first, then the adapter's session model option; it is never
+  guessed from the manifest or a requested model. `reported_version` (handshake
+  `agentInfo.version`) stays separate from the discovery `version`. Unknown
+  values stay `None`, and no extra prompt is sent to learn them.
 
 ## 2026-09-26 — Harness matrix is a persisted eval artifact
 
@@ -6218,3 +6223,125 @@ A resume also marks the attempts that existed before it started with
 receipts it reads before calling resume, and the receipt schema does not change.
 If that read fails, no attempt gets the marker, and resume reports the store
 error as before. The final JSON line and `flow show` are unchanged.
+
+## 2026-12-04: A flow's starter result points at its artifacts, not a stored summary (#661)
+
+A flow parent session never stores a `final_message`, yet `starter result`
+reported `output.scope: stored-summary` with `text: null`. For `kind == "flow"`
+the output is now `{text: null, scope: "artifacts", may_be_clipped: false,
+pointer: {field: "artifacts", command: "garuda flow show FLOW_ID"}}`; withheld
+output stays `scope: "withheld"` with no text and no pointer. Text is not filled
+from the last step's `final_message`: that needs an extra child-session read, is
+ambiguous under paging and parallel members, needs per-step withheld handling,
+and the step content is already in the same row's validated `artifacts[]`. A
+stray `final_message` on a flow parent is never surfaced. Single-session output
+is unchanged.
+
+## 2026-12-04: A serve job whose run is unsuccessful ends `failed` (#657)
+
+`JobManager` sets `failed`, not `succeeded`, when the runner returns a result
+with `success=False`; `job.result` is kept so `result` still returns
+`final_message` and `turns`. `error` is this run's `SESSION_END` reason (with its
+error text), else result metadata `error_code` / `spend_limit`, else the first
+line of the final message, else a fixed string, so it is never empty. Only
+events appended during the run are read, because dashboard chat turns share one
+event store. `status` gains `success` (`null` until done). The change applies to
+dashboard chat-turn jobs too, which use the same `JobManager`; a chat turn emits no
+`SESSION_END` of its own, so its reason comes from result metadata or the final
+message. A `SESSION_END` reason is flattened to one line of at most 500 characters.
+
+## 2026-12-04: Restricted-serve launch overrides use `serve.launch_override_refused` (#657)
+
+On a `garuda serve` started with `--allow-agent` or `--permission-ceiling`, a
+request whose `workspace`, `workspace_kind`, `docker_host`, `docker_image`,
+`mcp_config` or `agents_dir` differs from the configured value is now refused
+with `serve.launch_override_refused` instead of `agent.inline_over_http`. It is
+still `SelectionRefused`, so still JSON-RPC -32602 with `error.data.code`, and
+the message text is unchanged. `agent.inline_over_http` now means only that a
+request tried to supply a definition (`agent_file`, `agent_spec`, `definition`
+or a non-string `agent`), which every server refuses. `agents_dir` counts as a
+launch setting: it sits in the same check, an unrestricted server accepts it,
+repeating the configured value is accepted, and the docs already list it among
+launch settings. Clients matching the old code for launch overrides must switch.
+
+## 2026-12-04: An inert consult grant is reported, not silent (#655)
+
+When an ACP role has consult targets but the consult tool is not offered (the
+adapter identity is unproven, or the run is confined and the host consult socket
+is skipped), `run_acp_task` calls `garuda.consult.handshake.record_exposure`
+once after start. It prints one stderr notice,
+`[garuda] consult not offered: consult.transport_unsupported: <reason>`, and
+records `consult_exposure: {exposed, code, reason}` in session meta. It also
+records `{exposed: true}` when the tool is offered, so a resumed session's
+earlier refusal is replaced. A confined run reuses `consult.transport_unsupported`
+and adds its own reason; no new code. The rules for which adapters are exposed
+are unchanged. The read model's `consults.line` is unchanged, and the exposure is
+a sibling field, `consults.exposure`. `sessions show` appends it to the text line.
+
+## 2026-12-04: Dual-model reports refuse external-harness sessions by name (#659)
+
+`garuda eval dual-model report` reads native sessions only. A session whose
+last `runtime_segments` entry has `kind == "acp"` (or, for older metadata with
+no segments, whose `model` starts with `acp:`) is refused with "ran on external
+harness <id>; dual-model reports read native sessions only". The check runs
+before the terminal-status check and applies whatever the status is, so an SDK
+ACP session ending in `success` is refused too instead of being read as a
+native session without model-call attribution. A session whose last segment is
+native (including one reclaimed from ACP) is read as before. Detection mirrors
+`garuda/core/session_fork.py`.
+
+## 2026-12-04: Human ACP run output is a batch formatter that never prints tool output
+
+Without `--json`, `garuda run --runtime <acp>` used to print each event as
+`[kind tN] {payload repr}`: one line per streamed chunk, and diff bodies on
+stdout (#654). `main._acp_events_text` now renders a whole turn's events
+(`run_acp_task(format_events=...)`), joining message chunks, printing one line
+per tool call and a diff as path plus +/- line counts, and dropping internal
+updates. Tool output (`content`) and diff text are never printed on this path.
+This is a terminal-output guardrail, not a redaction boundary: `--json`, the
+persisted events and the agent's own message text still carry content. The
+`--json` path (`format_event=_acp_event_json`) is unchanged, and the
+`run_acp_task` library default (neither formatter) keeps the legacy line; no
+in-repo caller prints it.
+
+## 2026-12-04: A clean handoff settles the session as the target's turn (#654)
+
+After `garuda runtime handoff --confirm`, a delivered turn and a clean target
+close set the session to `status: completed`, `verified: false`,
+`state: finished(success=True)`. This happens whatever the native source's own
+result was. A source that had ended `success` also reads `completed` and
+unverified, because the target has acted since any earlier verification. The
+source's terminal facts (status, outcome, any stop reason or error code, and
+its final message) move into `handoff.source_outcome`; the session's
+`final_message` becomes the target's reply, as for `garuda run --runtime`. Top-level error fields the source left are
+cleared, so they don't read as the session's error. The status and the
+`target_state: closed` record are one meta write (`record_handoff`'s
+`session_updates`), so the two are never seen apart. A failed delivery or close
+writes no status. Recovery classification (`external`) is unchanged.
+Known gap: a source that ended `success` followed by a failed delivery still
+reads `success`.
+
+## 2026-12-04: An ACP runtime segment records the adapter's version, not the protocol (#654)
+
+A session's ACP runtime segment `version` (meta `runtime_segments[].version`)
+is the adapter's own version: what the agent reported in `agentInfo.version`
+at `initialize`, else the version host discovery found, else `"unknown"`. It
+is always a string. The ACP protocol int stays only in the causal record's
+`protocol_version` and `RuntimeInfo.version`. The direct start path, the
+runtime CLI attach path and a handoff to an ACP target all use
+`AcpRuntime.adapter_version`. An adapter that builds its own metrics recorder
+writes the same value to `metrics.json` `adapter_version`; an injected
+recorder is never changed. Confined and fixture launches (`argv_override`) have
+no discovered version, because the host catalog never saw that binary. Older
+segments that stored the protocol int read as `"unknown"`, never `"1"`, so
+the int cannot pose as an adapter version; loading them never fails.
+
+## 2026-12-04: `--resume … --as` without `--role` skips `defaults.role`
+
+`--as` names the continuation's runtime explicitly, so, like legacy `--runtime`
+or `--model`, it bypasses the implicit `defaults.role` (#654): no role banner, no
+`role` in the new session, and the default role's model/effort options are never
+handed to the `--as` harness. It does so through a dedicated
+`resolve(..., default_role=False)` flag rather than `cli_runtime`, so `--as`
+never enters the "--runtime contradicts role" check. An explicit `--role` with
+`--as` behaves as before.

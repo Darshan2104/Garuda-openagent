@@ -92,6 +92,11 @@ def project(store, session_id, *, limit=50, offset=0):
     if meta.get('kind') == 'flow':
         row['runtime'] = None
         row['model'] = None
+        # A flow parent never stores a final_message: its content is the step
+        # artifacts below, so it must not claim a stored summary (#661).
+        row['output'] = {'text': None, 'scope': 'withheld' if withheld else 'artifacts', 'may_be_clipped': False}
+        if not withheld:
+            row['output']['pointer'] = {'field': 'artifacts', 'command': f'garuda flow show {shlex.quote(session_id)}'}
         flow_meta = meta.get('flow') if isinstance(meta.get('flow'), dict) else {}
         declared = flow_meta.get('steps', [])
         if not isinstance(declared, list) or any(not isinstance(s, str) for s in declared) or len(set(declared)) != len(declared):
