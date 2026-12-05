@@ -12,6 +12,8 @@ command, what happened when it ran, and where to see it in the dashboard.
     `@agentclientprotocol/claude-agent-acp` 0.85.0 (`sonnet`, which ran as
     Sonnet 5.5), on macOS. Models write different code on every run; the
     results below are examples, not fixtures.
+    Garuda now runs the read-only steps inside a Docker image you provide;
+    section 1 sets that up.
 
 ## 1. Set up once
 
@@ -47,8 +49,12 @@ prints the path it reads: normally `~/.agent/garuda.yaml`, or
 version: 1
 defaults: {role: coder}
 harnesses:
-  codex: {allowed_models: [gpt-6.1-sol, gpt-5.6-sol]}
-  claude: {allowed_models: [sonnet]}
+  codex:
+    allowed_models: [gpt-6.1-sol, gpt-5.6-sol]
+    confinement: {image: my-codex-acp:latest}    # your image, for the no-edits roles
+  claude:
+    allowed_models: [sonnet]
+    confinement: {image: my-claude-acp:latest}
 roles:
   # Codex: the bigger model plans and reviews, the smaller one scouts and codes.
   scout:    {harness: codex, model_id: gpt-5.6-sol, effort: high, permissions: smart,
@@ -89,9 +95,37 @@ flows:
 ```
 
 The Claude adapter offers model aliases (`sonnet`, `opus`, `haiku`), not full
-IDs, so `sonnet` is the exact value to use. Each reviewer runs as a different
-harness and model from the role it reviews, so every review is
+IDs, so `sonnet` is the exact value to use. Each reviewer runs on a different
+harness or model from the role it reviews (Garuda compares the harness and
+model pair), so every review is
 [independent](teams.md#run-a-plan-build-review-flow).
+
+The scouts, planners and reviewers are `write_policy: no-edits`. On an external
+harness that means Docker: each of those steps runs the harness inside the
+`confinement` image you name, with your workspace mounted read-only, and
+Garuda proves that boundary before the harness starts. Build each image
+yourself with the adapter installed and logged in inside it; Garuda passes no
+host login in. See
+[Read-only external harnesses run in Docker](../guides/safety-and-workspaces.md#read-only-external-harnesses-run-in-docker).
+Without an image, a no-edits step refuses with
+`workspace.readonly_unenforced` and never falls back to the host, and
+`garuda starter list` shows every starter except `run-with-role` as
+`needs-setup`. The coders run on the host with your own logins.
+
+Check the roles before the first run:
+
+```bash
+garuda config check
+```
+
+```text
+[not-checked] claude-coder: claude sonnet — settable on a proven adapter; run with --probe to check what the installed harness offers
+[not-checked] claude-planner: claude sonnet — read-only: runs in its Docker confinement image, which is not probed
+...
+```
+
+`--probe` also asks each host harness which models and efforts it offers,
+without sending a prompt.
 
 No role names a `harness_mode`, so each runs in the mode its step allows: a
 Claude coder in `acceptEdits`, the Codex coder in `agent` (its
@@ -116,11 +150,15 @@ instructions:
     Never run builds, formatters, installers or git commands that write.
 ```
 
-Why it's needed: in `read-only` mode Codex asks before a command that writes,
-such as a test run that updates `.pytest_cache/`. Garuda refuses it on a
-no-edits step, and Codex then ends its turn, so the step fails with
-`flow.step_failed: … after Garuda denied: Run command`. Reading instead of
-running keeps the review.
+Why it's needed: inside the confinement image Garuda allows the harness's
+one-time requests to run, read, search or fetch, but the workspace is mounted
+read-only, so a command that writes there (a test run that updates
+`.pytest_cache/`, a formatter) fails. A request to edit, delete or move a file
+is denied; Codex then ends its turn, and the step fails with
+`flow.step_failed: … after Garuda denied: …` and the note that the agent
+attempted to change files in a read-only step. After the step, Garuda also
+checks that the workspace is unchanged. Reading instead of running keeps the
+review.
 
 ## 2. Get the two example projects
 
@@ -377,11 +415,57 @@ A resume continues after the last finished step and never runs a step again. A
 reviewed step counts as finished only when its review approved it. Otherwise
 the resume stops with `flow.review_unresolved`, and you start a new flow.
 
+**When a subscription limit stops a step.** A Claude step that hits its usage
+limit stops the flow with `flow.quota_wait` and records the reset Claude
+reported; `garuda flow show FLOW_ID` prints the window and reset time. Run
+`garuda flow resume FLOW_ID` after the reset; before it, the resume refuses
+with `flow.quota_wait`. To have Garuda continue such flows by itself, run
+`garuda recovery enable` once before starting them: an hourly check resumes
+each enrolled flow after its limit resets, and `garuda recovery status` shows
+what is waiting. Codex flows are enrolled only on the host Codex adapter
+2.1.1. See
+[Continue quota-stopped Codex and Claude flows](automate.md#continue-quota-stopped-codex-and-claude-flows).
+
+**When Garuda itself was killed.** A step that was running is quarantined, and
+`garuda flow resume` refuses with the step, attempt and next command, so you
+can look at the workspace first. A flow started with `--check` runs each step
+under a Linux supervisor; there, `flow resume` continues after a hard kill
+when Garuda can prove the step's processes are gone. See
+[Interruptions](../guides/sessions-and-flows.md#interruptions).
+
+**To undo a step's edits,** start the flow in its own worktree:
+
+```bash
+garuda flow run claude-builds --isolation worktree -t "…"
+garuda flow show FLOW_ID
+garuda flow rollback FLOW_ID --to 1
+```
+
+```text
+  worktree: ~/.agent/worktrees/…/FLOW_ID (branch garuda/FLOW_ID)
+  checkpoint 1: plan attempt 1; 222d276514ff; 2026-12-05T19:18:03+00:00
+  checkpoint 2: build attempt 1; 4cafca4c205e; 2026-12-05T19:18:06+00:00
+[garuda] restored ~/.agent/worktrees/…/FLOW_ID to checkpoint 1; the state before it is checkpoint 2 (`garuda flow rollback 943ac1fd --to 2` undoes this)
+```
+
+Your checkout is not touched. Garuda checkpoints the worktree after each step
+attempt. `flow rollback` refuses while the flow is running, and it records the
+current state first, so the command it prints undoes it. When you are happy,
+`garuda sessions merge FLOW_ID --check "python -m pytest -q"` checks the result
+and merges it into your branch. See
+[Worktree flows and checkpoints](../guides/sessions-and-flows.md#worktree-flows-and-checkpoints).
+
 ## What to watch for
 
 - **Readonly ACP requires Docker.** Readonly permissions and no-edits policies
   require a configured [Docker image](teams.md#keep-a-role-from-changing-anything).
   Garuda proves the read-only workspace mount before starting the harness.
+- **Bound long steps.** A step can carry `limits` (`deadline_min`,
+  `silence_min`, `tool_silence_min`) so a stuck harness is stopped instead of
+  holding the flow, and `long_run` keeps one step prompting the same harness
+  over many turns. See
+  [Let one step work for hours](teams.md#let-one-step-work-for-hours) and
+  [Step limits](../guides/sessions-and-flows.md#step-limits).
 - **Asking modes need someone to answer.** In a flow or headless run, every
   request is denied. Codex then ends its turn, and the step fails with the
   denied action named.

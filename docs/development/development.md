@@ -68,6 +68,24 @@ It also fails when a public command (any subcommand not hidden from `--help`)
 is never run in a `docs/use-cases/` page or `docs/reference/cheat-sheet.md`:
 every new command needs a demonstration, not only a reference row.
 
+The reference pages are checked against the code by
+`tests/test_docs_reference.py` (part of the ordinary test suite):
+
+- every public command needs a ``### `garuda …` `` section in
+  `docs/reference/cli.md` with an example, every public flag of that command
+  must be named in its section, and a flag row naming a flag the command does
+  not accept fails;
+- every error, refusal or stop code the package emits (a dotted literal such as
+  `flow.step_silent` in one of the code namespaces, or a code that leads an
+  `Error: CODE:` message) must appear in backticks in
+  `docs/reference/troubleshooting.md`, normally as a row of its
+  "Error and stop codes" index. A literal in a code namespace that is not a
+  code (a configuration path, a file name) goes in the test's `NOT_CODES`.
+
+```bash
+pytest tests/test_docs_reference.py -q
+```
+
 Command validation covers `README.md` and user-facing documentation under
 `docs/`, including any new documentation directory. It excludes the
 contributor architecture/module/backlog/changes pages plus archive, roadmap,

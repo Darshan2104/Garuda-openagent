@@ -16,12 +16,18 @@ python -m pytest -q
 ruff check garuda tests
 python scripts/check_docs.py
 python scripts/check_docs.py --commands
+python -m pytest tests/test_docs_contract.py tests/test_docs_reference.py -q
 ```
 
 Keep diffs focused, preserve existing work, and add regression coverage for
 behavior changes. Follow the docs contract in AGENTS.md: a new public command
 needs a demonstration in `docs/use-cases/` or the
 [cheat sheet](docs/reference/cheat-sheet.md), plus a row in the
-[feature index](docs/reference/features.md).
+[feature index](docs/reference/features.md). Every public command and flag also
+needs its entry in the [CLI reference](docs/reference/cli.md), every new error
+or stop code a row in [Troubleshooting](docs/reference/troubleshooting.md), and
+every new `garuda.yaml` key a row in the
+[Configuration reference](docs/reference/configuration.md);
+`tests/test_docs_reference.py` enforces the first two.
 
 Report security issues privately as described in [SECURITY.md](SECURITY.md).

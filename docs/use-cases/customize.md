@@ -24,6 +24,18 @@ your-project/
     `garuda.yaml` checks don't run until you trust them, and Python tools and
     hooks never run unless **you** opt in.
 
+!!! note "Most of this shapes Garuda's native loop"
+    Project instructions, skills, memory notes, MCP servers, hooks, reminders,
+    language servers, output schemas and Python tools are read by Garuda's
+    native agent loop, which needs a provider API key to run. The `garuda
+    agent`, `garuda memory`, `garuda mcp` and `garuda lsp` commands on this page
+    inspect and edit those files without calling a model. An external harness
+    (Claude Code, Codex) keeps its own prompt, skills, memory and tools: an
+    agent on such a role passes on only its effort, permission mode and added
+    instructions, and any other field is refused by name
+    (`agent.field_unsupported`). See
+    [Agents on roles and external harnesses](../guides/agents.md#agents-on-roles-and-external-harnesses).
+
 ## Give Garuda project instructions
 
 <p class="gd-facts">Applies to: every run in this project</p>
@@ -117,7 +129,7 @@ garuda run --agent docs-writer -t "Update the install section of README.md for P
   refuses the agent with a code and a fix, before anything runs:
 
     ```text
-    ✗ agent.unknown_field: limits.max_turn: is not a version 1 field
+    ✗ agent.unknown_field: agent.unknown_field: .agent/agents/docs-writer.yaml: limits.max_turn: is not a version 1 field
         fix: Remove or rename limits.max_turn; `garuda agent show` lists the fields.
     ```
 
@@ -168,6 +180,7 @@ garuda agent prompt docs-writer
 ```text
 project/docs-writer          project   extends garuda/build Edits Markdown documentation
 garuda/build                 packaged  Full-access agent for implementation work
+garuda/consult               packaged  A bounded, read-only question-and-answer profile for a consulted role (G.2)
 garuda/explore               packaged  Fast read-only codebase exploration
 ...
 ```
@@ -517,8 +530,9 @@ garuda mcp list
   reached over HTTP.
 - A server defined in the project's own config doesn't start, and its URL isn't
   contacted, until you trust it. `garuda mcp trust` shows what each server
-  would run and records your answer for that exact entry in this repository;
-  editing the entry or an identified launch file means trusting it again. For
+  would run and records your answer for that exact entry in this repository.
+  It asks at a terminal; in a script, review the servers and pass `--yes`.
+  Editing the entry or an identified launch file means trusting it again. For
   example, `node --require=./hook.js server.js` binds both JavaScript files, and
   `python3 -m srv` binds the local module's directory tree; `python3 app/main.py`
   binds the `app/` tree, including sibling imports. `python3 -m pkg` binds the
@@ -560,7 +574,7 @@ garuda mcp list
 # Server status:
 #   - docs-files [optional] ready (14 tool(s))
 #   - issues [required] failed: ConnectError: ... (0 tool(s))
-# Error: required MCP server(s) not ready: issues (failed: ...)
+# Error: required MCP server(s) not ready: issues (failed: ...). Fix the server, or mark it `required: false` to let runs continue without it.
 ```
 
 A required server that isn't ready within the startup barrier stops the run
@@ -676,6 +690,10 @@ garuda run -t "Find every caller of load_profile, following re-exports"
   remote, tmux and sandbox runs get an explicit refusal.
 - The tool is labelled read-only because Garuda only sends read requests, but
   the server itself is not confined and may write caches or index files.
+- Results honor path permissions before Garuda reads source for excerpts or
+  column conversion. An "ask" path needs approval through the normal
+  permission broker; a denial or an unavailable approval withholds that
+  location.
 
 ## Preview and apply a semantic refactor
 
@@ -868,7 +886,3 @@ garuda run --load-project-tools -t "How many words are in README.md?"
 
 **Next:** run several tasks at once in
 [Level 4 · Run work in parallel](parallel.md).
-
-Language navigation results honor path permissions before reading source for
-excerpts or column conversion. An ASK path requires approval through the normal
-permission broker; a denial or unavailable approval withholds that location.

@@ -35,7 +35,8 @@ _WEAK_WORDS = r"pass|pwd|secret|token"
 #: is kept only when `_credential_value` judges its value a possible secret.
 _SECRET_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     # Full PEM block first (DOTALL): header + body + footer redacted as one.
-    # The header-only pattern below remains as a fallback for truncated blocks.
+    # A header with no footer (a truncated block) takes the rest of the text, so
+    # the key material after it never survives.
     (
         "private-key",
         re.compile(
@@ -43,7 +44,7 @@ _SECRET_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
             re.DOTALL,
         ),
     ),
-    ("private-key", re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----")),
+    ("private-key", re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*\Z", re.DOTALL)),
     ("private-key", re.compile(r"-----END [A-Z0-9 ]*PRIVATE KEY-----")),
     ("api-token", re.compile(r"\bsk-[A-Za-z0-9_-]{8,}")),
     ("api-token", re.compile(r"\bgh[psuro]_[A-Za-z0-9]{8,}")),
@@ -318,7 +319,7 @@ def redact_pack(
     findings.extend(found)
     totals: dict[str, int] = {}
     for finding in findings:
-        totals[finding.kind] = totals.get(finding.kind, 0) + 1
+        totals[finding.kind] = totals.get(finding.kind, 0) + finding.count
     return (
         cleaned_front,
         cleaned_body,
@@ -334,7 +335,7 @@ def redact_string_list(values: tuple[str, ...]) -> tuple[tuple[str, ...], tuple[
         cleaned, found = redact_text(value)
         out.append(cleaned)
         for finding in found:
-            totals[finding.kind] = totals.get(finding.kind, 0) + 1
+            totals[finding.kind] = totals.get(finding.kind, 0) + finding.count
     return tuple(out), tuple(
         RedactionFinding(kind=k, count=c) for k, c in sorted(totals.items())
     )

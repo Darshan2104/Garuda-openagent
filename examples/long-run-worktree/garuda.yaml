@@ -1,0 +1,25 @@
+# A long step that runs for hours in its own Git worktree. Copy to ~/.agent/garuda.yaml.
+version: 1
+roles:
+  coder:
+    harness: claude
+    model_id: sonnet
+    permissions: auto
+    approvals:
+      allow: ["python -m pytest*"]
+flows:
+  overnight:
+    description: One long build step in an isolated worktree, with time and silence limits.
+    isolation: worktree        # your checkout is untouched until you merge
+    limits: {silence_min: 30}  # every step: stop after 30 minutes with no output
+    steps:
+      - id: build
+        role: coder
+        outputs: [summary]
+        limits: {deadline_min: 600, tool_silence_min: 120}
+        long_run:
+          max_hours: 8           # whole budget for the step
+          session_turns: 15      # start a fresh harness session after 15 turns...
+          session_hours: 2       # ...or after 2 hours
+          max_turns: 150
+          no_progress_turns: 3   # pause after 3 turns with no measurable change

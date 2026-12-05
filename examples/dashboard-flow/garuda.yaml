@@ -1,0 +1,18 @@
+# A flow to start and drive from the web dashboard. Copy to ~/.agent/garuda.yaml.
+version: 1
+roles:
+  coder:
+    harness: claude
+    model_id: sonnet
+    permissions: auto
+  reviewer:
+    harness: claude
+    model_id: opus
+    permissions: smart
+    harness_mode: default    # asks before every change: the requests appear on the dashboard
+flows:
+  dashboard-build:
+    description: Build and review, started and watched from the dashboard.
+    steps:
+      - {id: build, role: coder, outputs: [patch], review: {by: reviewer, max_rounds: 1}}
+      - {id: review, role: reviewer, inputs: [patch], outputs: [review]}

@@ -264,12 +264,13 @@ class ContextPackManager:
             if findings and redacted_flag:
                 # CurrentTask has no redacted flag; surface via body note below.
                 pass
-        # Keep list-level findings for the body note (kinds only; counts merged).
+        # The body note counts every redacted secret, across kinds.
         if findings:
             kinds = sorted({f.kind for f in findings})
             scrubbed_body = (
                 scrubbed_body.rstrip()
-                + f"\n\nRedaction: {len(findings)} secret(s) redacted ({', '.join(kinds)}).\n"
+                + f"\n\nRedaction: {sum(f.count for f in findings)} secret(s) redacted "
+                f"({', '.join(kinds)}).\n"
             )
         return doc, scrubbed_body
 

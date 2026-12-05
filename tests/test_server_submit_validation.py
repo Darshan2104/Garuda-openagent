@@ -59,6 +59,10 @@ async def _rpc(server, method, params=None, **extra):
     ({"task": "x", "mode": "bogus"}, "mode.invalid"),
     ({"task": "x", "agent": {"name": "x"}}, "agent.inline_over_http"),
     ({"task": "x", "agent_file": "x.yaml"}, "agent.inline_over_http"),
+    ({"task": "x", "workspace_kind": "bogus"}, "params.invalid"),
+    ({"task": "x", "workspace_kind": None}, "params.invalid"),
+    ({"task": "x", "agent": "../x"}, "agent.invalid_name"),
+    ({"task": "x", "agent": "a/b"}, "agent.invalid_name"),
 ])
 async def test_submit_refuses_invalid_params_before_queueing(server, params, code):
     response = await _rpc(server, "submit", params)
@@ -192,3 +196,30 @@ async def test_http_notification_returns_204_without_a_body():
     data = b"".join(chunks)
     assert data.startswith(b"HTTP/1.1 204 ")
     assert data.endswith(b"\r\n\r\n")
+
+
+async def test_a_malformed_agent_name_carries_its_code_once(server):
+    error = (await _rpc(server, "submit", {"task": "x", "agent": "../x"}))["error"]
+    assert error["message"].count("agent.invalid_name") == 1
+
+
+@pytest.mark.parametrize("method,params", [
+    ("status", {"job_id": [1]}),
+    ("status", {"job_id": {}}),
+    ("status", {"job_id": 5}),
+    ("status", {}),
+    ("result", {"job_id": [1]}),
+    ("cancel", {"job_id": {"a": 1}}),
+    ("events", {"job_id": [1]}),
+    ("runtime_inspect", {"runtime": [1]}),
+    ("runtime_inspect", {}),
+    ("list_agents", {"agents_dir": 5}),
+])
+async def test_a_wrongly_typed_param_is_invalid_params_not_a_server_error(server, method, params):
+    """A list or number where a string belongs used to reach a dict lookup or
+    pathlib and come back as -32000 with Python's wording ("unhashable type")."""
+    error = (await _rpc(server, method, params))["error"]
+    assert error["code"] == INVALID_PARAMS_CODE
+    assert error["data"] == {"code": "params.invalid"}
+    assert "unhashable" not in error["message"]
+    assert "Traceback" not in error["message"]

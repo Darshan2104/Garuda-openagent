@@ -190,6 +190,14 @@ class ConsultService:
             await self._settle_failure(req, role, request_id, child_id, state, started, held,
                                        ConsultRefused("consult.cancelled", "the asker was cancelled"))
             raise
+        except Exception as exc:
+            # An unexpected error must still settle the admission, or the root stays
+            # `consult.busy` and its capacity and scratch snapshot stay held.
+            refused = ConsultRefused("consult.failed",
+                                     f"the consult failed ({type(exc).__name__})")
+            await self._settle_failure(req, role, request_id, child_id, state, started, held,
+                                       refused)
+            raise refused from exc
 
     def _replayed(self, request: dict) -> ConsultResult:
         result = request.get("result") or {}

@@ -1,0 +1,9 @@
+# One role on Claude Code. Copy to ~/.agent/garuda.yaml (see README.md).
+version: 1
+defaults: {role: coder}      # `garuda run -t ...` uses this role: no API key needed
+roles:
+  coder:
+    harness: claude          # Claude Code through claude-agent-acp, on your subscription login
+    model_id: haiku          # exact Claude Code model id: haiku, sonnet, opus, or a full id
+    effort: low
+    permissions: smart       # may edit files; other actions ask you (denied with no terminal)
