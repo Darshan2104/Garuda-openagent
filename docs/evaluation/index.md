@@ -205,3 +205,10 @@ strict by construction: fixed trivial prompt text, a bounded deadline, and no
 spend beyond the single roundtrip. An unavailable binary is reported as an
 explicit per-harness `skipped` result (especially useful with `all`) rather
 than raising a local configuration error.
+
+The JSON report also records who answered. `model` is the model named by the
+turn's `usage_update`, or else the model option the adapter reported for the
+session, or else `null`. `reported_version` is the adapter version from the
+handshake, which can differ from the discovered `version`, and is `null` when
+the adapter reports none. Both are `null` for skipped and timed-out runs, and
+no extra prompt is sent to learn them.
