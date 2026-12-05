@@ -1021,3 +1021,24 @@ async def test_sdk_acp_run_that_times_out_settles_its_session(tmp_path, monkeypa
     (record,) = store.list_sessions()
     meta = store.load_meta(record["session_id"])
     assert (meta["status"], meta["state"]["outcome"]) == ("cancelled", "cancelled")
+
+
+async def test_first_turn_after_a_switch_answers_only_that_turn(tmp_path, monkeypatch):
+    """The handoff delivery's reply is not part of the next run's answer."""
+    from garuda.config import agent_home
+    from garuda.core.sessions import SessionStore
+
+    extra = _fake_extra() + [
+        {"runtime_id": "faketest2", "kind": "acp", "command": FAKE_ARGV, "version": "1",
+         "setup": "fake"}
+    ]
+    monkeypatch.setattr(agent_home, "resolve_agent_home", lambda workspace: _FakeHome(extra))
+    conversation = Conversation(workspace=".", runtime="faketest",
+                                store=SessionStore(tmp_path / "sessions"))
+    try:
+        assert (await conversation.run("turn one")).final_message == "done: turn one"
+        await conversation.switch_runtime("faketest2")
+        second = await conversation.run("turn two")
+        assert second.final_message == "done: turn two"
+    finally:
+        await conversation.close()

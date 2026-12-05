@@ -32,7 +32,7 @@ never confused with "it worked":
 
 | Fact | Values | Answers |
 |---|---|---|
-| `process` | `live`, `exited`, `missing`, `unknown` | Is its process still running? |
+| `process` | `starting`, `live`, `exited`, `missing`, `unknown` | Is its process still running? |
 | `work` | `queued`, `working`, `waiting`, `done`, `stopped` | Where is the work? |
 | `outcome` | `completed`, `failed`, `refused`, `cancelled` | How did it end? |
 | `verification` | `passed`, `failed`, `unavailable`, `invalidated` | Did a check you trust pass? |
@@ -50,7 +50,8 @@ requires a verdict from a check with a named authority. A configured grader that
 abstains leaves verification unavailable.
 
 ```bash
-garuda sessions                 # this project's recent sessions
+garuda sessions                 # this project's 20 most recent sessions
+garuda sessions --limit 50      # more of them
 garuda sessions show NAME       # everything about one session
 garuda sessions --json          # the same model the dashboard serves
 ```
@@ -131,8 +132,16 @@ transcript is never attached. Another project's session needs
 `--with-id FULL_ID` and your explicit grant (a terminal prompt, or
 `--allow-cross-project-context`).
 
-`--resume` is different: it continues the conversation itself. `--resume S
---as RUNTIME` starts a linked session on another runtime from `S`'s brief.
+`--resume S` is different: it continues `S` in a new, linked session
+(`resumed_from`), and prints how. A native session gets its transcript and
+working state back. A session of an external harness (Claude Code, Codex, ...)
+continues on the same harness from `S`'s brief, because no adapter's own
+session reload is proven yet. `--resume S --as RUNTIME` continues on another
+runtime from `S`'s brief; it skips `defaults.role`, and an explicit `--role`
+must name a role on that runtime (`config.conflict` otherwise). A session whose
+process still runs refuses (`session.live_owner`). To branch a native session's
+context from an earlier message instead, use `--fork S --fork-at N`; see
+[Fork an earlier conversation context](../use-cases/advanced.md#fork-an-earlier-conversation-context).
 
 ### Verification
 
@@ -143,16 +152,23 @@ trusted. Garuda runs them after the session and records a receipt for each
 verification is `unavailable`. A check that changes the code it checks, or
 that depends on test setup the session changed, can't pass.
 
-`garuda flow run NAME --check COMMAND` runs repeatable Linux host checks after
-every required step and review settles. The parent flow keeps its mutating lease
-through cumulative evidence, supervised descendant cleanup, receipt commitment
-and terminal metadata publication. `build-review` selects authorized configured
-checks automatically; planning starters do not. No checks produce verification
-`unavailable`; macOS and unsupported Docker check modes refuse checked-flow
-admission as unavailable without host substitution.
-Cancellation publishes proved terminal receipts before ordinary release; resume
-classifies unfinished phases without replaying a possibly launched check. Existing
-synchronous session checks retain their behavior.
+A flow is **checked** when you run `garuda flow run NAME --check COMMAND`, or
+when your `garuda.yaml` (or a project `garuda.yaml` you trusted) lists
+`checks:`: configured checks apply to every `garuda flow run` as well. A
+checked flow runs each step in a supervised worker and runs its checks once,
+after every step and review has settled, against the final workspace. The flow
+keeps its workspace lease until the check receipts and the verdict are
+recorded. Checked flows need Linux: on other hosts `flow run` refuses with
+`flow.verification_unavailable` before any step starts. A checked flow cannot
+run a parallel group (`flow.parallel_verification_unavailable`) or a step with
+`retries` (`flow.retries_unsupported`). A flow without checks has verification
+`unavailable`. The dashboard's `build-review` starter selects your authorized
+configured checks itself; planning starters do not.
+
+Acceptance checks recognize composed launchers such as `uv run python -m
+pytest`, `poetry run python -m pytest`, `pipenv run python -m pytest`, and
+`hatch run python -m pytest`. Changes to pytest infrastructure invalidate these
+checks just as they invalidate a direct pytest invocation.
 
 ### Background sessions and the queue
 
@@ -282,15 +298,48 @@ Three flows ship with Garuda:
 | `plan-build-review` | planner → coder, reviewed by reviewer (who gets the plan and the patch) | Yes (the coder) |
 
 ```bash
+garuda flow list                # packaged, user and project flows, with the roles each needs
 garuda flow run plan-build-review -t "Add a --version flag"
+garuda flow run plan-build-review -f task.md   # the task from a file
 garuda flow show FLOW_ID        # steps, attempts, receipts, outputs
 garuda flow show FLOW_ID --json # the whole trajectory as one JSON object
 garuda flow export FLOW_ID --out trace.jsonl
 ```
 
-`flow show`, `flow export` and `flow resume` take the flow ID printed at the
-end of `flow run`, a unique prefix of it, its name or `latest` (the newest flow
-in this project). For a stopped flow, `flow show` prints the stop code, the step
+To write your own flow, add it under `flows:` in your `garuda.yaml`; the keys
+are in [Roles and flows: garuda.yaml](configuration.md#roles-and-flows-garudayaml).
+
+`flow run` prints a line per step attempt, the review result and the
+verification, then one JSON line with the flow ID:
+
+```text
+[garuda] plan (attempt 1): done
+[garuda] build (attempt 1): done
+[garuda] review (attempt 1): done
+[garuda] review_approved after 1 round(s) (a review, not verification)
+[garuda] verification: unavailable
+{"flow_session": "5d4e57e4-…", "state": "completed"}
+```
+
+A stopped flow prints `[garuda] flow stopped: CODE: MESSAGE` and ends with
+`"state": "stopped"` and its `code`. `flow run` exits 0 when the flow
+completed, 3 when it stopped, 143 after SIGTERM, and 2 when it refused to
+start (an unknown flow, a missing role, an invalid `garuda.yaml`).
+
+`flow show`, `flow export`, `flow resume` and `flow rollback` take the flow ID
+printed at the end of `flow run`, a unique prefix of it, its name or `latest`
+(the newest flow in this project). `flow show` prints the flow's state, then
+one line per step attempt with its status, outputs, harness and model, and
+duration, and a measure line under each:
+
+```text
+flow plan-build-review: completed
+  review of build: approved; packet coverage: complete
+  plan (attempt 1): done; outputs: plan; claude/MODEL_ID; 41.7s
+    prompt ~67 tok (265 chars); sessions 1, turns 1, tool calls 4; peak context 21000/200000 (3 reports); USD 0.0310 reported; stop end_turn
+```
+
+For a stopped flow, `flow show` prints the stop code, the step
 and the message. When a step failed (`flow.step_failed`), it also prints the
 step session's own cause (`cause: CODE: DETAIL`, e.g. the harness's
 `harness.limit_reached` error), redacted and bounded, for checked and unchecked
@@ -411,53 +460,6 @@ commands in the events. A native step's transcript (messages and tool output) is
 never exported; it contributes its record and usage only. Free text a session
 recorded (task, error detail) is redacted again on the way out.
 
-After a checked CLI flow stops at a settled step failure, a step's own
-deadline or silence limit (`flow.step_deadline`, `flow.step_silent`), a role refusal
-before the prompt (for example `role.start_failed` from a logged-out harness or
-`role.model_unavailable`), missing output, output that could not be stored
-(`flow.artifact_malformed`, `flow.artifact_too_large`), an invalid review
-(`flow.review_invalid`), or confinement refusal,
-`garuda flow resume FLOW_ID` retries the pending step and continues with the
-original checks. Such a stop keeps the step's own code and releases the
-workspace lease and the harness slot. If a reviewer returned no required output
-or a review that did not parse, the pending step is the reviewer: it reviews the
-same candidate again, and the invalid review never counts as a round. Any other
-checked stop before the checks began (for example
-`flow.review_changes_requested`) refuses with `flow.stop_not_resumable`,
-naming the stop; start a new flow. Resume requires the saved check request,
-unchanged workspace identity and candidate, matching configuration sources,
-and complete step and evidence records. Older checked sessions without a saved
-request need a new flow. Once the check phase has a durable intent, resume
-never replays steps. A flow interrupted during its check phase runs the
-checks again in a fresh phase, as long as the workspace is still the exact
-candidate the interrupted phase checked and no check of that phase is still
-unsettled. Only the new phase's receipts decide the verdict.
-
-SIGTERM or Ctrl-C during a checked step cancels it. Once the step's worker tree
-(and any confinement container) is proved closed, the attempt is recorded as a
-settled `flow.interrupted` stop with its evidence, so `flow resume` reruns it.
-The lease and slot are released, and `flow run` exits 143 on SIGTERM. A
-[long step](#long-steps) interrupted this way never reports its turn loop's
-counts, so its receipt carries the last known ones from its progress file
-(see [Interrupted attempts' turn counts](#interrupted-attempts-turn-counts)).
-A flow whose process was killed outright stays `running` until
-`garuda runtime recover --session FLOW_ID` proves its owner, step workers,
-lineage descendants and recorded containers are gone. That command releases the
-lease and slot and records the flow `interrupted` (`flow.owner_lost`). A
-checked flow in that state refuses `flow resume` with
-`flow.interrupted_unsettled`, and one still recorded `running` refuses with
-`flow.recovery_required`.
-
-SIGTERM during the check phase records the flow `interrupted`, and
-`flow resume` runs its checks again. If the flow was left `quarantined` in its
-check phase, `flow resume` refuses with `flow.recovery_required`. Then
-`garuda runtime recover --session FLOW_ID` releases the lease, but only when
-the owner is proved dead and every check it started has a terminal receipt or
-never launched. It records the flow `interrupted`
-(`flow.check_phase_interrupted`), so `flow resume` can rerun the checks. A
-changed workspace refuses the rerun with
-`flow.verification_reconciliation_required`, so start a new flow.
-
 The scout, planner and reviewer steps are `no-edits`: their requests to
 change files or run commands are refused, and afterwards Garuda checks that
 the workspace really is unchanged. If it is not, the flow stops, that step's
@@ -481,6 +483,34 @@ packaged one:
 ```bash
 garuda config show --flow plan-build-review
 ```
+
+### Resume after an interruption or usage limit
+
+`garuda flow resume FLOW_ID` continues a stopped flow in the workspace (or
+worktree) it ran in. It never runs a finished step again: the step that
+stopped runs again as a new attempt, from the workspace as that attempt left
+it, and the flow goes on from there. A checked flow resumes under its original
+checks. Start with `garuda flow show FLOW_ID`: its `stopped at step STEP: CODE`
+line says what happened.
+
+| What happened | `flow show` says | What to do |
+|---|---|---|
+| A step failed, gave no usable output, or hit its `limits` or a `long_run` pause | `stopped at step STEP:` `flow.step_failed`, `flow.output_missing`, `flow.step_deadline`, `flow.step_silent`, `flow.step_no_progress`, `flow.step_max_turns`, ... | `garuda flow resume FLOW_ID` |
+| A Claude step hit its usage limit, flow without checks | `flow.quota_wait`, `limit: five_hour; resets at ...` and `paused on a usage limit until ...` | After the reset, `garuda flow resume FLOW_ID`. With [quota recovery](#automatic-quota-recovery) enabled before the flow started, it continues by itself 2 minutes after the reset |
+| A Claude step hit its usage limit, checked flow | `paused on a usage limit until ...; resumes after the reset` | Nothing: the `flow run` process waits and continues. If that process stopped, `garuda flow resume FLOW_ID` waits for the reset, then continues ([details](#usage-limits-in-checked-flows)) |
+| A Codex step hit its usage limit | `flow.step_failed` with a usage-limit `cause:` | `garuda flow resume FLOW_ID` once your quota is back, or let quota recovery continue it |
+| Ctrl-C or SIGTERM during a step, checked flow | `flow.interrupted` | `garuda flow resume FLOW_ID` runs the step again |
+| Ctrl-C, SIGTERM or a kill during a step, flow without checks | `interrupted` (or still `running` after a kill) | Resume refuses (`flow.quarantined`). Check that nothing from the step still runs, inspect the workspace and start a new flow ([Interruptions](#interruptions)) |
+| The `garuda` process was killed outright (SIGKILL, out of memory, reboot), checked flow | still `running` | `garuda flow resume FLOW_ID` continues it when Garuda can prove the step's processes are gone; otherwise follow the refusal, which may ask for `garuda runtime recover --session FLOW_ID` first ([Crash continuation](#crash-continuation-checked-flows)) |
+| The reviewer still requested changes after the last round | `flow.review_changes_requested` | Resume refuses; start a new flow |
+| A step was quarantined | `quarantined` | Resume refuses; inspect the workspace and start a new flow |
+| The flow was started from the dashboard | any stop | Resume it on the dashboard ([Resume a dashboard flow](web-dashboard.md#resume-a-dashboard-flow)); `garuda flow resume` refuses with `flow.operation_managed` |
+
+`flow resume` prints the same lines as `flow run`, marking the attempts from
+before it as `(earlier run)`, and exits the same way. A plain step's new
+attempt gets its task prompt again (after a usage-limit pause, with a note that
+it continues saved work); a [long step](#long-steps)'s new attempt also gets a
+brief of how far the earlier attempts got.
 
 ### What passes between steps
 
@@ -967,15 +997,84 @@ runs or spends quota on a flow that could never pass review; a collision that
 only appears after a fallback or a consult still stops the review when it
 happens.
 
+A resume never treats a reviewed step as reviewed unless its reviewer approved
+it: the approval is bound to that build attempt, its candidate version and the
+reviewer's receipt, so the approval of an earlier build cannot approve a later
+one. A reviewed step that finished without such an approval (the reviewer still
+requested changes, or a record from an older Garuda) refuses resume with
+`flow.review_unresolved`; inspect the workspace and start a new flow.
+
 ### Interruptions
 
 Before each step starts, Garuda records that it is about to run it; after
-it ends, it writes an immutable receipt. If Garuda is killed in between, that
-step is **quarantined** and never run again automatically. `garuda flow
-resume FLOW_ID` continues after the last step that has a receipt; with a
-quarantined step it refuses, so you can look at the workspace first. The
-refusal names the step and attempt, says what is uncertain (a flow without
-`--check` cannot prove that step's processes are gone) and what to run next.
+it ends, it writes an immutable receipt. `garuda flow resume FLOW_ID` skips
+every step with a `done` receipt and runs a stopped step again as a new
+attempt.
+
+In a flow without checks, the steps run inside the `garuda flow run` process.
+A step that was launched but has no receipt (Ctrl-C, SIGTERM or a kill during
+the step) is **quarantined** when you resume: Garuda cannot prove that the
+step's harness is gone, so it never runs that step again and the flow cannot
+be resumed. The refusal (`flow.quarantined`) names the step and attempt, says
+what is uncertain and what to do: make sure nothing from the step still runs,
+inspect the workspace (`git status`), then start a new flow. Resume
+quarantines a step without a receipt even while its process still runs, so
+resume an unchecked flow only after its `garuda flow run` process has exited.
+An interruption between two steps leaves no such step, and resume continues.
+
+A checked flow runs each step in a supervised worker, so it can settle an
+interrupted step itself and resume it, as below.
+
+#### Checked flows: what resume accepts
+
+After a checked CLI flow stops at a settled step failure, a step's own
+deadline or silence limit (`flow.step_deadline`, `flow.step_silent`), a role refusal
+before the prompt (for example `role.start_failed` from a logged-out harness or
+`role.model_unavailable`), missing output, output that could not be stored
+(`flow.artifact_malformed`, `flow.artifact_too_large`), an invalid review
+(`flow.review_invalid`), or confinement refusal,
+`garuda flow resume FLOW_ID` retries the pending step and continues with the
+original checks. Such a stop keeps the step's own code and releases the
+workspace lease and the harness slot. If a reviewer returned no required output
+or a review that did not parse, the pending step is the reviewer: it reviews the
+same candidate again, and the invalid review never counts as a round. Any other
+checked stop before the checks began (for example
+`flow.review_changes_requested`) refuses with `flow.stop_not_resumable`,
+naming the stop; start a new flow. Resume requires the saved check request,
+unchanged workspace identity and candidate, matching configuration sources,
+and complete step and evidence records. Older checked sessions without a saved
+request need a new flow. Once the check phase has a durable intent, resume
+never replays steps. A flow interrupted during its check phase runs the
+checks again in a fresh phase, as long as the workspace is still the exact
+candidate the interrupted phase checked and no check of that phase is still
+unsettled. Only the new phase's receipts decide the verdict.
+
+SIGTERM or Ctrl-C during a checked step cancels it. Once the step's worker tree
+(and any confinement container) is proved closed, the attempt is recorded as a
+settled `flow.interrupted` stop with its evidence, so `flow resume` reruns it.
+The lease and slot are released, and `flow run` exits 143 on SIGTERM. A
+[long step](#long-steps) interrupted this way never reports its turn loop's
+counts, so its receipt carries the last known ones from its progress file
+(see [Interrupted attempts' turn counts](#interrupted-attempts-turn-counts)).
+A flow whose process was killed outright stays `running`. `garuda flow
+resume FLOW_ID` continues it once Garuda can prove the step's processes are
+gone ([Crash continuation](#crash-continuation-checked-flows)).
+`garuda runtime recover --session FLOW_ID` proves the same (its owner, step
+workers, lineage descendants and recorded containers are gone), releases the
+lease and slot and records the flow `interrupted` (`flow.owner_lost`) without
+continuing it. When the proof fails, resume refuses with
+`flow.recovery_required` (the flow's process may still run) or
+`flow.interrupted_unsettled`, and says what is uncertain.
+
+SIGTERM during the check phase records the flow `interrupted`, and
+`flow resume` runs its checks again. If the flow was left `quarantined` in its
+check phase, `flow resume` refuses with `flow.recovery_required`. Then
+`garuda runtime recover --session FLOW_ID` releases the lease, but only when
+the owner is proved dead and every check it started has a terminal receipt or
+never launched. It records the flow `interrupted`
+(`flow.check_phase_interrupted`), so `flow resume` can rerun the checks. A
+changed workspace refuses the rerun with
+`flow.verification_reconciliation_required`, so start a new flow.
 
 #### Crash continuation (checked flows)
 
@@ -1048,6 +1147,11 @@ stop, which `garuda flow resume` continues whenever you choose. An attempt
 whose process tree was not proved closed is quarantined as before
 (`flow.cleanup_unproved`) and never continued.
 
+`flow run` waits like this only when you gave `--check` on its command line. A
+flow checked only through `checks:` in `garuda.yaml` stops with
+`flow.quota_wait` and its resume checkpoint; `garuda flow resume FLOW_ID` then
+waits for the reset and continues it.
+
 If the waiting process stops (Ctrl-C, SIGTERM, a kill or a reboot), the flow
 stays stopped with `flow.quota_wait` and its resume checkpoint. `garuda flow
 resume FLOW_ID` continues it: before the reset it waits for it first, after
@@ -1059,17 +1163,26 @@ refuses it with `flow.operation_managed`, and the dashboard's owned resume
 ([Resume a dashboard flow](web-dashboard.md#resume-a-dashboard-flow)) continues
 it once the reset has passed, refusing with `flow.resume_quota_wait` before.
 
-### Automatic recovery after Codex quota exhaustion
+### Automatic quota recovery
 
-`garuda recovery enable` opts future eligible flows into hourly quota recovery.
-It covers sequential flows started from `garuda flow run` after enablement when
-a safely closed Codex step has a quota-shaped failure. Fresh official evidence
-is required before dispatch, but a missing or temporarily unavailable quota read
-keeps that eligible stop waiting rather than permanently blocking it. Recovery
-does not retroactively enroll existing half-finished flows.
+`garuda recovery enable` opts future eligible flows into hourly quota recovery
+(a user crontab entry; `--backend launchd` uses a LaunchAgent on macOS). It
+covers sequential flows without checks started from `garuda flow run` after
+enablement, when a step stopped on a usage limit:
+
+- a **Claude** step stopped with `flow.quota_wait` and the reset Claude
+  reported. Recovery continues the flow 2 minutes after that reset, from the
+  recorded time alone: it never probes or prompts Claude. Without a usable
+  reset it tries again after 1, 2 and 4 hours, then every 8 hours.
+- a **Codex** step that closed cleanly with a quota-shaped failure
+  (`flow.step_failed`). Recovery continues the flow once a fresh official quota
+  read shows quota available; a missing or temporarily unavailable read keeps
+  the flow waiting rather than blocking it for good.
+
+Recovery does not enroll flows that were already stopped when you enabled it.
 
 The scheduler checks at minute 27 each hour and dispatches at most one flow per
-tick. Dispatch requires the same account and exact admitted Codex CLI version
+tick. A Codex dispatch requires the same account and exact admitted Codex CLI version
 (`0.159.3` or `0.163.0`), an affirmative ordinary-use result, and every reported
 quota window below exhaustion. A reset time is only a hint: a weekly cap can
 still keep the flow waiting after a shorter window resets. Missing or
@@ -1108,9 +1221,9 @@ it does not signal a flow already running. A lost dispatch owner becomes
 `uncertain` and is never automatically replayed.
 
 Automatic quota recovery does not support standalone `chat` or `run` sessions,
-check-protected or dashboard-owned flows, parallel groups, steps with
-`retries`, or Claude quota stops of those flows (a checked flow waits out a Claude
-limit itself: [Usage limits in checked flows](#usage-limits-in-checked-flows)).
+checked or dashboard-owned flows, parallel groups, or steps with `retries` (a
+checked flow waits out a Claude limit itself:
+[Usage limits in checked flows](#usage-limits-in-checked-flows)).
 If recovery is enabled, owned/check-protected/dashboard
 flows, parallel flows and flows with `retries` publish an `unsupported` recovery reason in `flow show` and the
 web flow detail rather than silently enrolling. See the
@@ -1199,14 +1312,3 @@ changing while the snapshot is taken, is refused with
 whose agent requires a final-output schema or a completion check can't answer
 a read-only question and is refused (`consult.target_unavailable`). This
 read-only profile is a guardrail, not a sandbox boundary.
-
-Resuming a reviewed flow requires a separate approval bound to each completed
-build attempt, candidate version and reviewer receipt. Approval of an earlier
-build cannot approve a later build. Legacy or incomplete approval records
-without this binding refuse resume with `flow.review_unresolved`; start a new
-flow after inspecting the workspace.
-
-Acceptance checks recognize composed launchers such as `uv run python -m
-pytest`, `poetry run python -m pytest`, `pipenv run python -m pytest`, and
-`hatch run python -m pytest`. Changes to pytest infrastructure invalidate these
-checks just as they invalidate a direct pytest invocation.

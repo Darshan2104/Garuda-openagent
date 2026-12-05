@@ -242,7 +242,9 @@ def recover_report(store, session_id: str, *, run: bool = False) -> dict[str, An
     if run:
         try:
             return report_to_dict(recover(store, session_id))
-        except RecoveryError as exc:
+        except (RecoveryError, OSError, ValueError) as exc:
+            # A missing or unreadable session is refused the way the read-only
+            # preview below refuses it, not raised as a 500.
             return {"session_id": session_id, "error": str(exc)}
     try:
         return report_to_dict(classify(store, session_id))

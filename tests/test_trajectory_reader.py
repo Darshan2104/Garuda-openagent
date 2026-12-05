@@ -1137,3 +1137,28 @@ def test_the_reader_accepts_a_harbor_trial_directory(tmp_path):
     run = TrajectoryReader(trial).refresh()
     assert run.turn_count == 1
     assert run.source.endswith("agent/events.jsonl")
+
+
+def test_a_json_line_that_is_not_an_object_is_skipped_as_malformed(tmp_path):
+    path = tmp_path / "events.jsonl"
+    path.write_text(json.dumps(_start()) + "\n[1, 2]\nnull\n"
+                    + json.dumps(_ev("user_message", {"content": "x"})) + "\n")
+    run = read_trajectory(path)
+    assert len(run.events) == 2
+    assert "malformed_line" in run.warning_codes
+
+
+def test_a_stuck_torn_line_is_reported_once_and_cleared_when_complete(tmp_path):
+    path = tmp_path / "events.jsonl"
+    second = json.dumps(_ev("user_message", {"content": "do it"}))
+    path.write_text(json.dumps(_start()) + "\n" + second[:20])
+    reader = TrajectoryReader(path)
+    for _ in range(50):
+        run = reader.refresh()
+    assert sum(1 for w in run.warnings if w.code == "torn_tail") == 1
+
+    with path.open("a") as handle:
+        handle.write(second[20:] + "\n")
+    run = reader.refresh()
+    assert len(run.events) == 2
+    assert "torn_tail" not in run.warning_codes

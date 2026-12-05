@@ -89,8 +89,11 @@ protect retry behavior; passing them alone does not prove the new feature.
 Neither the project nor these docs contain a staged agent result.
 
 `garuda init` proposes a read-only scout. **An ACP role with `permissions:
-readonly` requires configured Docker confinement**; having a logged-in host CLI
-alone is insufficient. Readiness identifies a missing image or Docker executable
+readonly`, and any ACP step that must change nothing (`write_policy: no-edits`,
+such as the scout, planner and reviewer in the packaged flows and the
+`ask-role` specialist), requires configured Docker confinement**; having a
+logged-in host CLI alone is insufficient. Without it, that step refuses with
+`workspace.readonly_unenforced` instead of running on the host. Readiness identifies a missing image or Docker executable
 without probing Docker. Follow the [role confinement instructions](teams.md#keep-a-role-from-changing-anything)
 and authorize/authenticate an appropriate image yourself. Runtime preflight still
 proves the actual mount and permission boundary. No-edits output detection and
@@ -220,7 +223,13 @@ review verdict remains separate from execution outcome and never proves test
 acceptance. With no authorized checks, verification is **unavailable**. A host
 without the Linux check supervisor refuses checked-flow admission as unavailable,
 and no weaker host fallback runs.
-`--bg` and `--isolation` remain unsupported flow starter inputs.
+
+The flow starters (`plan-change`, `plan-feedback`, `build-review`) take no
+execution options: `--check`, `--name`, `--bg` and `--isolation` refuse with
+`starter.input_invalid: unknown fields: ['options']`. For explicit checks or a
+flow in its own Git worktree, run the equivalent command yourself, for example
+`garuda flow run plan-build-review --isolation worktree --check "python -m pytest" --task "…"`
+(see [Run a flow in its own worktree](parallel.md#run-a-flow-in-its-own-worktree)).
 
 ## Run work as a role (Build and check)
 
@@ -272,6 +281,7 @@ garuda flow list --workspace .
 garuda starter run run-flow --flow plan-only --goal "Add reconnect status using the current client" --source client.py --preview
 ```
 
+`run-flow` is not listed by `garuda starter list`; you reach it by its id.
 `--flow` takes any flow `garuda flow list` shows. The flow is looked up by name
 in the effective configuration; a definition is never supplied with the request.
 A flow defined by the project's `garuda.yaml` (a repository that ships its own
@@ -282,7 +292,7 @@ file after preview makes the start refuse until you preview again. What needs
 trust still waits for it: untrusted project checks never run. The roles stay
 yours: a step whose role's harness, model, agent, harness mode or effort the
 project file chose refuses (`starter.project_role`); a project may only narrow
-your roles. The preview adds a `pipeline` with each step's roles and their runtime, model,
+your roles. The JSON preview (`--preview --json`) adds a `pipeline` with each step's roles and their runtime, model,
 effort and effective permission, its inputs, outputs, review, limits and
 `long_run`, and the backstop an owned step gets (one hour when the step has no
 `limits.deadline_min`). Unknown values are `null` with a reason. Repeated `--check`
@@ -334,7 +344,12 @@ garuda approvals list SESSION_ID
 
 Flow recovery quarantines an intent with no authoritative receipt rather than
 replaying uncertain work. Resume continues only from its existing recovery
-boundary. Role continuation uses the existing `garuda run --resume SESSION_ID --task "Continue the recorded task"`
+boundary. A checked CLI flow (`--check`, Linux) whose process was hard-killed
+mid-step is the exception: once `garuda flow resume` proves the step's process
+tree is gone it settles that attempt as a stopped `flow.interrupted` attempt and
+runs the step again; otherwise it refuses with `flow.interrupted_unsettled`. A
+flow that ran in its own worktree can also go back to an earlier step's files
+with `garuda flow rollback FLOW_ID --to N`. Role continuation uses the existing `garuda run --resume SESSION_ID --task "Continue the recorded task"`
 (and ACP recovery where applicable); starter commands add no new resume engine.
 See [Sessions and flows](../guides/sessions-and-flows.md). Preview and result
 next actions are suggestions: checks, approvals, implementation and recovery

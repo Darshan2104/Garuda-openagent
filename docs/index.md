@@ -21,19 +21,39 @@ Code or Codex. Every run is recorded so you can inspect or continue it.
 
 ## Try it
 
-Needs Python 3.12+, Git, and macOS or Linux (on Windows, use WSL 2).
-For a subscription login instead of an API key, see
-[Install a harness](use-cases/advanced.md#install-a-harness).
+Needs Python 3.12+, Git, and macOS or Linux (on Windows, use WSL 2), plus
+either a Claude Code, Codex or OpenCode login or a model provider API key.
 
 ```bash
 git clone https://github.com/Darshan2104/Garuda-openagent.git && cd Garuda-openagent
 python3.12 -m venv .venv && source .venv/bin/activate && python -m pip install -e .
-export OPENROUTER_API_KEY=sk-or-...   # placeholder: use your own key
-garuda run --mode readonly -t "Summarize this repository"
 ```
 
-The last command runs in read-only mode, which blocks Garuda's file-writing
-tools. Model calls can cost money.
+=== "Claude Code subscription"
+
+    ```bash
+    npm install -g @anthropic-ai/claude-code @agentclientprotocol/claude-agent-acp@0.110.1
+    claude auth login
+    mkdir -p ~/.agent && cp -n examples/single-agent-claude/garuda.yaml ~/.agent/garuda.yaml
+    garuda run -t "Summarize this repository in three short bullet points. Do not edit any file."
+    ```
+
+    The copied `garuda.yaml` names one role on Claude Code with the `haiku`
+    model. No API key is used.
+
+=== "API key"
+
+    ```bash
+    export OPENROUTER_API_KEY=sk-or-...   # placeholder: use your own key
+    garuda run --mode readonly -t "Summarize this repository"
+    ```
+
+    This runs Garuda's own agent loop in read-only mode, which blocks Garuda's
+    file-writing tools. Model calls can cost money.
+
+The [Quickstart](guides/getting-started.md) explains each step, and
+[Your first flow](guides/first-flow.md) goes on to a planner, coder and
+reviewer working as one flow.
 
 ## How a run works
 
@@ -60,6 +80,10 @@ criteria on a standalone ACP run; completion alone is not verification.
 
 ## Find your way
 
+[Runnable examples](https://github.com/Darshan2104/Garuda-openagent/tree/main/examples)
+are copy-paste configs with expected output: one agent on Claude Code, plan →
+build → review, review loops, parallel reviewers, long runs in a worktree,
+mixed harnesses, the Python SDK and the dashboard.
 [Ready-to-use workflows](use-cases/workflows.md) packages planning, feedback,
 reviewed building, role work and specialist questions around your Garuda setup.
 Start with the runnable reconnect example and inspect readiness before launch.
@@ -70,9 +94,18 @@ Start with the runnable reconnect example and inspect readiness before launch.
 
     ---
 
-    Install, add a key, run a read-only task, and find the session.
+    Install, connect a harness or an API key, run a task, and find the session.
 
     [:octicons-arrow-right-24: Start here](guides/getting-started.md)
+
+-   :material-source-branch: **Your first flow**
+
+    ---
+
+    Roles on the models you choose, a plan → build → review flow, and how to
+    read, resume and verify it.
+
+    [:octicons-arrow-right-24: First flow](guides/first-flow.md)
 
 -   :material-stairs: **Use cases, easy to hard**
 

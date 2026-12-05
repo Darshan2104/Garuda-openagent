@@ -1,0 +1,19 @@
+# Build, fan out to two read-only reviewers at once, then merge their findings.
+# Copy to ~/.agent/garuda.yaml (see README.md). Needs Docker and an image with the
+# harness adapter installed: external parallel members always run read-only in Docker.
+version: 1
+harnesses:
+  claude:
+    confinement: {image: garuda-claude-acp:local}   # your image; Garuda never pulls it
+roles:
+  coder:    {harness: claude, model_id: sonnet, permissions: auto}
+  security: {harness: claude, model_id: opus, permissions: readonly}
+  tests:    {harness: claude, model_id: sonnet, permissions: readonly}
+  lead:     {harness: claude, model_id: opus, permissions: auto}
+flows:
+  fan-out-review:
+    description: One coder, two parallel reviewers, one lead who merges the findings.
+    steps:
+      - {id: build, role: coder, outputs: [patch]}
+      - {id: audit, parallel: [security, tests], inputs: [patch], outputs: [findings]}
+      - {id: merge, role: lead, inputs: [patch, findings], outputs: [summary]}

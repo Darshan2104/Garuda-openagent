@@ -1,0 +1,449 @@
+# Configuration reference
+
+Every key `garuda.yaml` accepts, with its type, default, allowed values and how
+the user and project files combine. Your own file lives next to your global
+settings, normally `~/.agent/garuda.yaml` (the folder of
+`GARUDA_GLOBAL_SETTINGS` when that is set); a project file is `garuda.yaml` at
+the project root, which is the Git checkout root (a linked worktree maps to its
+main repository's root, and a folder outside Git is its own root). A project
+file's checks and native model strings apply only after `garuda config trust`
+covers its exact bytes. `garuda init` proposes a user file (`--project`
+proposes the project's checks), `garuda config show` prints the effective
+configuration and where each value came from, and `garuda config check` checks
+every role and fallback before a run.
+
+Keys of `~/.agent/settings.yaml` (models, routing, runtimes, `capacity`,
+`agents.project_ceiling` and the rest) are covered in the
+[Configuration guide](../guides/configuration.md#where-settings-live). For the
+narrative explanation of roles and flows, see
+[Roles and flows: garuda.yaml](../guides/configuration.md#roles-and-flows-garudayaml)
+and [Sessions and flows](../guides/sessions-and-flows.md#flows).
+
+## Rules for the whole file
+
+- **Strict parsing.** The file is safe YAML (no tags). Duplicate keys, unknown
+  keys, wrong types and out-of-range values are refused before anything runs,
+  with the full path of the value, for example `config.invalid:
+  roles.coder.effort: must be one of minimal, low, medium, high`.
+- **Names.** Harness ids, role names, flow names, step ids, `defaults.role`,
+  `agent` and `profile` must match `[a-z0-9][a-z0-9_-]{0,47}`: lowercase
+  letters, digits, `-` and `_`, starting with a letter or digit, at most 48
+  characters.
+- **No `authority` key.** Authority comes from which file a value was read
+  from (`user-config` or `trusted-project`), so a key named `authority`
+  anywhere is refused.
+- **Layers.** Values combine as package default, then your file, then the
+  project file, then the command line. A role or flow of the same name
+  replaces the one below it, with the project narrowing rules given in each
+  section.
+- **Trust.** The project file is read once, without following symlinks (a
+  symlinked `garuda.yaml` is refused). Until you trust its exact bytes, its
+  `checks` and any `model_id` on a role whose harness resolves to `native` are
+  withheld (`config.project_untrusted`); everything else in it still applies.
+  Any change to the file needs trust again, and a headless run cannot grant it.
+- **Error codes.** `config.invalid` (bad value or reference),
+  `config.conflict` (a `settings.yaml` key in this file, a `max_parallel` that
+  disagrees with `capacity`, or a CLI flag that contradicts the selected role),
+  `config.unsupported_version`, `config.project_widening` (a project tried to
+  add or raise something only you may set) and `config.project_untrusted`.
+- **Native loop.** Keys marked *Native loop only* matter only when a role runs
+  on Garuda's own model loop (`harness: native`), which needs a provider API
+  key. Keys marked *ACP only* apply only to external harnesses.
+
+## version
+
+| Key | Type | Default | Allowed values | Notes |
+|---|---|---|---|---|
+| `version` | integer | required | `1` | The schema version. Every file needs it, including one that sets nothing else; an empty file or any other value is refused with `config.unsupported_version`. |
+
+```yaml
+version: 1
+```
+
+## defaults
+
+| Key | Type | Default | Allowed values | Notes |
+|---|---|---|---|---|
+| `defaults` | mapping | none | `role` | Run defaults. `defaults: {}` is allowed and sets nothing. |
+| `defaults.role` | name | none | a role defined in any layer | The role a run uses when you pass no `--role`. The nearest file wins (project over user). Skipped when you pass `--runtime`, `--model` or `--resume … --as`. A name that matches no role after layering is `config.invalid`. |
+
+```yaml
+version: 1
+defaults:
+  role: coder
+roles:
+  coder: {harness: claude}
+```
+
+## harnesses
+
+Settings for each harness (runtime) by id: `native`, a built-in ACP harness
+(`claude`, `codex`, `cursor`, `opencode`, `pi`, `goose`, `omp`) or a
+`runtimes:` id from `settings.yaml`. The whole section is **user-only**: a
+project file may only narrow an entry your file already has, and naming any
+other id is `config.project_widening`.
+
+| Key | Type | Default | Allowed values | Notes |
+|---|---|---|---|---|
+| `harnesses` | mapping | none | harness id to settings | User-only; a project may narrow existing entries only. |
+| `harnesses.<id>` | mapping or null | none | `allowed_models`, `max_parallel`, `confinement`, `handshake_timeout_sec` | One harness's settings; an empty entry (`claude:` or `claude: {}`) is allowed and sets nothing. |
+| `harnesses.<id>.allowed_models` | list of strings | unset (any model) | exact model ids | Every `model_id` on a role or fallback entry for this harness must be in the list (`config.invalid` at load, `role.model_not_allowed` at run). A project may replace the list with a subset of yours. |
+| `harnesses.<id>.max_parallel` | integer | unset (no ceiling) | 1 to 64 | How many runs of this harness may be active at once. `capacity.<id>` in `settings.yaml` wins when set and must agree (`config.conflict` otherwise). Capacity reads only your file; a project value keeps the lower of the two in the resolved view but does not change capacity. |
+| `harnesses.<id>.confinement` | mapping | unset | `image`, `command`, `mounts` | *ACP only.* The Docker container for read-only runs of this harness and for consults it answers. User-only (`config.project_widening` from a project). Without it a read-only ACP run refuses with `workspace.readonly_unenforced`. |
+| `harnesses.<id>.confinement.image` | string | required when `confinement` is set | a Docker image | The image that holds the harness, installed and logged in by you; Garuda passes no host credential in. |
+| `harnesses.<id>.confinement.command` | list of strings | the harness manifest's command | an argv list | The command that starts the ACP adapter inside the image. |
+| `harnesses.<id>.confinement.mounts` | list of strings | none | absolute host paths | Extra host paths mounted read-only. At launch Garuda refuses your home folder, a hidden folder in it, a Docker socket, and any path that overlaps the workspace. |
+| `harnesses.<id>.handshake_timeout_sec` | integer | 30 | 5 to 600 | *ACP only.* How long Garuda waits for the harness's startup calls (`initialize`, `session/new`, `session/load`, setting options). User-only, and read from your file only. |
+
+```yaml
+version: 1
+harnesses:
+  claude:
+    allowed_models: [sonnet, haiku]
+    max_parallel: 2
+    handshake_timeout_sec: 90
+    confinement:
+      image: my-claude-acp:latest
+      command: [claude-agent-acp]
+      mounts: [/opt/tools]
+  codex:
+    max_parallel: 1
+```
+
+See [Harness startup timeout](../guides/configuration.md#harness-startup-timeout),
+[Runtime capacity](../guides/configuration.md#runtime-capacity) and
+[Read-only external harnesses run in Docker](../guides/safety-and-workspaces.md#read-only-external-harnesses-run-in-docker).
+
+## roles
+
+A role names the harness, exact model and limits for one job. When a project
+file defines a role you also define, the project's definition replaces yours
+with these narrowing rules: `permissions` becomes the stricter of the two, your
+`write_policy: no-edits` stays, and your `fallback`, `consult` and
+`approvals` are kept unless the project repeats them as a subset. A role only
+the project defines may not set `fallback`, `consult` or a non-empty
+`approvals.allow`, and its `permissions` may not exceed
+`agents.project_ceiling` in `settings.yaml` (default `smart`).
+
+| Key | Type | Default | Allowed values | Notes |
+|---|---|---|---|---|
+| `roles` | mapping | none | role name to role | The roles runs and flow steps can use. |
+| `roles.<name>` | mapping | none | the keys below | One role; a project role of the same name replaces yours, narrowed as above. |
+| `roles.<name>.harness` | name | required | `native`, a built-in ACP harness id, or a `runtimes:` id or alias from `settings.yaml` | The runtime the role runs on. `native` is Garuda's own model loop (*Native loop only*: needs a provider API key). An unknown or disabled harness refuses when the role is used. |
+| `roles.<name>.model_id` | string | the harness's own default (for `native`, your configured model) | an exact model id, used as written | On `native`, a provider model string, which a project file may set only once trusted. On an ACP harness it is set with `session/set_config_option` on a proven adapter version, and the agent must offer the exact id. Must be in `harnesses.<id>.allowed_models` when that is set. |
+| `roles.<name>.effort` | string | the harness's or model's default | `minimal`, `low`, `medium`, `high` | Reasoning effort. Native runs use it as `--reasoning-effort`; ACP runs set it only on a proven adapter version. |
+| `roles.<name>.permissions` | string | unset (the run's own mode; an ACP run with no role setting may do at most `smart`) | `readonly`, `smart`, `auto`, `yolo` (most to least restrictive) | The role's permission ceiling; the stricter of it and the run's own mode applies. Layers intersect. `readonly` on an ACP harness needs `confinement`. |
+| `roles.<name>.write_policy` | string | `edits` | `edits`, `no-edits` | `no-edits` asks the role not to change the workspace and is checked afterwards; on an ACP harness it needs `confinement`. A project cannot relax your `no-edits`. |
+| `roles.<name>.agent` | name | none (native runs use the packaged `build` agent) | an agent definition name | The [agent definition](../guides/agents.md) the role runs under; its digest becomes part of the role's identity. |
+| `roles.<name>.profile` | name | none | an agent definition name | Older spelling of `agent`. Naming two different agents in `agent` and `profile` is `config.conflict`. |
+| `roles.<name>.description` | string | none | non-empty text | Free text for people. It is part of the role definition, so changing it changes the role's digest. |
+| `roles.<name>.harness_mode` | string | the mode the role's permissions select on `claude` and `codex`; elsewhere the agent's own | the harness's mode names, for example `default`, `plan`, `acceptEdits`, `auto`, `bypassPermissions` (claude) or `read-only`, `workspace-write`, `agent`, `agent-full-access` (codex) | *ACP only.* The harness's own permission mode. Only checked as a non-empty string at load; at run an unknown mode is `role.mode_unknown` and one above the permissions is `role.mode_exceeds_permissions`. `--harness-mode` overrides it, and fallback entries do not inherit it. |
+| `roles.<name>.fallback` | list of mappings | none | entries with `harness` and `model_id` | Harnesses to try, in order, before the run starts, when the role's own harness is missing, logged out, out of quota or no longer offers the model. User-only: a project may only remove entries, keeping the order. An entry keeps the role's effort, permissions, write policy and agent. |
+| `roles.<name>.fallback[].harness` | name | required | a harness id, as for `harness` | The fallback entry's harness. |
+| `roles.<name>.fallback[].model_id` | string | the harness's own default | an exact model id | The fallback entry's model; must be in that harness's `allowed_models` when set. |
+| `roles.<name>.consult` | list of names | none | other role names, no duplicates | *Native loop only* in practice: the roles this role may ask one question each through the `consult` tool. External askers are not offered the tool today (`consult.transport_unsupported`), and flow steps attach no consult host. A role cannot consult itself, and every name must be a role. User-only: a project may keep a subset. |
+| `roles.<name>.approvals` | mapping | none | `allow` | *ACP only.* Approval settings for unattended flow steps of this role. |
+| `roles.<name>.approvals.allow` | list of strings | required when `approvals` is set | at most 32 distinct shell-glob patterns, each at most 200 characters, starting with a literal program name, with no semicolon, ampersand, pipe, backtick, dollar sign, `>`, `<`, backslash or line break | Shell commands an editing flow step of this role may run without a person. `[]` allows nothing. User-only: a project may repeat a subset of your patterns or `[]`. Never used by no-edits or read-only steps, parallel groups or `garuda run`. |
+
+```yaml
+version: 1
+harnesses:
+  claude: {allowed_models: [sonnet, haiku]}
+  codex: {}
+roles:
+  planner:
+    harness: claude
+    model_id: sonnet
+    permissions: smart
+    write_policy: no-edits
+    description: Writes the plan; never edits.
+  coder:
+    harness: codex
+    model_id: gpt-5-codex
+    effort: high
+    permissions: auto
+    harness_mode: agent
+    agent: careful-coder
+    fallback:
+      - {harness: claude, model_id: sonnet}
+    approvals:
+      allow: ["python -m pytest*", "npm test"]
+  reviewer:
+    harness: claude
+    model_id: haiku
+    permissions: readonly
+```
+
+A project file that narrows those roles (valid only on top of the user file
+above):
+
+```yaml
+version: 1
+roles:
+  coder:
+    harness: codex
+    model_id: gpt-5-codex
+    permissions: smart          # stricter than your auto, so smart applies
+    fallback: []                # removes your fallback entries
+    approvals: {allow: ["npm test"]}
+```
+
+Native roles that consult each other (both need a provider API key):
+
+```yaml
+version: 1
+roles:
+  coder: {harness: native, model_id: provider/model-a, consult: [planner]}
+  planner: {harness: native, model_id: provider/model-b}
+```
+
+See [A role's harness mode](../guides/configuration.md#a-roles-harness-mode),
+[Commands a flow step may run without you](../guides/configuration.md#commands-a-flow-step-may-run-without-you),
+[A role's agent](../guides/configuration.md#a-roles-agent),
+[Fallbacks](../guides/configuration.md#fallbacks) and
+[Consults](../guides/sessions-and-flows.md#consults).
+
+## flows
+
+A flow is a list of steps, each run as its own session by a role or a
+parallel group of roles. A flow with the same name in a later layer replaces
+the earlier one completely (there is no per-key narrowing). Every role a step
+names must exist after layering. Steps pass typed artifacts: `plan`, `patch`,
+`review`, `findings`, `notes`, `summary`.
+
+`limits` and `long_run` may be set on the flow, as the default for every
+step, and on a step; a step's keys override the flow's key by key, and the
+combined values are checked again (for example, a step's `tool_silence_min`
+may not be shorter than the flow's `silence_min`).
+
+| Key | Type | Default | Allowed values | Notes |
+|---|---|---|---|---|
+| `flows` | mapping | none | flow name to flow | Flows for `garuda flow run NAME`. |
+| `flows.<name>` | mapping | none | `steps`, `description`, `limits`, `long_run`, `isolation` | One flow; a later layer's flow of the same name replaces it whole. |
+| `flows.<name>.description` | string | none | non-empty text | Shown in flow listings and on the dashboard. |
+| `flows.<name>.isolation` | string | `shared` | `shared`, `worktree` | `worktree` runs the flow in its own Git worktree from your checkout's `HEAD`. `garuda flow run NAME --isolation MODE` overrides it for one run; dashboard starts refuse `worktree` (`flow.isolation_unsupported`). Leaving the key out keeps the flow's definition digest. |
+| `flows.<name>.limits` | mapping | none (no deadline and no silence watchdog) | at least one of `deadline_min`, `silence_min`, `tool_silence_min` | Default liveness limits for every step, in whole minutes. |
+| `flows.<name>.limits.deadline_min` | integer | none | 1 to 10080 (7 days) | A step's wall-clock budget; it stops with `flow.step_deadline`. A native step stops at its next turn boundary. |
+| `flows.<name>.limits.silence_min` | integer | none | 1 to 1440 | *ACP only.* How long the harness may send nothing while no tool call runs and no approval waits; it stops with `flow.step_silent`. |
+| `flows.<name>.limits.tool_silence_min` | integer | 120, or `silence_min` if that is longer, when `silence_min` is set | 1 to 1440, not shorter than `silence_min` | *ACP only.* The silence limit while a tool call is running. |
+| `flows.<name>.long_run` | mapping | none (one prompt per step) | `max_hours`, `session_turns`, `session_hours`, `max_turns`, `no_progress_turns`; `{}` takes every default | *ACP only.* Default turn loop for the flow's ACP steps; native steps skip it. |
+| `flows.<name>.long_run.max_hours` | integer | 12 | 1 to 24 | The step's whole budget; also its deadline (the shorter of this and `limits.deadline_min`); stops with `flow.step_deadline`. |
+| `flows.<name>.long_run.session_turns` | integer | 20 | 1 to 200 | Turns before Garuda starts a fresh harness session in the same step. |
+| `flows.<name>.long_run.session_hours` | integer | 4, or `max_hours` if that is shorter | 1 to 24, not longer than `max_hours` (12 when unset) | Hours before Garuda starts a fresh harness session. A longer explicit value is refused at load. |
+| `flows.<name>.long_run.max_turns` | integer | 200 | 1 to 1000 | The most turns the step sends; it pauses with `flow.step_max_turns`. |
+| `flows.<name>.long_run.no_progress_turns` | integer | 3 | 1 to 50 | Turns without a measurable change before the step pauses (`flow.step_no_progress`). |
+| `flows.<name>.steps` | list of mappings | required | 1 to 32 steps | The steps, run in order. A step cannot be a flow (a `flow` key is refused). |
+| `flows.<name>.steps[].id` | name | `<role>-<N>` for a role step, `group-<N>` for a parallel group (N is the step's 1-based position) | unique within the flow | The step's id, used by `inputs[].from`, receipts and resume. |
+| `flows.<name>.steps[].role` | name | none | a role name | The role that runs the step. Exactly one of `role` and `parallel` is required. |
+| `flows.<name>.steps[].parallel` | list of names | none | 1 to 16 distinct role names | Roles that run side by side on one snapshot, usually reviewers. A parallel group cannot be reviewed, retried, given `long_run` or set `no-edits`. |
+| `flows.<name>.steps[].write_policy` | string | `edits` | `edits`, `no-edits` | The step is no-edits when either the step or its role says `no-edits`. Refused as `no-edits` on a parallel group. |
+| `flows.<name>.steps[].inputs` | list | none | artifact types or `{type, from}` mappings | What the step receives. Each input must be an output of an earlier step; a type is asked for plainly or by producer, never both, and the same producer at most once. |
+| `flows.<name>.steps[].inputs[]` | string or mapping | none | `plan`, `patch`, `review`, `findings`, `notes`, `summary`, or a mapping with `type` and `from` | A plain type takes the latest earlier artifact of that type (every member's, after a parallel group). |
+| `flows.<name>.steps[].inputs[].type` | string | required in the mapping form | `plan`, `patch`, `review`, `findings`, `notes`, `summary` | The artifact type to take from the named producer. |
+| `flows.<name>.steps[].inputs[].from` | string | required in the mapping form | an earlier step id, or `GROUP:ROLE` for one member of a parallel group | The producer; it must declare that type in `outputs`. `from: GROUP` takes every member's artifact. |
+| `flows.<name>.steps[].outputs` | list of strings | none | `plan`, `patch`, `review`, `findings`, `notes`, `summary` | Artifacts the step must end its reply with; a missing or malformed block gets one repair turn on ACP steps. |
+| `flows.<name>.steps[].retries` | integer | 0 | 0 to 10 | Extra attempts for a plain step that failed or gave no usable output. Refused on a parallel group, a reviewed step and the terminal reviewer of a reviewed flow; checked flows refuse a flow that sets it (`flow.retries_unsupported`). |
+| `flows.<name>.steps[].review` | mapping | none | `by`, `max_rounds`, `independent` | Has the flow's last step review this step and send it back with findings. |
+| `flows.<name>.steps[].review.by` | name | required when `review` is set | the role of the flow's last step | The terminal reviewer. It must not be the step's own role, and the last step must output `review`. |
+| `flows.<name>.steps[].review.max_rounds` | integer | 1 | 0 to 10 | Extra review rounds: at most `max_rounds + 1` coder and reviewer rounds. |
+| `flows.<name>.steps[].review.independent` | boolean | `true` | `true`, `false` | When true, the reviewer may not run as the same harness and model as the reviewed role, its fallbacks or a role it may consult (`flow.review_not_independent`); `false` records the check as waived. |
+| `flows.<name>.steps[].limits` | mapping | the flow's `limits` | at least one of `deadline_min`, `silence_min`, `tool_silence_min` | This step's liveness limits, overriding the flow's key by key. |
+| `flows.<name>.steps[].limits.deadline_min` | integer | the flow's value, else none | 1 to 10080 | As `flows.<name>.limits.deadline_min`, for this step. A checked step that may run longer than one hour must set it. |
+| `flows.<name>.steps[].limits.silence_min` | integer | the flow's value, else none | 1 to 1440 | *ACP only.* As `flows.<name>.limits.silence_min`, for this step. |
+| `flows.<name>.steps[].limits.tool_silence_min` | integer | the flow's value, else 120 (or `silence_min` if longer) when `silence_min` is set | 1 to 1440, not shorter than the effective `silence_min` | *ACP only.* As `flows.<name>.limits.tool_silence_min`, for this step. |
+| `flows.<name>.steps[].long_run` | mapping | the flow's `long_run` | the five `long_run` keys; `{}` takes every default | *ACP only.* Runs this step over many turns. Refused at load on a parallel group and at step start on a native role (`flow.long_run_unsupported`). |
+| `flows.<name>.steps[].long_run.max_hours` | integer | the flow's value, else 12 | 1 to 24 | As `flows.<name>.long_run.max_hours`, for this step. |
+| `flows.<name>.steps[].long_run.session_turns` | integer | the flow's value, else 20 | 1 to 200 | As `flows.<name>.long_run.session_turns`, for this step. |
+| `flows.<name>.steps[].long_run.session_hours` | integer | the flow's value, else 4 or `max_hours` if shorter | 1 to 24, not longer than the effective `max_hours` | As `flows.<name>.long_run.session_hours`, for this step. |
+| `flows.<name>.steps[].long_run.max_turns` | integer | the flow's value, else 200 | 1 to 1000 | As `flows.<name>.long_run.max_turns`, for this step. |
+| `flows.<name>.steps[].long_run.no_progress_turns` | integer | the flow's value, else 3 | 1 to 50 | As `flows.<name>.long_run.no_progress_turns`, for this step. |
+
+```yaml
+version: 1
+roles:
+  planner: {harness: claude, model_id: sonnet, write_policy: no-edits}
+  coder: {harness: codex, model_id: gpt-5-codex, permissions: auto}
+  security: {harness: claude, model_id: sonnet, write_policy: no-edits}
+  style: {harness: claude, model_id: haiku, write_policy: no-edits}
+  reviewer: {harness: claude, model_id: haiku, write_policy: no-edits}
+flows:
+  build-review:
+    description: Plan, build, then an independent review.
+    isolation: worktree
+    limits: {deadline_min: 720, silence_min: 30}
+    steps:
+      - {id: plan, role: planner, outputs: [plan]}
+      - id: build
+        role: coder
+        inputs: [plan]
+        outputs: [patch, summary]
+        limits: {tool_silence_min: 180}
+        long_run: {max_hours: 10, session_turns: 15, session_hours: 3,
+                   max_turns: 200, no_progress_turns: 3}
+        review: {by: reviewer, max_rounds: 2, independent: true}
+      - id: final
+        role: reviewer
+        write_policy: no-edits
+        inputs: [plan, patch]
+        outputs: [review]
+  fix-and-scan:
+    steps:
+      - {id: fix, role: coder, outputs: [patch], retries: 2}
+      - {id: scan, parallel: [security, style], inputs: [patch], outputs: [findings]}
+      - id: report
+        role: planner
+        inputs:
+          - {type: patch, from: fix}
+          - {type: findings, from: "scan:security"}
+        outputs: [summary]
+```
+
+See [What passes between steps](../guides/sessions-and-flows.md#what-passes-between-steps),
+[Retries](../guides/sessions-and-flows.md#retries),
+[Step limits](../guides/sessions-and-flows.md#step-limits),
+[Long steps](../guides/sessions-and-flows.md#long-steps),
+[Reviews](../guides/sessions-and-flows.md#reviews) and
+[Worktree flows and checkpoints](../guides/sessions-and-flows.md#worktree-flows-and-checkpoints).
+
+## checks
+
+Commands that verify a session or a checked flow. Checks accumulate across
+your file, the project file and `--check` flags, and an identical check (same
+`run`, `cwd`, `env` and `mode`) is listed once. A project's checks are
+withheld until you trust the file.
+
+| Key | Type | Default | Allowed values | Notes |
+|---|---|---|---|---|
+| `checks` | list | none | strings or mappings | The configured checks. |
+| `checks[]` | string or mapping | none | a command string, or a mapping with `run`, `cwd`, `env`, `mode` | A bare string is the same as `{run: STRING}`. |
+| `checks[].run` | string or list of strings | required | a shell command string, or a non-empty argv list | A string runs through the shell; a list runs as an argv without a shell. |
+| `checks[].cwd` | string | `.` | a relative path inside the repository, without `..` | Where the command runs. |
+| `checks[].env` | mapping | none | variable names to non-empty strings | Added to Garuda's environment for the command. Quote numbers (`"8080"`), since a YAML number is refused. |
+| `checks[].mode` | string | `host` | `host`, `docker` | Where the check runs. `docker` checks are not run yet: a session records them as skipped, and a checked flow refuses them as unavailable. |
+
+```yaml
+version: 1
+checks:
+  - python -m pytest -q
+  - run: [npm, test]
+    cwd: web
+    env: {CI: "1", PORT: "8080"}
+    mode: host
+```
+
+See [Verification](../guides/sessions-and-flows.md#verification).
+
+## check_limits
+
+Time limits for checks, in whole seconds. Your file may set any value up to
+the maximum; a project file may only lower the value it would otherwise get
+(`config.project_widening` names the key it tried to raise). The limits are
+frozen into a checked flow's check request, so `flow resume` keeps them.
+
+| Key | Type | Default | Allowed values | Notes |
+|---|---|---|---|---|
+| `check_limits` | mapping | none | `timeout_sec`, `phase_timeout_sec` | Check time limits. |
+| `check_limits.timeout_sec` | integer | 900 | 1 to 14400 (4 hours) | One check command, including each `--check CMD` of a plain run; a command that runs out fails as timed out. |
+| `check_limits.phase_timeout_sec` | integer | 3600 | 1 to 43200 (12 hours) | Every check of a checked flow together; running out stops verification with `verification.phase_timeout`. |
+
+```yaml
+version: 1
+check_limits:
+  timeout_sec: 7200
+  phase_timeout_sec: 21600
+```
+
+See [Check time limits](../guides/configuration.md#check-time-limits).
+
+## consults
+
+Limits for consults (one role asking another a question mid-task). At every
+layer the smaller value wins: a project value can only lower yours, and a
+higher one is ignored rather than refused. The whole section is *Native loop
+only* in practice, since only native askers are offered the `consult` tool
+today.
+
+| Key | Type | Default | Allowed values | Notes |
+|---|---|---|---|---|
+| `consults` | mapping | none | the keys below | Consult limits. |
+| `consults.max_per_session` | integer | 5 | 0 to 100 | Consults one session may make; `0` turns them off. Never more than 100 per root task. |
+| `consults.timeout_sec` | integer | 600 | 1 to 3600 | One consult's wall-clock deadline, from admission to cleanup. |
+| `consults.max_question_chars` | integer | 4000 | 1 to 100000 | Longest question accepted. |
+| `consults.max_brief_tokens` | integer | 2048 | 1 to 32768 | Longest brief sent with the question, counted as 4 characters per token. |
+| `consults.max_answer_chars` | integer | 8000 | 1 to 100000 | Longest answer returned; a longer one is cut to this length. |
+| `consults.max_turns` | integer | 4 | 1 to 50 | *Native loop only.* Turns a native consulted role may take. |
+| `consults.max_output_tokens` | integer | 2048 | 1 to 32768 | *Native loop only.* Output tokens per model call of a native consulted role. |
+
+```yaml
+version: 1
+consults:
+  max_per_session: 3
+  timeout_sec: 300
+  max_question_chars: 2000
+  max_brief_tokens: 1024
+  max_answer_chars: 4000
+  max_turns: 4
+  max_output_tokens: 2048
+```
+
+See [Consults](../guides/sessions-and-flows.md#consults).
+
+## sessions
+
+| Key | Type | Default | Allowed values | Notes |
+|---|---|---|---|---|
+| `sessions` | mapping | none | `isolation`, `keep_days` | Session settings. |
+| `sessions.isolation` | string | none | `shared`, `worktree`, `auto` | Accepted and layered (a project may set it), but no command reads it yet: `garuda run --isolation MODE` still defaults to `shared`. |
+| `sessions.keep_days` | integer | unset (nothing is pruned) | 1 to 3650 | When a worktree flow starts, Garuda deletes the checkpoint refs of earlier worktree flows whose newest checkpoint is older than this; a flow still running keeps its refs. User-only: any project value is `config.project_widening`. |
+
+```yaml
+version: 1
+sessions:
+  keep_days: 30
+```
+
+## approvals
+
+| Key | Type | Default | Allowed values | Notes |
+|---|---|---|---|---|
+| `approvals` | mapping | none | `park_timeout_sec` | Approval settings for runs answered outside the terminal. |
+| `approvals.park_timeout_sec` | integer | 300 | 30 to 86400 (24 hours) | How long an approval parked by a background run or a dashboard flow step waits in the inbox before it is denied. A project may only lower it: a project value at or above yours (or the default) is ignored. A foreground dashboard step uses the dashboard's own 5-minute timeout instead. |
+
+```yaml
+version: 1
+approvals:
+  park_timeout_sec: 1800
+```
+
+See [Approvals from elsewhere](../guides/sessions-and-flows.md#approvals-from-elsewhere).
+A role's command allow-list is `roles.<name>.approvals.allow`, in
+[roles](#roles).
+
+## Keys that belong in settings.yaml
+
+These top-level keys are `settings.yaml` keys. In a `garuda.yaml` (user or
+project) each one is refused with `config.conflict` and a pointer to
+`garuda config migrate`; nothing is migrated automatically.
+
+| Key | What happens |
+|---|---|
+| `runtimes` | Refused. `garuda config migrate` turns each trusted `runtimes[].runtime_id` into an empty `harnesses.<id>` entry. |
+| `capacity` | Refused. `garuda config migrate` copies `capacity.<id>` to `harnesses.<id>.max_parallel` (a value that disagrees with an existing one is `config.conflict`). |
+| `disabled_runtimes` | Refused; stays in `settings.yaml`. |
+| `runtime_refs` | Refused; stays in `settings.yaml`. |
+| `routing` | Refused; stays in `settings.yaml`. |
+| `models` | Refused; stays in `settings.yaml`. |
+| `model_bindings` | Refused; stays in `settings.yaml`. |
+| `model_bindings_default` | Refused; stays in `settings.yaml`. |
+| `model_binding` | Refused; stays in `settings.yaml`. |
+| `collection` | Refused; stays in `settings.yaml`. |
+| `agents` | Refused; stays in `settings.yaml` (for example `agents.project_ceiling`). A role's agent is `roles.<name>.agent`. |
+| `hooks` | Refused; stays in `settings.yaml`. |
+| `load_project_tools` | Refused; stays in `settings.yaml`. |
+| `trust_project_hooks` | Refused; stays in `settings.yaml`. |
+| `mcp_merge` | Refused; stays in `settings.yaml`. |
+
+`garuda config migrate` previews the user `garuda.yaml` built from your
+`settings.yaml`; `--write` writes it and keeps a backup of an existing file. It
+never removes anything from `settings.yaml`, and running it twice changes
+nothing.

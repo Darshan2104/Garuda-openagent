@@ -37,6 +37,23 @@ flowchart LR
   p -- "proposes" --> routes
 ```
 
+## API key or subscription
+
+A run uses Garuda's own **native** model loop or an **external harness**
+(Claude Code, Codex, OpenCode and others) over ACP. Only the native loop needs
+a provider API key.
+
+| Runs on | Needs | Settings that apply |
+|---|---|---|
+| Native: `--runtime native`, a role with `harness: native`, and a plain `garuda run` with no role, runtime or routing rule | A provider API key for its model (`openrouter/...` models need an OpenRouter key) | Everything on this page, including [models](#models), collection, the routing classifier, hooks, reminders, MCP servers and every [agent definition](agents.md) field |
+| External harness: a role with `harness: claude`, `codex`, `opencode`, ..., or `--runtime claude` | The harness CLI installed and logged in with your own account or subscription ([External harnesses](external-harnesses.md)); no API key | [`garuda.yaml`](#roles-and-flows-garudayaml) roles, flows, checks, step `limits`, `long_run`, worktree isolation, `harness_mode`, `approvals.allow`, fallbacks, confinement and [capacity](#runtime-capacity), plus an agent's effort, permission mode and appended instructions |
+
+Settings hooks, reminders, collection and Garuda's MCP servers apply to native
+runs only: an external harness keeps its own prompt, tools, MCP servers and
+settings. The routing classifier is itself a model call, so it needs a key
+too. To work without an API key, give your `garuda.yaml` a `defaults.role` on
+an external harness, or pass `--role NAME` or `--runtime claude`.
+
 ## Project home
 
 Garuda discovers project configuration in `.agent/`; `.garuda/` remains a
@@ -556,12 +573,20 @@ unchanged beside it.
 - A **project** file `garuda.yaml` at the repository root may add checks and
   flows and narrow your roles.
 
+`garuda init` proposes a user file (`--project`: a project file with checks
+from marker files), `garuda config show` prints the effective configuration
+and where each value came from, and `garuda config show --flow NAME` prints a
+flow, packaged or yours, to copy. Three flows are packaged: `plan-only`,
+`pair` and `plan-build-review`; they name the roles `scout`, `planner`,
+`coder` and `reviewer`, which you define.
+
 ```yaml
 # ~/.agent/garuda.yaml
 version: 1
 defaults: {role: coder}
 harnesses:
-  claude: {allowed_models: [<exact-id>], max_parallel: 2}
+  claude: {allowed_models: [<exact-id>], max_parallel: 2,
+           confinement: {image: <your-image>}}   # Docker, for the no-edits roles
   codex: {allowed_models: [<exact-id>], handshake_timeout_sec: 90}
 roles:
   planner:  {harness: claude, model_id: <exact-id>, permissions: smart, write_policy: no-edits}
@@ -570,7 +595,7 @@ roles:
              consult: [planner]}   # not the reviewer: a role the coder consults can't review it
   reviewer: {harness: claude, model_id: <exact-id>, permissions: smart, write_policy: no-edits}
 consults: {max_per_session: 5, timeout_sec: 600, max_answer_chars: 8000}
-sessions: {isolation: auto, keep_days: 30}
+sessions: {keep_days: 30}
 approvals: {park_timeout_sec: 1800}
 ```
 
@@ -593,7 +618,42 @@ The file is strict: unknown or duplicate keys, YAML tags, values out of range
 and an `authority` key are refused with the full path of the value, before
 anything starts. A `settings.yaml` key such as `routing` in a `garuda.yaml`, a
 `max_parallel` that disagrees with `capacity`, or a `--runtime` that
-contradicts the selected role is refused as `config.conflict`.
+contradicts the selected role is refused as `config.conflict`. A `version`
+other than `1` is `config.unsupported_version`.
+
+### Keys and values
+
+Role, flow, harness and step names are lowercase letters, digits, `-` and `_`,
+starting with a letter or digit, at most 48 characters.
+
+| Key | Values | Notes |
+|---|---|---|
+| `version` | `1` | Required |
+| `defaults.role` | A role name | The role a run uses without `--role` |
+| `harnesses.<id>.allowed_models` | Exact model ids | Every role and `fallback` entry on that harness must use one |
+| `harnesses.<id>.max_parallel` | 1 to 64 | The same limit as [`capacity`](#runtime-capacity) |
+| `harnesses.<id>.handshake_timeout_sec` | 5 to 600, default 30 | [Harness startup timeout](#harness-startup-timeout) |
+| `harnesses.<id>.confinement` | `image` (required), `command`, `mounts` (absolute paths, mounted read-only) | The Docker image read-only external roles run in |
+| `roles.<name>.harness` | `native`, `claude`, `codex`, `opencode`, or another runtime id | Required. Only `native` needs an [API key](#api-key-or-subscription) |
+| `roles.<name>.model_id` | An exact id: `haiku`, `sonnet`, `opus` (Claude Code), `gpt-6.2-sol` (Codex), `openrouter/...` (native) | Settable only on Claude Code, Codex and native; elsewhere leave it out (`role.options_unproven`) and set the model in the harness itself |
+| `roles.<name>.effort` | `minimal`, `low`, `medium`, `high` | Claude Code and Codex offer `low`, `medium` and `high`; a value the model does not offer refuses before the prompt |
+| `roles.<name>.permissions` | `readonly`, `smart`, `auto`, `yolo` | A ceiling; an external `readonly` role runs in Docker confinement |
+| `roles.<name>.write_policy` | `edits`, `no-edits` | `no-edits` on an external harness runs in Docker confinement |
+| `roles.<name>.harness_mode` | The harness's own mode | [A role's harness mode](#a-roles-harness-mode) |
+| `roles.<name>.agent` (or `profile`) | An agent name | [A role's agent](#a-roles-agent) |
+| `roles.<name>.fallback` | A list of `{harness, model_id}` | [Fallbacks](#fallbacks) |
+| `roles.<name>.consult` | Role names, not the role itself | [Consults](sessions-and-flows.md#consults) |
+| `roles.<name>.approvals.allow` | Up to 32 command patterns | [Commands a flow step may run without you](#commands-a-flow-step-may-run-without-you) |
+| `roles.<name>.description` | Text | |
+| `flows.<name>` | `steps` (1 to 32), `description`, `limits`, `long_run`, `isolation` | [Flow steps](#flow-steps) |
+| `checks` | A list of commands | [Checks](#checks) |
+| `check_limits` | `timeout_sec`, `phase_timeout_sec` | [Check time limits](#check-time-limits) |
+| `consults` | `max_per_session` (0 to 100, default 5), `timeout_sec` (1 to 3600, 600), `max_question_chars` (4000), `max_answer_chars` (8000), `max_brief_tokens` (2048), `max_turns` (1 to 50, 4), `max_output_tokens` (2048) | A project may only lower them |
+| `sessions.keep_days` | 1 to 3650 | Yours only. Flow checkpoint refs older than this are deleted when a new worktree flow starts |
+| `sessions.isolation` | `shared`, `worktree`, `auto` | Accepted but not used yet; pass `--isolation` to `garuda run` |
+| `approvals.park_timeout_sec` | 30 to 86400, default 300 | [Approval wait](#approval-wait) |
+
+### Flow steps
 
 A flow step has a `role` or a `parallel` list of roles, and may name
 `inputs` and `outputs` (artifact types), `write_policy: no-edits`, a `review`
@@ -610,7 +670,49 @@ producer in the same step, are refused with the path of the entry
 `retries` reruns a plain step that failed or gave no usable output and is
 refused on a parallel group, a reviewed step (use `review.max_rounds`) and the
 terminal reviewer of a reviewed flow. See
-[Retries](sessions-and-flows.md#retries).
+[Retries](sessions-and-flows.md#retries). Artifact types are `plan`, `patch`,
+`review`, `findings`, `notes` and `summary`.
+
+A flow's **review** is written on the reviewed step and done by the flow's
+last step:
+
+```yaml
+flows:
+  build-and-review:
+    steps:
+      - {id: build, role: coder, outputs: [patch], review: {by: reviewer, max_rounds: 2}}
+      - {id: review, role: reviewer, inputs: [patch], outputs: [review]}
+```
+
+- `by` must be the role of the flow's last step, which must output `review`;
+  a step cannot review itself.
+- `max_rounds` (0 to 10, default 1) is how many times the reviewed step may
+  run again with the findings, so `2` allows three rounds.
+- `independent` (default `true`) refuses a reviewer that runs as the same
+  harness and model as the reviewed role, one of its fallbacks, or a role it
+  may consult. `false` allows that.
+- Everything the last step takes as input must exist when the reviewed step
+  finishes. See [Reviews](sessions-and-flows.md#reviews).
+
+A **parallel group** (`parallel: [a, b]`, up to 16 roles) runs its members at
+the same time as read-only reviewers of one snapshot of the workspace; none of
+them can edit it. A native member runs read-only; an external member must be a
+`permissions: readonly` role, which runs in Docker confinement
+(`flow.parallel_reviewer_not_readonly` otherwise). A later step that takes the
+group's output type receives every member's artifact. A group cannot be
+reviewed, retried or `long_run`, and a checked flow or a dashboard-owned flow
+refuses it (`flow.parallel_verification_unavailable`).
+
+```yaml
+flows:
+  audit:
+    steps:
+      - {id: build, role: coder, outputs: [patch]}
+      - {id: audit, parallel: [security, tests], inputs: [patch], outputs: [findings]}
+      - {id: fix, role: lead, inputs: [patch, findings], outputs: [summary]}
+```
+
+### Step limits
 
 A step, or a flow as the default for all its steps, may set `limits` in whole
 minutes, so a long step cannot hang the flow:
@@ -630,13 +732,18 @@ flows:
 - `deadline_min` (1 to 10080, 7 days): the step's wall-clock budget.
 - `silence_min` (1 to 1440): how long an external (ACP) harness may send
   nothing while no tool call is running and no approval is waiting.
-- `tool_silence_min` (1 to 1440, default 120 when `silence_min` is set): the
-  same, while a tool call is running. It may not be shorter than `silence_min`.
+- `tool_silence_min` (1 to 1440): the same, while a tool call is running. It
+  may not be shorter than `silence_min`. When only `silence_min` is set, it is
+  120, or `silence_min` if that is longer.
 
-A step's own keys override the flow's, key by key. A step that runs out stops
-with `flow.step_deadline` or `flow.step_silent`, and `garuda flow resume` runs
-it again; see [Step limits](sessions-and-flows.md#step-limits). Without
-`limits` a step has no deadline and no silence watchdog, as before.
+`limits` must set at least one key. A step's own keys override the flow's, key
+by key. The deadline applies to native and external steps; the silence limits
+only to external ones. A step that runs out stops with `flow.step_deadline` or
+`flow.step_silent`, and `garuda flow resume` runs it again; see
+[Step limits](sessions-and-flows.md#step-limits). Without `limits` a step has
+no deadline and no silence watchdog, as before.
+
+### Long steps
 
 An external (ACP) step, or a flow as the default for its ACP steps, may set
 `long_run` to run over many turns in one step (whole numbers; `{}` takes every
@@ -667,6 +774,8 @@ the step starts (`flow.long_run_unsupported`); a flow's default skips native
 steps. See [Long steps](sessions-and-flows.md#long-steps). Without `long_run`
 a step sends one prompt, as before.
 
+### Approval wait
+
 `approvals.park_timeout_sec` is how long an approval asked by a background
 run waits in the inbox (the dashboard's Approvals page or
 `garuda approvals answer`) before the request times out and counts as a denial.
@@ -675,6 +784,8 @@ outside the terminal. A step started from the dashboard in the foreground waits
 on the dashboard's own 5-minute timeout instead. It is whole seconds from 30 to 86400 (24 hours), and the
 default is 300. A project file may only lower it: a project value at or above
 yours (or above the default, if you set none) is ignored.
+
+### Worktree isolation
 
 A flow may set `isolation: worktree` so it runs in its own Git worktree from
 your checkout's `HEAD` instead of in your checkout (`shared`, the default):
@@ -695,6 +806,30 @@ the key keeps its definition digest. Dashboard flow starts refuse a flow that
 sets `isolation: worktree` (`flow.isolation_unsupported`); run it with
 `garuda flow run`. See
 [Worktree flows and checkpoints](sessions-and-flows.md#worktree-flows-and-checkpoints).
+A single run gets its own worktree with `garuda run --isolation worktree`
+([Worktree sessions](sessions-and-flows.md#worktree-sessions)).
+
+### Checks
+
+`checks` lists acceptance commands that run after the work, each a string or
+a mapping:
+
+```yaml
+checks:
+  - "python -m pytest -q"
+  - {run: [npm, test], cwd: web, env: {CI: "1"}}
+```
+
+- `run` is a shell string or an argument list; `cwd` is a path inside the
+  repository; `env` maps names to strings. `mode` is `host` (the default) or
+  `docker`, but a `docker` check is skipped: it has no backend yet.
+- They run after `garuda run` sessions and after `garuda flow run`, beside any
+  `--check COMMAND` you pass, and an identical check runs once. A flow with
+  checks is a checked flow: it verifies on Linux only and refuses parallel
+  groups and `retries`.
+- A project file's checks run only after `garuda config trust`.
+
+See [Verification](sessions-and-flows.md#verification).
 
 ### Check time limits
 

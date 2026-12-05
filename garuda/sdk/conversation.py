@@ -523,6 +523,9 @@ class Conversation:
         _, cursor = await started.poll_events(0)
         store.advance_event_cursor(self._sdk_session_id, cursor)
         await self._replace_adapter(started, target)
+        # The handoff delivery was a turn on the new harness: take its events (and
+        # usage) now, so the next run's answer holds only that run's messages.
+        await self._acp_turn_events()
         return {
             "session_id": self._sdk_session_id,
             "target_runtime": target,

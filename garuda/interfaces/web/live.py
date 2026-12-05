@@ -275,16 +275,23 @@ class LiveRuns:
         # arguments, but `AgentSession.create` takes the handler and creates the store. A
         # lazy provider closes that ordering gap without reaching into private state.
         holder: dict[str, EventStore] = {}
-        session = await AgentSession.create(
-            agent_name=agent,
-            model=model,
-            workspace=str(workspace),
-            agents_dir=self.agents_dir,
-            mode=spec.mode,
-            permission_mode=permission_mode,
-            approval_handler=self.approvals.make_handler(chat_id, lambda: holder.get("events")),
-            workspace_kind=spec.workspace_kind or self.workspace_kind,
-        )
+        from garuda.agents.resolve import AgentNotFound
+
+        try:
+            session = await AgentSession.create(
+                agent_name=agent,
+                model=model,
+                workspace=str(workspace),
+                agents_dir=self.agents_dir,
+                mode=spec.mode,
+                permission_mode=permission_mode,
+                approval_handler=self.approvals.make_handler(chat_id, lambda: holder.get("events")),
+                workspace_kind=spec.workspace_kind or self.workspace_kind,
+            )
+        except (AgentNotFound, ConfigError) as exc:
+            # An unknown or malformed agent name: refused before any session,
+            # lease or environment exists, as a 400 rather than a 500.
+            raise SpecError(str(exc)) from exc
         holder["events"] = session.events
         # One session lifecycle with `garuda run`, `garuda chat` and the SDK
         # (B.6), held for the chat's whole life: capacity and the workspace
