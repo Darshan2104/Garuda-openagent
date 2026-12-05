@@ -19,6 +19,21 @@ optional) instead of failing at launch with `PermissionError: ''`.
 `garuda runtime support --session` resolves a session name in the current
 project (after an exact id, before a prefix), like `sessions show`.
 
+## 2026-12-06 — A checked flow's resume refusal names what changed (#661)
+
+The frozen check request keeps binding the exact bytes of every configuration
+source its checks were resolved from (the verification design's source
+identity; #768 kept the whole-request comparison), so any edit to the user
+`garuda.yaml` while a checked flow is stopped still refuses its resume. The
+saved resume request (`flow/verification-request.json`, still version 1) now
+also records `binding`: the source paths and digests, check identities, ceiling
+digest and limits. It authorizes nothing (the identity comparison decides); on a
+mismatch it names what changed: the configuration file(s), the checks, the
+ceiling or the limits, and says to restore it or start the flow again. The
+pre-#768 clause ("resumes only from the directory it was started in") appears
+only for a request saved without `binding`, i.e. before this change, where the
+cause cannot be told apart. Requests without `binding` still resume as before.
+
 ## 2026-11-28 — Owned flows run step `retries`; parallel groups stay CLI-only
 
 **Retries.** A dashboard-owned flow without checks (owned start and owned resume)

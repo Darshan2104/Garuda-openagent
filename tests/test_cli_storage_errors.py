@@ -47,6 +47,30 @@ async def test_run_still_propagates_unrelated_errors(tmp_path, monkeypatch):
         await main.run_task_guarded(args)
 
 
+def test_sessions_list_and_show_print_recorded_text_without_raw_escapes(tmp_path, monkeypatch,
+                                                                        capsys):
+    """A task or final message holding terminal escapes was printed raw by
+    `garuda sessions` and `sessions show`: it could clear or retitle the terminal."""
+    import sys
+
+    from garuda.core.sessions import SessionStore
+    from garuda.interfaces.main import main
+
+    store = SessionStore()
+    sid = "11111111-2222-3333-4444-555555555555"
+    store.begin(sid, task="fix \x1b[2Jit", model="m", agent="a", workspace=str(tmp_path))
+    store.update_meta(sid, {"final_message": "done\x1b]0;title\x07\nnext line"})
+    for argv in (["sessions"], ["sessions", "show", sid, "--workspace", str(tmp_path)]):
+        monkeypatch.setattr(sys, "argv", ["garuda", *argv])
+        with pytest.raises(SystemExit) as stop:
+            main()
+        out = capsys.readouterr().out
+        assert stop.value.code == 0, out
+        assert "\x1b" not in out and "\x07" not in out
+        assert "fix \\x1b[2Jit" in out
+    assert "final_message: done\\x1b]0;title\\x07\nnext line" in out
+
+
 @pytest.mark.parametrize("failure", ["fsync", "unserializable"])
 def test_a_failed_document_write_leaves_no_temporary_file(tmp_path, monkeypatch, failure):
     from garuda.runtime import strict_store

@@ -135,7 +135,11 @@ async def run_task(args) -> int:
         if getattr(args, "as_runtime", None) or getattr(args, "runtime", None) not in (None, "native"):
             raise ValueError("context fork requires the native runtime")
         args.runtime = "native"
-    task = task_text(args)
+    try:
+        task = task_text(args)
+    except OSError as exc:
+        print(f"Error: task.file_unreadable: {exc}", file=sys.stderr)
+        return 2
     if task is None:
         print(f"Error: {TASK_REQUIRED}", file=sys.stderr)
         return 1

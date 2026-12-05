@@ -1381,3 +1381,17 @@ async def test_bg_worker_refusal_settles_a_classifier_routed_session(tmp_path, m
     assert (meta["state"]["work"], meta["state"]["outcome"]) == ("stopped", "refused")
     assert meta["background_refusal"] == "run.acp_limit_unenforceable"
     assert "--max-turns" in meta["refusal_reason"] and "'fakeacp'" in meta["refusal_reason"]
+
+
+def test_inspect_of_an_unknown_runtime_is_one_clean_error_line(tmp_path, monkeypatch, capsys):
+    """It printed `Error: "unknown runtime 'nope'"` (a KeyError repr) on stdout,
+    which also corrupted `--json` output."""
+    for extra in ([], ["--json"]):
+        monkeypatch.setattr(sys, "argv", ["garuda", "runtime", "inspect", "nope",
+                                          "--workspace", str(tmp_path), *extra])
+        with pytest.raises(SystemExit) as stop:
+            main()
+        captured = capsys.readouterr()
+        assert stop.value.code == 2
+        assert captured.out == ""
+        assert captured.err == "Error: unknown runtime 'nope'; `garuda runtime list` shows the runtimes\n"
