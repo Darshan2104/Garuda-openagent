@@ -42,6 +42,7 @@ flowchart TD
 | Run untrusted repository code | Docker workspace, preferably without network |
 | Keep a visible host terminal | tmux workspace; treat it like local execution |
 | Use another Docker host | Remote workspace, after verifying the daemon and mount path |
+| Let two sessions edit one repository | `--isolation worktree`: a separate checkout, [not confinement](#git-worktrees-a-separate-checkout-not-confinement) |
 | Launch an external coding harness | Review the [ACP authority limits](#dashboard-and-external-runtimes) first |
 
 ```bash
@@ -61,6 +62,7 @@ disabled.
 | `sandbox` workspace | Uses Bubblewrap or macOS Seatbelt to reduce write and network reach | Confine general host reads |
 | Permission rules | Screen tool names and literal path and command arguments | See shell expansion, or everything a broad read returns |
 | Native `readonly` mode | Denies Garuda's write tools and shell commands not classified as side-effect-free | Act as a sandbox, or hold MCP tools to read-only |
+| Git worktree (`--isolation worktree`) | Gives a session its own checkout and `garuda/<session>` branch | Stop the agent reading or writing anywhere else your user can |
 | Workspace lease | Refuses a second editor of a workspace across `garuda run`, `garuda chat`, dashboard chats, `serve`, the SDK, recipes, and runtime sessions | Isolate the process |
 
 Permission rules and OS sandbox policies are useful defense in depth. Don't
@@ -196,6 +198,41 @@ garuda run --workspace /srv/project --workspace-kind remote --docker-host ssh://
 - A Docker daemon is a privileged control surface. Use only a daemon and an
   SSH or TLS setup you trust.
 
+## Git worktrees: a separate checkout, not confinement
+
+`--workspace-kind` chooses where commands run. `--isolation` chooses which
+checkout a session edits, and combines with any kind:
+
+| `--isolation` | The session edits |
+|---|---|
+| `shared` (default) | Your checkout. A second editing session is refused while the first holds the lease |
+| `worktree` | Its own linked Git worktree on a `garuda/<session>` branch, made from your last commit |
+| `auto` | A worktree only while another session is editing this repository, else your checkout |
+
+```bash
+garuda run --isolation worktree --name docstrings -t "Add docstrings to src/calc"
+garuda sessions merge docstrings --check "python -m pytest -q"
+garuda sessions remove-worktree docstrings
+```
+
+- Uncommitted changes in your checkout are not carried into a new worktree.
+  The repository needs at least one commit.
+- External harnesses accept `--isolation` too. `--no-edits` refuses it
+  (`config.conflict`): a no-edits run is checked in place.
+- `garuda sessions merge` never changes your checkout. It runs every `--check`
+  (at least one is required) in Docker against the merged tree, read-only and
+  without network (default image `python:3.12-slim`, `--image` to change it),
+  then publishes `refs/garuda/integration/<session>` with the
+  `git merge --ff-only` command for you to run. Without Docker it refuses.
+- `garuda sessions remove-worktree` refuses while the work is unpublished;
+  `--force` removes it anyway.
+- A flow runs in its own worktree with `isolation: worktree` in `garuda.yaml`
+  or `garuda flow run NAME --isolation worktree`.
+
+The agent in a worktree still runs as you and can reach your checkout and the
+rest of the machine. Details: [Worktree sessions](sessions-and-flows.md#worktree-sessions)
+and [Check and merge a worktree session](../use-cases/parallel.md#check-and-merge-a-worktree-session).
+
 ## Run modes and permission modes
 
 In the native runtime, run mode chooses completion checks. Permission mode decides how tool requests
@@ -329,7 +366,8 @@ garuda web --read-only
 For live conversations, repeat `--allow-workspace` for each allowed directory
 and set `--max-permission` as the browser's ceiling. A browser request can ask
 for that posture or a stricter one, never a looser one. Subagents started by
-that run stay within the same ceiling.
+that run stay within the same ceiling. See the dashboard's
+[safety model](web-dashboard.md#safety-model).
 
 ACP runtimes are different from native workspace execution. Garuda launches the
 user-authenticated harness and records approvals, session state, leases, and
@@ -421,10 +459,15 @@ harnesses:
     confinement:
       image: my-claude-acp:latest
       command: [claude-agent-acp]   # optional; the manifest's command otherwise
+      mounts: [/opt/tools]          # optional; absolute host paths, mounted read-only
 ```
 
 Without a configured image, without Docker, or if the proof fails, the run
 refuses with `workspace.readonly_unenforced`. The image setting is user-only.
+Build or pull the image yourself: the proof never pulls it. The container runs
+as an unprivileged user (uid 65534) with `HOME=/scratch`. A `mounts` entry may
+not be your home directory, a hidden directory in it (a possible credential
+store), the Docker socket, or a path that overlaps the workspace.
 
 Once confinement is proven, Garuda approves ACP requests of kind `execute`,
 `read`, `search` and `fetch` when the harness offers a one-time approval.

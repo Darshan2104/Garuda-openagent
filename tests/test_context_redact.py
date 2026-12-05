@@ -390,3 +390,32 @@ def test_redacted_text_is_stable_when_redacted_again():
     """Briefs re-redact stored artifacts (#816): a second pass changes nothing."""
     once, _ = redact_text("password=hunter2 and tests pass: 3 passed")
     assert redact_text(once) == (once, [])
+
+
+def test_a_truncated_private_key_redacts_its_body():
+    body = "MIIEowIBAAKCAQEAu1SU1LfVLPHCozMxH2Mo4lgOEePzNm0tRgeLezV6ffAt0gunVTLw7"
+    text, findings = redact_text("before\n-----BEGIN PRIVATE KEY-----\n" + body + "\n")
+    assert body not in text
+    assert text.startswith("before\n[REDACTED:private-key]")
+    assert findings
+
+
+def test_the_pack_note_counts_secrets_not_kinds(tmp_path):
+    from garuda.context.redact import forget_secret, redact_string_list, register_secret
+    from garuda.context.schemas import Handoff
+
+    body = ("tokens: ghp_AAAAAAAAAAAAAAAAAAAA ghp_BBBBBBBBBBBBBBBBBBBB "
+            "ghp_CCCCCCCCCCCCCCCCCCCC and sk-DDDDDDDDDDDDDDDD")
+    path = ContextPackManager(tmp_path).write_handoff(
+        Handoff(task="t", source_runtime="native"), body)
+    assert "Redaction: 4 secret(s) redacted (api-token)." in path.read_text()
+
+    literal = "SESSIONTOKEN-1234567890abcdef"
+    register_secret(literal)
+    try:
+        _, _, found = redact_pack({"a": f"{literal} x {literal} x {literal}"}, "")
+        assert [(f.kind, f.count) for f in found] == [("registered-secret", 3)]
+        _, listed = redact_string_list((f"{literal} {literal}",))
+        assert [(f.kind, f.count) for f in listed] == [("registered-secret", 2)]
+    finally:
+        forget_secret(literal)

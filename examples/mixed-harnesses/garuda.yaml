@@ -1,0 +1,29 @@
+# Claude Code plans and reviews; OpenCode builds. Copy to ~/.agent/garuda.yaml.
+version: 1
+roles:
+  planner:
+    harness: claude
+    model_id: sonnet
+    permissions: smart
+    harness_mode: default
+  coder:
+    harness: opencode        # OpenCode picks its model from its own config: no model_id here
+    permissions: auto        # OpenCode needs auto or yolo
+  # To build on Codex instead, replace the coder with:
+  #   coder: {harness: codex, model_id: gpt-6.2-sol, effort: high, permissions: auto}
+  reviewer:
+    harness: claude
+    model_id: opus
+    permissions: smart
+    harness_mode: default    # asks before every change; unanswered in a flow, so it cannot edit
+flows:
+  mixed-build:
+    description: Claude Code plans, OpenCode builds, Claude Code reviews.
+    steps:
+      - {id: plan, role: planner, outputs: [plan]}
+      - id: build
+        role: coder
+        inputs: [plan]
+        outputs: [patch]
+        review: {by: reviewer, max_rounds: 1}
+      - {id: review, role: reviewer, inputs: [plan, patch], outputs: [review]}

@@ -12,6 +12,10 @@ field. For step-by-step recipes, see
       every effective value and where it came from.
     - Every entry point (CLI, chat, dashboard, `garuda serve`, Python) resolves
       a name the same way.
+    - Most fields shape Garuda's native runtime, which needs a provider API
+      key. On an external harness (Claude Code, Codex, ...) an agent can only
+      set effort, permission mode and added instructions
+      ([below](#agents-on-roles-and-external-harnesses)).
 
 ## The smallest useful definition
 
@@ -33,7 +37,7 @@ into the project instead of your user directory).
 
 ```mermaid
 flowchart LR
-  p[".agent/agents/<br/>.garuda/agents/<br/>(project)"] --> u["~/.agent/agents/<br/>(you)"] --> k["packaged<br/>build, plan, explore,<br/>reviewer, harbor"]
+  p[".agent/agents/<br/>.garuda/agents/<br/>(project)"] --> u["~/.agent/agents/<br/>(you)"] --> k["packaged<br/>build, plan, explore, investigate,<br/>reviewer, consult, harbor"]
 ```
 
 - A bare name is looked up in that order; the first match wins, and
@@ -74,13 +78,14 @@ the effective value of each.
 | | `memory.project`, `memory.project_mode` | Project memory files (default `[AGENTS.md, GARUDA.md]`; `[]` disables them), `first` or `all` |
 | | `memory.max_chars`, `memory.max_total_chars` | Per-file cap (8,000) and whole-prompt cap (32,000) |
 | | `memory.context_pack` | Add the `.context/` architecture, decisions, discoveries and conventions |
-| | `memory.notes` | `propose` gives the agent a `remember` tool ([below](#memory-notes)) |
+| | `memory.notes` | `"off"` (the default; quote it, since bare `off` is YAML false) or `propose`, which gives the agent a `remember` tool ([below](#memory-notes)) |
 | Skills | `skills.from`, `skills.include`, `skills.exclude`, `skills.dirs` | Which skills the agent sees |
 | | `skills.load` | `index` (names only, read on demand) or `full` |
 | Tools | `tools.preset` | `all`, `read-only`, `none`, or `inherit` from the parent |
 | | `tools.add`, `tools.remove` | Edit the list |
 | | `tools.options` | Per-tool settings ([below](#tools)) |
 | | `tools.subagents` | Agents `invoke_subagent` may start |
+| | `tools.subagent_only` | Labels the agent as a subagent, as the packaged `reviewer` is; it changes no behaviour |
 | | `advisor.role`, `advisor.max_notes`, `advisor.checkpoints` | A granted consult target, per-run note cap (default 2), and selected checkpoints: `repeated-failure` (default), `plan-ready`, `candidate-ready`; an empty list disables checkpoints. Notes require evidence citations; advice never verifies work |
 | | `tools.mcp`, `tools.mcp_config` | Which MCP servers start, and from which config |
 | | `tools.tmux`, `tools.marker_polling` | Terminal tool behaviour |
@@ -210,6 +215,7 @@ Version 1 is strict, so a mistake is caught before anything runs:
 
 | Code | Means |
 |---|---|
+| `agent.unsupported_version` | A `version` other than `1` (a file without `version` is a [legacy profile](#older-profiles)) |
 | `agent.unknown_field` | A field that doesn't exist (often a typo) |
 | `agent.unsupported_field` | A recognised field that isn't supported yet |
 | `agent.invalid_value`, `agent.unknown_tool_option` | A bad value or tool option |

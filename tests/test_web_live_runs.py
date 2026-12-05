@@ -1352,3 +1352,11 @@ async def test_job_success_agrees_between_serve_status_and_dashboard(
             job._task.cancel()
             with pytest.raises(asyncio.CancelledError):
                 await job._task
+
+
+@pytest.mark.parametrize("agent", ["nonexistent", "a/b", "../../x"])
+async def test_an_unknown_or_malformed_agent_is_a_400_not_a_500(ctx, live, agent):
+    response = await call(ctx, "/api/chat", method="POST", body={"agent": agent})
+    assert response.status == 400, response.body
+    assert payload_of(response)["error"]["code"] == "invalid_request"
+    assert live.chats == {}

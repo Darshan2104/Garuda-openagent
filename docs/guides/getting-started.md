@@ -1,27 +1,44 @@
 # Quickstart
 
-Go from nothing to your first Garuda run in about five minutes. You will
-install Garuda, add a model key, run a read-only task, and open the saved
-session.
+Go from nothing to your first Garuda run. You will install Garuda, connect it
+to a model, run a task, and find the saved session. Then
+[Your first flow](first-flow.md) takes you on to a team of agents that plan,
+build and review.
 
-<p class="gd-facts">Needs: Python 3.12+, Git, macOS or Linux, and an API key for a model provider ·
-Runs read-only</p>
+<p class="gd-facts">Needs: Python 3.12+, Git, macOS or Linux · and either a
+Claude Code, Codex or OpenCode login, or a model provider API key</p>
 
 ```mermaid
 flowchart LR
-  A["1 · Install"] --> B["2 · Add a model key"] --> C["3 · Run a read-only task"] --> D["4 · Find the session"] --> E["5 · Continue it"]
+  A["1 · Install"] --> B["2 · Choose how models run"] --> C["3 · Connect"] --> D["4 · First run"] --> E["5 · Find the session"] --> F["6 · Continue it"]
 ```
 
 ## 1. Install
 
-```bash
-git clone https://github.com/Darshan2104/Garuda-openagent.git
-cd Garuda-openagent
-python3.12 -m venv .venv
-source .venv/bin/activate
-python -m pip install -e .
-garuda --help
-```
+=== "pip"
+
+    ```bash
+    git clone https://github.com/Darshan2104/Garuda-openagent.git
+    cd Garuda-openagent
+    python3.12 -m venv .venv
+    source .venv/bin/activate
+    python -m pip install -e .
+    garuda --help
+    ```
+
+=== "uv"
+
+    ```bash
+    git clone https://github.com/Darshan2104/Garuda-openagent.git
+    cd Garuda-openagent
+    uv venv --python 3.12
+    source .venv/bin/activate
+    uv pip install -e .
+    garuda --help
+    ```
+
+If `garuda --help` lists the commands, Garuda is installed. Keep the virtual
+environment active (`source .venv/bin/activate`) in every new terminal.
 
 !!! note "Windows"
     Native Windows is not supported or tested in CI. Garuda relies on POSIX
@@ -31,8 +48,6 @@ garuda --help
     If `python3.12` isn't found, install Python 3.12 or newer and use that
     interpreter to create the virtual environment. The virtual environment
     also avoids `externally-managed-environment` errors from system Python.
-
-If `garuda --help` lists the commands, you are ready.
 
 ??? note "Optional extras"
 
@@ -45,154 +60,243 @@ If `garuda --help` lists the commands, you are ready.
     | `pip install -e ".[site]"` | MkDocs, to build these docs |
     | `pip install -e ".[dev]"` | pytest, for contributors |
 
-## 2. Add a model key
+## 2. Choose how models run
 
-!!! tip "Only have a Claude Code or Codex subscription?"
-    Garuda's native runtime needs a provider API key. To use a subscription,
-    install Node.js 22+ (recommended for either harness), the vendor CLI
-    (logged in), and its ACP adapter. Node 22+ is required by the checked Claude
-    packages; the checked Codex package path has a published floor of Node 20+.
-    Follow [Install a harness](../use-cases/advanced.md#install-a-harness),
-    then the [Codex and Claude Code example](../use-cases/codex-and-claude.md).
-    Garuda never reads or converts the vendor login.
+Garuda does not ship a model. Each run goes to one of two kinds of runtime:
 
-The built-in default model is `openrouter/deepseek/deepseek-v4-flash-0731`, so
-the simplest start is an [OpenRouter](https://openrouter.ai/) key:
-
-```bash
-export OPENROUTER_API_KEY=sk-or-...   # placeholder: use your own key
-```
-
-To use another provider, set `GARUDA_MODEL` to a
-[LiteLLM model name](https://docs.litellm.ai/docs/providers) and export that
-provider's key:
-
-| Provider | `GARUDA_MODEL` | Key variable |
+| | External harness | Native loop |
 |---|---|---|
-| OpenRouter (default) | leave unset, or `openrouter/<vendor>/<model>` | `OPENROUTER_API_KEY` |
-| Anthropic | `anthropic/<model-id>` | `ANTHROPIC_API_KEY` |
-| OpenAI | `openai/<model-id>` | `OPENAI_API_KEY` |
-| Any other LiteLLM provider | `<provider>/<model-id>` | The variable that provider documents |
+| What runs the agent | Claude Code, Codex or OpenCode, launched by Garuda over ACP | Garuda's own agent loop, calling a model API |
+| What you need | Node.js 22+, the vendor CLI logged in with your own account, and (for Claude Code and Codex) its ACP adapter | A provider API key, such as `OPENROUTER_API_KEY` |
+| Cost | Your subscription or the vendor's own billing | Per-token API charges |
+| Works for | `garuda run` with a role or `--runtime`, flows, the dashboard's flows and role runs, the Python SDK | Everything, including `garuda chat`, the dashboard's Chat page, `garuda serve` jobs, recipes, subagents, MCP servers and `--mode eval`/`rigorous` |
 
-You can also choose a model for a single run with `--model provider/model`.
+Most people start with a harness they already pay for. You can use both: a
+flow can mix them step by step. The full split is in
+[API key or subscription](configuration.md#api-key-or-subscription).
+
+## 3. Connect a model
+
+=== "Claude Code (no API key)"
+
+    Install [Node.js 22+](https://nodejs.org/en/download) with npm, then:
+
+    ```bash
+    npm install -g @anthropic-ai/claude-code
+    claude auth login     # sign in with your Claude account
+    npm install -g @agentclientprotocol/claude-agent-acp@0.110.1
+    garuda runtime inspect claude
+    ```
+
+    The last command should print `claude (acp): available`,
+    `auth: authenticated` and `claude: logged in`. Garuda never reads or
+    copies the login; it only launches the adapter, which uses it.
+
+    Now tell Garuda which model to use. Create `~/.agent/garuda.yaml` (merge
+    the `roles` entry by hand if the file already exists):
+
+    ```yaml
+    # ~/.agent/garuda.yaml
+    version: 1
+    defaults: {role: coder}
+    roles:
+      coder: {harness: claude, model_id: haiku, effort: low, permissions: smart}
+    ```
+
+    ```bash
+    garuda config check --probe
+    ```
+
+    expects `[ok] coder: claude haiku — claude 0.110.1 offers effort=low, ...`.
+    `model_id` is an exact Claude Code model id: `haiku`, `sonnet`, `opus`, or
+    a full id. `defaults.role` makes a plain `garuda run` use this role.
+
+=== "Codex or OpenCode (no API key)"
+
+    Install and log in following
+    [Vendor setup](external-harnesses.md#vendor-setup), check it with
+    `garuda runtime inspect codex` (or `opencode`), then create
+    `~/.agent/garuda.yaml` with one role:
+
+    ```yaml
+    # ~/.agent/garuda.yaml
+    version: 1
+    defaults: {role: coder}
+    roles:
+      coder: {harness: codex, model_id: gpt-6.2-sol, permissions: smart}
+      # OpenCode instead: {harness: opencode, permissions: auto}
+      # (OpenCode takes its model from its own config, and needs auto or yolo)
+    ```
+
+    Run `garuda config check --probe` to confirm the harness offers the model.
+
+=== "API key (native loop)"
+
+    The built-in default model is `openrouter/deepseek/deepseek-v4-flash-0731`,
+    so the simplest start is an [OpenRouter](https://openrouter.ai/) key:
+
+    ```bash
+    export OPENROUTER_API_KEY=sk-or-...   # placeholder: use your own key
+    ```
+
+    To use another provider, set `GARUDA_MODEL` to a
+    [LiteLLM model name](https://docs.litellm.ai/docs/providers) and export
+    that provider's key:
+
+    | Provider | `GARUDA_MODEL` | Key variable |
+    |---|---|---|
+    | OpenRouter (default) | leave unset, or `openrouter/<vendor>/<model>` | `OPENROUTER_API_KEY` |
+    | Anthropic | `anthropic/<model-id>` | `ANTHROPIC_API_KEY` |
+    | OpenAI | `openai/<model-id>` | `OPENAI_API_KEY` |
+    | Any other LiteLLM provider | `<provider>/<model-id>` | The variable that provider documents |
+
+    You can also choose a model for a single run with `--model provider/model`.
+    A Claude or ChatGPT subscription login is not an API key: the native loop
+    refuses it.
 
 !!! warning "Cost and data"
-    Model calls can cost money. The task text, and whatever the agent reads
-    (file contents, command output), is sent to the model provider. Don't
-    start in a directory that holds secrets you don't want to share with that
-    provider.
+    Model calls can cost money or use your subscription's quota. The task text,
+    and whatever the agent reads (file contents, command output), goes to the
+    model provider. Don't start in a directory that holds secrets you don't
+    want to share with that provider.
 
-## 3. Run a read-only task
+`garuda doctor` checks the whole setup at any time: configuration, the
+harnesses your roles use and their logins, leases and worktrees.
 
-With the virtual environment still active, go to any project you want to
-understand and run:
+## 4. Run a first task
+
+Make a small practice repository, or `cd` to a project of your own:
 
 ```bash
-cd /path/to/your/project
-garuda run --mode readonly -t "Summarize this repository and identify its main entry points"
+garuda starter example reconnect ~/garuda-reconnect
+cd ~/garuda-reconnect
 ```
 
-You will see:
+=== "On a harness"
 
-1. a line such as `[garuda] reasoning=<model> (...)`, naming the model in use;
-2. the agent's final answer;
-3. an exit status of `0` on success, or non-zero if the run failed.
+    ```bash
+    garuda run -t "Summarize this repository in three short bullet points. Do not edit any file."
+    ```
 
-!!! info "What read-only means"
+    You will see the role and model, the harness's tool calls, its answer and
+    a closing line:
+
+    ```text
+    [garuda] role coder: claude (haiku · low)
+    [lifecycle] started
+    [tool] Terminal (execute, pending)
+    [tool] Terminal completed
+    - **What it is:** A small synchronous retry client (`client.py`) ...
+    [usage] context 26847/1000000, cost $0.0040, model claude-haiku-5-5
+    [lifecycle] completed end_turn
+    session 0f70b271-...: completed (turn 1, 88 normalized events; the ACP result is not verified by Garuda)
+    ```
+
+    `permissions: smart` lets the harness edit files in the workspace and asks
+    you before anything else. A read-only harness run (`--mode readonly`,
+    `--no-edits`) needs a Docker image; see
+    [Read-only external harnesses run in Docker](safety-and-workspaces.md#read-only-external-harnesses-run-in-docker).
+
+=== "On the native loop"
+
+    ```bash
+    garuda run --mode readonly -t "Summarize this repository and identify its main entry points"
+    ```
+
+    You will see a line such as `[garuda] reasoning=<model> (...)` naming the
+    model, the agent's live answer, and its final answer.
     `--mode readonly` blocks Garuda's file-writing tools and any shell command
     that isn't a plain inspection command. It is a guardrail with
-    [known gaps](safety-and-workspaces.md#read-only-mode-limits), not a sandbox.
-    To run untrusted code, use a
+    [known gaps](safety-and-workspaces.md#read-only-mode-limits), not a
+    sandbox. To run untrusted code, use a
     [Docker workspace](../use-cases/change-code.md#run-untrusted-code-in-docker).
 
-## 4. Find the saved session
+The exit status is `0` on success and non-zero if the run failed or was
+refused. A refusal names a code such as `harness.logged_out` or
+`role.model_unavailable` and what to do; see [If something goes
+wrong](#if-something-goes-wrong).
 
-Every `garuda run` is saved as a session. List the recent ones:
+## 5. Find the saved session
+
+Every run is saved as a session:
 
 ```bash
 garuda sessions
 garuda sessions show latest
 ```
 
-The table shows each session's ID prefix, name, state, queue position, update
-time, and task. `sessions show` prints one session in full, including its
-outcome and its **verification**, which stays `unavailable` until a check you
-trust runs (see [Level 2](../use-cases/change-code.md#verify-the-result-with-your-own-check)).
-The files live under `~/.agent/sessions/<id>/`; set `GARUDA_SESSIONS_DIR` to
-store them somewhere else.
+`garuda sessions` lists recent sessions with an ID prefix, name, state, queue
+position, update time and task. `sessions show` prints one session in full:
+its role and model, outcome, final message, reported usage and its
+**verification**, which stays `unavailable` until a check you trust runs.
+Add `--check "python -m pytest -q"` to a run to have Garuda run your tests
+afterwards and record the result
+([Verification](sessions-and-flows.md#verification)).
 
-```text
-~/.agent/sessions/<id>/
-├── meta.json      # task, model, agent, workspace, status, timestamps
-├── messages.json  # the conversation, used to resume
-└── events.jsonl   # append-only log of everything that happened
-```
+Sessions live under `~/.agent/sessions/<id>/`; set `GARUDA_SESSIONS_DIR` to
+keep them elsewhere. `garuda web` shows the same sessions in a
+[dashboard](web-dashboard.md).
 
-## 5. Continue the conversation
-
-Ask a follow-up that builds on the last run:
+## 6. Continue it
 
 ```bash
-garuda run --mode readonly --resume latest -t "Now explain how the tests are organized"
+garuda run --resume latest -t "Which file holds the tests? Answer in one line."
 ```
 
-`--resume` takes `latest` (this project's newest), a session name, a full
-session ID, or a unique prefix from `garuda sessions`. Garuda starts a new session linked to the old one, so the
-original record is never overwritten.
+`--resume` takes `latest` (this project's newest), a session name, a full ID,
+or a unique prefix from `garuda sessions`. Garuda starts a new session linked
+to the old one, so the original record is never overwritten. A native session
+continues its saved conversation; a harness session continues from a brief of
+the earlier one (`[garuda] resuming 0f70b271 on claude through a brief`).
 
-## 6. Optional: name your roles
+## If something goes wrong
 
-For CLI, login, and ACP adapter prerequisites, see
-[Install a harness](../use-cases/advanced.md#install-a-harness).
+Work down this list; each step narrows the problem:
 
-If you use Claude Code or Codex alongside Garuda, `garuda init` proposes a
-`garuda.yaml` with `scout`, `planner`, `coder` and `reviewer` roles on the
-harnesses it finds on your `PATH` (it only looks the names up; nothing is run).
-It shows the file and writes it only after you say yes. `garuda init --project`
-proposes the checks for this repository from its marker files
-(`pyproject.toml`, `package.json`, …) and, once you confirm in a terminal,
-writes the project file and trusts it.
+1. `garuda doctor` checks configuration, harness logins, leases and worktrees.
+2. `garuda runtime inspect claude` (or your harness id) says whether the
+   harness is installed, which version, and whether you are logged in.
+3. `garuda config check --probe` validates `garuda.yaml` and asks each harness
+   whether it offers your model, effort and mode.
+4. `garuda sessions show latest` (or `garuda flow show latest` for a flow)
+   shows what happened and the error code.
+5. Look the code up in [Troubleshooting](../reference/troubleshooting.md).
 
-```bash
-garuda init
-garuda doctor        # configuration, harness logins, leases and worktrees
-garuda config show   # the effective configuration and where each value came from
-```
-
-## You're set up. What next?
+## Next steps
 
 <div class="grid cards" markdown>
 
--   :material-stairs: **Try the use cases**
+-   :material-account-group: **Your first flow**
 
     ---
 
-    Short, copy-paste recipes ordered from easy to hard.
+    Define roles and run a plan → build → review flow, then read and resume it.
+
+    [:octicons-arrow-right-24: First flow](first-flow.md)
+
+-   :material-folder-play: **Runnable examples**
+
+    ---
+
+    Copy-paste configs: review loops, parallel reviewers, long runs, mixed
+    harnesses, the SDK and the dashboard.
+
+    [:octicons-arrow-right-24: Examples](https://github.com/Darshan2104/Garuda-openagent/tree/main/examples)
+
+-   :material-stairs: **Use cases**
+
+    ---
+
+    Short recipes ordered from easy to hard.
 
     [:octicons-arrow-right-24: Use cases](../use-cases/index.md)
 
--   :material-console: **Build a command**
-
-    ---
-
-    Click through choices and copy a ready-to-run command.
-
-    [:octicons-arrow-right-24: Command builder](command-builder.md)
-
--   :material-lightbulb-on-outline: **Understand the model**
+-   :material-lightbulb-on-outline: **How Garuda works**
 
     ---
 
     Runtimes, workspaces, modes, and sessions in one page.
 
-    [:octicons-arrow-right-24: How Garuda works](how-garuda-works.md)
-
--   :material-lifebuoy: **Something went wrong?**
-
-    ---
-
-    Common install, key, and workspace problems.
-
-    [:octicons-arrow-right-24: Troubleshooting](../reference/troubleshooting.md)
+    [:octicons-arrow-right-24: Concepts](how-garuda-works.md)
 
 </div>
