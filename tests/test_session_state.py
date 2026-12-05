@@ -220,3 +220,13 @@ def test_the_dashboard_row_carries_the_four_fields(tmp_path):
     assert row["state"]["outcome"] == "failed"
     assert row["crashed"] is False and row["state_label"] == "failed"
     assert row["status"] == "failed"
+
+
+@pytest.mark.parametrize("field, value", [("verification", "unavailable"),
+                                          ("self_check", "passed")])
+def test_a_malformed_stored_part_reads_as_legacy_not_a_crash(field, value):
+    state = {**ss.finished(success=True), field: value}
+    with pytest.raises(ss.SessionStateError):
+        ss.validate(state)
+    effective = ss.effective_state({"status": "completed", "state": state})
+    assert effective["legacy_status"] == "completed"

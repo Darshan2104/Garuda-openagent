@@ -469,6 +469,14 @@ class AcpProcess:
         if self._process.returncode is not None:
             await self._wait_for_stderr()
             raise self._exit_error("agent already exited")
+        if self._reader_task is not None and self._reader_task.done():
+            # The reader stopped (a broken frame, or stdout closed while the
+            # agent kept running): no reply can arrive, so a call without a
+            # deadline would otherwise wait forever.
+            raise AcpProtocolError(
+                f"{method}: the agent's output stream is closed or broken, so no "
+                f"reply can arrive; stderr: {self.stderr_tail[-500:]}"
+            )
         self._next_id += 1
         call_id = self._next_id
         loop = asyncio.get_running_loop()
