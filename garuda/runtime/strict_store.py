@@ -218,18 +218,20 @@ def write_document(path: Path, document: dict) -> None:
     tmp = path.parent / f".{path.name}.{os.getpid()}.{uuid.uuid4().hex}.tmp"
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | _NOFOLLOW, 0o600)
     try:
-        remaining = memoryview(json.dumps(document, indent=2, sort_keys=True).encode("utf-8"))
-        while remaining:
-            written = os.write(fd, remaining)
-            if written <= 0:
-                raise OSError(errno.EIO, "document write made no progress")
-            remaining = remaining[written:]
-        os.fsync(fd)
-    finally:
-        os.close(fd)
-    try:
+        try:
+            remaining = memoryview(json.dumps(document, indent=2, sort_keys=True).encode("utf-8"))
+            while remaining:
+                written = os.write(fd, remaining)
+                if written <= 0:
+                    raise OSError(errno.EIO, "document write made no progress")
+                remaining = remaining[written:]
+            os.fsync(fd)
+        finally:
+            os.close(fd)
         os.replace(tmp, path)
-    except OSError:
+    except BaseException:
+        # Any failure (a short write, fsync, replace or an unserializable value)
+        # leaves no temporary file behind.
         with contextlib.suppress(OSError):
             os.unlink(tmp)
         raise

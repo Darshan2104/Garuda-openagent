@@ -59,13 +59,16 @@ def validate(state: dict) -> dict:
     if work == "stopped" and outcome not in ("cancelled", "refused"):
         raise SessionStateError("stopped work ends cancelled or refused")
     verification = state.get("verification") or {}
+    if not isinstance(verification, dict):
+        raise SessionStateError("verification must be a mapping")
     status = verification.get("status")
     if status not in VERIFICATION:
         raise SessionStateError(f"verification must be one of {VERIFICATION}, got {status!r}")
     if status in ("passed", "failed") and not verification.get("authority"):
         raise SessionStateError("a passed or failed verification must name its authority")
     self_check = state.get("self_check")
-    if self_check is not None and self_check.get("status") not in SELF_CHECK:
+    if self_check is not None and (not isinstance(self_check, dict)
+                                   or self_check.get("status") not in SELF_CHECK):
         raise SessionStateError(f"self_check must be one of {SELF_CHECK}")
     return state
 

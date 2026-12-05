@@ -625,3 +625,20 @@ async def test_acp_startup_failure_transfers_clean_workspace_to_native(tmp_path,
         "codex",
         "native",
     ]
+
+
+def test_task_regexes_keep_their_case_and_path_globs_match_any_case(tmp_path):
+    # Lower-casing a pattern changes it (`\D` becomes `\d`, `^Fix` never
+    # matches "Fix ..."); globs are lower-cased, so the paths they match are too.
+    (tmp_path / "Sources").mkdir()
+    (tmp_path / "Sources" / "App.swift").write_text("x\n", encoding="utf-8")
+    traits = selection.detect_repo_traits(tmp_path)
+    request = _request(task="Fix issue 12")
+    for pattern, expected in ((r"^Fix", True), (r"^\D+\d+$", True), (r"^fix", False)):
+        rule = _rules({"id": "rx", "priority": 1, "runtime": "codex",
+                       "when": {"task_regex": pattern}})[0]
+        assert rule.task_regexes == (pattern,)
+        assert selection.rule_matches_request(rule, request, traits)[0] is expected, pattern
+    rule = _rules({"id": "g", "priority": 1, "runtime": "codex",
+                   "when": {"path_globs": ["Sources/*.swift"]}})[0]
+    assert selection.rule_matches_request(rule, request, traits)[0] is True
