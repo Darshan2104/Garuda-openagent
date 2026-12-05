@@ -6390,6 +6390,8 @@ close raises before this step and claims nothing. Ownership and
 stored as `workspace_delta_error`, never raised. Session `status` settling is
 not changed here.
 
+## 2026-12-05: An ACP role accepts an agent that drops its inherited output schema (#929)
+
 The ACP admission check (`role_agent.acp_unsupported`) refuses `output.schema`
 only when a schema is in effect (`resolved.output_schema is not None`), not
 whenever the leaf is present (#929, follow-up to #656 / PR #911). An agent that
