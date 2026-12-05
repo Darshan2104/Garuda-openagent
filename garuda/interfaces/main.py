@@ -1069,7 +1069,18 @@ def run_init(args) -> int:
             print(f"Error: init.model_unused: --model names {', '.join(unused)}, not a harness "
                   f"init found (found: {', '.join(found) or 'none, so only native'})", file=sys.stderr)
             return 2
-        doc, lines = init_proposal(catalog, models=models)
+        try:  # the current file says whether a confinement image is configured
+            existing = gy.load_file(gy.user_path())
+        except gy.GarudaConfigError:
+            existing = None
+        doc, lines = init_proposal(catalog, models=models, existing=existing)
+        used = sorted({role.get("harness") for role in (doc.get("roles") or {}).values()} - {None})
+        idle = sorted(set(models) - set(used))
+        if idle:
+            # Found but given no role (every role is on Claude when it is installed).
+            print(f"Error: init.model_unused: --model names {', '.join(idle)}, which no proposed "
+                  f"role uses (roles use: {', '.join(used)})", file=sys.stderr)
+            return 2
         target = gy.user_path()
     text = gy.dump(doc)
     print(f"[garuda] proposed {target}:")
