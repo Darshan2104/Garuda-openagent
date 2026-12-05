@@ -86,6 +86,23 @@ async def test_a_rule_probes_only_its_target_and_reuses_the_result(tmp_path, sen
     assert oct((home / "cache" / "runtime-probes.json").stat().st_mode & 0o777) == "0o600"
 
 
+@pytest.mark.parametrize("at", [None, "yesterday", [1], True])
+async def test_a_damaged_probe_cache_entry_is_stale_not_a_crash(tmp_path, sentinels, at):
+    """An entry whose ``at`` is not a number once raised a raw TypeError or
+    ValueError from every probe-caching run instead of probing again."""
+    import json
+
+    home, probed = sentinels
+    cache = home / "cache" / "runtime-probes.json"
+    cache.parent.mkdir()
+    cache.write_text(json.dumps({"damaged": {"at": at, "record": {}}}))
+
+    assert await _run(tmp_path, "--runtime", "pi") == "pi"
+
+    assert probed() == ["pi-acp"]
+    assert "damaged" not in json.loads(cache.read_text())
+
+
 async def test_listing_runtimes_still_probes_every_runtime(tmp_path, sentinels):
     _, probed = sentinels
 

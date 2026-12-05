@@ -78,7 +78,12 @@ def _norm(value: object) -> str:
     return str(enum_value or "")
 
 
-def _norm_set(values: object, *, where: str) -> tuple[str, ...]:
+def _norm_set(values: object, *, where: str, lower: bool = True) -> tuple[str, ...]:
+    """Deduplicated non-empty strings, lower-cased unless ``lower`` is false.
+
+    A regular expression keeps its case: lower-casing changes what it means
+    (``\\D`` becomes ``\\d``, ``^Fix`` stops matching "Fix ...").
+    """
     if values is None:
         return ()
     if isinstance(values, str):
@@ -89,7 +94,7 @@ def _norm_set(values: object, *, where: str) -> tuple[str, ...]:
     for entry in values:
         if not isinstance(entry, str) or not entry:
             raise SelectionError(f"{where}: entries must be non-empty strings")
-        lowered = entry.lower()
+        lowered = entry.lower() if lower else entry
         if lowered not in out:
             out.append(lowered)
     return tuple(out)

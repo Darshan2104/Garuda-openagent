@@ -415,6 +415,14 @@ def _write_probe_cache(path: Path, data: dict) -> None:
         logger.debug("Could not write the runtime probe cache %s", path, exc_info=True)
 
 
+def _cache_fresh(entry: Any, now: float, ttl: float) -> bool:
+    """Whether a probe-cache entry was recorded within ``ttl``; a damaged one is stale."""
+    at = entry.get("at") if isinstance(entry, dict) else None
+    if isinstance(at, bool) or not isinstance(at, (int, float)):
+        return False
+    return 0 <= now - at < ttl
+
+
 def _cached_inspect(
     manifest, run: Callable[..., ProbeResult], timeout: float, ttl: float
 ) -> DiscoveredRuntime:
@@ -435,7 +443,7 @@ def _cached_inspect(
     cache = _read_probe_cache(path)
     now = time.time()
     entry = cache.get(key)
-    if isinstance(entry, dict) and 0 <= now - float(entry.get("at", 0)) < ttl:
+    if _cache_fresh(entry, now, ttl):
         try:
             fields = dict(entry["record"])
             fields["auth"] = AuthStatus(fields["auth"])
@@ -459,11 +467,7 @@ def _cached_inspect(
         "login_flow": record.login_flow,
         "login_instructions": record.login_instructions,
     }
-    fresh = {
-        k: v
-        for k, v in cache.items()
-        if isinstance(v, dict) and 0 <= now - float(v.get("at", 0)) < ttl
-    }
+    fresh = {k: v for k, v in cache.items() if _cache_fresh(v, now, ttl)}
     fresh[key] = {"at": now, "record": stored}
     _write_probe_cache(path, fresh)
     return record

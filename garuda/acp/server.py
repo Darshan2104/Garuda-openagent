@@ -300,7 +300,8 @@ class AcpServer:
                 result = {"approved": False}
             if result is not None:  # session/approve may already have answered it
                 approval_id = event.payload.get("approval_id", "")
-                approved = bool(result.get("approved", False))
+                # Only JSON `true` approves; "false", "no" or 1 must not.
+                approved = result.get("approved") is True
                 try:
                     await runtime.permission_response(
                         approval_id=approval_id, allow=approved,
@@ -335,15 +336,16 @@ class AcpServer:
         approval_id = params.get("approvalId", "")
         if not approval_id:
             raise AcpProtocolError("session/approve needs an approvalId")
+        approved = params.get("approved") is True  # fail closed on a non-boolean
         await runtime.permission_response(
-            approval_id=approval_id, allow=bool(params.get("approved", False)),
+            approval_id=approval_id, allow=approved,
             **({"digest": params["request_digest"]} if "request_digest" in params else {}),
         )
         future = self._permission_requests.get((params.get("sessionId", ""), approval_id))
         if future is not None and not future.done():
             future.set_result(None)
         if call_id is not None:
-            await self._reply(call_id, {"approved": bool(params.get("approved", False))})
+            await self._reply(call_id, {"approved": approved})
 
     def session_count(self) -> int:
         return len(self._sessions)
