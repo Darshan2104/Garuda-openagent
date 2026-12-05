@@ -6320,7 +6320,9 @@ in-repo caller prints it.
 
 After `garuda runtime handoff --confirm`, a delivered turn and a clean target
 close set the session to `status: completed`, `verified: false`,
-`state: finished(success=True)`. This happens whatever the native source's own
+`state: finished(success=True)`, provided its workspace delta was recorded or
+is not attributable; an evidence failure settles `failed` instead (see the
+#928 entry). This happens whatever the native source's own
 result was. A source that had ended `success` also reads `completed` and
 unverified, because the target has acted since any earlier verification. The
 source's terminal facts (status, outcome, any stop reason or error code, and
@@ -6404,3 +6406,48 @@ Two values change: serve `status` now reports `null` (was `false`) for a
 cancelled job, refining the #657 entry's "`null` until done", and the dashboard
 now reports `false` (was `null`) for a job whose runner raised. Serve `result`
 is unchanged and still reports `success: false` for a cancelled job.
+
+## 2026-12-05: An ACP flow step reports its role's inert consult grant (#927)
+
+Flow steps still attach no consult host, so a role's `consult` targets can't be
+used there. `plan_role` now carries them as `RolePlan.consult_targets` (outside
+`record()`; the digest already hashed `spec.consult`), and both flow launchers
+(in-process `_acp` and the owned worker) pass them to `run_acp_task` as the
+explicit `consult_unattached` keyword. After start, `run_acp_task` records
+`consult_exposure: {exposed: false, code: consult.transport_unsupported, reason:
+"flow steps do not attach a consult host"}` through
+`handshake.record_unattached`, which reuses `record_exposure`. The reason is
+always the flow-step reason, even for a confined step, and nothing is printed
+there (an owned worker's stderr stays clean). `flow run` and `flow show` read it
+back from each receipt's step session (and parallel members'), so the grant is
+reported once per attempt with no receipt schema change. Consulting from flow
+steps remains a separate feature; no `AcpConsultHost` is built for a step.
+
+## 2026-12-05: An ACP role accepts an agent that drops its inherited output schema (#929)
+
+The ACP admission check (`role_agent.acp_unsupported`) refuses `output.schema`
+only when a schema is in effect (`resolved.output_schema is not None`), not
+whenever the leaf is present (#929, follow-up to #656 / PR #911). An agent that
+drops an inherited schema with `output: {schema: null}` is accepted on an
+external harness. `ResolvedAgent.leaves` still records the null override, since
+inheritance, provenance, `garuda agent show` and digests rely on it.
+
+close records no evidence and claims nothing. An evidence failure is reported,
+never raised; since #928 it settles the session `failed` (see that entry).
+
+
+## 2026-12-05: A handoff whose workspace evidence fails settles `failed` (#928)
+
+`garuda runtime handoff --confirm` now records the session's workspace delta
+after the target closes cleanly and **before** settling the session, as
+`run_acp_task` records its delta before its settle. When recording raises, the
+session settles `status: failed`, `verified: false`,
+`state: finished(success=False)`, `workspace_delta_error: <ExcType>`, with
+final message `Handoff failed: authoritative workspace delta could not be
+recorded (<ExcType>).` (the wording native `run`/`chat` use). A
+non-attributable delta is not an error, so it settles `completed`, matching
+`run --runtime`. The status, the error and `target_state: closed` ride in the
+same `record_handoff` write, and `handoff.source_outcome` is kept in both
+cases. Ownership and the transaction are unchanged; the failure is printed,
+never raised, and the command still exits 0 because the handoff itself is
+durable.

@@ -107,11 +107,13 @@ def _check_native_model(plan: RolePlan, resolved):
 
 
 def acp_unsupported(resolved) -> list[tuple[str, str]]:
-    """``[(field, why)]`` for every explicit or inherited request an ACP role cannot honour."""
+    """``[(field, why)]`` for every explicit or inherited request in effect an ACP role cannot honour."""
     found: list[tuple[str, str]] = []
     for path in sorted(resolved.leaves):
         if path in ACP_SUPPORTED or path in ("name", "description") or path not in agent_spec.FIELDS:
             continue  # supported, or identity text rather than a setting
+        if path == "output.schema" and resolved.output_schema is None:
+            continue  # cleared with null: no schema is in effect (#929)
         found.append((path, _HINTS.get(path, "an external harness has its own")))
     if own_instructions(resolved)[1]:
         found.append(("instructions.mode", _HINTS["instructions.mode"]))

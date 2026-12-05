@@ -122,6 +122,9 @@ class RolePlan:
     #: ``approvals.allow``: shell-command patterns an unattended flow step of this role
     #: may run without a person (#861, :mod:`garuda.acp.allow_list`); empty for none.
     approvals_allow: tuple[str, ...] = ()
+    #: The role's granted ``consult`` targets. A flow step attaches no consult host, so it
+    #: uses them only to report the grant as inert (#927); empty for none.
+    consult_targets: tuple[str, ...] = ()
 
     #: Start-time trusted alias/disablement evidence, never persisted or compared.
     #: Review preflight uses this same non-executing registry as role resolution.
@@ -204,6 +207,7 @@ def plan_role(resolved, catalog) -> RolePlan | None:
         provenance={k: resolved.provenance[k] for k in keys},
         harness=resolved.config.get("harnesses", {}).get(spec["harness"], {}),
         approvals_allow=tuple((spec.get("approvals") or {}).get("allow", ())),
+        consult_targets=tuple(spec.get("consult", ())),
     )
     harness_mode(plan)  # a mode the role may not use refuses before anything starts
     return plan

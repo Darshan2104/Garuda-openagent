@@ -140,6 +140,41 @@ def test_an_acp_refusal_lists_a_final_output_schema_once_with_the_native_only_hi
     assert "an external harness has its own" not in message
 
 
+def _schema_family(ws):
+    schemas = ws / ".agent" / "agents" / "schemas"
+    schemas.mkdir(parents=True)
+    (schemas / "result.json").write_text(json.dumps(
+        {"type": "object", "properties": {"ok": {"type": "boolean"}}, "required": ["ok"]}))
+    agent(ws, "base", "output: {schema: schemas/result.json}\n")
+    agent(ws, "child", "extends: base\n")
+    agent(ws, "cleared", "extends: base\noutput: {schema: null}\n")
+
+
+def test_an_inherited_output_schema_is_refused_once_on_acp(ws):  # #929
+    _schema_family(ws)
+    with pytest.raises(RoleRefused) as caught:
+        role_agent.bind(plan("child", "acp"), str(ws))
+    message = str(caught.value)
+    assert caught.value.code == "agent.field_unsupported"
+    assert message.count("output.schema") == 1
+    assert "output.schema (a final-output schema is enforced only on native runs)" in message
+
+
+def test_an_output_schema_cleared_with_null_is_accepted_on_acp(ws):  # #929
+    _schema_family(ws)
+    assert AgentSpec.load("cleared", str(ws)).resolved().output_schema is None
+    bound = role_agent.bind(plan("cleared", "acp"), str(ws))
+    assert bound.agent_digest
+
+
+def test_a_native_run_keeps_or_drops_the_schema_as_declared(ws):  # #929
+    _schema_family(ws)
+    cleared = role_agent.bind(plan("cleared", "native"), str(ws))
+    child = role_agent.bind(plan("child", "native"), str(ws))
+    assert cleared.agent_spec.resolved().output_schema is None
+    assert isinstance(child.agent_spec.resolved().output_schema, dict)
+
+
 def test_an_inherited_unsupported_field_refuses_but_native_defaults_are_not_expanded(ws):
     agent(ws, "child", "extends: garuda/explore\ninstructions: {text: Look closely.}\n")
     with pytest.raises(RoleRefused) as caught:  # explore declares tools, limits and more
