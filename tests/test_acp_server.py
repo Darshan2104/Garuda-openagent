@@ -636,6 +636,85 @@ async def test_permission_request_roundtrip_streams_mid_turn():
     assert decode_frame(sent[-1])[0]["result"]["sessionId"] != session_id
 
 
+class _RecordingApprovalRuntime:
+    """Asks one approval per prompt and records the answer it is given."""
+
+    runtime_id = "approval"
+
+    def __init__(self):
+        self.answers: list[bool] = []
+        self._answered = asyncio.Event()
+        self._events = []
+
+    async def start(self, *, task, session_id=None):
+        self._session_id = session_id
+
+    async def prompt(self, text):
+        from garuda.runtime.events import RuntimeEvent, RuntimeEventKind
+
+        self._events.append(RuntimeEvent(
+            kind=RuntimeEventKind.APPROVAL_REQUEST, session_id=self._session_id,
+            turn=1, seq=0, payload={"approval_id": "a1", "action": text}))
+        await self._answered.wait()
+        return 1
+
+    async def permission_response(self, *, approval_id, allow):
+        self.answers.append(allow)
+        self._answered.set()
+
+    async def poll_events(self, cursor):
+        return self._events[cursor:], len(self._events)
+
+    async def cancel(self, *, reason=""):
+        self._answered.set()
+
+    async def close(self):
+        self._answered.set()
+
+
+@pytest.mark.parametrize("approved", ["false", "no", 1, {"x": 1}, None])
+@pytest.mark.parametrize("path", ["request_permission", "session/approve"])
+async def test_only_json_true_approves_a_permission_request(path, approved):
+    """A truthy non-boolean answer (\"false\" included) once approved: fail closed."""
+    runtime = _RecordingApprovalRuntime()
+    sent: list[bytes] = []
+
+    async def _send(frame: bytes) -> None:
+        sent.append(frame)
+
+    async def _make(session_id: str):
+        return runtime
+
+    server = AcpServer(_make, _send)
+    await server.handle({"jsonrpc": "2.0", "id": 1, "method": "initialize",
+                         "params": {"protocolVersion": ACP_VERSION}})
+    await server.handle({"jsonrpc": "2.0", "id": 2, "method": "session/new", "params": {}})
+    session_id = decode_frame(sent[-1])[0]["result"]["sessionId"]
+    prompt_task = asyncio.create_task(server.handle({
+        "jsonrpc": "2.0", "id": 3, "method": "session/prompt",
+        "params": {"sessionId": session_id, "prompt": [{"type": "text", "text": "rm"}]},
+    }))
+    request = None
+    for _ in range(200):
+        await asyncio.sleep(0.01)
+        request = next((m for m in (decode_frame(f)[0] for f in sent)
+                        if m.get("method") == "session/request_permission"), None)
+        if request:
+            break
+    assert request is not None
+    if path == "request_permission":
+        await server.handle({"jsonrpc": "2.0", "id": request["id"],
+                             "result": {"approved": approved}})
+    else:
+        await server.handle({"jsonrpc": "2.0", "id": 4, "method": "session/approve",
+                             "params": {"sessionId": session_id, "approvalId": "a1",
+                                        "approved": approved}})
+        reply = next(decode_frame(f)[0] for f in sent if decode_frame(f)[0].get("id") == 4)
+        assert reply["result"] == {"approved": False}
+    await asyncio.wait_for(prompt_task, 5)
+    assert runtime.answers == [False]
+
+
 @pytest.mark.parametrize("frame", [
     b"not-framed\r\n\r\n{}",
     encode_frame({"jsonrpc": "2.0", "id": 1, "method": "initialize",
