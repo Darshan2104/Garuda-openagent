@@ -2112,6 +2112,16 @@ def run_flow(args) -> int:
               f"{pause.flow_session}` continues it.", file=sys.stderr, flush=True)
 
     waits = {"wait_for_quota": True, "on_quota_wait": quota_waiting}
+    # Receipts carry no run id, so the attempts recorded before this resume are
+    # what marks a line "(earlier run)" (#661). Cosmetic: a bad store is resume's
+    # to report, so a read error here leaves the set empty.
+    earlier: set = set()
+    if args.flow_command == "resume":
+        try:
+            earlier = {(r.get("step"), r.get("attempt"))
+                       for r in engine.receipts(store, args.flow_session)}
+        except (OSError, ValueError):
+            earlier = set()
     try:
         service = FlowExecutionService(store)
         if args.flow_command == "resume":
@@ -2145,7 +2155,9 @@ def run_flow(args) -> int:
         return 2
     result = outcome.flow
     for receipt in result.receipts:
-        print(f"[garuda] {receipt['step']}: {receipt['status']}")
+        mark = " (earlier run)" if (receipt.get("step"), receipt.get("attempt")) in earlier else ""
+        print(f"[garuda] {receipt['step']} (attempt {receipt.get('attempt', '?')}){mark}: "
+              f"{receipt['status']}")
     review = outcome.review
     if review:
         print(f"[garuda] {review['status']} after {review['rounds']} round(s) "

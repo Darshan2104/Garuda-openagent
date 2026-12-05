@@ -144,8 +144,8 @@ garuda flow show FLOW_ID
 ```
 
 ```text
-[garuda] scout: done
-[garuda] plan: done
+[garuda] scout (attempt 1): done
+[garuda] plan (attempt 1): done
 {"flow_session": "1bf42dd5-db56-4259-86cd-407166a70cd7", "state": "completed"}
 
 flow plan-only: completed
@@ -260,7 +260,9 @@ sequenceDiagram
   saved build candidate and must still approve it. Other unresolved reviews
   stop with `flow.review_unresolved`. Once the protected check phase has a
   durable intent, resume only reconciles records and reports incomplete or
-  uncertain publication.
+  uncertain publication. `flow run` and `flow resume` print one line per
+  attempt, such as `[garuda] build (attempt 2): done`; after a resume, attempts
+  recorded before that command are marked `(earlier run)`.
 
 !!! warning "Native roles in flows: two current limitations"
     - A native step's output is the summary it passes to `task_complete`, so
