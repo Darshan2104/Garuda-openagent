@@ -6498,7 +6498,8 @@ durable.
 ## 2026-12-06: Bytecode caches in review packets; interrupted flows; usage settle
 
 - A review packet lists every changed path except Python bytecode caches
-  (`*.pyc`, `*.pyo`): `changed.bytecode_caches.count` counts them, `total` and
+  (`*.pyc`, `*.pyo` directly inside `__pycache__/`; a `.pyc` anywhere else is
+  importable without its source, so it stays listed): `changed.bytecode_caches.count` counts them, `total` and
   `complete` still account for them, and diff excerpts cover the listed files.
   The block is present only when there are some, so other packets and their
   digests are unchanged; the digest binds the count as shown. Any other file,

@@ -250,15 +250,19 @@ PACKET_VERSION = 2
 MAX_PACKET_FILES = 200
 
 
-#: Python bytecode caches (``*.pyc``, ``*.pyo``; CPython writes them under ``__pycache__/``
-#: whenever code runs). Generated, never source: a review packet counts them instead of
-#: listing them. Any other file, even one inside ``__pycache__/``, stays listed.
+#: Python bytecode caches: ``*.pyc``/``*.pyo`` files directly inside a ``__pycache__/``
+#: directory, where CPython writes them whenever code runs. Generated, never source: a
+#: review packet counts them instead of listing them. Any other file stays listed, even
+#: one inside ``__pycache__/`` and above all a ``*.pyc`` anywhere else: a sourceless
+#: ``module.pyc`` beside the code is importable, so it is reviewed like source.
 BYTECODE_SUFFIXES = (".pyc", ".pyo")
 
 
 def bytecode_cache(path) -> bool:
-    """Whether ``path`` is a Python bytecode cache file (:data:`BYTECODE_SUFFIXES`)."""
-    return str(path).lower().endswith(BYTECODE_SUFFIXES)
+    """Whether ``path`` is a bytecode cache file inside ``__pycache__/`` (:data:`BYTECODE_SUFFIXES`)."""
+    parts = str(path).replace("\\", "/").split("/")
+    return (len(parts) >= 2 and parts[-2] == "__pycache__"
+            and parts[-1].lower().endswith(BYTECODE_SUFFIXES))
 
 
 def source_paths(changed: list | None) -> list | None:
@@ -340,7 +344,7 @@ def build_packet(*, task: str, step: dict, reviewer: dict, spec: dict, candidate
                     "status": "unknown" if changed is None else "recorded",
                     **({"bytecode_caches": {
                         "count": bytecode,
-                        "note": "Python bytecode caches (*.pyc, *.pyo, usually under "
+                        "note": "Python bytecode caches (*.pyc, *.pyo inside "
                                 "__pycache__/) changed; they are generated when code runs, so "
                                 "they are counted here and not listed or excerpted"}}
                        if bytecode else {})},

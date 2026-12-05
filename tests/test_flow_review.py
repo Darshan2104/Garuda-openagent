@@ -1266,7 +1266,7 @@ def test_bytecode_caches_are_counted_not_listed_and_the_digest_binds_the_count()
                 candidate={"workspace_version": "v1"}, reviewer_plan=None, no_edits=True)
     sources = ["calc.py", "__pycache__/notes.txt"]
     bytecode = ["__pycache__/calc.cpython-312.pyc", "pkg/__pycache__/m.cpython-312.opt-1.pyc",
-                "legacy.PYO"]
+                "pkg/__pycache__/legacy.PYO"]
     packet = rv.build_packet(**base, changed=sources + bytecode, changed_total=5)
     # A non-bytecode file stays listed even inside __pycache__/; nothing else is hidden.
     assert packet["changed"]["files"] == sources
@@ -1304,3 +1304,17 @@ async def test_the_engine_packet_leaves_out_bytecode_caches_the_step_left(repo):
     digest = "sha256:" + hashlib.sha256(
         json_.dumps(unsigned, sort_keys=True, default=str).encode()).hexdigest()
     assert f'<review-packet digest="{digest}"' in prompt and shown["digest"] == digest
+
+
+def test_only_caches_inside_pycache_are_counted_a_sourceless_pyc_stays_listed():
+    """A ``module.pyc`` beside the code is importable, so it is reviewed like source."""
+    from garuda.flows import review as rv
+
+    assert rv.bytecode_cache("pkg/__pycache__/m.cpython-312.pyc")
+    assert rv.bytecode_cache("__pycache__/m.cpython-312.opt-1.pyo")
+    assert not rv.bytecode_cache("pkg/m.pyc")
+    assert not rv.bytecode_cache("m.pyc")
+    assert not rv.bytecode_cache("pkg/__pycache__/notes.txt")
+    assert not rv.bytecode_cache("pkg/__pycache__/sub/m.pyc")
+    assert rv.source_paths(["a.py", "pkg/__pycache__/a.cpython-312.pyc", "legacy.pyc"]) == [
+        "a.py", "legacy.pyc"]
