@@ -101,7 +101,7 @@ history, so both refuse it with `fork.source_not_native`.
     | `--resume ID` | Continue a saved session (ID, prefix, or `latest`: this project's newest) |
     | `--fork SESSION --fork-at MESSAGE_INDEX` | Context-only fork of a terminal native checkpoint through an inclusive zero-based message index; complete tool batches only, fresh workspace evidence, no file/process restoration. See [example](../use-cases/advanced.md#fork-an-earlier-conversation-context) |
     | `--all-projects` | With `--resume latest` or `--fork latest`, take the newest session from any project |
-    | `--as RUNTIME` | With `--resume`, continue on another runtime: a new linked session started from the resumed session's brief |
+    | `--as RUNTIME` | With `--resume`, continue on another runtime: a new linked session started from the resumed session's brief; does not apply `defaults.role` (pass `--role` to use one) |
     | `--name NAME` | Name the session (unique in the project; defaults to a slug of the task) |
     | `--bg` | Queue the run and return at once; a detached worker waits without a workspace lease. Effective roles use their runtime’s lane; dynamic role fallback refuses. Activated or ambiguous worker death retains capacity pending cleanup. On an ACP runtime named by the role or `--runtime`, or selected by trusted routing (a rule or `default_runtime`), `--max-turns`, an invalid `--deadline-sec` and the spend caps are refused at admission, as in the foreground. When an enabled runtime classifier would choose, the worker refuses instead and settles the session as `refused` with `background_refusal: run.acp_limit_unenforceable`. Prints the session id |
     | `--no-edits` | Run with read-only permissions and withhold output if the workspace changed (exit 3). ACP runs require Docker confinement |
@@ -153,7 +153,7 @@ history, so both refuse it with `fork.source_not_native`.
     | `--deadline-sec N` | Wall-clock budget; the agent paces itself and reserves turns to finish. On an ACP runtime the turn is cancelled when it runs out and the session fails with `run.deadline_exceeded` |
     | `--max-run-tokens N` | Token budget (N ≥ 1) shared by the whole native run tree (main, auxiliary, collection worker, rigorous plan/critic and subagent calls); calls reserve before sending. Refused on an ACP runtime |
     | `--max-run-cost-usd X` | Stop admitting calls once reported spend reaches X (finite, > 0); unreported cost stops admission unless `--max-run-tokens` is set. Refused on an ACP runtime |
-    | `--json` | Print JSONL events to stdout. Disables native live text. ACP summaries and errors go to stderr; an ACP payload that is not strict JSON is coerced (non-finite numbers become `null`, other values strings, keys named as `json.dumps` names them) and marked `payload_coerced` |
+    | `--json` | Print JSONL events to stdout, each with its full payload. Disables native live text. ACP summaries and errors go to stderr; an ACP payload that is not strict JSON is coerced (non-finite numbers become `null`, other values strings, keys named as `json.dumps` names them) and marked `payload_coerced` |
     | `--no-stream` | Disable live assistant and subagent previews in a terminal; pipes automatically use ordinary output |
     | `--quiet` | Print the native final message without startup notices or live output |
     | `--trajectory PATH` | Also save the run's events to a JSONL file; for an external harness, the trail Garuda recorded (event kinds, turns, request digests) |
@@ -296,6 +296,15 @@ isolation boundary.
 
 `garuda run --runtime <id>` starts a trusted ACP catalog entry. A handoff without
 `--confirm` is a preview; a confirmed handoff transfers session ownership.
+
+Without `--json`, an ACP run prints readable lines: the agent's streamed reply
+joined into text per turn, `[thought]` summaries, one `[tool] <title> (<kind>,
+<status>)` line per tool call and one per status update, `[diff] <path> (+N -M)`
+for each file edit, `[approval]`, `[usage]`, `[lifecycle]` and `[error]` lines.
+Tool output and diff text are never printed there, and internal updates
+(prompt digests, available commands, session info) are omitted. `--json`
+prints every normalized event in full, diff text and tool output included; the
+persisted session events are the same either way.
 
 ACP completion means the harness ended its turn, not that Garuda verified the
 result. See [External harnesses](../guides/external-harnesses.md) for discovery,
