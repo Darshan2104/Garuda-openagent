@@ -1458,6 +1458,15 @@ def _apply_role(args, resolved, catalog):
             raise RoleRefused("role.mode_needs_role",
                               "--harness-mode applies to a role; select one with --role")
         return None
+    continuation = getattr(args, "as_runtime", None)
+    if continuation and getattr(args, "resume", None):
+        # With --as, only an explicit --role yields a plan (#654); it must name a role on the
+        # continuation's harness, or the banner, meta and options would describe another one.
+        target = catalog.registry.get(continuation).runtime_id
+        if target != plan.runtime_id:
+            raise RoleRefused("config.conflict",
+                              f"--as {target} contradicts role {plan.role} ({plan.runtime_id}); "
+                              "drop --role or name a role on that harness")
     if requested_mode:
         from dataclasses import replace
 
@@ -1475,7 +1484,6 @@ def _apply_role(args, resolved, catalog):
     # the plan's identity; an external harness gets only what it can honour, or a refusal.
     agent_name = getattr(args, "agent", None)
     agent_file = getattr(args, "agent_file", None)
-    continuation = getattr(args, "as_runtime", None)
     if (plan.kind == "acp" and (agent_name is not None or agent_file is not None)
             and continuation and getattr(args, "resume", None)
             and catalog.registry.get(continuation).kind.value == "native"):

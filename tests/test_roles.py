@@ -1175,8 +1175,8 @@ def test_native_cli_agent_still_applies_with_a_role(tmp_path, monkeypatch, capsy
 def test_native_continuation_uses_native_agent_selection(fake_acp, monkeypatch, capsys):
     import garuda.model.factory as factory
 
-    _user_file("version: 1\nroles: {coder: {harness: fakecfg}}\n")
-    code, out = _run(monkeypatch, capsys, fake_acp, "--role", "coder", "--name", "source")
+    _user_file("version: 1\nroles: {coder: {harness: native}}\n")
+    code, out = _run(monkeypatch, capsys, fake_acp, "--runtime", "fakecfg", "--name", "source")
     assert code == 0, out
     definition = fake_acp / "careful.yaml"
     definition.write_text("version: 1\ninstructions: {mode: replace, text: BOUND-SOURCE-A}\n"
@@ -1211,6 +1211,49 @@ def test_resume_as_another_harness_skips_the_default_role(fake_acp, monkeypatch,
     assert "[garuda] role " not in out
     (meta,) = [m for m in SessionStore().list_sessions() if m.get("name") != "source"]
     assert "role" not in meta
+
+
+def test_resume_as_refuses_a_role_on_another_harness(fake_acp, monkeypatch, capsys):
+    # #654 follow-up: `--resume S --as R --role X` must not run X's options on R.
+    _prove(monkeypatch)
+    settings = Path(os.environ["GARUDA_GLOBAL_SETTINGS"])
+    settings.write_text(settings.read_text() + "  - runtime_id: fakeb\n    kind: acp\n"
+                        "    command: [fake-acp-shim]\n    version: '1'\n    setup: shim\n")
+    _user_file(ROLE.format(model="fake-large") + "  other: {harness: fakeb}\n")
+    code, out = _run(monkeypatch, capsys, fake_acp, "--role", "coder", "--name", "source")
+    assert code == 0, out
+
+    code, out = _run(monkeypatch, capsys, fake_acp, "--resume", "source", "--as", "fakeb",
+                     "--role", "coder")
+
+    assert code != 0
+    assert "config.conflict" in out and "fakeb" in out and "fakecfg" in out
+    assert "[garuda] role " not in out
+    assert [m.get("name") for m in SessionStore().list_sessions()] == ["source"]
+
+    code, out = _run(monkeypatch, capsys, fake_acp, "--resume", "source", "--as", "fakeb",
+                     "--role", "other")
+
+    assert code == 0, out
+    assert "[garuda] role other: fakeb" in out
+    (meta,) = [m for m in SessionStore().list_sessions() if m.get("name") != "source"]
+    assert meta["role"]["adapter"]["runtime_id"] == "fakeb"
+
+
+def test_resume_as_native_refuses_a_role_on_an_acp_harness(fake_acp, monkeypatch, capsys):
+    import garuda.model.factory as factory
+
+    monkeypatch.setitem(factory._registry, "litellm", lambda *_a, **_kw: NativeRoleCapture())
+    _user_file("version: 1\nroles: {coder: {harness: fakecfg}}\n")
+    code, out = _run(monkeypatch, capsys, fake_acp, "--role", "coder", "--name", "source")
+    assert code == 0, out
+
+    code, out = _run(monkeypatch, capsys, fake_acp, "--role", "coder", "--resume", "source",
+                     "--as", "native")
+
+    assert code != 0
+    assert "config.conflict" in out and "native" in out and "fakecfg" in out
+    assert len(SessionStore().list_sessions()) == 1
 
 
 @pytest.mark.parametrize("shape", ["unchanged", "named", "inherited", "file"])

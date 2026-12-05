@@ -6217,3 +6217,15 @@ handed to the `--as` harness. It does so through a dedicated
 `resolve(..., default_role=False)` flag rather than `cli_runtime`, so `--as`
 never enters the "--runtime contradicts role" check. An explicit `--role` with
 `--as` behaves as before.
+
+## 2026-12-05: `--resume … --as R --role X` refuses a role on another harness
+
+An explicit `--role` whose harness differs from the `--as` runtime is refused with
+`config.conflict` before anything launches, naming both harnesses; previously the
+run went to the `--as` runtime while the banner, the session's `role` record and
+the role's model/effort options still described the role's own harness. This
+supersedes "An explicit `--role` with `--as` behaves as before" above. The check
+lives in `_apply_role` rather than the "--runtime contradicts role" check, so an
+`--as` alias resolves through the registry before comparison. It applies to
+`--as native` too: a `--role` on an ACP harness with `--as native`, which #679
+let through, is now refused; use a native role or drop `--role`.
