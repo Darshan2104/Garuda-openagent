@@ -179,5 +179,11 @@ def test_diff_timeline_and_recover(ctx, ro_ctx, store):
 
     refused = call(ro_ctx, "/api/runs/s1/recover", method="POST")
     assert refused.status == 503
+    # A missing session is refused in the report, as the read-only preview
+    # refuses it, never a 500.
+    for method in ("GET", "POST"):
+        absent = call(ctx, "/api/runs/abc/recover", method=method)
+        assert absent.status == 200
+        assert payload(absent)["session_id"] == "abc" and payload(absent)["error"]
     missing = call(ctx, "/api/runs/nope/diff")
     assert missing.status == 404

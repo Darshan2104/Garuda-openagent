@@ -4,6 +4,12 @@
 through ACP, move sessions between runtimes, choose runtimes automatically,
 and add a second model.
 
+Sections that start from or run Garuda's own native model loop (handoff from a
+native session, context forks, the collection model, the ACP editor server,
+debugging and code-cell tools, `--mode eval`) need a provider API key; the
+facts line under each says so. The external-harness sections need only the
+vendor CLI and its own login.
+
 !!! danger "External harnesses are not confined by Garuda"
     An external harness runs as **its own process on your machine** with its
     own permissions. Garuda's run modes, permission rules, Docker and sandbox
@@ -157,9 +163,12 @@ garuda run --runtime claude -t "Add type hints to src/utils.py"
 4. When the harness ends its turn, Garuda records the workspace changes and
    stops the process.
 
-`--check`, `--no-edits`, `--name`, `--bg` and `@name` briefs work the same way
-with a harness. `--isolation` and the workspace kinds don't apply: the harness
-works in your checkout. To pin the harness's model and effort, run it as a
+`--check`, `--no-edits`, `--name`, `--bg`, `--isolation worktree` and `@name`
+briefs work the same way with a harness: with `--isolation worktree` the
+harness works in the session's own Git worktree (see
+[Let two tasks edit at once](parallel.md#let-two-tasks-edit-at-once)). The
+workspace kinds (`--workspace-kind docker` and the others) don't apply: the
+harness runs on your machine. To pin the harness's model and effort, run it as a
 [role](teams.md#run-a-task-as-a-role); Garuda sets them before the first prompt
 on adapter versions where that was proven, and refuses otherwise.
 
@@ -182,15 +191,7 @@ records why in the session. The native run then uses your model API key.
 
 ## Hand off a Garuda session to an external harness
 
-Generated context carries redacted evidence: a check such as
-`DB_PASSWORD=example-value pytest tests/test_login.py` appears as
-`[REDACTED:credential] pytest tests/test_login.py` in `current-task.md` and
-`handoff.md`. Failure summaries receive the same treatment, including
-`AWS_SECRET_ACCESS_KEY`/`HF_TOKEN` assignments and standalone `hf_`/`sk-ant-`
-tokens. A redaction note records the transformation. Unknown secret formats can
-still escape pattern matching; keep credentials out of commands and evidence.
-
-<p class="gd-facts">Changes: session ownership · Preview first, then confirm</p>
+<p class="gd-facts">Changes: session ownership · Preview first, then confirm · Source: a native session (needs a provider API key)</p>
 
 **Use it when** a native session has done the groundwork and you want a
 harness to continue it.
@@ -223,6 +224,14 @@ The handoff package holds bounded task state, evidence references, and the
 workspace changes. It never contains vendor credentials, raw secrets, or the
 full transcript. Add `--workspace DIR` if the session recorded a relative
 path and you're running from somewhere else.
+
+Generated context carries redacted evidence: a check such as
+`DB_PASSWORD=example-value pytest tests/test_login.py` appears as
+`[REDACTED:credential] pytest tests/test_login.py` in `current-task.md` and
+`handoff.md`. Failure summaries receive the same treatment, including
+`AWS_SECRET_ACCESS_KEY`/`HF_TOKEN` assignments and standalone `hf_`/`sk-ant-`
+tokens. A redaction note records the transformation. Unknown secret formats can
+still escape pattern matching; keep credentials out of commands and evidence.
 
 ## Recover or take back a session
 
@@ -263,6 +272,15 @@ task, state, changed files, checks and final answer, never the transcript):
 garuda run --resume latest --as claude -t "Finish the remaining TODOs"
 ```
 
+```text
+[garuda] resuming 7f17ef21 on claude through a brief (continued on another runtime)
+```
+
+`--as` without `--resume` refuses (`session.as_needs_resume`). With `--as`,
+your `defaults.role` is not applied; an explicit `--role` must name a role on
+that same harness, or the run refuses with `config.conflict` (also when the
+role's fallback chain would start another harness instead).
+
 Resuming a session that an external harness ran uses the harness's own
 session reload only on adapter versions where that was proven; otherwise it
 also starts a linked session from the brief. A session whose owner is still
@@ -295,6 +313,8 @@ outside the schema. Older sessions can therefore show `unavailable`; Garuda
 does not infer a cause from event counts or a later quota refusal.
 
 ## Fork an earlier conversation context
+
+<p class="gd-facts">Source: a terminal native session · Needs: a provider API key to run the fork</p>
 
 Use a [collection brief](#add-a-cheaper-model-for-investigation) or a named
 session's brief when you only need findings. Use an explicit fork to continue
@@ -434,7 +454,7 @@ harness. This happens once, before the first prompt. See
 
 ## Add a cheaper model for investigation
 
-<p class="gd-facts">Configured in: <code>~/.agent/settings.yaml</code> · Off by default</p>
+<p class="gd-facts">Configured in: <code>~/.agent/settings.yaml</code> · Off by default · Native loop: needs a provider API key</p>
 
 **Use it when** the main model spends many turns reading and searching, and a
 faster model could gather evidence in parallel.
@@ -478,7 +498,7 @@ they are not prepaid maxima.
 
 ## Use Garuda from an ACP editor
 
-<p class="gd-facts">Garuda acts as the agent side of an ACP session over stdio</p>
+<p class="gd-facts">Garuda acts as the agent side of an ACP session over stdio · Native loop: needs a provider API key</p>
 
 ```bash
 python -m garuda.acp.server --workspace /path/to/workspace
@@ -508,6 +528,8 @@ At EOF, queued replies drain before writer shutdown; a failed or timed-out drain
 returns a nonzero exit code.
 
 ## Debug an agent-launched Python script
+
+<p class="gd-facts">Native loop: needs a provider API key · Workspace: local only</p>
 
 Install `debugpy==1.8.19` into the Python environment running Garuda. Save this
 explicitly selected definition as `.agent/agents/debug-python.yaml`:
@@ -571,7 +593,7 @@ that a fix passes independent acceptance checks.
 
 ## Benchmark and evaluate
 
-<p class="gd-facts">For: measuring Garuda, not day-to-day work</p>
+<p class="gd-facts">For: measuring Garuda, not day-to-day work · Native loop: needs a provider API key</p>
 
 ```bash
 garuda run --mode eval --trajectory run.jsonl -t "Make the failing tests pass"
@@ -583,6 +605,8 @@ paired dual-model reports (`garuda eval dual-model report ...`), see
 [Evaluation](../evaluation/index.md).
 
 ## Run offline incident regressions
+
+<p class="gd-facts">No provider calls or credentials · Runs: scripted model responses</p>
 
 ```bash
 python -m garuda.eval.contract_matrix --incidents --out incident-reports
@@ -599,6 +623,8 @@ See [Evaluation](../evaluation/index.md#offline-incident-evidence) for scope and
 controlled comparisons.
 
 ## Aggregate tool results in a confined Python cell
+
+<p class="gd-facts">Native loop: needs a provider API key · Workspace: Docker, remote Docker or Linux sandbox</p>
 
 Add `code_cell` explicitly to an agent definition; it is absent from default
 and `all` tool selections. The cell is mutating and cannot run in read-only mode.
