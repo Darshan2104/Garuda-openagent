@@ -3,12 +3,13 @@
 ``serve`` and the web dashboard take an agent **name** from a caller. They never
 take a definition: an inline mapping or a file path supplied over HTTP would let
 the caller write the policy it runs under, so those refuse
-(``agent.inline_over_http``). On a restricted ``serve``, an ``agents_dir`` or other
-launch-setting override is refused as ``serve.launch_override_refused``. A name is checked against the operator's allowlist
-(``--allow-agent``, repeatable; unset allows any name the operator's own
-directories define), and the run is capped at the operator's permission ceiling:
-choosing a permissive packaged agent such as ``garuda/harbor`` can lower
-nothing and raise nothing beyond what the operator started the server with.
+(``agent.inline_over_http``). On a restricted ``serve``, an ``agents_dir`` or
+other launch-setting override is refused as ``serve.launch_override_refused``.
+A name is checked against the operator's allowlist (``--allow-agent``,
+repeatable; unset allows any name the operator's own directories define), and
+the run is capped at the operator's permission ceiling: choosing a permissive
+packaged agent such as ``garuda/harbor`` can lower nothing and raise nothing
+beyond what the operator started the server with.
 """
 
 from __future__ import annotations
