@@ -126,6 +126,26 @@ def test_prefixes_and_latest_stay_in_the_project(tmp_path):
     assert store.resolve("abc222") == "abc222"  # a full id always resolves
 
 
+def test_bounded_reference_resolution_finds_a_name_only_in_its_project(tmp_path):
+    """#661: `runtime support --session NAME` selects like `sessions show NAME`."""
+    from garuda.core.session_records import BoundedSessionRecords, RecordError
+
+    a, b = tmp_path / "a", tmp_path / "b"
+    a.mkdir()
+    b.mkdir()
+    store = SessionStore(tmp_path / "sessions")
+    _begin(store, "e4a99e7e-1111", a, name="claude-fix")
+    _begin(store, "f0000000-2222", b, name="other")
+    reader = BoundedSessionRecords(store.root, byte_budget=8 * 1024 * 1024)
+
+    assert reader.resolve_ref("claude-fix", workspace=a) == "e4a99e7e-1111"
+    assert reader.resolve_ref("e4a99e7e", workspace=a) == "e4a99e7e-1111"
+    assert reader.resolve_ref("f0000000-2222", workspace=a) == "f0000000-2222"
+    for workspace in (b, None):  # another project's name, or no project at all
+        with pytest.raises(RecordError, match="missing or ambiguous"):
+            reader.resolve_ref("claude-fix", workspace=workspace)
+
+
 @pytest.mark.parametrize("mode", ["resolve", "resume", "inspection"])
 @pytest.mark.parametrize("marker_kind", ["regular", "missing", "symlink", "dangling", "oversize", "fifo", "directory"])
 def test_name_markers_refuse_unsafe_paths_but_allow_missing_prefix_lookup(tmp_path, mode, marker_kind):

@@ -11,6 +11,7 @@ from garuda.core.events import EventStore
 from garuda.core.loop import DefaultAgent
 from garuda.core.permissions import PermissionEngine
 from garuda.core.rigorous import RigorousAgent
+from garuda.model.config import ConfigError
 from garuda.model.protocol import ModelResponse
 from garuda.model.script_model import ScriptModel
 from garuda.observability.trajectory import read_trajectory
@@ -227,6 +228,12 @@ async def test_project_trust_requires_a_global_boolean_grant(tmp_path, settings,
     project.parent.mkdir()
     project.write_text(yaml.safe_dump({"reminders": {"rules": [_rule()]}}))
     (tmp_path / "a.yaml").write_text("ok")
+    if trust is not False:
+        # A grant that is not a real boolean refuses, naming the key, rather
+        # than being read either way.
+        with pytest.raises(ConfigError, match="trust_project_hooks: must be true or false"):
+            build_hook_registry(tmp_path)
+        return
     result, _, _ = await _run(tmp_path, [_call(path="a.yaml"), ModelResponse(content="done", tool_calls=[])])
     assert not _notes(result.messages) and "reminder.untrusted" in caplog.text
 

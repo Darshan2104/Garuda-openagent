@@ -47,7 +47,7 @@ def _global_settings_diagnostics() -> list[Diagnostic]:
     """Validate global settings with the same loaders/parsers as a run, without execution."""
     from garuda.acp.catalog import load_trusted_disabled, load_trusted_runtime_settings
     from garuda.agents.authority import project_ceiling
-    from garuda.config.agent_home import global_settings_path
+    from garuda.config.agent_home import global_settings_path, trust_flag
     from garuda.config.routing import parse_global_models, parse_model_bindings
     from garuda.lsp.config import parse_language_servers
     from garuda.model.config import parse_collection_policy
@@ -92,6 +92,8 @@ def _global_settings_diagnostics() -> list[Diagnostic]:
             check(f"capacity.{key}" if isinstance(capacity, dict) else "capacity",
                   lambda key=key: configured_ceiling(key, settings))
     check("routing", lambda: parse_global_selection(settings, source=source))
+    for key in ("load_project_tools", "trust_project_hooks"):
+        check(key, lambda key=key: trust_flag(settings, key, located=False))
     models = check("models", lambda: parse_global_models(settings.get("models"), source=source))
     check("model_bindings", lambda: parse_model_bindings(
         settings.get("model_bindings"), models or {}, source=source))
