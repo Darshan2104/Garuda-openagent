@@ -464,9 +464,14 @@ def main() -> int:
         check("nor does its trace's pipeline", not bad, str(bad))
         page.goto(f"{BASE}#/sessions/{FLOW_INTERRUPTED}", wait_until="load")
         page.wait_for_selector("#flow-detail .attempt-stop")
-        check("an interrupted attempt nothing replaced stays a failure",
-              page.locator('#flow-detail .attempt-stop:not([data-state])').count() == 1
-              and page.locator("#flow-detail .attempt .chip-bad").count() == 1)
+        # A SIGTERM or Ctrl-C stop is resumable (`flow.interrupted`), so it reads as a
+        # pause, as `garuda flow show` says, not as a failure.
+        check("an interrupted attempt nothing replaced reads as a resumable pause",
+              page.locator('#flow-detail .attempt-stop[data-state="paused"]').count() == 1
+              and page.locator('#flow-detail .attempt-stop:not([data-state])').count() == 0
+              and page.locator("#flow-detail .attempt .chip-bad").count() == 0
+              and page.locator("#flow-detail .attempt .chip-pause").count() == 1,
+              page.locator("#flow-detail .attempt").first.inner_text())
 
         # --- a flow whose step is not running: no stale live card ----------------------------
         page.goto(f"{BASE}#/sessions/{FLOW_DEAD}", wait_until="load")
