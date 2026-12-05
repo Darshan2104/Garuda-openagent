@@ -1,0 +1,23 @@
+# A coder and an independent reviewer in a loop. Copy to ~/.agent/garuda.yaml (see README.md).
+version: 1
+roles:
+  coder:
+    harness: claude
+    model_id: sonnet
+    permissions: auto
+    approvals:
+      allow: ["python -m pytest*"]
+  reviewer:
+    harness: claude
+    model_id: opus
+    permissions: smart
+    harness_mode: default    # asks before every change; unanswered in a flow, so it cannot edit
+flows:
+  reviewed-build:
+    description: Build, then review; the coder fixes requested changes, up to three rounds in all.
+    steps:
+      - id: build
+        role: coder
+        outputs: [patch]
+        review: {by: reviewer, max_rounds: 2}   # 0-10; 2 means up to 3 build rounds
+      - {id: review, role: reviewer, inputs: [patch], outputs: [review]}
