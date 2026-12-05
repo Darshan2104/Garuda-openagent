@@ -448,3 +448,23 @@ def test_rebase_rejects_directory_aliases_including_unchanged_paths(repo, parent
                                  candidate_tree=candidate, onto_tree=onto)
     assert caught.value.reason == "overlap"
     assert _checkout_state(repo) == before
+
+
+def test_a_timed_out_check_removes_its_container(tmp_path, monkeypatch):
+    # Killing the `docker run` client on a timeout leaves its container running
+    # the check; the container is named so it can be removed.
+    calls = []
+
+    def run(argv, **kwargs):
+        calls.append(list(argv))
+        if argv[1] == "run":
+            raise subprocess.TimeoutExpired(argv, kwargs.get("timeout"))
+        return subprocess.CompletedProcess(argv, 0, b"", b"")
+
+    monkeypatch.setattr(wt.shutil, "which", lambda name: "/usr/bin/docker")
+    monkeypatch.setattr(subprocess, "run", run)
+    outcome = wt._run_check(tmp_path, "sleep 600", IMAGE, 1)
+    assert outcome["timed_out"] is True and outcome["passed"] is False
+    name = calls[0][calls[0].index("--name") + 1]
+    assert name.startswith("garuda-check-")
+    assert calls[1] == ["/usr/bin/docker", "rm", "--force", name]

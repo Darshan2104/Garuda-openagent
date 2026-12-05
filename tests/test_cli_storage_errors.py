@@ -45,3 +45,23 @@ async def test_run_still_propagates_unrelated_errors(tmp_path, monkeypatch):
     args = main.build_parser().parse_args(["run", "--workspace", str(tmp_path), "-t", "x"])
     with pytest.raises(RuntimeError):
         await main.run_task_guarded(args)
+
+
+@pytest.mark.parametrize("failure", ["fsync", "unserializable"])
+def test_a_failed_document_write_leaves_no_temporary_file(tmp_path, monkeypatch, failure):
+    from garuda.runtime import strict_store
+
+    target = tmp_path / "store" / "doc.json"
+    document = {"version": 1}
+    if failure == "fsync":
+        def refuse(fd):
+            raise OSError(5, "disk gone")
+
+        monkeypatch.setattr(strict_store.os, "fsync", refuse)
+        expected = OSError
+    else:
+        document["value"] = object()
+        expected = TypeError
+    with pytest.raises(expected):
+        strict_store.write_document(target, document)
+    assert list(target.parent.iterdir()) == []

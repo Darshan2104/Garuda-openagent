@@ -40,6 +40,7 @@ import shutil
 import subprocess
 import tempfile
 import unicodedata
+import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -226,8 +227,13 @@ def _run_check(directory: Path, command: str, image: str, timeout: float) -> dic
     docker = shutil.which("docker")
     if docker is None:
         raise WorktreeError("integration.no_confined_checker", "Docker is not available")
+    from garuda.workspace.confined_acp import remove_container
+
+    # Named, so a timed-out check can be removed: killing the `docker run`
+    # client does not stop its container, which would go on running the check.
+    name = f"garuda-check-{uuid.uuid4().hex}"
     argv = [
-        docker, "run", "--rm", "--network", "none", "--read-only",
+        docker, "run", "--rm", "--name", name, "--network", "none", "--read-only",
         "--tmpfs", "/tmp:rw,size=256m", "--user", "65534:65534",
         "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
         "-v", f"{directory}:/src:ro", "-w", "/src", image, "sh", "-c", command,
@@ -235,6 +241,7 @@ def _run_check(directory: Path, command: str, image: str, timeout: float) -> dic
     try:
         result = subprocess.run(argv, capture_output=True, timeout=timeout)
     except subprocess.TimeoutExpired:
+        remove_container(docker, name)
         return {"command": command, "exit_code": None, "passed": False, "timed_out": True}
     return {
         "command": command,
