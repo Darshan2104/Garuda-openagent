@@ -513,3 +513,45 @@ def test_flow_definition_digests_without_the_mapping_form_are_unchanged():
     # A literal pin only for a flow this test owns (recorded on main before #817).
     flow = gy.load_text(_CUSTOM_PLAIN)["flows"]["scouts"]
     assert digest(flow) == "ad9777ec0527c2ee3c3712b2cfdd1ce59de4c9c6851388db48e03af51f41d421"
+
+
+# --- refusals found in review: each one used to load, or crash with a raw error ------
+
+
+@pytest.mark.parametrize("text, code, path", [
+    ("version: true\n", "config.unsupported_version", "version"),
+    ("version: 1.0\n", "config.unsupported_version", "version"),
+    *[(f"version: 1\nharnesses:\n  claude: {bad}\n", "config.invalid", "harnesses.claude")
+      for bad in ("0", '""', "[]", "false")],
+    ("version: 1\nroles:\n  ? [a, b]\n  : {harness: claude}\n", "config.invalid", "roles"),
+    ("version: 1\nroles:\n  coder:\n    harness: claude\n    ? {a: 1}\n    : x\n",
+     "config.invalid", "roles.coder"),
+    ("version: 1\n? [a]\n: 1\n", "config.invalid", ""),
+])
+def test_bad_values_and_unhashable_keys_refuse_with_the_path(text, code, path):
+    error = _err(text)
+    assert (error.code, error.path) == (code, path)
+    assert "TypeError" not in str(error)
+
+
+def test_an_empty_harness_entry_still_means_no_options():
+    assert gy.load_text("version: 1\nharnesses:\n  claude:\n")["harnesses"] == {"claude": {}}
+
+
+def test_garuda_yaml_takes_the_same_alias_limit_as_agent_files():
+    from garuda.agents.frontmatter import MAX_ALIASES
+
+    aliases = ", ".join(["*m"] * (MAX_ALIASES + 1))
+    error = _err(f"version: 1\nharnesses:\n  claude: {{allowed_models: &m [a]}}\n"
+                 f"  codex: {{allowed_models: [{aliases}]}}\n")
+    assert "aliases" in str(error)
+
+
+def test_semantic_diff_of_a_new_file_has_no_empty_path_line():
+    after = gy.load_text("version: 1\nroles: {coder: {harness: claude}}\n")
+    assert gy.semantic_diff(None, after) == ["+ version: 1", "+ roles.coder.harness: claude"]
+    assert gy.semantic_diff({}, after) == gy.semantic_diff(None, after)
+    assert gy.semantic_diff(after, {}) == ["- version: 1", "- roles.coder.harness: claude"]
+    # An empty mapping below the top is still a leaf.
+    assert gy.semantic_diff({"version": 1}, {"version": 1, "harnesses": {"claude": {}}}) == [
+        "+ harnesses.claude: {}"]

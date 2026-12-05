@@ -2,12 +2,15 @@
 
 from pathlib import Path
 
+import pytest
+
 from garuda.config.agent_home import (
     global_home_dir,
     resolve_agent_home,
     resolve_agents_dir,
     resolve_agents_dirs,
 )
+from garuda.model.config import ConfigError
 
 
 def test_empty_workspace_has_no_home(tmp_path: Path):
@@ -239,3 +242,22 @@ def test_global_home_falls_back_to_garuda(tmp_path: Path, monkeypatch):
 def test_global_home_defaults_to_agent_when_neither_exists(tmp_path: Path, monkeypatch):
     monkeypatch.setattr(Path, "home", staticmethod(lambda: tmp_path))
     assert global_home_dir() == tmp_path / ".agent"
+
+
+@pytest.mark.parametrize("key", ["load_project_tools", "trust_project_hooks"])
+@pytest.mark.parametrize("value", ['"false"', '"true"', "1", "0", "yes-please", "[]", "{}"])
+def test_trust_flags_accept_real_booleans_only(tmp_path, monkeypatch, key, value):
+    settings = tmp_path / "settings.yaml"
+    settings.write_text(f"{key}: {value}\n", encoding="utf-8")
+    monkeypatch.setenv("GARUDA_GLOBAL_SETTINGS", str(settings))
+    with pytest.raises(ConfigError, match=f"{key}: must be true or false"):
+        getattr(resolve_agent_home(tmp_path), key)
+
+
+@pytest.mark.parametrize("key", ["load_project_tools", "trust_project_hooks"])
+@pytest.mark.parametrize("value, expected", [("true", True), ("false", False)])
+def test_trust_flags_read_booleans(tmp_path, monkeypatch, key, value, expected):
+    settings = tmp_path / "settings.yaml"
+    settings.write_text(f"{key}: {value}\n", encoding="utf-8")
+    monkeypatch.setenv("GARUDA_GLOBAL_SETTINGS", str(settings))
+    assert getattr(resolve_agent_home(tmp_path), key) is expected
