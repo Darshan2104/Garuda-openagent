@@ -29,6 +29,7 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -134,10 +135,16 @@ def preflight(workspace, confinement: Confinement | None, *, timeout: float = 12
     argv.insert(3, "never")
     argv.insert(4, "--network")
     argv.insert(5, "none")
+    # Named, so a timed-out probe can be removed (see remove_container).
+    name = f"garuda-probe-{uuid.uuid4().hex}"
+    argv[2:2] = ["--name", name]
     try:
         result = subprocess.run(argv, capture_output=True, timeout=timeout,
                                 stdin=subprocess.DEVNULL, env=_docker_env())
-    except (OSError, subprocess.TimeoutExpired) as exc:
+    except subprocess.TimeoutExpired as exc:
+        remove_container(argv[0], name)
+        raise ConfinementRefused(f"the confinement probe did not run: {exc}") from exc
+    except OSError as exc:
         raise ConfinementRefused(f"the confinement probe did not run: {exc}") from exc
     if result.returncode != 0:
         raise ConfinementRefused(
@@ -146,6 +153,19 @@ def preflight(workspace, confinement: Confinement | None, *, timeout: float = 12
     for leftover in (root / ".garuda-probe", root / ".git" / ".garuda-probe"):
         if leftover.exists():
             raise ConfinementRefused(f"the probe wrote {leftover}; the source is not read-only")
+
+
+def remove_container(docker: str, name: str) -> None:
+    """Remove the named container of a ``docker run`` that timed out. Best effort.
+
+    ``subprocess.run`` kills only the ``docker run`` client on a timeout; its
+    container goes on running (``--rm`` removes it only once it exits).
+    """
+    try:
+        subprocess.run([docker, "rm", "--force", name], capture_output=True, timeout=60,
+                       stdin=subprocess.DEVNULL, env=_docker_env())
+    except (OSError, subprocess.TimeoutExpired):
+        pass
 
 
 def _docker_env() -> dict[str, str]:
