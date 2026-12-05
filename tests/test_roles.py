@@ -202,6 +202,36 @@ def test_acp_roles_refuse_nonlocal_workspaces(fake_acp, monkeypatch, capsys, wor
     assert SessionStore().list_sessions() == []
 
 
+@pytest.mark.parametrize("workspace_kind, extra", [
+    ("docker", ()),
+    ("docker", ("--bg",)),
+    ("sandbox", ()),
+    ("tmux", ()),
+])
+def test_a_named_acp_runtime_refuses_nonlocal_workspaces_like_a_role(
+        fake_acp, monkeypatch, capsys, workspace_kind, extra):
+    """`--runtime <acp>` used to drop `--workspace-kind docker` and run on the host."""
+    acp = AsyncMock(return_value=0)
+    native = AsyncMock(side_effect=AssertionError("native model setup was reached"))
+    worker = Mock(side_effect=AssertionError("background worker was reached"))
+    monkeypatch.setattr("garuda.interfaces.main.run_acp_command", acp)
+    monkeypatch.setattr("garuda.agents.setup.prepare_agent_run", native)
+    monkeypatch.setattr("garuda.interfaces.bg_sessions._spawn_worker", worker)
+
+    code, out = _run(monkeypatch, capsys, fake_acp, "--runtime", "fakecfg",
+                     "--workspace-kind", workspace_kind, *extra)
+
+    assert code == 2, out
+    assert out.splitlines() == [
+        "Error: role.workspace_unsupported: runtime fakecfg is an external harness, "
+        f"which cannot run in a {workspace_kind} workspace",
+    ]
+    acp.assert_not_called()
+    native.assert_not_called()
+    worker.assert_not_called()
+    assert SessionStore().list_sessions() == []
+
+
 def _start_as(fake_acp, tmp_path, monkeypatch, profile):
     """Run the fakecfg harness as a real fake ACP agent with `profile`."""
     shim = tmp_path / "bin" / f"fake-acp-{profile}"

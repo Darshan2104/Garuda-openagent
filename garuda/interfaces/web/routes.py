@@ -162,6 +162,19 @@ CODE_INTERNAL = "internal_error"
 #: Default and ceiling for the list routes that had no ``limit`` at all.
 LIST_LIMIT = 200
 MAX_LIST_LIMIT = 1000
+LIMIT_REFUSAL = "`limit` must be an integer >= 1."
+
+
+def _list_limit(request: Request, default: int | None) -> tuple[int | None, Response | None]:
+    """``limit`` as every list endpoint reads it: absent is ``default``; anything but an
+    integer >= 1 is a 400, never silently ignored or answered with an empty page."""
+    raw = request.first("limit")
+    if raw is None or raw == "":
+        return default, None
+    limit = request.int_param("limit", 0)
+    if limit is None or limit < 1:
+        return None, invalid(LIMIT_REFUSAL)
+    return limit, None
 
 #: The largest session document ``/raw`` will parse and send.
 MAX_RAW_BYTES = reads.MAX_DOCUMENT_BYTES
@@ -365,9 +378,9 @@ def _sessions(request: Request, ctx: DashboardContext, _match) -> Response:
 
     ``offset`` pages back through older sessions; ``q`` (search) and ``state`` (a state
     label) filter server side across every session, not only the rows a page loaded."""
-    limit = request.int_param("limit", reads.DEFAULT_LIMIT)
-    if limit is None or limit < 1:
-        return invalid("`limit` must be an integer >= 1.")
+    limit, refusal = _list_limit(request, reads.DEFAULT_LIMIT)
+    if refusal is not None:
+        return refusal
     offset = request.int_param("offset", 0)
     if offset is None or offset < 0:
         return invalid("`offset` must be a non-negative integer.")
@@ -440,7 +453,11 @@ def _inbox(request: Request, ctx: DashboardContext, _match) -> Response:
 
     Every session, not ``read_model.inbox``'s newest 200: a session parked on an approval
     stops updating, so a cap by ``updated_at`` would hide exactly the request that is
-    waiting longest."""
+    waiting longest. ``limit`` caps the rows returned (longest-waiting first); ``total``
+    counts them all."""
+    limit, refusal = _list_limit(request, None)
+    if refusal is not None:
+        return refusal
     unreadable: list[str] = []
     metas = ctx.store.list_sessions(limit=None, unreadable=unreadable)
     rows = rows_isolating(lambda chunk: read_model.inbox(ListedStore(ctx.store, chunk), limit=None),
@@ -450,8 +467,9 @@ def _inbox(request: Request, ctx: DashboardContext, _match) -> Response:
     # `approvals` stays the shared read model's list (what `garuda` reads from session
     # files); `live` adds what this dashboard's own broker holds for the flows it started,
     # each naming (`covers`) the step session's file request that is the same ask.
-    return ok({"approvals": rows, "live": mark_covered(ctx, live_approvals(ctx), rows),
-               "unreadable_sessions": unreadable_report(unreadable)})
+    live = mark_covered(ctx, live_approvals(ctx), rows)
+    return ok({"approvals": rows if limit is None else rows[:limit], "total": len(rows),
+               "live": live, "unreadable_sessions": unreadable_report(unreadable)})
 
 
 @route("GET", r"/api/overview")
@@ -674,9 +692,9 @@ def _memory_proposals(request: Request, ctx: DashboardContext, _match) -> Respon
     (`garuda memory review`); this route cannot change anything."""
     from garuda.context.notes import ProposalStore
 
-    limit = request.int_param("limit", LIST_LIMIT)
-    if limit is None or limit < 1:
-        return invalid("`limit` must be an integer >= 1.")
+    limit, refusal = _list_limit(request, LIST_LIMIT)
+    if refusal is not None:
+        return refusal
     try:
         pending = ProposalStore(ctx.store, ctx.workspace).pending()
     except Exception:
@@ -695,10 +713,12 @@ def _memory_proposals(request: Request, ctx: DashboardContext, _match) -> Respon
 
 @route("GET", r"/api/runs")
 def _runs(request: Request, ctx: DashboardContext, _match) -> Response:
-    limit = request.int_param("limit", reads.DEFAULT_LIMIT)
+    limit, refusal = _list_limit(request, reads.DEFAULT_LIMIT)
+    if refusal is not None:
+        return refusal
     offset = request.int_param("offset", 0)
-    if limit is None or offset is None:
-        return invalid("`limit` and `offset` must be non-negative integers.")
+    if offset is None:
+        return invalid("`offset` must be a non-negative integer.")
     return ok(
         reads.list_runs(
             ctx.store,
@@ -726,10 +746,12 @@ def _run_detail(request: Request, ctx: DashboardContext, match) -> Response:
 @route("GET", r"/api/runs/(?P<sid>[^/]+)/events")
 def _run_events(request: Request, ctx: DashboardContext, match) -> Response:
     """The raw-event escape hatch: a window of the log by index."""
+    limit, refusal = _list_limit(request, reads.MAX_EVENT_WINDOW)
+    if refusal is not None:
+        return refusal
     start = request.int_param("start", 0)
-    limit = request.int_param("limit", reads.MAX_EVENT_WINDOW)
-    if start is None or limit is None:
-        return invalid("`start` and `limit` must be non-negative integers.")
+    if start is None:
+        return invalid("`start` must be a non-negative integer.")
     payload = reads.read_events(
         ctx.store, _session_ref(match["sid"]), start=start, limit=limit, readers=ctx.readers
     )
@@ -798,9 +820,9 @@ def _run_tail(request: Request, ctx: DashboardContext, match) -> Response:
 
 @route("GET", r"/api/runs/(?P<sid>[^/]+)/buffers")
 def _run_buffers(request: Request, ctx: DashboardContext, match) -> Response:
-    limit = request.int_param("limit", LIST_LIMIT)
-    if limit is None or limit < 1:
-        return invalid("`limit` must be an integer >= 1.")
+    limit, refusal = _list_limit(request, LIST_LIMIT)
+    if refusal is not None:
+        return refusal
     buffers = reads.list_buffers(ctx.store, _session_ref(match["sid"]))
     return ok({"buffers": buffers[:min(limit, MAX_LIST_LIMIT)], "total": len(buffers)})
 

@@ -424,7 +424,7 @@ def prepare_background_runtime(args) -> BackgroundRuntimeBinding:
     from garuda.agents import role_agent
     from garuda.config.garuda_yaml import load_effective
     from garuda.runtime.protocol import RuntimeKind
-    from garuda.runtime.roles import RoleRefused, acp_permission, plan_role
+    from garuda.runtime.roles import RoleRefused, acp_permission, plan_role, require_acp_workspace_kind
 
     reference = getattr(args, "runtime", None)
     resolved = load_effective(
@@ -449,6 +449,8 @@ def prepare_background_runtime(args) -> BackgroundRuntimeBinding:
                                    agent_name=agent_name, agent_file=agent_file)
             agent_digest = plan.agent_digest
     runtime = catalog.registry.get(reference or "native")
+    if runtime.kind is RuntimeKind.ACP:
+        require_acp_workspace_kind(runtime.runtime_id, getattr(args, "workspace_kind", "local"))
     if runtime.kind is RuntimeKind.ACP and acp_permission(
             plan, mode=getattr(args, "mode", None), no_edits=getattr(args, "no_edits", False),
             ceiling=getattr(args, "permission_mode", None)) == "readonly":

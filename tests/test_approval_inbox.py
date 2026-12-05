@@ -49,6 +49,17 @@ def world(tmp_path):
     return ctx, store, channels, published
 
 
+def test_the_inbox_limit_caps_rows_and_a_bad_limit_is_a_400(world):
+    ctx = world[0]
+    everything = body(_call(ctx, "/api/inbox"))
+    assert len(everything["approvals"]) == 2 and everything["total"] == 2
+    capped = body(_call(ctx, "/api/inbox", query="limit=1"))
+    assert capped["approvals"] == everything["approvals"][:1] and capped["total"] == 2
+    for query in ("limit=x", "limit=0"):
+        refused = _call(ctx, "/api/inbox", query=query)
+        assert refused.status == 400 and "integer >= 1" in body(refused)["error"]["message"]
+
+
 def _url(sid=SID, aid="ap1"):
     return f"/api/sessions/{sid}/approvals/{aid}"
 
