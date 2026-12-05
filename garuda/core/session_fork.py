@@ -16,6 +16,7 @@ from garuda.core.session_records import (
     read_bytes,
 )
 from garuda.core.sessions import message_from_dict
+from garuda.runtime.session import external_runtime_id
 from garuda.types import Message, Role
 
 INHERITED_CONTEXT_KEY = "context_fork_inherited"
@@ -72,20 +73,9 @@ def _refuse_non_native_source(session_id: str, meta) -> None:
             f"fork.source_not_native: flow session {session_id} has no message history to fork; "
             "context forks work on native sessions only."
         )
-    segments = meta.get("runtime_segments")
-    last = segments[-1] if isinstance(segments, list) and segments and isinstance(segments[-1], dict) else None
-    model = meta.get("model")
-    if last is not None:
-        if last.get("kind") != "acp":
-            return
-        runtime = last.get("runtime_id")
-    elif isinstance(model, str) and model.startswith("acp:"):
-        runtime = model[len("acp:"):].split("/", 1)[0]
-    else:
+    runtime = external_runtime_id(meta)
+    if runtime is None:
         return
-    if not isinstance(runtime, str) or not runtime:
-        agent = meta.get("agent")
-        runtime = agent if isinstance(agent, str) and agent else "unknown"
     raise ForkSourceNotNative(
         f"fork.source_not_native: ACP session {session_id} (runtime {runtime}) has no message history "
         "to fork; context forks work on native sessions only."
