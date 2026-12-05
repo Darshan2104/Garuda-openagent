@@ -221,7 +221,8 @@ isolation boundary.
     [Call Garuda over HTTP](../use-cases/automate.md#call-garuda-over-http).
     With `--allow-agent` or an explicit `--permission-ceiling`, requests cannot
     override the operator's workspace, workspace kind, Docker host/image,
-    agent directory, or MCP config. They may repeat the configured values.
+    agent directory, or MCP config (`serve.launch_override_refused`). They may
+    repeat the configured values.
 
 === "mcp list"
 

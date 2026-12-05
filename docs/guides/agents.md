@@ -244,7 +244,11 @@ agent = SoftwareAgent(workspace=".", agent=spec.narrow(limits={"max_turns": 40})
 - `garuda serve` and the dashboard accept an agent **name** only. An inline
   definition or file over HTTP is refused (`agent.inline_over_http`);
   `--allow-agent` limits the names, and `--permission-ceiling` (serve) or
-  `--max-permission` (dashboard) caps their permissions.
+  `--max-permission` (dashboard) caps their permissions. On a serve started
+  with `--allow-agent` or `--permission-ceiling`, a request that overrides the
+  operator's launch settings (workspace, workspace kind, Docker host/image,
+  agents dir, MCP config) is refused with `serve.launch_override_refused`; see
+  [Call Garuda over HTTP](../use-cases/automate.md#call-garuda-over-http).
 - Each run records the digest of the definition it started from. Resuming
   with a changed definition records both digests and leaves the earlier
   session as it was.

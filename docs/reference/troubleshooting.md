@@ -438,6 +438,22 @@ Click a problem to see the fix.
 
     See the [Agent definitions guide](../guides/agents.md#checks-before-a-run).
 
+??? question "A `garuda serve` request is refused with `serve.launch_override_refused` or `agent.inline_over_http`"
+
+    Both are JSON-RPC `-32602` refusals with the code in `error.data.code`;
+    nothing is queued.
+
+    - `serve.launch_override_refused`: the server was started with
+      `--allow-agent` or `--permission-ceiling`, so a request may not change
+      `workspace`, `workspace_kind`, `docker_host`, `docker_image`, `agents_dir`
+      or `mcp_config`. Drop the field, repeat the configured value, or restart
+      the server with the setting you want.
+    - `agent.inline_over_http`: the request sent `agent_file`, `agent_spec`,
+      `definition` or a non-name `agent`. Every server refuses a definition
+      over HTTP; select an agent by name instead.
+
+    See [Call Garuda over HTTP](../use-cases/automate.md#call-garuda-over-http).
+
 ??? question "`garuda recipe run` refuses with `recipe.*`"
 
     The recipe is checked before anything runs. The message names the field.
