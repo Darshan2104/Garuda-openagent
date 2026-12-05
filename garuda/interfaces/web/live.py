@@ -229,7 +229,7 @@ class LiveRuns:
             "state": job.state.value,
             "done": job.done,
             "error": job.error,
-            "success": job.result.success if job.result else None,
+            "success": job.success,
             "turns": job.result.turns if job.result else None,
         }
 

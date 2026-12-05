@@ -149,7 +149,8 @@ the one you named, or the targets of your rules, classifier candidates, and
 default and fallback runtimes. A plain native run with none of these starts no
 vendor CLI. Results are reused for 60 seconds from an owner-only cache beside
 your global settings that keeps conclusions, never probe output.
-`garuda runtime list` always probes every runtime.
+`garuda runtime list` always probes every runtime; a probe that hangs costs at
+most its timeout and then shows the version as `unknown`.
 
 ## Hand off a native session
 
@@ -183,9 +184,10 @@ The confirmed transaction is one-shot:
 4. persist the target segment and acknowledgement, then record its child;
 5. close the native source;
 6. send the bounded handoff package as the target's first prompt;
-7. close and retire the target after its turn; and
+7. close and retire the target after its turn;
 8. record the session's workspace delta, so its changed files include what
-   the target changed.
+   the target changed; and
+9. settle the session's status from the target's turn and that delta.
 
 The recorded delta is cumulative from the session's start baseline: the
 native segment's files plus the target's. The native segment's own evidence
@@ -195,10 +197,14 @@ on that tree, so the session brief keeps showing them as stale once the target
 has changed files, and a native resume after `garuda runtime recover` still
 refuses to carry the baseline over the target's changes. A failed
 delivery or a failed close records no new evidence. If recording the delta
-itself fails, the command still succeeds, prints
-`workspace evidence: unavailable (<error>)`, and stores the error as
-`workspace_delta_error`; the handoff isn't undone. A later successful
-recording clears that error.
+itself fails, the command still returns and prints
+`workspace evidence: unavailable (<error>)`, but the session settles `failed`,
+as `garuda run --runtime <id>` does, with the final message
+`Handoff failed: authoritative workspace delta could not be recorded (<error>).`
+and the error stored as `workspace_delta_error`. The handoff isn't undone:
+ownership stays with the target, and `handoff.source_outcome` and
+`target_state: closed` are kept. A later successful recording clears that
+error.
 
 !!! warning "Acknowledgement is the point of no return"
     A failure **before** acknowledgement rolls back to the native source. A
@@ -206,8 +212,10 @@ recording clears that error.
     records the failure, but doesn't undo changes the target may have made. The
     session belongs to the target after acknowledgement in either case.
 
-If the delivered turn ends normally and the target closes cleanly, the session's
-status and outcome become `completed`, even when the native source had failed.
+If the delivered turn ends normally, the target closes cleanly, and the
+session's workspace delta was recorded (or is honestly not attributable, which
+`garuda run --runtime <id>` also treats as `completed`), the session's status and
+outcome become `completed`, even when the native source had failed.
 That status is unverified: the target's own checks aren't Garuda's verification.
 The session's final message becomes the target's reply. The source's earlier
 result, including its final message, is kept in the handoff record as
@@ -305,8 +313,12 @@ They can still be consulted, and Garuda's native roles can consult any role.
 `garuda run` with an external role that has consult targets prints
 `[garuda] consult not offered: consult.transport_unsupported: <reason>` once at
 start, and `garuda sessions show` repeats it, so the unused grant is visible.
-Flow steps do not attach a consult host, so an ACP flow step with consult
-targets records and prints nothing.
+Flow steps do not attach a consult host, so an ACP flow step whose role has
+consult targets can't consult either. Its step session records
+`consult.transport_unsupported` with the reason
+`flow steps do not attach a consult host`, and `garuda flow run`, `garuda flow resume` and
+`garuda flow show` print `consult not offered: …` once per step attempt.
+Owned (checked) steps behave the same.
 The opt-in check sends no prompt:
 
 ```bash
@@ -572,6 +584,13 @@ runtimes:
 disabled_runtimes: [codex]
 ```
 
+A version probe may take 10 seconds. For a CLI that starts slowly, set
+`version_timeout_sec` (greater than 0, at most 60) on its manifest; it applies
+only to the version probe. The shipped OpenCode manifest uses 20. A probe that
+runs out of time shows `version: unknown` with a `version probe timed out`
+warning in `garuda runtime list` and `garuda runtime inspect`; the runtime stays
+available.
+
 Garuda checks the mode a custom server reports before every first prompt. It
 cannot know what a new server's modes allow, so without `modes:` such a server
 runs only with `--permission-mode yolo` (or a `permissions: yolo` role). With
@@ -582,9 +601,9 @@ Claude Code, Codex or OpenCode.
 To run a shipped harness on another adapter binary, for example a newer
 Claude Code adapter installed outside `PATH`, replace its manifest with the
 same `runtime_id` and an absolute `command`. Keep the `version_args`,
-`version_pattern` and `auth_probe` fields, so Garuda can still read the version
-and login. Role options are proven per exact version, and the version that
-adapter reports is the one that is checked. `garuda runtime inspect` shows a
+`version_pattern`, `version_timeout_sec` and `auth_probe` fields, so Garuda can
+still read the version and login. Role options are proven per exact version, and
+the version that adapter reports is the one that is checked. `garuda runtime inspect` shows a
 `generic adapter` warning for a command other than the shipped one.
 
 ```yaml

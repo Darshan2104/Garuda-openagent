@@ -34,6 +34,7 @@ def _manifest(
     version_args=None,
     version_pattern="",
     auth_probe=None,
+    version_timeout_sec=None,
 ):
     item = {
         "runtime_id": runtime_id,
@@ -49,6 +50,8 @@ def _manifest(
         item["version_pattern"] = version_pattern
     if auth_probe is not None:
         item["auth_probe"] = auth_probe
+    if version_timeout_sec is not None:
+        item["version_timeout_sec"] = version_timeout_sec
     return parse_global_manifests([item])
 
 
@@ -383,6 +386,99 @@ def test_native_always_available_and_healthy():
     assert native.available is True
     assert native.auth is AuthStatus.AUTHENTICATED
     assert health_of(native)["health"] == "ok"
+
+
+def _slow_version_binary(tmp_path, body: str) -> str:
+    """A fake CLI whose ``--version`` runs ``body`` (never the real opencode)."""
+    path = tmp_path / "bin" / "fake-acp"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(f'#!/bin/sh\nif [ "$1" = "--version" ]; then {body}; fi\nexit 0\n')
+    path.chmod(path.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+    return str(path)
+
+
+def test_slow_version_probe_within_manifest_timeout_is_discovered(tmp_path, monkeypatch):
+    # #932: a CLI slower than the shared probe timeout (0.2 s stands in for it)
+    # still reports its version when its manifest allows a longer probe.
+    _slow_version_binary(tmp_path, "sleep 1; echo 'fake-acp 1.2.3'; exit 0")
+    monkeypatch.setenv("PATH", str(tmp_path / "bin") + os.pathsep + os.environ.get("PATH", ""))
+    manifests = _manifest(
+        version_args=["fake-acp", "--version"],
+        version_pattern=r"fake-acp (\d+\.\d+\.\d+)",
+        version_timeout_sec=10,
+    )
+    (found,) = [d for d in discover(manifests, probe_timeout=0.2) if d.runtime_id == "fake"]
+    assert found.version == "1.2.3"
+    assert not any("timed out" in w for w in found.warnings)
+
+
+def test_version_probe_past_its_bound_is_unknown_with_a_reason(tmp_path, monkeypatch):
+    import time
+
+    # ``exec`` so no grandchild keeps the pipe open after the timeout kill.
+    _slow_version_binary(tmp_path, "exec sleep 30")
+    monkeypatch.setenv("PATH", str(tmp_path / "bin") + os.pathsep + os.environ.get("PATH", ""))
+    manifests = _manifest(
+        version_args=["fake-acp", "--version"],
+        version_pattern=r"fake-acp (\d+\.\d+\.\d+)",
+        version_timeout_sec=0.5,
+    )
+    started = time.monotonic()
+    (found,) = [d for d in discover(manifests) if d.runtime_id == "fake"]
+    assert time.monotonic() - started < 5
+    assert found.available is True
+    assert found.version == "unknown"
+    assert any(
+        "version probe timed out after 0.5s" in w and "fake-acp --version" in w
+        for w in found.warnings
+    )
+
+
+def test_builtin_opencode_version_probe_gets_its_longer_timeout(tmp_path, monkeypatch):
+    import json
+
+    from garuda.acp.catalog import BUILTIN_DIR, PROBE_TIMEOUT
+    from garuda.runtime.registry import MAX_VERSION_TIMEOUT_SEC
+
+    with open(os.path.join(BUILTIN_DIR, "opencode.json"), encoding="utf-8") as handle:
+        manifests = parse_global_manifests([json.load(handle)])
+    (opencode,) = manifests
+    assert PROBE_TIMEOUT < opencode.version_timeout_sec <= MAX_VERSION_TIMEOUT_SEC
+
+    _fake_binary(tmp_path, name="opencode")
+    _fake_binary(tmp_path, name="fake-acp")
+    monkeypatch.setenv("PATH", str(tmp_path / "bin") + os.pathsep + os.environ.get("PATH", ""))
+    calls = []
+
+    def record(argv, *, timeout):
+        calls.append((argv, timeout))
+        return "1.0.0\n"
+
+    other = _manifest(version_args=["fake-acp", "--version"])
+    discover([*manifests, *other], run_probe=record)
+    assert (("opencode", "--version"), 20.0) in calls
+    assert (("fake-acp", "--version"), PROBE_TIMEOUT) in calls
+
+
+def test_timed_out_auth_probe_leaves_auth_unknown(tmp_path, monkeypatch):
+    from garuda.acp.catalog import PROBE_TIMED_OUT
+
+    _fake_binary(tmp_path)
+    monkeypatch.setenv("PATH", str(tmp_path / "bin") + os.pathsep + os.environ.get("PATH", ""))
+    manifests = _manifest(
+        auth_probe={"argv": ["fake-acp", "auth"], "authenticated_pattern": ".*"}
+    )
+    (found,) = [
+        d for d in discover(manifests, run_probe=lambda argv, *, timeout: PROBE_TIMED_OUT)
+        if d.runtime_id == "fake"
+    ]
+    assert found.auth is AuthStatus.UNKNOWN
+
+
+@pytest.mark.parametrize("value", [0, -1, 61, True, "5", float("nan")])
+def test_version_timeout_validated(value):
+    with pytest.raises(RegistryError, match="version_timeout_sec"):
+        _manifest(version_timeout_sec=value)
 
 
 def test_probe_fields_validated():

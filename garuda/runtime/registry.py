@@ -30,6 +30,10 @@ _FORBIDDEN_MANIFEST_KEYS = frozenset(
     {"env", "environment", "secrets", "credentials", "token", "api_key", "auth"}
 )
 
+#: Upper bound on a manifest's own version-probe timeout (#932): long enough for a
+#: slow-starting CLI, short enough that a hung probe cannot stall discovery for long.
+MAX_VERSION_TIMEOUT_SEC = 60.0
+
 _MANIFEST_FIELDS = frozenset(
     {
         "runtime_id",
@@ -41,6 +45,7 @@ _MANIFEST_FIELDS = frozenset(
         "warnings",
         "version_args",
         "version_pattern",
+        "version_timeout_sec",
         "auth_probe",
         "setup",
         "login",
@@ -133,6 +138,9 @@ class RuntimeManifest:
     #: The user's classification of an ACP adapter's permission modes (mode, Garuda
     #: permission) for a harness Garuda has no table for (#732). Trusted global only.
     modes: tuple[tuple[str, str], ...] = ()
+    #: Seconds the version probe may take; ``None`` uses discovery's shared
+    #: timeout. Bounded by ``MAX_VERSION_TIMEOUT_SEC`` (#932).
+    version_timeout_sec: float | None = None
 
 
 @dataclass(frozen=True)
@@ -263,6 +271,9 @@ def parse_global_manifests(data: object, *, source: str = "global runtimes") -> 
                 re.compile(version_pattern)
             except re.error as exc:
                 raise RegistryError(f"{where}.version_pattern: invalid regex: {exc}") from exc
+        version_timeout_sec = _parse_version_timeout(
+            item.get("version_timeout_sec"), where=f"{where}.version_timeout_sec"
+        )
         setup = item.get("setup", "")
         if not isinstance(setup, str):
             raise RegistryError(f"{where}.setup: must be a string")
@@ -284,9 +295,23 @@ def parse_global_manifests(data: object, *, source: str = "global runtimes") -> 
                 setup=setup,
                 login=LoginFlow.parse(item.get("login"), where=f"{where}.login"),
                 modes=modes,
+                version_timeout_sec=version_timeout_sec,
             )
         )
     return manifests
+
+
+def _parse_version_timeout(value: object, *, where: str) -> float | None:
+    """A positive number of seconds, at most ``MAX_VERSION_TIMEOUT_SEC``; absent is ``None``."""
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise RegistryError(f"{where}: must be a number of seconds")
+    if not 0 < value <= MAX_VERSION_TIMEOUT_SEC:
+        raise RegistryError(
+            f"{where}: must be greater than 0 and at most {MAX_VERSION_TIMEOUT_SEC:g}"
+        )
+    return float(value)
 
 
 def _parse_modes(value: object, *, kind: RuntimeKind, where: str) -> tuple[tuple[str, str], ...]:

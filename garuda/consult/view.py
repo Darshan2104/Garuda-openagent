@@ -157,3 +157,30 @@ def shown_line(text: str | None, exposure) -> str:
         shown += (f" (consult not offered: {exposure.get('code') or UNKNOWN}: "
                   f"{exposure.get('reason') or UNKNOWN})")
     return shown
+
+
+def step_exposure_lines(store, receipt) -> list[str]:
+    """``consult not offered: <code>: <reason>`` for a flow step attempt whose role's consult
+    grant was inert (#927), read from the attempt's step session (and each parallel member's,
+    prefixed with its role). One receipt is one attempt, so a grant is reported once per
+    attempt. A session that cannot be read is skipped; nothing is written."""
+    if not isinstance(receipt, dict):
+        return []
+    sessions = [(None, receipt.get("session_id"))]
+    members = receipt.get("members")
+    for member in members if isinstance(members, list) else ():
+        if isinstance(member, dict):
+            sessions.append((member.get("role"), member.get("session_id")))
+    lines = []
+    for role, session_id in sessions:
+        if not isinstance(session_id, str) or not session_id:
+            continue
+        try:
+            exposure = store.load_meta(session_id).get("consult_exposure")
+        except Exception:
+            continue
+        if isinstance(exposure, dict) and exposure.get("exposed") is False:
+            text = (f"consult not offered: {exposure.get('code') or UNKNOWN}: "
+                    f"{exposure.get('reason') or UNKNOWN}")
+            lines.append(f"{role}: {text}" if role else text)
+    return lines
