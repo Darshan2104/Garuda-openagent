@@ -136,6 +136,8 @@ async def test_cancel_flow(monkeypatch):
         await server._jobs().get(job_id)._task
     status = await _call(server, "status", job_id=job_id)
     assert status["state"] == JobState.CANCELLED.value
+    # A cancelled run has no verdict (#933).
+    assert status["success"] is None and status["done"] is True
 
 
 async def test_unknown_job_errors():

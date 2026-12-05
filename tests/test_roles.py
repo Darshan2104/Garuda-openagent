@@ -1256,6 +1256,35 @@ def test_resume_as_native_refuses_a_role_on_an_acp_harness(fake_acp, monkeypatch
     assert len(SessionStore().list_sessions()) == 1
 
 
+@pytest.mark.parametrize("selection", ["agent", "agent-file"])
+def test_resume_as_native_refuses_an_acp_role_even_with_an_agent_selection(
+        fake_acp, monkeypatch, capsys, selection):
+    # #931: the #920 check refuses an ACP role under `--as native` before any agent
+    # selection is bound, so an agent selection cannot carry the role across.
+    import garuda.model.factory as factory
+
+    monkeypatch.setitem(factory._registry, "litellm", lambda *_a, **_kw: NativeRoleCapture())
+    _user_file("version: 1\nroles: {coder: {harness: fakecfg}}\n")
+    code, out = _run(monkeypatch, capsys, fake_acp, "--role", "coder", "--name", "source")
+    assert code == 0, out
+    if selection == "agent":
+        flags = ("--agent", "build")
+    else:
+        definition = fake_acp / "careful.yaml"
+        definition.write_text("version: 1\ninstructions: {mode: replace, text: BOUND-SOURCE-A}\n"
+                              "memory: {user: false, context_pack: false}\n"
+                              "tools: {preset: none}\n")
+        flags = ("--agent-file", str(definition))
+
+    code, out = _run(monkeypatch, capsys, fake_acp, "--role", "coder", "--resume", "source",
+                     "--as", "native", *flags)
+
+    assert code != 0
+    assert "config.conflict" in out and "native" in out and "fakecfg" in out
+    assert "[garuda] role " not in out
+    assert len(SessionStore().list_sessions()) == 1
+
+
 def test_resume_as_refuses_a_role_whose_fallback_leaves_the_as_harness(
         fake_acp, monkeypatch, capsys):
     # The check also holds after the fallback choice: a role whose primary is the

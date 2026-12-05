@@ -7,7 +7,8 @@ submissions doesn't launch unbounded agents at once.
 
 ``SUCCEEDED`` means the run finished and reported success. ``FAILED`` means the
 runner raised (``result`` is None) or returned an unsuccessful result (``result``
-is kept and ``error`` carries the stop reason).
+is kept and ``error`` carries the stop reason). ``CANCELLED`` has no verdict:
+``Job.success`` is None for it, as while the job is queued or running (#933).
 """
 
 from __future__ import annotations
@@ -54,6 +55,20 @@ class Job:
     @property
     def done(self) -> bool:
         return self.state in _TERMINAL
+
+    @property
+    def success(self) -> bool | None:
+        """The run's verdict, shared by serve ``status`` and the dashboard (#933).
+
+        None while queued/running and for a cancelled job (stopped before it
+        produced a verdict); True for SUCCEEDED; False for FAILED, whether the
+        runner raised or returned an unsuccessful result.
+        """
+        if self.state is JobState.SUCCEEDED:
+            return True
+        if self.state is JobState.FAILED:
+            return False
+        return None
 
     @property
     def session_id(self) -> str:

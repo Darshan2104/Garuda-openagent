@@ -1291,3 +1291,64 @@ def test_chat_spec_refuses_models_a_chat_cannot_run(model):
     with pytest.raises(SpecError, match="Starters or Flows|Flows page"):
         ChatSpec.parse({"model": model})
     assert ChatSpec.parse({"model": "openrouter/x/y"}).model == "openrouter/x/y"
+
+
+# --- one `success` rule for serve `status` and the dashboard job payload (#933) ----
+
+
+@pytest.mark.parametrize(
+    ("case", "state", "expected"),
+    [
+        ("queued", JobState.QUEUED, None),
+        ("running", JobState.RUNNING, None),
+        ("succeeded", JobState.SUCCEEDED, True),
+        ("failed", JobState.FAILED, False),
+        ("raised", JobState.FAILED, False),
+        ("cancelled_running", JobState.CANCELLED, None),
+        ("cancelled_queued", JobState.CANCELLED, None),
+    ],
+)
+async def test_job_success_agrees_between_serve_status_and_dashboard(
+    live, case, state, expected
+):
+    from garuda.core.events import EventStore
+    from garuda.interfaces.server import JsonRpcServer, ServerConfig
+    from garuda.types import AgentResult
+
+    server = JsonRpcServer(ServerConfig(token=None))
+    server._job_manager = live.jobs  # both surfaces read the same Job
+    gate = asyncio.Event()
+
+    async def runner(job):
+        if case == "raised":
+            raise RuntimeError("boom")
+        if case in {"running", "cancelled_running"}:
+            await gate.wait()
+        return AgentResult(
+            success=case == "succeeded", final_message="gave up", messages=[], turns=1
+        )
+
+    job = live.jobs.submit(runner, task="t", events=EventStore())
+    if case == "running" or case == "cancelled_running":
+        for _ in range(20):
+            await asyncio.sleep(0.01)
+            if job.state is JobState.RUNNING:
+                break
+    if case.startswith("cancelled"):
+        assert live.jobs.cancel(job.id)
+        with pytest.raises(asyncio.CancelledError):
+            await job._task
+    elif case in {"succeeded", "failed", "raised"}:
+        await job._task
+
+    try:
+        assert job.state is state
+        serve = server._status({"job_id": job.id})["success"]
+        dashboard = live.job_payload(job)["success"]
+        assert serve is dashboard is expected
+    finally:
+        gate.set()
+        if job._task is not None and not job._task.done():
+            job._task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await job._task

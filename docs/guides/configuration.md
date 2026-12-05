@@ -1006,7 +1006,8 @@ native runs.
   the role's as the stricter of the two) and its appended `instructions`, which arrive as a
   labelled block of user-supplied role instructions before your first task message, never as a
   system prompt. Anything else the definition asks for, directly or through `extends` - skills,
-  memory, a tool list, `tools.mcp`, limits, completion checks, a final-output schema, permission
+  memory, a tool list, `tools.mcp`, limits, completion checks, a final-output schema still in
+  effect (one dropped with `output: {schema: null}` is fine), permission
   rules, a model binding, or replacing the prompt - refuses by name as
   `agent.field_unsupported`; defaults a definition does not declare are not expanded and
   rejected. An explicit `permissions.mode` requires a proven harness mode or read-only
