@@ -1028,7 +1028,12 @@ def run_init(args) -> int:
         target = gy.project_path(args.workspace)
     else:
         models = dict(m.split("=", 1) for m in args.model if "=" in m)
-        doc, lines = init_proposal(prepare_runtime_catalog(args.workspace), models=models)
+        try:  # the current file says whether a confinement image is configured
+            existing = gy.load_file(gy.user_path())
+        except gy.GarudaConfigError:
+            existing = None
+        doc, lines = init_proposal(prepare_runtime_catalog(args.workspace), models=models,
+                                   existing=existing)
         target = gy.user_path()
     text = gy.dump(doc)
     print(f"[garuda] proposed {target}:")

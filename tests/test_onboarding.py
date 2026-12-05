@@ -336,6 +336,105 @@ def test_init_proposes_roles_and_writes_only_when_confirmed(two_harnesses, monke
     assert doc["roles"]["reviewer"]["write_policy"] == "no-edits"
 
 
+@pytest.fixture
+def claude_and_codex(tmp_path, monkeypatch):
+    """The packaged claude and codex harnesses, both on PATH (fakes; nothing runs)."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    for name in ("claude-agent-acp", "codex-acp"):
+        path = bin_dir / name
+        path.write_text("#!/bin/sh\nexit 0\n")
+        path.chmod(path.stat().st_mode | stat.S_IXUSR)
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}/usr/bin{os.pathsep}/bin")
+    return _repo(tmp_path / "ws")
+
+
+def _catalog(ws):
+    from garuda.agents.setup import prepare_runtime_catalog
+
+    return prepare_runtime_catalog(str(ws))
+
+
+def test_init_puts_every_role_on_claude_with_the_unconfined_guardrail(claude_and_codex):
+    doc, lines = onboarding.init_proposal(_catalog(claude_and_codex), models={"claude": "haiku"})
+    assert {role["harness"] for role in doc["roles"].values()} == {"claude"}
+    assert doc["roles"]["coder"] == {"harness": "claude", "model_id": "haiku"}
+    for name in ("scout", "planner", "reviewer"):
+        role = doc["roles"][name]
+        assert role == {"harness": "claude", "model_id": "haiku", "permissions": "smart",
+                        "harness_mode": "default",
+                        "approvals": {"allow": list(onboarding.GUARDRAIL_ALLOW)}}, name
+    assert "harnesses" not in doc
+    # The packaged flows, minus the no-edits steps that need confinement.
+    from garuda.flows.packaged import FLOWS
+
+    assert set(doc["flows"]) == set(FLOWS)
+    for name, flow in doc["flows"].items():
+        assert [s["role"] for s in flow["steps"]] == [s["role"] for s in FLOWS[name]["steps"]]
+        assert not any("write_policy" in step for step in flow["steps"])
+    note = next(line for line in lines if "NOT by Docker confinement" in line)
+    assert "harnesses.claude.confinement.image" in note and onboarding.CONFINEMENT_DOCS in note
+    assert not any("not found on PATH" in line for line in lines)
+    assert gy.load_text(gy.dump(doc)) == doc
+
+
+def test_init_keeps_confined_no_edits_roles_when_an_image_is_configured(claude_and_codex):
+    existing = gy.load_text("version: 1\nharnesses:\n  claude:\n"
+                            "    confinement: {image: my-claude-acp:latest}\n")
+    doc, lines = onboarding.init_proposal(_catalog(claude_and_codex), existing=existing)
+    assert doc["roles"] == {
+        "scout": {"harness": "claude", "permissions": "readonly", "write_policy": "no-edits"},
+        "planner": {"harness": "claude", "permissions": "smart", "write_policy": "no-edits"},
+        "coder": {"harness": "claude"},
+        "reviewer": {"harness": "claude", "permissions": "smart", "write_policy": "no-edits"},
+    }
+    assert doc["harnesses"] == {"claude": {"confinement": {"image": "my-claude-acp:latest"}}}
+    assert "flows" not in doc  # the packaged flows run confined
+    assert not any("NOT by Docker confinement" in line for line in lines)
+    assert any("my-claude-acp:latest" in line for line in lines)
+
+
+def test_init_without_claude_keeps_spreading_roles_and_says_why(two_harnesses):
+    doc, lines = onboarding.init_proposal(_catalog(two_harnesses))
+    assert doc["roles"]["coder"] == {"harness": "fakea"}
+    assert doc["roles"]["reviewer"]["write_policy"] == "no-edits"
+    assert "flows" not in doc
+    assert any("Claude Code (claude-agent-acp) was not found on PATH" in line for line in lines)
+
+
+@pytest.mark.parametrize("command", [
+    "git diff --output=notes.txt", "git log --oneline --output=x", "git grep -O vi foo",
+    "rg --pre ./run.sh foo", "find . -delete", "git checkout -- a.py", "touch a", "git status -z",
+])
+def test_the_guardrail_allow_list_runs_nothing_that_writes(command):
+    import fnmatch
+
+    from garuda.acp.allow_list import pattern_problem
+
+    assert all(pattern_problem(p) is None for p in onboarding.GUARDRAIL_ALLOW)
+    assert not any(fnmatch.fnmatchcase(command, p) for p in onboarding.GUARDRAIL_ALLOW)
+
+
+def test_init_cli_writes_the_claude_proposal_and_prints_the_guardrail_note(
+        claude_and_codex, monkeypatch, capsys):
+    code, out = _main(monkeypatch, capsys, "init", "--workspace", str(claude_and_codex),
+                      "--model", "claude=haiku", "--yes")
+    assert code == 0, out
+    assert "NOT by Docker confinement" in out and "harnesses.claude.confinement.image" in out
+    doc = gy.load_file(gy.user_path())
+    assert {role["harness"] for role in doc["roles"].values()} == {"claude"}
+    assert doc["roles"]["reviewer"]["harness_mode"] == "default"
+    # With an image in the file, running init again proposes the confined roles.
+    text = gy.user_path().read_text().replace(
+        "version: 1\n", "version: 1\nharnesses:\n  claude:\n    confinement: {image: img:1}\n", 1)
+    gy.user_path().write_text(text)
+    code, out = _main(monkeypatch, capsys, "init", "--workspace", str(claude_and_codex), "--yes")
+    assert code == 0, out
+    doc = gy.load_file(gy.user_path())
+    assert doc["roles"]["reviewer"]["write_policy"] == "no-edits"
+    assert doc["harnesses"]["claude"]["confinement"]["image"] == "img:1"
+
+
 @pytest.mark.parametrize("marker, check", [
     ("pyproject.toml", "pytest -q"), ("package.json", "npm test"), ("Cargo.toml", "cargo test"),
     ("go.mod", "go test ./..."), ("Gemfile", "bundle exec rake test"),

@@ -146,8 +146,17 @@ For CLI, login, and ACP adapter prerequisites, see
 [Install a harness](../use-cases/advanced.md#install-a-harness).
 
 If you use Claude Code or Codex alongside Garuda, `garuda init` proposes a
-`garuda.yaml` with `scout`, `planner`, `coder` and `reviewer` roles on the
-harnesses it finds on your `PATH` (it only looks the names up; nothing is run).
+`garuda.yaml` with `scout`, `planner`, `coder` and `reviewer` roles (it only
+looks harness names up on your `PATH`; nothing is run). When Claude Code is
+installed, every role uses it; otherwise the roles use the harnesses it finds,
+and `init` says so. Without a
+[confinement image](safety-and-workspaces.md#read-only-external-harnesses-run-in-docker),
+the scout, planner and reviewer are read-only by a guardrail, not by Docker:
+they run in Claude Code's `default` mode with a short read-only
+`approvals.allow` list, so every edit asks and is denied inside a flow, and the
+packaged flows are copied into the file without their `no-edits` steps. Set
+`harnesses.claude.confinement.image` and run `garuda init` again for confined
+`no-edits` roles. `--model claude=<id>` picks the model.
 It shows the file and writes it only after you say yes. `garuda init --project`
 proposes the checks for this repository from its marker files
 (`pyproject.toml`, `package.json`, …) and, once you confirm in a terminal,
