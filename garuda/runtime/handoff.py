@@ -584,11 +584,17 @@ def _target_segment(target, info):
     native = getattr(target, "native_session_id", None) or getattr(
         info, "native_session_id", None
     )
+    # An ACP target's ``version`` is the protocol int; its segment records the
+    # adapter's own version instead (#654).
+    if hasattr(target, "adapter_version"):
+        version = getattr(target, "adapter_version", None) or "unknown"
+    else:
+        version = str(getattr(target, "version", "") or "unknown")
     return RuntimeSegment(
         runtime_id=target.runtime_id,
         kind=str(kind),
         native_session_id=native,
-        version=str(getattr(target, "version", "") or "unknown"),
+        version=version,
         capabilities=capabilities,
     )
 

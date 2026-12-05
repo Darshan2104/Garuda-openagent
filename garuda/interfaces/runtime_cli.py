@@ -227,7 +227,8 @@ def attach_acp_segment(store, session_id: str, adapter) -> None:
             runtime_id=adapter.runtime_id,
             kind="acp",
             native_session_id=adapter.native_session_id,
-            version=adapter.version,
+            # The adapter's version, never the ACP protocol int (#654).
+            version=getattr(adapter, "adapter_version", None) or "unknown",
             capabilities=capabilities,
         ),
     )

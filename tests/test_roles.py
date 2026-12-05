@@ -1193,6 +1193,26 @@ def test_native_continuation_uses_native_agent_selection(fake_acp, monkeypatch, 
     assert len(model.observed) == 1 and model.observed[0]["source_a"]
 
 
+def test_resume_as_another_harness_skips_the_default_role(fake_acp, monkeypatch, capsys):
+    # #654: `--as` without `--role` must not carry defaults.role (or its options) across.
+    _prove(monkeypatch)
+    settings = Path(os.environ["GARUDA_GLOBAL_SETTINGS"])
+    settings.write_text(settings.read_text() + "  - runtime_id: fakeb\n    kind: acp\n"
+                        "    command: [fake-acp-shim]\n    version: '1'\n    setup: shim\n")
+    _user_file(ROLE.format(model="fake-large") + "defaults: {role: coder}\n")
+    code, out = _run(monkeypatch, capsys, fake_acp, "--name", "source")
+    assert code == 0, out
+    assert "[garuda] role coder" in out
+
+    code, out = _run(monkeypatch, capsys, fake_acp, "--resume", "source", "--as", "fakeb")
+
+    assert code == 0, out
+    assert "role.options_unproven" not in out
+    assert "[garuda] role " not in out
+    (meta,) = [m for m in SessionStore().list_sessions() if m.get("name") != "source"]
+    assert "role" not in meta
+
+
 @pytest.mark.parametrize("shape", ["unchanged", "named", "inherited", "file"])
 def test_native_role_cli_executes_its_bound_source_snapshot(tmp_path, monkeypatch, capsys, shape):
     import garuda.model.factory as factory
