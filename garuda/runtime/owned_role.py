@@ -91,6 +91,23 @@ class StepInterrupted(asyncio.CancelledError):
 
 
 def prepare_owned_step(launch, *, timeout=None) -> OwnedRoleRequest:
+    """Resolve an owned step's request; nothing is started here.
+
+    A role refusal raised here (``flow.workspace_changed``,
+    ``workspace.readonly_unenforced``, ``flow.authority_changed``, ...) is marked
+    ``harness_closed``: no worker or harness process exists, so a flow settles
+    the attempt with a receipt instead of leaving its intent unsettled.
+    """
+    from garuda.runtime.roles import RoleRefused
+
+    try:
+        return _prepare_admitted(launch, timeout=timeout)
+    except RoleRefused as exc:
+        exc.harness_closed = True  # refused before any worker was started
+        raise
+
+
+def _prepare_admitted(launch, *, timeout) -> OwnedRoleRequest:
     if timeout is None:
         timeout = owned_timeout(getattr(launch, "limits", None))
     with SourceCapture() as capture:
@@ -200,6 +217,18 @@ async def execute_owned_role(request: OwnedRoleRequest, capability, *, approval=
     control = RoleControl(capability, request.workspace, request.capacity_key, approval=approval,
                           capacity_policy=request.capacity_policy, readonly=readonly)
     flow = payload["flow"]
+
+    def bound_closure(terminal) -> dict:
+        """The closure the parent verifies: this request, step and parent owner, and
+        the worker's terminal record."""
+        return {"version": 1, "request_digest": request.digest,
+                "session_id": request.session_id, "parent_id": flow["flow_session"],
+                "step_id": flow["step"], "attempt": flow["attempt"],
+                "workspace_identity": payload["workspace_identity"],
+                "parent_owner": {key: control.parent_snapshot["lease"][key]
+                                 for key in ("pid", "identity", "pgid", "epoch")},
+                "process": asdict(terminal)}
+
     expected_child = f"{flow['flow_session']}:{flow['step']}:{flow['attempt']}"
     if flow["flow_session"] != capability._parent.session_id or expected_child != capability.session_id:
         raise ValueError("owned role request belongs to another parent or step")
@@ -274,16 +303,22 @@ async def execute_owned_role(request: OwnedRoleRequest, capability, *, approval=
                 # This domain refusal arrives only after the source helper itself
                 # has proved closure. CleanupUncertain must retain quarantine.
                 normal_result = True
-                raise RoleRefused("flow.authority_changed",
-                                  "owned role configuration changed during execution") from exc
+                refused = RoleRefused("flow.authority_changed",
+                                      "owned role configuration changed during execution")
+                # The worker tree is proved closed: the refusal carries the attempt's
+                # bound closure so the flow settles it with a receipt (the closing
+                # below still runs; a failure there replaces this refusal).
+                closure = bound_closure(terminal)
+                if confinement is not None:
+                    closure["confinement"] = await confinement.close()
+                refused.harness_closed = True
+                refused.result = StepResult(
+                    request.session_id, False, "", closure=closure, error=str(refused),
+                    refusal={"code": refused.code,
+                             "message": "owned role configuration changed during execution"})
+                raise refused from exc
             normal_result = True
-            closure = {"version": 1, "request_digest": request.digest,
-                       "session_id": request.session_id, "parent_id": flow["flow_session"],
-                       "step_id": flow["step"], "attempt": flow["attempt"],
-                       "workspace_identity": payload["workspace_identity"],
-                       "parent_owner": {key: control.parent_snapshot["lease"][key]
-                                        for key in ("pid", "identity", "pgid", "epoch")},
-                       "process": asdict(terminal)}
+            closure = bound_closure(terminal)
             if confinement is not None:
                 closure["confinement"] = await confinement.close()
             if result is None:
@@ -337,13 +372,7 @@ async def execute_owned_role(request: OwnedRoleRequest, capability, *, approval=
                 or process.result.outcome not in {"cancelled", "exited"}):
             raise
         terminal = process.result
-        closure = {"version": 1, "request_digest": request.digest,
-                   "session_id": request.session_id, "parent_id": flow["flow_session"],
-                   "step_id": flow["step"], "attempt": flow["attempt"],
-                   "workspace_identity": payload["workspace_identity"],
-                   "parent_owner": {key: control.parent_snapshot["lease"][key]
-                                    for key in ("pid", "identity", "pgid", "epoch")},
-                   "process": asdict(terminal)}
+        closure = bound_closure(terminal)
         if confinement is not None:
             closure["confinement"] = await confinement.close()  # the settled evidence
         raise StepInterrupted(StepResult(

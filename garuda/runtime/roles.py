@@ -86,10 +86,16 @@ DEFAULT_MODES: dict[str, dict[str, str]] = {
 
 
 class RoleRefused(Exception):
-    #: Set by ``run_acp_task`` on a refusal it raises: True only when it proved no
-    #: harness process of the run is left (none was started, or the runtime closed
-    #: and reaped it); False when it could not. None: nobody said.
+    #: Set by ``run_acp_task`` on a refusal it raises, and by the owned role launcher
+    #: (:mod:`garuda.runtime.owned_role`) on one it raises after a step's intent: True
+    #: only when it proved no harness or worker process of the run is left (none was
+    #: started, or it closed and was reaped); False when it could not. None: nobody said.
     harness_closed: bool | None = None
+    #: ``run_acp_task``: why ``runtime.close()`` failed, when it did; None otherwise.
+    close_error: str | None = None
+    #: The owned role launcher: the failed ``StepResult`` (with its bound closure) of
+    #: an attempt refused after its worker was proved closed; None otherwise.
+    result = None
 
     def __init__(self, code: str, message: str):
         super().__init__(f"{code}: {message}")

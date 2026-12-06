@@ -1,5 +1,45 @@
 # Durable decisions
 
+## 2026-12-06 — Owned parent-side refusals settle; a failed turn with a failed close quarantines
+
+Extends the entry below (#963). **Owned flows** (`--check`, dashboard): a
+refusal the parent raised after the attempt's intent wrote no receipt, so the
+flow stopped with an unsettled intent (a checked flow then failed its evidence
+coverage with `flow.verification_reconciliation_required`) and resume
+quarantined it. `prepare_owned_step` now marks its refusals
+`harness_closed: True` (nothing was started), and `execute_owned_role` raises
+the post-closure `flow.authority_changed` with `RoleRefused.result`, the
+attempt's failed `StepResult` with its bound closure. The engine settles the
+first as a `stopped` receipt with the code, `stop.refused: true`,
+`session_id`/`started_at` null and no closure or evidence boundary (coverage
+skips its boundary, as it did for the confinement pre-start stop); the second
+like a worker's own refusal (closure verified, evidence boundary published).
+Each attempt keeps exactly one intent and one receipt. The codes
+(`engine.PARENT_REFUSALS`: `flow.workspace_changed`,
+`workspace.readonly_unenforced`, `flow.authority_changed`) are settled
+refusals: never retried, and a checked flow keeps its resume checkpoint. Resume
+is safe because it re-checks before any intent: `flow.workspace_changed`
+refuses in `_validate_operation_workspace`/`_recorded_worktree` while the
+admitted directory identity differs, and `flow.authority_changed` refuses
+through the frozen check request's source identities (CLI, naming the file) or
+the dashboard's authority digest, so resume keeps refusing until the user
+restores the original, then runs a new attempt; `workspace.readonly_unenforced`
+reruns once an image is configured (the pre-launch image check refuses
+otherwise). A dashboard flow without checks keeps `owned_resume_check`'s rule
+(only `RESUMABLE_CHECKED_STOPS`), as for #738 role refusals. An owned refusal
+after the intent with neither proof is quarantined: a `quarantined` receipt
+naming it, the lease heartbeat stopped, `flow.cleanup_unproved`.
+**Unchecked flows**: `run_acp_task` sets `harness_closed` and `close_error` on
+every failure it raises (not only `RoleRefused`). A mid-turn `AcpError` whose
+`runtime.close()` raised (outside quota recovery, where that already raises
+`CleanupUncertain`) becomes `engine.StepCleanupUnproved`: a `quarantined`
+receipt with `session_id`, `failure` and `cleanup` messages, the stop
+`flow.cleanup_unproved`, and resume's `flow.quarantined` names both. A failed
+turn whose close returned keeps its failed receipt, also on a confined
+(read-only Docker) step: a clean close is the same proof a successful step
+settles on. `garuda run`, the SDK and the ACP server only gain the two
+exception attributes.
+
 ## 2026-12-06 — An unchecked flow step whose harness refuses to start settles with a receipt
 
 `run_acp_task` raises a role refusal (`role.start_failed`, `role.adapter_mismatch`,

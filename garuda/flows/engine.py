@@ -184,19 +184,45 @@ def _liveness_stop(what: str, outcome, limits: StepLimits | None, step: str,
                        step=step, cause=cause)
 
 
-def _settled_refusal(receipt: dict) -> bool:
-    """A stopped attempt whose owned worker reported a typed role refusal (#738).
+#: Refusals the parent raises for an owned (checked or dashboard) attempt after its
+#: intent: before its worker starts (``prepare_owned_step``) or, for a changed
+#: configuration, after the worker tree was proved closed. Such an attempt settles
+#: with a ``stopped`` receipt (``stop.refused``) instead of an unsettled intent; a
+#: resume re-checks the workspace and authority before it launches anything.
+PARENT_REFUSALS = frozenset({"workspace.readonly_unenforced", "flow.workspace_changed",
+                             "flow.authority_changed"})
 
-    Like ``flow.step_failed`` it is resumable only as a settled attempt: its
-    receipt names its session, and coverage still demands its bound closure and
-    evidence boundary.
+
+def _settled_refusal(receipt: dict) -> bool:
+    """A stopped attempt settled on a typed refusal (#738).
+
+    An owned worker's own role refusal, or a :data:`PARENT_REFUSALS` code. Like
+    ``flow.step_failed`` it is resumable only as a settled attempt: a receipt
+    that names its session still needs its bound closure and evidence boundary
+    in coverage; one without a session (refused before its worker started) has
+    neither, see :func:`_unstarted_refusal`.
     """
     from garuda.runtime.role_control import refusal_code
 
     stop = receipt.get("stop")
+    if not (receipt.get("status") == "stopped" and receipt.get("success") is False
+            and isinstance(stop, dict) and stop.get("refused") is True):
+        return False
+    if receipt.get("session_id") is None:
+        return _unstarted_refusal(receipt)
+    return isinstance(receipt.get("session_id"), str) and (
+        refusal_code(stop.get("code")) or stop.get("code") in PARENT_REFUSALS)
+
+
+def _unstarted_refusal(receipt: dict) -> bool:
+    """A parent refusal settled before the attempt's worker started: no session,
+    closure or evidence boundary, and no start time."""
+    stop = receipt.get("stop")
     return (receipt.get("status") == "stopped" and receipt.get("success") is False
-            and isinstance(receipt.get("session_id"), str) and isinstance(stop, dict)
-            and stop.get("refused") is True and refusal_code(stop.get("code")))
+            and receipt.get("session_id") is None and isinstance(stop, dict)
+            and stop.get("refused") is True and stop.get("code") in PARENT_REFUSALS
+            and "closure" not in receipt and "evidence_boundary" not in receipt
+            and receipt.get("started_at", False) is None)
 
 
 class FlowStopped(Exception):
@@ -212,6 +238,31 @@ class FlowStopped(Exception):
         #: Why a failed step's session stopped (#749): ``{"code", "detail"}``, redacted
         #: and bounded, so the flow's stop says why without opening the step session.
         self.cause = cause
+
+
+class StepCleanupUnproved(Exception):
+    """An in-process step failed and its harness's close did not prove it gone.
+
+    Raised by the launcher (:func:`garuda.flows.launch._acp`) after the step's
+    intent; the engine quarantines the attempt at once with a receipt naming the
+    failure and the unproved cleanup (``flow.cleanup_unproved``), never a
+    failed receipt a resume would run past.
+    """
+
+    def __init__(self, session_id: str, failure: str, cleanup: str):
+        super().__init__(f"{failure} (cleanup unproved: {cleanup})")
+        self.session_id = session_id
+        self.failure = failure
+        self.cleanup = cleanup
+
+
+def _cleanup_record(text) -> dict:
+    """A failure or cleanup error as a quarantined receipt's ``{"message"}``: one line, bounded."""
+    from garuda.context.redact import redact_text
+    from garuda.runtime.role_control import MAX_REFUSAL_MESSAGE
+
+    message = redact_text(" ".join(str(text or "").split()))[0]
+    return {"message": message[:MAX_REFUSAL_MESSAGE]}
 
 
 def _stop_record(stop: FlowStopped, **extra) -> dict:
@@ -1042,10 +1093,12 @@ class FlowRunner:
                     or type(key[1]) is not int
                     or not (stopped or (receipt.get("status") == "done" and receipt.get("success") is True))):
                 raise FlowStopped("flow.evidence_incomplete", "step receipt does not cover its intent")
-            if (stopped and receipt["stop"]["code"] == "workspace.readonly_unenforced"
-                    and receipt.get("session_id") is None and receipt.get("success") is False
-                    and boundary is None):
-                continue  # confinement refused before agent start
+            if stopped and boundary is None and (
+                    _unstarted_refusal(receipt)
+                    or (receipt["stop"]["code"] == "workspace.readonly_unenforced"
+                        and receipt.get("session_id") is None
+                        and receipt.get("success") is False)):
+                continue  # refused before its worker started: no closure, no evidence
             if (not isinstance(boundary, dict)
                     or not is_digest(boundary.get("boundary_digest"))):
                 raise FlowStopped("flow.evidence_incomplete",
@@ -1659,6 +1712,19 @@ class FlowRunner:
                             f"({refusal.get('code')}: {refusal.get('message')}), and Garuda "
                             "could not prove its harness process is gone; it is never replayed. "
                             "Next: make sure nothing from it still runs, inspect the workspace "
+                            f"(`git status`), then start a new flow: `garuda flow run {self.name}`",
+                            step=first["step"])
+                    failure = first.get("failure")
+                    if isinstance(failure, dict):
+                        # Its turn failed and its harness's close failed; the flow's
+                        # process did not die.
+                        raise FlowStopped(
+                            "flow.quarantined",
+                            f"{first['step']} (attempt {attempt}) failed "
+                            f"({failure.get('message')}), and closing its harness failed "
+                            f"({(first.get('cleanup') or {}).get('message')}), so Garuda could "
+                            "not prove its process is gone; it is never replayed. Next: make "
+                            "sure nothing from it still runs, inspect the workspace "
                             f"(`git status`), then start a new flow: `garuda flow run {self.name}`",
                             step=first["step"])
                     raise FlowStopped(
@@ -2695,9 +2761,11 @@ class FlowRunner:
         from garuda.flows.launch import start_refusal
 
         refusal = start_refusal(exc)
+        close_error = getattr(exc, "close_error", None)
         await _settled_sync(_write_once, self.dir / "receipts" / _receipt_name(step["id"], attempt), {
             "index": step["index"], "step": step["id"], "role": role, "attempt": attempt,
             "status": "quarantined", "start_refusal": refusal,
+            **({"cleanup": _cleanup_record(close_error)} if close_error else {}),
             "reason": f"the step's harness refused to start ({refusal['code']}) and Garuda "
                       "could not prove its process is gone; it is not replayed — inspect the "
                       "workspace before continuing",
@@ -2710,6 +2778,61 @@ class FlowRunner:
             "it is never replayed. Make sure nothing from it still runs, inspect the workspace "
             f"(`git status`), then start a new flow: `garuda flow run {self.name}`",
             step=step["id"])
+
+    async def _quarantine_failed_turn(self, step: dict, attempt: int, role: str,
+                                      exc: StepCleanupUnproved,
+                                      started: tuple[str, float]) -> FlowStopped:
+        """Quarantine an in-process attempt whose turn failed and whose close raised.
+
+        Without the close's proof its harness may still run and edit, so the
+        attempt is not a failed receipt a resume runs past: its receipt is
+        ``quarantined`` and names the failure and the unproved cleanup, and the
+        flow stops with ``flow.cleanup_unproved``.
+        """
+        failure = _cleanup_record(exc.failure)
+        cleanup = _cleanup_record(exc.cleanup)
+        await _settled_sync(_write_once, self.dir / "receipts" / _receipt_name(step["id"], attempt), {
+            "index": step["index"], "step": step["id"], "role": role, "attempt": attempt,
+            "status": "quarantined", "session_id": exc.session_id,
+            "failure": failure, "cleanup": cleanup,
+            "reason": "the step failed and closing its harness failed, so Garuda could not "
+                      "prove its process is gone; it is not replayed — inspect the workspace "
+                      "before continuing",
+            "recorded_at": _now(), **_timing(started),
+        })
+        return FlowStopped(
+            "flow.cleanup_unproved",
+            f"step {step['id']} (attempt {attempt}) failed ({failure['message']}), and closing "
+            f"its harness failed ({cleanup['message']}), so Garuda could not prove its process "
+            "is gone; it is never replayed. Make sure nothing from it still runs, inspect the "
+            f"workspace (`git status`), then start a new flow: `garuda flow run {self.name}`",
+            step=step["id"])
+
+    async def _settle_unstarted(self, step: dict, attempt: int, role: str, plan, exc,
+                                record: dict) -> FlowStopped:
+        """Settle an owned attempt the parent refused before its worker started.
+
+        ``prepare_owned_step`` refused it after its intent (the workspace identity
+        or an admitted source changed, a read-only role has no confinement
+        image): nothing was started, so the attempt is a ``stopped`` receipt with
+        the refusal's code and no session, closure or evidence boundary, and
+        exactly one receipt follows its intent. The stop is a settled refusal: a
+        checked flow keeps its resume checkpoint, and a resume repeats the
+        workspace and authority checks before it launches a new attempt.
+        """
+        from garuda.flows.launch import start_refusal
+
+        refusal = start_refusal(exc)
+        stop = FlowStopped(refusal["code"], refusal["message"], step=step["id"])
+        stop.settled_refusal = True
+        await self._record_step_receipt({
+            **record, "index": step["index"], "step": step["id"], "role": role,
+            "attempt": attempt, "status": "stopped", "success": False, "session_id": None,
+            "outputs": [], "recorded_at": _now(),
+            "role_plan": plan.record() if plan is not None else None,
+            "stop": _stop_record(stop, refused=True), **_timing(None),
+        })
+        return stop
 
     async def _run_step(self, step: dict, done: list[dict], lease, *, attempt: int = 1,
                         prompt_extra: str | prompting.Findings | prompting.Packet = "",
@@ -2851,13 +2974,35 @@ class FlowRunner:
             })
             raise stop from exc
         except RoleRefused as exc:
-            if started is not None and not self.require_owned:
+            if started is None:
+                raise FlowStopped(exc.code, str(exc), step=step["id"]) from exc
+            if self.require_owned and exc.harness_closed is True and isinstance(exc.result, StepResult):
+                # The parent refused the attempt after its worker tree was proved
+                # closed (flow.authority_changed): settled below like a worker's
+                # own refusal, with its closure and evidence boundary.
+                outcome = exc.result
+            elif self.require_owned and exc.harness_closed is True:
+                # Refused before its worker started (prepare_owned_step): one
+                # stopped receipt with the refusal's code, no closure, no evidence.
+                stop = await self._settle_unstarted(step, attempt, role, plan, exc, {
+                    "inputs": [ref.to_dict() for ref, _ in inputs],
+                    "workspace_version_before": version_before,
+                    "measure": measure.attempt(self.store, prompt=prompt, parts=sizes,
+                                               session_ids=[], duration_ms=None)})
+                raise stop from exc
+            else:
                 # The launch refused after its intent, and nothing proved its harness
                 # gone (a proved start refusal comes back as a failed result): it is
                 # quarantined now, naming the start failure, and never replayed.
+                if self.require_owned:
+                    await lease.stop_heartbeat()
                 stop = await self._quarantine_start_refusal(step, attempt, role, exc, started)
                 raise stop from exc
-            raise FlowStopped(exc.code, str(exc), step=step["id"]) from exc
+        except StepCleanupUnproved as exc:
+            if self.require_owned:
+                await lease.stop_heartbeat()
+            stop = await self._quarantine_failed_turn(step, attempt, role, exc, started)
+            raise stop from exc
         except StepInterrupted as exc:
             # The owned worker tree and its confinement closed under a signal
             # (#760). A checked flow with its evidence, or a dashboard-owned flow

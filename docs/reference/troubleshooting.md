@@ -232,6 +232,31 @@ Click a problem to see the fix.
     already quarantined this way by an older Garuda stays quarantined; start a
     new flow.
 
+    Without `--check`, a step whose turn failed (the agent errored, exited or
+    timed out) and whose harness then could not be closed used to get an
+    ordinary failed receipt, which `garuda flow resume` ran past although the
+    harness might still be running. It is now quarantined at once with
+    `flow.cleanup_unproved`; the receipt and the resume refusal
+    (`flow.quarantined`) name the failure and the close error. A failed turn
+    whose harness closed cleanly still stops with `flow.step_failed` and
+    resumes as before.
+
+    With `--check` or from the dashboard, a step refused by Garuda itself after
+    it was launched used to stop with no receipt, so the flow had an unsettled
+    attempt (a checked flow then stopped with
+    `flow.verification_reconciliation_required`, and resume quarantined it).
+    That covers `flow.workspace_changed` and `workspace.readonly_unenforced`
+    before the step's worker started, and `flow.authority_changed` before it
+    started or after it was proved closed. The attempt now gets a stopped
+    receipt with that code and the flow stops with it. `garuda flow resume
+    FLOW_ID` (or the dashboard's Resume) first checks the workspace and the
+    configuration again: while the change stands it refuses before launching
+    anything (a checked flow names the changed file); once you undo it (put the
+    original `garuda.yaml` or agent file back, configure the confinement image,
+    or restore the original workspace directory) it runs the step as a new
+    attempt. A dashboard flow without checks resumes after
+    `workspace.readonly_unenforced` only; after the other two, start a new run.
+
     A flow stopped by **SIGTERM** (`timeout`, `systemctl stop`, a CI cancel)
     now settles like Ctrl-C: the running step is cancelled and its worker tree
     reaped. For a `--check` flow whose step closed provably, the attempt is
@@ -999,7 +1024,7 @@ A step stop ends the run with `[garuda] flow stopped: ...`, exit 3 (143 after SI
 | `flow.owner_host_unproved` | The step that never settled ran on another host or PID namespace, or no record says where, so "absent here" proves nothing. | Resume from the host whose flow or dashboard ran it, or start a new flow. |
 | `flow.check_phase_interrupted` | Recorded by `garuda runtime recover`: the flow's process stopped during its check phase, and recovery proved it and every check process gone. | `garuda flow resume FLOW` runs the checks again (a dashboard flow: its Resume button). |
 | `flow.operation_managed` | `garuda flow resume` was used on a flow the dashboard started; only the dashboard's owned gateway resumes it. | Press Resume on its dashboard session page, or POST `/api/scenarios/resume` to the write-mode dashboard. |
-| `flow.workspace_changed` | The flow's workspace or worktree is gone, was replaced, or no longer has the identity the flow recorded. | The flow cannot continue there; start a new flow. |
+| `flow.workspace_changed` | The flow's workspace or worktree is gone, was replaced, or no longer has the identity the flow recorded. A step refused this way after it was launched gets a stopped receipt with this code. | The flow cannot continue there; start a new flow. A checked flow resumes (as a new attempt) only if the original directory is put back. |
 | `flow.check_authority_changed` | The configuration files that a checked flow's checks came from changed between admission and the first step. | Do not edit `garuda.yaml` while a checked flow starts; start a new flow. |
 | `flow.recovery_changed` | Quota recovery found its records, or the account, CLI version, configuration or workspace it admitted, changed or unreadable, so it stopped instead of guessing. | Read the reason with `garuda recovery status` or `garuda flow show FLOW`; `garuda recovery cancel FLOW`, then resume by hand or start a new flow. |
 | `flow.recovery_claim_invalid` | A quota recovery continuation claim is missing or changed, or recovery tried to continue a checked flow. | For a checked flow run `garuda flow resume FLOW` yourself; otherwise check `garuda recovery status`. |
@@ -1012,7 +1037,7 @@ These come from the dashboard's owned flow gateway (start, preview or Resume but
 |---|---|---|
 | `flow.isolation_unsupported` | The flow sets `isolation: worktree`; dashboard flow starts and resumes run only in the shared checkout. | Run it from a terminal with `garuda flow run NAME`. |
 | `flow.ownership_unavailable` | Dashboard-owned flows need the Linux descendant supervisor, and this host is not Linux. | Run the dashboard on Linux, or run the flow with `garuda flow run`. |
-| `flow.authority_changed` | The configuration the dashboard admitted (`garuda.yaml`, agent definitions) changed before the first step or while a step ran. | Start a new run from the dashboard. |
+| `flow.authority_changed` | The configuration the flow admitted (`garuda.yaml`, agent definitions) changed before the first step or while a step ran. A step refused this way gets a stopped receipt with this code. | Put the original configuration back and resume a checked flow (it runs the step as a new attempt; while the change stands the resume refuses), or start a new run. |
 | `flow.authority_invalid` | Internal guard: the prepared start exceeds or disagrees with the authority the dashboard admitted. | Reload the Flows page and start again; if it repeats, report it with `garuda runtime support`. |
 | `flow.permission_ceiling_invalid` | Internal guard: the dashboard's permission ceiling is not one of `readonly`, `smart`, `auto` or `yolo`. | Restart the dashboard with a supported permission ceiling. |
 | `flow.prepared_invalid` | Internal guard: the admitted starter plan, flow context or operation binding disagree. | Reload the page and start again; if it repeats, report it with `garuda runtime support`. |

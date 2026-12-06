@@ -685,7 +685,17 @@ still unproved cleanup. In-process (unchecked) ACP steps get the same result:
 `run_acp_task` sets `RoleRefused.harness_closed` when it proved the harness
 never started or was closed and reaped, and `flows.launch` returns such a
 refusal as a failed result; an unproved one is quarantined by the engine with
-`flow.cleanup_unproved`, naming the start failure.
+`flow.cleanup_unproved`, naming the start failure. `run_acp_task` marks every
+failure it raises with `harness_closed` and `close_error` (why `runtime.close()`
+raised); a failed turn (`AcpError`) whose close raised becomes
+`engine.StepCleanupUnproved`, and the engine quarantines the attempt with a
+receipt naming the failure and the cleanup error. In owned flows,
+`prepare_owned_step` marks its refusals `harness_closed` (nothing started), and
+`execute_owned_role` attaches the attempt's bound closure to a
+`flow.authority_changed` refusal raised after the worker tree closed
+(`RoleRefused.result`); the engine settles both with a stopped receipt
+(`engine.PARENT_REFUSALS`), and quarantines an owned refusal that carries
+neither proof.
 Source/ceiling and absent-input mutation tests exercise that refusal. Project configuration
 and trust-grant reads report their exact bytes to an active source capture;
 `freeze_resolved_checks` requires those identities for configured checks, and

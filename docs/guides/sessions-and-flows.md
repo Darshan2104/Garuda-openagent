@@ -1031,7 +1031,11 @@ A step whose harness refused to start (for example `role.start_failed` from a
 logged-out harness) has a stopped receipt with that code once Garuda proved the
 harness gone, so resume runs it again as a new attempt. If the harness could
 not be proved gone, the flow stops quarantined (`flow.cleanup_unproved`) and
-the refusal names the start failure.
+the refusal names the start failure. A step whose turn failed has a stopped
+receipt (`flow.step_failed`) as long as closing its harness succeeded; if that
+close failed, the flow stops quarantined (`flow.cleanup_unproved`) with a
+receipt naming the failure and the failed cleanup, and resume refuses with
+`flow.quarantined`, naming both.
 
 A checked flow runs each step in a supervised worker, so it can settle an
 interrupted step itself and resume it, as below.
