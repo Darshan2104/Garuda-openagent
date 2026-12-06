@@ -9,6 +9,9 @@ fixtures (``GARUDA_CHECK_BASE``) and, for the run traces, the inspector's dashbo
   its own (a pill whose state rule went missing renders as plain body text);
 * **chips stay on one line**: every ``.chip[data-chip]`` reads ``key: value`` in ``innerText``
   without a line break (a flex chip once split ``verification: unavailable``);
+* **every tab in the top bar**: from 1221 px (the narrowest width with every tab in the bar)
+  up, no tab runs under the version text or the buttons right of it, read-only and
+  read-write (where Chat shows);
 * **a visible focus ring**: every element Tab reaches shows an outline (or, for a field, its
   focus halo).
 
@@ -141,6 +144,44 @@ FOCUSED = """() => {
   return { ok: ring || halo, what: el.tagName.toLowerCase() + (el.id ? '#' + el.id : '') +
            (el.getAttribute('href') ? '[href=' + el.getAttribute('href') + ']' : '') };
 }"""
+
+
+#: The top bar with every tab in it: the last visible tab ends left of the version text and
+#: the buttons right of it, and the tabs fit their box. In read-write mode, where Chat shows,
+#: Chat once ran into the version text at 1280 px ("Chatv1.2.0").
+TOPBAR_FITS = """() => {
+  const links = Array.from(document.querySelectorAll('#nav .nav-link')).filter(a => a.offsetParent !== null);
+  const last = links[links.length - 1], nav = document.getElementById('nav');
+  const right = Array.from(document.querySelectorAll('.topbar-right > *')).filter(e => e.offsetParent !== null)
+    .map(e => e.getBoundingClientRect().left);
+  return { mode: document.getElementById('mode-badge').textContent, last: last ? last.textContent : null,
+           lastRight: last ? Math.ceil(last.getBoundingClientRect().right) : null,
+           rightLeft: right.length ? Math.floor(Math.min(...right)) : null,
+           navFits: nav.scrollWidth <= nav.clientWidth + 1,
+           menu: document.getElementById('nav-menu').offsetParent !== null };
+}"""
+
+
+def topbar_checks(browser, check) -> None:
+    """The full tab bar from 1221 px up, read-only and (with the empty store) read-write."""
+    from browser_support import settle
+
+    bases = [("read-only", BASE)] + [("read-write", EMPTY_BASE)] * bool(EMPTY_BASE)
+    for name, base in bases:
+        for width in (1221, 1280, 1366):
+            context = browser.new_context(viewport={"width": width, "height": 800})
+            page = context.new_page()
+            page.goto(f"{base}#t={TOKEN}", wait_until="load")
+            settle(page, LOADED)
+            page.wait_for_function("() => document.getElementById('mode-badge').textContent !== '…'")
+            found = page.evaluate(TOPBAR_FITS)
+            check(f"top bar, {name}, at {width}px: every tab in the bar, none under the version text",
+                  not found["menu"] and found["navFits"] and found["lastRight"] is not None
+                  and found["rightLeft"] is not None and found["lastRight"] <= found["rightLeft"],
+                  str(found))
+            page.screenshot(path=str(SHOTS / f"design-topbar-{name}-{width}.png"),
+                            clip={"x": 0, "y": 0, "width": width, "height": 64})
+            context.close()
 
 
 def cascade_checks(browser, check) -> None:
@@ -383,6 +424,7 @@ def main() -> int:
             check(f"paused flow at {width}px: the Result's cause is drawn as a pause", head["cause"] == "paused")
             page.screenshot(path=str(SHOTS / f"design-paused-{width}.png"), full_page=True)
             context.close()
+        topbar_checks(browser, check)
         cascade_checks(browser, check)
         if SNAPSHOTS:
             snapshot_walk(browser, check)

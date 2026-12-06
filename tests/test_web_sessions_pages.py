@@ -433,6 +433,38 @@ console.log(JSON.stringify(context.failureSentence({kind: "flow", session_id: "f
     assert "garuda flow resume f1" in worded["next"]
 
 
+def test_the_session_header_says_waiting_while_an_approval_waits():
+    """The header's state word: "waiting" while an approval waits on a working session (one
+    only this dashboard's broker holds counts too), "working" otherwise. It said "working"
+    while the Overview counted the approval as waiting."""
+    import shutil
+    import subprocess
+
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node is required to execute the shipped session renderer")
+    from garuda.interfaces.web.http import STATIC_DIR
+
+    script = r"""
+const fs = require("fs"), vm = require("vm");
+const context = vm.createContext({sessionStorage: {getItem: () => ""}, location: {hash: ""}, URLSearchParams});
+for (const name of ["core.js", "views_sessions.js"]) {
+  vm.runInContext(fs.readFileSync(process.argv[1] + "/" + name, "utf8"), context);
+}
+const row = {session_id: "s", label: "working", state: {work: "working"}, approvals_live: 1, approvals_pending: 1};
+console.log(JSON.stringify({
+  waiting: context.sessionHeadHtml({row, stop: {}}),
+  working: context.sessionHeadHtml({row: Object.assign({}, row, {approvals_live: 0}), stop: {}}),
+  crashed: context.sessionHeadHtml({row: Object.assign({}, row, {crashed: true, label: "crashed"}), stop: {}})}));
+"""
+    result = subprocess.run([node, "-e", script, str(STATIC_DIR)], capture_output=True, text=True, timeout=20)
+    assert result.returncode == 0, result.stderr
+    out = json.loads(result.stdout)
+    assert 'id="session-label" data-state="waiting">waiting</span>' in out["waiting"]
+    assert 'id="session-label" data-state="working">working</span>' in out["working"]
+    assert 'data-state="crashed">crashed</span>' in out["crashed"]
+
+
 @pytest.mark.parametrize("recovery,automatic", [
     (None, False), ({"state": "waiting-for-quota"}, True), ({"state": "blocked"}, False),
     ({"state": "cancelled"}, False)])
