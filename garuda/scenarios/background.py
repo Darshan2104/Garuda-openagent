@@ -181,6 +181,63 @@ def _live_pending_claim(state, row, receipt, worker):
             and matches({"scope": receipt["scope"], "id": receipt["item_id"], **claim}, receipt))
 
 
+#: The bound on a background failure's recorded message, as a run's ``error_detail``.
+FAILURE_DETAIL_CHARS = 500
+
+
+def failure_record(exc: BaseException, *, launched: bool) -> dict:
+    """Why a background worker ended without a result: a code and one bounded line.
+
+    The code is the foreground's operation reason (``workspace.busy``,
+    ``capacity.unavailable``, a flow stop's own code, else ``flow.failed``;
+    ``background.refused`` when the worker's own admission checks refused).
+    A typed pre-launch refusal is ``refused`` only while the run has not yet
+    published its operation binding, which the engine does only after it holds
+    the workspace lease and before any step: as in the foreground, nothing ran.
+    The message is redacted and kept to one line, so a lease conflict's next
+    step (``garuda runtime recover --session ...``) reaches the session and its
+    operation instead of only the worker's log.
+    """
+    from garuda.context.redact import redact_text
+    from garuda.interfaces.bg_sessions import BackgroundRefused
+    from garuda.scenarios.gateway import _failure_reason
+
+    code, refusal = _failure_reason(exc)
+    if isinstance(exc, BackgroundRefused):
+        code, refusal = "background.refused", False
+    text = " ".join(str(exc).split())
+    if code == "flow.failed" or not text:
+        # An unexpected error names its type, as a traceback's last line does.
+        text = f"{type(exc).__name__}: {text}" if text else type(exc).__name__
+    detail, _ = redact_text(text)
+    return {"version": 1, "code": code, "detail": detail[:FAILURE_DETAIL_CHARS],
+            "refused": bool(refusal and not launched)}
+
+
+def _recorded_failure(meta) -> dict | None:
+    """A worker's well-formed ``background_failure`` record, else None."""
+    from garuda.scenarios.gateway import _REASON
+
+    failure = meta.get("background_failure")
+    if (type(failure) is not dict or set(failure) != {"version", "code", "detail", "refused"}
+            or failure["version"] != 1 or type(failure["code"]) is not str
+            or not _REASON.fullmatch(failure["code"]) or type(failure["detail"]) is not str
+            or len(failure["detail"]) > FAILURE_DETAIL_CHARS or type(failure["refused"]) is not bool):
+        return None
+    return failure
+
+
+def _with_failure(payload, meta) -> None:
+    """A settled worker's recorded cause on its operation: reason and detail."""
+    failure = _recorded_failure(meta)
+    if failure is None or meta.get("flow_state") not in {"stopped", "interrupted"}:
+        return
+    payload.update(reason=failure["code"], detail=failure["detail"])
+    if failure["refused"] and meta.get("flow_operation") is None:
+        # Refused before its run published a binding: reported as the foreground does.
+        payload.update(status="refused", outcome=None)
+
+
 def project(store, record, *, duplicate=False):
     """Inspect evidence only. Neither server death nor a missing row permits replay."""
     from garuda.interfaces.bg_sessions import _load_launch
@@ -245,6 +302,7 @@ def project(store, record, *, duplicate=False):
         if not rows:
             if meta.get("background_cancelled_before_dispatch") is True:
                 payload.update(status="terminal", outcome="interrupted", reason=None)
+                _with_failure(payload, meta)
                 return payload
             closure = meta.get("background_closure")
             if (type(closure) is dict and closure == {
@@ -254,6 +312,7 @@ def project(store, record, *, duplicate=False):
                     and not LeaseStore().live_holders_for_session(record["reserved_session"])
                     and meta.get("flow_state") in {"completed", "stopped", "interrupted"}):
                 payload.update(status="terminal", outcome=meta["flow_state"], reason=None)
+                _with_failure(payload, meta)
             elif worker_live is True:
                 payload.update(status="admitted", reason="cleanup.pending")
             return payload

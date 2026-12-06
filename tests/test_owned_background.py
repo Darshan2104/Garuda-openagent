@@ -529,3 +529,124 @@ async def test_queue_coordinator_cannot_release_an_active_owned_role_loan(tmp_pa
         await parent.release()
     assert queue.release(scope, session, owner)
     assert capacity.holders("native") == [] and queue.entries(scope) == []
+
+
+def _dead_mutating_holder(workspace, session_id):
+    """A mutating lease whose owner was SIGKILLed: a dashboard killed mid-flow."""
+    script = textwrap.dedent("""
+        import os, signal, sys
+        from garuda.workspace.lease import LeaseStore
+        LeaseStore().acquire(sys.argv[1], sys.argv[2], "mutating", ttl_sec=3600)
+        os.kill(os.getpid(), signal.SIGKILL)
+    """)
+    process = subprocess.run(
+        [sys.executable, "-c", script, str(workspace), session_id],
+        env=dict(os.environ, PYTHONPATH=str(Path(__file__).resolve().parents[1])),
+        capture_output=True, text=True, timeout=60)
+    assert process.returncode == -9, process.stderr
+
+
+def _failing_worker_spawn(tmp_path, workers):
+    """Spawn the real detached worker with its run raising an unexpected error."""
+    wrapper = tmp_path / "failing-worker.py"
+    wrapper.write_text(textwrap.dedent("""
+        import sys
+
+        from garuda.agents.role_runs import RoleRunService
+
+        async def broken(*_args, **_kwargs):
+            raise RuntimeError("fixture broke\\n  on a second line with sk-ant-api03-"
+                               + "A" * 40)
+
+        RoleRunService.run_prepared = broken
+        from garuda.interfaces.bg_sessions import run_worker
+        raise SystemExit(run_worker(sys.argv[1]))
+    """))
+
+    def spawn(session_id, *, store_root=None):
+        env = dict(os.environ, PYTHONPATH=str(Path(__file__).resolve().parents[1]))
+        if store_root is not None:
+            env["GARUDA_SESSIONS_DIR"] = str(store_root.resolve())
+        log = (tmp_path / "failing-worker.stderr").open("wb")
+        try:
+            process = subprocess.Popen(
+                [sys.executable, str(wrapper), session_id], stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL, stderr=log, start_new_session=True,
+                close_fds=True, env=env)
+        finally:
+            log.close()
+        workers.append(process)
+        return process
+
+    return spawn
+
+
+@LINUX
+@pytest.mark.parametrize("failure", ["busy-workspace", "unexpected"])
+async def test_background_worker_failure_records_its_cause_on_session_and_operation(
+        tmp_path, monkeypatch, failure):
+    """N1: a background run that fails before launch says why, not only in worker.log.
+
+    A workspace still mutably held by a dead flow is refused with the
+    foreground's `workspace.busy` and the lease's own next step; any other
+    error records a redacted one-line cause. One writer per workspace holds.
+    """
+    from garuda.core import read_model
+    from garuda.workspace.lease import LeaseStore
+
+    workspace = _workspace(tmp_path)
+    counter = configure(tmp_path)
+    workers = []
+    dead = "dead-flow-holder"
+    if failure == "busy-workspace":
+        _dead_mutating_holder(workspace, dead)
+    else:
+        monkeypatch.setattr(bg_sessions, "_spawn_worker", _failing_worker_spawn(tmp_path, workers))
+    ctx = await _context(tmp_path, workspace)
+    session = None
+    try:
+        inputs = {"goal": "wait in the background", "options": {"bg": True}}
+        preview = await _preview(ctx, "run-with-role", inputs)
+        operation = str(uuid.uuid4())
+        response = await _call(ctx, "/api/scenarios/start", method="POST", body=_start(
+            preview, operation, "run-with-role", inputs))
+        assert response.status in {201, 202}, _body(response)
+        session = _body(response)["session_id"]
+        result = await wait_for(lambda: ctx.flow_starts.status(operation),
+                                lambda row: row["status"] in {"terminal", "quarantined", "refused"})
+        meta = ctx.store.load_meta(session)
+        row = read_model.session(ctx.store, session)
+        assert not counter.exists()  # nothing ran
+        if failure == "busy-workspace":
+            # As the foreground reports it: refused, with the code and the next step.
+            assert result["status"] == "refused" and result["outcome"] is None, result
+            assert result["reason"] == "workspace.busy"
+            assert f"garuda runtime recover --session {dead}" in result["detail"]
+            assert meta["status"] == "refused" and row["state"]["outcome"] == "refused"
+            assert row["error"]["code"] == "workspace.busy"
+            assert f"mutably held by session {dead}" in row["error"]["detail"]
+            assert f"garuda runtime recover --session {dead}" in row["error"]["detail"]
+            # Only reporting changed: the dead flow still holds the workspace.
+            assert [lease.session_id for lease in LeaseStore().holders_of(workspace)] == [dead]
+        else:
+            assert result["status"] == "terminal" and result["outcome"] == "stopped", result
+            assert result["reason"] == "flow.failed"
+            assert row["state"]["outcome"] == "failed" and row["error"]["code"] == "flow.failed"
+            detail = row["error"]["detail"]
+            assert detail.startswith("RuntimeError: fixture broke on a second line")
+            assert "\n" not in detail and "sk-ant-" not in detail and "[REDACTED" in detail
+            assert result["detail"] == detail
+            # The traceback stays in the worker's log.
+            log = (ctx.store.session_dir(session) / bg_sessions.LOG_FILE).read_text()
+            assert "Traceback" in log and "RuntimeError: fixture broke" in log
+        assert meta["background_closure"]["queue_released"]
+        assert QueueStore().entries() == [] and CapacityStore().holders("background-fixture") == []
+    finally:
+        for process in workers:
+            if process.poll() is None:
+                process.kill()
+            process.wait(timeout=30)
+        if session:
+            bg_sessions.cancel(ctx.store, session)
+        await ctx.flow_starts.aclose()
+        await ctx.live.aclose()
