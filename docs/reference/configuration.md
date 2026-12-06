@@ -65,7 +65,7 @@ version: 1
 | Key | Type | Default | Allowed values | Notes |
 |---|---|---|---|---|
 | `defaults` | mapping | none | `role` | Run defaults. `defaults: {}` is allowed and sets nothing. |
-| `defaults.role` | name | none | a role defined in any layer | The role a run uses when you pass no `--role`. The nearest file wins (project over user). Skipped when you pass `--runtime`, `--model` or `--resume … --as`. A name that matches no role after layering is `config.invalid`. |
+| `defaults.role` | name | none | a role defined in any layer | The role a run (and the `run-with-role` starter) uses when you pass no `--role`. The nearest file wins (project over user). Skipped when you pass `--runtime`, `--model` or `--resume … --as`. A name that matches no role after layering is `config.invalid`. |
 
 ```yaml
 version: 1

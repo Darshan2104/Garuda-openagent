@@ -314,12 +314,17 @@ class StarterService:
         for entry in load_catalog().values():
             if selects_flow(entry):
                 continue  # reachable by id through preview and start; never listed
+            launch = entry.launch
             try:
                 context = resolve_launch(entry, {}, root)
                 state = readiness(context, starter_id=entry.id)
+                if context.kind == "run" and context.target != launch.get("role"):
+                    # The role a start that names none runs (``defaults.role`` before
+                    # the manifest's), so the form's hint is the role readiness checked.
+                    launch = {**launch, "role": context.target}
             except RESOLUTION_ERRORS as exc:
                 state = _refusal(exc)
-            rows.append({"id": entry.id, "title": entry.title, "launch": entry.launch,
+            rows.append({"id": entry.id, "title": entry.title, "launch": launch,
                          "fields": entry.fields, "readiness": state})
         return rows
 

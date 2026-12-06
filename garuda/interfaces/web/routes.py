@@ -397,9 +397,14 @@ def _sessions(request: Request, ctx: DashboardContext, _match) -> Response:
         return invalid("`offset` must be a non-negative integer.")
     queue = _queue_or_none()
     queue = QueueOnce(queue) if queue is not None else None
-    return ok(reads.session_page(ctx.store, limit=min(limit, reads.MAX_LIMIT), offset=offset,
-                                 query=request.first("q"), label=request.first("state"),
-                                 queue=queue))
+    page = reads.session_page(ctx.store, limit=min(limit, reads.MAX_LIMIT), offset=offset,
+                              query=request.first("q"), label=request.first("state"),
+                              queue=queue)
+    from garuda.interfaces.web.operation_approvals import count_on_rows
+
+    # This dashboard's broker asks count on the rows they wait on, as the Overview counts them.
+    count_on_rows(ctx, page.get("sessions") or [])
+    return ok(page)
 
 
 @route("GET", r"/api/sessions/(?P<sid>[^/]+)")
@@ -411,8 +416,11 @@ def _session(request: Request, ctx: DashboardContext, match) -> Response:
     refusal = meta_refusal(ctx.store, session_id)
     if refusal is not None:
         return refusal
-    return projected(session_id, lambda: ok(read_model.session(ctx.store, session_id,
-                                                                 queue=_queue_or_none())))
+    from garuda.interfaces.web.operation_approvals import count_on_rows
+
+    # The same count as its list row and the Overview: this dashboard's broker asks too.
+    return projected(session_id, lambda: ok(count_on_rows(ctx, [read_model.session(
+        ctx.store, session_id, queue=_queue_or_none())])[0]))
 
 
 def _diagnostic_categories(request: Request) -> list[str] | None:

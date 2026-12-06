@@ -262,7 +262,7 @@ garuda starter run run-flow --flow plan-only --goal "Explain reconnect status" -
 | `--current TEXT` | Current behaviour (`plan-feedback`) |
 | `--desired TEXT` | Desired behaviour (`plan-feedback`) |
 | `--question TEXT` | The question (`ask-role`) |
-| `--role NAME` | Role to use (`run-with-role` defaults to the coder, `ask-role` to the reviewer) |
+| `--role NAME` | Role to use (`run-with-role` defaults to `defaults.role`, else the coder; `ask-role` to the reviewer) |
 | `--variant NAME` | `build-review` variant; `pair` needs `--plan-artifact` |
 | `--plan-artifact FLOW:STEP:ATTEMPT` | A validated plan to build from (`build-review --variant pair`, `plan-feedback`) |
 | `--flow NAME` | The flow `run-flow` runs: any flow `garuda flow list` shows |

@@ -332,8 +332,48 @@ async def test_a_steps_own_file_request_for_a_live_ask_is_counted_once(write_con
     assert live["covers"] == [{"session_id": step, "approval_id": "apr-1"}]
     overview = _body(await asyncio.to_thread(_get, ctx, "/api/overview"))["approvals"]
     assert (overview["waiting"], overview["live"], overview["sessions"]) == (1, 1, 1)
+    # The list counts it once too: on the step whose file request it is.
+    rows = _body(await asyncio.to_thread(_get, ctx, "/api/sessions"))["sessions"]
+    assert [(row["session_id"], row["approvals_live"]) for row in rows] == [(step, 1)]
+    assert _body(await asyncio.to_thread(_get, ctx, f"/api/sessions/{step}"))["approvals_live"] == 1
     task.cancel()
     await asyncio.gather(task, return_exceptions=True)
+
+
+async def test_an_ask_only_the_dashboard_holds_counts_on_its_flows_row_and_detail(write_context, monkeypatch):
+    """A dashboard flow whose step waits on this broker alone (no file request): its list
+    row and its detail count the ask, as the Overview does. They read 0 ("working", "—")
+    while the Overview counted 1 waiting."""
+    import uuid
+
+    from garuda.runtime import session_state
+
+    ctx = write_context
+    operation, flow_session, other = str(uuid.uuid4()), str(uuid.uuid4()), str(uuid.uuid4())
+    record = {"workspace": str(ctx.allowed_workspaces[0]), "session_id": flow_session}
+    monkeypatch.setattr(ctx.flow_starts.intents, "read", lambda owner: record if owner == operation else None)
+    store = ctx.store
+    for session in (flow_session, other):
+        store.begin(session, task="t", model="m", agent="build", workspace=record["workspace"])
+        store.update_meta(session, {"state": {**session_state.started(), "work": "working"}})
+    task = asyncio.create_task(ctx.live.approvals.make_handler(operation, lambda: None)("bash(echo hi)"))
+    await asyncio.sleep(0)
+
+    overview = _body(await asyncio.to_thread(_get, ctx, "/api/overview"))["approvals"]
+    assert (overview["waiting"], overview["live"]) == (1, 1)
+    rows = {row["session_id"]: row for row in
+            _body(await asyncio.to_thread(_get, ctx, "/api/sessions"))["sessions"]}
+    assert (rows[flow_session]["approvals_live"], rows[flow_session]["approvals_pending"]) == (1, 1)
+    assert (rows[other]["approvals_live"], rows[other]["approvals_pending"]) == (0, 0)
+    assert sum(row["approvals_live"] for row in rows.values()) == overview["waiting"]
+    detail = _body(await asyncio.to_thread(_get, ctx, f"/api/sessions/{flow_session}"))
+    assert (detail["approvals_live"], detail["approvals_pending"]) == (1, 1)
+    assert detail["approvals"] == []  # the read model's file list is left as it is
+    task.cancel()
+    await asyncio.gather(task, return_exceptions=True)
+    # Once the ask is gone, nothing is added.
+    rows = _body(await asyncio.to_thread(_get, ctx, "/api/sessions"))["sessions"]
+    assert all(row["approvals_live"] == 0 for row in rows)
 
 
 def test_a_read_only_inbox_lists_no_dashboard_asks(context):

@@ -1421,7 +1421,10 @@ function sessionHeadHtml(page) {
   }
   var died = typeof dashboardCrashPill === "function" ? dashboardCrashPill(row) : null;
   var labelCls = died ? died.cls : row.pause ? "paused" : (row.crashed || sessionFailed(row) ? "failed" : (isActive(state) ? "running" : (state.outcome === "completed" ? "success" : "unknown")));
-  var label = died ? died.label : row.pause ? pauseLabel(row.pause) : row.label;
+  // An approval waiting on you (one only this dashboard's broker holds counts too) makes a
+  // working session "waiting", as the Overview says it.
+  var waiting = !row.crashed && state.work === "working" && row.approvals_live > 0;
+  var label = died ? died.label : row.pause ? pauseLabel(row.pause) : (waiting ? "waiting" : row.label);
   return '<h1>' + esc(row.name || String(row.session_id).slice(0, 8)) + "</h1>" +
     '<span class="pill ' + labelCls + '" id="session-label" data-state="' + esc(label) + '">' + esc(label) + "</span>" +
     (row.pause ? '<span class="stat-sub" id="session-pause">' + esc(pauseText(row.pause, row.flow && row.flow.stop)) + "</span>" : "") +
