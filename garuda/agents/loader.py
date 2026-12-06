@@ -29,7 +29,7 @@ class AgentProfile:
     enable_acceptance_contract: bool = True
     max_context_tokens: int = 128_000
     proactive_summarize_threshold: int = 8000
-    max_output_bytes: int = 30_720
+    max_output_bytes: int = AgentConfig.max_output_bytes
     # Context-budget knobs. Authorable per profile for the same reason
     # max_output_bytes is: a read-only explore agent and a long build agent want
     # very different amounts of the window held back and spent per observation.

@@ -18,6 +18,7 @@ from dataclasses import dataclass, replace
 from uuid import uuid4
 
 from garuda.context.manager import ContextManager
+from garuda.context.shaper import DEFAULT_MAX_OUTPUT_BYTES, shape_observation_evidence
 from garuda.context.state_card import WorkingState
 from garuda.core.action_memo import ActionMemo
 from garuda.core.events import EventStore, EventType
@@ -66,6 +67,18 @@ PARALLEL_SAFE_TOOLS = frozenset(
 # threaded in (direct ToolRunner construction in tests). Mirrors
 # ``AgentConfig.max_parallel_reads``.
 DEFAULT_MAX_PARALLEL_READS = 8
+
+# An explicit read_file window (offset/limit/tail given) may sit inline at up to
+# this multiple of the ordinary per-result ceiling before it is spilled.
+READ_WINDOW_CEILING_FACTOR = 2
+
+
+def _explicit_read_window(call: ToolCall) -> bool:
+    """A read_file call that names its own range rather than taking the default."""
+    if call.name != "read_file":
+        return False
+    args = call.arguments or {}
+    return any(args.get(key) not in (None, False) for key in ("offset", "limit", "tail"))
 
 
 def _missing_required_arguments(tool, arguments) -> str | None:
@@ -474,7 +487,9 @@ class ToolRunner:
         signature = None
         if self.memo is not None:
             signature, _ = self.memo.observe(call)
-            cached = self.memo.lookup_result(call, signature)
+            cached = self.memo.lookup_result(
+                call, signature, in_context=getattr(self.context, "holds_tool_result", None),
+            )
             if cached is not None:
                 self._retain_artifact_capture(
                     cached, cached.metadata.get("artifact_capture"), preserve_view_omissions=True,
@@ -566,8 +581,22 @@ class ToolRunner:
         Never lets a buffer failure crash the turn — falls back to head/tail shaping.
         """
         is_error = result.is_error
-        budget = self.context.output_budget(is_error)
         buffer = getattr(self.ctx, "buffer", None)
+        window = _explicit_read_window(call)
+        if window:
+            # The model asked for this range on purpose, usually after a spill
+            # stub or a paging footer told it to. Spilling it again would make it
+            # page a page, so an explicit window may sit inline at up to
+            # READ_WINDOW_CEILING_FACTOR x the usual ceiling, still adaptive.
+            base = min(buffer.threshold_bytes, self.context.output_budget(is_error)) \
+                if buffer is not None else self.context.output_budget(is_error)
+            ceiling = getattr(self.context, "max_output_bytes", DEFAULT_MAX_OUTPUT_BYTES)
+            base_ceiling = min(buffer.threshold_bytes, ceiling) if buffer is not None else ceiling
+            budget = max(base, self.context.output_budget(
+                is_error, ceiling=base_ceiling * READ_WINDOW_CEILING_FACTOR,
+            ))
+        else:
+            budget = self.context.output_budget(is_error)
         from garuda.core.artifact_read_model import (
             failed_descriptor,
             inline_descriptor,
@@ -658,7 +687,9 @@ class ToolRunner:
         # The adaptive budget may only pull the buffering threshold *in*, never push
         # it out: buffer_threshold_bytes is a configured ceiling on what may sit
         # inline, and a run that asked for a small one meant it.
-        threshold = min(buffer.threshold_bytes, budget) if buffer is not None else budget
+        threshold = budget if window else (
+            min(buffer.threshold_bytes, budget) if buffer is not None else budget
+        )
         if buffer is not None and content and buffer.exceeds(content, threshold):
             try:
                 from garuda.core.buffer import format_buffer_stub
@@ -682,7 +713,8 @@ class ToolRunner:
                     reason=type(exc).__name__,
                 )
                 return self.context.shape_observation(content, is_error=is_error)
-        shape = self.context.shape_observation_evidence(content, is_error=is_error)
+        shape = (shape_observation_evidence(content, budget, is_error=is_error) if window
+                 else self.context.shape_observation_evidence(content, is_error=is_error))
         shaped = shape.content
         omitted_view = shape.omitted_bytes
         result.metadata["artifact_capture"] = inline_descriptor(
