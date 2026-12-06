@@ -187,7 +187,9 @@ def test_source_boundary_refuses_unsafe_files(configured, tmp_path, attack):
 @pytest.mark.parametrize("inputs,code", [
     ({"goal": ""}, "starter.input_required"),
     ({"goal": "x" * (MAX_FIELD_CHARS + 1)}, "starter.input_too_large"),
-    ({"goal": "<" * MAX_FIELD_CHARS}, "starter.input_too_large"),
+    # Fields within their own bound, together over the compiled task's delivery budget.
+    ({field: "<" * MAX_FIELD_CHARS for field in ("goal", "requirements", "exclude", "constraints")},
+     "starter.input_too_large"),
     ({"goal": "x", "permission_mode": "yolo"}, "starter.input_invalid"),
     ({"goal": "x", "options": {"bg": True}}, "starter.input_invalid"),
     ({"goal": "x", "sources": [None]}, "starter.input_invalid"),
@@ -374,7 +376,7 @@ def test_compiled_fields_reach_the_actual_existing_runtime(
     received = json.loads(capture.read_text())["prompts"][0]
     for name, value in inputs.items():
         assert f'name="{name}"' in received
-        assert escape(value) in received
+        assert value in received  # as typed: field values are not HTML-escaped
 
 
 @pytest.mark.parametrize("case,status,decision", [
@@ -563,7 +565,7 @@ def test_single_harness_starters_and_explicit_build_check_keep_truthful_evidence
     assert state["check_count"] == 1 and state["verification"] == "from-acceptance-receipt"
     assert plan["checks"][0]["authority"] == gy.CLI
     for name, value in inputs.items():
-        assert f'name="{name}"' in plan["task"] and escape(value) in plan["task"]
+        assert f'name="{name}"' in plan["task"] and value in plan["task"]
     args = build_parser().parse_args(shlex.split(plan["equivalent_command"])[1:])
     assert args.role == "coder" and args.checks == ["pytest -q"] and args.task == plan["task"]
     assert "independent: false" not in plan["task"]

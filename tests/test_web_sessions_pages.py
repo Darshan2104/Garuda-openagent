@@ -147,6 +147,50 @@ def test_the_session_page_carries_the_stored_result_redacted(ctx, store):
     assert row["output_withheld"] is False
 
 
+def test_a_role_run_parent_shows_its_step_sessions_result(store):
+    """A dashboard role run's parent (`launch_kind: run`) stored no result of its own, so
+    its Result said nothing; the result lives on its one step session."""
+    from garuda.core import read_model
+
+    store.begin("run-parent", task="t", model="flow", agent="flow:run:coder", workspace="/tmp")
+    store.update_meta("run-parent", {"kind": "flow", "launch_kind": "run",
+                                     "flow_state": "completed"})
+    store.begin("run-step", task="t", model="m", agent="build", workspace="/tmp")
+    store.finish("run-step", AgentResult(success=True, messages=[], turns=1, metadata={},
+                                         final_message="Wrote notes. token=sk-abcdefghijklmnopqrstuvwxyz0123"))
+    store.checkpoint_state("run-step", {"files_modified": ["notes.md"]})
+    store.update_meta("run-step", {"flow_step": {"flow_session": "run-parent", "step": "run",
+                                                 "attempt": 2}})
+    row = {"state": {"work": "done"}, "flow": {"steps": [{"id": "run", "attempts": [
+        {"attempt": 1, "session_id": "other"}, {"attempt": 2, "session_id": "run-step"}]}]}}
+
+    def result(meta_extra=None):
+        if meta_extra:
+            store.update_meta("run-parent", meta_extra)
+        return read_model.session_result(store, "run-parent", store.load_meta("run-parent"), row)
+
+    shown = result()
+    assert shown["final_message"].startswith("Wrote notes.")
+    assert "sk-abcdefghijklmnopqrstuvwxyz0123" not in shown["final_message"]
+    assert shown["files_changed"] == {"files": ["notes.md"], "total": 1, "source": "working state"}
+    assert shown["result_from"] == {"session_id": "run-step", "step": "run", "attempt": 2}
+    # Withheld output stays withheld, on either session.
+    store.update_meta("run-step", {"outputs_withheld": True})
+    shown = result()
+    assert shown["final_message"] is None and shown["output_withheld"] is True
+    store.update_meta("run-step", {"outputs_withheld": False})
+    # A step session that does not name this parent is never taken as its result.
+    store.update_meta("run-step", {"flow_step": {"flow_session": "elsewhere", "step": "run",
+                                                 "attempt": 2}})
+    shown = result()
+    assert shown["final_message"] is None and shown["result_from"] is None
+    store.update_meta("run-step", {"flow_step": {"flow_session": "run-parent", "step": "run",
+                                                 "attempt": 2}})
+    # A multi-step flow keeps its own (empty) result: its steps are in the pipeline.
+    shown = result({"launch_kind": None})
+    assert shown["final_message"] is None and shown["result_from"] is None
+
+
 def test_withheld_output_and_missing_records_stay_unknown(ctx, store):
     store.begin("quiet", task="t", model="m", agent="build", workspace="/tmp")
     row = body(call(ctx, "/api/sessions/quiet"))

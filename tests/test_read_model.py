@@ -2,6 +2,7 @@
 
 import http.client
 import json
+import sys
 import threading
 import time
 
@@ -12,6 +13,7 @@ from garuda.acp.broker import ApprovalRequest
 from garuda.core import read_model
 from garuda.core.sessions import SessionStore
 from garuda.flows import engine
+from garuda.interfaces.main import main
 from garuda.interfaces.web.routes import DashboardContext, sse_frames
 from garuda.runtime import session_state
 from garuda.runtime.queue import QueueStore, scope_for
@@ -340,6 +342,47 @@ def test_the_plain_table_shows_queue_position(world, monkeypatch, capsys):
 
     code, out = _main(monkeypatch, capsys, "sessions")
     assert code == 0 and "QUEUE" in out and "#1" in out and "crashed" in out
+
+
+def test_the_cli_lists_around_a_damaged_record(world, monkeypatch, capsys):
+    """`garuda sessions` crashed with a traceback (`metadata must be a mapping`, exit 1)
+    on one meta.json that is not an object, while the dashboard listed the rest. It now
+    leaves the record out and says how many it left out."""
+    from tests.test_runtime_cli import _main
+
+    store, _queue, ids = world
+    bad = store.root / "damaged-record"
+    bad.mkdir()
+    (bad / "meta.json").write_text("[1, 2, 3]")
+    code, out = _main(monkeypatch, capsys, "sessions", "--json")
+    assert code == 0, out
+    listed = json.loads(out)
+    assert {row["session_id"] for row in listed["sessions"]} == set(ids.values())
+    assert listed["unreadable_sessions"] == {"count": 1, "ids": ["damaged-record"]}
+
+    monkeypatch.setattr(sys, "argv", ["garuda", "sessions"])
+    with pytest.raises(SystemExit) as exited:
+        main()
+    captured = capsys.readouterr()
+    assert exited.value.code == 0
+    assert "Traceback" not in captured.err
+    assert "1 session(s) could not be read and are not listed: damaged-record" in captured.err
+    assert "damaged-record" not in captured.out and ids["done"][:8] in captured.out
+    # A row the read model cannot build is left out the same way, not a crash.
+    original = read_model.listed_row
+
+    def broken(store_, meta, **kwargs):
+        if meta.get("session_id") == ids["done"]:
+            raise TypeError("a field of the wrong type")
+        return original(store_, meta, **kwargs)
+
+    monkeypatch.setattr(read_model, "listed_row", broken)
+    code, out = _main(monkeypatch, capsys, "sessions", "--json")
+    assert code == 0, out
+    listed = json.loads(out)
+    assert ids["done"] not in {row["session_id"] for row in listed["sessions"]}
+    assert listed["unreadable_sessions"] == {"count": 2,
+                                             "ids": sorted(["damaged-record", ids["done"]])}
 
 
 # --- the live stream ---------------------------------------------------------------------------

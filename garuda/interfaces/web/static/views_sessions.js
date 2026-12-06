@@ -1497,6 +1497,12 @@ function sessionResultHtml(row) {
       (files.total > files.files.length ? '<p class="stat-sub">and ' + esc(files.total - files.files.length) + " more</p>" : "") +
       '<p class="stat-sub">From its working state; the Trace page has the workspace diff.</p></div>';
   }
+  var from = row.result_from;
+  if (from && from.session_id && (row.final_message || (files && files.files && files.files.length))) {
+    // A role run's parent stores no result of its own: this is its step session's.
+    body += '<p class="stat-sub" id="session-result-from">From its step session: <a href="#/sessions/' +
+      encodeURIComponent(from.session_id) + '">step ' + esc(from.step || "?") + " (attempt " + esc(from.attempt) + ")</a>.</p>";
+  }
   var crashed = typeof dashboardCrash === "function" && dashboardCrash(row);
   if (row.dashboard_operation && (row.resume_check || crashed) && row.kind === "flow" &&
       !(row.resume_check && row.resume_check.code === "flow.resume_completed")) {
