@@ -59,20 +59,24 @@ def run_node(body: str) -> dict:
     node = shutil.which("node")
     if node is None:
         pytest.skip("Node is required to execute the shipped dashboard scripts")
-    script = PRELUDE + "(async () => {\n" + body + "\nconsole.log(JSON.stringify(out));\n})()" \
+    script = (
+        PRELUDE + "(async () => {\n" + body + "\nconsole.log(JSON.stringify(out));\n})()"
         ".catch(err => { console.error(err); process.exitCode = 1; });"
-    result = subprocess.run([node, "-e", script, str(STATIC_DIR)], capture_output=True, text=True,
-                            timeout=30)
+    )
+    result = subprocess.run([node, "-e", script, str(STATIC_DIR)], capture_output=True, text=True, timeout=30)
     assert result.returncode == 0, result.stderr
     return json.loads(result.stdout)
 
 
-LITELLM = ('AuthenticationError: litellm.AuthenticationError: AuthenticationError: OpenrouterException - '
-           '{"error":{"message":"Failed to authenticate request with Clerk","code":401}}')
+LITELLM = (
+    "AuthenticationError: litellm.AuthenticationError: AuthenticationError: OpenrouterException - "
+    '{"error":{"message":"Failed to authenticate request with Clerk","code":401}}'
+)
 
 
 def test_a_failed_model_call_is_shown_in_the_chat_and_ends_the_turn():
-    out = run_node(r"""
+    out = run_node(
+        r"""
 const chat = context.newChatState("c1");
 const event = (type, payload) => ({type, payload, timestamp: type});
 context.ingestChatEvent(chat, event("user_message", {content: "Say hi"}));
@@ -97,12 +101,16 @@ context.ingestChatEvent(chat, event("model_call_failed", {outcome: "failed", str
 context.ingestChatEvent(chat, event("session_end", {success: false, reason: "model_error", error: "RateLimitError: slow down"}));
 out.other = other.rows.map(r => [r.kind, r.text]);
 out.tail = chat.rows.slice(-2).map(r => [r.kind, r.text]);
-""" % json.dumps(LITELLM))
+"""
+        % json.dumps(LITELLM)
+    )
     assert out["rows"][0][0] == "you"
     kind, text, error = out["rows"][1]
     assert (kind, error) == ("error", True) and len(out["rows"]) == 2
-    assert text.startswith("The model call failed: AuthenticationError: OpenrouterException - "
-                           "Failed to authenticate request with Clerk")
+    assert text.startswith(
+        "The model call failed: AuthenticationError: OpenrouterException - "
+        "Failed to authenticate request with Clerk"
+    )
     assert "litellm" not in text
     assert 'class="chat-row chat-error"' in out["html"] and 'class="out-err"' in out["html"]
     assert out["failed"] and "the last turn failed" in out["state"] and "working" not in out["state"]
@@ -112,7 +120,8 @@ out.tail = chat.rows.slice(-2).map(r => [r.kind, r.text]);
 
 
 def test_a_failed_runs_recorded_error_is_its_cause_not_no_cause_recorded():
-    out = run_node(r"""
+    out = run_node(
+        r"""
 const row = {session_id: "s", kind: "session", state: {process: "exited", work: "done", outcome: "failed"},
   final_message: "Model call failed: " + %s, failure_evidence: {original_cause: {status: "unavailable"},
   failure_observation: {status: "present", value: {success: false}}}, event_log: {native: true}};
@@ -124,9 +133,13 @@ delete row.final_message;
 out.none = context.failureSentence(row).cause;
 row.failure_evidence.failure_observation.value = {success: false, reason: "model_error", error: "APIError: boom"};
 out.ended = context.failureSentence(row).cause;
-""" % json.dumps(LITELLM))
-    assert out["cause"] == ("It failed: Model call failed: AuthenticationError: OpenrouterException - "
-                            "Failed to authenticate request with Clerk")
+"""
+        % json.dumps(LITELLM)
+    )
+    assert out["cause"] == (
+        "It failed: Model call failed: AuthenticationError: OpenrouterException - "
+        "Failed to authenticate request with Clerk"
+    )
     assert "no cause was recorded" not in out["html"]
     assert out["plain"] == "It failed; no cause was recorded beyond its final message."
     assert out["none"] == "It failed; no cause was recorded."
@@ -273,7 +286,7 @@ def test_static_rules_for_the_setup_pill_and_busy_buttons():
     assert re.search(r"\.pill\.pill-wrap \{[^}]*white-space: normal", css)
     assert '<span class="pill failed pill-wrap">missing: ' in sessions
     # Buttons that change something say "working…" (the guide's word), Providers Refresh too.
-    assert "refreshing…\", errorTarget" not in (STATIC_DIR / "views_runtimes.js").read_text()
+    assert 'refreshing…", errorTarget' not in (STATIC_DIR / "views_runtimes.js").read_text()
     for script in STATIC_DIR.glob("*.js"):
         assert ">Approve<" not in script.read_text(), script.name
 
