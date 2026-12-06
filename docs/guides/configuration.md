@@ -1,4 +1,21 @@
-# Configuration
+# Configure models, harnesses and roles
+
+This guide is for anyone setting Garuda up for real work: choosing an API key
+or a subscription harness, picking models, naming roles and flows in
+`garuda.yaml`, and deciding what a project may change. It explains each task
+with examples; every `garuda.yaml` key, with its type, default and range, is in
+the [Configuration reference](../reference/configuration.md).
+
+| To… | Read |
+|---|---|
+| Decide between an API key and a subscription harness | [API key or subscription](#api-key-or-subscription) |
+| Pick the native loop's model | [Models](#models) |
+| Name harnesses, models and roles; build flows | [Roles and flows: garuda.yaml](#roles-and-flows-garudayaml) |
+| Choose what a harness may do without asking | [A role's harness mode](#a-roles-harness-mode) and [Commands a flow step may run without you](#commands-a-flow-step-may-run-without-you) |
+| Keep a run going when a harness is missing or out of quota | [Fallbacks](#fallbacks) |
+| Limit parallel runs | [Runtime capacity](#runtime-capacity) |
+| Pick a runtime automatically | [Initial runtime selection](#initial-runtime-selection) |
+| Add MCP servers, hooks or reminders (native loop) | [MCP](#mcp), [Permissions and hooks](#permissions-and-hooks) |
 
 !!! abstract "At a glance"
     - **Global** settings in `~/.agent/settings.yaml` are trusted: models,
@@ -18,7 +35,7 @@
 | `~/.agent/mcp.json` | All projects, trusted | MCP servers, including per-tool `tool_effects` |
 | `.agent/settings.yaml` | One project | Project defaults, proposed routing rules, `runtime_refs` aliases, classifier opt-out |
 | `.agent/mcp.json` | One project | Project MCP servers (`tool_effects` here is ignored) |
-| `.agent/agents/`, `.agent/skills/` | One project | Profiles and skills |
+| `.agent/agents/`, `.agent/skills/` | One project | Agent definitions and skills |
 | `AGENTS.md` or `GARUDA.md` | One project | Instructions added to every run |
 
 Set `GARUDA_GLOBAL_SETTINGS` to read global settings from another path.
@@ -61,7 +78,7 @@ backwards-compatible alias.
 
 ```text
 .agent/
-├── agents/       # YAML or agent.md profiles
+├── agents/       # agent definitions (YAML or agent.md)
 ├── skills/       # <name>/SKILL.md
 ├── tools/        # opt-in Python tools
 ├── mcp.json      # project MCP servers
@@ -394,37 +411,40 @@ denials, guard-blocked calls, and the separately owned completion gate do not
 produce after-tool observations. Event-only rules can match result outcomes
 without inspecting arguments or result text.
 
-At most 32 rules load across all sources, from unique-key YAML settings files
-of at most 1 MiB each. A tool rule matches only when its complete JSON arguments
-fit within 16,384 aggregate string characters, 256 tree nodes and depth 8;
-integers must fit 64 bits and floats must be finite. Over-limit arguments are
-skipped whole. Nothing matches a clipped prefix.
+??? note "Limits, deduplication and audit records"
+    At most 32 rules load across all sources, from unique-key YAML settings files
+    of at most 1 MiB each. A tool rule matches only when its complete JSON arguments
+    fit within 16,384 aggregate string characters, 256 tree nodes and depth 8;
+    integers must fit 64 bits and floats must be finite. Over-limit arguments are
+    skipped whole. Nothing matches a clipped prefix.
 
-Only one reminder per rule can wait in the queue. Already delivered identical
-tool-name/complete-arguments/outcome triggers are deduplicated for that rule;
-different triggers can repeat within its budget. Counters and deduplication
-survive compaction. Native phases sharing a run, including rigorous mode's
-planner and repair attempts, share the cap. A new native run gets a new budget,
-including on resume; historical messages do not authorize new rules. Event-only
-triggers with over-limit arguments rely on pending deduplication and caps.
-Pending notes at termination
-are not injected and cannot extend the run. External ACP harnesses do not use
-native steering and do not receive these reminders.
+    Only one reminder per rule can wait in the queue. Already delivered identical
+    tool-name/complete-arguments/outcome triggers are deduplicated for that rule;
+    different triggers can repeat within its budget. Counters and deduplication
+    survive compaction. Native phases sharing a run, including rigorous mode's
+    planner and repair attempts, share the cap. A new native run gets a new budget,
+    including on resume; historical messages do not authorize new rules. Event-only
+    triggers with over-limit arguments rely on pending deduplication and caps.
+    Pending notes at termination
+    are not injected and cannot extend the run. External ACP harnesses do not use
+    native steering and do not receive these reminders.
 
-Invalid rules warn with their source and index and are omitted while valid
-siblings continue. A malformed block/file is omitted. Set global
-`reminders.strict: true`, or call `build_hook_registry(..., strict_reminders=True)`
-in Python, to refuse loading on errors. Untrusted project rules are reported as
-`reminder.untrusted` and ignored. Duplicate ids in one source are refused.
+    Invalid rules warn with their source and index and are omitted while valid
+    siblings continue. A malformed block/file is omitted. Set global
+    `reminders.strict: true`, or call `build_hook_registry(..., strict_reminders=True)`
+    in Python, to refuse loading on errors. Untrusted project rules are reported as
+    `reminder.untrusted` and ignored. Duplicate ids in one source are refused.
 
-The event trail records only rule/run ids, source, action and cumulative counts,
-with at most 256 diagnostic events plus one final snapshot per loaded rule.
-Snapshots retain exact counts when diagnostic events are omitted (up to the
-signed 64-bit counter ceiling). The existing dashboard run JSON's
-`trajectory.reminders` exposes the latest snapshot, including whether it is
-final and how many diagnostic records were omitted. Absent historical records
-stay absent rather than reporting a known zero. Reminder text is present only
-in delivered conversation notes, not these audit records. See the
+    The event trail records only rule/run ids, source, action and cumulative counts,
+    with at most 256 diagnostic events plus one final snapshot per loaded rule.
+    Snapshots retain exact counts when diagnostic events are omitted (up to the
+    signed 64-bit counter ceiling). The existing dashboard run JSON's
+    `trajectory.reminders` exposes the latest snapshot, including whether it is
+    final and how many diagnostic records were omitted. Absent historical records
+    stay absent rather than reporting a known zero.
+
+Reminder text is present only in delivered conversation notes, not in these
+audit records. See the
 [reminder demonstration](../use-cases/customize.md#remind-the-agent-after-relevant-tool-calls).
 Read [Safety and workspaces](safety-and-workspaces.md) before enabling project
 code, permissive modes, network access, or host-backed execution.
@@ -519,8 +539,8 @@ capacity:
   there is no separate queue capacity.
 - A runtime with no entry isn't limited. Only the global settings file can set
   this. The same ceiling can be written as `harnesses.<id>.max_parallel` in
-  your own `garuda.yaml`; `capacity` wins when both exist, and a project file
-  can change neither (a lower project `max_parallel` shows only in
+  your own `garuda.yaml`; when both are set they must agree
+  (`config.conflict` otherwise), and a project file can change neither (a lower project `max_parallel` shows only in
   `garuda config show`). See [`harnesses`](../reference/configuration.md#harnesses) in the reference.
 - A runtime alias shares its target's limit and queue.
 - Background runs fix their effective `garuda.yaml` role before they queue. A
@@ -565,7 +585,7 @@ agents:
 
 ## Roles and flows: garuda.yaml
 
-`garuda.yaml` is a new, optional file that names **roles** — which harness and
+`garuda.yaml` is an optional file that names **roles** — which harness and
 exact model to use for which job — and the flows and checks built on them.
 Nothing that works today needs it, and `settings.yaml` keeps working
 unchanged beside it.
@@ -627,51 +647,27 @@ other than `1` is `config.unsupported_version`.
 
 ### Keys and values
 
-Role, flow, harness and step names are lowercase letters, digits, `-` and `_`,
-starting with a letter or digit, at most 48 characters. This table is a
-summary; the [Configuration reference](../reference/configuration.md) has every key, including each
-step, `limits` and `long_run` key.
-
-| Key | Values | Notes |
-|---|---|---|
-| `version` | `1` | Required |
-| `defaults.role` | A role name | The role a run uses without `--role` |
-| `harnesses.<id>.allowed_models` | Exact model ids | Every role and `fallback` entry on that harness must use one |
-| `harnesses.<id>.max_parallel` | 1 to 64 | The same limit as [`capacity`](#runtime-capacity) |
-| `harnesses.<id>.handshake_timeout_sec` | 5 to 600, default 30 | [Harness startup timeout](#harness-startup-timeout) |
-| `harnesses.<id>.confinement` | `image` (required), `command`, `mounts` (absolute paths, mounted read-only) | The Docker image read-only external roles run in |
-| `roles.<name>.harness` | `native`, `claude`, `codex`, `opencode`, or another runtime id | Required. Only `native` needs an [API key](#api-key-or-subscription) |
-| `roles.<name>.model_id` | An exact id: `haiku`, `sonnet`, `opus` (Claude Code), `gpt-6.2-sol` (Codex), `openrouter/...` (native) | Settable only on Claude Code, Codex and native; elsewhere leave it out (`role.options_unproven`) and set the model in the harness itself |
-| `roles.<name>.effort` | `minimal`, `low`, `medium`, `high` | Claude Code and Codex offer `low`, `medium` and `high`; a value the model does not offer refuses before the prompt |
-| `roles.<name>.permissions` | `readonly`, `smart`, `auto`, `yolo` | A ceiling; an external `readonly` role runs in Docker confinement |
-| `roles.<name>.write_policy` | `edits`, `no-edits` | `no-edits` on an external harness runs in Docker confinement |
-| `roles.<name>.harness_mode` | The harness's own mode | [A role's harness mode](#a-roles-harness-mode) |
-| `roles.<name>.agent` (or `profile`) | An agent name | [A role's agent](#a-roles-agent) |
-| `roles.<name>.fallback` | A list of `{harness, model_id}` | [Fallbacks](#fallbacks) |
-| `roles.<name>.consult` | Role names, not the role itself | [Consults](sessions-and-flows.md#consults) |
-| `roles.<name>.approvals.allow` | Up to 32 command patterns | [Commands a flow step may run without you](#commands-a-flow-step-may-run-without-you) |
-| `roles.<name>.description` | Text | |
-| `flows.<name>` | `steps` (1 to 32), `description`, `limits`, `long_run`, `isolation` | [Flow steps](#flow-steps) |
-| `checks` | A list of commands | [Checks](#checks) |
-| `check_limits` | `timeout_sec`, `phase_timeout_sec` | [Check time limits](#check-time-limits) |
-| `consults` | `max_per_session` (0 to 100, default 5), `timeout_sec` (1 to 3600, 600), `max_question_chars` (4000), `max_answer_chars` (8000), `max_brief_tokens` (2048), `max_turns` (1 to 50, 4), `max_output_tokens` (2048) | A project may only lower them |
-| `sessions.keep_days` | 1 to 3650 | Yours only. Flow checkpoint refs older than this are deleted when a new worktree flow starts |
-| `sessions.isolation` | `shared`, `worktree`, `auto` | The default for `--isolation` on `garuda run`; the flag wins, and `--resume` keeps the session's own workspace |
-| `approvals.park_timeout_sec` | 30 to 86400, default 300 | [Approval wait](#approval-wait) |
+Every key, with its type, default, allowed values and how the user and project
+files combine, is in the [Configuration reference](../reference/configuration.md):
+[`defaults`](../reference/configuration.md#defaults),
+[`harnesses`](../reference/configuration.md#harnesses),
+[`roles`](../reference/configuration.md#roles),
+[`flows`](../reference/configuration.md#flows),
+[`checks`](../reference/configuration.md#checks),
+[`check_limits`](../reference/configuration.md#check_limits),
+[`consults`](../reference/configuration.md#consults),
+[`sessions`](../reference/configuration.md#sessions) and
+[`approvals`](../reference/configuration.md#approvals). The sections below
+explain the keys that need more than a table row.
 
 ### Flow steps
 
 A flow step has a `role` or a `parallel` list of roles, and may name
 `inputs` and `outputs` (artifact types), `write_policy: no-edits`, a `review`
-and `retries` (0 to 10) (every step key: [`flows`](../reference/configuration.md#flows)). Every input must be an output of an earlier step;
+and `retries` (every step key: [`flows`](../reference/configuration.md#flows)). Every input must be an output of an earlier step;
 after a parallel group, a step receives every member's artifact of that type.
 An input is a type (`notes`: the latest earlier one) or a mapping that names
-its producer, `{type: notes, from: scout-api}`, where `from` is an earlier step
-id that declares that output, or `GROUP:ROLE` for one member of a parallel
-group (`from: GROUP` takes every member's). The mapping takes only `type` and
-`from`; a duplicate entry, and one type asked for both plainly and by
-producer in the same step, are refused with the path of the entry
-(`flows.NAME.steps[i].inputs[j]`). See
+its producer, `{type: notes, from: scout-api}`. See
 [What passes between steps](sessions-and-flows.md#what-passes-between-steps).
 `retries` reruns a plain step that failed or gave no usable output and is
 refused on a parallel group, a reviewed step (use `review.max_rounds`) and the
@@ -736,15 +732,10 @@ flows:
         limits: {deadline_min: 720, tool_silence_min: 180}
 ```
 
-- `deadline_min` (1 to 10080, 7 days): the step's wall-clock budget.
-- `silence_min` (1 to 1440): how long an external (ACP) harness may send
-  nothing while no tool call is running and no approval is waiting.
-- `tool_silence_min` (1 to 1440): the same, while a tool call is running. It
-  may not be shorter than `silence_min`. When only `silence_min` is set, it is
-  120, or `silence_min` if that is longer.
-
-`limits` must set at least one key. A step's own keys override the flow's, key
-by key. The deadline applies to native and external steps; the silence limits
+`deadline_min` is the step's wall-clock budget; `silence_min` is how long an
+external harness may send nothing while no tool call is running and no
+approval is waiting, and `tool_silence_min` the same while a tool call is
+running. A step's own keys override the flow's, key by key. The deadline applies to native and external steps; the silence limits
 only to external ones. A step that runs out stops with `flow.step_deadline` or
 `flow.step_silent`, and `garuda flow resume` runs it again; see
 [Step limits](sessions-and-flows.md#step-limits). Without `limits` a step has
@@ -764,18 +755,10 @@ default; ranges: [`flows`](../reference/configuration.md#flows)):
                    max_turns: 200, no_progress_turns: 3}
 ```
 
-- `max_hours` (1 to 24, default 12): the step's whole budget; it is also its
-  deadline (the shorter of it and `limits.deadline_min`).
-- `session_turns` (1 to 200, default 20) and `session_hours` (1 to 24,
-  at most `max_hours`): when Garuda starts a fresh harness session. Unset,
-  `session_hours` is 4 or `max_hours`, whichever is shorter; set longer than
-  `max_hours` (12 when unset), the flow is refused when it loads
-  (`config.invalid`).
-- `max_turns` (1 to 1000, default 200): the most turns the step sends.
-- `no_progress_turns` (1 to 50, default 3): turns without a change Garuda can
-  measure before the step pauses.
-
-A step's own keys override the flow's, key by key. `long_run` on a parallel
+`max_hours` is the step's whole budget (and its deadline); `session_turns`
+and `session_hours` decide when Garuda starts a fresh harness session;
+`max_turns` caps the turns the step sends; and `no_progress_turns` is how many
+turns without a measurable change pause the step. A step's own keys override the flow's, key by key. `long_run` on a parallel
 group is refused when the flow loads, and on a step whose role is native when
 the step starts (`flow.long_run_unsupported`); a flow's default skips native
 steps. See [Long steps](sessions-and-flows.md#long-steps). Without `long_run`
@@ -788,9 +771,8 @@ run waits in the inbox (the dashboard's Approvals page or
 `garuda approvals answer`) before the request times out and counts as a denial.
 This covers background and dashboard flow steps, whose approvals are answered
 outside the terminal. A step started from the dashboard in the foreground waits
-on the dashboard's own 5-minute timeout instead. It is whole seconds from 30 to 86400 (24 hours), and the
-default is 300. A project file may only lower it: a project value at or above
-yours (or above the default, if you set none) is ignored. See
+on the dashboard's own 5-minute timeout instead. The default is 300 seconds,
+and a project file may only lower it; range and layering are in
 [`approvals`](../reference/configuration.md#approvals).
 
 ### Worktree isolation
@@ -856,14 +838,10 @@ A check command may run for 900 seconds and a flow's whole check phase for
 check_limits: {timeout_sec: 7200, phase_timeout_sec: 21600}
 ```
 
-- `timeout_sec` (1 to 14400, 4 hours; default 900): one check command. It also
-  bounds each command a plain run checks with `--check CMD`.
-- `phase_timeout_sec` (1 to 43200, 12 hours; default 3600): every check of a
-  checked flow together.
-
-Your user file may raise either value up to its maximum. A project file may
-only lower the value it would otherwise get (`config.project_widening` names
-the key it tried to raise). A check that runs out fails as timed out; a check
+`timeout_sec` bounds one check command, including each `--check CMD` of a
+plain run; `phase_timeout_sec` bounds every check of a checked flow together.
+Your user file may raise either value up to its maximum; a project file may
+only lower it (`config.project_widening`). A check that runs out fails as timed out; a check
 phase that runs out stops verification with `verification.phase_timeout`. The
 limits are part of the flow's frozen check request, so `flow resume` runs the
 original checks under the limits they started with. Which checks run, and the
@@ -880,11 +858,15 @@ loaded machine and runs fail with `initialize exceeded its 30s deadline`; the
 error names the setting to raise. It applies to every run of that harness,
 with or without a role, and only your user file may set it.
 
+### Migrate from settings.yaml
+
 `garuda config migrate` previews the user `garuda.yaml` that carries what
 `settings.yaml` already says (trusted runtimes as `harnesses`, `capacity` as
 `max_parallel`); `--write` applies it, keeping a backup of any existing file.
 It never removes anything from `settings.yaml`, and running it twice changes
 nothing.
+
+### Trust a project file
 
 A project file can narrow your roles without asking. It cannot make Garuda
 run something it chose — its `checks`, or a model string for the `native`
@@ -895,6 +877,19 @@ refused. Until then those values are ignored and the run says so
 (`config.project_untrusted`). A role a project adds may not ask for more
 than `agents.project_ceiling` allows, and a headless run can never create
 trust.
+
+Project model trust follows the canonical runtime identity. A project alias
+for the native runtime needs the same model trust as `harness: native`, and
+`garuda config trust` displays that model choice before asking for trust. If a
+runtime reference changes from external to native during planning, the run
+refuses the external-only model. Retry to resolve the current configuration.
+
+Harness `allowed_models` restrictions apply to every fallback candidate before
+discovery or selection. Runtime aliases must satisfy both their own configured
+allowlist and the canonical runtime's allowlist. Invalid candidates refuse the
+configuration even when an earlier candidate is available.
+
+### Run as a role
 
 `garuda run --role coder` (or `defaults.role`, unless you pass `--runtime`, `--model` or
 `--resume … --as`) runs as that role; with `--resume … --as`, `--role` must name a role on
@@ -1216,24 +1211,12 @@ pre-start chain is its only fallback.
 | `GARUDA_SERVE_TOKEN` | JSON-RPC server bearer token |
 | `GARUDA_TRACING` | Enable OTLP tracing |
 
-Project model trust follows the canonical runtime identity. A project alias
-for the native runtime needs the same model trust as `harness: native`, and
-`garuda config trust` displays that model choice before asking for trust. If a
-runtime reference changes from external to native during planning, the run
-refuses the external-only model. Retry to resolve the current configuration.
+## Next steps
 
-Harness `allowed_models` restrictions apply to every fallback candidate before
-discovery or selection. Runtime aliases must satisfy both their own configured
-allowlist and the canonical runtime's allowlist. Invalid candidates refuse the
-configuration even when an earlier candidate is available.
-
-A user role with `write_policy: no-edits` keeps that restriction when a project
-redefines it, whether the project omits the field or requests `edits`. A flow
-step also cannot remove its role's no-edits restriction. Project roles and steps
-can narrow editable roles to no-edits.
-
-Flow step IDs must be unique after unnamed steps receive `ROLE-N` (or
-`group-N`) IDs, where `N` is their one-based position; a role name too long
-for the 48-character ID limit is cut so the ID fits, and IDs that already fit
-are unchanged. A collision with an explicit ID refuses configuration before
-any step launches.
+- [Configuration reference](../reference/configuration.md): every
+  `garuda.yaml` key with its type, default and range.
+- [External harnesses](external-harnesses.md): install and log in to Claude
+  Code, Codex, OpenCode and others.
+- [Your first flow](first-flow.md): put roles and a flow to work.
+- [Safety and workspaces](safety-and-workspaces.md): what permissions,
+  confinement and project trust protect.

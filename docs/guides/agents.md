@@ -1,8 +1,10 @@
 # Agent definitions
 
 An **agent definition** says how one Garuda agent behaves: its instructions,
-tools, permissions, limits and model. This page explains the format and every
-field. For step-by-step recipes, see
+tools, permissions, limits and model; the native runtime runs it as a
+**profile**, selected with `--agent`. This page explains the format and every
+field, for anyone writing or reviewing their own agents. For step-by-step
+recipes, see
 [Level 3 · Teach it your project](../use-cases/customize.md#create-your-own-agent).
 
 !!! abstract "In short"
@@ -174,10 +176,6 @@ sizes, estimated tokens and a digest.
 
 ## Structured output
 
-Local `$ref` targets must be schema nodes (for example under `$defs` or
-`properties`). References into annotation or instance data such as `default`,
-`examples`, `const` and `enum` are refused before activation.
-
 ```yaml
 output:
   schema: schemas/result.json     # relative to this definition
@@ -193,12 +191,15 @@ output:
 - The schema is checked when the definition loads: at most 64 KiB, 32 levels
   deep and 64 references, with `$ref` only inside the same file. `format`,
   `pattern`, `patternProperties`, `content*`, `$id`, `$anchor` and `$dynamic*`
-  are refused rather than ignored.
+  are refused rather than ignored. Local `$ref` targets must be schema nodes
+  (for example under `$defs` or `properties`); references into annotation or
+  instance data such as `default`, `examples`, `const` and `enum` are refused
+  before activation.
 - The accepted value is `AgentResult.output` in Python. A child agent inherits
   the schema; `schema: null` drops it. Native runs only: a role on an external
   harness refuses an agent with a schema in effect, and accepts one that drops
   it with `schema: null`.
-- A valid shape is not verification; checks still apply.
+- A valid shape is not verification; acceptance checks still apply.
 
 ## Memory notes
 
@@ -291,3 +292,12 @@ there, the preview says so and exits 2, and `--write` writes nothing, since
 the version 1 form would be refused just the same. If the
 result would behave differently, `--write` refuses; where it is only stricter,
 it waits for `--accept-tightening`.
+
+## Next steps
+
+- [Level 3 · Teach it your project](../use-cases/customize.md#create-your-own-agent):
+  recipes for creating and using your own agent.
+- [Configuration](configuration.md#a-roles-agent): run an agent definition as a
+  role, on the native loop or an external harness.
+- [Safety and workspaces](safety-and-workspaces.md): what the permission modes
+  and workspace kinds an agent sets actually protect.

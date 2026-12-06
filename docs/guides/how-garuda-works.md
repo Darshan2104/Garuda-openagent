@@ -2,7 +2,9 @@
 
 Garuda is the **runtime around a coding agent**. You give it a task. It decides
 who does the work, where commands run, what the agent may do, when the work
-counts as done, and it records everything in a session.
+counts as done, and it records everything in a session. This page is the
+one-page mental model for anyone starting out: read it before the task guides,
+or come back to it when a term in another page is unclear.
 
 Click a step to jump to its explanation.
 
@@ -187,10 +189,10 @@ ACP
 :   Agent Client Protocol. How Garuda launches and talks to external coding
     harnesses.
 
-Agent (profile)
-:   A named bundle of instructions, tools, permission rules and limits, chosen
-    with `--agent`. Version 1 definitions `extend` a packaged agent; see
-    [Agent definitions](agents.md).
+Agent definition
+:   A versioned file that defines an agent: instructions, tools, permission
+    rules and limits. Version 1 definitions `extend` a packaged agent. Manage
+    them with `garuda agent ...`; see [Agent definitions](agents.md).
 
 Artifact
 :   A typed output (`plan`, `patch`, `review`, …) that one flow step hands to
@@ -233,6 +235,14 @@ Lease
 MCP
 :   Model Context Protocol. Lets Garuda use tools from external MCP servers.
 
+Native loop
+:   Garuda's own model-and-tool loop, which calls a model provider's API
+    directly and needs a provider API key.
+
+Profile
+:   The tools, permission rules and system prompt a native run uses, chosen
+    with `--agent` (`build`, `plan`, `explore`, `reviewer`, `harbor`).
+
 Recipe
 :   A YAML file of steps, each run by an agent, with parameters.
 
@@ -252,3 +262,10 @@ Trajectory
 Worktree session
 :   A session that edits its own linked Git worktree on a `garuda/<session>`
     branch, merged back with `garuda sessions merge`.
+
+## Next steps
+
+- [Install and first run](getting-started.md): put the model into practice.
+- [Your first flow](first-flow.md): roles and a plan → build → review flow.
+- [Safety and workspaces](safety-and-workspaces.md): what each permission mode
+  and workspace kind does and does not protect.

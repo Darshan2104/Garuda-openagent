@@ -1,18 +1,37 @@
 # Use cases
 
-Short recipes ordered from **easy to hard**. Each one says when to use it, gives
-a command you can copy, explains what happens, and lists what to watch for.
+Short, copyable recipes for everyone who runs Garuda, ordered from **easy to
+hard**. Each one says when to use it, gives a command, explains what happens,
+and lists what to watch for.
 
-New to Garuda? Do the [Quickstart](../guides/getting-started.md) first, then
-start at Level 1.
+New to Garuda? Do the [Quickstart](../overview/quickstart.md) first (full
+install detail is in [Install and first run](../guides/getting-started.md)).
+
+## Start here: roles and flows (subscription users)
+
+If you have a Claude Code or Codex subscription and no provider API key, this
+is your main path. Everything on it runs your logged-in harnesses through
+roles and flows:
+
+1. **Set up roles**: name each job's harness and exact model
+   ([Level 5 · Build a team of roles](teams.md#set-up-your-roles), or follow
+   [Your first flow](../guides/first-flow.md) step by step).
+2. **Run a packaged workflow**: plan, build and review with
+   [Ready-to-use workflows](workflows.md) (`garuda starter list`) or
+   `garuda flow run plan-build-review -t "…"`.
+3. **See it end to end**: the [Codex and Claude worked example](codex-and-claude.md)
+   runs every packaged workflow and three custom cross-vendor flows.
+4. **Define your own flow**: [Write your own flow](teams.md#write-your-own-flow).
 
 !!! note "Native loop or subscription harness"
     A plain `garuda run`, `garuda chat`, `--agent`, `--mode` and recipes run
-    Garuda's own agent loop, which calls a model with a provider API key.
-    With only a Claude Code or Codex subscription, run tasks as
-    [roles](teams.md#run-a-task-as-a-role) or with `--runtime claude`, and use
-    flows ([Level 5](teams.md), [worked example](codex-and-claude.md)). Each
-    recipe says which it needs.
+    Garuda's own agent loop (the native loop), which calls a model with a
+    provider API key. Most of Levels 1 to 3 use it. With only a Claude Code or
+    Codex subscription, run tasks as [roles](teams.md#run-a-task-as-a-role)
+    or with `--runtime claude`, and use flows ([Level 5](teams.md),
+    [worked example](codex-and-claude.md)). Each recipe says which it needs.
+
+## All levels
 
 <div class="grid cards" markdown>
 
@@ -42,7 +61,8 @@ start at Level 1.
 
 -   **Level 5 · Build a team of roles**
 
-    Roles, plan → build → review flows, consults, project checks.
+    Roles, plan → build → review flows, consults, project checks. The main
+    path for subscription users.
 
     [:octicons-arrow-right-24: Open](teams.md)
 
@@ -62,15 +82,13 @@ start at Level 1.
 
 ## Ready-to-use workflows
 
-[Garuda Starters](workflows.md) offers five packaged journeys with current
-readiness, preview commands, bounded artifacts and explicit next actions. Try
-the local reconnect project; use the existing role/flow owners and your chosen
-harnesses. [Recipes](automate.md#run-a-multi-step-recipe) remain available for
-custom prompt sequences.
-
-[Worked example: Codex and Claude](codex-and-claude.md) runs every packaged
-workflow and two custom cross-vendor flows on two small projects, using only
-Codex and Claude Code subscription logins.
+[Garuda Starters](workflows.md) package five common journeys (ask a role, plan
+a change, plan from feedback, build and review, run with a role) on top of the
+roles and flows you configure, with readiness, a command preview and explicit
+next actions. Try them on the bundled reconnect example project. The
+[worked example](codex-and-claude.md) runs them all on Codex and Claude Code
+subscription logins. For custom native-loop prompt sequences, use
+[recipes](automate.md#run-a-multi-step-recipe).
 
 ## Level 1 · Explore safely
 
@@ -183,3 +201,9 @@ External harnesses, handoffs, routing, and a second model.
 | [Choose the runtime automatically](advanced.md#route-tasks-to-runtimes-automatically) | `routing:` in `~/.agent/settings.yaml` |
 | [Add a cheaper investigation model](advanced.md#add-a-cheaper-model-for-investigation) | `collection:` in `~/.agent/settings.yaml` |
 | [Benchmark and evaluate](advanced.md#benchmark-and-evaluate) | `garuda run --mode eval --trajectory run.jsonl -t "…"` |
+
+## Next steps
+
+- [Your first flow](../guides/first-flow.md): define roles and run a plan → build → review flow, line by line.
+- [Ready-to-use workflows](workflows.md): the five packaged starters.
+- [Cheat sheet](../reference/cheat-sheet.md): every command on one page.

@@ -1,11 +1,13 @@
-# Quickstart
+# Install and first run
 
-Go from nothing to your first Garuda run. You will install Garuda, connect it
-to a model, run a task, and find the saved session. Then
+This is the full walkthrough for a new user: install Garuda, choose how
+models run, connect a harness or an API key, run a first task, and find and
+continue the saved session. If you only want the five-minute version, see the
+[Quickstart](../overview/quickstart.md). When you are done here,
 [Your first flow](first-flow.md) takes you on to a team of agents that plan,
 build and review.
 
-<p class="gd-facts">Needs: Python 3.12+, Git, macOS or Linux · and either a
+<p class="gd-facts">Before you start: Python 3.12+, Git, macOS or Linux · and either a
 Claude Code, Codex or OpenCode login, or a model provider API key</p>
 
 ```mermaid
