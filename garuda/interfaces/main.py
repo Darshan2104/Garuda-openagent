@@ -591,7 +591,8 @@ def build_parser():
         "--web-workspace-kind",
         choices=list(WORKSPACE_KINDS),
         default="local",
-        help="Workspace kind for dashboard conversations (default: local)",
+        help=("Workspace kind for dashboard conversations (default: local); a browser "
+              "request may only ask for this kind or a more confined one"),
     )
     web_parser.add_argument(
         "--no-browser", action="store_true", help="Do not open a browser automatically"
