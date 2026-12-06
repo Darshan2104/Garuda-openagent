@@ -35,6 +35,33 @@ IDS = {
 HOSTILE = '"><img src=x onerror="window.__pwned=1">'
 
 
+def _asker() -> tuple[subprocess.Popen, dict]:
+    """A live process to own the waiting session's parked approvals.
+
+    A request records the process that will act on its answer, and the dashboard does not
+    list one whose owner is proved gone. Published from this script, they would be owned by
+    a seeder that exits at once, which models a dead run, not a waiting one."""
+    from garuda.runtime.recovery import _process_identity
+
+    asker = subprocess.Popen(["sleep", "1800"], start_new_session=True, stdin=subprocess.DEVNULL,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    return asker, {"pid": asker.pid, "identity": _process_identity(asker.pid) or "unknown"}
+
+
+def _publish_waiting(store, owner: dict, request, *, expires_at: float) -> None:
+    """Park ``request`` in the waiting session's file channel, owned by ``owner``."""
+    from garuda.acp import approval_channel
+
+    publishing_owner = approval_channel._publishing_owner
+    approval_channel._publishing_owner = lambda: owner
+    try:
+        FileApprovalChannel(store.session_dir(IDS["waiting"]) / "approvals",
+                            IDS["waiting"]).publish(request, ceiling="smart",
+                                                    expires_at=expires_at)
+    finally:
+        approval_channel._publishing_owner = publishing_owner
+
+
 
 def seed(root: Path, workspace: str) -> dict:
     from garuda.core.events import EventStore, EventType
@@ -94,10 +121,11 @@ def seed(root: Path, workspace: str) -> dict:
         "workspace_version_before": "v2", "workspace_version_after": "v2",
         "recorded_at": "2026-10-02T00:01:00+00:00"})
     store.update_meta(IDS["waiting"], {"state": {**session_state.started(), "work": "waiting"}})
-    FileApprovalChannel(store.session_dir(IDS["waiting"]) / "approvals", IDS["waiting"]).publish(
-        ApprovalRequest("a1", "bash({'command': 'rm -rf build'})", "terminal", "native",
-                        IDS["waiting"]),
-        ceiling="smart", expires_at=time.time() + 3600)
+    asker, asking_owner = _asker()
+    _publish_waiting(store, asking_owner,
+                     ApprovalRequest("a1", "bash({'command': 'rm -rf build'})", "terminal",
+                                     "native", IDS["waiting"]),
+                     expires_at=time.time() + 3600)
     # stopped: cancelled, with no verification either way
     store.update_meta(IDS["stopped"], {"status": "cancelled",
                                        "state": session_state.interrupted(cancelled=True)})
@@ -174,9 +202,9 @@ def seed(root: Path, workspace: str) -> dict:
             windows=(Window("primary", 1.0 if reached else 0.2, when + 3600, 300),),
             limit_id=limit_id, reached=reached, reset_at=reset))
     # an expired request beside the live one
-    FileApprovalChannel(store.session_dir(IDS["waiting"]) / "approvals", IDS["waiting"]).publish(
-        ApprovalRequest("a2", "git push", "terminal", "native", IDS["waiting"]),
-        ceiling="smart", expires_at=time.time() - 5)
+    _publish_waiting(store, asking_owner,
+                     ApprovalRequest("a2", "git push", "terminal", "native", IDS["waiting"]),
+                     expires_at=time.time() - 5)
     # a really running background worker we can stop: a detached `sleep`
     from garuda.runtime.ownership import current_owner
     from garuda.runtime.recovery import _process_identity
@@ -190,7 +218,8 @@ def seed(root: Path, workspace: str) -> dict:
         "state": session_state.started({"pid": worker.pid, "identity": identity,
                                         "pgid": worker.pid, "epoch": current_owner().epoch})})
     store.begin  # noqa: B018 - the store is the writer; nothing else to record
-    (root.parent / "seed.json").write_text(json.dumps({"worker_pid": worker.pid}))
+    (root.parent / "seed.json").write_text(json.dumps({"worker_pid": worker.pid,
+                                                        "asker_pid": asker.pid}))
     return IDS
 
 
