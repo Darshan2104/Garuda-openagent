@@ -295,17 +295,26 @@ def _run_check(directory: Path, command: str, image: str, timeout: float,
         result = subprocess.run(argv, capture_output=True, timeout=timeout)
     except subprocess.TimeoutExpired:
         remove_container(docker, name)
-        return {"command": command, "exit_code": None, "passed": False, "timed_out": True}
+        return {"command": _redacted(command), "exit_code": None, "passed": False,
+                "timed_out": True}
     return {
-        "command": command,
+        "command": _redacted(command),
         "exit_code": result.returncode,
         "passed": result.returncode == 0,
         "output_tail": _tail((result.stdout + result.stderr).decode(errors="replace")),
     }
 
 
+def _redacted(command: str) -> str:
+    """A check command as it may be shown or recorded: redacted like its output."""
+    from garuda.context.redact import redact_text
+
+    return redact_text(command)[0]
+
+
 def _check_failed(command: str, outcome: dict) -> WorktreeError:
-    return WorktreeError("integration.check_failed", f"check failed: {command}", check=outcome)
+    return WorktreeError("integration.check_failed", f"check failed: {_redacted(command)}",
+                         check=outcome)
 
 
 def check_snapshot_tree(repo: Path, tree: str, *, checks: list[str], image: str,

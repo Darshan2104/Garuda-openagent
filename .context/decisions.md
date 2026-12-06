@@ -16,7 +16,9 @@ liveness, host and name rules; no new recovery path was needed. A failed
 merge check's outcome rides on `WorktreeError.check`, and its output tail is
 redacted and bounded by `acceptance._tail` (2000 characters) before it is
 stored or printed; `garuda sessions merge` prints the exit code (or the
-timeout) and that tail under the error.
+timeout) and that tail under the error. The check command itself is
+redacted the same way (`redact_text`) wherever it is echoed: the
+`integration.check_failed` message, the outcome's `command` and the CLI.
 
 ## 2026-12-06 — Docker check containers are labelled for crash cleanup; flows ask for Docker at start
 

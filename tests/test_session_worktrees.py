@@ -603,6 +603,31 @@ def test_a_failed_merge_check_prints_its_redacted_output(repo, tmp_path, monkeyp
     assert key not in err
 
 
+def test_a_check_command_with_a_secret_is_redacted_wherever_it_is_shown(
+        repo, tmp_path, monkeypatch, capsys):
+    """The error, the outcome and the CLI used to echo a failed check's command verbatim."""
+    from garuda.interfaces.main import build_parser, run_sessions
+
+    asyncio.run(_run(repo, "secretrun", isolation="worktree"))
+    fake_docker.install(tmp_path / "bin", monkeypatch)
+    key = "sk-ant-" + "e" * 40
+    check = f"API_KEY={key} sh -c 'exit 5'"
+    tree = sh(repo, "rev-parse", "HEAD^{tree}")
+    with pytest.raises(WorktreeError) as caught:
+        wt.check_snapshot_tree(repo, tree, checks=[check], image=IMAGE)
+    assert key not in str(caught.value) and key not in caught.value.check["command"]
+    assert "check failed: API_KEY=" in str(caught.value)
+    passed = wt.check_snapshot_tree(repo, tree, checks=[f"true {key}"], image=IMAGE)
+    assert key not in passed[0]["command"] and passed[0]["command"].startswith("true ")
+
+    args = build_parser().parse_args(["sessions", "merge", "secretrun", "--check", check,
+                                      "--image", IMAGE, "--workspace", str(repo)])
+    assert run_sessions(args) == 2
+    captured = capsys.readouterr()
+    assert "integration.check_failed" in captured.err and "the check exited 5" in captured.err
+    assert key not in captured.out + captured.err
+
+
 def test_a_failed_check_carries_its_bounded_redacted_outcome(repo, tmp_path, monkeypatch):
     fake_docker.install(tmp_path / "bin", monkeypatch)
     key = "sk-ant-" + "d" * 40
