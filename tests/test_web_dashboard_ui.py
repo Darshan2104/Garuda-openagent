@@ -247,7 +247,8 @@ out.noneReads = requests.filter(p => p.startsWith("/api/sessions/"));
     assert out["prefixReads"] == []
     assert "Several sessions start with 2fe104a9" in out["several"]
     assert out["noneReads"] == ["/api/sessions/2fe104a9"]
-    assert "No session starts with 2fe104a9" in out["none"] and "No session &#39;2fe104a9&#39;." in out["none"]
+    assert "No session starts with 2fe104a9" in out["none"]
+    assert "No session &#39;2fe104a9&#39;." in out["none"]
 
 
 def test_wording_runtime_once_allow_everywhere_run_again_only_when_finished():
