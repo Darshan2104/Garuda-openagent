@@ -43,7 +43,7 @@ const context = vm.createContext({
     if (!hit) return Promise.reject(new Error("unexpected request " + path));
     const [status, payload] = routes[hit]; return Promise.resolve(response(status, payload)); }});
 for (const name of ["core.js", "views_sessions.js", "views_usage.js", "views_chat.js",
-                    "views_runtimes.js", "views_scenarios.js", "views_flows.js"]) {
+                    "views_runtimes.js", "views_scenarios.js", "views_flows.js", "views_home.js"]) {
   vm.runInContext(fs.readFileSync(process.argv[1] + "/" + name, "utf8"), context);
 }
 // router.js boots the app when loaded; only its route-parameter reader is needed here.
@@ -171,6 +171,29 @@ out.transient = again.done || again.poller.stopped;
     assert "any wording at all" not in out["html"]
 
 
+def test_a_read_only_dashboard_asks_nothing_about_an_operation_link():
+    """`#/sessions/<id>?operation=<uuid>` on a read-only dashboard: /api/health already
+    said it is read-only, so neither the panel nor the app-level watcher sends a request
+    that is bound to be refused (each was a 503 in the browser console)."""
+    out = run_node(r"""
+context.STATE.health = {mode: "read-only"};
+routes["/api/scenario-operations/"] = [503, {error: {code: "read_only", message: "refused"}}];
+routes["/api/approvals"] = [503, {error: {code: "read_only", message: "refused"}}];
+const page = {row: {session_id: "s"}};
+context.STATE.sessionPage = page;
+context.startSessionOperation(page, "67b5d688-3a65-48f5-94d5-9fb21f1c9198");
+for (let i = 0; i < 5; i++) await tick();
+out.requests = requests.slice();
+out.html = nodes["session-operation-host"].innerHTML;
+out.watcher = !!vm.runInContext("OPERATION_WATCH.poller", context);
+if (page.operation && page.operation.poller) page.operation.poller.stop();
+const watcher = vm.runInContext("OPERATION_WATCH.poller", context);
+if (watcher) watcher.stop();
+""")
+    assert out["requests"] == [] and out["watcher"] is False
+    assert "read-only" in out["html"] and "does not show live operations" in out["html"]
+
+
 def test_a_running_owned_flow_shows_its_operation_without_the_link_parameter():
     out = run_node(r"""
 const row = {state: {work: "working"}, dashboard_operation: {start_operation_id: "a", resume_operation_id: null}};
@@ -196,6 +219,9 @@ out.working = context.listStateLabel(Object.assign({}, listed, {approvals_live: 
 
 
 def test_a_short_session_id_opens_its_session():
+    """A prefix is looked up in the list first: no read of `/api/sessions/<prefix>` that is
+    bound to 404 (a console error before the redirect); it is read only when the list names
+    no other session, and its 404 then says no session starts with it."""
     out = run_node(r"""
 const full = "2fe104a9-fb4b-4669-a91f-d1f770f3a24b";
 routes["/api/sessions/2fe104a9"] = [404, {error: {code: "not_found", message: "No session '2fe104a9'."}}];
@@ -205,13 +231,24 @@ context.location.hash = "#/sessions/2fe104a9?operation=x";
 await context.sessionDetailView("2fe104a9");
 for (let i = 0; i < 5; i++) await tick();
 out.replaced = replaced;
+out.prefixReads = requests.filter(p => p.startsWith("/api/sessions/"));
 routes["/api/sessions?"] = [200, {sessions: [{session_id: full, name: "one"}, {session_id: "2fe104a9-0000", name: "two"}]}];
 await context.sessionDetailView("2fe104a9");
 for (let i = 0; i < 5; i++) await tick();
 out.several = nodes.view.innerHTML;
+routes["/api/sessions?"] = [200, {sessions: []}];
+requests.length = 0;
+await context.sessionDetailView("2fe104a9");
+for (let i = 0; i < 5; i++) await tick();
+out.none = nodes.view.innerHTML;
+out.noneReads = requests.filter(p => p.startsWith("/api/sessions/"));
 """)
     assert out["replaced"] == ["#/sessions/2fe104a9-fb4b-4669-a91f-d1f770f3a24b?operation=x"]
+    assert out["prefixReads"] == []
     assert "Several sessions start with 2fe104a9" in out["several"]
+    assert out["noneReads"] == ["/api/sessions/2fe104a9"]
+    assert "No session starts with 2fe104a9" in out["none"]
+    assert "No session &#39;2fe104a9&#39;." in out["none"]
 
 
 def test_wording_runtime_once_allow_everywhere_run_again_only_when_finished():
@@ -265,6 +302,42 @@ out.html = nodes.view.innerHTML;
 """)
     roles = re.search(r'<datalist id="starter-roles">(.*?)</datalist>', out["html"]).group(1)
     assert '<option value="hk">' in roles and '<option value="hk-review">' in roles
+
+
+def test_the_role_field_hint_is_the_role_an_empty_field_runs():
+    """The library names the role an empty Role field runs (`defaults.role` before the
+    manifest's); the starter's own entry carries only the manifest's "coder"."""
+    out = run_node(r"""
+const entry = {id: "run-with-role", title: "Run a task as a chosen role",
+  launch: {kind: "run", role: "coder", options: []}, fields: {role: {type: "role", label: "Role"}},
+  readiness: {status: "ready", diagnostics: []}, example_inputs: {}};
+routes["/api/scenarios/run-with-role"] = [200, entry];
+routes["/api/setup"] = [200, {roles: [{role: "hk"}, {role: "coder"}]}];
+routes["/api/scenarios?"] = [200, {workspace: "/w", starters: [{id: "run-with-role", title: "t",
+  readiness: {bindings: {}}, launch: {kind: "run", role: "hk"}}]}];
+await context.startersView("run-with-role", "workspace=0");
+out.configured = nodes.view.innerHTML;
+routes["/api/scenarios?"] = [200, {workspace: "/w", starters: [{id: "run-with-role", title: "t",
+  readiness: {bindings: {}}, launch: {kind: "run", role: "coder"}}]}];
+await context.startersView("run-with-role", "workspace=0");
+out.manifest = nodes.view.innerHTML;
+""")
+    field = r'data-field="role" list="starter-roles" placeholder="([^"]*)"'
+    assert re.search(field, out["configured"]).group(1) == "hk"
+    assert re.search(field, out["manifest"]).group(1) == "coder"
+
+
+def test_overview_running_steps_say_waiting_while_an_approval_waits():
+    """A flow step waiting on an approval is "waiting" under Running now, as Needs attention
+    and the Sessions list say it, not "working"."""
+    out = run_node(r"""
+const step = {session_id: "c1", label: "working", state: {work: "working"}, approvals_live: 1,
+              flow_step: {step: "build", attempt: 1}};
+out.waiting = context.homeChildrenHtml([step]);
+out.working = context.homeChildrenHtml([Object.assign({}, step, {approvals_live: 0})]);
+""")
+    assert 'data-state="waiting">waiting</span>' in out["waiting"]
+    assert 'data-state="working">working</span>' in out["working"]
 
 
 def test_usage_median_line_reads_as_a_sentence():
