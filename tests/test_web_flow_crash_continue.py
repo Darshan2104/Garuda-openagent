@@ -259,9 +259,16 @@ async def test_a_hard_killed_dashboard_flow_resumes_once_its_step_tree_is_proved
         # The dead dashboard's start is still admitted: its owner is gone, nothing settled it.
         assert ctx.flow_starts.intents.read(start_id)["phase"] == "admitted"
         assert ctx.store.load_meta(flow_id)["publication_policy"]["kind"] == "owned-flow"
-        # The session page offers Resume: the read-only crash proof holds.
-        assert read_model.resume_check(ctx.store, flow_id, ctx.store.load_meta(flow_id)) == {
-            "available": True, "code": None, "message": None}
+        # The session page offers Resume: the read-only crash proof holds. Under load the
+        # killed step tree can take a while to be proved gone, and until then the check
+        # rightly says no, so it is polled (bounded) rather than read once.
+        available = {"available": True, "code": None, "message": None}
+        deadline = time.monotonic() + 30
+        check = read_model.resume_check(ctx.store, flow_id, ctx.store.load_meta(flow_id))
+        while check != available and time.monotonic() < deadline:
+            await asyncio.sleep(0.25)
+            check = read_model.resume_check(ctx.store, flow_id, ctx.store.load_meta(flow_id))
+        assert check == available
         body = _resume_body(flow_id)
         other = _resume_body(flow_id)
         # Duplicate concurrent resumes after the crash (the same operation twice and

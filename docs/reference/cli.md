@@ -1014,7 +1014,7 @@ garuda web --allow-workspace . --max-permission smart --no-browser
 | `--web-model MODEL` | Default model for dashboard conversations (unset honours bindings) |
 | `--web-agent NAME` | Default agent profile for conversations (default `build`) |
 | `--allow-agent NAME` | An agent a request may select by name (repeatable) |
-| `--web-workspace-kind KIND` | Workspace kind for conversations (default `local`) |
+| `--web-workspace-kind KIND` | Least confined workspace kind for conversations (default `local`); a browser request may ask only for it or a more confined one |
 | `--no-browser` | Do not open a browser automatically |
 
 ### `garuda serve`

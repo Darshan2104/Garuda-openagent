@@ -18,11 +18,12 @@ import garuda
 from garuda.agents.loader import list_profiles, load_profile
 from garuda.core import read_model
 from garuda.core.modes import GATE_FIELDS, MODE_CHOICES, MODE_PRESETS
-from garuda.core.sessions import SessionStore, validate_session_ref
+from garuda.core.sessions import SessionStore
 from garuda.interfaces.web import live as live_module
 from garuda.interfaces.web import reads
 from garuda.interfaces.web.discovery import DiscoveryMemo
 from garuda.interfaces.web.grounding import SourceError
+from garuda.interfaces.web.reads import validate_session_ref
 from garuda.interfaces.web.resilience import (
     ListedStore,
     QueueOnce,
@@ -188,13 +189,20 @@ def _session_ref(value: str) -> str:
         raise BadRequest(str(exc)) from None
 
 
-def requires_write(ctx: DashboardContext) -> Response | None:
-    """Write mode is opt-in; without it these routes do not exist in effect."""
+#: What a refused route does, for the read-only refusal's message.
+TALKING = "talking to an agent"
+
+
+def requires_write(ctx: DashboardContext, what: str = TALKING) -> Response | None:
+    """Write mode is opt-in; without it these routes do not exist in effect.
+
+    ``what`` names the refused action (Stop, an approval, a provider refresh), so the
+    message says what is disabled rather than always naming a conversation."""
     if ctx.allow_run:
         return None
     return error(
         CODE_READ_ONLY,
-        "This dashboard was started with `--read-only`, so talking to an agent is disabled. "
+        f"This dashboard was started with `--read-only`, so {what} is disabled. "
         "Relaunch `garuda web` without it.",
         status=503,
     )
@@ -221,7 +229,7 @@ def _starter_preview(request: Request, ctx: DashboardContext, _match) -> Respons
 def _starter_start(request: Request, ctx: DashboardContext, _match) -> Response:
     from garuda.interfaces.web import scenarios
 
-    refusal = _live(ctx)
+    refusal = _live(ctx, "starting a starter or flow")
     if refusal is not None:
         return refusal
     return scenarios.start(request, ctx)
@@ -231,7 +239,7 @@ def _starter_start(request: Request, ctx: DashboardContext, _match) -> Response:
 def _starter_resume(request: Request, ctx: DashboardContext, _match) -> Response:
     from garuda.interfaces.web import scenarios
 
-    refusal = _live(ctx)
+    refusal = _live(ctx, "resuming a flow")
     if refusal is not None:
         return refusal
     return scenarios.resume(request, ctx)
@@ -241,7 +249,7 @@ def _starter_resume(request: Request, ctx: DashboardContext, _match) -> Response
 def _starter_operation(request: Request, ctx: DashboardContext, match) -> Response:
     from garuda.interfaces.web import scenarios
 
-    refusal = _live(ctx)
+    refusal = _live(ctx, "following a starter or flow start")
     if refusal is not None:
         return refusal
     return scenarios.operation(request, ctx, match["operation"])
@@ -336,6 +344,9 @@ def _config(request: Request, ctx: DashboardContext, _match) -> Response:
                 if ctx.live is None
                 or rank <= live_module.PERMISSION_RANK.get(ctx.live.max_permission, 1)
             ],
+            # W3: the operator's workspace kind is a floor; a request may name these.
+            "workspace_kind": ctx.live.workspace_kind if ctx.live else None,
+            "workspace_kinds": ctx.live.allowed_workspace_kinds() if ctx.live else [],
         }
     )
 
@@ -521,7 +532,7 @@ def _answer_approval(request: Request, ctx: DashboardContext, match) -> Response
         write_answer,
     )
 
-    refusal = requires_write(ctx)
+    refusal = requires_write(ctx, "answering approvals")
     if refusal is not None:
         return refusal
     try:
@@ -587,7 +598,7 @@ def _cancel_session(request: Request, ctx: DashboardContext, match) -> Response:
     """Stop a background session: leave the queue, or stop its worker (identity-checked)."""
     from garuda.interfaces.bg_sessions import BackgroundRefused, cancel
 
-    refusal = requires_write(ctx)
+    refusal = requires_write(ctx, "stopping a session")
     if refusal is not None:
         return refusal
     try:
@@ -844,15 +855,16 @@ def _run_buffer(request: Request, ctx: DashboardContext, match) -> Response:
 # ceiling) exist on top of it.
 
 
-def _live(ctx: DashboardContext) -> Response | None:
+def _live(ctx: DashboardContext, what: str = TALKING) -> Response | None:
     """The write-mode preconditions, in one place."""
-    refusal = requires_write(ctx)
+    refusal = requires_write(ctx, what)
     if refusal is not None:
         return refusal
     if ctx.live is None or ctx.loop is None:
         return error(
             "unavailable",
-            "Talking to an agent is enabled but no agent loop is attached to this dashboard.",
+            f"{what[:1].upper()}{what[1:]} is enabled but no agent loop is attached to this "
+            "dashboard.",
             status=503,
         )
     return None
@@ -860,7 +872,7 @@ def _live(ctx: DashboardContext) -> Response | None:
 
 @route("GET", r"/api/jobs/(?P<job_id>[A-Za-z0-9]+)")
 def _job(request: Request, ctx: DashboardContext, match) -> Response:
-    refusal = _live(ctx)
+    refusal = _live(ctx, "following a dashboard job")
     if refusal is not None:
         return refusal
     payload = live_module.call_on_loop(ctx.loop, ctx.live.get_job(match["job_id"]))
@@ -871,7 +883,7 @@ def _job(request: Request, ctx: DashboardContext, match) -> Response:
 
 @route("POST", r"/api/jobs/(?P<job_id>[A-Za-z0-9]+)/cancel")
 def _cancel_job(request: Request, ctx: DashboardContext, match) -> Response:
-    refusal = _live(ctx)
+    refusal = _live(ctx, "stopping a dashboard job")
     if refusal is not None:
         return refusal
     payload = live_module.call_on_loop(ctx.loop, ctx.live.cancel_job(match["job_id"]))
@@ -956,7 +968,7 @@ def _chat_stop(request: Request, ctx: DashboardContext, match) -> Response:
     agent loop, and an approval parked at that moment unparks on its own — the handler's
     ``finally`` does it, so there is nothing extra to clean up here.
     """
-    refusal = _live(ctx)
+    refusal = _live(ctx, "stopping a turn")
     if refusal is not None:
         return refusal
     payload = live_module.call_on_loop(ctx.loop, ctx.live.stop_turn(match["chat_id"]))
@@ -1032,7 +1044,7 @@ def _approvals(request: Request, ctx: DashboardContext, _match) -> Response:
     within the grace window. That is what makes closing a tab mid-approval safe rather than
     leaving a run — and its container — wedged for the full timeout.
     """
-    refusal = _live(ctx)
+    refusal = _live(ctx, "answering approvals")
     if refusal is not None:
         return refusal
     owner = request.first("owner")
@@ -1053,7 +1065,7 @@ def _approvals(request: Request, ctx: DashboardContext, _match) -> Response:
 
 @route("POST", r"/api/approvals/(?P<ask_id>[A-Za-z0-9]+)")
 def _resolve_approval(request: Request, ctx: DashboardContext, match) -> Response:
-    refusal = _live(ctx)
+    refusal = _live(ctx, "answering approvals")
     if refusal is not None:
         return refusal
     body = request.json_body()
@@ -1255,7 +1267,7 @@ def _providers_refresh(request: Request, ctx: DashboardContext, _match) -> Respo
     """Re-run the documented status reads (login check, proved limit read). No prompt."""
     from garuda.interfaces.web import providers
 
-    refusal = requires_write(ctx)
+    refusal = requires_write(ctx, "refreshing provider status")
     if refusal is not None:
         return refusal
     # An explicit refresh never answers from the shared discovery.
@@ -1300,7 +1312,7 @@ def _handoff_preview(request: Request, ctx: DashboardContext, match) -> Response
 def _handoff_prepare(request: Request, ctx: DashboardContext, match) -> Response:
     from garuda.interfaces.web.runtimes import handoff_prepare, registry_from_context
 
-    refusal = requires_write(ctx)
+    refusal = requires_write(ctx, "preparing a handoff")
     if refusal is not None:
         return refusal
     session_id = _session_ref(match["sid"])
@@ -1345,7 +1357,7 @@ def _recover_preview(request: Request, ctx: DashboardContext, match) -> Response
 def _recover_run(request: Request, ctx: DashboardContext, match) -> Response:
     from garuda.interfaces.web.runtimes import recover_report
 
-    refusal = requires_write(ctx)
+    refusal = requires_write(ctx, "recovering a run")
     if refusal is not None:
         return refusal
     session_id = _session_ref(match["sid"])

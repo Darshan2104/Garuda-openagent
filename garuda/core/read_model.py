@@ -50,8 +50,12 @@ def _index_entries(entries: list[dict] | None) -> dict[str, dict]:
 
 
 def approvals(store, session_id: str, *, requests: list[dict] | None = None) -> list[dict]:
-    """Pending approval requests of one session (answered ones are not listed)."""
-    from garuda.acp.approval_channel import FileApprovalChannel
+    """Pending approval requests of one session (answered ones are not listed).
+
+    Nor is one whose recorded owner, the process that would act on an answer, is proved
+    dead (a SIGKILLed dashboard's step): answering it is refused ``owner_gone``, so it is
+    not waiting on anyone. One whose owner cannot be judged stays listed."""
+    from garuda.acp.approval_channel import FileApprovalChannel, owner_gone
 
     try:
         channel = FileApprovalChannel(Path(store.session_dir(session_id)) / "approvals",
@@ -60,6 +64,8 @@ def approvals(store, session_id: str, *, requests: list[dict] | None = None) -> 
 
         out = []
         for r in channel.pending() if requests is None else requests:
+            if owner_gone(r):
+                continue
             out.append({"approval_id": r.get("approval_id"),
                         "action": redact_text(str(r.get("action", "")))[0],
                         **{k: r.get(k) for k in ("family", "runtime_id", "expires_at", "ceiling",
@@ -921,15 +927,37 @@ def session_row(store, meta: dict, *, queue_index: dict | None = None, liveness=
     }
 
 
+def answerable_approvals(store, row: dict) -> list[dict]:
+    """A session row's pending approvals, as the list, the inbox and the detail count them:
+    only while its work is active (an ended session's request has no one to act on it)."""
+    from garuda.runtime.session_state import ACTIVE_WORK
+
+    return approvals(store, row["session_id"]) if row["state"]["work"] in ACTIVE_WORK else []
+
+
+def _count_approvals(row: dict, pending: list[dict]) -> None:
+    row["approvals_pending"] = len(pending)
+    row["approvals_live"] = sum(1 for a in pending if not a.get("expired"))
+
+
 def listed_row(store, meta: dict, *, queue_index: dict | None = None) -> dict[str, Any]:
     """One list row: the shared row plus its pending approvals, live ones counted apart
     (an expired request is denied by the broker, so it is not waiting on anyone)."""
     row = session_row(store, meta, queue_index=queue_index)
-    pending = approvals(store, row["session_id"]) \
-        if row["state"]["work"] in ("queued", "working", "waiting") else []
-    row["approvals_pending"] = len(pending)
-    row["approvals_live"] = sum(1 for a in pending if not a.get("expired"))
+    _count_approvals(row, answerable_approvals(store, row))
     return row
+
+
+def _unrecorded_asks(store, session_id: str, meta: dict) -> set[str]:
+    """Ids of approval requests on disk with no recorded outcome (``approval:<id>``).
+
+    A stopped run's last ask, or a dead owner's, never got one, yet it was asked."""
+    try:
+        directory = Path(store.session_dir(session_id)) / "approvals"
+        ids = {path.name[: -len(".request.json")] for path in directory.glob("*.request.json")}
+    except (OSError, ValueError):
+        return set()
+    return {approval_id for approval_id in ids if f"approval:{approval_id}" not in (meta or {})}
 
 
 def sessions(store, *, limit: int | None = 20, queue=None,
@@ -1004,13 +1032,18 @@ def session(store, session_id: str, *, queue=None) -> dict:
     # An external harness's own usage/cost report, labelled as such; ``usage``/``cost``
     # stay Garuda's accounting (#691).
     row["reported_usage"] = reported_usage(session_id)
-    row["approvals"] = approvals(store, session_id)
-    row["approvals_pending"] = len(row["approvals"])
-    row["approvals_live"] = sum(1 for a in row["approvals"] if not a.get("expired"))
+    # The same rule as the list row and the inbox, so the three agree on an ended session.
+    row["approvals"] = answerable_approvals(store, row)
+    _count_approvals(row, row["approvals"])
     from garuda.core.approval_outcome import approval_summary
 
     # Denied tool calls apart from the outcome: a blocked run can end `completed` (#691).
-    row["approval_summary"] = approval_summary(meta)
+    # An ask with no recorded outcome was still asked: pending while it can be answered,
+    # unanswered (never allowed) once its run ended or its owner is proved gone.
+    unrecorded = _unrecorded_asks(store, session_id, meta)
+    waiting = unrecorded & {a.get("approval_id") for a in row["approvals"]}
+    row["approval_summary"] = approval_summary(
+        meta, pending=len(waiting), unanswered=len(unrecorded - waiting))
     acp_session = meta.get("acp_session")
     row["acp_session"] = acp_session if isinstance(acp_session, dict) else None
     # The study-trace level its ACP events were persisted at; None before #691 recorded it.

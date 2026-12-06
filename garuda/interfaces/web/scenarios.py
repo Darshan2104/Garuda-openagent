@@ -7,7 +7,7 @@ from dataclasses import asdict
 from garuda.context.tags import TagError
 from garuda.core.project_identity import ProjectIdentityError
 from garuda.core.session_records import parse_json
-from garuda.core.sessions import validate_session_ref
+from garuda.interfaces.web.reads import validate_session_ref
 from garuda.interfaces.web.wire import BadRequest, error, ok
 from garuda.scenarios.catalog import example_inputs, load_catalog, selects_flow
 from garuda.scenarios.service import RESOLUTION_ERRORS, StarterService

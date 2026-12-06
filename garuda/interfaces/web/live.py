@@ -19,6 +19,11 @@ refused unless the operator started the dashboard with ``--max-permission yolo``
 reasoning as ``core/modes.py``'s ``FORCED_FIELDS``: a safety posture the caller can opt out
 of is not a posture.
 
+**W3 — the server holds a workspace-kind floor.** ``--web-workspace-kind`` works like the
+ceiling, from the other side: a request may ask for the operator's kind or a more confined one
+(``docker`` is the most confined) and is refused otherwise, so ``{"workspace_kind": "local"}``
+from a browser cannot take a ``docker`` dashboard's conversation out of its container.
+
 A turn is not reimplemented either: it is ``cli.py``'s chat loop with the 50 ms polling
 deleted, because the browser polls the event log instead. ``JobManager`` owns concurrency,
 cancellation and retention, which is what makes stopping a turn a two-line method.
@@ -54,6 +59,12 @@ PERMISSION_RANK = {"readonly": 0, "smart": 1, "auto": 2, "yolo": 3}
 #: The default ceiling. `smart` still asks before anything destructive, which is the
 #: posture that makes a browser-launched run recoverable.
 DEFAULT_MAX_PERMISSION = "smart"
+
+#: Least confined first; ``local`` and ``tmux`` both run as the user on the host. A request
+#: may name the operator's own kind or one ranked strictly higher. ``remote`` is absent on
+#: purpose: it is another Docker daemon, chosen by the environment rather than by a rank, so
+#: a request may name it only on a dashboard started with it.
+WORKSPACE_CONFINEMENT = {"local": 0, "tmux": 0, "sandbox": 1, "docker": 2}
 
 #: How long an HTTP thread waits for the agent loop to accept a request. Submitting a job
 #: is fast (it creates a task and returns); a timeout here means the loop is wedged, and a
@@ -219,6 +230,38 @@ class LiveRuns:
             )
         return requested
 
+    def allowed_workspace_kinds(self) -> list[str]:
+        """W3: the kinds a request may name, the operator's own and every more confined one."""
+        floor = WORKSPACE_CONFINEMENT.get(self.workspace_kind)
+        if floor is None:
+            return [self.workspace_kind]
+        return [self.workspace_kind] + [
+            kind for kind, rank in WORKSPACE_CONFINEMENT.items()
+            if rank > floor and kind != self.workspace_kind]
+
+    def clamp_workspace_kind(self, requested: str | None) -> str:
+        """The workspace kind to run in, refusing anything less confined than the floor.
+
+        Refuses rather than silently keeping the floor, as ``clamp_permission`` does: a
+        caller who asked for ``local`` and quietly got a container would misread every path
+        and process it saw.
+        """
+        if requested is None or requested == self.workspace_kind:
+            return self.workspace_kind
+        from garuda.workspace.factory import WORKSPACE_KINDS
+
+        if requested not in WORKSPACE_KINDS:
+            raise SpecError(f"`workspace_kind` must be one of {', '.join(WORKSPACE_KINDS)}.")
+        allowed = self.allowed_workspace_kinds()
+        if requested not in allowed:
+            raise SpecError(
+                f"`workspace_kind` {requested!r} is less confined than this dashboard's "
+                f"workspace kind ({self.workspace_kind!r}); a request may ask for "
+                f"{' or '.join(repr(kind) for kind in allowed)}. Relaunch with "
+                f"`garuda web --web-workspace-kind {requested}` to allow it."
+            )
+        return requested
+
     # -- inspecting and cancelling -------------------------------------------
 
     def job_payload(self, job: Job) -> dict[str, Any]:
@@ -259,6 +302,7 @@ class LiveRuns:
 
         workspace = self.resolve_workspace(spec.workspace)
         permission_mode = self.clamp_permission(spec.permission_mode)
+        workspace_kind = self.clamp_workspace_kind(spec.workspace_kind)
         chat_id = uuid.uuid4().hex
         model = spec.model or self.default_model
         agent = spec.agent or self.default_agent
@@ -286,7 +330,7 @@ class LiveRuns:
                 mode=spec.mode,
                 permission_mode=permission_mode,
                 approval_handler=self.approvals.make_handler(chat_id, lambda: holder.get("events")),
-                workspace_kind=spec.workspace_kind or self.workspace_kind,
+                workspace_kind=workspace_kind,
             )
         except (AgentNotFound, ConfigError) as exc:
             # An unknown or malformed agent name: refused before any session,

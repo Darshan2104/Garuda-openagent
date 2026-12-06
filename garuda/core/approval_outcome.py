@@ -81,7 +81,7 @@ def current_approval_requester() -> tuple[ApprovalRequester, object] | None:
     return _requester.get()
 
 
-def approval_summary(meta: dict) -> dict | None:
+def approval_summary(meta: dict, *, pending: int = 0, unanswered: int = 0) -> dict | None:
     """How a session's recorded approval requests ended (#691).
 
     ``None`` only when approvals were not recorded: a session with no request
@@ -92,6 +92,12 @@ def approval_summary(meta: dict) -> dict | None:
     ``denied`` counts every request that was not allowed (denied, timed out,
     disconnected or cancelled): a run whose every tool call was blocked can end
     its turn ``completed``, and a study must tell that apart from work done.
+
+    ``pending`` and ``unanswered`` are asks a caller found with no recorded
+    outcome. Both count as requested: a pending one (still answerable) is
+    neither allowed nor denied and is reported as ``pending``; an unanswered one
+    (its run ended, or its owner is proved gone, first) was never allowed, so it
+    counts as denied, under the ``unanswered`` outcome.
     """
     outcomes: dict[str, int] = {}
     for key, record in (meta or {}).items():
@@ -99,13 +105,19 @@ def approval_summary(meta: dict) -> dict | None:
             outcome = record.get("outcome")
             outcome = outcome if isinstance(outcome, str) and outcome else "unknown"
             outcomes[outcome] = outcomes.get(outcome, 0) + 1
-    if not outcomes and not isinstance((meta or {}).get("acp_session"), dict):
+    if unanswered > 0:
+        outcomes["unanswered"] = outcomes.get("unanswered", 0) + unanswered
+    pending = max(0, pending)
+    if not outcomes and not pending and not isinstance((meta or {}).get("acp_session"), dict):
         return None
-    requested = sum(outcomes.values())
+    requested = sum(outcomes.values()) + pending
     allowed = outcomes.get(ApprovalOutcome.ALLOW.value, 0)
-    summary = {"requested": requested, "allowed": allowed, "denied": requested - allowed,
-               "all_denied": requested > 0 and allowed == 0,
+    summary = {"requested": requested, "allowed": allowed,
+               "denied": requested - allowed - pending,
+               "all_denied": requested > 0 and allowed == 0 and not pending,
                "by_outcome": dict(sorted(outcomes.items()))}
+    if pending:
+        summary["pending"] = pending
     # Allowed by a flow role's `approvals.allow` without a person (#861); only when any were.
     allow_listed = sum(1 for key, record in (meta or {}).items()
                        if key.startswith("approval:") and isinstance(record, dict)

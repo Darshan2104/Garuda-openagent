@@ -21,7 +21,8 @@ from typing import Any
 from garuda.context.condenser import make_condenser
 from garuda.core.buffer import ToolOutputBuffer
 from garuda.core.events import SUBAGENT_LOG_DIR
-from garuda.core.sessions import SessionStore, validate_session_ref
+from garuda.core.sessions import SessionStore
+from garuda.core.sessions import validate_session_ref as _validate_session_ref
 from garuda.eval.dashboard import row_from_session_meta
 from garuda.interfaces.web.tail import tail_jsonl
 from garuda.observability import event_log
@@ -32,6 +33,21 @@ logger = logging.getLogger(__name__)
 
 #: `?file=` is an enum, never a path. There is no filesystem parameter to defend.
 RAW_FILES = ("meta.json", "messages.json", "state.json")
+
+#: NAME_MAX on Linux and macOS: no session directory can have a longer name.
+MAX_SESSION_REF = 255
+
+
+def validate_session_ref(session_ref: str) -> str:
+    """A session id from a URL: the store's own check, plus a length bound.
+
+    Without the bound, an id longer than any file name reached the filesystem, whose
+    ``ENAMETOOLONG`` read as a damaged session (``409 session_unreadable``) rather than
+    the malformed request it is. Every dashboard route takes its ids through this."""
+    if isinstance(session_ref, str) and len(session_ref) > MAX_SESSION_REF:
+        raise ValueError(f"Invalid session id: longer than {MAX_SESSION_REF} characters.")
+    return _validate_session_ref(session_ref)
+
 
 #: A run list is a table; a ceiling keeps one request from reading ten thousand
 #: meta.json files because a client sent limit=999999.
