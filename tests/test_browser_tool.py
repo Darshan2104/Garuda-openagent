@@ -536,3 +536,35 @@ async def test_upload_takes_workspace_files_only(tmp_path, bridge):
     result = await _call(tool, ws, action="upload", selector="input", files=["cv.pdf"])
     assert not result.is_error
     assert bridge.commands("upload")[0]["args"]["files"] == [os.path.realpath(ws / "cv.pdf")]
+
+
+@pytest.mark.parametrize("lifecycle", [True, False])
+async def test_run_end_finishes_browser_work_when_the_bridge_supports_it(tmp_path, bridge, lifecycle):
+    if lifecycle:
+        bridge.status = {"running": True, "extension_connected": True,
+                         "capabilities": {"tab_lifecycle": 1}}
+    bridge.replies["navigate"] = {"ok": True, "data": {"success": True, "tabId": 7, "workId": "w-1"}}
+    bridge.replies["list_tabs"] = {"ok": True, "data": {"success": True, "tabs": [], "workId": "w-2"}}
+    tool = _tool(bridge)
+    await _call(tool, tmp_path, session="s1", action="navigate", url="https://example.com/")
+    await _call(tool, tmp_path, session="s1", action="list_tabs")
+    await _call(tool, tmp_path, session="s2", action="read_page")  # no workId seen
+    await tool.close()
+    finished = bridge.commands("finish_browser_work")
+    closed = bridge.commands("close_session")
+    if lifecycle:
+        assert [(r["session"], r["args"]) for r in finished] == [("garuda-s1", {"workId": "w-2"})]
+        assert [r["session"] for r in closed] == ["garuda-s2"]
+    else:
+        assert finished == []
+        assert [r["session"] for r in closed] == ["garuda-s1", "garuda-s2"]
+
+
+async def test_finish_browser_work_failure_never_fails_the_run(tmp_path, bridge):
+    bridge.status = {"running": True, "extension_connected": True, "capabilities": {"tab_lifecycle": 1}}
+    bridge.replies["navigate"] = {"ok": True, "data": {"success": True, "workId": "w-1"}}
+    bridge.replies["finish_browser_work"] = {"ok": False, "error": {"code": "stale", "message": "x"}}
+    tool = _tool(bridge)
+    await _call(tool, tmp_path, action="navigate", url="https://example.com/")
+    await tool.close()
+    assert tool.closed and len(bridge.commands("finish_browser_work")) == 1

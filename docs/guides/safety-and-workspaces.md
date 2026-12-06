@@ -395,12 +395,20 @@ laptop.
   directory (`garuda-browser-*`, mode 0700), never to the workspace or a path
   the model chooses. The result names the file. Garuda leaves the files there,
   and they may show private pages, so delete them when you are done.
+  The bridge writes the file, so the path is on the bridge's machine. If Garuda
+  runs on another host and reaches the bridge through a reverse SSH tunnel, the
+  returned path does not exist on Garuda's host.
 - **Uploads** take files inside the workspace only, and `path_rules` screen them
   as reads.
 - **Sessions.** Each Garuda session uses its own bridge session,
   `garuda-<session id>`. The first page a run opens is always a new tab, so the
-  agent never takes over the tab you are using. When the run ends, Garuda closes
-  the bridge sessions it used. This is best effort and never fails the run.
+  agent never takes over the tab you are using. When the run ends, Garuda
+  cleans up each bridge session it used. If the bridge reports tab-lifecycle
+  support (`capabilities.tab_lifecycle` in `/status`) and gave a `workId`,
+  Garuda calls `finish_browser_work`, which closes the tabs the run opened and
+  keeps borrowed and handoff tabs. Otherwise it calls `close_session`. Neither
+  closes a tab the agent did not open. Cleanup is best effort, with a short
+  timeout, and never fails the run.
 - **Results** are cut to `browser.max_output_bytes`, and secrets, cookies and
   authorization headers are redacted like other tool output.
 - **Errors** are typed: `browser.daemon_unreachable` (the daemon isn't

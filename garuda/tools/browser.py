@@ -268,13 +268,14 @@ class BrowserBridge:
                 BAD_REPLY, f"{self.settings.url}/status is not a browser bridge status reply")
         return reply
 
-    async def ensure_ready(self) -> None:
-        """Raise a typed error unless the daemon runs and its extension is connected."""
+    async def ensure_ready(self) -> dict:
+        """The status reply; a typed error unless the daemon runs and its extension is connected."""
         status = await self.status()
         if status.get("running") is not True:
             raise BrowserBridgeError(DAEMON_UNREACHABLE, _unreachable(self.settings))
         if status.get("extension_connected") is not True:
             raise BrowserBridgeError(EXTENSION_DISCONNECTED, _disconnected())
+        return status
 
     async def command(self, action: str, args: dict, session: str, timeout: float | None = None) -> Any:
         payload = {"action": action, "args": args, "session": session}
@@ -502,6 +503,10 @@ class BrowserTool:
         # Bridge session names this run used, in first-use order.
         self.sessions: list[str] = []
         self._ready: set[str] = set()
+        # Latest bridge `workId` per session, and whether the bridge reported
+        # tab-lifecycle support (`capabilities.tab_lifecycle >= 1`) in /status.
+        self.work_ids: dict[str, str] = {}
+        self.tab_lifecycle = False
         self._navigated: set[str] = set()
         self._shots = 0
         # Private per-run directory for screenshots, created on first use.
@@ -512,13 +517,25 @@ class BrowserTool:
     # -- lifecycle --------------------------------------------------------------
 
     async def close(self) -> None:
-        """Close every bridge session this run used. Best effort; never raises."""
+        """Clean up every bridge session this run used. Best effort; never raises.
+
+        With tab-lifecycle support and a known ``workId``, ``finish_browser_work``
+        closes the tabs this run opened (a lifecycle-aware ``close_session`` only
+        releases them) and keeps borrowed and handoff tabs. Otherwise the legacy
+        ``close_session`` closes the session's own tabs. Neither closes a tab the
+        agent did not create.
+        """
         if self.closed:
             return
         self.closed = True
         for session in self.sessions:
+            work_id = self.work_ids.get(session)
             try:
-                await self.bridge.command("close_session", {}, session, timeout=CLOSE_TIMEOUT)
+                if self.tab_lifecycle and work_id:
+                    await self.bridge.command("finish_browser_work", {"workId": work_id}, session,
+                                              timeout=CLOSE_TIMEOUT)
+                else:
+                    await self.bridge.command("close_session", {}, session, timeout=CLOSE_TIMEOUT)
             except Exception as exc:  # the run's outcome never depends on cleanup
                 logger.info("browser: closing bridge session %s failed: %s", session,
                             getattr(exc, "code", type(exc).__name__))
@@ -659,7 +676,8 @@ class BrowserTool:
             return self._error(INVALID_ARGUMENTS, str(exc))
         try:
             if session not in self._ready:
-                await self.bridge.ensure_ready()
+                status = await self.bridge.ensure_ready()
+                self.tab_lifecycle = _lifecycle(status)
                 self._ready.add(session)
             async with self._lock:
                 if session not in self.sessions:
@@ -669,12 +687,20 @@ class BrowserTool:
             if exc.code in (DAEMON_UNREACHABLE, EXTENSION_DISCONNECTED, TIMEOUT):
                 self._ready.discard(session)  # re-check /status before the next call
             return self._error(exc.code, exc.message)
+        if isinstance(data, dict) and isinstance(data.get("workId"), str) and data["workId"]:
+            self.work_ids[session] = data["workId"]
         if action == "navigate":
             self._navigated.add(session)
         text, truncated = render_result(action, data, self.settings.max_output_bytes)
         return ToolResult(tool_call_id="", content=text,
                           metadata={"browser_action": action, "browser_session": session,
                                     "truncated": truncated})
+
+
+def _lifecycle(status: dict) -> bool:
+    caps = status.get("capabilities")
+    level = caps.get("tab_lifecycle") if isinstance(caps, dict) else None
+    return isinstance(level, int) and not isinstance(level, bool) and level >= 1
 
 
 def _workspace_file(env: Environment, path: str) -> str:
