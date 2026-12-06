@@ -448,7 +448,8 @@ Click a problem to see the fix.
     - `agent.project_widening`, `agent.required_gate`: a project agent asked for
       more permission than `agents.project_ceiling` allows, or tried to turn off
       a required check (`completion.verifier`, or a legacy profile's
-      `enable_verifier: false`).
+      `enable_verifier: false`). A file inside the workspace is a project
+      agent even when you pass it with `--agent-file`.
     - `agent.output_schema_*`: the output schema uses an unsupported keyword or
       a reference outside the file.
 
@@ -809,7 +810,7 @@ the same place means the harness failed without a numbered error.
 | `agent.mcp_tools_unknown` | The agent uses MCP servers whose tools are known only to a running server, so `garuda agent check` cannot list them. Informational. | Start a run (or `garuda mcp list`) to see the tools those servers provide. |
 | `skill.tool_not_granted` | A skill the agent loads names tools in `allowed-tools` that the agent does not have. A warning; `allowed-tools` is advisory. | Grant those tools to the agent, or expect the skill to work without them. |
 | `agent.project_widening` | A project agent asked for more permission than `agents.project_ceiling` allows. | Lower the permissions in the project file, or pass `--permission-mode` for one run. |
-| `agent.required_gate` | A project agent tried to turn off `completion.verifier`, or the acceptance contract in `eval` or `rigorous` mode. A legacy project profile (no `version:`) is held to the same rule: `enable_verifier: false`, or `enable_acceptance_contract: false` with `mode: eval` or `rigorous`. The message names the file and the key. Project trust does not lift it. | Remove the key from the project file. To run without the gate, put the agent in your user agents (`~/.agent/agents/`), or pass `--no-verifier` for one run. |
+| `agent.required_gate` | A project agent tried to turn off `completion.verifier`, or the acceptance contract in `eval` or `rigorous` mode. A legacy project profile (no `version:`) is held to the same rule: `enable_verifier: false`, or `enable_acceptance_contract: false` with `mode: eval` or `rigorous`. A file whose real path is inside the workspace is a project agent however it is named, so `--agent-file`, `garuda agent check PATH` and `garuda agent migrate PATH` refuse it too (migrate writes nothing). The message names the file and the key. Project trust does not lift it. | Remove the key from the project file, and pass `--no-verifier` for one run to skip the verifier. To run the file as your own, move it to your user agents directory (`~/.agent/agents/`; the message prints the path) or anywhere outside the workspace. |
 | `agent.legacy_warning` | A legacy profile (no `version:`) has a key that version 1 reads differently or ignores. A warning from `garuda agent check`. | Fix the key, or run `garuda agent migrate PATH` to see the version 1 form. |
 | `agent.migrate_changes_behaviour` | `garuda agent migrate PATH --write` found that the version 1 form would behave differently, so it wrote nothing (exit 2). The preview lists each `changes behaviour` line. | Edit the file by hand using the preview, or keep the legacy file, which still works. |
 | `agent.migrate_conflict` | The file changed between `garuda agent migrate` reading it and writing it, so nothing was replaced. | Run `garuda agent migrate PATH --write` again. |

@@ -89,7 +89,8 @@ class AgentSpec:
     def from_file(cls, path: str | Path, workspace: str | Path = ".", agents_dir=None
                   ) -> AgentSpec:
         """Resolve a definition file. This selects a source; it grants no trust: a file
-        inside the workspace is still project content under the project ceiling."""
+        inside the workspace is still project content, under the project ceiling and
+        unable to turn off a required completion gate (``agent.required_gate``)."""
         file = Path(path).expanduser()
         if not file.is_file():
             raise resolve.AgentNotFound(f"Agent file not found: {path}")
@@ -98,8 +99,8 @@ class AgentSpec:
         dirs = resolve_agents_dirs(str(workspace), agents_dir)
         listed = dirs if isinstance(dirs, (list, tuple)) else ([dirs] if dirs else [])
         data = resolve._read(file, file.parent)
-        source = resolve.Source(resolve.INLINE, file.resolve(), hashlib.sha256(data).hexdigest(),
-                                f"file/{file.stem}", file.resolve().parent)
+        source = resolve.file_source(file.resolve(), data, workspace,
+                                     qualified=f"file/{file.stem}", root=file.resolve().parent)
         return cls(resolve.resolve_source(source, data, [Path(d) for d in listed]), str(workspace))
 
     @classmethod

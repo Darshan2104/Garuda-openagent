@@ -45,7 +45,13 @@ flowchart LR
 - `garuda/<name>` always means the packaged agent; `user/<name>` and
   `project/<name>` pick a location explicitly.
 - `--agent-file PATH` runs a definition file directly. A file is a source,
-  not trust: one inside the repository is still project content.
+  not trust: one whose real path is inside the workspace is still project
+  content, held to `agents.project_ceiling` and unable to turn off a required
+  completion gate (`agent.required_gate`), even though you typed its path. A
+  repository can tell you to pass one of its own files, so where the file
+  lives decides, not how it was named. To run such a file as your own, copy it
+  to `~/.agent/agents/` or anywhere outside the workspace. `garuda agent check
+  PATH` and `garuda agent migrate PATH` judge a file the same way.
 - `--agents-dir DIR` reads agents from `DIR` instead of the project's
   `.agent/agents` and `.garuda/agents` for one run.
 
@@ -220,7 +226,7 @@ Version 1 is strict, so a mistake is caught before anything runs:
 | `agent.unsupported_field` | A recognised field that isn't supported yet |
 | `agent.invalid_value`, `agent.unknown_tool_option` | A bad value or tool option |
 | `agent.invalid_budget` | Output reserve plus safety margin don't fit `context.max_tokens`, or a deadline isn't positive |
-| `agent.required_gate` | A project agent, or a legacy project profile, tried to turn off `completion.verifier` (`enable_verifier`), or the acceptance contract in `eval` or `rigorous` mode |
+| `agent.required_gate` | A project agent, or a legacy project profile, tried to turn off `completion.verifier` (`enable_verifier`), or the acceptance contract in `eval` or `rigorous` mode. A file inside the workspace passed by path (`--agent-file`) counts as a project agent |
 | `agent.project_widening` | A project agent asked for more than `agents.project_ceiling` allows |
 | `agent.output_schema_invalid`, `_unsupported`, `_ref`, `_too_large` | A problem with the output schema |
 
@@ -272,12 +278,16 @@ is refused by name (`agent.field_unsupported`).
 ## Older profiles
 
 Files without `version:` are legacy profiles and keep working unchanged, with
-one exception: a legacy profile in a project's agents directory can't turn off
-the completion verifier (`enable_verifier: false`), or the acceptance contract
-in `eval` or `rigorous` mode, just as a version 1 project file can't
+one exception: a legacy profile in the project (its agents directory, or any
+file inside the workspace passed by path) can't turn off the completion
+verifier (`enable_verifier: false`), or the acceptance contract in `eval` or
+`rigorous` mode, just as a version 1 project file can't
 (`agent.required_gate`). Move such a profile to your user agents directory.
 `garuda agent migrate PATH` shows the version 1 form and confirms it resolves
 to the same agent; `--write` replaces the file, preserves its file permissions,
-and keeps an owner-only backup. If the
+and keeps an owner-only backup. A file inside the workspace (`--workspace`,
+default `.`) is judged as project content: if it meets `agent.required_gate`
+there, the preview says so and exits 2, and `--write` writes nothing, since
+the version 1 form would be refused just the same. If the
 result would behave differently, `--write` refuses; where it is only stricter,
 it waits for `--accept-tightening`.

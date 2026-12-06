@@ -6584,6 +6584,22 @@ project trust does not lift it; the user's own agents, packaged agents and the
 for an omitted `garuda run --isolation` (not for `--resume`); a run that refuses
 the flag refuses the configured value with the same code and names the setting.
 
+## 2026-12-06: A definition file passed by path is judged by where it lives
+
+`--agent-file`, `AgentSpec.from_file`, `load_agent_md`, `garuda agent check
+PATH` and `garuda agent migrate PATH` used to label the file `inline`, so a
+repository file passed by path escaped the project gate rule
+(`agent.required_gate`). Now `resolve.path_authority` decides as the project
+ceiling does (`authority.profile_authority`, real paths): a file inside the
+workspace, outside the user's Garuda home and the package, is `project`
+content; any other file keeps `inline`, unchanged. An explicit
+`--agent-file` is not treated as the user's choice, because the threat is a
+repository telling its user to pass one of its own files. The refusal says how
+to run it anyway: move the file to the user agents directory (it prints it),
+or remove the key and pass `--no-verifier`. `agent migrate` gains
+`--workspace`; a file refused there is reported (exit 2) and never written,
+since its version 1 form is refused the same way.
+
 ## 2026-12-06: `mode: docker` checks run in read-only containers
 
 A `checks[]` entry with `mode: docker` used to be recorded `skipped` and never

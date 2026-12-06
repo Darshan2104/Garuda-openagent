@@ -314,8 +314,8 @@ def check(target: str, workspace) -> list[Diagnostic]:
                 return [diagnostic("agent.not_found", f"no such agent or file: {target}",
                                    level="error")]
             data = resolve._read(path, path.parent)
-            source = resolve.Source(resolve.INLINE, path, hashlib.sha256(data).hexdigest(),
-                                    f"project/{path.stem}", path.parent)
+            source = resolve.file_source(path, data, workspace,
+                                         qualified=f"project/{path.stem}", root=path.parent)
             agent = resolve.resolve_source(source, data, _dirs(workspace))
         else:
             agent = resolve.resolve_agent(target, _dirs(workspace))
