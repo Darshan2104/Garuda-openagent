@@ -18,7 +18,7 @@ converts events into ATIF-v1.7 with agent, step, usage, cost, and result fields.
 
 ## Benchmarks
 
-- [Terminal-Bench 2.0](terminal-bench.md)
+- [Terminal-Bench](terminal-bench.md): plan → build → review results on Terminal-Bench 2.1 and terminal-bench@5
 - [SpreadsheetBench](spreadsheet-bench.md)
 - [PDF / OfficeQA](pdf-officeqa.md)
 

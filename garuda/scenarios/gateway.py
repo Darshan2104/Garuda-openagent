@@ -333,8 +333,16 @@ class FlowStartGateway:
             raise FlowStartError("starter.operation_unavailable",
                                  "The flow's metadata is unavailable.", status=503) from exc
         binding = meta.get("flow_operation")
-        if (meta.get("kind") != "flow" or not isinstance(binding, dict)
-                or meta.get("launch_kind") == "run" or "background_operation" in meta):
+        if (meta.get("kind") == "flow" and isinstance(binding, dict)
+                and (meta.get("launch_kind") == "run" or "background_operation" in meta)):
+            # A dashboard did start it, as a role run (Run a task as a chosen role, Ask
+            # role, or one queued in the background): those have no owned resume.
+            raise FlowStartError(
+                "flow.resume_role_run",
+                "This is a role run a dashboard started, not a flow: a role run (foreground "
+                "or queued in the background) is not resumable from the dashboard. Start it "
+                "again from Starters (Run a task as a chosen role, or Ask role).")
+        if meta.get("kind") != "flow" or not isinstance(binding, dict):
             raise FlowStartError(
                 "flow.resume_not_owned",
                 "Only a flow a dashboard started is resumed here; resume a flow started in a "

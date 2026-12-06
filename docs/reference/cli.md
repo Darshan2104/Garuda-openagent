@@ -336,7 +336,12 @@ garuda sessions --limit 5
 | Flag | Use |
 |---|---|
 | `--limit N` | Most recent sessions to list; an integer ≥ 1 (default `20`); `0`, a negative or a non-integer value is a usage error (exit 2). The JSON-RPC `sessions` method answers `-32602` for the same input |
-| `--json` | The shared read model the dashboard serves |
+| `--json` | The shared read model the dashboard serves, with `unreadable_sessions: {"count", "ids"}` |
+
+A session whose record is damaged (a `meta.json` that is not a JSON object, an
+unreadable file, a field the row cannot be built from) is left out, as the
+dashboard leaves it out; the table says on stderr how many were left out and
+names them.
 
 ### `garuda sessions show`
 

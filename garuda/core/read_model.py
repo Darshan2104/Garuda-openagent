@@ -960,9 +960,27 @@ def _unrecorded_asks(store, session_id: str, meta: dict) -> set[str]:
     return {approval_id for approval_id in ids if f"approval:{approval_id}" not in (meta or {})}
 
 
-def sessions(store, *, limit: int | None = 20, queue=None) -> list[dict]:
+def sessions(store, *, limit: int | None = 20, queue=None,
+             unreadable: list[str] | None = None) -> list[dict]:
+    """The list rows, newest first.
+
+    By default a malformed record raises (``SessionStore.list_sessions``'s strict
+    contract). A display caller passes an ``unreadable`` list instead: then a record
+    that cannot be read, or whose row cannot be built, is left out and its id appended,
+    so one damaged session cannot hide the rest (``garuda sessions``, as the dashboard).
+    """
     index = _queue_index(queue)
-    return [listed_row(store, meta, queue_index=index) for meta in store.list_sessions(limit=limit)]
+    if unreadable is None:
+        return [listed_row(store, meta, queue_index=index)
+                for meta in store.list_sessions(limit=limit)]
+    rows = []
+    for meta in store.list_sessions(limit=limit, unreadable=unreadable):
+        try:
+            rows.append(listed_row(store, meta, queue_index=index))
+        except Exception:  # noqa: BLE001 - a field of the wrong type: reported, not a crash
+            name = meta.get("session_id")
+            unreadable.append(name if isinstance(name, str) else "?")
+    return rows
 
 
 def offered_acp_session(acp_session):
@@ -1348,23 +1366,24 @@ def session_result(store, session_id: str, meta: dict, row: dict) -> dict[str, A
       for a flow the later of that and its step receipts) and the time from ``created_at``;
       ``None`` while it runs or when no later end was recorded.
     * ``flow_progress``: a running flow's in-flight step (see :func:`flow_progress`).
+    * ``result_from``: a role run's parent (``launch_kind: run``, one role step) stores no
+      result of its own, so its final message and files are its last attempt's step
+      session's, named here as ``{session_id, step, attempt}``; ``None`` otherwise.
     """
-    from garuda.context.redact import redact_text
     from garuda.runtime.session_state import ACTIVE_WORK
 
-    withheld = meta.get("outputs_withheld") is True
-    message = meta.get("final_message")
-    final = redact_text(message)[0] \
-        if isinstance(message, str) and message.strip() and not withheld else None
-    try:
-        files = store.load_state(session_id).get("files_modified")
-    except (OSError, ValueError, AttributeError):
-        files = None
-    files_changed = None
-    if isinstance(files, list) and files and all(isinstance(f, str) for f in files):
-        files_changed = {"files": files[:MAX_CHANGED_FILES], "total": len(files),
-                         "source": "working state"}
     active = row["state"].get("work") in ACTIVE_WORK
+    final, withheld, files_changed = _stored_result(store, session_id, meta)
+    result_from = None
+    if not active and meta.get("kind") == "flow" and meta.get("launch_kind") == "run":
+        step = _role_run_step(store, session_id, row)
+        if step is not None:
+            result_from, step_meta = step
+            final, step_withheld, files_changed = _stored_result(
+                store, result_from["session_id"], step_meta)
+            withheld = withheld or step_withheld
+            if withheld:
+                final = None
     owned = row.get("dashboard_operation") or {}
     crash = owned.get("crash") if owned.get("dashboard_died") else None
     ended_at = duration = None
@@ -1392,7 +1411,51 @@ def session_result(store, session_id: str, meta: dict, row: dict) -> dict[str, A
         "duration_ms": duration,
         "flow_progress": flow_progress(store, meta) if active and meta.get("kind") == "flow"
         else None,
+        "result_from": result_from,
     }
+
+
+def _stored_result(store, session_id: str, meta: dict) -> tuple[str | None, bool, dict | None]:
+    """``(final message, output withheld, files changed)`` as one session stored them."""
+    from garuda.context.redact import redact_text
+
+    withheld = meta.get("outputs_withheld") is True
+    message = meta.get("final_message")
+    final = redact_text(message)[0] \
+        if isinstance(message, str) and message.strip() and not withheld else None
+    try:
+        files = store.load_state(session_id).get("files_modified")
+    except (OSError, ValueError, AttributeError):
+        files = None
+    files_changed = None
+    if isinstance(files, list) and files and all(isinstance(f, str) for f in files):
+        files_changed = {"files": files[:MAX_CHANGED_FILES], "total": len(files),
+                         "source": "working state"}
+    return final, withheld, files_changed
+
+
+def _role_run_step(store, session_id: str, row: dict) -> tuple[dict, dict] | None:
+    """A finished role run's last step attempt session and its metadata, or ``None``.
+
+    Only a session whose own ``flow_step`` names this parent is taken, so a receipt
+    cannot point the parent's result at an unrelated session.
+    """
+    steps = (row.get("flow") or {}).get("steps") or []
+    attempts = [(step.get("id"), attempt) for step in steps
+                for attempt in step.get("attempts") or []
+                if isinstance(attempt.get("session_id"), str) and type(attempt.get("attempt")) is int]
+    if len(steps) != 1 or not attempts:
+        return None
+    step_id, attempt = max(attempts, key=lambda pair: pair[1]["attempt"])
+    child = attempt["session_id"]
+    try:
+        child_meta = store.load_meta(child)
+    except Exception:  # noqa: BLE001 - an unreadable step session shows no result, never a 500
+        return None
+    link = _flow_step(child_meta.get("flow_step")) if isinstance(child_meta, dict) else None
+    if link is None or link["flow_session"] != session_id[:128]:
+        return None
+    return {"session_id": child, "step": step_id, "attempt": attempt["attempt"]}, child_meta
 
 
 def failure_evidence(store, session_id: str, *, expected_project_id: str | None = None) -> dict:

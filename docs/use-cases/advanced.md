@@ -75,56 +75,14 @@ never reads, copies, stores, or proxies your vendor login.
     2.1.1 remains proven for role options. Codex quota-bound recovery and
     consult forwarding are proven only on 2.1.1.
 
-=== "OpenCode"
+=== "OpenCode, Cursor, Pi, Goose, omp"
 
-    ```bash
-    npm install -g opencode-ai
-    opencode --version
-    garuda runtime inspect opencode
-    ```
-
-    Log in through OpenCode's own configuration.
-
-=== "Cursor"
-
-    Install and log in to the Cursor Agent CLI, then:
-
-    ```bash
-    agent --version
-    garuda runtime inspect cursor
-    ```
-
-=== "Pi"
-
-    Install the `pi-acp` package and log in to Pi, then:
-
-    ```bash
-    pi-acp --version
-    garuda runtime inspect pi
-    ```
-
-=== "Goose"
-
-    Install and log in to Goose, then:
-
-    ```bash
-    goose --version
-    garuda runtime inspect goose
-    ```
-
-=== "oh-my-pi (omp)"
-
-    Install the `omp` CLI and log in with `omp login`, then:
-
-    ```bash
-    omp --version   # checked: omp/18.16.0
-    garuda runtime inspect omp
-    ```
-
-    `omp` is its own runtime (`omp acp`), not the `pi` adapter. Only its
-    launch, handshake, idle cancel and shutdown were checked, so prompted
-    turns, permission requests and harness modes are unverified. See the
-    [conformance report](../development/omp-acp-conformance.md).
+    Install and log in to the vendor's CLI, then check it with
+    `garuda runtime inspect opencode` (or `cursor`, `pi`, `goose`, `omp`).
+    Each one's install commands, login and limits (for example, OpenCode
+    runs only with `permissions: auto` or `yolo`, and `omp` has only had a
+    no-prompt conformance check) are in
+    [External harnesses → Vendor setup](../guides/external-harnesses.md#vendor-setup).
 
 Node 22+ is recommended for both examples. In primary npm package metadata
 checked on 2026-10-23, [Claude Code 2.1.309](https://registry.npmjs.org/%40anthropic-ai%2Fclaude-code/2.1.309)
@@ -139,9 +97,8 @@ Use a proven adapter version to set a role's `model_id`, `effort`, and
 `harness_mode`. Garuda refuses roles that set these options on an unproven
 adapter before sending a prompt (`role.options_unproven`). Omit the version pin
 only if your roles leave all three unset. Run `garuda doctor --runtime claude`
-(or `--runtime codex`) to check the install and login.
-
-Details and limits for each vendor are in the
+(or `--runtime codex`) to check the install and login. Details and limits
+for each vendor are in the
 [External harnesses guide](../guides/external-harnesses.md#vendor-setup).
 
 ## Run a task with Claude Code, Codex, or another harness
@@ -680,3 +637,9 @@ and Garuda's Python resides in its mounted system runtime paths. macOS Seatbelt,
 local, tmux and environments without this capability explicitly refuse. Docker
 and remote Docker use a separate preinstalled cell image, so the workspace's own
 image does not need Python. Cells cannot invoke another code cell.
+
+## Next steps
+
+- [External harnesses](../guides/external-harnesses.md): vendor setup, modes and limits for each harness.
+- [Level 5 · Build a team of roles](teams.md): put harnesses on roles and flows.
+- [Evaluation](../evaluation/index.md): benchmarks and offline regressions.

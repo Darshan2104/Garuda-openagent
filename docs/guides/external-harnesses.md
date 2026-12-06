@@ -3,7 +3,10 @@
 Garuda can launch subscription-backed coding harnesses through the Agent Client
 Protocol (ACP) while keeping its native model-and-tool loop as the default. The
 shipped trusted catalog includes `claude`, `codex`, `cursor`, `opencode`, `pi`,
-`goose`, and `omp` (oh-my-pi).
+`goose`, and `omp` (oh-my-pi). This page is for anyone who wants to run tasks,
+roles or flows on a harness they already pay for: how to install and log in,
+how to name the harness and model in a role, what Garuda does and does not
+enforce on a harness, and how sessions move between runtimes.
 
 !!! abstract "At a glance"
     - You install and log in to each vendor CLI yourself. Garuda launches it but
@@ -30,9 +33,10 @@ shipped trusted catalog includes `claude`, `codex`, `cursor`, `opencode`, `pi`,
 | Credentials | Provider API key for the selected model | Your vendor CLI login |
 
 ACP execution doesn't place the harness inside a Garuda Docker or OS-sandbox
-workspace. It runs as its own subprocess on the host. A role run refuses a
-`--workspace-kind` other than `local` (`role.workspace_unsupported`); a plain
-`--runtime` run ignores it and still runs on the host. Only
+workspace. It runs as its own subprocess on the host. A role run, and a
+`--runtime` run that names an external harness, refuse a `--workspace-kind`
+other than `local` (`role.workspace_unsupported`) rather than run on the host.
+Only
 [read-only runs](#read-only-acp-runs) go into Docker. When running untrusted
 code, use the vendor's controls and an independently isolated workspace. See
 [Safety and workspaces](safety-and-workspaces.md).
@@ -574,7 +578,7 @@ settles.
 peak and last `context_used`, the last `context_size`, the last reported
 `cost_usd` (cumulative, as the harness reports it) and model. Never the reports
 themselves, and at most 16 segments. A flow step attempt's `measure.usage`
-reads it (see "Study a flow run" in the sessions and flows guide). Claude Code
+reads it (see [Study a flow run](sessions-and-flows.md#study-a-flow-run)). Claude Code
 reports context occupancy and cost; Codex reports context occupancy only.
 
 Codex's `getAuthStatus` app-server method can return an auth token when asked.
@@ -758,3 +762,12 @@ GARUDA_LIVE_HARNESS=opencode pytest tests/test_live_harness.py -q
 The vendor CLI must already be installed and logged in. An unavailable CLI is
 an explicit skip; an installed but unauthenticated or incompatible CLI fails the
 opted-in check. CI doesn't set this variable or consume a subscription.
+
+## Next steps
+
+- [Your first flow](first-flow.md): run a plan → build → review flow on
+  Claude Code.
+- [Configuration](configuration.md#roles-and-flows-garudayaml): roles, harness
+  modes, approvals and fallbacks in `garuda.yaml`.
+- [Level 7 · Advanced](../use-cases/advanced.md): quick recipes for installing
+  harnesses and handing off sessions.

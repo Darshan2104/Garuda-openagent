@@ -88,54 +88,58 @@ markdown_extensions:
       permalink: true
 
 nav:
-  - Home: index.md
-  - Blog: https://darshan2104.github.io/Garuda-openagent/blog/
-  - Get started:
-      - Quickstart: guides/getting-started.md
-      - Your first flow: guides/first-flow.md
+  - Overview:
+      - Introduction: index.md
+      - Quick start: overview/quickstart.md
+      - Key features: overview/key-features.md
+      - FAQs: overview/faq.md
+      - Blog: https://darshan2104.github.io/Garuda-openagent/blog/
+  - Usage:
+      - Install and first run: guides/getting-started.md
       - How Garuda works: guides/how-garuda-works.md
-      - Command builder: guides/command-builder.md
-  - Use cases:
-      - use-cases/index.md
-      - Ready-to-use workflows: use-cases/workflows.md
-      - "Worked example: Codex and Claude": use-cases/codex-and-claude.md
-      - "Level 1 · Explore safely": use-cases/explore.md
-      - "Level 2 · Change code": use-cases/change-code.md
-      - "Level 3 · Teach it your project": use-cases/customize.md
-      - "Level 4 · Run work in parallel": use-cases/parallel.md
-      - "Level 5 · Build a team of roles": use-cases/teams.md
-      - "Level 6 · Automate": use-cases/automate.md
-      - "Level 7 · Advanced": use-cases/advanced.md
-  - Guides:
-      - Safety and workspaces: guides/safety-and-workspaces.md
-      - Configuration: guides/configuration.md
-      - Agent definitions: guides/agents.md
+      - Your first flow: guides/first-flow.md
+      - Models, harnesses and roles:
+          - Configure models, harnesses and roles: guides/configuration.md
+          - External harnesses: guides/external-harnesses.md
+          - Agent definitions: guides/agents.md
       - Sessions and flows: guides/sessions-and-flows.md
-      - External harnesses: guides/external-harnesses.md
+      - Safety and workspaces: guides/safety-and-workspaces.md
       - Web dashboard: guides/web-dashboard.md
+      - Command builder: guides/command-builder.md
+      - Use cases:
+          - use-cases/index.md
+          - Ready-to-use workflows: use-cases/workflows.md
+          - "Worked example: Codex and Claude": use-cases/codex-and-claude.md
+          - "Level 1 · Explore safely": use-cases/explore.md
+          - "Level 2 · Change code": use-cases/change-code.md
+          - "Level 3 · Teach it your project": use-cases/customize.md
+          - "Level 4 · Run work in parallel": use-cases/parallel.md
+          - "Level 5 · Build a team of roles": use-cases/teams.md
+          - "Level 6 · Automate": use-cases/automate.md
+          - "Level 7 · Advanced": use-cases/advanced.md
   - Reference:
       - CLI reference: reference/cli.md
-      - Cheat sheet: reference/cheat-sheet.md
       - Configuration reference: reference/configuration.md
+      - Cheat sheet: reference/cheat-sheet.md
       - Feature index: reference/features.md
       - Troubleshooting: reference/troubleshooting.md
   - Evaluation:
       - evaluation/index.md
-      - Dual-model routing: evaluation/dual-model-routing.md
       - Terminal-Bench: evaluation/terminal-bench.md
       - SpreadsheetBench: evaluation/spreadsheet-bench.md
       - PDF and OfficeQA: evaluation/pdf-officeqa.md
+      - Dual-model routing: evaluation/dual-model-routing.md
   - Contributing:
       - Architecture: ARCHITECTURE.md
       - Module map: MODULES.md
       - Development guide: development/development.md
       - Browser checks: development/browser-checks.md
       - Dashboard design: development/dashboard-design.md
-      - November QA fix validation: development/qa-fixes-2026-11-19.md
       - omp ACP conformance: development/omp-acp-conformance.md
+  - Project internals:
       - Major changes: major-changes.md
-  - Project history:
       - Open backlog: BACKLOG.md
+      - November QA fix validation: development/qa-fixes-2026-11-19.md
       - Roadmaps:
           - roadmap/index.md
           - Feature quality status: roadmap/feature-quality-status.md

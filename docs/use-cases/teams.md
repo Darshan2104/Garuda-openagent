@@ -4,7 +4,11 @@
 reviewer) and say which harness and exact model each one uses. Then run
 tasks as a role, chain roles into **flows** with an independent review, let
 one role ask another for advice, and require checks for every run in a
-project.
+project. This is the main path for Claude Code and Codex subscription users.
+
+**Before you start:** install and log in to at least one harness with its own
+CLI ([Install a harness](advanced.md#install-a-harness)), or configure a
+provider API key for native roles.
 
 ```mermaid
 flowchart LR
@@ -75,7 +79,9 @@ A `garuda.yaml` you might end up with:
 
     Replace `MODEL_ID` with an exact model ID your Codex account offers. Both
     harnesses need their ACP adapters; `garuda doctor` prints the install
-    steps.
+    steps. The `no-edits` roles here also need a Claude Code
+    [confinement image](#keep-a-role-from-changing-anything); without one,
+    use the guardrail shape `garuda init` proposes.
 
 === "Native only (API keys)"
 
@@ -263,8 +269,10 @@ sequenceDiagram
 - Repeated `--check` commands run on Linux only after every required step and
   review settles. The parent flow keeps the workspace lease until candidate-bound
   receipts and the final verdict are published. `build-review` starters select
-  authorized configured checks automatically. With no checks or an unsupported
-  supervisor, verification is `unavailable` and no host fallback runs.
+  authorized configured checks automatically. With no checks, verification is
+  `unavailable`. On a host without the Linux supervisor, `flow run --check`
+  refuses with `flow.verification_unavailable` before any step starts; no
+  weaker host fallback runs.
 - The reviewer must be **independent**: it may not run as the same harness and
   model as the coder, one of the coder's fallbacks, or a role the coder may
   consult. Primary, fallback and configured consult aliases resolve to canonical
@@ -397,6 +405,17 @@ flows:
   reruns through `review.max_rounds` instead, and the terminal reviewer of a
   reviewed flow can't set it. A flow run with `--check` refuses step retries
   (`flow.retries_unsupported`).
+- A **parallel group** (`{id: audit, parallel: [security, tests], inputs: [patch], outputs: [findings]}`)
+  runs several read-only reviewers on one snapshot at once; a later step
+  receives all their findings. External members must be `permissions: readonly`
+  roles with a [confinement image](#keep-a-role-from-changing-anything), and a
+  checked flow refuses a group (`flow.parallel_verification_unavailable`). See
+  [Flow steps](../guides/configuration.md#flow-steps).
+
+Runnable `garuda.yaml` files for these shapes (a review loop, mixed
+harnesses, a parallel review group, an overnight worktree step) are in the
+repository's [`examples/`](https://github.com/Darshan2104/Garuda-openagent/tree/main/examples)
+folder; [Your first flow](../guides/first-flow.md) walks through one.
 
 ### Let one step work for hours
 
@@ -616,6 +635,12 @@ From then on, every run ends with the check:
     host.
 
 ## Isolate a native editing worker
+
+!!! note "Native loop, Python API only"
+    This section and the editing-worker sections after it are for Python
+    callers of Garuda's native loop, which needs a provider API key. Roles
+    and flows on Claude Code or Codex don't use them; skip to
+    [Move runtime limits into garuda.yaml](#move-runtime-limits-into-garudayaml).
 
 This opt-in Python API defaults to one editing worker at a time, with bounded
 concurrency available below. Each child edits a detached Git snapshot repository.
@@ -1014,7 +1039,9 @@ This copies the trusted runtimes and `capacity` limits from
 `~/.agent/settings.yaml` into your `garuda.yaml`. It never removes anything
 from `settings.yaml`, and running it twice changes nothing.
 
----
+## Next steps
 
-**Next:** drive Garuda from scripts, CI and your own programs in
-[Level 6 · Automate](automate.md).
+- [Your first flow](../guides/first-flow.md): run a plan → build → review flow line by line.
+- [Worked example: Codex and Claude](codex-and-claude.md): cross-vendor flows on real projects.
+- [Configuration → roles and flows](../guides/configuration.md#roles-and-flows-garudayaml): every `garuda.yaml` key.
+- [Level 6 · Automate](automate.md): drive Garuda from scripts, CI and your own programs.

@@ -1,7 +1,9 @@
 # Command builder
 
-Pick what you want to do and where it should run. The command updates as you
-click, and the copy button copies it as shown.
+This page builds a single `garuda run` command for you, for anyone who knows
+what they want done but not yet which flags do it. Pick what you want to do and
+where it should run. The command updates as you click, and the copy button
+copies it as shown.
 
 <div class="gb" data-garuda-builder data-command="garuda run" markdown>
 
@@ -76,7 +78,7 @@ garuda run --mode readonly -t "Explain how this project is organized and where t
 
 !!! tip "Before you run it"
     - Run from the project directory, or add `--workspace /path/to/project`.
-    - Native runs need a model credential. See [Quickstart](getting-started.md#3-connect-a-model).
+    - Native runs need a model credential. See [Install and first run](getting-started.md#3-connect-a-model).
     - Check the selected model printed at startup. Model calls can cost money.
     - For untrusted code, choose **Docker, no network**. See
       [Safety and workspaces](safety-and-workspaces.md).
@@ -95,3 +97,10 @@ The builder only produces `garuda run` commands. For everything else:
 | Hand a session to Claude Code, Codex, … | [Hand off a session](../use-cases/advanced.md#hand-off-a-garuda-session-to-an-external-harness) |
 | Script Garuda from Python or HTTP | [Level 6 · Automate](../use-cases/automate.md) |
 | See every flag | [CLI reference](../reference/cli.md) or `garuda run --help` |
+
+## Next steps
+
+- [How Garuda works](how-garuda-works.md): what runtimes, profiles, modes and
+  workspace kinds mean.
+- [Your first flow](first-flow.md): go from one command to a team of roles.
+- [Use cases](../use-cases/index.md): short recipes ordered from easy to hard.

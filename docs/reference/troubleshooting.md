@@ -1,6 +1,9 @@
 # Troubleshooting
 
-Click a problem to see the fix.
+Fixes for the problems people hit most often, grouped by area, followed by an
+index of every error and stop code Garuda can report. Click a problem to see
+the fix. If you only have a code, search this page for it, or jump to
+[Error and stop codes](#error-and-stop-codes).
 
 ## Install and models
 
@@ -58,8 +61,8 @@ Click a problem to see the fix.
 
 ??? question "`error: externally-managed-environment`"
 
-    Install into a virtual environment as shown in the
-    [Quickstart](../guides/getting-started.md#1-install).
+    Install into a virtual environment as shown in
+    [Install and first run](../guides/getting-started.md#1-install).
     Don't use `--break-system-packages` to override your system Python's protections.
 
 ??? question "Installing on Windows"
@@ -114,12 +117,15 @@ Click a problem to see the fix.
 
 ??? question "A background flow step's approval timed out and was denied"
 
-    A background or dashboard flow step parks each approval in the inbox for
-    300 seconds, then denies it (`Approval timed out: ...`). Answer it from the
+    A background flow step parks each approval in the inbox for 300 seconds,
+    then denies it (`Approval timed out: ...`). Answer it from the
     dashboard's Approvals page or with `garuda approvals answer`, or give it
     more time with `approvals: {park_timeout_sec: 1800}` in `~/.agent/garuda.yaml`
     (30 to 86400 seconds). A project `garuda.yaml` can only shorten it. See
     [Configuration](../guides/configuration.md#roles-and-flows-garudayaml).
+    A foreground step of a flow started from the dashboard asks the dashboard
+    instead: its approval waits a fixed 5 minutes, which
+    `park_timeout_sec` does not change.
 
 ??? question "\"Approval required but no handler configured\" or \"User denied\""
 
@@ -202,8 +208,8 @@ Click a problem to see the fix.
     The proof reads `/proc`, so on macOS recovery still refuses. Don't delete
     lease records by hand.
 
-    If a dashboard or flow step's role worker is killed, the run no longer
-    quarantines. Its supervisor proves that the worker's whole process tree,
+    If a dashboard or flow step's role worker is killed, the run does not
+    quarantine. Its supervisor proves that the worker's whole process tree,
     including detached children, has stopped, so the step fails with
     `flow.step_failed` ("the role worker exited without a result") and the
     lease and slot are released straight away, while the dashboard is still
@@ -221,10 +227,8 @@ Click a problem to see the fix.
     quarantined it; start a new flow for those.
 
     Without `--check`, a step whose harness refused to start (`role.start_failed`,
-    `role.adapter_mismatch`, `role.options_unproven`, ...) used to stop with no
-    receipt, so `garuda flow resume` quarantined it as if the flow's process had
-    died mid-step. It now records a stopped receipt with that code once the
-    harness is proved gone (never started, or closed and reaped), and
+    `role.adapter_mismatch`, `role.options_unproven`, ...) records a stopped
+    receipt with that code once the harness is proved gone (never started, or closed and reaped), and
     `garuda flow resume FLOW_ID` runs the step again as a new attempt. When the
     harness is not proved gone (its close failed, or a read-only step's Docker
     container may outlive its client), the flow is quarantined at once with
@@ -258,7 +262,7 @@ Click a problem to see the fix.
     `workspace.readonly_unenforced` only; after the other two, start a new run.
 
     A flow stopped by **SIGTERM** (`timeout`, `systemctl stop`, a CI cancel)
-    now settles like Ctrl-C: the running step is cancelled and its worker tree
+    settles like Ctrl-C: the running step is cancelled and its worker tree
     reaped. For a `--check` flow whose step closed provably, the attempt is
     recorded as a settled `flow.interrupted` stop, the lease and slot are
     released, the command exits 143, and `garuda flow resume FLOW_ID` reruns
@@ -1053,6 +1057,7 @@ These come from the dashboard's owned flow gateway (start, preview or Resume but
 | `flow.resume_invalid` | The resume request was malformed: it needs exactly `operation_id` and `session_id`, both canonical UUIDv4, and a new operation ID. HTTP 400. | Reload the page and resume again. |
 | `flow.resume_unknown` | This dashboard's session store has no such flow. HTTP 404. | Open the flow from Sessions in the dashboard that started it. |
 | `flow.resume_not_owned` | The flow was not started by a dashboard, so the dashboard cannot resume it. | Resume it from a terminal: `garuda flow resume FLOW`. |
+| `flow.resume_role_run` | A dashboard started this session as a role run (Run a task as a chosen role or Ask role, foreground or queued in the background); a role run is not resumable from the dashboard. HTTP 409. | Start it again from Starters. |
 | `flow.resume_record_mismatch` | The flow's start record is missing, malformed or does not match the flow, so its admitted authority cannot be proved. | Start a new run of the flow. |
 | `flow.resume_start_unsettled` | The flow's start operation has not settled yet. | Wait until the start operation is terminal, then resume. |
 | `flow.resume_owner_unknown` | An unfinished start or resume of this flow belongs to a dashboard process that can be proved neither alive nor dead; the message names its pid. | Make sure that process and its group have exited, then resume again. |
@@ -1345,3 +1350,10 @@ garuda runtime support --session latest --select causes,identities,review,accept
 record could not be read. It is not evidence that the event did not happen.
 `clipped` and `withheld` are similarly explicit; support output never fills
 those gaps with a transcript, current configuration, or a provider probe.
+
+## Next steps
+
+- [Cheat sheet](cheat-sheet.md): everyday commands, ready to copy.
+- [Sessions and flows](../guides/sessions-and-flows.md): how runs are recorded, resumed and recovered.
+- [Safety and workspaces](../guides/safety-and-workspaces.md): what each workspace kind and permission mode guarantees.
+- [CLI reference](cli.md): every command and flag.

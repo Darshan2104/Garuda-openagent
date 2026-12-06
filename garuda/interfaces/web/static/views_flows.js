@@ -726,6 +726,7 @@ var RESUME_REFUSALS = {
   "flow.resume_unknown": { text: "This dashboard's session store has no such flow.", next: "Open the flow from Sessions in the dashboard that started it." },
   "starter.operation_scope_changed": { text: "The flow's workspace left this dashboard's allowlist or changed identity.", next: "Start the dashboard with that workspace allowed (--allow-workspace) and try again." },
   "flow.resume_not_owned": { text: "This flow was not started by a dashboard, so the dashboard cannot resume it.", next: "Resume it from a terminal:", command: "garuda flow resume {id}" },
+  "flow.resume_role_run": { text: "This is a role run a dashboard started; a role run is not resumable from the dashboard.", next: "Start it again from Starters (Run a task as a chosen role, or Ask role)." },
   "flow.resume_record_mismatch": { text: "The flow's start record is missing or does not match the flow.", next: "Start a new run of the flow." },
   "flow.resume_start_unsettled": { text: "The flow's start operation has not settled yet.", next: "Wait until its start operation is terminal, then resume." },
   "flow.resume_definition_changed": { text: "The flow's definition, roles, checks or configuration changed since it started, so its plan is no longer the one admitted.", next: "Start a new run of the flow (the Flows page previews the current plan)." },

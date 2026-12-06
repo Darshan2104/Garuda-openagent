@@ -457,6 +457,15 @@ async def test_acp_run_with_role_completes_without_live_chat(tmp_path, monkeypat
         assert len(children) == 1
         child = ctx.store.load_meta(children[0]["session_id"])
         assert child["role"]["runtime_id"] == "owned-acp"
+        # The parent's Result is its one step session's (it stores none of its own).
+        parent = await _call(ctx, f"/api/sessions/{terminal['session_id']}")
+        assert parent.status == 200, _body(parent)
+        shown = _body(parent)
+        assert shown["result_from"] == {"session_id": children[0]["session_id"], "step": "run",
+                                        "attempt": 1}
+        step = _body(await _call(ctx, f"/api/sessions/{children[0]['session_id']}"))
+        assert shown["final_message"] == step["final_message"]
+        assert shown["files_changed"] == step["files_changed"]
     finally:
         await ctx.flow_starts.aclose()
         await ctx.live.aclose()

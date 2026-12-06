@@ -96,6 +96,23 @@ def _display(value):
 TITLE_FIELDS = {"run-flow": "goal", "run-with-role": "goal"}
 
 
+#: The tags that fence user-supplied data in a compiled task: this module's own
+#: (``starter-field``, ``repository-source``), a session source's ``session-brief``
+#: (``garuda.context.brief``) and a plan handoff's ``flow-input`` and
+#: ``starter-source-field`` (``garuda.scenarios.handoff``).
+_FENCE_TAG = re.compile(
+    r"<(?=\s*/?\s*(?:starter-field|starter-source-field|repository-source|session-brief"
+    r"|flow-input)(?![a-z0-9_-]))", re.IGNORECASE)
+
+
+def _unfenced(line: str) -> str:
+    """A field value's line as typed, except that the ``<`` of any fence tag in it (opening
+    or closing, any case, anywhere in the line) reads ``&lt;``: the value can then neither
+    close its own ``<starter-field>`` nor open another fence. Nothing else is escaped, so
+    quotes, ``&`` and a shell's ``<``/``>`` reach the model unchanged."""
+    return _FENCE_TAG.sub("&lt;", line)
+
+
 def _title(entry, inputs) -> str | None:
     from garuda.core.project_identity import slugify
 
@@ -114,8 +131,13 @@ def _task(entry, inputs, sources, session_text, handoff_text="") -> str:
         if field["type"] != "text" or name not in inputs:
             continue
         label = field.get("label", name.replace("_", " ").title())
+        # The value reaches the model as the user typed it (already redacted), each line
+        # prefixed with "| ", and is not HTML-escaped (`"` read as `&quot;` in a command).
+        # Only a fence tag inside it is neutralized (`_unfenced`), so it cannot close this
+        # fence or open another, wherever in a line it appears. The fence's own attributes
+        # stay escaped; any page that shows this task escapes it there.
         parts += [f'<starter-field name="{escape(name, quote=True)}" label="{escape(label, quote=True)}">',
-                  "\n".join("| " + escape(line) for line in inputs[name].splitlines()),
+                  "\n".join("| " + _unfenced(line) for line in inputs[name].splitlines()),
                   "</starter-field>"]
     for source in sources:
         if source["kind"] == "file":

@@ -858,7 +858,8 @@ not a filesystem transaction: other processes can observe intermediate writes,
 and concurrent external writers, process death, or an unavailable Environment
 can prevent restoration. Review any `restoration_failed` report before continuing.
 
----
+## Next steps
 
-**Next:** make every run understand your project in
-[Level 3 · Teach it your project](customize.md).
+- [Level 3 · Teach it your project](customize.md): make every run understand your project.
+- [Level 5 · Build a team of roles](teams.md): plan, build and review with independent roles.
+- [Safety and workspaces](../guides/safety-and-workspaces.md): workspace kinds and their limits.
