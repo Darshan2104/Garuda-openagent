@@ -74,6 +74,10 @@ function startersView(starterId, query) {
       state.roles = {};
       ((both[2] && both[2].roles) || []).forEach(function (r) { if (r && r.role) state.roles[r.role] = true; });
       library.starters.forEach(function (r) { Object.keys(r.readiness.bindings || {}).forEach(function (role) { state.roles[role] = true; }); });
+      // The role an empty Role field runs: the library resolves it (`defaults.role` before the
+      // manifest's role); the starter's own entry only carries the manifest's.
+      var listed = library.starters.filter(function (r) { return r.id === starterId; })[0];
+      state.defaultRole = listed && listed.launch && listed.launch.role;
       render('<div class="page-head"><h1>Starters</h1>' + starterWorkspaceHtml(workspace) +
         '<a class="btn" href="#/sessions">Follow a run</a></div><p>Choose a goal and preview it. Supported starters can start here; every starter keeps its equivalent command.</p>' +
         '<p class="starter-context">Workspace: <code>' + esc(library.workspace) + '</code></p>' +
@@ -103,7 +107,7 @@ function startersView(starterId, query) {
     });
 }
 
-function starterFieldHtml(name, field, entry) {
+function starterFieldHtml(name, field, entry, defaultRole) {
   var label = esc(field.label || name) + (field.required ? " *" : "");
   if (field.type === "execution-options") {
     return '<fieldset class="starter-options"><legend>Run options</legend>' + (entry.launch.options || []).map(function (option) {
@@ -118,7 +122,7 @@ function starterFieldHtml(name, field, entry) {
       return '<option value="' + esc(v) + '">' + esc(v) + "</option>";
     }).join("") + "</select></label>";
   }
-  if (name === "role") return '<label>' + label + ' <input type="text" data-field="role" list="starter-roles" placeholder="' + esc(entry.launch.role) + '"></label>';
+  if (name === "role") return '<label>' + label + ' <input type="text" data-field="role" list="starter-roles" placeholder="' + esc(defaultRole || entry.launch.role) + '"></label>';
   return '<label>' + label + ' <textarea data-field="' + esc(name) + '" rows="' + (field.type === "source-refs" ? 3 : 2) + '"' +
     (field.type === "source-refs" ? ' placeholder="One source per line: repo/path#section or session:NAME"' : "") + '></textarea></label>';
 }
@@ -126,7 +130,7 @@ function starterFieldHtml(name, field, entry) {
 function starterFormHtml(state) {
   var entry = state.entry;
   return '<section class="card starter-form"><h2>' + esc(entry.title) + '</h2>' + starterReadinessHtml(entry.readiness) +
-    '<form id="starter-form" novalidate>' + Object.keys(entry.fields).map(function (name) { return starterFieldHtml(name, entry.fields[name], entry); }).join("") +
+    '<form id="starter-form" novalidate>' + Object.keys(entry.fields).map(function (name) { return starterFieldHtml(name, entry.fields[name], entry, state.defaultRole); }).join("") +
     '<datalist id="starter-roles">' + Object.keys(state.roles).map(function (r) { return '<option value="' + esc(r) + '"></option>'; }).join("") + '</datalist>' +
     '<div class="row"><button type="submit" class="btn btn-primary" id="starter-preview-button">Preview command</button>' +
     '<button type="button" class="btn" id="starter-example">Load reconnect example</button></div></form>' +

@@ -562,6 +562,13 @@ var OPERATION_POLL_MS = 1500;
 
 function startSessionOperation(page, operationId) {
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(operationId)) return;
+  // A read-only dashboard refuses every operation read, and /api/health already said it
+  // is one: say so and ask nothing (no refused request, no heartbeat for it).
+  if (dashboardReadOnly()) {
+    var host = el("session-operation-host");
+    if (host) host.innerHTML = readOnlyOperationHtml();
+    return;
+  }
   watchOperation(operationId);
   var panel = page.operation = { id: operationId, approvals: [], done: false, grace: null, timeout: null, poller: null };
   panel.poller = new Poller(function () { return pollSessionOperation(page, panel); }, OPERATION_POLL_MS, {
@@ -618,6 +625,10 @@ function pollSessionOperation(page, panel) {
   });
 }
 
+function dashboardReadOnly() {
+  return !!(STATE.health && STATE.health.mode === "read-only");
+}
+
 function readOnlyOperationHtml() {
   return '<div class="notice" id="session-operation" data-read-only><div class="notice-title">Live operation not shown</div>' +
     '<div class="notice-body">This dashboard is read-only, so it does not show live operations or answer their approvals. ' +
@@ -670,7 +681,7 @@ function saveWatchedOperations() {
 }
 
 function watchOperation(id) {
-  if (!OPERATION_ID.test(id || "")) return;
+  if (!OPERATION_ID.test(id || "") || dashboardReadOnly()) return;
   var ids = watchedOperations();
   if (ids.indexOf(id) === -1) { ids.push(id); saveWatchedOperations(); }
   resumeOperationWatch();
@@ -683,7 +694,8 @@ function unwatchOperation(id) {
 }
 
 function resumeOperationWatch() {
-  if (OPERATION_WATCH.poller || !watchedOperations().length) return;
+  // A read-only dashboard refuses operation reads; ids this tab kept from a writable one wait.
+  if (OPERATION_WATCH.poller || !watchedOperations().length || dashboardReadOnly()) return;
   OPERATION_WATCH.poller = new Poller(tickOperationWatch, OPERATION_WATCH_MS, {
     hiddenInterval: 15000,
     keepAliveHidden: function () { return watchedOperations().length > 0; }
