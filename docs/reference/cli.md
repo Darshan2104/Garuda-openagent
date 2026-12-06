@@ -103,7 +103,7 @@ garuda run --resume retry-fix --as codex -t "Review what the last session change
     | Flag | Use |
     |---|---|
     | `--agent NAME` | Agent definition, such as `build` (native default), `plan`, `explore`, `reviewer`, `harbor`, or your own. For an ACP role, the [role agent projection](../guides/configuration.md#a-roles-agent) applies |
-    | `--agent-file PATH` | Run a definition file instead of a named agent; selects a source and grants no trust |
+    | `--agent-file PATH` | Run a definition file instead of a named agent; selects a source and grants no trust (a file inside the workspace is project content) |
     | `--agents-dir DIR` | Profiles directory to use instead of `.agent/agents` and `.garuda/agents` (built-ins still apply) |
     | `--runtime ID` | A trusted runtime id or project alias. Naming one, including `native`, pins it; omitted, routing rules may choose (native is the default) |
     | `--mode MODE` | Run posture: `interactive` (default), `readonly`, `eval` or `rigorous` (`standard` = `interactive`). The completion gates are native-loop features: `eval` and `rigorous` on an ACP runtime refuse with `run.options_unsupported` |
@@ -938,6 +938,7 @@ garuda agent migrate .agent/agents/old.yaml --write
 | `PATH` | The legacy profile |
 | `--write` | Replace the file, keeping a backup; refuses if behaviour would change (`agent.migrate_changes_behaviour`) |
 | `--accept-tightening` | Write even where version 1 is stricter than the old file |
+| `--workspace DIR` | Project the file is judged in (default `.`); a file inside it that turns off a required completion gate is refused (`agent.required_gate`) and not written |
 
 ### `garuda memory list`
 

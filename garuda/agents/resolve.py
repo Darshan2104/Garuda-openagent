@@ -194,6 +194,34 @@ def _read(path: Path, root: Path) -> bytes:
     return data
 
 
+def path_authority(path: Path, workspace) -> str:
+    """The authority of a definition named by its path, not found by name.
+
+    ``--agent-file``, ``AgentSpec.from_file``, ``garuda agent check PATH``,
+    ``agent migrate`` and ``load_agent_md`` name a file directly. Location
+    decides, as it does for the project ceiling
+    (:func:`garuda.agents.authority.profile_authority`): a file whose real path
+    is inside the workspace is repository content, so it is :data:`PROJECT`
+    even though the user typed its path, because a repository can tell its
+    user to pass one of its own files. Any other file (in the user's Garuda
+    home, or outside the workspace) keeps :data:`INLINE`, as before.
+    """
+    from garuda.agents import authority
+
+    if workspace is None:
+        return INLINE
+    if authority.profile_authority(path, workspace) == authority.PROJECT:
+        return PROJECT
+    return INLINE
+
+
+def file_source(path: Path, data: bytes, workspace, *, qualified: str,
+                root: Path | None) -> Source:
+    """The :class:`Source` of a definition file named by path (see :func:`path_authority`)."""
+    return Source(path_authority(path, workspace), path, hashlib.sha256(data).hexdigest(),
+                  qualified, root)
+
+
 class AgentNotFound(FileNotFoundError):
     """No agent definition matches the name or file (#798): the CLI's
     ``agent.not_found``. A ``FileNotFoundError``, so existing handlers still match."""

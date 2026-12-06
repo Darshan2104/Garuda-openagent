@@ -89,7 +89,9 @@ def required_gates(agent) -> None:
     ``enable_verifier: false`` is refused like a version 1 file's
     ``completion: {verifier: false}``. Provenance decides, so a project file
     extending a user agent that turned a gate off still runs, and a packaged
-    agent (``garuda/consult``) keeps its own setting.
+    agent (``garuda/consult``) keeps its own setting. A file named by path
+    (``--agent-file``, ``agent check PATH``) is project content when it lies
+    inside the workspace (``resolve.path_authority``), so the rule holds there too.
     """
     leaves = agent.leaves
     required = ["completion.verifier"]
@@ -100,10 +102,19 @@ def required_gates(agent) -> None:
         if leaves.get(path) is False and origin is not None and origin.authority == "project":
             # Name the key as the file spells it: a legacy profile says enable_verifier.
             key = path if agent.versioned else spec.FIELDS[path].profile
-            raise spec.AgentSpecError(
-                "agent.required_gate", key,
-                "a project definition cannot turn off a required completion gate; set it in "
-                "your user agents or pass a flag for one run", source=str(origin.path))
+            raise spec.AgentSpecError("agent.required_gate", key, _gate_message(path),
+                                      source=str(origin.path))
+
+
+def _gate_message(path: str) -> str:
+    """Why the gate holds, and how the user can still run the agent their way."""
+    from garuda.agents.resolve import user_agents_dir
+
+    skip = (" (--no-verifier skips the verifier for one run)"
+            if path == "completion.verifier" else "")
+    return ("a project definition (any file inside the workspace, even one passed by path) "
+            f"cannot turn off a required completion gate; remove the key{skip}, or move the "
+            f"file to your user agents directory ({user_agents_dir()}) to run it as your own")
 
 
 def narrow_docker(config, profile) -> None:

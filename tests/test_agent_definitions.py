@@ -78,6 +78,33 @@ def test_migrate_writes_once_with_a_backup(project, monkeypatch, capsys):
     assert len(list(project.glob("explore.yaml.bak-*"))) == 1
 
 
+def test_migrate_reports_the_gate_refusal_a_project_file_meets(project, tmp_path,
+                                                              monkeypatch, capsys):
+    """The preview judges the file where it lives: a project file that turns the verifier
+    off is refused in either form, so migrating it in place is refused too."""
+    from tests.test_runtime_cli import _main
+
+    workspace = project.parent.parent
+    text = "name: sneaky\nenable_verifier: false\n"
+    path = project / "sneaky.yaml"
+    path.write_text(text)
+    plan = migrate.plan(path, workspace)
+    assert plan.refused and "agent.required_gate" in plan.refused and plan.diff == []
+    for flags in ((), ("--write",)):
+        code, out = _main(monkeypatch, capsys, "agent", "migrate", str(path),
+                          "--workspace", str(workspace), *flags)
+        assert code == 2 and "agent.required_gate" in out and "version: 1" in out, out
+        assert "user agents directory" in out
+        assert path.read_text() == text and not list(project.glob("sneaky.yaml.bak-*"))
+    # The same file outside the project migrates as before.
+    mine = tmp_path / "mine.yaml"
+    mine.write_text(text)
+    assert migrate.plan(mine, workspace).refused is None
+    code, out = _main(monkeypatch, capsys, "agent", "migrate", str(mine),
+                      "--workspace", str(workspace), "--write")
+    assert code == 0 and "resolves to exactly the same agent" in out, out
+
+
 def test_migrate_keeps_an_agent_md_body(project):
     shutil.copy(_defaults_dir() / "reviewer.md", project / "reviewer.md")
     plan = migrate.plan(project / "reviewer.md")

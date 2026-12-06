@@ -760,6 +760,9 @@ def build_parser():
                                help="Replace the file, keeping a backup")
     agent_migrate.add_argument("--accept-tightening", action="store_true",
                                help="Write even where version 1 is stricter than the old file")
+    agent_migrate.add_argument("--workspace", default=".",
+                               help="The project the file is judged in (a file inside it is "
+                                    "project content)")
 
     memory_parser = subparsers.add_parser(
         "memory", help="Review notes agents have proposed (only you accept them)")
@@ -1762,7 +1765,7 @@ def run_agent(args) -> int:
         return 2
 
     try:
-        plan = migrate.plan(args.path)
+        plan = migrate.plan(args.path, args.workspace)
     except (ConfigError, OSError, UnicodeDecodeError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 2
@@ -1779,6 +1782,13 @@ def run_agent(args) -> int:
         print(f"[garuda] safety tightening: {line}")
     if not plan.diff and not plan.tightening:
         print("[garuda] it resolves to exactly the same agent")
+    if plan.refused:
+        # Both forms meet the same refusal here: migrating would not make it run.
+        print(f"Error: {plan.refused}", file=sys.stderr)
+        if args.write:
+            print("Error: not written; the file is refused where it is, in either form",
+                  file=sys.stderr)
+        return 2
     if not args.write:
         print("[garuda] preview only; --write replaces the file and keeps a backup")
         return 0

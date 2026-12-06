@@ -97,7 +97,9 @@ def command(terminal_environment, monkeypatch):
 def chat(terminal_environment, monkeypatch):
     workspace, has_rich = terminal_environment
     state = SimpleNamespace(workspace=workspace, prompts=0)
-    definition = workspace / "chat.yaml"
+    # Your own file, outside the workspace: a repository file may not turn the
+    # completion verifier off, even when passed by path (agent.required_gate).
+    definition = workspace.parent / "chat.yaml"
     definition.write_text(
         "version: 1\nextends: garuda/build\n"
         "completion: {verifier: false, acceptance_contract: false}\n"

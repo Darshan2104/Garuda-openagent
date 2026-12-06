@@ -34,6 +34,7 @@ class Migration:
     diff: list[str] = field(default_factory=list)
     dropped: list[str] = field(default_factory=list)
     tightening: list[str] = field(default_factory=list)
+    refused: str | None = None  # the refusal the file meets where it is (either form)
 
 
 def _profile_dict(profile) -> dict:
@@ -44,13 +45,17 @@ def _profile_dict(profile) -> dict:
     return data
 
 
-def _resolve_bytes(path: Path, data: bytes):
-    source = resolve.Source(resolve.INLINE, path, hashlib.sha256(data).hexdigest(),
+def _resolve_bytes(path: Path, data: bytes, authority: str = resolve.INLINE):
+    source = resolve.Source(authority, path, hashlib.sha256(data).hexdigest(),
                             f"project/{path.stem}", path.parent)
     return resolve.resolve_source(source, data, [])
 
 
-def plan(path: str | Path) -> Migration:
+def plan(path: str | Path, workspace: str | Path = ".") -> Migration:
+    """The version 1 form of ``path``. The comparison is between the two forms
+    alone; a file inside ``workspace`` is also activated as project content, so
+    a refusal it meets there (``agent.required_gate``) is reported in
+    :attr:`Migration.refused`, since migrating would not lift it."""
     target = Path(path)
     data = resolve._read(target, target.parent)
     digest = hashlib.sha256(data).hexdigest()
@@ -89,6 +94,14 @@ def plan(path: str | Path) -> Migration:
     for key in sorted(set(before) | set(after)):
         if before.get(key) != after.get(key):
             migration.diff.append(f"~ {key}: {before.get(key)!r} -> {after.get(key)!r}")
+    authority = resolve.path_authority(target, workspace)
+    if authority != resolve.INLINE:
+        for form in (data, text.encode()):
+            try:
+                resolve.activate(_resolve_bytes(target, form, authority))
+            except spec.AgentSpecError as exc:
+                migration.refused = str(exc)
+                break
     return migration
 
 

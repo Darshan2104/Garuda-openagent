@@ -57,7 +57,8 @@ REGISTRY: dict[str, str] = {
     "agent.not_found": "Check the name with `garuda agent list`, or the path to the definition file.",
     "agent.invalid_budget": "Adjust {path} so the budgets fit.",
     "agent.invalid_yaml": "Simplify the YAML (fewer aliases, less nesting).",
-    "agent.required_gate": "Set {path} in your user agents, or pass a flag for one run.",
+    "agent.required_gate": ("Remove {path} from the project file, or move the file to your "
+                            "user agents directory; --no-verifier skips the verifier for one run."),
     "agent.path_escapes": "Keep {path} inside the agent's own directory or repository.",
     "agent.ambiguous_instructions": "Use either the Markdown body or instructions.text.",
     "agent.too_large": "Keep the definition under 256 KiB.",

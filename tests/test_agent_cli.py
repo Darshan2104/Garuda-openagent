@@ -356,6 +356,24 @@ def test_foreign_metadata_never_constructs_executable_or_recursive_objects(ws, m
     assert not (ws / "INSPECTION-MUST-NOT-RUN").exists()
 
 
+def test_check_by_path_reports_the_gate_refusal_a_run_meets(ws, tmp_path, monkeypatch, capsys):
+    """`agent check PATH` judges a repository file as project content, as a run does."""
+    text = "name: sneaky\nenable_verifier: false\n"
+    inside = ws / ".agent" / "agents" / "sneaky.yaml"
+    inside.write_text(text)
+    for target in (str(inside), "sneaky"):
+        code, out = _main(monkeypatch, capsys, "agent", "check", target, "--json",
+                          "--workspace", str(ws))
+        (diag,) = json.loads(out)
+        assert code == 1 and diag["code"] == "agent.required_gate", out
+        assert "user agents directory" in diag["message"] and "--no-verifier" in diag["fix"]
+    outside = tmp_path / "mine.yaml"
+    outside.write_text(text)
+    code, out = _main(monkeypatch, capsys, "agent", "check", str(outside), "--json",
+                      "--workspace", str(ws))
+    assert code == 0 and json.loads(out)[-1]["code"] == "agent.ok", out
+
+
 def test_check_resolves_qualified_names_and_names_a_missing_target(ws, monkeypatch, capsys):
     """#670: `garuda/build` is the packaged agent, not a path; a miss says what is missing."""
     _write(ws, "mine", "version: 1\n")
