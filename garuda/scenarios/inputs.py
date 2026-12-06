@@ -16,6 +16,24 @@ MAX_TASK_BYTES = 512_000
 FLOW_NAME = re.compile(r"[a-z0-9][a-z0-9_-]{0,47}")
 
 
+#: The tags that fence user-supplied data in a compiled task: the starter compiler's
+#: ``starter-field`` and ``repository-source`` (``garuda.scenarios.compile``), a session
+#: source's ``session-brief`` (``garuda.context.brief``) and a plan handoff's
+#: ``flow-input`` and ``starter-source-field`` (``garuda.scenarios.handoff``).
+FENCE_TAG = re.compile(
+    r"<(?=\s*/?\s*(?:starter-field|starter-source-field|repository-source|session-brief"
+    r"|flow-input)(?![a-z0-9_-]))", re.IGNORECASE)
+
+
+def unfenced(line: str) -> str:
+    """A line of user-supplied task data as typed, except that the ``<`` of any fence tag
+    in it (opening or closing, any case, anywhere in the line) reads ``&lt;``: the data can
+    then neither close its own fence (``<starter-field>``, ``<flow-input>``, ...) nor open
+    another. Nothing else is escaped, so quotes, ``&`` and a shell's ``<``/``>`` reach the
+    model unchanged."""
+    return FENCE_TAG.sub("&lt;", line)
+
+
 def bounded_text(value, name):
     if not isinstance(value, str) or "\x00" in value:
         raise StarterError("starter.input_invalid", f"{name} must be text without NUL characters")

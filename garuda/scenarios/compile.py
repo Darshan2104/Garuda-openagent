@@ -25,7 +25,7 @@ from garuda.runtime.roles import RolePlan, plan_role
 from garuda.scenarios.catalog import CHECKED_FLOW_STARTERS, brief_text, load_catalog, selects_flow
 from garuda.scenarios.digests import digest
 from garuda.scenarios.handoff import prepare_inputs, render_plan
-from garuda.scenarios.inputs import FLOW_NAME, bound_task, validate_inputs, validate_options
+from garuda.scenarios.inputs import FLOW_NAME, bound_task, unfenced, validate_inputs, validate_options
 from garuda.scenarios.sources import resolve_sources
 from garuda.scenarios.types import LaunchPlan, Starter, StarterError
 
@@ -96,23 +96,6 @@ def _display(value):
 TITLE_FIELDS = {"run-flow": "goal", "run-with-role": "goal"}
 
 
-#: The tags that fence user-supplied data in a compiled task: this module's own
-#: (``starter-field``, ``repository-source``), a session source's ``session-brief``
-#: (``garuda.context.brief``) and a plan handoff's ``flow-input`` and
-#: ``starter-source-field`` (``garuda.scenarios.handoff``).
-_FENCE_TAG = re.compile(
-    r"<(?=\s*/?\s*(?:starter-field|starter-source-field|repository-source|session-brief"
-    r"|flow-input)(?![a-z0-9_-]))", re.IGNORECASE)
-
-
-def _unfenced(line: str) -> str:
-    """A field value's line as typed, except that the ``<`` of any fence tag in it (opening
-    or closing, any case, anywhere in the line) reads ``&lt;``: the value can then neither
-    close its own ``<starter-field>`` nor open another fence. Nothing else is escaped, so
-    quotes, ``&`` and a shell's ``<``/``>`` reach the model unchanged."""
-    return _FENCE_TAG.sub("&lt;", line)
-
-
 def _title(entry, inputs) -> str | None:
     from garuda.core.project_identity import slugify
 
@@ -133,11 +116,11 @@ def _task(entry, inputs, sources, session_text, handoff_text="") -> str:
         label = field.get("label", name.replace("_", " ").title())
         # The value reaches the model as the user typed it (already redacted), each line
         # prefixed with "| ", and is not HTML-escaped (`"` read as `&quot;` in a command).
-        # Only a fence tag inside it is neutralized (`_unfenced`), so it cannot close this
+        # Only a fence tag inside it is neutralized (`unfenced`), so it cannot close this
         # fence or open another, wherever in a line it appears. The fence's own attributes
         # stay escaped; any page that shows this task escapes it there.
         parts += [f'<starter-field name="{escape(name, quote=True)}" label="{escape(label, quote=True)}">',
-                  "\n".join("| " + _unfenced(line) for line in inputs[name].splitlines()),
+                  "\n".join("| " + unfenced(line) for line in inputs[name].splitlines()),
                   "</starter-field>"]
     for source in sources:
         if source["kind"] == "file":
@@ -204,6 +187,31 @@ def _project_roles(resolved, names: list[str]) -> tuple[str, ...]:
     return tuple(chosen)
 
 
+#: Run starters whose role, when the user names none, is the configuration's
+#: ``defaults.role`` (what `garuda run` without ``--role`` uses), then the manifest's
+#: ``launch.role``. ``ask-role`` keeps its reviewer: asking is a different job. Kept
+#: here, not in the manifest, so no starter's definition digest moves.
+DEFAULT_ROLE_STARTERS = frozenset({"run-with-role"})
+
+
+def _default_role(entry: Starter, root: Path) -> tuple[str, str]:
+    """The role a run starter uses when none is selected, and where it came from.
+
+    A ``defaults.role`` that does not resolve (it names no role, or the files do not
+    load) is left to the manifest's role, as before; the real load below then reports
+    any configuration error itself.
+    """
+    if entry.id in DEFAULT_ROLE_STARTERS:
+        try:
+            resolved = gy.load_effective(root)
+        except gy.GarudaConfigError:
+            resolved = None
+        role = (resolved.config.get("defaults") or {}).get("role") if resolved is not None else None
+        if isinstance(role, str):
+            return role, resolved.provenance.get("defaults.role", gy.USER)
+    return entry.launch.get("role"), gy.PACKAGE
+
+
 @dataclass(frozen=True)
 class LaunchContext:
     """Static resolution shared by listing, compilation and readiness; never persisted."""
@@ -229,7 +237,10 @@ def resolve_launch(entry: Starter, inputs: dict, root: Path, *, has_plan: bool =
     """Resolve only launch settings, so listing needs no invented task inputs."""
     options = validate_options(entry, inputs.get("options", {}))
     kind, flow, selection = entry.launch["kind"], None, {}
-    target = inputs.get("role", entry.launch.get("role")) if kind == "run" else None
+    target, role_source = None, None
+    if kind == "run":
+        target, role_source = ((inputs["role"], gy.CLI) if "role" in inputs
+                               else _default_role(entry, root))
     if kind == "run" and not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,47}", target):
         raise StarterError("starter.role_invalid", "select a configured role name")
     try:
@@ -265,7 +276,7 @@ def resolve_launch(entry: Starter, inputs: dict, root: Path, *, has_plan: bool =
         names = packaged.required_roles(flow)
         missing = packaged.missing_roles(flow, resolved)
     else:
-        names, source = [target], "user-request" if "role" in inputs else "package-default"
+        names, source = [target], role_source
         missing = [target] if resolved is None or target not in resolved.config.get("roles", {}) else []
     if missing:
         raise StarterError("starter.missing_roles", f"define {', '.join(missing)} with `garuda init`")
