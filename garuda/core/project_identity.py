@@ -212,8 +212,19 @@ def filesystem_identity(path: str) -> str:
 
 
 def slugify(text: str, default: str = "session") -> str:
-    """A short, readable name from a task: lowercase words joined by '-'."""
-    words = re.findall(r"[a-z0-9]+", (text or "").lower())
+    """A short, readable name from a task: lowercase words joined by '-'.
+
+    The words come from the task's first paragraph that has any (a blank line ends a
+    paragraph), so a short headline is not padded with the next paragraph's words: a
+    Starter's compiled task leads with the user's own title and then a blank line
+    before the starter's instructions, and ``wait`` must name ``wait``, not
+    ``wait-carry-out-the-suppl``.
+    """
+    words: list[str] = []
+    for paragraph in re.split(r"\n[ \t\r]*\n", (text or "").lower()):
+        words = re.findall(r"[a-z0-9]+", paragraph)
+        if words:
+            break
     slug = ""
     for word in words:
         candidate = f"{slug}-{word}" if slug else word

@@ -53,6 +53,30 @@ def _resume_body(session_id, operation_id=None):
     return {"operation_id": operation_id or str(uuid.uuid4()), "session_id": session_id}
 
 
+@pytest.mark.parametrize("extra", [
+    {"launch_kind": "run"},
+    {"launch_kind": "run", "background_operation": {"binding": {}, "queue": {}}},
+])
+async def test_a_dashboard_role_run_is_refused_as_a_role_run(write_context, extra):
+    """A role run a dashboard started (foreground or queued) was refused
+    `flow.resume_not_owned`, "Only a flow a dashboard started is resumed here", although a
+    dashboard did start it. It has its own refusal, same status, with what to do instead."""
+    ctx = write_context
+    sid = str(uuid.uuid4())
+    ctx.store.begin(sid, task="a role run", model="flow", agent="flow:run:coder",
+                    workspace=str(ctx.workspaces[0]))
+    ctx.store.update_meta(sid, {"kind": "flow", "flow_state": "stopped", "status": "failed",
+                                "flow_operation": {"operation_id": str(uuid.uuid4())}, **extra})
+    body = _resume_body(sid)
+    response = await _call(ctx, RESUME, method="POST", body=body)
+    assert response.status == 409, _body(response)
+    error = _body(response)["error"]
+    assert error["code"] == "flow.resume_role_run", error
+    assert "not resumable from the dashboard" in error["message"]
+    assert "Starters" in error["message"] and "garuda flow resume" not in error["message"]
+    assert ctx.flow_starts.intents.read(body["operation_id"]) is None
+
+
 async def _stopped_owned_flow(ctx, monkeypatch):
     """A dashboard-started flow stopped on ``flow.interrupted`` with every attempt settled.
 

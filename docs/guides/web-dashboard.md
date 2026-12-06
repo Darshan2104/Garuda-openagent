@@ -31,10 +31,13 @@ native Garuda agent.
     the `--max-permission` posture or a stricter one.
 
 `garuda dashboard` is the same command. There is no `--host`: the dashboard
-always binds to `127.0.0.1`. To reach it from another machine, start it with
-`--no-browser` and forward the same port number (for example
-`ssh -L 8787:127.0.0.1:8787 HOST`; the `Host` check accepts only the
-dashboard's own port), then open the printed link locally.
+always binds to `127.0.0.1`. If the port you asked for (`--port`, default
+`8787`) is busy, it takes the next free one, up to 9 ports higher, and the
+printed link carries the port it actually bound. To reach it from another
+machine, start it with `--no-browser` and forward the port in that printed link
+to the same port number locally (for example `ssh -L 8788:127.0.0.1:8788 HOST`
+when it printed `8788`; the `Host` check accepts only the dashboard's own port),
+then open the printed link locally.
 
 The command prints a URL with a one-time token (`http://127.0.0.1:8787/#t=…`);
 open that exact URL. It opens on the **Overview**. Right after it starts listening,
@@ -61,7 +64,7 @@ returns to the page you were on.
 | `--web-workspace-kind` | `local` | Workspace kind for conversations |
 | `--agents-dir DIR` | project directories | Read agents from another directory |
 | `--sessions-dir DIR` | configured root | Read sessions from another store |
-| `--port` | `8787` | Port to listen on |
+| `--port` | `8787` | Port to listen on; when it is busy, the next free one (up to 9 higher), which the printed link names |
 | `--no-browser` | off | Don't open a browser automatically |
 
 ## What you can do here
@@ -72,7 +75,7 @@ returns to the page you were on.
 | Run a task as a role, or ask a role a question | **Starters** → **Run a task as a chosen role** (**Start run**) or **Ask a configured role a question** (**Ask role**) | Write mode on Linux; elsewhere copy the command |
 | Answer an approval | **Approvals** (the tab's red count), or the operation panel on the session page | Write mode |
 | Resume a stopped dashboard flow | The flow's session page → **Resume** | Write mode, the dashboard that started it ([Resume a dashboard flow](#resume-a-dashboard-flow)) |
-| Stop a background session | **Sessions** → the session → **Stop** | Write mode |
+| Stop a background session | **Sessions** → the session → **Stop** | Write mode; a foreground flow or run started here has no Stop, only stopping the dashboard ends it |
 | Talk to the native agent | **Chat** | Write mode and a model key; external harnesses run only as roles |
 | Hand a session off or recover one | **Runtimes** | Write mode for prepare and recovery |
 | Watch runs, usage and setup | **Overview**, **Runs**, **Sessions**, **Usage**, **Setup**, **Providers** | Also read-only |
@@ -246,7 +249,9 @@ resume` refuses it with `flow.operation_managed`), and stopping the dashboard
 interrupts it. Editing any field discards the preview. The task the flow receives starts with a title made of the first words
 of your **Task** (lowercase letters and digits only), so its session is named
 after your task, as the equivalent `garuda flow run` command names it (`implement-the-textkit-package-so`,
-then `-2` for the next one), rather than after the starter's instructions. A
+then `-2` for the next one), rather than after the starter's instructions: a
+short Task is the whole name (`wait` is named `wait`), since a name takes its
+words from the task's first paragraph only. A
 role run from **Starters** (**Run a task as a chosen role**) is named after its
 **Goal** the same way when **Session name** is left empty.
 
@@ -412,6 +417,7 @@ Each refusal, as the page words it:
 | `flow.resume_unknown` | 404 | This dashboard's session store has no such flow. | Open it in the dashboard that started it. |
 | `starter.operation_scope_changed` | 403 | The workspace left the allowlist or changed identity. | Allow that workspace (`--allow-workspace`) and retry. |
 | `flow.resume_not_owned` | 409 | A dashboard did not start this flow. | `garuda flow resume FLOW_ID` |
+| `flow.resume_role_run` | 409 | A dashboard started it as a role run (**Run a task as a chosen role** or **Ask role**, foreground or queued in the background), which is not resumable from the dashboard. | Start it again from **Starters**. |
 | `flow.resume_record_mismatch` | 409 | The start's record is missing or disagrees, or the flow's step records are malformed or unreadable. | Start a new run. |
 | `flow.resume_start_unsettled` | 409 | The start operation has not settled. | Wait for it, then resume. |
 | `flow.resume_definition_changed` | 409 | The definition, roles, checks or configuration changed. | Start a new run (preview the current plan on Flows). |
@@ -514,8 +520,15 @@ preview refuse before a child starts. A busy workspace, full runtime capacity or
 another refusal raised before the flow reserves its parent session is reported as
 `refused`; that operation stays refused, so preview and start again. Closing the
 tab does not cancel the owned
-operation. Garuda stops new admission during server shutdown, drains its tasks,
-and never replays uncertain work after restart. Read-only dashboards, unsupported
+operation, and nothing on the dashboard stops a running foreground flow or run:
+**Stop** is offered only for a background session, and
+`POST /api/sessions/<id>/cancel` answers `409 not_background` for a foreground
+one. Stopping the dashboard (Ctrl-C or SIGTERM) is the only way to end it;
+afterwards a flow can be resumed
+([Resume a dashboard flow](#resume-a-dashboard-flow)) and a role run started
+again. Garuda stops new admission
+during server shutdown, drains its tasks, and never replays uncertain work after
+restart. Read-only dashboards, unsupported
 hosts and unsupported run options remain copy-only.
 
 The same Linux write-mode dashboard shows **Start run** for a ready
@@ -722,7 +735,11 @@ A session's page leads with the work, and keeps the evidence below:
 - **Result**: outcome and verification as two chips (a review gets its own),
   the stored final message (it may be clipped, and withheld output is not
   shown), the files the agent's working state recorded it wrote, and for a
-  failure or a crash the cause in one sentence with what to do next.
+  failure or a crash the cause in one sentence with what to do next. A role
+  run started from **Starters** stores no result on its own session (its
+  runtime reads `flow`): its Result shows its step session's final message and
+  files, with a link to that session (`result_from` in the session's JSON).
+  A multi-step flow shows its steps' results in its pipeline instead.
 - For a flow, a vertical pipeline of its steps: who ran each (role → harness
   and model), its status, attempts with their duration, workspace change and
   a link to each attempt's session, the artifacts it passed on, and the review
@@ -845,11 +862,17 @@ recorded process identity matches.
 
 `garuda sessions --json` prints the same rows: the CLI and the dashboard read
 one model. A session whose record is damaged (a `meta.json` that isn't a JSON
-object, a field of the wrong type, a file the dashboard can't read) is left out
+object, an `updated_at` that isn't text, a file the dashboard can't read, or a
+field whose wrong type stops its row from being built) is left out
 of the Runs, Sessions, Approvals and Overview lists, and each page says **N
 sessions could not be read**, naming each one with a link to its page; that page
 says in one sentence what is wrong with the record (`session_unreadable`)
-instead of failing. A flow step's own session names its flow and step in the
+instead of failing. `garuda sessions` leaves the same records out: the table
+says on stderr how many it could not read and names them, and `--json` adds
+`unreadable_sessions: {"count", "ids"}`. Other fields are not checked for
+type, so a record with one odd value is listed rather than left out: a `state`
+that isn't the four-fact object, for example, is read from the legacy `status`
+field. A flow step's own session names its flow and step in the
 list (**step build (attempt 1) of flow …**) and on its page. A queue that can't be read shows as `unknown`, not as empty. A
 session row's own usage and cost still read `unknown`; the Usage page has the
 totals, and a session's detail adds `reported_usage`, what an external harness's
@@ -1045,8 +1068,11 @@ reads it.
 
 ## HTTP API
 
-Every route needs the dashboard token in the `X-Garuda-Token` header and passes
-the same `Host` and `Origin` checks. Write routes are refused in `--read-only`.
+Every request passes the same `Host` and `Origin` checks. Every `/api/` route
+also needs the dashboard token in the `X-Garuda-Token` header; the page shell
+(`/`, `/index.html`, `/favicon.ico`) and `/static/*` are served without it by
+design, because they carry no session data and must load before the page can
+send the header. Write routes are refused in `--read-only`.
 
 The HTTP transport checks Host, Origin and token before reading request bodies.
 `Content-Length` must contain only decimal digits. Invalid values, differing
