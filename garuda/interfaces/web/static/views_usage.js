@@ -52,6 +52,14 @@ function measureRowHtml(label, m) {
     esc(tokensText(m)) + '</td><td class="num" data-th="Cost">' + esc(costText(m.cost)) + "</td></tr>";
 }
 
+/* "1.2k tokens, 177ms"; "tokens unknown (not every call recorded tokens), 177ms". */
+function medianCallText(s) {
+  var tokens = s.median.tokens_per_native_call === null ? "— tokens"
+    : s.measures.tokens_state === "known" ? fmt.tokens(s.median.tokens_per_native_call) + " tokens"
+    : "tokens unknown (not every call recorded tokens)";
+  return tokens + ", " + (s.median.native_call_duration_ms === null ? "—" : fmt.duration(s.median.native_call_duration_ms));
+}
+
 function usageView(range) {
   range = USAGE_RANGES.indexOf(range) >= 0 ? range : "7d";
   render('<div class="loading">Loading usage…</div>');
@@ -73,8 +81,7 @@ function usageView(range) {
       '<div class="tile"><div class="tile-label">Tokens</div><div class="tile-value" id="tile-tokens">' + tileFigureHtml(tokensText(s.measures)) + "</div></div>" +
       '<div class="tile"><div class="tile-label">Cost</div><div class="tile-value" id="tile-cost">' + tileFigureHtml(costText(s.measures.cost)) + "</div></div></div>" +
       '<p class="stat-sub" id="usage-excluded">Left out: ' + esc(s.excluded.snapshots) + " snapshot(s) — " + esc(s.excluded.reason) +
-      ". Median per native call: " + esc(s.median.tokens_per_native_call === null ? "—" : (s.measures.tokens_state === "known" ? fmt.tokens(s.median.tokens_per_native_call) : "unknown (not every call recorded tokens)")) + " tokens, " +
-      esc(s.median.native_call_duration_ms === null ? "—" : fmt.duration(s.median.native_call_duration_ms)) + ".</p>" +
+      ". Median per native call: " + esc(medianCallText(s)) + ".</p>" +
       '<div class="card"><h2>Work type share</h2><p class="stat-sub">Share of ' + esc(share.unit) + " (" + esc(share.denominator) + "); " +
       esc(share.excluded_acp_turns) + " ACP turn(s) are a different unit and not in this denominator.</p>" +
       (share.rows.length ? '<table class="table" id="share-table"><tbody>' + share.rows.map(function (r) {

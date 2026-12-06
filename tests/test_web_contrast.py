@@ -36,7 +36,7 @@ BACKGROUNDS = SURFACES
 ON_COLOUR = (
     ("on-accent", "accent", "primary button"), ("on-accent", "accent-strong", "primary, hover"),
     ("accent", "accent-tint", "selected row, active menu item"),
-    ("surface", "st-done", "Approve button"), ("surface", "st-wait", "approvals count badge"),
+    ("surface", "st-done", "Allow button"), ("surface", "st-wait", "approvals count badge"),
     ("surface", "st-done", "number in a done pipeline marker"),
     ("surface", "st-run-dot", "number in the running pipeline marker"),
     ("surface", "st-fail-dot", "number in a failed pipeline marker"),

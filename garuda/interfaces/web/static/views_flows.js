@@ -119,7 +119,7 @@ function flowCommandWithoutChecks(command, code) {
 function flowReasonFixHtml(reason, command) {
   if (reason.code === FLOW_CHECKED_RETRIES) return flowCheckedRetriesHtml(command);
   if (FLOW_CLI_ONLY.indexOf(reason.code) !== -1 && command) return flowCliOnlyHtml(command);
-  return esc(reason.fix);
+  return codeText(reason.fix);
 }
 
 function flowStartLineHtml(start, host, command) {
@@ -132,7 +132,7 @@ function flowStartLineHtml(start, host, command) {
     (reasons.length < (start.reasons || []).length ? ' <span class="stat-sub">(this dashboard' +
       (reasons.length ? ", and:" : ")") + "</span>" : "") + "</p>" +
     '<ul class="starter-diagnostics">' + reasons.map(function (r) {
-      return '<li data-reason="' + esc(r.code) + '"><code>' + esc(r.code) + "</code> " + esc(r.message) +
+      return '<li data-reason="' + esc(r.code) + '"><code>' + esc(r.code) + "</code> " + codeText(r.message) +
         '<br><span class="stat-sub">' + flowReasonFixHtml(r, command) +
         "</span></li>";
     }).join("") + "</ul></div>";
@@ -148,7 +148,7 @@ function flowCardHtml(row, workspace, host) {
     (row.description ? '<p class="stat-sub">' + esc(row.description) + "</p>" : "") +
     compactPipelineHtml(row.pipeline) +
     (row.error ? '<div class="notice err flow-error" data-error="' + esc(row.error.code) + '"><div class="notice-title">' +
-      esc(row.error.code) + '</div><div class="notice-body">' + esc(row.error.message) + "<br>" + esc(row.error.fix) + "</div></div>" : "") +
+      esc(row.error.code) + '</div><div class="notice-body">' + codeText(row.error.message) + "<br>" + codeText(row.error.fix) + "</div></div>" : "") +
     ((row.missing_roles || []).length ? '<p class="flow-missing">Missing roles: <code>' + row.missing_roles.map(esc).join("</code>, <code>") +
       "</code> — define them in garuda.yaml (<code>garuda init</code> proposes them).</p>" : "") +
     flowStartLineHtml(row.start, host, flowCliCommand(row.name, host && host.workspace)) +
@@ -177,7 +177,7 @@ function flowsView() {
       "<p>A flow runs ordered steps, each by a role bound to a coding agent. Choose one to see its pipeline, preview a run and start it.</p>" +
       flowHostNoticeHtml(data.host) +
       (data.config_error ? '<div class="notice err" id="flows-config-error"><div class="notice-title">' + esc(data.config_error.code) +
-        '</div><div class="notice-body">' + esc(data.config_error.message) + "<br>" + esc(data.config_error.fix) +
+        '</div><div class="notice-body">' + codeText(data.config_error.message) + "<br>" + codeText(data.config_error.fix) +
         " Only the packaged flows are listed until it loads.</div></div>" : "") +
       (own.length ? "" : '<div class="empty" id="flows-empty"><p><strong>No flows of your own yet.</strong> A flow is a list of steps under ' +
         "<code>flows:</code> in garuda.yaml, each run by one of your roles; <code>garuda config show --flow plan-only</code> prints one to copy.</p>" +
@@ -296,7 +296,7 @@ function flowDetailView(name) {
       (row.description ? "<p>" + esc(row.description) + "</p>" : "") +
       flowHostNoticeHtml(data.host) +
       (row.error ? '<div class="notice err flow-error" data-error="' + esc(row.error.code) + '"><div class="notice-title">' + esc(row.error.code) +
-        '</div><div class="notice-body">' + esc(row.error.message) + "<br>" + esc(row.error.fix) + "</div></div>" : "") +
+        '</div><div class="notice-body">' + codeText(row.error.message) + "<br>" + codeText(row.error.fix) + "</div></div>" : "") +
       flowPipelineHtml(row.pipeline) +
       '<section class="card" id="flow-readiness"><h2>Readiness</h2>' +
       (row.readiness ? starterReadinessHtml(row.readiness) : '<p class="stat-sub">Not checked: the flow did not resolve.</p>') +
@@ -469,7 +469,7 @@ function flowPreviewHtml(data, state) {
   var blockers = ((data.authority || {}).diagnostics || []);
   return "<h3>Preview</h3>" + starterReadinessHtml(data.readiness) +
     (blockers.length ? '<ul class="starter-diagnostics" id="flow-authority">' + blockers.map(function (d) {
-      return '<li data-diagnostic="' + esc(d.code) + '"><code>' + esc(d.code) + "</code> " + esc(d.message) +
+      return '<li data-diagnostic="' + esc(d.code) + '"><code>' + esc(d.code) + "</code> " + codeText(d.message) +
         '<br><span class="stat-sub">' + flowReasonFixHtml(d, flowCommandWithoutChecks(plan.equivalent_command, d.code)) +
         "</span></li>";
     }).join("") + "</ul>" : "") +
@@ -603,10 +603,25 @@ function pollSessionOperation(page, panel) {
   }, function (err) {
     if (isSuperseded(err) || STATE.sessionPage !== page) return;
     var host = el("session-operation-host");
+    // A read-only dashboard refuses every operation read (503, `read_only`): that is its
+    // answer, not an outage, so it stops here. Known by the code, never by the wording.
+    if (err.code === "read_only") {
+      panel.done = true;
+      panel.poller.stop();
+      unwatchOperation(panel.id);
+      if (host) host.innerHTML = readOnlyOperationHtml();
+      return;
+    }
     if (host) host.innerHTML = starterErrorHtml(err);
     // A definitive client error (scope changed, not found) stops; anything else retries.
     if (err.status && err.status < 500) { panel.done = true; panel.poller.stop(); }
   });
+}
+
+function readOnlyOperationHtml() {
+  return '<div class="notice" id="session-operation" data-read-only><div class="notice-title">Live operation not shown</div>' +
+    '<div class="notice-body">This dashboard is read-only, so it does not show live operations or answer their approvals. ' +
+    "The session's recorded state is below.</div></div>";
 }
 
 function stopSessionOperation(page) {
@@ -616,6 +631,9 @@ function stopSessionOperation(page) {
 /* "Run again": back to the flow's page, workspace preselected. The task is not carried. */
 function flowRunAgainHtml(row) {
   if (row.starter_id !== "run-flow" || !row.flow || !row.flow.name) return "";
+  // Only once the run has finished: while it runs or waits, the next action is the run itself.
+  var work = (row.state || {}).work;
+  if (work !== "done" && work !== "stopped") return "";
   var workspace = ((STATE.config && STATE.config.workspaces) || []).find(function (w) { return w.path === row.workspace; });
   if (!workspace) return "";
   return '<a class="btn" id="flow-run-again" href="' + flowHref(row.flow.name, workspace.index) +

@@ -55,9 +55,10 @@ dashboard finishes the flow and chat operations it owns, prints
 `Garuda dashboard stopped.` and exits 0. Pasting the link into a tab that is
 already open works too: the dashboard takes the token, removes it from the
 address bar and history, and reloads its data. If the dashboard restarted (a new
-token) or the tab never had one, every page shows **This dashboard was
-restarted or the link expired** with a field to paste the new link into; it
-returns to the page you were on.
+token), every page shows **This dashboard was restarted or the link expired**; a
+tab that never had a token shows **This dashboard needs its link — open the one
+printed by garuda web**. Both have a field to paste the link into; it returns to
+the page you were on.
 
 | Flag | Default | Use |
 |---|---|---|
@@ -129,7 +130,8 @@ once instead of waiting out that gap, so a restarted dashboard is back as soon a
 you look; at most one such check runs per step of the gap. With more than 32 connections open at once
 (many tabs), it says **Too many open dashboard tabs** instead and waits as long
 as the dashboard asks. Buttons that change something (Recover, Prepare,
-Providers Refresh) show **working…** and ignore repeat clicks until the request
+Providers Refresh) show **working…** (Preview, Start and Resume name their step:
+**Previewing…**, **Starting…**, **Resuming…**) and ignore repeat clicks until the request
 finishes; a refusal shows the dashboard's message and error code.
 
 | Key | Does |
@@ -255,7 +257,8 @@ resume` refuses it with `flow.operation_managed`), and stopping the dashboard
 interrupts it. Editing any field discards the preview. The task the flow receives starts with a title made of the first words
 of your **Task** (lowercase letters and digits only), so its session is named
 after your task, as the equivalent `garuda flow run` command names it (`implement-the-textkit-package-so`,
-then `-2` for the next one), rather than after the starter's instructions: a
+then the next free suffix such as `-2`; step sessions draw from the same names,
+so the next run can be `-3`), rather than after the starter's instructions: a
 short Task is the whole name (`wait` is named `wait`), since a name takes its
 words from the task's first paragraph only. A
 role run from **Starters** (**Run a task as a chosen role**) is named after its
@@ -716,7 +719,8 @@ line, approvals waiting (expired ones counted apart), and when each was
 updated and started. Each name has the session's short id and the first words
 of its task beneath it, so two runs of one task are told apart. The header
 says how many are shown out of how many exist; **Load older** fetches the next
-page. The table fits a laptop screen; on a phone each session is a compact
+page. The table fits a laptop screen (1280 px and wider) without scrolling the
+page sideways; on a phone each session is a compact
 card: name, state and when it was updated; runtime, role and model;
 outcome and verification as two separate indicators; approvals only when one
 waits; workspace, start and usage/cost (left out when both are unknown) behind
@@ -902,7 +906,8 @@ transcript stays in Runs.
 - If the dashboard stops answering, the page says so, retries with backoff (up
   to 30 seconds between tries) and recovers by itself.
 
-A tool call that needs approval shows a card in the chat. The chat's poll is
+A tool call that needs approval shows a card in the chat with **Allow** and
+**Deny**, the same words as everywhere else on the dashboard. The chat's poll is
 also its heartbeat: while a turn runs or an approval waits, it keeps going when
 the tab is in the background or you are on another dashboard page (the Chat
 tab then shows a count). The same holds for every chat the tab has open:

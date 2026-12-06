@@ -182,6 +182,34 @@ function esc(value) {
     .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 }
 
+/* Escaped text whose `backticked` spans read as code: server messages and fixes name commands
+ * that way ("Create one with `garuda init`."), and a literal backtick on a card is noise. */
+function codeText(value) {
+  return esc(value).replace(/`([^`]+)`/g, "<code>$1</code>");
+}
+
+/* A provider error as one short line, with anything that looks like a credential removed: a
+ * failed model call's text is the provider's own and may echo a key, a bearer token or a
+ * credentialed URL. "AuthenticationError: litellm.AuthenticationError: AuthenticationError:
+ * OpenrouterException - {"error":{"message":"…"}}" reads as "AuthenticationError:
+ * OpenrouterException - …". The full record stays in the session's own files. */
+function shortErrorText(value, limit) {
+  var text = String(value === null || value === undefined ? "" : value).split(/\r?\n/)[0];
+  text = text
+    .replace(/\b(sk|pk|rk)-[A-Za-z0-9_-]{6,}/g, "$1-…")
+    .replace(/\b(Bearer|Basic)\s+[A-Za-z0-9._~+\/=-]+/gi, "$1 [redacted]")
+    .replace(/(:\/\/)[^\/\s:@]+:[^\/\s@]+@/g, "$1[redacted]@")
+    .replace(/((?:api[_-]?key|access[_-]?token|token|secret|password|authorization)["']?\s*[:=]\s*["']?)[^\s"',}&]+/gi, "$1[redacted]")
+    .replace(/[A-Za-z0-9_+=-]{40,}/g, "[redacted]")
+    .replace(/\blitellm\./g, "")
+    .replace(/\b(\w+(?:Error|Exception)): (?:\1: )+/g, "$1: ");
+  var message = text.match(/"message"\s*:\s*"([^"]+)"/);
+  var brace = text.indexOf("{");
+  if (message && brace !== -1) text = text.slice(0, brace) + message[1];
+  text = text.replace(/\s+/g, " ").trim();
+  return fmt.truncate(text, limit || 200);
+}
+
 function el(id) { return document.getElementById(id); }
 
 function view() { return el("view"); }
