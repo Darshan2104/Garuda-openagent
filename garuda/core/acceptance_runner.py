@@ -9,11 +9,30 @@ import time
 import uuid
 from dataclasses import dataclass, field
 
-from garuda.core.acceptance import _tail, evaluate_receipt, infra_changed, verification_from
+from garuda.core.acceptance import (
+    DEFAULT_CHECK_IMAGE,
+    _tail,
+    classify_docker,
+    container_cwd,
+    container_name,
+    docker_check_argv,
+    docker_preflight,
+    evaluate_receipt,
+    infra_changed,
+    verification_from,
+)
 from garuda.core.acceptance_request import CheckContext, CheckOwner, FrozenCheckRequest
 from garuda.core.acceptance_work import AcceptanceWorkError, owned_call
 from garuda.runtime.process_supervision import CleanupUncertain, LinuxProcessSupervisor, ProcessRequest
 from garuda.workspace.lease import LeaseError
+
+
+def _remove_container(name: str) -> None:
+    import shutil
+
+    from garuda.workspace.confined_acp import remove_container
+
+    remove_container(shutil.which("docker") or "docker", name)
 
 
 class CheckExecutionUncertain(Exception):
@@ -109,7 +128,8 @@ class AcceptanceRunner:
     def _base(check):
         text = check.run if isinstance(check.run, str) else shlex.join(check.run)
         return {"run": _tail(text)[:512], "authority": check.authority, "cwd": check.cwd,
-                "mode": check.mode, "started_at": time.time()}
+                "mode": check.mode, "started_at": time.time(),
+                **({"image": check.image or DEFAULT_CHECK_IMAGE} if check.mode == "docker" else {})}
 
     @staticmethod
     async def _adopt_terminal(data, progress) -> bool:
@@ -144,6 +164,15 @@ class AcceptanceRunner:
             progress.result.receipts.append({**self._base(check), "status": "refused",
                                              "reason": "effective check permission ceiling refused"})
             return
+        container = None
+        if check.mode == "docker":
+            # Unlaunched, like a refused permission: nothing ran, nothing passed.
+            refused = await asyncio.to_thread(docker_preflight, self._base(check)["image"])
+            if refused is not None:
+                progress.result.receipts.append({**self._base(check), "status": "refused",
+                                                 "code": refused[0], "reason": refused[1]})
+                return
+            container = container_name()
         data = {"session_dir": str(self.store.session_dir(context.parent_id)),
                 "binding": self._binding(request, context, owner, check, index)}
         base = self._base(check)
@@ -173,8 +202,18 @@ class AcceptanceRunner:
                 except ValueError as exc:
                     raise _Invalidated("verification.authority_changed") from exc
                 self._snapshot(context, owner)
+                run, env = check.run, check.env
+                if container is not None:
+                    workdir = container_cwd(context.workspace, current["cwd"])
+                    if workdir is None:
+                        raise _Invalidated("verification.authority_changed")
+                    # The container gets only the check's env, in its argv.
+                    run = tuple(docker_check_argv(check.run, base["image"], context.workspace,
+                                                  workdir=workdir, env=dict(check.env),
+                                                  name=container))
+                    env = ()
                 command = await process.activate(ProcessRequest(
-                    check.run, current["cwd"], check.env, request.limits.timeout,
+                    run, current["cwd"], env, request.limits.timeout,
                     request.limits.term_grace, request.limits.kill_grace))
                 if command is not None:
                     await owned_call("transition", {**data, "expected": "launch-authorized", "phase": "active",
@@ -194,6 +233,8 @@ class AcceptanceRunner:
                 receipt = evaluate_receipt(base, before=context.candidate, after=after["fingerprint"],
                                            exit_code=code, output=output, changed=touched,
                                            duration_s=facts.duration_s, run=check.run)
+                if container is not None:
+                    classify_docker(receipt, base["image"])
                 if facts.outcome == "cancelled":
                     receipt.update(status="cancelled", reason="check cancelled after proved cleanup")
                 if count:
@@ -224,6 +265,12 @@ class AcceptanceRunner:
                 progress.cancellation_published = True
                 self.launch_ambiguous = False
                 raise
+            finally:
+                # The supervisor owns the `docker run` client, not its container
+                # (the daemon does): remove a container that may outlive it.
+                if container is not None and (process.result is None
+                                              or process.result.outcome != "exited"):
+                    await _settled(asyncio.to_thread(_remove_container, container))
 
     async def run(self, request: FrozenCheckRequest, context: CheckContext,
                   owner: CheckOwner, permissions) -> CheckPhaseResult:
@@ -238,10 +285,6 @@ class AcceptanceRunner:
         try:
             async with asyncio.timeout(request.limits.phase_timeout):
                 for index, check in enumerate(request.checks):
-                    if check.mode != "host":
-                        progress.result.receipts.append({**self._base(check), "status": "skipped",
-                                                         "reason": "Docker checks have no supported backend"})
-                        continue
                     try:
                         request.validate_ceiling(permissions)
                     except ValueError as exc:

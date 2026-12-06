@@ -6572,3 +6572,27 @@ positive Docker size: `0` (no limit to Docker) and an empty value are
 `agent.invalid_value`, since a definition may only narrow the grant. A project
 `harnesses.<id>.max_parallel` lower than yours is not `config.conflict`; only
 your own value is compared with `settings.yaml` `capacity`.
+
+## 2026-12-06: `mode: docker` checks run in read-only containers
+
+A `checks[]` entry with `mode: docker` used to be recorded `skipped` and never
+run. It now runs, for `garuda run` sessions and checked flows alike, through
+the C.8a confinement argv (`confined_acp.docker_argv`): the workspace mounted
+read-only at `/workspace` (`cwd` inside it), `--network none`, `--pull never`,
+no capabilities, writable `/tmp` and `/scratch` only, and only the check's own
+`env` (no host environment). The image is `checks[].image` (docker only), else
+`python:3.12-slim`, the `garuda sessions merge --image` default. The container
+runs as the invoking user's uid/gid (65534 when Garuda runs as root), because
+uid 65534 cannot enter an ordinary `0700` workspace. Read-only, not
+read-write-then-fingerprint: a docker check can never change the evidence it
+judges, and the before/after fingerprint rule still applies unchanged (it
+catches a host-side change during the check). A write into the workspace fails
+the check rather than voiding it. Before launch Garuda asks Docker for the
+image; no Docker or daemon is `refused` with `verification.docker_unavailable`,
+an absent image `verification.docker_image_missing`. Refused is an unlaunched
+status, so a flow needs no terminal process record for it, and
+`verification_from` never counts it: verification can only be `unavailable`
+or `failed`, never `passed`. A supervised (flow) check removes its container
+by name when the `docker run` client did not exit on its own (timeout,
+cancellation, invalidation), since the process supervisor owns the client,
+not the daemon's container.

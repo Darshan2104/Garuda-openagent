@@ -295,11 +295,13 @@ class CheckRecords:
     def _result(result):
         required = {"run", "authority", "cwd", "mode", "started_at", "status"}
         optional = {"exit_code", "fingerprint", "output_tail", "duration_s", "reason", "code",
-                    "infra_changed", "infra_changed_total", "infra_changed_complete"}
-        if not required <= set(result) or set(result) - required - optional or result["mode"] != "host":
+                    "infra_changed", "infra_changed_total", "infra_changed_complete", "image"}
+        if (not required <= set(result) or set(result) - required - optional
+                or result["mode"] not in {"host", "docker"}
+                or ("image" in result) != (result["mode"] == "docker")):
             raise CorruptRecord("invalid terminal result fields")
         for key, maximum in {"run": 512, "cwd": 32768, "output_tail": 2000,
-                             "reason": 2000, "code": 128}.items():
+                             "reason": 2000, "code": 128, "image": 512}.items():
             if key in result and (not isinstance(result[key], str) or len(result[key]) > maximum
                                   or (key in {"run", "cwd", "code"} and "\0" in result[key])):
                 raise CorruptRecord("invalid terminal result text")
