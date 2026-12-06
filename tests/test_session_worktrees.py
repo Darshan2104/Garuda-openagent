@@ -6,6 +6,7 @@ import os
 import shutil
 import stat
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -515,8 +516,13 @@ def test_a_timed_out_check_removes_its_container(tmp_path, monkeypatch):
     # Killing the `docker run` client on a timeout leaves its container running
     # the check; the container is named so it can be removed.
     calls = []
+    real_run = subprocess.run
 
     def run(argv, **kwargs):
+        if argv[0] != "/usr/bin/docker":
+            # Not Docker: e.g. `ps`, which macOS asks for this process's identity
+            # when the container's owner labels are built.
+            return real_run(argv, **kwargs)
         calls.append(list(argv))
         if argv[1] == "run":
             raise subprocess.TimeoutExpired(argv, kwargs.get("timeout"))
@@ -558,6 +564,8 @@ def test_merge_check_containers_carry_the_merged_session_and_this_process(
         assert _label(argv, "garuda.check.host") == ac._host_tag()
 
 
+@pytest.mark.skipif(sys.platform != "linux",
+                    reason="owner death is proved only on Linux (no host identity elsewhere)")
 def test_runtime_recover_of_the_merged_session_removes_a_dead_merges_container(
         repo, tmp_path, monkeypatch):
     from garuda.core import acceptance as ac
