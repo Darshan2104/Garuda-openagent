@@ -1,10 +1,13 @@
 """A stand-in ``docker`` executable for docker-mode check tests.
 
 It logs each argv as a JSON line, answers ``image inspect`` (an image named
-``missing*`` is absent, ``down*`` means the daemon does not answer), accepts
-``rm``, and runs ``run``'s command on the host in the directory the
-``/workspace`` mount maps ``-w`` to, with only the ``-e`` environment. It does
-not confine anything: the real-Docker tests prove the confinement.
+``missing*`` is absent, ``down*`` means the daemon does not answer), and runs
+``run``'s command on the host in the directory the ``/workspace`` mount maps
+``-w`` to, with only the ``-e`` environment. It does not confine anything: the
+real-Docker tests prove the confinement. Containers a test seeds with
+:func:`add_container` (a crashed Garuda's leftovers) are listed by
+``container ls --filter label=K[=V]``, described by ``container inspect`` and
+removed by ``rm``.
 """
 
 import json
@@ -20,6 +23,18 @@ import json, os, sys
 args = sys.argv[1:]
 with open({log!r}, "a") as fh:
     fh.write(json.dumps(args) + "\n")
+state = {state!r}
+containers = json.load(open(state)) if os.path.exists(state) else []
+if args[:2] == ["container", "ls"]:
+    wanted = args[args.index("--filter") + 1].removeprefix("label=").split("=", 1)
+    for row in containers:
+        labels = row["Config"]["Labels"]
+        if wanted[0] in labels and (len(wanted) == 1 or labels[wanted[0]] == wanted[1]):
+            print(row["Id"])
+    sys.exit(0)
+if args[:2] == ["container", "inspect"]:
+    print(json.dumps([row for row in containers if row["Id"] in args[2:]]))
+    sys.exit(0)
 if args[:2] == ["image", "inspect"]:
     if args[-1].startswith("missing"):
         sys.stderr.write("Error response from daemon: No such image: " + args[-1] + "\n")
@@ -30,10 +45,13 @@ if args[:2] == ["image", "inspect"]:
     print("sha256:fake")
     sys.exit(0)
 if args[:1] == ["rm"]:
+    gone = set(args[1:])
+    json.dump([row for row in containers if row["Id"] not in gone
+               and row["Name"].lstrip("/") not in gone], open(state, "w"))
     sys.exit(0)
 assert args[0] == "run", args
 valued = {{"--name", "--pull", "--network", "--user", "--cap-drop", "--security-opt",
-          "--tmpfs", "-e", "-v", "-w"}}
+          "--tmpfs", "-e", "-v", "-w", "--label"}}
 env, mounts, workdir, i = {{"PATH": os.environ.get("PATH", "")}}, {{}}, "/", 1
 while i < len(args):
     arg = args[i]
@@ -66,10 +84,29 @@ def install(bin_dir: Path, monkeypatch) -> Path:
     bin_dir.mkdir(parents=True, exist_ok=True)
     log = bin_dir / "docker.log"
     docker = bin_dir / "docker"
-    docker.write_text(SCRIPT.format(python=sys.executable, log=str(log)))
+    docker.write_text(
+        SCRIPT.format(python=sys.executable, log=str(log), state=str(bin_dir / "containers.json"))
+    )
     docker.chmod(0o755)
     monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}")
     return log
+
+
+def add_container(bin_dir: Path, name: str, labels: dict) -> str:
+    """Seed a container (as a crashed check left it) into the fake's daemon; its id."""
+    state = bin_dir / "containers.json"
+    rows = json.loads(state.read_text()) if state.exists() else []
+    identity = f"{len(rows) + 1:064x}"
+    rows.append({"Id": identity, "Name": f"/{name}", "Config": {"Labels": dict(labels)}})
+    state.write_text(json.dumps(rows))
+    return identity
+
+
+def containers(bin_dir: Path) -> list[str]:
+    """The names of the fake daemon's containers."""
+    state = bin_dir / "containers.json"
+    rows = json.loads(state.read_text()) if state.exists() else []
+    return [row["Name"].lstrip("/") for row in rows]
 
 
 def calls(log: Path) -> list[list[str]]:

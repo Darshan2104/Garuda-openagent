@@ -1110,7 +1110,10 @@ garuda runtime resume --session latest -t "Finish the remaining tests"
 
 Classify and recover a session: `resumable`, `rolled_back` or `external`. It
 also releases the session's workspace leases and capacity slots (and its flow
-steps' slots) once their owner is proved dead with no surviving descendant.
+steps' slots) once their owner is proved dead with no surviving descendant,
+and removes the session's `mode: docker` check containers (label
+`garuda.check=<session id>`) whose launching Garuda process is proved gone;
+a container of a live process is never touched.
 
 ```bash
 garuda runtime recover --session 3f2a9c1e --json
