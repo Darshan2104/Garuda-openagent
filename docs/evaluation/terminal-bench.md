@@ -15,15 +15,16 @@ and handed the container back to Harbor's grader.
 
 | Dataset | Graded | Passed | Pass rate | Not graded |
 |---|---:|---:|---:|---|
-| Terminal-Bench 2.1 | 76 (81 run) | 72 | **94.7%** | Includes 2 QEMU tasks that could not be graded |
+| Terminal-Bench 2.1 | 76 of 81 run | 72 | **94.7%** | 5 hit the grader's timeout on a slow CPU; 8 not run (need more RAM or CPUs) |
 | terminal-bench@5 | 57 of 66 | 28 | **49.1%** (42.4% over all 66) | 9 not run: 3 need a GPU, 6 need 16 GB RAM or more |
 
 **Terminal-Bench 2.1.** 81 tasks were run at about $66 of reported usage
 cost. The only genuine agent failures were `dna-insert` and
 `protein-assembly`, both on runs where Claude fell back to Opus 5 under a
 safeguard (6 trials ran on that fallback; `vulnerable-secret` was one of them
-and passed). Two QEMU tasks could not be graded because the grader's package
-is gone from its mirror. Three tasks whose grading failed on the network were
+and passed). Five tasks are ungraded because the grader hit its
+timeout on the test machine's slow CPU. Two QEMU tasks count as failures among
+the 76 graded: their grader's package is gone from its mirror. Three tasks whose grading failed on the network were
 re-run and passed.
 
 **terminal-bench@5.** 28 of 57 graded tasks passed. Counting the 9 tasks
