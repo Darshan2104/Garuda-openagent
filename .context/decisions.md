@@ -6710,3 +6710,16 @@ names the same uid (1000 is `node` in node images) the container user owns
 that user's image files, but the root filesystem is read-only, so that grants
 nothing. `snapshot_proto.run_confined_check` (a spike with no product caller)
 still uses 65534.
+
+## 2026-12-07: `--web-workspace-kind` is a floor a browser request cannot lower
+
+A dashboard chat took `workspace_kind` from the request body and preferred it to
+the operator's `--web-workspace-kind`, so `{"workspace_kind": "local"}` ran a
+`docker` dashboard's conversation on the host. The operator's kind is now a
+floor, the mirror of the `--max-permission` ceiling (W3 in
+`garuda/interfaces/web/live.py`): a request may name that kind or a more
+confined one (`local`/`tmux` < `sandbox` < `docker`) and is refused with a 400
+otherwise, never silently clamped. `remote` sends work to another Docker daemon
+chosen by the environment, not by a rank, so a request may name it only when it
+is the operator's kind. Starters and flows take no workspace kind from a
+request. `/api/config` publishes `workspace_kind` and `workspace_kinds`.

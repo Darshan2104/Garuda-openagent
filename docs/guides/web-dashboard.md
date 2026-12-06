@@ -28,7 +28,9 @@ native Garuda agent.
 
     Repeat `--allow-workspace` for more directories. A browser request picks a
     directory by its allowlist index, never by a typed path, and may ask for
-    the `--max-permission` posture or a stricter one.
+    the `--max-permission` posture or a stricter one. It may likewise ask for
+    the `--web-workspace-kind` workspace or a more confined one, never a less
+    confined one.
 
 `garuda dashboard` is the same command. There is no `--host`: the dashboard
 always binds to `127.0.0.1`. To reach it from another machine, start it with
@@ -58,7 +60,7 @@ returns to the page you were on.
 | `--allow-agent NAME` | any you define | An agent a request may select by name; repeatable |
 | `--web-model` | your bindings | Default model for conversations |
 | `--web-agent` | `build` | Default agent for conversations |
-| `--web-workspace-kind` | `local` | Workspace kind for conversations |
+| `--web-workspace-kind` | `local` | Least confined workspace kind a conversation runs in. A request may ask for this kind or a more confined one: `sandbox` or `docker` from `local` or `tmux`, `docker` from `sandbox`. `remote` is accepted only when it is this kind. Anything else is refused (400) |
 | `--agents-dir DIR` | project directories | Read agents from another directory |
 | `--sessions-dir DIR` | configured root | Read sessions from another store |
 | `--port` | `8787` | Port to listen on |
@@ -903,6 +905,11 @@ decision.
 
 - The header counts what can still be answered, as the tab's red count does;
   expired requests are listed apart under **Expired** (the broker denies them).
+  A request whose owner, the process that would act on the answer, is proved
+  gone (a dashboard or step that was killed) is not listed or counted anywhere,
+  since answering it is refused (`owner_gone`, 410); nor is any request of a
+  session whose work has ended. The session's `approval_summary` still counts it
+  as requested, under the `unanswered` outcome.
 - The page refreshes every 5 seconds while the tab is visible. A new request
   appears and an answered or withdrawn one goes away without rebuilding the
   other cards, so nothing moves under the pointer.
@@ -1046,7 +1053,9 @@ reads it.
 ## HTTP API
 
 Every route needs the dashboard token in the `X-Garuda-Token` header and passes
-the same `Host` and `Origin` checks. Write routes are refused in `--read-only`.
+the same `Host` and `Origin` checks. Write routes are refused in `--read-only`
+(`503 read_only`, whose message names what was refused: a conversation, Stop, an
+approval answer, a provider refresh and so on).
 
 The HTTP transport checks Host, Origin and token before reading request bodies.
 `Content-Length` must contain only decimal digits. Invalid values, differing
@@ -1062,7 +1071,8 @@ same security headers as any response. `400 invalid_request` means the request
 itself was wrong (a malformed session id, query parameter or JSON body). A
 fault while serving a valid request is `500 internal_error`, logged with its
 traceback on the server; the response carries no internal detail. One damaged
-session is `409 session_unreadable` on its own routes; one still being written
+session is `409 session_unreadable` on its own routes (a session id longer than
+255 characters is malformed, not unreadable); one still being written
 by a non-atomic writer is `503 session_being_written` with `Retry-After`. An
 agent loop that does not answer in time is `504 unavailable`.
 
@@ -1102,7 +1112,7 @@ Providers page discards it.
 | `GET /api/runs`, `GET /api/runs/<id>` | Runs (`q`, `status`, `agent`, `model`; `limit` up to 500 and `offset` page the whole store; the reply carries the true `total` and every `agents` name) and one run's trace |
 | `GET /api/runs/<id>/tail` | Poll a run for new events |
 | `GET /api/sessions` | Newest first: `limit` an integer >= 1 (default 100, capped at 500), `offset` >= 0, `q` (search) and `state` (a state label) filter across every session. `sessions` holds each row: the four facts, the derived `crashed` label, `pause` (why a stopped flow is paused on a resumable stop, or `null`), queue position, worker, approvals waiting (`approvals_pending`, of which `approvals_live` not expired), agent digest, resume provenance; with `total`, `matched`, `counts` (per state label, after the search), `next_offset` and `unreadable_sessions` |
-| `GET /api/sessions/<id>` | One session, with pending approvals, its stored `final_message`, `files_changed`, `ended_at`/`duration_ms`, `starter_origin` and, for a flow, its steps, attempts, review outcome and `flow_progress` |
+| `GET /api/sessions/<id>` | One session, with pending approvals (counted as on its list row and in the inbox), `approval_summary` (every ask: `requested`, `allowed`, `denied`, `by_outcome`, and `pending` while one can still be answered), its stored `final_message`, `files_changed`, `ended_at`/`duration_ms`, `starter_origin` and, for a flow, its steps, attempts, review outcome and `flow_progress` |
 | `GET /api/sessions/<id>/stream` | Live events as server-sent events (the session page polls `/api/runs/<id>/tail` instead) |
 | `GET /api/sessions/<id>/conversation` | The Models used, links and lanes data |
 | `POST /api/sessions/<id>/cancel` | Stop a background session (write) |
@@ -1118,7 +1128,7 @@ Providers page discards it.
 | `GET`, `POST /api/runs/<id>/handoff` | Preview and prepare a handoff |
 | `GET /api/runs/<id>/diff` | Session workspace delta |
 | `GET`, `POST /api/runs/<id>/recover` | Classify and run recovery |
-| `GET /api/health`, `GET /api/config`, `GET /api/agents` | Version, mode and capabilities; what the chat form may offer (models this machine ran, modes, agents, allowlisted workspaces by index, permission modes up to the ceiling); agent list |
+| `GET /api/health`, `GET /api/config`, `GET /api/agents` | Version, mode and capabilities; what the chat form may offer (models this machine ran, modes, agents, allowlisted workspaces by index, permission modes up to the ceiling, `workspace_kind` and the `workspace_kinds` a request may ask for); agent list |
 | `POST /api/chat`, `GET /api/chat`, `GET`, `DELETE /api/chat/<id>` | Open, list, read (also the chat's heartbeat) and close a chat (write) |
 | `POST /api/chat/<id>/turn`, `POST /api/chat/<id>/stop` | Send one turn (`{"task": "…"}`; `409 turn_in_flight` while one runs), or stop the turn in flight without ending the chat (write) |
 | `GET`, `POST /api/chat/<id>/sources` | List, or add, a chat's grounding files and URLs (write) |
@@ -1186,6 +1196,7 @@ flag: [CLI reference](../reference/cli.md).
 | Loopback bind | Network exposure |
 | Workspace allowlist | Which directories conversations and starter previews can use |
 | `--max-permission` | What a browser request can ask for, including any subagents it starts |
+| `--web-workspace-kind` | The least confined workspace a conversation can run in |
 | `--allow-agent` | Which agents a request can name; a request never sends a definition |
 
 See [Safety and workspaces](safety-and-workspaces.md) for workspace and
