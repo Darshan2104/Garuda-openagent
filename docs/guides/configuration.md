@@ -690,6 +690,9 @@ flows:
   a step cannot review itself.
 - `max_rounds` (0 to 10, default 1) is how many times the reviewed step may
   run again with the findings, so `2` allows three rounds.
+- `gate` (default `strict`) derives a finding's severity: an unmet
+  requirement or a failing check requests changes whatever its label.
+  `labels` trusts the labels.
 - `independent` (default `true`) refuses a reviewer that runs as the same
   harness and model as the reviewed role, one of its fallbacks, or a role it
   may consult. `false` allows that.

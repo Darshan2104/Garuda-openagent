@@ -356,7 +356,8 @@ def _step(value, path) -> dict:
                   "long_run")
         out["long_run"] = _long_run(data["long_run"], f"{path}.long_run")
     if "review" in data:
-        review = _mapping(data["review"], f"{path}.review", ("by", "max_rounds", "independent"))
+        review = _mapping(data["review"], f"{path}.review",
+                          ("by", "max_rounds", "independent", "gate"))
         out["review"] = {"by": _name(review.get("by"), f"{path}.review.by")}
         if "max_rounds" in review:
             out["review"]["max_rounds"] = _int(review["max_rounds"], f"{path}.review.max_rounds",
@@ -365,6 +366,11 @@ def _step(value, path) -> dict:
             if not isinstance(review["independent"], bool):
                 _fail(f"{path}.review.independent", "must be true or false")
             out["review"]["independent"] = review["independent"]
+        if "gate" in review:
+            # strict (the default) derives severity from what a finding says (#FRR).
+            if review["gate"] not in ("strict", "labels"):
+                _fail(f"{path}.review.gate", "must be strict or labels")
+            out["review"]["gate"] = review["gate"]
     return out
 
 

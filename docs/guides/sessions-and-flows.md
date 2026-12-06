@@ -937,6 +937,15 @@ also reads as no findings. `verdict: changes` still needs at least one real
 finding, and a "none" line beside findings is refused. A review that does not
 parse stops the flow with `flow.review_invalid`.
 
+The reviewer also lists the task's requirements before its findings, one
+`- R1 met|unmet|unverified: requirement; evidence` line each, under
+`requirements:`. With `review.gate: strict` (the default) severity is derived,
+not taken from the label: an `unmet` requirement, or a `minor`/`nit` finding
+that cites one or describes a failing check or an unmet task requirement, turns
+the review into changes, and the coder receives it as a `major` finding. The
+history records the reviewer's own verdict and what the gate raised.
+`gate: labels` trusts the labels as before.
+
 A `blocker` or `major` finding means changes are requested, and only the
 reviewed step runs again, with the findings, before the reviewer looks
 again. `max_rounds: 2` means at most three coder/reviewer rounds. The flow

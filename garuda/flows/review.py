@@ -28,6 +28,24 @@ message, the evidence it rests on and how to verify a fix (``confidence`` is an
 optional, uncalibrated assertion). It is validated strictly; anything invalid
 stops the flow exactly like an invalid line review and never approves.
 
+A review may carry a **requirements ledger** before its findings (#FRR)::
+
+    requirements:
+    - R1 met: writes out.csv; ran ./check.sh, exit 0
+    - R2 unmet: rows past the due date are kept; 5 late orders in plan.csv
+
+Each line is ``- <id> met|unmet|unverified: <the requirement; the evidence>``.
+The structured form takes ``"requirements": [{"id", "status", "evidence"}]``
+and an optional ``"requirement"`` id on a finding.
+
+The **gate** (``review.gate``, default ``strict``) derives severity instead of
+trusting the label (:func:`gate`): an ``unmet`` requirement, and a finding of
+any label that cites one or describes a failing check or an unmet task
+requirement, block approval. Such a minor or nit finding is raised to major, an
+unmet requirement no finding cites becomes a major finding, and ``approve``
+becomes ``changes``. It only ever turns an approval into changes. ``gate:
+labels`` keeps the stated labels (only blocker or major blocks).
+
 Independence (on unless ``independent: false``): the reviewer's actual
 runtime and model must differ from the reviewed role's, from every fallback
 it could have run as, and from every role it consulted.
@@ -46,12 +64,20 @@ MAX_FINDING_CHARS = 500
 #: How a reviewer is asked to write its block; :func:`parse` accepts nothing else.
 FORMAT = (
     "The review block holds only plain lines, no Markdown: first `verdict: approve` "
-    "or `verdict: changes`, then `findings:`, then one finding per line as "
+    "or `verdict: changes`, then `requirements:` with one line per requirement the task "
+    "states, as `- R1 met|unmet|unverified: the requirement; your evidence`, then "
+    "`findings:`, then one finding per line as "
     f"`- [{'|'.join(SEVERITIES)}] what is wrong and where`. "
+    "Take the requirements from the task text yourself (a plan's list is only a "
+    "cross-check) and check each against the workspace, never against values a plan or "
+    "patch expects; an open uncertainty about one leaves it unverified, not met. "
     "To approve with no findings, write `verdict: approve` and `findings:` with "
     "nothing after it (no `- none` line). "
     "`verdict: changes` needs at least one finding; a blocker or major finding "
-    "requests changes.")
+    "requests changes. A finding about an unmet requirement or a failing check is "
+    "major or blocker whatever its likely impact, and Garuda treats it so; minor and nit "
+    "are for what affects no requirement. Each blocker or major finding names the "
+    "requirement or check, what fails, and the expected result.")
 _FINDING = re.compile(r"^-\s*\[(blocker|major|minor|nit)\]\s*(.+)$")
 #: A line that says "no findings" (#761): ``none``, ``- none.``, ``No findings``,
 #: ``n/a``, optionally followed by punctuation and a remark. ``None of ...`` is
@@ -59,17 +85,50 @@ _FINDING = re.compile(r"^-\s*\[(blocker|major|minor|nit)\]\s*(.+)$")
 _NO_FINDINGS = re.compile(
     r"^(?:-\s*)?(?:none|no findings?|no issues?(?: found)?|nothing(?: to report)?|n/a)"
     r"(?:\s*[.:;,!)\u2013\u2014-].*)?$", re.IGNORECASE)
+#: A requirements-ledger line: ``- R1 met: text`` (also ``- R1 [met] text``).
+_REQUIREMENT = re.compile(
+    r"^-\s*(R\d{1,3})\s*[\[(]?\s*(met|unmet|unverified)\s*[\])]?\s*[:–—-]?\s*(.*)$",
+    re.IGNORECASE)
+REQUIREMENT_STATUSES = ("met", "unmet", "unverified")
+MAX_REQUIREMENTS = 50
+#: ``review.gate`` values (#FRR): ``strict`` derives severity (:func:`gate`),
+#: ``labels`` trusts the stated labels.
+GATES = ("strict", "labels")
+DEFAULT_GATE = "strict"
+_CITE = re.compile(r"\bR(\d{1,3})\b")
+_CHECK = (r"(?:(?:test|check|assert|verif|gate|grader|build|compil|lint|suite|benchmark|"
+          r"validat)\w*|ci)")
+_FAIL = (r"(?:fail(?:s|ed|ing|ures?)?|crash(?:es|ed)?|does not pass|doesn't pass|"
+         r"do not pass|did not pass|not passing)")
+_REQ = (r"(?:requirements?|the task|task (?:text|statement)|spec(?:ification)?|"
+        r"acceptance criteri(?:on|a)|criteri(?:on|a))")
+_UNMET = (r"(?:unmet|not met|not satisfied|does not (?:meet|satisfy)|doesn't (?:meet|satisfy)|"
+          r"violat(?:es|ed|ing|ion of)|contradicts?|deviates? from)")
+#: Text that describes a failing check or an unmet task requirement.
+_BLOCKING_TEXT = [
+    (re.compile(rf"\b{_CHECK}\b[^.;\n]{{0,60}}?\b(?P<word>{_FAIL})\b", re.I), "a failing check"),
+    (re.compile(rf"\b(?P<word>{_FAIL})\b[^.;\n]{{0,40}}?\b{_CHECK}\b", re.I), "a failing check"),
+    (re.compile(rf"\b(?P<word>{_UNMET})\b[^.;\n]{{0,40}}?\b{_REQ}\b", re.I),
+     "an unmet requirement"),
+    (re.compile(rf"\b{_REQ}\b[^.;\n]{{0,40}}?\b(?P<word>{_UNMET})\b", re.I),
+     "an unmet requirement"),
+]
+#: A negation just before the failure word: "no test fails", "never fails".
+_NEGATED = re.compile(r"\b(?:no|never|none|zero|without|nothing|not|cannot|can't|won't|"
+                      r"doesn't|don't|didn't)\b\W*(?:\w+\W+)?$", re.I)
 STRUCTURED_VERSION = 2
 MAX_REVIEW_BYTES = 64 * 1024
 _STRUCTURED_FIELDS = {"severity", "path", "lines", "message", "evidence", "verification",
-                      "confidence"}
+                      "confidence", "requirement"}
 #: The structured alternative :func:`parse` accepts. It is no longer offered in
 #: prompts (#821): reviewers are told :data:`FORMAT` only.
 STRUCTURED_FORMAT = (
     "Or return one JSON object instead: {\"version\": 2, \"verdict\": \"approve\"|\"changes\", "
     "\"findings\": [{\"severity\": \"blocker|major|minor|nit\", \"path\": \"relative/file\", "
     "\"lines\": [start, end] or null, \"message\": \"...\", \"evidence\": \"what shows it\", "
-    "\"verification\": \"how to check a fix\", \"confidence\": \"low|medium|high\" (optional)}]}.")
+    "\"verification\": \"how to check a fix\", \"confidence\": \"low|medium|high\" (optional), "
+    "\"requirement\": \"R1\" (optional)}], \"requirements\": [{\"id\": \"R1\", "
+    "\"status\": \"met|unmet|unverified\", \"evidence\": \"...\"}] (optional)}.")
 
 
 class ReviewInvalid(Exception):
@@ -82,6 +141,11 @@ class Review:
     findings: list[tuple[str, str]] = field(default_factory=list)
     # Version 2 only: the validated finding objects behind ``findings``.
     structured: list[dict] | None = None
+    #: The requirements ledger: ``(id, status, text)``, ids upper-case (#FRR).
+    requirements: list[tuple[str, str, str]] = field(default_factory=list)
+    #: What :func:`gate` changed: ``{"mode", "stated_verdict", "raised", "added"}``;
+    #: ``None`` before gating or when it changed nothing.
+    gated: dict | None = None
 
     @property
     def approved(self) -> bool:
@@ -90,6 +154,27 @@ class Review:
 
     def findings_text(self) -> str:
         return "\n".join(f"- [{s}] {t}" for s, t in self.findings)
+
+
+def _requirements(lines: list[str]) -> tuple[list[tuple[str, str, str]], list[str]]:
+    """A leading ``requirements:`` section, and the lines after it."""
+    if not lines or not lines[0].lower().startswith("requirements:"):
+        return [], lines
+    inline = lines[0].split(":", 1)[1].strip()
+    if inline and inline != "[]" and not _NO_FINDINGS.match(inline):
+        raise ReviewInvalid(f"not a requirements header: {lines[0][:80]!r}")
+    found: list[tuple[str, str, str]] = []
+    rest = lines[1:]
+    while rest and not rest[0].lower().startswith("findings:") and not _FINDING.match(rest[0]):
+        match = _REQUIREMENT.match(rest[0])
+        if not match:
+            raise ReviewInvalid(f"not a requirement line: {rest[0][:80]!r}")
+        if len(found) >= MAX_REQUIREMENTS:
+            raise ReviewInvalid(f"more than {MAX_REQUIREMENTS} requirements")
+        found.append((match.group(1).upper(), match.group(2).lower(),
+                      match.group(3).strip()[:MAX_FINDING_CHARS]))
+        rest = rest[1:]
+    return found, rest
 
 
 def parse(text: str) -> Review:
@@ -103,7 +188,7 @@ def parse(text: str) -> Review:
         raise ReviewInvalid(f"unknown verdict {verdict!r}")
     findings = []
     marked_none = False
-    rest = lines[1:]
+    requirements, rest = _requirements(lines[1:])
     if rest and rest[0].lower().startswith("findings:"):
         inline = rest[0].split(":", 1)[1].strip()
         if inline:
@@ -111,6 +196,15 @@ def parse(text: str) -> Review:
                 raise ReviewInvalid(f"not a findings header: {rest[0][:80]!r}")
             marked_none = True
         rest = rest[1:]
+    if not requirements:
+        # The ledger may also follow the findings.
+        cut = next((i for i, line in enumerate(rest)
+                    if line.lower().startswith("requirements:")), None)
+        if cut is not None:
+            requirements, tail = _requirements(rest[cut:])
+            if tail:
+                raise ReviewInvalid(f"not a requirement line: {tail[0][:80]!r}")
+            rest = rest[:cut]
     for line in rest:
         match = _FINDING.match(line)
         if not match:
@@ -125,7 +219,55 @@ def parse(text: str) -> Review:
         raise ReviewInvalid("`verdict: changes` needs at least one finding")
     if marked_none and findings:
         raise ReviewInvalid("a \"no findings\" line cannot stand beside findings")
-    return Review(verdict, findings)
+    return Review(verdict, findings, requirements=requirements)
+
+
+def blocking_reason(text: str, unmet: frozenset | set = frozenset()) -> str | None:
+    """Why a finding's text blocks approval under the strict gate, else ``None``.
+
+    It cites an ``unmet`` requirement of the ledger, or it describes a failing
+    check or an unmet task requirement, not negated ("no test fails" does not).
+    """
+    for number in _CITE.findall(text):
+        if f"R{int(number)}" in unmet:
+            return f"cites unmet requirement R{int(number)}"
+    for pattern, what in _BLOCKING_TEXT:
+        for match in pattern.finditer(text):
+            if not _NEGATED.search(text[:match.start("word")]):
+                return f"describes {what}"
+    return None
+
+
+def gate(review: Review, mode: str = DEFAULT_GATE) -> Review:
+    """``review`` with its severity derived from what it says (#FRR).
+
+    ``labels`` returns it unchanged. ``strict`` raises a minor or nit finding
+    that :func:`blocking_reason` flags to major, adds a major finding for each
+    unmet requirement no finding cites, and turns ``approve`` into ``changes``
+    when it did either. It never weakens a review.
+    """
+    if mode != "strict":
+        return review
+    unmet = {rid for rid, status, _ in review.requirements if status == "unmet"}
+    findings, raised = [], []
+    cited: set[str] = set()
+    for index, (severity, text) in enumerate(review.findings):
+        cited |= {f"R{int(n)}" for n in _CITE.findall(text)}
+        reason = blocking_reason(text, unmet) if severity in ("minor", "nit") else None
+        if reason:
+            raised.append({"finding": index + 1, "from": severity, "reason": reason})
+            severity = "major"
+        findings.append((severity, text))
+    added = [rid for rid, status, _ in review.requirements
+             if status == "unmet" and rid not in cited]
+    texts = {rid: text for rid, _, text in review.requirements}
+    for rid in added:
+        findings.append(("major", f"{rid} unmet: {texts[rid]}"[:MAX_FINDING_CHARS]))
+    if not raised and not added:
+        return review
+    return Review("changes", findings, review.structured, review.requirements,
+                  {"mode": mode, "stated_verdict": review.verdict, "raised": raised,
+                   "added": added})
 
 
 class IdentityUnresolved(Exception):
@@ -206,6 +348,10 @@ def _finding(raw, index: int) -> dict:
             isinstance(lines, list) and len(lines) == 2
             and all(type(n) is int and n >= 1 for n in lines) and lines[0] <= lines[1]):
         raise ReviewInvalid(f"finding {index} lines must be [start, end] with 1 <= start <= end")
+    requirement = raw.get("requirement")
+    if requirement is not None and not (isinstance(requirement, str)
+                                        and re.fullmatch(r"R\d{1,3}", requirement.strip(), re.I)):
+        raise ReviewInvalid(f"finding {index} requirement must be an id like R1")
     confidence = raw.get("confidence")
     if confidence is not None and confidence not in ("low", "medium", "high"):
         raise ReviewInvalid(f"finding {index} confidence must be low, medium or high")
@@ -213,7 +359,8 @@ def _finding(raw, index: int) -> dict:
             "message": _text(raw.get("message"), "message", MAX_FINDING_CHARS),
             "evidence": _text(raw.get("evidence"), "evidence", MAX_FINDING_CHARS),
             "verification": _text(raw.get("verification"), "verification", MAX_FINDING_CHARS),
-            "confidence": confidence}
+            "confidence": confidence,
+            **({"requirement": requirement.strip().upper()} if requirement is not None else {})}
 
 
 def _parse_structured(text: str) -> Review:
@@ -224,8 +371,10 @@ def _parse_structured(text: str) -> Review:
         data = json.loads(text)
     except ValueError as exc:
         raise ReviewInvalid(f"structured review is not valid JSON: {exc}") from exc
-    if not isinstance(data, dict) or set(data) - {"version", "verdict", "findings"}:
-        raise ReviewInvalid("structured review must be an object with version, verdict, findings")
+    if not isinstance(data, dict) or set(data) - {"version", "verdict", "findings",
+                                                  "requirements"}:
+        raise ReviewInvalid("structured review must be an object with version, verdict, "
+                            "findings and optional requirements")
     if data.get("version") != STRUCTURED_VERSION:
         raise ReviewInvalid(f"unknown structured review version {data.get('version')!r}")
     verdict = data.get("verdict")
@@ -243,7 +392,26 @@ def _parse_structured(text: str) -> Review:
         return (f"{where}: {f['message']} (evidence: {f['evidence']}; "
                 f"verify: {f['verification']})")[:MAX_FINDING_CHARS * 3]
 
-    return Review(verdict, [(f["severity"], summary(f)) for f in structured], structured)
+    requirements = _structured_requirements(data.get("requirements", []))
+    return Review(verdict, [(f["severity"], (f"{f['requirement']}: " if f.get("requirement")
+                                             else "") + summary(f)) for f in structured],
+                  structured, requirements)
+
+
+def _structured_requirements(raw) -> list[tuple[str, str, str]]:
+    if not isinstance(raw, list) or len(raw) > MAX_REQUIREMENTS:
+        raise ReviewInvalid(f"requirements must be a list of at most {MAX_REQUIREMENTS}")
+    out = []
+    for index, item in enumerate(raw, start=1):
+        if (not isinstance(item, dict) or set(item) - {"id", "status", "evidence"}
+                or not isinstance(item.get("id"), str)
+                or not re.fullmatch(r"R\d{1,3}", item["id"].strip(), re.I)
+                or item.get("status") not in REQUIREMENT_STATUSES):
+            raise ReviewInvalid(f"requirement {index} must be an object with an id like R1, "
+                                f"a status of {', '.join(REQUIREMENT_STATUSES)} and evidence")
+        out.append((item["id"].strip().upper(), item["status"],
+                    _text(item.get("evidence"), "evidence", MAX_FINDING_CHARS)))
+    return out
 
 
 PACKET_VERSION = 2

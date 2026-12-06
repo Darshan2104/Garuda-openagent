@@ -26,7 +26,7 @@ from garuda.context.manager import ContextManager
 from garuda.core.contract import derive_contract
 from garuda.core.events import EventStore, EventType
 from garuda.core.evidence import is_discriminating
-from garuda.core.permissions import PermissionEngine
+from garuda.core.permissions import WRITE_TOOLS, PermissionEngine
 from garuda.core.side_effects import SideEffectLedger
 from garuda.core.verifier import CompletionGateState, CompletionVerifier
 from garuda.model.protocol import Model
@@ -42,6 +42,11 @@ logger = logging.getLogger(__name__)
 # longer steering, and repeating it just spends the turn budget.
 CONTRACT_REJECT_LIMIT = 3
 
+#: Tools whose successful call edits workspace files: an edit after the run's latest
+#: execution-class check leaves that check describing an older workspace (#FRR).
+EDIT_TOOLS = frozenset(WRITE_TOOLS) | {"python_codemod"}
+
+
 def latest_execution(events: EventStore) -> dict | None:
     """The run's most recent execution- or assertion-class shell command and its outcome.
 
@@ -49,8 +54,10 @@ def latest_execution(events: EventStore) -> dict | None:
     event carries ``is_error`` structurally (for ``bash`` that is a non-zero exit),
     and the log survives compaction. Inspection commands (`ls`, `cat`, `which`) are
     skipped — their exit codes say nothing about the work — and so are calls the
-    permission policy denied, which never ran. Returns ``{"command", "failed"}`` or
-    ``None`` when the run executed no such command.
+    permission policy denied, which never ran. Returns ``{"command", "failed",
+    "edited_after"}`` or ``None`` when the run executed no such command;
+    ``edited_after`` is whether a file-edit tool (:data:`EDIT_TOOLS`) succeeded after
+    it. Edits made through ``bash`` are not seen.
     """
     commands: dict[str, str] = {}
     latest: dict | None = None
@@ -66,7 +73,12 @@ def latest_execution(events: EventStore) -> dict | None:
             if command is None or payload.get("permission_denied"):
                 continue
             if is_discriminating(command):
-                latest = {"command": command, "failed": bool(payload.get("is_error"))}
+                latest = {"command": command, "failed": bool(payload.get("is_error")),
+                          "edited_after": False}
+        elif (kind == EventType.TOOL_RESULT.value and latest is not None
+              and payload.get("name") in EDIT_TOOLS and not payload.get("is_error")
+              and not payload.get("permission_denied")):
+            latest["edited_after"] = True
     return latest
 
 
