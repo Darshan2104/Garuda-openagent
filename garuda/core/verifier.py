@@ -321,6 +321,31 @@ NO_EVIDENCE_FEEDBACK = (
     "deliverable and exits non-zero if the result is wrong."
 )
 
+UNRESOLVED_FAILURE_FEEDBACK = (
+    "Completion rejected: the last check this run executed failed, and the verification "
+    "offered now only inspects content.\n"
+    "Last executed check (exit non-zero): `{command}`\n"
+    "{breakdown}\n"
+    "Showing that a file exists or what it contains does not undo a failed build, compile "
+    "or test. Fix the cause, run a command that exercises the result (build, compile, run "
+    "the program or its tests) until it passes, and include that command in "
+    "verification_commands. If the task only asks you to report or explain the failure, "
+    "not to make it pass, call task_complete without verification_commands and say so in "
+    "the summary; it is then recorded as no_evidence, not as a passed self-check."
+)
+
+
+def has_discriminating_evidence(observed: list[dict]) -> bool:
+    """True when at least one examined command could have failed if the work were wrong.
+
+    The line between ``self_check: passed`` and ``no_evidence``. An exit-0 `cat` or
+    `ls` proves a file is there, not that the work is right, so inspection- and
+    syntax-class results are recorded but do not make a self-check pass.
+    """
+    return any(
+        entry.get("class") in (evidence.EXECUTION, evidence.ASSERTION) for entry in observed
+    )
+
 
 def _verification_segments(
     commands: list[str], enabled: bool
@@ -378,6 +403,7 @@ class CompletionVerifier:
         answer_rationale: str | None = None,
         gate: CompletionGateState | None = None,
         workspace_delta_loader=None,
+        latest_execution: dict | None = None,
     ) -> VerificationResult:
         # A run whose entry point recorded a session baseline may complete only
         # when the verifier can read that exact record.  This is deliberately
@@ -389,7 +415,7 @@ class CompletionVerifier:
         if workspace_delta_loader is None:
             return await self._verify(
                 task, summary, verification_commands, env, config, permissions,
-                model, messages, answer_rationale, gate,
+                model, messages, answer_rationale, gate, latest_execution,
             )
         try:
             # Git and hashing are blocking; keep them off the event loop.
@@ -407,7 +433,7 @@ class CompletionVerifier:
             )
         result = await self._verify(
             task, summary, verification_commands, env, config, permissions,
-            model, messages, answer_rationale, gate,
+            model, messages, answer_rationale, gate, latest_execution,
         )
         result.checklist = {**result.checklist, "workspace_baseline": True}
         # An unattributable delta (non-repo, non-local) carries only its
@@ -427,6 +453,7 @@ class CompletionVerifier:
         messages: list[Message] | None,
         answer_rationale: str | None,
         gate: CompletionGateState | None,
+        latest_execution: dict | None = None,
     ) -> VerificationResult:
         if not config.enable_verifier:
             return VerificationResult(approved=True, checklist={"disabled": True})
@@ -511,6 +538,10 @@ class CompletionVerifier:
             if unstable is not None:
                 return unstable
 
+        unresolved = self._unresolved_failure(observed, config, latest_execution, checklist)
+        if unresolved is not None:
+            return unresolved
+
         # Optional domain grader (research/coding/eval profiles plug in their own
         # correctness check without core knowing the benchmark). A returned
         # VerificationResult is authoritative; None means "no opinion".
@@ -547,7 +578,7 @@ class CompletionVerifier:
                         verdict,
                         evidence=verdict.evidence or observed,
                         authoritative_grader_verdict=verdict.approved if authoritative else None,
-                        has_command_evidence=bool(observed),
+                        has_command_evidence=has_discriminating_evidence(observed),
                     )
 
         if model is not None:
@@ -562,14 +593,65 @@ class CompletionVerifier:
                 observed=observed,
             )
             verdict.evidence = observed
-            verdict.has_command_evidence = bool(observed)
+            verdict.has_command_evidence = has_discriminating_evidence(observed)
             return verdict
 
         # No judge model wired. The deterministic gate above has already required
         # discriminating evidence and seen it pass, so approving here rests on
         # observed exit codes rather than on the agent's own account.
         return VerificationResult(
-            approved=True, checklist=checklist, evidence=observed, has_command_evidence=bool(observed),
+            approved=True, checklist=checklist, evidence=observed,
+            has_command_evidence=has_discriminating_evidence(observed),
+        )
+
+    def _unresolved_failure(
+        self,
+        observed: list[dict],
+        config: AgentConfig,
+        latest_execution: dict | None,
+        checklist: dict,
+    ) -> "VerificationResult | None":
+        """Refuse inspection-only verification offered over a failed execution.
+
+        The pattern: a compile, build or test fails, and the agent then "verifies"
+        with `cat file` — which exits 0 because the file exists — and finishes. The
+        evidence screen catches this when ``require_discriminating_evidence`` is on;
+        this rule covers the postures that leave it off (interactive), where an
+        inspection-only completion is otherwise approved.
+
+        Deliberately narrow. It fires only when *all* of these hold:
+
+        - the agent offered verification commands, and none is execution- or
+          assertion-class (a command-free completion stays the documented
+          ``no_evidence`` approval, so report-only tasks can still finish);
+        - the most recent execution- or assertion-class shell command the run
+          executed exited non-zero, so the newest real signal about the work is a
+          failure that nothing since has contradicted;
+        - the run is not read-only, and no authoritative grader is the oracle.
+        """
+        if latest_execution is None or not latest_execution.get("failed"):
+            return None
+        if not observed or has_discriminating_evidence(observed):
+            return None
+        if getattr(config, "permission_mode", None) == "readonly":
+            return None
+        if self._has_authoritative_grader(config):
+            return None
+        checklist["latest_execution_passed"] = False
+        breakdown = "\n".join(
+            f"  - `{entry['command']}` — {evidence.weakness_reason(entry['command'])}"
+            for entry in observed
+        )
+        return VerificationResult(
+            approved=False,
+            checklist=checklist,
+            evidence=observed,
+            feedback=UNRESOLVED_FAILURE_FEEDBACK.format(
+                command=str(latest_execution.get("command", ""))[:300], breakdown=breakdown,
+            ),
+            # Recorded without locking the command set out: the remedy may be the
+            # command-free completion this feedback offers for report-only tasks.
+            commands_unexamined=True,
         )
 
     # -- running the agent's verification commands -----------------------------

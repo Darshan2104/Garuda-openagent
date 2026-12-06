@@ -47,8 +47,9 @@ never confused with "it worked":
 active, the outcome once it ends, or **crashed** when the process is gone but
 the work never ended. The agent's own completion check is recorded apart, as
 `self_check`: `passed`, `failed`, or `no_evidence`. An approved native completion
-records `passed` only when that attempt has verification command results
-examined by the gate; otherwise it records `no_evidence`. Tool results, workspace
+records `passed` only when that attempt has a verification command examined by
+the gate that runs or asserts something (not only `cat`, `ls` and similar display
+commands); otherwise it records `no_evidence`. Tool results, workspace
 changes, and summary claims do not qualify. A run with no reported self-check
 keeps `self_check: null` (not judged). The run summary, `sessions show` (text and JSON), and dashboard expose
 that status. Completion still exits successfully. Independent `verification`
