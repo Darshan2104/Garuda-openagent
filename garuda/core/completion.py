@@ -25,6 +25,7 @@ from dataclasses import dataclass, field
 from garuda.context.manager import ContextManager
 from garuda.core.contract import derive_contract
 from garuda.core.events import EventStore, EventType
+from garuda.core.evidence import is_discriminating
 from garuda.core.permissions import PermissionEngine
 from garuda.core.side_effects import SideEffectLedger
 from garuda.core.verifier import CompletionGateState, CompletionVerifier
@@ -40,6 +41,34 @@ logger = logging.getLogger(__name__)
 # agent address a gap; once the same demand has bounced this many times it is no
 # longer steering, and repeating it just spends the turn budget.
 CONTRACT_REJECT_LIMIT = 3
+
+def latest_execution(events: EventStore) -> dict | None:
+    """The run's most recent execution- or assertion-class shell command and its outcome.
+
+    Read from the event log rather than the transcript because a ``tool_result``
+    event carries ``is_error`` structurally (for ``bash`` that is a non-zero exit),
+    and the log survives compaction. Inspection commands (`ls`, `cat`, `which`) are
+    skipped — their exit codes say nothing about the work — and so are calls the
+    permission policy denied, which never ran. Returns ``{"command", "failed"}`` or
+    ``None`` when the run executed no such command.
+    """
+    commands: dict[str, str] = {}
+    latest: dict | None = None
+    for event in events.get_all():
+        payload = event.get("payload") or {}
+        kind = event.get("type")
+        if kind == EventType.TOOL_CALL.value and payload.get("name") == "bash":
+            command = (payload.get("arguments") or {}).get("command")
+            if isinstance(command, str) and payload.get("id"):
+                commands[payload["id"]] = command
+        elif kind == EventType.TOOL_RESULT.value and payload.get("name") == "bash":
+            command = commands.get(payload.get("tool_call_id"))
+            if command is None or payload.get("permission_denied"):
+                continue
+            if is_discriminating(command):
+                latest = {"command": command, "failed": bool(payload.get("is_error"))}
+    return latest
+
 
 # Repair turns an invalid ``result`` gets before the run fails (H.12b). They are
 # ordinary turns, so they come out of the run's own turn and deadline budget.
@@ -159,6 +188,7 @@ class CompletionGate:
             answer_rationale=answer_rationale,
             gate=self.gate,
             workspace_delta_loader=self.workspace_delta_loader,
+            latest_execution=latest_execution(self.events),
         )
         payload = {
             "approved": result.approved,

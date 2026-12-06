@@ -83,13 +83,16 @@ async def test_a_gate_pass_without_evidence_records_no_evidence(tmp_path, mode, 
     assert json.loads(capsys.readouterr().out)["self_check"]["status"] == "no_evidence"
 
 
-@pytest.mark.parametrize("tool,arguments,expected", [
-    (None, {}, "passed"),
-    ("read_file", {"path": "a.txt"}, "no_evidence"),
-    ("read_file", {"path": "missing.txt"}, "no_evidence"),
-    ("write_file", {"path": "a.txt", "content": "fabricated fix"}, "no_evidence"),
+@pytest.mark.parametrize("tool,arguments,expected,commands", [
+    (None, {}, "passed", ["grep -q original a.txt"]),
+    # Inspection proves the file is there, not that anything is right.
+    (None, {}, "no_evidence", ["cat a.txt"]),
+    ("read_file", {"path": "a.txt"}, "no_evidence", None),
+    ("read_file", {"path": "missing.txt"}, "no_evidence", None),
+    ("write_file", {"path": "a.txt", "content": "fabricated fix"}, "no_evidence", None),
 ])
-async def test_only_commands_examined_by_the_completion_gate_supply_evidence(tmp_path, tool, arguments, expected):
+async def test_only_commands_examined_by_the_completion_gate_supply_evidence(
+        tmp_path, tool, arguments, expected, commands):
     """#491: reads and claims cannot substitute for this attempt's checks."""
     from garuda.core.modes import apply_mode_preset
     from garuda.core.permissions import PermissionEngine
@@ -98,7 +101,7 @@ async def test_only_commands_examined_by_the_completion_gate_supply_evidence(tmp
     config = AgentConfig(max_turns=3)
     apply_mode_preset(config, "readonly")
     model = (_done(ModelResponse(content=None, tool_calls=[ToolCall(id="read", name=tool, arguments=arguments)]))
-             if tool else _done(commands=["cat a.txt"]))
+             if tool else _done(commands=commands))
     result = await DefaultAgent().run(
         task="t", model=model, env=LocalEnvironment(tmp_path), tools=default_tools(), config=config,
         permissions=PermissionEngine(mode="readonly", workspace_root=str(tmp_path)),
@@ -117,7 +120,7 @@ async def test_previous_run_verification_does_not_supply_current_completion_evid
     events = EventStore()
     options = dict(task="q", env=LocalEnvironment(tmp_path), tools=default_tools(), events=events,
                    config=AgentConfig(max_turns=3))
-    first = await DefaultAgent().run(model=_done(commands=["cat a.txt"]), **options)
+    first = await DefaultAgent().run(model=_done(commands=["grep -q original a.txt"]), **options)
     assert first.success and first.metadata["completion_gate"]["self_check"] == "passed"
     second = await DefaultAgent().run(model=_done(), **options)
     assert second.success

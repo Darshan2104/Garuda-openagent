@@ -105,10 +105,21 @@ commands are executed in it.
 The run mode chooses which checks apply before native Garuda accepts completion.
 Interactive and readonly runs can accept a summary without verification evidence.
 That approval records `self_check: passed` only when this completion attempt
-includes verification commands that the gate ran and examined. Otherwise it records
-`self_check: no_evidence`. Tool results, workspace changes, earlier attempts, and
-claims in the summary do not count as verification evidence. Completion and exit status are unchanged;
-independent verification remains separate.
+includes at least one verification command that the gate ran and examined and
+that could fail if the work were wrong: one that runs a program, build or test
+(execution) or asserts on a result (assertion). Commands that only display or list
+content, such as `cat`, `ls` or `head`, and syntax-only checks are recorded as
+evidence but leave the self-check at `no_evidence`. Tool results, workspace
+changes, earlier attempts, and claims in the summary do not count as verification
+evidence either. Completion and exit status are unchanged; independent verification
+remains separate.
+
+Outside readonly mode the gate also refuses one pattern outright: verification
+made only of display or listing commands, offered when the last execution or
+assertion command the run executed failed. "The compile failed, then I printed the
+file" is rejected with a request to make that check pass and include it. A task
+that only asks for the failure to be reported can still finish by calling
+`task_complete` without verification commands, which records `no_evidence`.
 
 | `--mode` | Checks | Extra model cost |
 |---|---|---|

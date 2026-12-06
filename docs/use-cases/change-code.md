@@ -243,9 +243,11 @@ garuda sessions show latest --json
 ```
 
 An approved completion records `self_check: passed` only when this attempt has
-verification command results examined by the gate. Otherwise it records
-`self_check: no_evidence`; tool results, workspace changes, and summary claims
-do not count. The run summary and dashboard show the same status; exit
+a verification command examined by the gate that runs the work or asserts on it.
+Otherwise it records `self_check: no_evidence`; display-only commands such as
+`cat` or `ls`, tool results, workspace changes, and summary claims do not count.
+After a failed build, compile or test, a completion verified only by display
+commands is rejected until a passing check is included. The run summary and dashboard show the same status; exit
 code 0 still means completion was accepted. Choose eval or rigorous for required
 evidence, and `--check` for independent verification.
 
