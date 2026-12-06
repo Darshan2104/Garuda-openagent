@@ -21,6 +21,7 @@ from garuda.workspace import snapshot_proto as snap
 from garuda.workspace import worktrees as wt
 from garuda.workspace.lease import LeaseStore
 from garuda.workspace.worktrees import WorktreeError
+from tests import fake_docker
 
 IMAGE = "python:3.12-slim"
 
@@ -527,3 +528,55 @@ def test_a_timed_out_check_removes_its_container(tmp_path, monkeypatch):
     name = calls[0][calls[0].index("--name") + 1]
     assert name.startswith("garuda-check-")
     assert calls[1] == ["/usr/bin/docker", "rm", "--force", name]
+
+
+# --- the checker runs as you ---------------------------------------------------
+
+
+def _you(monkeypatch, uid, gid):
+    from garuda.workspace import confined_acp
+
+    monkeypatch.setattr(confined_acp.os, "getuid", lambda: uid)
+    monkeypatch.setattr(confined_acp.os, "getgid", lambda: gid)
+
+
+@pytest.mark.parametrize("uid, gid, user", [(1234, 2345, "1234:2345"), (0, 0, "65534:65534")])
+def test_the_checker_runs_as_you_and_never_as_root(repo, tmp_path, monkeypatch, uid, gid, user):
+    # The checked tree is materialized under your umask in a 0700 temporary
+    # directory, which uid 65534 cannot read; only a root Garuda falls back to it.
+    log = fake_docker.install(tmp_path / "bin", monkeypatch)
+    _you(monkeypatch, uid, gid)
+    tree = sh(repo, "rev-parse", "HEAD^{tree}")
+    (outcome,) = wt.check_snapshot_tree(repo, tree, checks=["grep -q one app.txt"], image=IMAGE)
+    assert outcome["passed"], outcome
+    (argv,) = fake_docker.calls(log)
+    for flag in (["--user", user], ["--network", "none"], ["--read-only"], ["--cap-drop", "ALL"],
+                 ["--security-opt", "no-new-privileges"], ["--tmpfs", "/tmp:rw,size=256m"]):
+        assert any(argv[i:i + len(flag)] == flag for i in range(len(argv))), flag
+    assert any(part.endswith(":/src:ro") for part in argv)
+
+
+@pytest.mark.skipif(not fake_docker.real_image_available(),
+                    reason=f"needs Docker with {fake_docker.LOCAL_IMAGE} local")
+def test_real_checks_read_a_private_tree(repo):
+    # A worker check mounts its 0700 temporary directory itself; a merge check
+    # mounts a tree written under your umask (here 077). Both must be readable.
+    LOCAL_IMAGE = fake_docker.LOCAL_IMAGE
+    tree = sh(repo, "rev-parse", "HEAD^{tree}")
+    (outcome,) = wt.check_snapshot_tree(repo, tree, checks=["grep -q one app.txt"],
+                                        image=LOCAL_IMAGE, timeout=120)
+    assert outcome["passed"], outcome
+    meta, worktree = _session(repo)
+    (worktree / "app.txt").write_text("two\n")
+    previous = os.umask(0o077)
+    try:
+        result = wt.merge_session(meta, checks=["grep -q two app.txt"], image=LOCAL_IMAGE,
+                                  timeout=120)
+        assert result.checks[0]["passed"]
+        meta, worktree = _session(repo, "s2")
+        (worktree / "b.txt").write_text("b\n")
+        with pytest.raises(WorktreeError) as caught:  # still read-only as you
+            wt.merge_session(meta, checks=["touch /src/x"], image=LOCAL_IMAGE, timeout=120)
+        assert caught.value.code == "integration.check_failed"
+    finally:
+        os.umask(previous)

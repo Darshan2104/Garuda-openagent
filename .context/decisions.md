@@ -6623,3 +6623,37 @@ or `failed`, never `passed`. A supervised (flow) check removes its container
 by name when the `docker run` client did not exit on its own (timeout,
 cancellation, invalidation), since the process supervisor owns the client,
 not the daemon's container.
+
+## 2026-12-06: Confined ACP runs and merge checks run as you, not uid 65534
+
+Read-only confined ACP runs (`confined_acp.docker_argv`, and so the preflight
+probe, owned role containers and consult targets) and the `garuda sessions
+merge` / editing-worker checker (`worktrees._run_check`) ran as uid 65534. That
+uid cannot read a `0700` or `0750` bind mount: the worker checker mounts its
+`0700` temporary directory itself, so every worker check failed; a merge check
+failed under a `077` umask; and a confined harness on a private workspace saw
+nothing while the probe still passed (it only tested that writes fail). Both
+now run as `confined_acp.container_user()`: the invoking uid and gid, 65534
+only when Garuda runs as root, never root (`mode: docker` acceptance checks
+already did, and now share the function). The probe also lists `/workspace`,
+so a container that cannot read it is refused with
+`workspace.readonly_unenforced` instead of launching blind.
+
+Running as your uid does not widen what the container can change: the
+workspace and every extra mount are bind-mounted read-only (the kernel refuses
+writes whatever the uid, and remounting needs `CAP_SYS_ADMIN`, which
+`--cap-drop ALL` and `no-new-privileges` remove), the root filesystem is
+`--read-only`, only the tmpfs `/scratch` and `/tmp` are writable, and no Docker
+socket, home or credential store is mounted. Docker adds no supplementary
+groups, and the container has its own network, IPC and PID namespaces, so the
+uid reaches host files only through those read-only mounts. What it does
+widen is reading: owner- or group-only files inside the workspace (a `0600`
+`.env`, say) were hidden from 65534 and are now readable, and a confined ACP
+run has network access to reach its model. Confinement is a write boundary,
+not a secrecy one; the harness is there to read the workspace, a host run
+reads those files too, and the guide says to keep secrets out of a workspace
+reviewed this way. Merge and docker checks have no network. In an image that
+names the same uid (1000 is `node` in node images) the container user owns
+that user's image files, but the root filesystem is read-only, so that grants
+nothing. `snapshot_proto.run_confined_check` (a spike with no product caller)
+still uses 65534.

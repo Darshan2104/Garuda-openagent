@@ -12,6 +12,7 @@ from garuda.config import garuda_yaml as gy
 from garuda.core.sessions import SessionStore
 from garuda.workspace import confined_acp as ca
 from garuda.workspace.no_edits import manifest
+from tests import fake_docker
 
 ROOT = Path(__file__).resolve().parents[1]
 IMAGE = "python:3.12-slim"
@@ -39,7 +40,7 @@ def repo(tmp_path):
     subprocess.run(["git", "-C", str(path), "add", "."], check=True, capture_output=True, env=env)
     subprocess.run(["git", "-C", str(path), "commit", "-qm", "base"], check=True,
                    capture_output=True, env=env)
-    path.chmod(0o755)  # readable by the container's unprivileged user
+    path.chmod(0o755)
     return path
 
 
@@ -308,8 +309,47 @@ def test_the_container_has_no_way_back_to_the_host(repo):
     joined = " ".join(argv)
     assert f"{repo.resolve()}:/workspace:ro" in joined and f"{ROOT}:{ROOT}:ro" in joined
     assert "--read-only" in argv and "--cap-drop" in argv and "no-new-privileges" in joined
-    assert "65534:65534" in argv and "docker.sock" not in joined
+    assert "docker.sock" not in joined
+    uid, gid = ca.container_user()
+    assert argv[argv.index("--user") + 1] == f"{uid}:{gid}" and 0 not in (uid, gid)
     assert not any(a.startswith(str(Path.home())) and ":rw" in a for a in argv)
+
+
+@pytest.mark.parametrize("uid, gid, user", [(1234, 2345, (1234, 2345)), (0, 0, (65534, 65534)),
+                                            (1234, 0, (65534, 65534))])
+def test_the_container_runs_as_you_and_never_as_root(repo, monkeypatch, uid, gid, user):
+    # uid 65534 cannot enter a 0700 or 0750 workspace; only a root Garuda falls back to it.
+    monkeypatch.setattr(ca.os, "getuid", lambda: uid)
+    monkeypatch.setattr(ca.os, "getgid", lambda: gid)
+    assert ca.container_user() == user
+    argv = ca.docker_argv(repo, ca.Confinement(image=IMAGE), ["true"])
+    assert argv[argv.index("--user") + 1] == f"{user[0]}:{user[1]}"
+    assert f"/scratch:rw,size=512m,uid={user[0]},gid={user[1]},mode=700" in argv
+    assert f"{repo.resolve()}:/workspace:ro" in argv and "--read-only" in argv
+    with pytest.raises(ValueError):
+        ca.docker_argv(repo, ca.Confinement(image=IMAGE), ["true"], user=(0, 0))
+
+
+@pytest.mark.skipif(not fake_docker.real_image_available(),
+                    reason=f"needs Docker with {fake_docker.LOCAL_IMAGE} local")
+def test_a_private_workspace_is_readable_but_not_writable_in_the_container(tmp_path, monkeypatch):
+    LOCAL_IMAGE = fake_docker.LOCAL_IMAGE
+    workspace = tmp_path / "private"
+    workspace.mkdir(mode=0o700)
+    (workspace / "notes.txt").write_text("visible\n")
+    confinement = ca.Confinement(image=LOCAL_IMAGE)
+    ca.preflight(workspace, confinement)
+    argv = ca.docker_argv(workspace, confinement, [
+        "sh", "-c", "cat /workspace/notes.txt && ! touch /workspace/x 2>/dev/null"])
+    result = subprocess.run(argv, capture_output=True, text=True, stdin=subprocess.DEVNULL,
+                            timeout=120)
+    assert (result.returncode, result.stdout) == (0, "visible\n"), result.stderr
+    assert sorted(p.name for p in workspace.iterdir()) == ["notes.txt"]
+    # A container user that cannot list the workspace fails the proof instead of
+    # launching a harness that sees nothing.
+    monkeypatch.setattr(ca, "container_user", lambda: (65534, 65534))
+    with pytest.raises(ca.ConfinementRefused, match="unreadable"):
+        ca.preflight(workspace, confinement)
 
 
 @pytest.mark.parametrize("profile, status", [("success", "completed"), ("remote-error", "failed")])

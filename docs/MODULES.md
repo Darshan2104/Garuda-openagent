@@ -247,7 +247,8 @@ closed, user files never touched; storage through `runtime/strict_store.py`:
 owner-only, no-follow lock, atomic fsynced writes) plus worktree isolation
 keys. `confined_acp.py` (C.8a) proves the boundary for readonly ACP runs before adapter launch.
 The preflight checks the selected workspace and `.git` are unwritable, scratch is writable,
-the user is unprivileged and no socket, home or credential store is mounted. The adapter
+the user is not root (it is the invoking user, 65534 only for a root Garuda, so a private
+workspace stays readable; the probe lists it) and no socket, home or credential store is mounted. The adapter
 runs in the user's image with the workspace mounted read-only at `/workspace`.
 An absent image or failed proof returns `workspace.readonly_unenforced`.
 After proof, `interfaces/runtime_cli.py` attaches the broker's readonly ACP
