@@ -5,7 +5,8 @@ through the in-process :class:`~garuda.interfaces.web.approvals.ApprovalBroker`,
 the operation id, not through a session's file channel. Those asks are not in the shared
 read model (``read_model.inbox``, which the CLI also reads), because they live only in
 this process; this module lists them for the Approvals page, the nav badge and the
-Overview, so any tab of this dashboard sees them.
+Overview, so any tab of this dashboard sees them, and counts them on the Sessions list rows
+and a session's detail (``count_on_rows``) as the Overview counts them.
 
 Listing never refreshes an owner's heartbeat and never answers. Answering keeps the
 broker's rule: ``POST /api/approvals/<ask_id>`` with the ask's owner and digest, which this
@@ -130,4 +131,28 @@ def live_approvals(ctx) -> list[dict]:
                      "name": name, "task": task,
                      "timeout_seconds": ctx.live.approvals.timeout_seconds,
                      "grace_seconds": ctx.live.approvals.grace_seconds})
+    return rows
+
+
+def count_on_rows(ctx, rows: list[dict]) -> list[dict]:
+    """Count this dashboard's broker asks on the session rows they wait on, in place.
+
+    The Overview counts every live ask once: a step's own file request for the same ask
+    (``covers``) is already in that step's row (the shared read model's count), so only an
+    ask no file request covers is added, to the row of the session its operation started.
+    The rows then agree with the Overview's ``waiting``: a dashboard flow whose step waits
+    on this broker alone no longer reads 0 approvals while the Overview counts one. The
+    rows' file-request counts stay the read model's (an ask whose recorded owner is proved
+    dead is not listed there); a broker ask's owner is this process, so it is live.
+    """
+    live = [row for row in mark_covered(ctx, live_approvals(ctx)) if not row.get("covers")]
+    counts: dict[str, int] = {}
+    for ask in live:
+        if isinstance(ask.get("session_id"), str):
+            counts[ask["session_id"]] = counts.get(ask["session_id"], 0) + 1
+    for row in rows:
+        added = counts.get(row.get("session_id"), 0)
+        if added:
+            row["approvals_pending"] = (row.get("approvals_pending") or 0) + added
+            row["approvals_live"] = (row.get("approvals_live") or 0) + added
     return rows
