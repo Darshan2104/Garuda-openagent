@@ -1375,24 +1375,32 @@ async def run_acp_task(
         raise
     finally:
         try:
-            # A role refusal says whether its harness is proved gone: none was
-            # built, or close() terminated and reaped its whole process group. A
-            # confined harness's container can outlive its Docker client, so it
-            # never is here. A flow settles a proved refusal as a failed attempt.
+            # A failure says whether its harness is proved gone: none was built,
+            # or close() terminated and reaped its whole process group. A confined
+            # harness's container can outlive its Docker client, so it never is
+            # here. ``close_error`` names a close that raised. A flow settles a
+            # proved start refusal as a failed attempt and quarantines a failed
+            # turn whose close raised; nothing else reads them.
             harness_closed = runtime is None
+            close_error: str | None = None
             if runtime is not None:
                 try:
                     await runtime.close()
                     harness_closed = confinement is None
                 except Exception as exc:
+                    close_error = f"{type(exc).__name__}: {exc}"
                     logger.warning("ACP runtime close failed", exc_info=True)
                     if require_cleanup:
                         from garuda.runtime.process_supervision import CleanupUncertain
 
                         await lease.stop_heartbeat()
                         raise CleanupUncertain("ACP cleanup failed; quota continuation refused") from exc
-            if isinstance(failure, RoleRefused):
-                failure.harness_closed = harness_closed
+            if failure is not None:
+                try:
+                    failure.harness_closed = harness_closed
+                    failure.close_error = close_error
+                except AttributeError:
+                    pass  # an exception type that takes no attributes keeps its own cause
             if began and not transferred_to_native and runtime is not None:
                 # After close, on every path: a failed or cancelled turn still cost what
                 # the adapter reported, and a report sent after the turn's result has
