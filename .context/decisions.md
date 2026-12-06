@@ -1,5 +1,29 @@
 # Durable decisions
 
+## 2026-12-06 — An unchecked flow step whose harness refuses to start settles with a receipt
+
+`run_acp_task` raises a role refusal (`role.start_failed`, `role.adapter_mismatch`,
+`role.options_unproven`, ...) after the flow journaled the attempt's intent. An
+in-process (unchecked) flow wrote no receipt, so the flow stopped with an
+unsettled intent and `garuda flow resume` quarantined the step as if the flow's
+process had died mid-step. `run_acp_task` now marks the refusal
+`harness_closed`: True when no runtime was built (refusals from the option
+checks before the lease are marked explicitly) or `runtime.close()` returned,
+which terminated and reaped the harness's whole process group (a failed start's
+unproved cleanup keeps the process handle, so that close raises again); False
+when close raised or the harness ran confined (its Docker container can outlive
+the client). `flows.launch` returns a proved refusal as a failed `StepResult`
+with `refusal`, exactly as an owned worker reports one (#738), so the receipt is
+`stopped` with the refusal's code and `stop.refused: true`, it is never retried,
+and a resume runs the step as a new attempt. An unproved refusal (or one from a
+launcher that says nothing) after the intent is quarantined at once: a
+`quarantined` receipt carrying `start_refusal`, written as `recover()` writes
+one, and the stop `flow.cleanup_unproved` (flow `quarantined`); resume's
+`flow.quarantined` names the start failure instead of a dead process. Checked
+and dashboard-owned flows are unchanged: their owned worker already reports
+the refusal with the step's proved closure, and parent-side refusals keep the
+current stop. A refusal before the intent still writes nothing.
+
 ## 2026-12-06 — `--permission-mode` sets a role-less ACP run; `--mcp-config` refuses on ACP (#661)
 
 A `garuda run` on an ACP harness with no role takes its permission from an

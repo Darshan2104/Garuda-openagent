@@ -681,7 +681,11 @@ A worker whose role pipeline raises `RoleRefused` (`role.start_failed`,
 `role.model_unavailable`, ...) reports it as a typed `refusal` result
 (`role`/`harness`/`config` codes only), so the step stops with that code and a
 checked flow can resume it (#738); a refusal after a quarantine request is
-still unproved cleanup.
+still unproved cleanup. In-process (unchecked) ACP steps get the same result:
+`run_acp_task` sets `RoleRefused.harness_closed` when it proved the harness
+never started or was closed and reaped, and `flows.launch` returns such a
+refusal as a failed result; an unproved one is quarantined by the engine with
+`flow.cleanup_unproved`, naming the start failure.
 Source/ceiling and absent-input mutation tests exercise that refusal. Project configuration
 and trust-grant reads report their exact bytes to an active source capture;
 `freeze_resolved_checks` requires those identities for configured checks, and

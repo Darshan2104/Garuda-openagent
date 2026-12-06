@@ -220,6 +220,18 @@ Click a problem to see the fix.
     Older Garuda versions ended such a flow with `flow.cleanup_unproved` and
     quarantined it; start a new flow for those.
 
+    Without `--check`, a step whose harness refused to start (`role.start_failed`,
+    `role.adapter_mismatch`, `role.options_unproven`, ...) used to stop with no
+    receipt, so `garuda flow resume` quarantined it as if the flow's process had
+    died mid-step. It now records a stopped receipt with that code once the
+    harness is proved gone (never started, or closed and reaped), and
+    `garuda flow resume FLOW_ID` runs the step again as a new attempt. When the
+    harness is not proved gone (its close failed, or a read-only step's Docker
+    container may outlive its client), the flow is quarantined at once with
+    `flow.cleanup_unproved`, and the refusal names the start failure. A flow
+    already quarantined this way by an older Garuda stays quarantined; start a
+    new flow.
+
     A flow stopped by **SIGTERM** (`timeout`, `systemctl stop`, a CI cancel)
     now settles like Ctrl-C: the running step is cancelled and its worker tree
     reaped. For a `--check` flow whose step closed provably, the attempt is
@@ -765,7 +777,7 @@ the same place means the harness failed without a numbered error.
 | `role.mode_needs_role` | `--harness-mode` was given without a role. | Add `--role NAME`, or drop `--harness-mode`. |
 | `role.mode_unenforced` | Before the first prompt, the mode the harness reports needs more permission than the run allows, or the harness reports no mode or one Garuda cannot classify. | Use a proven adapter version (the message names them), or give the role `permissions` that cover the reported mode. |
 | `role.workspace_unsupported` | A role on an external harness, or a run that names one with `--runtime`, cannot run in a non-local `--workspace-kind` (sandbox, tmux, docker or remote), because those flags do not confine an external harness. A `fallback:` chain skips such entries with this reason. | Run that role with the local workspace kind (read-only roles get Docker through `harnesses.ID.confinement.image`), or use a native role. |
-| `role.start_failed` | The role's harness could not start (for example logged out or timed out). A role is bound to its harness, so no other runtime is used. A flow step stops with this code and releases its lease and slot. | Fix the cause in the message (log in, install, raise the handshake timeout), then run again or `garuda flow resume FLOW`. |
+| `role.start_failed` | The role's harness could not start (for example logged out or timed out). A role is bound to its harness, so no other runtime is used. A flow step stops with this code, records the attempt as a stopped receipt and releases its lease and slot. If a flow without `--check` cannot prove the harness process gone after the failed start, it quarantines the attempt instead (`flow.cleanup_unproved`, naming this code). | Fix the cause in the message (log in, install, raise the handshake timeout), then run again or `garuda flow resume FLOW`, which runs the step again as a new attempt. |
 | `agent.field_unsupported` | A role on an external harness names an agent with a field the harness cannot honour (only effort, permission mode and added instructions pass; for example `tools.mcp`, `model.binding`, `instructions.mode: replace` or `output.schema` are refused), or sets `permissions.mode` on an adapter that cannot select modes. | Remove the named fields from that agent, give the role a separate agent, or run the role on the native harness. See [A role's agent](../guides/configuration.md#a-roles-agent). |
 
 ### Agent definitions
@@ -979,7 +991,7 @@ A step stop ends the run with `[garuda] flow stopped: ...`, exit 3 (143 after SI
 | `flow.recovery_required` | The flow is still recorded `running` (or `quarantined` in its check phase); its process may have been killed. | `garuda runtime recover --session FLOW`, then `garuda flow resume FLOW`. |
 | `flow.interrupted_unsettled` | A step was launched and never settled, and Garuda cannot prove its processes are gone; the message says what is uncertain. | Stop the named survivor or remove the named container and resume again; otherwise start a new flow. |
 | `flow.quarantined` | A step was launched but never settled (an unchecked flow's process died mid-step), or Garuda could not prove a step's cleanup or evidence. Such a flow is never resumed. | Make sure nothing from the flow still runs, inspect the workspace with `git status`, and start a new flow. |
-| `flow.cleanup_unproved` | Garuda could not prove that owned flow work (a step worker, container or check) stopped, so the flow is quarantined. | Inspect the workspace and start a new flow. Older flows quarantined this way cannot be resumed. |
+| `flow.cleanup_unproved` | Garuda could not prove that owned flow work (a step worker, container or check) stopped, so the flow is quarantined. In a flow without `--check` it also means a step's harness refused to start (the message names the code, such as `role.start_failed`) and its process could not be proved gone. | Inspect the workspace and start a new flow. Older flows quarantined this way cannot be resumed. |
 | `flow.evidence_incomplete` | Integrity guard: a checked flow's step receipts do not cover every launched attempt, or a settled receipt changed. The flow and its workspace lease are quarantined. | Do not edit Garuda's session files; inspect the workspace with `git status`, start new work with `--isolation worktree`, and report `garuda runtime support --session FLOW`. |
 | `flow.evidence_unavailable` | A checked or dashboard flow could not publish a step attempt's evidence, or finalize the flow's evidence. The flow and its workspace lease are quarantined. | Inspect the workspace with `git status`, start new work with `--isolation worktree`, and report `garuda runtime support --session FLOW`. |
 | `flow.owner_lost` | Recorded by `garuda runtime recover` (or by `flow resume`, which does the same): the flow's process died, and its leases and slots were released. Its step sessions read `flow.owner_lost` too. | `garuda flow resume FLOW`. A checked flow reruns the crashed step; an unchecked flow that died mid-step refuses with `flow.quarantined`. |

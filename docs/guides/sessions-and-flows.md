@@ -1027,6 +1027,11 @@ process holds its workspace lease, `garuda flow resume` from another terminal
 refuses with `flow.resume_in_progress`, names that process and changes
 nothing. Resume it once that process has finished or been stopped.
 An interruption between two steps leaves no such step, and resume continues.
+A step whose harness refused to start (for example `role.start_failed` from a
+logged-out harness) has a stopped receipt with that code once Garuda proved the
+harness gone, so resume runs it again as a new attempt. If the harness could
+not be proved gone, the flow stops quarantined (`flow.cleanup_unproved`) and
+the refusal names the start failure.
 
 A checked flow runs each step in a supervised worker, so it can settle an
 interrupted step itself and resume it, as below.

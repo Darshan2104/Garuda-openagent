@@ -919,6 +919,7 @@ async def run_acp_task(
     from garuda.interfaces.run_guard import WorkspaceLeaseGuard, broker_approval_handler
     from garuda.runtime.roles import (
         RolePlan,
+        RoleRefused,
         acp_options,
         acp_permission,
         check_provable,
@@ -989,11 +990,15 @@ async def run_acp_task(
     adapter_version = getattr(record, "version", "unknown")
     # The most the agent's reported mode may need; checked before the prompt on
     # every harness (#700, #732).
-    required = required_authority(option_plan, ceiling=permission)
-    if readonly:
-        check_provable(option_plan)
-    else:
-        options = acp_options(option_plan, adapter_version, ceiling=permission)
+    try:
+        required = required_authority(option_plan, ceiling=permission)
+        if readonly:
+            check_provable(option_plan)
+        else:
+            options = acp_options(option_plan, adapter_version, ceiling=permission)
+    except RoleRefused as exc:
+        exc.harness_closed = True  # refused before any harness process exists
+        raise
 
     store = store or SessionStore()
     if capacity_loan is not None and lease_capability is not None:
@@ -1038,6 +1043,7 @@ async def run_acp_task(
     silence_hit = False
     cancel_reason: str | None = None
     outcome: dict[str, Any] | None = None
+    failure: Exception | None = None
     try:
         store.begin(
             session_id,
@@ -1344,6 +1350,7 @@ async def run_acp_task(
             # Only with `after_turn`: the turns this run sent (additive).
             outcome["turns"] = loop_record
     except Exception as exc:
+        failure = exc
         if began and not transferred_to_native:
             _record_run_error(store, session_id, exc)
         if runtime is not None:
@@ -1368,9 +1375,15 @@ async def run_acp_task(
         raise
     finally:
         try:
+            # A role refusal says whether its harness is proved gone: none was
+            # built, or close() terminated and reaped its whole process group. A
+            # confined harness's container can outlive its Docker client, so it
+            # never is here. A flow settles a proved refusal as a failed attempt.
+            harness_closed = runtime is None
             if runtime is not None:
                 try:
                     await runtime.close()
+                    harness_closed = confinement is None
                 except Exception as exc:
                     logger.warning("ACP runtime close failed", exc_info=True)
                     if require_cleanup:
@@ -1378,6 +1391,8 @@ async def run_acp_task(
 
                         await lease.stop_heartbeat()
                         raise CleanupUncertain("ACP cleanup failed; quota continuation refused") from exc
+            if isinstance(failure, RoleRefused):
+                failure.harness_closed = harness_closed
             if began and not transferred_to_native and runtime is not None:
                 # After close, on every path: a failed or cancelled turn still cost what
                 # the adapter reported, and a report sent after the turn's result has
