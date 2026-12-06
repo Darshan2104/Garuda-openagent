@@ -106,6 +106,28 @@ def test_flow_resume_prints_the_id_before_its_next_step(repo, unchecked, monkeyp
     assert json.loads(out.splitlines()[-1]) == {"flow_session": flow_id, "state": "completed"}
 
 
+def test_a_failing_start_report_never_stops_the_flow(repo, unchecked):
+    """`on_started` is best-effort: a closed stderr (`... 2>&1 | head -1`) cannot fail a flow."""
+    import asyncio
+
+    from garuda.core.sessions import SessionStore
+    from garuda.flows.service import FlowExecutionService
+
+    calls = []
+
+    def broken(flow_session):
+        calls.append(flow_session)
+        raise BrokenPipeError("stderr closed")
+
+    service = FlowExecutionService(SessionStore())
+    service.on_started = broken
+    outcome = asyncio.run(service.run("pb", "ship it", str(repo)))
+    assert outcome.flow.stopped is None
+    assert calls == [outcome.flow.flow_session]
+    assert [r["status"] for r in outcome.flow.receipts] == ["done", "done"]
+    assert SessionStore().load_meta(outcome.flow.flow_session)["flow_state"] == "completed"
+
+
 def test_a_refused_flow_says_nothing_started(repo, unchecked, monkeypatch, capsys):
     code, out, err = _cli(monkeypatch, capsys, "flow", "run", "nope", "-t", "ship it",
                           "--workspace", str(repo))
