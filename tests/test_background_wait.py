@@ -3,6 +3,7 @@ command timeouts that keep their partial output."""
 
 import asyncio
 import os
+import shutil
 import sys
 import time
 from pathlib import Path
@@ -225,6 +226,7 @@ def _fake_docker(tmp_path: Path, monkeypatch, body: str) -> None:
     monkeypatch.setenv("PATH", f"{cli.parent}{os.pathsep}{os.environ['PATH']}")
 
 
+@pytest.mark.skipif(shutil.which("timeout") is None, reason="needs coreutils timeout")
 async def test_docker_in_container_timeout_keeps_partial_output(tmp_path, monkeypatch):
     from garuda.workspace.docker import DockerEnvironment
 
