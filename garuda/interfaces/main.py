@@ -1536,6 +1536,14 @@ def _accept_session(args, session_id: str | None) -> None:
         print(f"[garuda] verification: {verification['status']}"
               + (f" ({verification['authority']})" if verification.get("authority") else "")
               + (f" [{verification['code']}]" if verification.get("code") else ""), file=out)
+        try:
+            receipts = store.load_meta(session_id).get("acceptance_receipts") or []
+        except Exception:
+            receipts = []
+        for receipt in receipts:  # a check that never ran says why (e.g. no Docker)
+            if isinstance(receipt, dict) and receipt.get("status") == "refused":
+                code = f"{receipt['code']}: " if receipt.get("code") else ""
+                print(f"[garuda] check refused: {code}{receipt.get('reason', '')}", file=out)
 
 
 def _save_external_trajectory(args, session_id: str) -> None:

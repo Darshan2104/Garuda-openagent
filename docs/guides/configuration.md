@@ -830,7 +830,10 @@ checks:
 
 - `run` is a shell string or an argument list; `cwd` is a path inside the
   repository; `env` maps names to strings. `mode` is `host` (the default) or
-  `docker`, but a `docker` check is skipped: it has no backend yet.
+  `docker`: a `docker` check runs in a container from `image` (default
+  `python:3.12-slim`, never pulled) with the workspace mounted read-only at
+  `/workspace` and no network. Without Docker or the image it is refused,
+  never passed.
 - They run after `garuda run` sessions and after `garuda flow run`, beside any
   `--check COMMAND` you pass, and an identical check runs once. A flow with
   checks is a checked flow: it verifies on Linux only and refuses parallel

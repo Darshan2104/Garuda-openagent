@@ -30,6 +30,7 @@ from garuda.core.permissions import DelegatedPermissionEngine, PermissionEngine
 from garuda.core.sessions import SessionStore
 from garuda.interfaces.run_guard import WorkspaceLeaseGuard
 from garuda.workspace.lease import LeaseError, LeaseStore
+from tests import fake_docker
 
 linux = pytest.mark.skipif(sys.platform != "linux", reason="Linux acceptance supervision")
 
@@ -209,17 +210,91 @@ async def test_actual_check_ceiling_refuses_before_a_child_launch(case, ceiling)
     assert not marker.exists()
 
 
+def _runs(log):
+    return [argv for argv in fake_docker.calls(log) if argv[0] == "run"]
+
+
 @linux
 @pytest.mark.asyncio
-async def test_docker_check_is_unavailable_without_host_fallback(case):
+async def test_docker_check_runs_supervised_in_a_container_not_skipped(case, monkeypatch):
+    """A flow's `mode: docker` check used to come back `skipped` with nothing run."""
     root, store, owner, context = case
+    log = fake_docker.install(root / "bin", monkeypatch)
+    permissions = PermissionEngine(mode="auto")
+    marker = root / "launched"
+    script = (f"import os;open({str(marker)!r},'w').write(os.getcwd());"
+              "print(os.environ['FAKE_IMAGE'], os.environ['CHECK_VAR'])")
+    request = _request([_python(script, mode="docker", env=(("CHECK_VAR", "v1"),)),
+                        _python("raise SystemExit(4)", mode="docker", image="my-checks:1")],
+                       permissions)
+    result = await AcceptanceRunner(store).run(request, context, owner, permissions)
+    passed, failed = result.receipts
+    assert passed["status"] == "passed" and passed["mode"] == "docker"
+    assert passed["image"] == "python:3.12-slim"
+    assert "python:3.12-slim v1" in passed["output_tail"]
+    assert failed["status"] == "failed" and failed["exit_code"] == 4
+    assert failed["image"] == "my-checks:1"
+    assert result.verification["status"] == "failed"
+    assert marker.read_text() == context.workspace
+    argv = _runs(log)[0]
+    for flag in (["--network", "none"], ["--pull", "never"], ["--read-only"],
+                 ["-v", f"{context.workspace}:/workspace:ro"], ["-w", "/workspace"],
+                 ["-e", "CHECK_VAR=v1"]):
+        assert any(argv[i:i + len(flag)] == flag for i in range(len(argv))), flag
+    # The terminal records hold the docker receipts and still validate.
+    directory = store.session_dir(context.parent_id) / f"acceptance-{context.phase_id}"
+    records = [json.loads(path.read_text()) for path in directory.glob("receipt-*.json")]
+    assert sorted(r["result"]["image"] for r in records) == ["my-checks:1", "python:3.12-slim"]
+    for record in records:
+        assert (await AcceptanceRunner(store).reconcile(record["binding"]))["classification"] == "terminal"
+
+
+@linux
+@pytest.mark.asyncio
+async def test_docker_check_without_its_image_is_refused_unlaunched(case, monkeypatch):
+    root, store, owner, context = case
+    log = fake_docker.install(root / "bin", monkeypatch)
     permissions = PermissionEngine(mode="auto")
     marker = root / "forbidden"
-    request = _request([_python(f"open({str(marker)!r},'w').close()", mode="docker")], permissions)
+    request = _request([_python(f"open({str(marker)!r},'w').close()", mode="docker",
+                                image="missing:1")], permissions)
     result = await AcceptanceRunner(store).run(request, context, owner, permissions)
     assert result.verification["status"] == "unavailable"
-    assert result.receipts[0]["status"] == "skipped"
-    assert not marker.exists()
+    (receipt,) = result.receipts
+    assert receipt["status"] == "refused"
+    assert receipt["code"] == "verification.docker_image_missing"
+    assert not marker.exists() and not _runs(log)
+
+
+@linux
+@pytest.mark.asyncio
+async def test_timed_out_docker_check_removes_its_container(case, monkeypatch):
+    root, store, owner, context = case
+    log = fake_docker.install(root / "bin", monkeypatch)
+    permissions = PermissionEngine(mode="auto")
+    request = _request([_python("import time; time.sleep(30)", mode="docker")], permissions,
+                       timeout=1)
+    result = await AcceptanceRunner(store).run(request, context, owner, permissions)
+    assert result.receipts[0]["status"] == "failed"
+    assert result.receipts[0]["reason"] == "timed out"
+    (argv,) = _runs(log)
+    assert ["rm", "--force", argv[argv.index("--name") + 1]] in fake_docker.calls(log)
+
+
+@linux
+@pytest.mark.asyncio
+@pytest.mark.skipif(not fake_docker.real_image_available(),
+                    reason=f"needs Docker and a local {fake_docker.LOCAL_IMAGE} image")
+async def test_real_docker_check_runs_supervised(case):
+    root, store, owner, context = case
+    permissions = PermissionEngine(mode="auto")
+    check = FrozenCheck("test -d .git && test \"$(pwd)\" = /workspace && ! touch x 2>/dev/null",
+                        "user-request", mode="docker", image=fake_docker.LOCAL_IMAGE)
+    result = await AcceptanceRunner(store).run(_request([check], permissions, timeout=15),
+                                               context, owner, permissions)
+    assert result.receipts[0]["status"] == "passed", result.receipts
+    assert result.verification["status"] == "passed"
+    assert not (Path(context.workspace) / "x").exists()
 
 
 @linux

@@ -578,7 +578,7 @@ def _flow(value, path) -> dict:
 def _check(value, path) -> dict:
     if isinstance(value, str):
         return {"run": _str(value, path)}
-    data = _mapping(value, path, ("run", "cwd", "env", "mode"))
+    data = _mapping(value, path, ("run", "cwd", "env", "mode", "image"))
     run = data.get("run")
     if isinstance(run, list):
         out: dict[str, Any] = {"run": _strs(run, f"{path}.run")}
@@ -598,6 +598,14 @@ def _check(value, path) -> dict:
         out["env"] = {k: _str(v, f"{path}.env.{k}") for k, v in env.items()}
     if "mode" in data:
         out["mode"] = _choice(data["mode"], f"{path}.mode", ("host", "docker"))
+    if "image" in data:
+        # The image a `mode: docker` check runs in; a host check has no image.
+        if out.get("mode") != "docker":
+            _fail(f"{path}.image", "applies only to a check with `mode: docker`")
+        image = _str(data["image"], f"{path}.image")
+        if image.startswith("-") or any(c.isspace() for c in image):
+            _fail(f"{path}.image", "must be a Docker image reference")
+        out["image"] = image
     return out
 
 
@@ -775,7 +783,8 @@ def _is_subsequence(part: list, whole: list) -> bool:
 def _check_key(check: dict) -> tuple:
     run = check["run"]
     return (tuple(run) if isinstance(run, list) else run, check.get("cwd", "."),
-            tuple(sorted((check.get("env") or {}).items())), check.get("mode", "host"))
+            tuple(sorted((check.get("env") or {}).items())), check.get("mode", "host"),
+            check.get("image"))
 
 
 def _check_project_ceiling(path: str, wanted: str | None, ceiling: str) -> None:
