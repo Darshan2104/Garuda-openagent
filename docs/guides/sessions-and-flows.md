@@ -5,8 +5,14 @@ after another on one task (for example a planner, then a coder, then an
 independent reviewer), each as its own session, in one workspace that nothing
 else can touch while the flow runs.
 
-For copy-ready recipes, see [Level 4 · Run work in parallel](../use-cases/parallel.md)
-and [Level 5 · Build a team of roles](../use-cases/teams.md).
+This guide explains how sessions and flows behave: what is recorded, how a
+flow passes work between steps, and how stopped or crashed flows are resumed.
+It is a reference for when you need the exact rules. For copy-ready recipes,
+see [Level 4 · Run work in parallel](../use-cases/parallel.md) and
+[Level 5 · Build a team of roles](../use-cases/teams.md).
+
+**Before you start:** flows need roles in your `garuda.yaml`
+([Before you start: roles](#before-you-start-roles)).
 
 ## Sessions
 
@@ -1188,44 +1194,21 @@ enablement, when a step stopped on a usage limit:
 
 Recovery does not enroll flows that were already stopped when you enabled it.
 
-The scheduler checks at minute 27 each hour and dispatches at most one flow per
-tick. A Codex dispatch requires the same account and exact admitted Codex CLI version
-(`0.159.3` or `0.163.0`), an affirmative ordinary-use result, and every reported
-quota window below exhaustion. A reset time is only a hint: a weekly cap can
-still keep the flow waiting after a shorter window resets. Missing or
-temporarily unavailable quota evidence keeps the flow `waiting-for-quota` with
-a visible reason and next check. Quota is checked again after a dispatch claim;
-if it was consumed in that race, the flow returns to waiting. Changed account
-or version identity, configuration/source identity, workspace, receipt, or
-ownership evidence blocks continuation rather than guessing.
-
-Quota-managed execution uses the same official Codex CLI as the probe through
-the proved `codex-acp` 2.1.1 adapter's `CODEX_PATH` option. Both use the same
-restricted environment; ambient `CODEX_HOME` is not inherited. Availability is
-checked again after step preparation and immediately before each ACP prompt.
-
-Recovery resumes from immutable receipts and the current workspace. Completed
-steps and edits remain in place. If quota stopped a reviewer, the pending
-reviewer continues without rerunning the completed coder; prior findings and
-the existing review-round budget remain in force. The continuation receives
-saved flow and workspace context, not the terminal's hidden model state. Garuda
-does not replay the transcript or completed shell actions.
-
-Use `garuda recovery status` for the JSON schedule and continuation records.
-The schedule's `enabled` field records operator configuration; `installed`
-requires the exact cron entry for that private root and an owner-only executable
-regular wrapper. Missing or mismatched installation has a `reason`; a single
-pair of Garuda comments does not establish readiness. These checks do not run
-the wrapper or verify interpreter availability. Enablement is published only
-after installation readback succeeds, and a failed write or readback leaves
-recovery disabled. Crontab OS errors are shown by the CLI.
-`garuda flow show FLOW_ID` and the dashboard's flow detail show the state,
-reason, and next check. `garuda recovery cancel FLOW_ID` cancels a continuation
-only while it is pending. The shared session Stop path, including `garuda
-sessions cancel FLOW_ID`, revokes the same pending record. `garuda recovery
-disable` disables future automatic dispatch and removes the marked cron entry;
-it does not signal a flow already running. A lost dispatch owner becomes
-`uncertain` and is never automatically replayed.
+A tick runs at minute 27 of each hour and dispatches at most one flow. A Codex
+continuation needs a fresh official quota read for the same account and an
+admitted Codex CLI version; missing or temporarily unavailable evidence keeps
+the flow `waiting-for-quota` with a visible reason, and changed account,
+configuration, workspace or receipt evidence blocks it rather than guessing.
+Recovery resumes from immutable receipts and the current workspace: completed
+steps and edits stay in place, a quota-stopped reviewer continues without
+rerunning its coder, and no transcript or shell action is replayed.
+`garuda flow show FLOW_ID` and the dashboard's flow detail show the recovery
+state, reason and next check; `garuda recovery status` prints the schedule
+and continuations as JSON, and `garuda recovery cancel FLOW_ID` (or
+`garuda sessions cancel FLOW_ID`) revokes a pending continuation. The
+[automation recipe](../use-cases/automate.md#continue-quota-stopped-codex-and-claude-flows)
+has the full eligibility rules, `tick_health`, cancellation and cron-host
+limitations.
 
 Automatic quota recovery does not support standalone `chat` or `run` sessions,
 checked or dashboard-owned flows, parallel groups, or steps with `retries` (a
@@ -1233,9 +1216,7 @@ checked flow waits out a Claude limit itself:
 [Usage limits in checked flows](#usage-limits-in-checked-flows)).
 If recovery is enabled, owned/check-protected/dashboard
 flows, parallel flows and flows with `retries` publish an `unsupported` recovery reason in `flow show` and the
-web flow detail rather than silently enrolling. See the
-[automation recipe](../use-cases/automate.md#continue-quota-stopped-codex-and-claude-flows)
-for setup, manual ticks, cancellation, and cron-host limitations.
+web flow detail rather than silently enrolling.
 
 ### Current limitations
 
@@ -1319,3 +1300,10 @@ changing while the snapshot is taken, is refused with
 whose agent requires a final-output schema or a completion check can't answer
 a read-only question and is refused (`consult.target_unavailable`). This
 read-only profile is a guardrail, not a sandbox boundary.
+
+## Next steps
+
+- [Level 5 · Build a team of roles](../use-cases/teams.md): set up roles and run your first plan → build → review flow.
+- [Run a flow in its own worktree](../use-cases/parallel.md#run-a-flow-in-its-own-worktree): checkpoints, rollback and a checked merge.
+- [Web dashboard](web-dashboard.md#flows): start, watch and resume flows from the browser.
+- [Troubleshooting](../reference/troubleshooting.md#flow-step-stops): what each flow stop code means.

@@ -882,7 +882,8 @@ garuda run --load-project-tools -t "How many words are in README.md?"
 - Project hooks follow the same rule, with `trust_project_hooks: true`. See
   [Safety → trusted configuration](../guides/safety-and-workspaces.md#trusted-configuration-and-executable-extensions).
 
----
+## Next steps
 
-**Next:** run several tasks at once in
-[Level 4 · Run work in parallel](parallel.md).
+- [Level 4 · Run work in parallel](parallel.md): run several tasks at once.
+- [Agents guide](../guides/agents.md): every field of an agent definition.
+- [Level 5 · Build a team of roles](teams.md): put your agents on roles and flows.

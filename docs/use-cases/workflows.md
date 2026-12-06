@@ -1,10 +1,24 @@
 # Ready-to-use workflows
 
 Garuda Starters package five common journeys around the roles, flows, checks,
-sessions and workspace controls you already configure. They use your configured
+sessions and workspace controls you already configure, so you get a real result
+without writing a flow. This page is for anyone with roles set up, on
+subscription harnesses or the native loop. Starters use your configured
 harnesses and models. Preview shows the effective bindings, readiness, supplied
 sources, review policy and the exact quoted equivalent Garuda command; starting
-work is always explicit. Starters do not require OpenRig.
+work is always explicit.
+
+| Starter | Runs | Changes files? |
+|---|---|---|
+| `ask-role` | One no-edits role run (default: `reviewer`) | No |
+| `plan-change` | The `plan-only` flow: scout → planner | No |
+| `plan-feedback` | The `plan-only` flow, from feedback | No |
+| `build-review` | `plan-build-review` (or `pair` with a selected plan) | Yes |
+| `run-with-role` | One role run (default: `coder`), optionally checked | Yes |
+
+**Before you start:** log in to at least one harness with its own CLI (or
+configure a native provider), then let `garuda init` propose your roles; see
+[Set up and try the reconnect example](#set-up-and-try-the-reconnect-example).
 
 ## Preview or start in the dashboard
 
@@ -374,3 +388,9 @@ An ACP specialist requires Docker and a user-configured confinement image.
 Its adapter may be installed only inside the image. The parent verifies the
 read-only source mount and owns the container until removal is proved; no host
 runtime or host vendor credentials are substituted.
+
+## Next steps
+
+- [Worked example: Codex and Claude](codex-and-claude.md): every starter run on subscription logins, with results.
+- [Write your own flow](teams.md#write-your-own-flow): change or add flows in `garuda.yaml`.
+- [Web dashboard → Starters](../guides/web-dashboard.md#starters): preview and start from the browser.

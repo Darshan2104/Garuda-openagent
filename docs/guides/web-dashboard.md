@@ -1,8 +1,14 @@
 # Web dashboard
 
 `garuda web` serves a local dashboard for watching sessions, answering
-approvals, previewing Starters, checking usage and setup, and talking to the
-native Garuda agent.
+approvals, previewing Starters, starting and resuming flows, checking usage and
+setup, and talking to the native Garuda agent. This guide walks through each
+page and what it shows, then documents the HTTP API and safety model for
+anyone scripting against it.
+
+**Before you start:** Garuda is installed
+([Install and first run](getting-started.md)); flows and role runs need roles
+in your `garuda.yaml`, and Chat needs a provider API key.
 
 !!! abstract "At a glance"
     - Binds to loopback only, generates a capability token, validates `Host`
@@ -1197,3 +1203,10 @@ Closing a chat cancels and waits for its active turn before closing the
 session, capturing final workspace evidence and releasing the workspace.
 Cancellation of the close request does not abandon this cleanup; another chat
 cannot acquire the workspace while the previous turn is still settling.
+
+## Next steps
+
+- [Watch it all in the dashboard](../use-cases/parallel.md#watch-it-all-in-the-dashboard): a short tour of the pages.
+- [Ready-to-use workflows](../use-cases/workflows.md#preview-or-start-in-the-dashboard): preview or start a Starter.
+- [Sessions and flows](sessions-and-flows.md): what the session and flow pages are showing.
+- [Safety and workspaces](safety-and-workspaces.md): choose a workspace boundary before allowing write mode.

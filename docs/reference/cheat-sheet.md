@@ -1,6 +1,8 @@
 # Cheat sheet
 
-Everyday commands, ready to copy. Run them from your project directory, or add
+Everyday commands, ready to copy, for when Garuda is installed and you know
+what you want to run (new to Garuda? start with the
+[Quickstart](../overview/quickstart.md)). Run them from your project directory, or add
 `--workspace /path/to/project`. Every flag here is checked against the real
 CLI in CI; the [CLI reference](cli.md) has every flag and its default.
 
@@ -256,8 +258,9 @@ Replace `SESSION` with a full ID or a name from that project. Drop `--preview`
 only when ready to start; results and previews never start follow-up work.
 Review and acceptance verification are separate. Flow verification is
 candidate-bound on supported Linux flows; role `--check` uses its existing
-acceptance receipts. In a Linux write-mode dashboard, flow-kind starter previews
-may also expose **Start flow**, **Start run** or **Ask role**; unsupported run options remain copy-only.
+acceptance receipts. In a Linux write-mode dashboard, a ready starter preview
+may also expose **Start flow** (flow starters), **Start run** (`run-with-role`) or
+**Ask role** (`ask-role`); unsupported run options remain copy-only.
 
 The packaged example command creates a new standalone repository:
 `garuda starter example reconnect ./garuda-reconnect-example`.
@@ -282,3 +285,9 @@ The packaged example command creates a new standalone repository:
 | `~/.agent/sessions/<id>/` | Saved sessions (events, approvals, `worker.log`) |
 | `~/.agent/worktrees/` | Worktrees of `--isolation worktree` sessions |
 | `~/.agent/usage/` | The usage ledger, one file per month |
+
+## Next steps
+
+- [Feature index](features.md): every feature, whether it needs the native loop or a harness, and where it is demonstrated.
+- [CLI reference](cli.md): every flag and its default.
+- [Troubleshooting](troubleshooting.md): what an error or stop code means and what to do.

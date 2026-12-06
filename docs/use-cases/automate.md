@@ -862,7 +862,8 @@ turn outcome, including failure or cancellation. The held conversation owns
 one session event span, so a multi-turn chat can pass recovery audit and resume
 through `SoftwareAgent.run(..., resume=SESSION_ID)`.
 
----
+## Next steps
 
-**Next:** use external harnesses, handoffs, and routing in
-[Level 7 · Advanced](advanced.md).
+- [Level 7 · Advanced](advanced.md): external harnesses, handoffs and routing.
+- [Continue quota-stopped flows](#continue-quota-stopped-codex-and-claude-flows): unattended flows on subscriptions.
+- [Cheat sheet](../reference/cheat-sheet.md): every command on one page.

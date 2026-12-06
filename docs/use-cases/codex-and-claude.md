@@ -21,9 +21,11 @@ Install the adapter versions on which Garuda has proven it can set a role's
 model, effort and [harness mode](../guides/configuration.md#a-roles-harness-mode).
 Codex ACP 2.9.0 offers `gpt-6.2-sol`. Version 2.1.1 remains proven for role
 options and is the only Codex adapter with proof for quota-bound recovery and
-consult forwarding. Claude Code adapter 0.110.1 is also proven for role
-options and offers Haiku 5.5 with effort levels and `auto`; this walkthrough ran
-on 0.85.0. Garuda refuses explicit role options on unproven versions before
+consult forwarding, so install `codex-acp@2.1.1` instead if you want flows
+to [continue after a quota reset](automate.md#continue-quota-stopped-codex-and-claude-flows)
+(this walkthrough ran on 2.1.1). Claude Code adapter 0.110.1 is also proven for
+role options and offers Haiku 5.5 with effort levels and `auto`; this
+walkthrough ran on 0.85.0. Garuda refuses explicit role options on unproven versions before
 prompting (`role.options_unproven`).
 
 ```bash
@@ -411,9 +413,12 @@ garuda flow show FLOW_ID
 garuda flow resume FLOW_ID
 ```
 
-A resume continues after the last finished step and never runs a step again. A
-reviewed step counts as finished only when its review approved it. Otherwise
-the resume stops with `flow.review_unresolved`, and you start a new flow.
+A resume continues after the last finished step and never replays a step
+blind. A reviewed step counts as finished only when its review approved it;
+an unresolved review stops the resume with `flow.review_unresolved`, and you
+start a new flow. What a resume may run again (a step stopped by a limit, a
+checked flow's interrupted step) is in
+[Run a plan → build → review flow](teams.md#run-a-plan-build-review-flow).
 
 **When a subscription limit stops a step.** A Claude step that hits its usage
 limit stops the flow with `flow.quota_wait` and records the reset Claude
@@ -469,7 +474,15 @@ and merges it into your branch. See
 - **Asking modes need someone to answer.** In a flow or headless run, every
   request is denied. Codex then ends its turn, and the step fails with the
   denied action named.
-- **Linux only:** acceptance checks (`--check`), starting flows from the
-  dashboard, background runs and worktree isolation.
+- **Linux only:** acceptance checks on a flow (`garuda flow run … --check`;
+  elsewhere it refuses with `flow.verification_unavailable` before any step) and starting flows, background
+  runs or worktrees from the dashboard. The CLI's `--bg` and
+  `--isolation worktree` work on macOS too.
 - **Not available with subscriptions alone:** recipes run native agents, and
   consults are started by native roles. Both need a configured native model.
+
+## Next steps
+
+- [Write your own flow](teams.md#write-your-own-flow): every flow and step option.
+- [Ready-to-use workflows](workflows.md): what each starter does and needs.
+- [Continue quota-stopped flows](automate.md#continue-quota-stopped-codex-and-claude-flows): resume after a subscription limit, unattended.

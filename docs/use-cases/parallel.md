@@ -459,7 +459,8 @@ garuda sessions show latest --json
   so you know whether the tool detail above can be there; `null` for a session
   recorded before Garuda kept it.
 
----
+## Next steps
 
-**Next:** give each kind of work its own model and harness in
-[Level 5 · Build a team of roles](teams.md).
+- [Level 5 · Build a team of roles](teams.md): give each kind of work its own harness and model.
+- [Sessions and flows](../guides/sessions-and-flows.md): worktree sessions, merges and recovery in depth.
+- [Web dashboard](../guides/web-dashboard.md): everything the dashboard shows.

@@ -1,8 +1,10 @@
 # Safety and workspaces
 
-Garuda has several controls, and they don't give the same guarantee. Choose the
-workspace boundary first, then the run and permission modes for behavior inside
-it.
+This page is for anyone deciding where Garuda may run commands and what it may
+change: which workspace kind, isolation, run mode and permission mode to pick,
+and what each one does and does not guarantee. Garuda has several controls, and
+they don't give the same guarantee. Choose the workspace boundary first, then
+the run and permission modes for behavior inside it.
 
 !!! abstract "At a glance"
     - **Docker is the isolation boundary** Garuda documents for untrusted
@@ -488,3 +490,10 @@ The no-edits manifest also follows a linked checkout's resolved Git
 administrative and common directories. It checks the active HEAD and staged
 entries plus shared refs, hooks and configuration. An unresolved Git pointer
 means attribution is unknown; it cannot report an unchanged workspace.
+
+## Next steps
+
+- [Change code safely](../use-cases/change-code.md#run-untrusted-code-in-docker): Docker and OS-sandbox runs, step by step.
+- [External harnesses](external-harnesses.md): what Garuda does and does not control inside Claude Code, Codex and other harnesses.
+- [Sessions and flows](sessions-and-flows.md#worktree-sessions): worktree sessions, checked merges and flow checkpoints.
+- [Configuration](configuration.md#permissions-and-hooks): permission rules and hooks in settings.
