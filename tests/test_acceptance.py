@@ -210,6 +210,96 @@ def test_a_timed_out_docker_check_fails_and_removes_its_container(ws, tmp_path, 
     assert ["rm", "--force", name] in fake_docker.calls(log)
 
 
+def _label(argv, key):
+    values = [argv[i + 1] for i in range(len(argv) - 1) if argv[i] == "--label"]
+    return next(value.split("=", 1)[1] for value in values if value.split("=", 1)[0] == key)
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="process identities are proved on Linux")
+def test_a_docker_check_container_names_its_session_and_garuda_process(ws, tmp_path, monkeypatch):
+    """A crash used to leave an unlabelled container nothing could tell was orphaned."""
+    from garuda.runtime.recovery import _process_identity
+
+    log = fake_docker.install(tmp_path / "bin", monkeypatch)
+    store, sid = _session(ws)
+    ac.accept(store, sid, ws, [(_check("true", mode="docker"), "user-config")])
+    (run,) = [argv for argv in fake_docker.calls(log) if argv[0] == "run"]
+    assert "--rm" in run
+    assert _label(run, "garuda.check") == sid
+    assert _label(run, "garuda.check.pid") == str(os.getpid())
+    assert _label(run, "garuda.check.identity") == _process_identity(os.getpid())
+    assert _label(run, "garuda.check.host") == ac._host_tag() != ""
+
+
+def _dead_process() -> dict:
+    from garuda.runtime.recovery import _process_identity
+
+    child = subprocess.Popen(["sleep", "30"])
+    identity = _process_identity(child.pid)
+    child.kill()
+    child.wait()
+    return {"pid": str(child.pid), "identity": identity}
+
+
+def _labels(session, owner, host=None):
+    return {"garuda.check": session, "garuda.check.pid": owner["pid"],
+            "garuda.check.identity": owner["identity"],
+            "garuda.check.host": host if host is not None else ac._host_tag()}
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="process identities are proved on Linux")
+def test_recover_removes_a_crashed_checks_container_and_never_a_live_ones(
+        ws, tmp_path, monkeypatch):
+    """A container of a Garuda killed mid-check kept running after `runtime recover`."""
+    from garuda.runtime.recovery import _process_identity, recover
+
+    bin_dir = tmp_path / "bin"
+    log = fake_docker.install(bin_dir, monkeypatch)
+    store, sid = _session(ws)
+    dead = _dead_process()
+    live = {"pid": str(os.getpid()), "identity": _process_identity(os.getpid())}
+    fake_docker.add_container(bin_dir, "garuda-check-orphan", _labels(sid, dead))
+    fake_docker.add_container(bin_dir, "garuda-check-running", _labels(sid, live))
+    fake_docker.add_container(bin_dir, "garuda-check-elsewhere", _labels(sid, dead, "other-host"))
+    fake_docker.add_container(bin_dir, "garuda-check-other", _labels("another-session", dead))
+    fake_docker.add_container(bin_dir, "not-a-check", _labels(sid, dead))
+
+    report = recover(store, sid, release_dead_owner=True)
+
+    assert fake_docker.containers(bin_dir) == [
+        "garuda-check-running", "garuda-check-elsewhere", "garuda-check-other", "not-a-check"]
+    assert any("removed leftover check container garuda-check-orphan" in note
+               for note in report.notes), report.notes
+    assert any("kept check container garuda-check-running" in note for note in report.notes)
+    assert ["container", "ls", "--all", "--quiet", "--no-trunc",
+            "--filter", f"label=garuda.check={sid}"] in fake_docker.calls(log)
+    # The whole-host sweep removes the other session's orphan too, still never a live one.
+    ac.remove_orphaned_check_containers()
+    assert fake_docker.containers(bin_dir) == [
+        "garuda-check-running", "garuda-check-elsewhere", "not-a-check"]
+
+
+def test_an_unanswering_docker_leaves_check_containers_with_a_note(ws, tmp_path, monkeypatch):
+    fake_docker.install(tmp_path / "bin", monkeypatch)
+    (tmp_path / "bin" / "docker").write_text("#!/bin/sh\necho 'Cannot connect' >&2\nexit 1\n")
+    (note,) = ac.remove_orphaned_check_containers("s")
+    assert "not inspected" in note and "Cannot connect" in note
+
+
+@pytest.mark.parametrize("image, code", [
+    ("missing:1", ac.DOCKER_IMAGE_MISSING), ("down:1", ac.DOCKER_UNAVAILABLE)])
+def test_docker_checks_refusal_names_the_missing_docker_or_image(tmp_path, monkeypatch, image, code):
+    fake_docker.install(tmp_path / "bin", monkeypatch)
+    checks = [(_check("true"), "user-config"), (_check("true", mode="docker"), "user-config"),
+              (_check("true", mode="docker", image=image), "trusted-project"),
+              (_check("true", mode="docker", image="missing:never"), "agent-suggested")]
+    images = ac.docker_check_images(checks)
+    assert images == [ac.DEFAULT_CHECK_IMAGE, image]
+    refused = ac.docker_checks_refusal(images)
+    assert refused[0] == code and "nothing was started" in refused[1]
+    assert ac.docker_checks_refusal([ac.DEFAULT_CHECK_IMAGE]) is None
+
+
 def test_docker_check_config_keys():
     from garuda.config import garuda_yaml as gy
 
@@ -239,6 +329,47 @@ def test_real_docker_check_is_confined_and_judged_like_a_host_check(ws):
     assert wrote["status"] == "failed", wrote
     assert "Read-only file system" in wrote["output_tail"]
     assert (ws / "a.txt").read_text() == "a\n"
+
+
+@pytest.mark.skipif(sys.platform != "linux" or not fake_docker.real_image_available(),
+                    reason=f"needs Linux, Docker and a local {fake_docker.LOCAL_IMAGE} image")
+def test_real_docker_check_container_of_a_killed_garuda_is_removed_by_the_sweep(ws):
+    """SIGKILL mid-check: the container keeps running until the sweep removes it."""
+    import signal
+    import time
+
+    session = f"leak-{uuid.uuid4().hex}"
+    docker = shutil.which("docker")
+
+    def listed():
+        return subprocess.run(
+            [docker, "container", "ls", "--all", "--quiet", "--filter",
+             f"label=garuda.check={session}"], capture_output=True, text=True,
+            timeout=30).stdout.split()
+
+    script = ("import sys; from garuda.core import acceptance as ac; "
+              "ac.run_check({'run': 'sleep 300', 'mode': 'docker', 'image': sys.argv[2]}, "
+              "'user-request', sys.argv[1], [], session_id=sys.argv[3])")
+    child = subprocess.Popen([sys.executable, "-c", script, str(ws), fake_docker.LOCAL_IMAGE,
+                              session], cwd=Path(__file__).resolve().parents[1],
+                             start_new_session=True)
+    try:
+        deadline = time.time() + 60
+        while not listed() and time.time() < deadline:
+            time.sleep(0.5)
+        assert listed(), "the check container never started"
+        os.kill(child.pid, signal.SIGKILL)  # Garuda dies; its check container does not
+        child.wait()
+        time.sleep(1)
+        assert listed(), "the container was expected to outlive the killed Garuda"
+        notes = ac.remove_orphaned_check_containers(session)
+        assert any("removed leftover check container garuda-check-" in note for note in notes), notes
+        assert listed() == []
+    finally:
+        if child.poll() is None:
+            child.kill()
+        for identity in listed():
+            subprocess.run([docker, "rm", "--force", identity], capture_output=True, timeout=60)
 
 
 def test_output_is_bounded_and_redacted(ws):

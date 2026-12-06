@@ -35,6 +35,12 @@ pulls it. The same timeout, output capture and before/after fingerprint rule
 apply. When Docker or the image is missing the check is ``refused`` with
 ``verification.docker_unavailable`` or ``verification.docker_image_missing``
 and never launched. A check that is not run never counts towards ``passed``.
+
+A docker check's container is labelled with its session and with the Garuda
+process that launched it (pid, start identity, host). ``--rm`` removes it once
+its command exits; if that process dies first (a crash, SIGKILL),
+:func:`remove_orphaned_check_containers` (run by ``garuda runtime recover``)
+removes it once the process is proved gone, never while it runs.
 """
 
 from __future__ import annotations
@@ -60,6 +66,11 @@ OUTPUT_TAIL = 2000
 DEFAULT_CHECK_IMAGE = "python:3.12-slim"
 DOCKER_UNAVAILABLE = "verification.docker_unavailable"
 DOCKER_IMAGE_MISSING = "verification.docker_image_missing"
+#: Every docker check container carries ``garuda.check=<session id>`` (a flow's
+#: checks: the flow session) and the ``.pid``, ``.identity`` and ``.host`` of the
+#: Garuda process that launched it and awaits its result.
+CHECK_LABEL = "garuda.check"
+CHECK_CONTAINER_PREFIX = "garuda-check-"
 
 #: First command word -> the test-infrastructure files its result depends on.
 INFRA = {
@@ -188,14 +199,135 @@ def check_user() -> tuple[int, int]:
 
 
 def container_name() -> str:
-    return f"garuda-check-{uuid.uuid4().hex}"
+    return f"{CHECK_CONTAINER_PREFIX}{uuid.uuid4().hex}"
+
+
+def _host_tag() -> str:
+    """This process's host (boot, pid namespace, machine) as a label value; "" off Linux.
+
+    A pid says whether a process lives only on the host and pid namespace that
+    recorded it, so a container labelled elsewhere (a shared Docker daemon) is
+    never judged by a local pid.
+    """
+    from garuda.runtime.ownership import host_identity
+
+    host = host_identity()
+    if host is None:
+        return ""
+    return hashlib.sha256(json.dumps(host, sort_keys=True).encode()).hexdigest()[:32]
+
+
+def check_labels(session_id: str | None) -> list[str]:
+    """The ``--label`` argv of a docker check container: its session and the
+    Garuda process that launches it and waits for it (this one)."""
+    from garuda.runtime.recovery import _process_identity
+
+    pid = os.getpid()
+    try:
+        identity = _process_identity(pid) or "unknown"
+    except Exception:  # noqa: BLE001 - an unknown identity is never proved dead while live
+        identity = "unknown"
+    labels = {CHECK_LABEL: session_id or "", f"{CHECK_LABEL}.pid": str(pid),
+              f"{CHECK_LABEL}.identity": identity, f"{CHECK_LABEL}.host": _host_tag()}
+    return [part for key, value in labels.items() for part in ("--label", f"{key}={value}")]
+
+
+def remove_orphaned_check_containers(session_id: str | None = None, *,
+                                     liveness=None) -> list[str]:
+    """Remove docker check containers whose Garuda process is gone; returns notes.
+
+    Killing Garuda mid-check (a crash, SIGKILL) leaves the check's container
+    running until its command exits (``--rm`` only removes it then). Only a
+    container named ``garuda-check-*``, labelled by a process of this host
+    (boot, pid namespace, machine) whose pid and start identity prove it dead,
+    is removed. A container of a live process, or one that cannot be proved
+    gone, or of another host, is kept. ``session_id`` limits the sweep to that
+    session's checks (a flow's checks carry the flow session). Without Docker
+    there is nothing to remove; a Docker that does not answer is a note.
+    """
+    from garuda.workspace.confined_acp import _docker_env
+
+    if liveness is None:
+        from garuda.runtime.ownership import owner_liveness as liveness
+    docker = shutil.which("docker")
+    if docker is None:
+        return []
+
+    def call(*args):
+        return subprocess.run([docker, *args], capture_output=True, text=True, timeout=60,
+                              stdin=subprocess.DEVNULL, env=_docker_env())
+
+    selector = f"{CHECK_LABEL}={session_id}" if session_id else CHECK_LABEL
+    try:
+        listed = call("container", "ls", "--all", "--quiet", "--no-trunc",
+                      "--filter", f"label={selector}")
+        if listed.returncode != 0:
+            raise OSError(" ".join(listed.stderr.split())[-200:] or "docker container ls failed")
+        ids = listed.stdout.split()
+        if not ids:
+            return []
+        inspected = call("container", "inspect", *ids)
+        if inspected.returncode != 0:
+            raise OSError(" ".join(inspected.stderr.split())[-200:] or "docker inspect failed")
+        rows = json.loads(inspected.stdout)
+        if not isinstance(rows, list):
+            raise ValueError("docker inspect did not return a list")
+    except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
+        return [f"leftover docker check containers were not inspected: {exc}"]
+    host, notes = _host_tag(), []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        name = str(row.get("Name") or "").lstrip("/")
+        labels = (row.get("Config") or {}).get("Labels") or {}
+        if (not name.startswith(CHECK_CONTAINER_PREFIX) or not isinstance(labels, dict)
+                or not host or labels.get(f"{CHECK_LABEL}.host") != host):
+            continue  # not a check container, or launched where this host's pids say nothing
+        pid = labels.get(f"{CHECK_LABEL}.pid", "")
+        owner = {"pid": int(pid) if pid.isdigit() else 0,
+                 "identity": labels.get(f"{CHECK_LABEL}.identity")}
+        session = labels.get(CHECK_LABEL) or "unknown"
+        if owner["pid"] <= 1 or liveness(owner) is not False:
+            notes.append(f"kept check container {name} of session {session}: its Garuda "
+                         f"process (pid {pid}) is running or cannot be proved gone")
+            continue
+        try:
+            removed = call("rm", "--force", str(row.get("Id") or name)).returncode == 0
+        except (OSError, subprocess.TimeoutExpired):
+            removed = False
+        notes.append(f"removed leftover check container {name} of session {session}: its "
+                     f"Garuda process (pid {pid}) is gone" if removed else
+                     f"could not remove leftover check container {name} of session {session}; "
+                     f"run `docker rm -f {name}`")
+    return notes
+
+
+def docker_check_images(checks) -> list[str]:
+    """The images of the docker checks among ``(check, authority)`` pairs that
+    would run (an acceptance authority), each once."""
+    images = [check.get("image") or DEFAULT_CHECK_IMAGE for check, authority in checks
+              if authority in ACCEPTANCE and check.get("mode", "host") == "docker"]
+    return list(dict.fromkeys(images))
+
+
+def docker_checks_refusal(images) -> tuple[str, str] | None:
+    """Why docker checks with these images cannot run, as ``(code, reason)``; None
+    when they can. Asked before a run or flow starts, so a missing Docker or image
+    refuses before any agent spends quota; each check asks again when it runs."""
+    for image in dict.fromkeys(images):
+        refused = docker_preflight(image)
+        if refused is not None:
+            return refused[0], (f"a `mode: docker` check cannot run: {refused[1]}; "
+                                "nothing was started")
+    return None
 
 
 def docker_check_argv(run, image: str, workspace, *, workdir: str, env=None,
-                      name: str) -> list[str]:
+                      name: str, session_id: str | None = None) -> list[str]:
     """The ``docker run`` argv of a docker check: the C.8a read-only confinement
     (:func:`garuda.workspace.confined_acp.docker_argv`), named so a timed-out
-    container can be removed, never pulling, with no network."""
+    container can be removed, labelled (:func:`check_labels`) so one a crashed
+    Garuda left can be, never pulling, with no network."""
     from garuda.workspace.confined_acp import Confinement, docker_argv
 
     command = ["sh", "-c", run] if isinstance(run, str) else list(run)
@@ -204,7 +336,8 @@ def docker_check_argv(run, image: str, workspace, *, workdir: str, env=None,
     at = len(argv) - len(command) - 1  # the image; the check env comes last, so it wins
     argv[at:at] = [part for key, value in dict(env or {}).items()
                    for part in ("-e", f"{key}={value}")]
-    argv[2:2] = ["--name", name, "--pull", "never", "--network", "none"]
+    argv[2:2] = ["--name", name, *check_labels(session_id), "--pull", "never",
+                 "--network", "none"]
     return argv
 
 
@@ -217,7 +350,8 @@ def classify_docker(receipt: dict, image: str) -> dict:
     return receipt
 
 
-def _run_docker(check: dict, receipt: dict, root: Path, cwd: Path, changed, timeout) -> dict:
+def _run_docker(check: dict, receipt: dict, root: Path, cwd: Path, changed, timeout,
+                session_id: str | None = None) -> dict:
     from garuda.workspace.confined_acp import _docker_env, remove_container
 
     image = receipt["image"]
@@ -226,7 +360,7 @@ def _run_docker(check: dict, receipt: dict, root: Path, cwd: Path, changed, time
         return {**receipt, "status": "refused", "code": refused[0], "reason": refused[1]}
     name = container_name()
     argv = docker_check_argv(check["run"], image, root, workdir=container_cwd(root, cwd),
-                             env=check.get("env"), name=name)
+                             env=check.get("env"), name=name, session_id=session_id)
     before = fingerprint(root)
     try:
         result = subprocess.run(argv, capture_output=True, timeout=timeout,
@@ -246,8 +380,9 @@ def _run_docker(check: dict, receipt: dict, root: Path, cwd: Path, changed, time
 
 
 def run_check(check: dict, authority: str, workspace, changed: list[str], *,
-              timeout: float = 900.0) -> dict:
-    """Run one acceptance check and return its receipt."""
+              timeout: float = 900.0, session_id: str | None = None) -> dict:
+    """Run one acceptance check and return its receipt (``session_id`` labels a
+    docker check's container)."""
     root = Path(workspace).resolve()
     run = check["run"]
     receipt = {"run": run, "authority": authority, "cwd": check.get("cwd", "."),
@@ -262,7 +397,7 @@ def run_check(check: dict, authority: str, workspace, changed: list[str], *,
     if cwd != root and root not in cwd.parents:
         return {**receipt, "status": "refused", "reason": "cwd leaves the workspace"}
     if receipt["mode"] == "docker":
-        return _run_docker(check, receipt, root, cwd, changed, timeout)
+        return _run_docker(check, receipt, root, cwd, changed, timeout, session_id)
     before = fingerprint(root)
     env = {**os.environ, **(check.get("env") or {})}
     try:
@@ -307,7 +442,8 @@ def accept(store, session_id: str, workspace, checks: list[tuple[dict, str]], *,
     """
     meta = store.load_meta(session_id)
     changed = [str(p) for p in (meta.get("delta_changed") or [])]
-    receipts = [run_check(check, authority, workspace, changed, timeout=timeout)
+    receipts = [run_check(check, authority, workspace, changed, timeout=timeout,
+                          session_id=session_id)
                 for check, authority in checks]
     verification = verification_from(receipts)
 

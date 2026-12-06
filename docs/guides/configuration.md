@@ -832,8 +832,11 @@ checks:
   repository; `env` maps names to strings. `mode` is `host` (the default) or
   `docker`: a `docker` check runs in a container from `image` (default
   `python:3.12-slim`, never pulled) with the workspace mounted read-only at
-  `/workspace` and no network. Without Docker or the image it is refused,
-  never passed.
+  `/workspace` and no network. Without Docker or the image, `garuda run`,
+  `garuda flow run` and `garuda flow resume` refuse before any agent or step
+  starts (so no quota is spent); if Docker goes away mid-run the check is
+  refused, never passed. A check container left by a Garuda that was killed
+  mid-check is removed by `garuda runtime recover --session <id>`.
 - They run after `garuda run` sessions and after `garuda flow run`, beside any
   `--check COMMAND` you pass, and an identical check runs once. A flow with
   checks is a checked flow: it verifies on Linux only and refuses parallel

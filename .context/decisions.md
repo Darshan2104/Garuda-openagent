@@ -1,5 +1,38 @@
 # Durable decisions
 
+## 2026-12-06 — Docker check containers are labelled for crash cleanup; flows ask for Docker at start
+
+A `mode: docker` check container (`garuda-check-<hex>`, already `--rm`) now
+carries `garuda.check=<session id>` (a flow's checks: the flow session) and
+`garuda.check.pid`, `.identity` (start identity) and `.host` (a digest of
+boot id, pid namespace and machine) of the Garuda process that launched it and
+waits for its result. Killing that process mid-check used to leave the
+container running until its command exited, with nothing able to tell it was
+orphaned. `garuda runtime recover --session S` (and so the checked-flow crash
+continuation, which runs the same recovery) lists the containers labelled
+`garuda.check=S` and removes each one whose launching process is proved dead
+by pid and start identity on this host; a live or unprovable process's
+container, one labelled by another host (a shared daemon), and any container
+not named `garuda-check-*` are kept. The owner labels, not the session label,
+decide: a resumed flow reuses its session id but runs in a new process, so
+only the dead process's containers go, never the check a live resume is
+running. It is best effort with notes, not a refusal: the container mounts the
+workspace read-only and its result has no reader, so a daemon that does not
+answer must not strand the flow's lease. The integration checker's
+`garuda-check-*` containers (`worktrees._run_check`) carry no labels and are
+never swept.
+
+A run or flow whose effective checks include a `mode: docker` check now asks
+Docker for each image before anything starts: `garuda run`, `garuda flow run`
+(with or without `--check`), `garuda flow resume` and the dashboard's owned
+flow start and resume refuse with `verification.docker_unavailable` or
+`verification.docker_image_missing` (exit 2) before any agent or step runs.
+Before, every step ran (spending quota) and only the check phase found Docker
+missing. Only checks with an acceptance authority count (an agent-suggested
+check never runs). A flow whose check phase runs again (#772) launches no step,
+so it is not asked at start; every check still asks when it runs, since
+Docker can go away during a flow.
+
 ## 2026-12-06 — An unchecked flow step whose harness refuses to start settles with a receipt
 
 `run_acp_task` raises a role refusal (`role.start_failed`, `role.adapter_mismatch`,

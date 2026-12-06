@@ -210,7 +210,8 @@ class AcceptanceRunner:
                     # The container gets only the check's env, in its argv.
                     run = tuple(docker_check_argv(check.run, base["image"], context.workspace,
                                                   workdir=workdir, env=dict(check.env),
-                                                  name=container))
+                                                  name=container,
+                                                  session_id=context.parent_id))
                     env = ()
                 command = await process.activate(ProcessRequest(
                     run, current["cwd"], env, request.limits.timeout,
