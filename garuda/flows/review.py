@@ -28,7 +28,7 @@ message, the evidence it rests on and how to verify a fix (``confidence`` is an
 optional, uncalibrated assertion). It is validated strictly; anything invalid
 stops the flow exactly like an invalid line review and never approves.
 
-A review may carry a **requirements ledger** before its findings (#FRR)::
+A review may carry a **requirements ledger** before its findings (#988)::
 
     requirements:
     - R1 met: writes out.csv; ran ./check.sh, exit 0
@@ -91,7 +91,7 @@ _REQUIREMENT = re.compile(
     re.IGNORECASE)
 REQUIREMENT_STATUSES = ("met", "unmet", "unverified")
 MAX_REQUIREMENTS = 50
-#: ``review.gate`` values (#FRR): ``strict`` derives severity (:func:`gate`),
+#: ``review.gate`` values (#988): ``strict`` derives severity (:func:`gate`),
 #: ``labels`` trusts the stated labels.
 GATES = ("strict", "labels")
 DEFAULT_GATE = "strict"
@@ -141,7 +141,7 @@ class Review:
     findings: list[tuple[str, str]] = field(default_factory=list)
     # Version 2 only: the validated finding objects behind ``findings``.
     structured: list[dict] | None = None
-    #: The requirements ledger: ``(id, status, text)``, ids upper-case (#FRR).
+    #: The requirements ledger: ``(id, status, text)``, ids upper-case (#988).
     requirements: list[tuple[str, str, str]] = field(default_factory=list)
     #: What :func:`gate` changed: ``{"mode", "stated_verdict", "raised", "added"}``;
     #: ``None`` before gating or when it changed nothing.
@@ -239,7 +239,7 @@ def blocking_reason(text: str, unmet: frozenset | set = frozenset()) -> str | No
 
 
 def gate(review: Review, mode: str = DEFAULT_GATE) -> Review:
-    """``review`` with its severity derived from what it says (#FRR).
+    """``review`` with its severity derived from what it says (#988).
 
     ``labels`` returns it unchanged. ``strict`` raises a minor or nit finding
     that :func:`blocking_reason` flags to major, adds a major finding for each

@@ -1,4 +1,4 @@
-"""Derived-severity review gate and the requirements ledger (#FRR).
+"""Derived-severity review gate and the requirements ledger (#988).
 
 Terminal-Bench evidence: in 13 failed trials the reviewer wrote the failing
 defect down, tagged it minor or nit, and approved, because only a blocker or
@@ -107,7 +107,7 @@ def test_a_structured_review_carries_its_ledger():
 def test_the_gate_is_configured_on_the_review():
     flows = gy.parse(_config(gate="labels"))["flows"]["pbr"]["steps"]
     assert flows[1]["review"]["gate"] == "labels"
-    # Unset stays unset, so an approval recorded before #FRR still matches its policy.
+    # Unset stays unset, so an approval recorded before #988 still matches its policy.
     assert "gate" not in gy.parse(_config())["flows"]["pbr"]["steps"][1]["review"]
     with pytest.raises(gy.GarudaConfigError, match="strict or labels"):
         gy.parse(_config(gate="lenient"))

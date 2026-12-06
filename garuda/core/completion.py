@@ -43,7 +43,7 @@ logger = logging.getLogger(__name__)
 CONTRACT_REJECT_LIMIT = 3
 
 #: Tools whose successful call edits workspace files: an edit after the run's latest
-#: execution-class check leaves that check describing an older workspace (#FRR).
+#: execution-class check leaves that check describing an older workspace (#988).
 EDIT_TOOLS = frozenset(WRITE_TOOLS) | {"python_codemod"}
 
 

@@ -241,7 +241,7 @@ class CompletionGateState:
     # the stall a single time instead of on every later attempt.
     contract_yielded: bool = False
     # Set once the gate has refused a completion whose latest check predates an edit
-    # (#FRR). Latched: the refusal asks once, then a resubmission is judged as before.
+    # (#988). Latched: the refusal asks once, then a resubmission is judged as before.
     stale_check_refused: bool = False
 
     def record_rejection(self, commands: list[str], feedback: str | None) -> None:
@@ -677,7 +677,7 @@ class CompletionVerifier:
         checklist: dict,
         gate: CompletionGateState | None,
     ) -> "VerificationResult | None":
-        """Refuse, once, a completion whose last check ran before the last edit (#FRR).
+        """Refuse, once, a completion whose last check ran before the last edit (#988).
 
         The verification commands offered at the gate run now, after every edit, so
         a discriminating one among them already tests the final state. This covers

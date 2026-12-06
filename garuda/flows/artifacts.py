@@ -95,7 +95,7 @@ PATCH_SUMMARY = ("The patch block is a short summary of your change, not a diff:
                  "changed and why, the files you touched, and anything the next step should "
                  "know. Do not paste a diff; Garuda attaches the real diff it computes from "
                  "the workspace.")
-#: What a ``plan`` block holds (#FRR): the task's requirements as a numbered
+#: What a ``plan`` block holds (#988): the task's requirements as a numbered
 #: ledger, facts kept apart from estimates, justified scope cuts, open questions.
 PLAN_RULES = ("Start the plan with `requirements:`, one line per requirement the task (and "
               "any file it names) states, numbered R1, R2, ... in the task's own words. Mark "
@@ -103,7 +103,7 @@ PLAN_RULES = ("Start the plan with `requirements:`, one line per requirement the
               "as an estimate for later steps to re-derive. A scope cut (\"do not change X\") "
               "quotes the task text that allows it. End with `uncertainties:`: open questions, "
               "judgement calls and conflicting evidence that later steps must resolve.")
-#: What a ``patch`` block also reports (#FRR): every requirement's status from a
+#: What a ``patch`` block also reports (#988): every requirement's status from a
 #: check run after the last edit, and what became of the plan's uncertainties.
 PATCH_REPORT = ("Also list each requirement (the plan's R1, R2, ... or your own from the task) "
                 "as met, unmet or unverified with the check that shows it, run after your last "

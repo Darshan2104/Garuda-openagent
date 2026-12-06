@@ -1,4 +1,4 @@
-"""The completion gate wants the final state checked (#FRR).
+"""The completion gate wants the final state checked (#988).
 
 Terminal-Bench vf2-speedup: the coder re-timed its benchmark, edited the code
 again, and finished without re-running anything; the speed test it skipped was

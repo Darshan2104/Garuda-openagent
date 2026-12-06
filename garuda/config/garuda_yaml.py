@@ -367,7 +367,7 @@ def _step(value, path) -> dict:
                 _fail(f"{path}.review.independent", "must be true or false")
             out["review"]["independent"] = review["independent"]
         if "gate" in review:
-            # strict (the default) derives severity from what a finding says (#FRR).
+            # strict (the default) derives severity from what a finding says (#988).
             if review["gate"] not in ("strict", "labels"):
                 _fail(f"{path}.review.gate", "must be strict or labels")
             out["review"]["gate"] = review["gate"]
