@@ -3,9 +3,10 @@
 A **flow** is a fixed series of steps, each done by a **role**: a harness and
 an exact model with the permissions you choose. This page takes you from one
 agent to a plan → build → review team: Fable plans and reviews, Opus codes,
-and your tests decide whether the result counts as verified.
+and your tests decide whether the result counts as verified. It is for anyone
+who has run a single task and wants to set up a multi-agent workflow.
 
-<p class="gd-facts">Needs: the [Quickstart](getting-started.md) done with
+<p class="gd-facts">Before you start: [Install and first run](getting-started.md) done with
 Claude Code · Linux for `--check` on a flow · about 10 minutes plus the
 agents' time</p>
 
@@ -108,14 +109,14 @@ not defined (`undefined roles: scout`).
 ## 3. Run the flow
 
 A flow runs in a Git checkout with at least one commit. Use the practice
-repository from the Quickstart, or your own:
+repository from [Install and first run](getting-started.md#4-run-a-first-task), or your own:
 
 ```bash
 cd ~/garuda-reconnect
 garuda flow run plan-build-review-local -t "Add observable disconnected/reconnecting/connected status to RetryClient, with tests" --check "python -m pytest -q"
 ```
 
-`--check` (repeatable) names the acceptance commands that decide whether the
+`--check` (repeatable) names the acceptance checks that decide whether the
 result is **verified**. A flow with checks is a *checked flow*: on Linux,
 Garuda runs each step in its own supervised worker, so an interrupted step can
 be resumed safely. Checked flows need Linux; on macOS run the flow without
@@ -186,7 +187,7 @@ says what happened. The common cases:
 The full table, including crashes and dashboard-started flows, is in
 [Resume after an interruption or usage limit](sessions-and-flows.md#resume-after-an-interruption-or-usage-limit).
 
-## Where to go next
+## Next steps
 
 Each of these is a folder under
 [`examples/`](https://github.com/Darshan2104/Garuda-openagent/tree/main/examples)
@@ -203,4 +204,8 @@ with a `garuda.yaml`, the exact commands and the output to expect:
 | `python-sdk` | Driving a harness from Python |
 | `dashboard-flow` | Starting and following a flow from `garuda web` |
 
-To learn the flow model in depth, read [Sessions and flows](sessions-and-flows.md).
+- To learn the flow model in depth, read [Sessions and flows](sessions-and-flows.md).
+- To tune roles, harness modes and approvals, see
+  [Configuration](configuration.md#roles-and-flows-garudayaml).
+- To pick and set up other harnesses (Codex, OpenCode), see
+  [External harnesses](external-harnesses.md).

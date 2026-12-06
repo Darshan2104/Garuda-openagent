@@ -388,7 +388,8 @@ Add `--no-browser` to skip opening a browser, or `--sessions-dir DIR` to read
 another session store. To talk to the agent from the browser, see
 [Level 2](change-code.md#work-with-the-agent-in-your-browser).
 
----
+## Next steps
 
-**Ready to let Garuda change code?** Continue to
-[Level 2 · Change code](change-code.md).
+- [Level 2 · Change code](change-code.md): let Garuda edit files, with Git as a safety net.
+- [Safety and workspaces](../guides/safety-and-workspaces.md): what read-only does and doesn't guarantee.
+- [Level 5 · Build a team of roles](teams.md): run read-only roles on Claude Code or Codex.
