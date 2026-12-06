@@ -375,7 +375,7 @@ function providersView() {
         // A write settles even after the user moved on; re-render only if they did not.
         return api("/api/providers/refresh", { method: "POST", body: {} })
           .then(function () { if (stillHere()) return providersView(); });
-      }, { busy: "refreshing…", errorTarget: "providers-error" });
+      }, { errorTarget: "providers-error" });  // "working…", as every button that changes something
     });
   }).catch(function (err) {
     if (isSuperseded(err)) return;

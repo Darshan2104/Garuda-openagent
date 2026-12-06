@@ -199,6 +199,21 @@ def test_unknown_event_type_is_tolerated():
     assert run.turn_count == 1
 
 
+def test_every_recorded_event_type_is_known_to_the_reader():
+    """A type the writer records is never a "Reader note · unknown_event_type": the native loop
+    records ``system_prompt`` on every run, and every native trace once carried that note."""
+    from garuda.core.events import EventType
+    from garuda.observability.trajectory import KNOWN_EVENT_TYPES
+
+    assert {member.value for member in EventType} <= KNOWN_EVENT_TYPES
+    events = _log(_read_turn(1))
+    events.insert(1, _ev("system_prompt", {"digest": "0" * 64, "chars": 3301, "kind": "actual"}))
+    events.insert(2, _ev("model_fallback", {"from_model": "a", "to_model": "b"}))
+    run = build_run(events)
+    assert "unknown_event_type" not in run.warning_codes
+    assert run.turn_count == 1
+
+
 def test_find_events_file_resolves_all_three_layouts(tmp_path):
     direct = tmp_path / "a.jsonl"
     direct.write_text("")

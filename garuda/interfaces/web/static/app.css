@@ -283,6 +283,8 @@ td[data-th="Approvals"] .pill, .diagnostics .pill.running {
   border-radius: var(--dot-r); background: var(--dot-bg); box-shadow: var(--dot-ring); transform: var(--dot-t);
 }
 .pill.running::before, .pill.live::before { animation: pulse 2s var(--ease) infinite; }
+/* A pill that lists names ("missing: planner, coder, reviewer") wraps on a phone. */
+.pill.pill-wrap { white-space: normal; overflow-wrap: anywhere; }
 .pill.live { font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; font-size: 11px; }
 /* Tags say what a thing is, not its state: outlined, no marker. */
 .s-name .pill, .home-name + .pill.unknown:not([data-login]):not([data-state]), #session-label ~ .pill.unknown,
@@ -729,12 +731,16 @@ a.attempt-trace { margin-left: 4px; }
 .sessions-table th:last-child { border-top-right-radius: var(--radius-lg); }
 .sessions-table td { vertical-align: top; padding-top: 11px; padding-bottom: 11px; }
 .s-sub { color: var(--muted); font-size: 12px; margin-top: 3px; }
-.s-name { max-width: 280px; white-space: normal; overflow-wrap: anywhere; }
+.s-name { max-width: 240px; white-space: normal; overflow-wrap: anywhere; }
 td.s-name > a:first-child { font-weight: 600; }  /* td: level with td > a:first-child */
 .s-name .s-sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .s-name code { font-size: 11px; background: none; border: 0; padding: 0; color: var(--muted); }
-.s-clip { max-width: 180px; overflow: hidden; text-overflow: ellipsis; color: var(--muted); font-size: 12.5px; }
-.s-facts { white-space: normal; min-width: 200px; max-width: 290px; }
+.s-clip { max-width: 150px; overflow: hidden; text-overflow: ellipsis; color: var(--muted); font-size: 12.5px; }
+.s-facts { white-space: normal; min-width: 150px; max-width: 260px; }
+/* Nine columns fit a 1280 px laptop (1216 px of table): tighter cell padding, and the header,
+ * the state pill and the times wrap rather than widen the table past the window. */
+.sessions-table :is(th, td) { padding-left: 10px; padding-right: 10px; }
+.sessions-table th, .sessions-table td.s-when, .sessions-table td[data-th="State"] .pill { white-space: normal; }
 :is(.sessions-table, .runs-table) .s-pause { white-space: normal; max-width: 190px; }
 /* the phone card's "details"; columns on a desktop */
 .sessions-table td.s-more { display: none; }
@@ -969,6 +975,8 @@ tr.session-row[data-pause] { --row-c: var(--st-pause-dot); }
 .chat-thinking pre { color: var(--muted); font-style: italic; max-height: 200px; border-style: dashed; background: transparent; }
 .chat-subagent pre { box-shadow: inset 3px 0 0 var(--fam-subagent); }
 .chat-denied .chat-who, .chat-result .chat-who { color: var(--st-wait); }
+.chat-error .chat-who { color: var(--st-fail); }
+.chat-error pre { box-shadow: inset 3px 0 0 var(--st-fail-dot); overflow-wrap: anywhere; }
 .chat-system pre { font-size: 12px; color: var(--muted); background: transparent; border-style: dashed; }
 /* tool rows: compact, striped by family */
 :is(.chat-tool, .chat-result) pre {

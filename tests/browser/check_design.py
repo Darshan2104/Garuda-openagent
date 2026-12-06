@@ -5,6 +5,7 @@ fixtures (``GARUDA_CHECK_BASE``) and, for the run traces, the inspector's dashbo
 (``GARUDA_CHECK_RO_BASE``). On every route it checks:
 
 * **no sideways scroll on a phone**: at 390 px the page is never wider than the window;
+  nor on a laptop: Sessions and Runs, with rows, at 1280 and 1366 px;
 * **no unstyled state pill**: every visible ``.pill`` has a fill or an outline and a colour of
   its own (a pill whose state rule went missing renders as plain body text);
 * **chips stay on one line**: every ``.chip[data-chip]`` reads ``key: value`` in ``innerText``
@@ -185,6 +186,41 @@ def cascade_checks(browser, check) -> None:
           return getComputedStyle(no).boxShadow;
         }""")
         check("the running step's marker has its halo", bool(halo) and halo != "none" and "4px" in halo, str(halo))
+        context.close()
+
+
+#: The long lists at laptop widths, with rows: the whole page never scrolls sideways; a table
+#: fits, or scrolls inside its own box. The 1440 px walk above never saw the 1280-1365 px band,
+#: where the Sessions table once pushed the page 55 px wider than the window.
+LAPTOP_FITS = """() => {
+  const tables = ['#sessions-table', '#runs-table'].map(s => document.querySelector(s)).filter(Boolean);
+  const held = el => { for (let p = el.parentElement; p; p = p.parentElement) {
+    if (['auto', 'scroll'].includes(getComputedStyle(p).overflowX)) return p.getBoundingClientRect().right <= window.innerWidth + 1;
+  } return false; };
+  return { page: document.documentElement.scrollWidth, window: window.innerWidth,
+           rows: document.querySelectorAll('tr.session-row, #runs-table tbody tr').length,
+           tables: tables.map(t => ({ id: t.id, right: Math.round(t.getBoundingClientRect().right),
+                                      fits: t.getBoundingClientRect().right <= window.innerWidth + 1 || held(t) })) };
+}"""
+
+
+def laptop_checks(browser, check) -> None:
+    """Sessions and Runs, with rows, at 1280 and 1366 px: no sideways page scroll."""
+    from browser_support import settle
+
+    for width in (1280, 1366):
+        context = browser.new_context(viewport={"width": width, "height": 800})
+        page = context.new_page()
+        page.goto(f"{BASE}#t={TOKEN}", wait_until="load")
+        settle(page, LOADED)
+        for route, rows in (("#/sessions", "tr.session-row"), ("#/runs", "#runs-table tbody tr")):
+            page.goto(f"{BASE}{route}", wait_until="load")
+            settle(page, "(s) => document.querySelectorAll(s).length > 0", rows)
+            found = page.evaluate(LAPTOP_FITS)
+            check(f"{route} at {width}px with rows: no sideways page scroll, the table fits or scrolls in its box",
+                  found["rows"] > 0 and found["page"] <= found["window"] and all(t["fits"] for t in found["tables"]),
+                  str(found))
+            page.screenshot(path=str(SHOTS / f"design-laptop-{route.strip('#/')}-{width}.png"))
         context.close()
 
 
@@ -384,6 +420,7 @@ def main() -> int:
             page.screenshot(path=str(SHOTS / f"design-paused-{width}.png"), full_page=True)
             context.close()
         cascade_checks(browser, check)
+        laptop_checks(browser, check)
         if SNAPSHOTS:
             snapshot_walk(browser, check)
         browser.close()
