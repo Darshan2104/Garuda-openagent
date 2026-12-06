@@ -179,6 +179,14 @@ function identityText(row) {
   return parts.join(" · ");
 }
 
+/* The list's state word. A running session with an approval waiting on you is "waiting", as
+ * the Overview says it: a dashboard flow's own record stays "working" while its step waits. */
+function listStateLabel(row) {
+  var state = row.state || {};
+  if (!row.crashed && state.work === "working" && row.approvals_live > 0) return "waiting";
+  return row.label;
+}
+
 function queueText(queue) {
   if (!queue) return "—";
   if (queue.state === "queued") return "queued #" + queue.position;
@@ -315,8 +323,8 @@ function sessionRowHtml(row) {
     '<div class="s-sub"><code>' + esc(id.slice(0, 8)) + "</code>" + (task ? " · " + esc(task) : "") + "</div>" +
     flowStepLinkHtml(row.flow_step) + "</td>" +
     '<td data-th="State"><span class="pill ' + (died ? died.cls : row.pause ? "paused" : (row.crashed ? "failed" : (state.work === "working" ? "running" : "unknown"))) +
-    '" data-state="' + esc(died ? died.label : row.pause ? pauseLabel(row.pause) : row.label) + '">' +
-    esc(died ? died.label : row.pause ? pauseLabel(row.pause) : row.label) + "</span>" + (row.queue ? '<div class="s-sub">' + esc(queueText(row.queue)) + "</div>" : "") +
+    '" data-state="' + esc(died ? died.label : row.pause ? pauseLabel(row.pause) : listStateLabel(row)) + '">' +
+    esc(died ? died.label : row.pause ? pauseLabel(row.pause) : listStateLabel(row)) + "</span>" + (row.queue ? '<div class="s-sub">' + esc(queueText(row.queue)) + "</div>" : "") +
     pauseLineHtml(row.pause, id) + (typeof resumeLinkHtml === "function" ? resumeLinkHtml(row) : "") + "</td>" +
     '<td class="s-clip" data-th="Runtime · role · model" title="' + esc(identityText(row)) + '">' + esc(identityText(row)) + "</td>" +
     '<td class="s-facts" data-th="Outcome / verification">' + chip("outcome", state.outcome || "—", row.pause ? "chip-pause" : outcomeClass(state.outcome)) + " " +
@@ -1079,6 +1087,18 @@ function sessionLiveStepHtml(row) {
     (paused ? "Step paused" : "Step in flight") + "</h2>" + block + "</section>";
 }
 
+/* "claude/haiku": the runtime once. An ACP session records its model already qualified by
+ * its runtime ("acp:claude/haiku"), which joined to the runtime read "claude/acp:claude/haiku". */
+function runtimeModelText(runtime, model) {
+  runtime = runtime || "native";
+  model = String(model || "");
+  var prefixes = ["acp:" + runtime + "/", runtime + "/"];
+  for (var i = 0; i < prefixes.length; i++) {
+    if (model.indexOf(prefixes[i]) === 0) { model = model.slice(prefixes[i].length); break; }
+  }
+  return runtime + (model ? "/" + model : "");
+}
+
 /* Fetch the in-flight step session's identity once (role → harness/model), then repaint. */
 function loadLiveIdentity(page) {
   var live = page.row && flowInFlight(page.row.flow);
@@ -1088,8 +1108,7 @@ function loadLiveIdentity(page) {
   api("/api/sessions?limit=1&q=" + encodeURIComponent(sid)).then(function (payload) {
     var match = (payload.sessions || []).filter(function (r) { return r.session_id === sid; })[0];
     var role = match && match.role && match.role.name;
-    LIVE_IDENTITY[sid] = match ? (role ? role + " → " : "") + (match.runtime || "native") +
-      (match.model ? "/" + match.model : "") : "";
+    LIVE_IDENTITY[sid] = match ? (role ? role + " → " : "") + runtimeModelText(match.runtime, match.model) : "";
     if (STATE.sessionPage === page && page.row) paintHost("session-live-step-host", sessionLiveStepHtml(page.row), { keepSelection: true });
   }, function () { delete LIVE_IDENTITY[sid]; });
 }
@@ -1328,6 +1347,22 @@ function failureSentence(row) {
   return said;
 }
 
+/* The failure the run itself recorded, when no typed cause was retained: its terminal event's
+ * error (`session_end`), else the stored final message of a run that ended in failure — a
+ * failed model call stores "Model call failed: …" there, which the page shows as the final
+ * message. One short line, credentials removed. "" when nothing says why. */
+function recordedFailureText(row) {
+  var seen = ((row.failure_evidence || {}).failure_observation || {});
+  var end = seen.status === "present" ? (seen.value || {}) : {};
+  if (end.error) return shortErrorText(end.error, 220);
+  var final = String(row.final_message || "");
+  if ((row.state || {}).outcome === "failed" && RECORDED_FAILURE.test(final)) return shortErrorText(final, 220);
+  return "";
+}
+
+/* The stored final messages a failing run writes itself (garuda/core/loop.py, run_state.py). */
+var RECORDED_FAILURE = /^(Model call failed:|Run aborted\b|[A-Z]\w*(Error|Exception):)/;
+
 function recordedFailureSentence(row) {
   var evidence = (row.failure_evidence || {}).original_cause || {};
   var value = evidence.status === "present" ? (evidence.value || {}) : {};
@@ -1352,6 +1387,8 @@ function recordedFailureSentence(row) {
   if (value.code) cause = "It failed with " + value.code + (value.phase ? " during " + value.phase : "") + (detail ? ": " + fmt.truncate(detail, 220) : ".");
   else if (row.error && row.error.code) cause = "It failed with " + row.error.code + (row.error.detail ? ": " + fmt.truncate(firstLine(row.error.detail), 220) : ".");
   else if (flowStop && (flowStop.code || flowStop.message)) cause = "The flow stopped: " + (flowStop.message || flowStop.code) + (flowStop.code && flowStop.message ? " (" + flowStop.code + ")." : ".");
+  else if (recordedFailureText(row)) cause = "It failed: " + recordedFailureText(row);
+  else if (row.final_message) cause = "It failed; no cause was recorded beyond its final message.";
   else cause = (row.state || {}).outcome === "refused" ? "Garuda refused to run it; no reason was recorded." : "It failed; no cause was recorded.";
   var next;
   if (row.flow && row.flow.quota_recovery) {
@@ -1602,11 +1639,16 @@ function sessionDetailView(id) {
     if (isActive(row.state)) startSessionRowPoller(page);
     if (row.starter_origin) loadStarterResult(row.session_id);
     if (routeParams().focus === "resume" && el("session-resume")) el("session-resume").scrollIntoView({ block: "center" });
-    // Landed here from a dashboard start (Flows): the operation and its approvals.
-    if (routeParams().operation) startSessionOperation(page, routeParams().operation);
+    // Landed here from a dashboard start (Flows): the operation and its approvals. A running
+    // flow this dashboard owns shows them without the link's ?operation= too: its approvals
+    // are answered here, not only from that link.
+    var operation = routeParams().operation || ownedOperationToWatch(row);
+    if (operation) startSessionOperation(page, operation);
   }).catch(function (err) {
     if (isSuperseded(err) || STATE.sessionPage !== page) return;
     if (err.status === 401) { render(tokenRequiredPanel()); return; }
+    // `garuda sessions` prints the short id: a unique prefix opens its session.
+    if (err.status === 404 && SHORT_SESSION_ID.test(id)) return resolveShortSessionId(page, id, err);
     // A damaged record is its own answer (typed 409): say what is wrong, in the server's sentence.
     var unreadable = err.code === "session_unreadable" || err.code === "session_being_written";
     render('<div class="notice err" id="session-unreadable" data-code="' + esc(err.code || "") + '"><div class="notice-title">' +
@@ -1616,6 +1658,41 @@ function sessionDetailView(id) {
            '<div class="notice-body">' + esc(err.message) + (err.status ? " (" + esc(unreadable ? err.code + ", " : "") + esc(err.status) + ")" : "") +
            '</div><p><a href="#/sessions">All sessions</a></p></div>');
   });
+}
+
+var SHORT_SESSION_ID = /^[0-9a-f][0-9a-f-]{3,34}$/;
+
+/* A session id prefix (the 8 characters `garuda sessions` prints): the one session whose id
+ * starts with it replaces it in the address, query kept; several are listed to choose from. */
+function resolveShortSessionId(page, prefix, notFound) {
+  return api("/api/sessions?limit=50&q=" + encodeURIComponent(prefix)).then(function (payload) {
+    if (STATE.sessionPage !== page) return;
+    var rows = (payload.sessions || []).filter(function (r) { return String(r.session_id || "").indexOf(prefix) === 0; });
+    if (rows.length === 1) {
+      var hash = location.hash || "";
+      var query = hash.indexOf("?") >= 0 ? hash.slice(hash.indexOf("?")) : "";
+      location.replace("#/sessions/" + encodeURIComponent(rows[0].session_id) + query);
+      return;
+    }
+    render('<div class="notice' + (rows.length ? "" : " err") + '" id="session-prefix"><div class="notice-title">' +
+      (rows.length ? "Several sessions start with " + esc(prefix) : "No session starts with " + esc(prefix)) + "</div>" +
+      '<div class="notice-body">' + (rows.length ? '<ul>' + rows.map(function (r) {
+        return '<li><a href="#/sessions/' + encodeURIComponent(r.session_id) + '"><code>' + esc(r.session_id) + "</code></a> " +
+          esc(r.name || "") + "</li>";
+      }).join("") + "</ul>" : esc(notFound.message)) + '</div><p><a href="#/sessions">All sessions</a></p></div>');
+  }, function (err) {
+    if (isSuperseded(err) || STATE.sessionPage !== page) return;
+    render('<div class="notice err"><div class="notice-title">Could not load the session</div>' +
+           '<div class="notice-body">' + esc(notFound.message) + '</div><p><a href="#/sessions">All sessions</a></p></div>');
+  });
+}
+
+/* The operation of a running flow started by this (writable) dashboard: its latest resume,
+ * else its start. Nothing for a finished flow, another kind of run, or a read-only dashboard. */
+function ownedOperationToWatch(row) {
+  var owned = row && row.dashboard_operation;
+  if (!owned || !canAnswer() || !isActive(row.state)) return null;
+  return owned.resume_operation_id || owned.start_operation_id || null;
 }
 
 function startSessionRowPoller(page) {
@@ -1903,7 +1980,7 @@ function coveredApprovalKeys(live) {
 function approvalRowHtml(a) {
   if (a.source === "dashboard-operation") return liveApprovalRowHtml(a);
   var buttons = canAnswer() && !a.expired
-    ? '<button type="button" class="btn btn-primary" data-act="allow">Approve</button> ' +
+    ? '<button type="button" class="btn btn-primary" data-act="allow">Allow</button> ' +
       '<button type="button" class="btn" data-act="deny">Deny</button>'
     : '<span class="stat-sub">' + (a.expired ? "expired — it will be denied" : "read-only dashboard") + "</span>";
   return (
@@ -2362,7 +2439,7 @@ function setupView() {
       return '<tr class="flow-row-setup" data-flow="' + esc(f.name) + '"><td>' + esc(f.name) + "</td><td>" +
         (f.example ? '<span class="pill unknown">example</span> ' : "") + esc(f.source) + "</td><td>" + esc(f.steps) + "</td><td>" +
         esc(f.roles.join(", ")) + "</td><td>" +
-        (f.missing_roles.length ? '<span class="pill failed">missing: ' + esc(f.missing_roles.join(", ")) + "</span>" : "—") + "</td></tr>";
+        (f.missing_roles.length ? '<span class="pill failed pill-wrap">missing: ' + esc(f.missing_roles.join(", ")) + "</span>" : "—") + "</td></tr>";
     }).join("");
     render(
       '<div id="setup-root"><div class="page-head"><h1>Setup</h1><span class="meta">read-only</span></div>' +

@@ -46,6 +46,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Sequence
 
+from garuda.core.events import EventType
 from garuda.eval.costs import estimate_cost
 
 logger = logging.getLogger(__name__)
@@ -90,27 +91,9 @@ STATUS_GATE_REJECTED = "gate_rejected"
 #: without emitting a ``verification`` at all.
 STATUS_GATE_UNKNOWN = "gate_unknown"
 
-KNOWN_EVENT_TYPES = frozenset(
-    {
-        "user_message",
-        "model_response",
-        "model_call_failed",
-        "tool_call",
-        "tool_result",
-        "permission_ask",
-        "verification",
-        "summarization",
-        "session_start",
-        "session_end",
-        "environment_snapshot",
-        "environment_unavailable",
-        "budget",
-        "side_effects",
-        "contract",
-        "turn_metrics",
-        "reminder",
-    }
-)
+#: Every type the writer records (``EventType``), so a type added there is never read as an
+#: unknown one here: ``system_prompt`` once put a "Reader note" on every native trace.
+KNOWN_EVENT_TYPES = frozenset(member.value for member in EventType)
 
 #: Event types that may open a turn band on their own when no turn-bearing event
 #: has been seen yet. Deliberately excludes the run-level types, which are handled

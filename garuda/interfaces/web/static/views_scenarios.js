@@ -10,7 +10,7 @@ function stopStarterViews() {
 
 function starterErrorHtml(err) {
   return '<div class="notice err"><div class="notice-title">' + esc(err.code || "Could not load starter") +
-    '</div><div class="notice-body">' + esc(err.message) + "</div></div>";
+    '</div><div class="notice-body">' + codeText(err.message) + "</div></div>";
 }
 
 function starterBindingsHtml(bindings, recorded) {
@@ -34,7 +34,7 @@ function starterReadinessHtml(state) {
   return '<p class="starter-status">' + chip("readiness", state.status || "not checked", state.can_run ? "chip-on" : "chip-off") +
     " " + chip("review", state.review_label || "unknown") + '</p><p class="stat-sub">Configured preflight; runtime login, version and observed capabilities are not proven by this preview.</p>' +
     ((state.diagnostics || []).length ? '<ul class="starter-diagnostics">' + state.diagnostics.map(function (d) {
-      return '<li data-diagnostic="' + esc(d.code) + '">' + esc(d.message) + '<br><span class="stat-sub">' + esc(d.fix) + "</span></li>";
+      return '<li data-diagnostic="' + esc(d.code) + '">' + codeText(d.message) + '<br><span class="stat-sub">' + codeText(d.fix) + "</span></li>";
     }).join("") + "</ul>" : "") +
     ((state.remedies || []).length ? '<ol class="starter-remedies">' + state.remedies.map(function (r) {
       return '<li><strong>' + esc(r.title) + '</strong> — ' + esc(r.description) +
@@ -63,12 +63,16 @@ function startersView(starterId, query) {
   STATE.starterView = state;
   render('<div class="loading">Loading starters…</div>');
   var suffix = "?workspace=" + encodeURIComponent(workspace);
-  return Promise.all([api("/api/scenarios" + suffix), starterId ? api("/api/scenarios/" + encodeURIComponent(starterId) + suffix) : Promise.resolve(null)])
+  // The role field suggests the roles you configured (Setup's list), not only the ones some
+  // starter happens to mention; a failed read falls back to those.
+  var configured = starterId ? api("/api/setup").catch(function (err) { if (isSuperseded(err)) throw err; return null; }) : Promise.resolve(null);
+  return Promise.all([api("/api/scenarios" + suffix), starterId ? api("/api/scenarios/" + encodeURIComponent(starterId) + suffix) : Promise.resolve(null), configured])
     .then(function (both) {
       if (STATE.starterView !== state) return;
       var library = both[0];
       state.entry = both[1];
       state.roles = {};
+      ((both[2] && both[2].roles) || []).forEach(function (r) { if (r && r.role) state.roles[r.role] = true; });
       library.starters.forEach(function (r) { Object.keys(r.readiness.bindings || {}).forEach(function (role) { state.roles[role] = true; }); });
       render('<div class="page-head"><h1>Starters</h1>' + starterWorkspaceHtml(workspace) +
         '<a class="btn" href="#/sessions">Follow a run</a></div><p>Choose a goal and preview it. Supported starters can start here; every starter keeps its equivalent command.</p>' +

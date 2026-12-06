@@ -221,7 +221,7 @@ function newChatState(chatId, known) {
     answering: Object.create(null), graceSeconds: null, timeoutSeconds: null,
     sources: [], pending: [], lastEvent: null, childOpen: Object.create(null),
     sending: false, stopping: false, ending: false, fetchingUrl: false,
-    uploads: Promise.resolve(), failures: 0, offline: null, mounted: false
+    uploads: Promise.resolve(), failures: 0, offline: null, mounted: false, turnFailed: null
   };
 }
 
@@ -839,9 +839,10 @@ function renderChatInfo() {
   var info = chat && chat.info;
   if (!info || !info.session_id) return;
   var state = el("chat-state");
+  // A failed turn is over: not "working…", and not a plain turn count either.
   var text = info.busy
     ? "working… turn " + info.turns
-    : info.turns + (info.turns === 1 ? " turn" : " turns") + " · " +
+    : info.turns + (info.turns === 1 ? " turn" : " turns") + (chat.turnFailed ? " · the last turn failed" : "") + " · " +
       info.permission_mode + " · " + info.workspace;
   // Only on change: rewriting text nodes every tick clears a selection inside them.
   if (state && state.textContent !== text) state.textContent = text;
@@ -866,11 +867,39 @@ function ingestChatEvent(chat, event) {
   } else if (event.type === "permission_ask" && payload.approved === false) {
     appendChatRow(chat, "denied", (payload.name || "a tool") + " — " + denialText(chat, payload));
   } else if (event.type === "user_message" && payload.content) {
+    if (!payload.subagent) chat.turnFailed = null;
     appendChatRow(chat, payload.subagent ? "subagent" : "you", payload.content);
+  } else if (event.type === "model_call_failed" && payload.accounting !== "auxiliary") {
+    // The turn's own model call raised: without this row a failed turn showed nothing at all.
+    // (An auxiliary call — a summary, a reminder — failing does not end the turn.)
+    var why = chatFailureText(payload.stream_error || payload.error || payload.detail);
+    if (payload.outcome === "interrupted") {
+      appendChatRow(chat, "system", "model call interrupted" + (why ? " — " + why : ""));
+    } else {
+      chat.turnFailed = why || "the model call failed";
+      appendChatRow(chat, "error", "The model call failed" + (why ? ": " + why : " (no reason was recorded)") +
+                    ". Nothing was answered; the trace has the full record.", true);
+    }
+  } else if (event.type === "environment_unavailable") {
+    chat.turnFailed = "the workspace became unavailable";
+    appendChatRow(chat, "error", "The workspace became unavailable" +
+                  (payload.reason ? ": " + chatFailureText(payload.reason) : "") + ". The turn stopped.", true);
   } else if (event.type === "session_end") {
-    appendChatRow(chat, "system", "turn ended · " + (payload.reason || "done"));
+    // A failure already shown above is not shown twice; one the log names only here is.
+    if (payload.success === false && payload.reason && payload.reason !== "cancelled" && !chat.turnFailed) {
+      chat.turnFailed = String(payload.reason);
+      appendChatRow(chat, "error", "Stopped: " + payload.reason +
+                    (payload.error ? " — " + chatFailureText(payload.error) : ""), true);
+    } else {
+      appendChatRow(chat, "system", "turn ended · " + (payload.reason || (payload.success === false ? "failed" : "done")));
+    }
   }
   if (chat.rows.length > CHAT_MAX_ROWS) chat.rows = chat.rows.slice(-CHAT_MAX_ROWS);
+}
+
+/* One short line, credentials removed: a provider's error text is its own. */
+function chatFailureText(value) {
+  return value ? shortErrorText(value, 240) : "";
 }
 
 /* The engine words every refused ask as "User denied: <action>", whoever refused it, so the
@@ -1011,12 +1040,12 @@ function approvalCardHtml(chat, ask) {
   var timeout = typeof chat.timeoutSeconds === "number" ? chat.timeoutSeconds + "s" : "its timeout";
   return (
     '<div class="notice approval" data-ask="' + esc(ask.ask_id) + '">' +
-    '<div class="notice-title">Approve <span class="mono">' +
+    '<div class="notice-title">Allow <span class="mono">' +
     esc(ask.tool_name || "this tool call") + "</span>?" +
     '<span class="meta approval-wait"></span>' +
     "</div>" + body +
     '<div class="composer-row">' +
-    '<button type="button" class="btn btn-primary" data-approve="' + esc(ask.ask_id) + '">Approve</button>' +
+    '<button type="button" class="btn btn-primary" data-approve="' + esc(ask.ask_id) + '">Allow</button>' +
     '<button type="button" class="btn" data-deny="' + esc(ask.ask_id) + '">Deny</button>' +
     '<span class="stat-sub approval-note">It waits up to ' + esc(timeout) + " for an answer while this tab is open, even in the " +
     "background or on another dashboard page, and is denied after that. Closing the tab denies it after " + esc(grace) +
@@ -1050,7 +1079,7 @@ function answerApproval(card, ask, approved) {
     method: "POST", body: { approved: approved, owner: ask.owner, digest: ask.digest }
   })
     .then(function () {
-      if (status) status.textContent = approved ? "Approved." : "Denied.";
+      if (status) status.textContent = approved ? "Allowed." : "Denied.";
       chatPollNow();
     })
     .catch(function (err) {
