@@ -119,7 +119,7 @@ def install_native(workspace, settings):
                          "api_base": f"http://127.0.0.1:{server.server_port}/v1"}},
                          "model_bindings": {"default": {"reasoning": "owned"}},
                          "capacity": {"native": 1}}))
-    directory = workspace / ".agent" / "agents"
+    directory = settings.parent / "agents"
     directory.mkdir(parents=True)
     (directory / "owned.yaml").write_text(
         "name: owned\ntools: [bash]\npermission_mode: auto\nenable_verifier: false\n"
@@ -274,7 +274,7 @@ async def test_changed_admitted_source_refuses_before_any_role_tool_starts(case,
 
             def changed_after_read(*args, **kwargs):
                 config = original(*args, **kwargs)
-                (workspace / ".agent" / "agents" / "owned.yaml").write_text("name: changed\n")
+                (Path(os.environ["GARUDA_GLOBAL_SETTINGS"]).parent / "agents" / "owned.yaml").write_text("name: changed\n")
                 return config
 
             monkeypatch.setattr(setup, "static_agent_config", changed_after_read)
@@ -455,7 +455,7 @@ async def test_owned_native_preserves_actual_ask_broker_and_no_edits(case, monke
     settings = Path(os.environ["GARUDA_GLOBAL_SETTINGS"])
     server, requests = install_native(workspace, settings)
     monkeypatch.setenv("OPENAI_API_KEY", "local-protocol-fixture")
-    profile = workspace / ".agent" / "agents" / "owned.yaml"
+    profile = Path(os.environ["GARUDA_GLOBAL_SETTINGS"]).parent / "agents" / "owned.yaml"
     profile.write_text(profile.read_text() + "tool_rules: {bash: ask}\n")
     approvals = []
 
@@ -648,7 +648,7 @@ async def test_an_owned_approval_answered_after_thirty_seconds_is_honoured(case,
     settings = Path(os.environ["GARUDA_GLOBAL_SETTINGS"])
     server, _requests = install_native(workspace, settings)
     monkeypatch.setenv("OPENAI_API_KEY", "local-protocol-fixture")
-    profile = workspace / ".agent" / "agents" / "owned.yaml"
+    profile = Path(os.environ["GARUDA_GLOBAL_SETTINGS"]).parent / "agents" / "owned.yaml"
     profile.write_text(profile.read_text() + "tool_rules: {bash: ask}\n")
     asked, calls = [], []
     dispatch = RoleControl._dispatch

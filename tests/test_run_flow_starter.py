@@ -586,7 +586,7 @@ async def write_context(tmp_path, monkeypatch):
     workspace = tmp_path / "workspace"
     workspace.mkdir()
     subprocess.run(["git", "init", "-q", str(workspace)], check=True)
-    profile = workspace / ".agent" / "agents" / "owned-flow.yaml"
+    profile = Path(os.environ["GARUDA_GLOBAL_SETTINGS"]).parent / "agents" / "owned-flow.yaml"
     profile.parent.mkdir(parents=True)
     profile.write_text("name: owned-flow\ntools: []\npermission_mode: smart\n"
                        "enable_verifier: false\nmax_turns: 2\n")
@@ -760,7 +760,7 @@ async def test_real_http_start_runs_a_user_defined_two_step_flow(tmp_path, monke
     subprocess.run(["git", "-C", str(workspace), "-c", "user.name=Test",
                     "-c", "user.email=test@example.invalid", "commit", "--allow-empty",
                     "-qm", "base"], check=True)
-    profile = workspace / ".agent" / "agents" / "owned-flow.yaml"
+    profile = Path(os.environ["GARUDA_GLOBAL_SETTINGS"]).parent / "agents" / "owned-flow.yaml"
     profile.parent.mkdir(parents=True)
     profile.write_text("name: owned-flow\ntools: []\npermission_mode: smart\n"
                        "enable_verifier: false\nmax_turns: 2\n")

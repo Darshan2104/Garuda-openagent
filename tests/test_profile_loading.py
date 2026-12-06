@@ -58,8 +58,11 @@ def test_an_empty_skills_dir_returns_the_instructions_as_text(tmp_path):
 
 
 async def test_agent_md_fields_reach_the_run(tmp_path):
-    agents = tmp_path / ".agent" / "agents"
-    agents.mkdir(parents=True)
+    from garuda.agents.resolve import user_agents_dir
+
+    # The user's own agent: a project file may not drop the eval contract.
+    agents = user_agents_dir()
+    agents.mkdir(parents=True, exist_ok=True)
     (agents / "careful.md").write_text(
         "---\nname: careful\nmode: eval\nreasoning_effort: high\n"
         "enable_acceptance_contract: false\n---\nYou are careful.\n"
@@ -144,13 +147,25 @@ def test_the_fixture_covers_every_authorable_field():
 def test_yaml_and_agent_md_read_every_field_the_same(tmp_path, field_name):
     value = NON_DEFAULTS[field_name]
     body = yaml.safe_dump({"name": "p", field_name: value})
-    (tmp_path / "p.yaml").write_text(body)
-    md_dir = tmp_path / "md"
-    md_dir.mkdir()
-    (md_dir / "p.md").write_text(f"---\n{body}---\nprompt\n")
+    if field_name == "enable_verifier":
+        # A project file may not turn the completion verifier off
+        # (agent.required_gate); the user's own agent may, in either format.
+        from garuda.agents.resolve import user_agents_dir
 
-    from_yaml = load_profile("p", extra_dir=tmp_path)
-    from_md = load_profile("p", extra_dir=md_dir)
+        user = user_agents_dir()
+        user.mkdir(parents=True, exist_ok=True)
+        (user / "p.yaml").write_text(body)
+        from_yaml = load_profile("p")
+        (user / "p.yaml").unlink()
+        (user / "p.md").write_text(f"---\n{body}---\nprompt\n")
+        from_md = load_profile("p")
+    else:
+        (tmp_path / "p.yaml").write_text(body)
+        md_dir = tmp_path / "md"
+        md_dir.mkdir()
+        (md_dir / "p.md").write_text(f"---\n{body}---\nprompt\n")
+        from_yaml = load_profile("p", extra_dir=tmp_path)
+        from_md = load_profile("p", extra_dir=md_dir)
 
     assert getattr(from_yaml, field_name) == value
     assert getattr(from_md, field_name) == value

@@ -118,7 +118,7 @@ def prepare(workspace: Path, settings: Path, model_port: int) -> None:
         "git", "-C", str(workspace), "-c", "user.name=Browser Check",
         "-c", "user.email=browser@example.invalid", "commit", "-qm", "base",
     ], check=True)
-    profiles = workspace / ".agent" / "agents"
+    profiles = settings.parent / "agents"  # the user's own agent: it turns the verifier off
     profiles.mkdir(parents=True)
     (profiles / "browser-owned.yaml").write_text(
         "name: browser-owned\ntools: [bash]\npermission_mode: smart\n"

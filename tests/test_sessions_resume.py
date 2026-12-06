@@ -1,6 +1,7 @@
 """Tests for session persistence and resume through the runner."""
 
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -919,7 +920,7 @@ async def test_context_fork_public_entry_and_inspection(tmp_path, monkeypatch, c
 
     store, source_id, _ = fork_source
     monkeypatch.setenv("GARUDA_SESSIONS_DIR", str(store.root))
-    profile = tmp_path / ".agent/agents/fork-agent.yaml"
+    profile = Path(os.environ["GARUDA_GLOBAL_SETTINGS"]).parent / "agents" / "fork-agent.yaml"
     profile.parent.mkdir(parents=True)
     profile.write_text("name: fork-agent\nmax_turns: 2\nenable_verifier: false\n"
                        "permission_mode: smart\ntools: [task_complete]\ntool_rules: {task_complete: allow}\n"
@@ -1154,7 +1155,7 @@ async def test_unsafe_name_marker_is_a_clean_public_refusal(
     marker.parent.mkdir()
     marker.symlink_to(store.root / ".names" / meta["project_id"] / meta["name"] / "session")
     before = {p.relative_to(store.root) for p in store.root.rglob("*")}
-    profile = tmp_path / ".agent/agents/refusal-agent.yaml"
+    profile = Path(os.environ["GARUDA_GLOBAL_SETTINGS"]).parent / "agents" / "refusal-agent.yaml"
     profile.parent.mkdir(parents=True)
     profile.write_text("name: refusal-agent\nmax_turns: 2\nenable_verifier: false\n"
                        "permission_mode: smart\ntools: [task_complete]\ntool_rules: {task_complete: allow}\n")

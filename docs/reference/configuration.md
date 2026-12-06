@@ -397,12 +397,13 @@ See [Consults](../guides/sessions-and-flows.md#consults).
 | Key | Type | Default | Allowed values | Notes |
 |---|---|---|---|---|
 | `sessions` | mapping | none | `isolation`, `keep_days` | Session settings. |
-| `sessions.isolation` | string | none | `shared`, `worktree`, `auto` | Accepted and layered (a project may set it), but no command reads it yet: `garuda run --isolation MODE` still defaults to `shared`. |
+| `sessions.isolation` | string | none (`shared`) | `shared`, `worktree`, `auto` | The default for `--isolation` on `garuda run` (a queued `--bg` run keeps the value it was queued with). An explicit `--isolation` wins. A project may set it. `--resume` takes no default: a resumed session keeps the workspace it ran in. A run that refuses `--isolation worktree` refuses the configured value the same way and names `sessions.isolation` in the message: `--no-edits` or a `write_policy: no-edits` role (`config.conflict`), `--fork` (`context fork cannot combine ...`), a non-local `--workspace-kind` (`worktree.unsupported_kind`), or a workspace that can't hold a worktree (for example `worktree.no_commit`). Pass `--isolation shared` for that run. Flows use `flows.<name>.isolation` instead, and starter and dashboard starts don't read it. |
 | `sessions.keep_days` | integer | unset (nothing is pruned) | 1 to 3650 | When a worktree flow starts, Garuda deletes the checkpoint refs of earlier worktree flows whose newest checkpoint is older than this; a flow still running keeps its refs. User-only: any project value is `config.project_widening`. |
 
 ```yaml
 version: 1
 sessions:
+  isolation: worktree   # garuda run edits its own worktree unless you pass --isolation
   keep_days: 30
 ```
 

@@ -346,7 +346,7 @@ async def test_real_owned_children_retry_an_output_missing_attempt(tmp_path, mon
     subprocess.run(["git", "-C", str(workspace), "-c", "user.name=Test",
                     "-c", "user.email=test@example.invalid", "commit", "--allow-empty",
                     "-qm", "base"], check=True)
-    profile = workspace / ".agent" / "agents" / "owned-flow.yaml"
+    profile = Path(os.environ["GARUDA_GLOBAL_SETTINGS"]).parent / "agents" / "owned-flow.yaml"
     profile.parent.mkdir(parents=True)
     profile.write_text("name: owned-flow\ntools: []\npermission_mode: smart\n"
                        "enable_verifier: false\nmax_turns: 2\n")

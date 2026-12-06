@@ -28,7 +28,7 @@ from tests.test_web_flow_starts import (
 
 
 def _configure(workspace: Path, *, permission="smart", reviewer="native") -> None:
-    profile = workspace / ".agent" / "agents" / "owned-run.yaml"
+    profile = Path(os.environ["GARUDA_GLOBAL_SETTINGS"]).parent / "agents" / "owned-run.yaml"
     profile.parent.mkdir(parents=True)
     profile.write_text(
         f"name: owned-run\ntools: []\npermission_mode: {permission}\n"

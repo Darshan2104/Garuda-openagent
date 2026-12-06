@@ -449,10 +449,12 @@ def build_parser():
     run_parser.add_argument(
         "--isolation",
         choices=["shared", "worktree", "auto"],
-        default="shared",
+        # None: omitted, so garuda.yaml `sessions.isolation` (else shared) decides.
+        default=None,
         help="Where the session edits: the workspace itself (shared), its own Git "
         "worktree and garuda/<session> branch (worktree), or a worktree only when "
-        "another session is editing (auto). A worktree is not confinement.",
+        "another session is editing (auto). A worktree is not confinement. "
+        "Default: garuda.yaml sessions.isolation, else shared.",
     )
 
     chat_parser = subparsers.add_parser("chat", help="Interactive agent session with permission prompts")
@@ -1479,12 +1481,50 @@ def check_garuda_config(args):
     return resolved
 
 
+#: Where an omitted ``garuda run --isolation`` comes from.
+ISOLATION_SETTING = "garuda.yaml sessions.isolation"
+
+
+def apply_isolation_default(args, resolved) -> None:
+    """Fill an omitted ``--isolation`` from garuda.yaml ``sessions.isolation``.
+
+    An explicit flag wins; without either the run is ``shared``. A resumed
+    session keeps the workspace it ran in, so the setting is not a request to
+    move it: ``--resume`` takes no default. When the value came from garuda.yaml,
+    ``args.isolation_source`` says so, and a refusal the flag would get names
+    the setting instead (no leading underscore: a queued ``--bg`` run freezes it
+    with the rest of its arguments).
+    """
+    if getattr(args, "isolation", None) is not None:
+        return
+    configured = None
+    if resolved is not None and not getattr(args, "resume", None):
+        configured = (resolved.config.get("sessions") or {}).get("isolation")
+    args.isolation = configured or "shared"
+    if args.isolation != "shared":
+        args.isolation_source = ISOLATION_SETTING
+
+
+def isolation_refusal(args, message: str) -> str:
+    """``message``, naming garuda.yaml when the run's isolation came from it."""
+    if getattr(args, "isolation_source", None) is None or args.isolation == "shared":
+        return message
+    return (f"{message} (isolation {args.isolation} comes from {args.isolation_source}; "
+            "pass --isolation shared for this run)")
+
+
 def _require_in_place(args) -> None:
     from garuda.config.garuda_yaml import GarudaConfigError
 
-    if getattr(args, "isolation", "shared") != "shared":
-        raise GarudaConfigError("config.conflict", "--isolation",
-                                "a no-edits run is checked in place; drop --isolation")
+    if getattr(args, "isolation", None) in (None, "shared"):
+        return
+    if getattr(args, "isolation_source", None) is not None:
+        raise GarudaConfigError(
+            "config.conflict", "sessions.isolation",
+            f"a no-edits run is checked in place, but {ISOLATION_SETTING} is "
+            f"{args.isolation}; pass --isolation shared for this run")
+    raise GarudaConfigError("config.conflict", "--isolation",
+                            "a no-edits run is checked in place; drop --isolation")
 
 
 def _no_edits_requested(args) -> bool:
@@ -2433,7 +2473,9 @@ def run_background(args) -> int:
     from garuda.model.config import ConfigError
 
     try:
-        check_garuda_config(args)
+        # Resolved before the launch is frozen: the queued run keeps the
+        # isolation garuda.yaml gave it when it was submitted.
+        apply_isolation_default(args, check_garuda_config(args))
         session_id = launch(args)
     except (BackgroundRefused, ConfigError, OSError, ValueError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
@@ -3660,10 +3702,16 @@ async def run_task_guarded(args) -> int:
         _settle_background_refusal(args, message, "runtime.selection_refused")
         print(f"Error: {message}", file=sys.stderr)
         return 2
-    except (LeaseError, CapacityError, WorktreeError, TagError, BriefBudgetExceeded,
+    except WorktreeError as exc:
+        # No worktree could be made: say so when garuda.yaml asked for one.
+        import sys
+
+        print(f"Error: {isolation_refusal(args, str(exc))}", file=sys.stderr)
+        return 2
+    except (LeaseError, CapacityError, TagError, BriefBudgetExceeded,
             ResumeRefused, GarudaConfigError) as exc:
-        # The workspace is held by another run, the runtime is at its
-        # capacity, or no worktree could be made: a refusal, not a crash.
+        # The workspace is held by another run or the runtime is at its
+        # capacity: a refusal, not a crash.
         import sys
 
         print(f"Error: {exc}", file=sys.stderr)

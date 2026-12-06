@@ -84,7 +84,7 @@ async def test_competing_mutator_waits_until_actual_flow_check_commit(tmp_path, 
                                   "api_base": f"http://127.0.0.1:{server.server_port}/v1"}},
             "model_bindings": {"default": {"reasoning": "owned"}},
             "capacity": {"native": 1}}))
-        agent = workspace / ".agent" / "agents"
+        agent = settings.parent / "agents"
         agent.mkdir(parents=True)
         (agent / "owned-flow.yaml").write_text(
             "name: owned-flow\ntools: [bash]\npermission_mode: auto\n"

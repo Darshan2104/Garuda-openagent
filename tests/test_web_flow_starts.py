@@ -85,7 +85,7 @@ def _disconnect_post(port, path, body):
 
 
 def _configure_native_flow(workspace: Path) -> Path:
-    profile = workspace / ".agent" / "agents" / "owned-flow.yaml"
+    profile = Path(os.environ["GARUDA_GLOBAL_SETTINGS"]).parent / "agents" / "owned-flow.yaml"
     profile.parent.mkdir(parents=True)
     profile.write_text(
         "name: owned-flow\ntools: []\npermission_mode: smart\n"
@@ -270,7 +270,7 @@ async def test_changed_admitted_authority_stops_before_the_first_child(
     assert preview["authority"]["can_start"]
     operation_id = str(uuid.uuid4())
     request = _start_body(preview, operation_id, inputs=inputs)
-    profile = workspace / ".agent" / "agents" / "owned-flow.yaml"
+    profile = Path(os.environ["GARUDA_GLOBAL_SETTINGS"]).parent / "agents" / "owned-flow.yaml"
     targets = {
         "repository": workspace / "source.txt",
         "config": gy.user_path(),
@@ -675,7 +675,7 @@ async def test_large_configuration_snapshot_only_bounds_requested_checks(
 
     ctx = write_context
     workspace = ctx.allowed_workspaces[0]
-    profile = workspace / ".agent" / "agents" / "owned-flow.yaml"
+    profile = Path(os.environ["GARUDA_GLOBAL_SETTINGS"]).parent / "agents" / "owned-flow.yaml"
     files = [f"instructions-{index}.md" for index in range(33)]
     for name in files:
         (profile.parent / name).write_text("One reviewed project instruction.\n")

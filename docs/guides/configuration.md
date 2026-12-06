@@ -656,7 +656,7 @@ step, `limits` and `long_run` key.
 | `check_limits` | `timeout_sec`, `phase_timeout_sec` | [Check time limits](#check-time-limits) |
 | `consults` | `max_per_session` (0 to 100, default 5), `timeout_sec` (1 to 3600, 600), `max_question_chars` (4000), `max_answer_chars` (8000), `max_brief_tokens` (2048), `max_turns` (1 to 50, 4), `max_output_tokens` (2048) | A project may only lower them |
 | `sessions.keep_days` | 1 to 3650 | Yours only. Flow checkpoint refs older than this are deleted when a new worktree flow starts |
-| `sessions.isolation` | `shared`, `worktree`, `auto` | Accepted but not used yet; pass `--isolation` to `garuda run` |
+| `sessions.isolation` | `shared`, `worktree`, `auto` | The default for `--isolation` on `garuda run`; the flag wins, and `--resume` keeps the session's own workspace |
 | `approvals.park_timeout_sec` | 30 to 86400, default 300 | [Approval wait](#approval-wait) |
 
 ### Flow steps

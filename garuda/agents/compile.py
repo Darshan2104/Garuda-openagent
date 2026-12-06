@@ -77,16 +77,31 @@ def check(agent) -> None:
                       f"{low} is above context.max_tool_output_bytes ({high})", source)
     if get("limits.max_turns", 1) < 1:
         raise _budget("limits.max_turns", "must be at least 1", source)
-    # The verifier is always required; the acceptance contract is required by
-    # the eval and rigorous postures. A project may not switch either off.
+    required_gates(agent)
+
+
+def required_gates(agent) -> None:
+    """Refuse a project file that turns off a required completion gate.
+
+    The verifier is always required; the acceptance contract is required by the
+    eval and rigorous postures. A project file is repository content, so it may
+    not switch either off, whatever its format: a legacy profile's
+    ``enable_verifier: false`` is refused like a version 1 file's
+    ``completion: {verifier: false}``. Provenance decides, so a project file
+    extending a user agent that turned a gate off still runs, and a packaged
+    agent (``garuda/consult``) keeps its own setting.
+    """
+    leaves = agent.leaves
     required = ["completion.verifier"]
     if leaves.get("completion.mode") in REQUIRES_CONTRACT:
         required.append("completion.acceptance_contract")
     for path in required:
         origin = agent.provenance.get(path)
         if leaves.get(path) is False and origin is not None and origin.authority == "project":
+            # Name the key as the file spells it: a legacy profile says enable_verifier.
+            key = path if agent.versioned else spec.FIELDS[path].profile
             raise spec.AgentSpecError(
-                "agent.required_gate", path,
+                "agent.required_gate", key,
                 "a project definition cannot turn off a required completion gate; set it in "
                 "your user agents or pass a flag for one run", source=str(origin.path))
 
