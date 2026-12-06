@@ -282,7 +282,8 @@ fastest way to learn the system.
    ACP role planning uses `agents/role_agent.py::bind` for definitions from the
    role or an explicit CLI selection. Queue admission also uses this binding
    and checks the admitted definition digest again before execution.
-3. **Environment** — `workspace/factory.py` picks local, Docker, remote, or tmux.
+3. **Environment** — `workspace/factory.py` picks local, Docker, remote, tmux,
+   or an attached running container (kind `container`, never owned).
    Everything the agent runs goes through the `Environment` protocol
    (`workspace/protocol.py`), which is what makes the same loop work in a
    container and on the host.

@@ -217,6 +217,10 @@ class AgentConfig:
     workspace_kind: str = "local"
     docker_image: str = "ubuntu:22.04"
     docker_host: str | None = None
+    # workspace_kind "container": the running container to attach to (name or
+    # id) and the directory inside it (None: the image's WORKDIR). Never owned.
+    container: str | None = None
+    container_workdir: str | None = None
     sandbox_allow_network: bool = False
     sandbox_require: bool = True
     docker_network: str = "bridge"

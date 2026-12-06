@@ -14,6 +14,7 @@ from garuda.model.streaming import DeltaConsumer
 from garuda.plugins.hooks import HookRegistry, build_hook_registry
 from garuda.runtime.native import NativeGarudaRuntime
 from garuda.types import AgentConfig, AgentResult, Message, Role
+from garuda.workspace.attached import AttachedContainerWorkspace
 from garuda.workspace.docker import DockerWorkspace
 from garuda.workspace.evidence import (
     begin_session_evidence,
@@ -63,10 +64,10 @@ async def resolve_environment(
         docker_host=docker_host,
         sandbox_policy=_sandbox_policy_from_config(config),
         docker_limits=_docker_limits_from_config(config),
+        container=getattr(config, "container", None),
+        container_workdir=getattr(config, "container_workdir", None),
     )
-    if isinstance(workspace, DockerWorkspace):
-        return workspace.get_environment(), workspace
-    if isinstance(workspace, RemoteWorkspace):
+    if isinstance(workspace, (DockerWorkspace, RemoteWorkspace, AttachedContainerWorkspace)):
         return workspace.get_environment(), workspace
     return workspace, workspace
 
@@ -74,8 +75,8 @@ async def resolve_environment(
 async def cleanup_workspace(handle: object | None) -> None:
     if handle is None:
         return
-    if isinstance(handle, (DockerWorkspace, RemoteWorkspace)):
-        await handle.stop()
+    if isinstance(handle, (DockerWorkspace, RemoteWorkspace, AttachedContainerWorkspace)):
+        await handle.stop()  # an attached container is only detached, never stopped
     elif isinstance(handle, TmuxEnvironment):
         await handle.stop()
 
@@ -505,7 +506,11 @@ async def run_agent_task(
 
             pack_root = _Path(store.session_dir(events.session_id))
             pack_manager = ContextPackManager(pack_root)
-            if workspace:
+            from garuda.workspace.evidence import host_backed
+
+            # The host path is the agent's tree only for host-backed kinds; for
+            # `remote`/`container` its git status would describe the wrong tree.
+            if workspace and host_backed(workspace_kind):
                 pack_git_evidence = collect_git_evidence(workspace)
         except Exception:
             logger.debug("Context pack manager unavailable for workspace", exc_info=True)
@@ -515,6 +520,8 @@ async def run_agent_task(
         env, handle = await resolve_environment(
             workspace_kind, workspace, docker_image, docker_host=docker_host, config=config
         )
+        if isinstance(handle, AttachedContainerWorkspace):
+            update_session_meta(store, events.session_id, {"workspace_container": handle.describe()})
         result: AgentResult | None = None
         await hooks.on_session_start(task=task, session_id=events.session_id)
 

@@ -20,6 +20,9 @@ from garuda.tools import build_toolkit  # noqa: F401
 from garuda.workspace.factory import WORKSPACE_KINDS
 from garuda.workspace.paths import workspace_refusal  # noqa: F401  (moved, #798)
 
+#: Kinds for entry points without --container: attaching is `garuda run` only.
+_UNATTACHED_KINDS = [kind for kind in WORKSPACE_KINDS if kind != "container"]
+
 
 def _add_model_flags(parser) -> None:
     """Role-model flags shared by every task-starting subcommand.
@@ -261,6 +264,15 @@ def build_parser():
     run_parser.add_argument("--docker-image", default="ubuntu:22.04")
     run_parser.add_argument("--docker-host", help="Remote Docker daemon host (DOCKER_HOST)")
     run_parser.add_argument(
+        "--container", metavar="NAME_OR_ID",
+        help="With --workspace-kind container: the running container every tool acts in. "
+        "Garuda attaches only; it never creates, stops or removes it",
+    )
+    run_parser.add_argument(
+        "--container-workdir", metavar="PATH",
+        help="Working directory inside the --container (default: the image's WORKDIR, else /)",
+    )
+    run_parser.add_argument(
         "--allow-network",
         action="store_true",
         help="Allow network egress inside the OS sandbox (sandbox kind denies it by default)",
@@ -462,7 +474,7 @@ def build_parser():
     chat_parser.add_argument("--workspace", default=".")
     chat_parser.add_argument(
         "--workspace-kind",
-        choices=list(WORKSPACE_KINDS),
+        choices=_UNATTACHED_KINDS,
         default="local",
     )
     chat_parser.add_argument("--docker-image", default="ubuntu:22.04")
@@ -509,7 +521,7 @@ def build_parser():
     serve_parser.add_argument("--workspace", default=".")
     serve_parser.add_argument(
         "--workspace-kind",
-        choices=list(WORKSPACE_KINDS),
+        choices=_UNATTACHED_KINDS,
         default="local",
     )
     serve_parser.add_argument("--docker-image", default="ubuntu:22.04")
@@ -589,7 +601,7 @@ def build_parser():
     )
     web_parser.add_argument(
         "--web-workspace-kind",
-        choices=list(WORKSPACE_KINDS),
+        choices=_UNATTACHED_KINDS,
         default="local",
         help=("Workspace kind for dashboard conversations (default: local); a browser "
               "request may only ask for this kind or a more confined one"),
@@ -916,7 +928,7 @@ def build_parser():
     recipe_run.add_argument("--workspace", default=".")
     recipe_run.add_argument(
         "--workspace-kind",
-        choices=list(WORKSPACE_KINDS),
+        choices=_UNATTACHED_KINDS,
         default="local",
     )
     recipe_run.add_argument("--docker-image", default="ubuntu:22.04")

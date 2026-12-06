@@ -174,7 +174,9 @@ cleanup uncertainty into the existing session quarantine path across entry point
 `protocol.py` is the `Environment` interface every tool talks to, including
 `read_bytes` for image/document reads under the backend's file-path policy. Implementations:
 `local.py`, `docker.py`, `remote.py`, `tmux.py` (persistent panes with marker
-polling), selected by `factory.py`. Managed tmux panes use Bash without startup
+polling), and `attached.py` (kind `container`: `docker exec`/`docker cp` into a
+running container Garuda does not own, rooted at its working directory, `bash`
+or `sh` as the image has), selected by `factory.py`. Managed tmux panes use Bash without startup
 files, disable history expansion and avoid user history files. Safely quoted
 `eval` framing keeps completion markers outside user comments, so only raw-key
 requests (`marker_polling: false`) need smart-mode history approval in
@@ -230,7 +232,9 @@ released by this service; non-local workers and concurrency remain unsupported.
 safety and liveness for text and binary reads. `executors.py` records each
 tmux session and docker/remote container before it starts (tmux socket and
 session name; docker endpoint and container name) and forgets it after a clean
-stop, so dead-owner reclaim can demand proof that it is gone (#730). `lease.py`
+stop, so dead-owner reclaim can demand proof that it is gone (#730). An attached
+container is recorded with `owned: false`, its id and start time; it is proved
+stale once gone, replaced, stopped or restarted, and its hint never removes it. `lease.py`
 issues mutating-workspace leases (one live mutating owner, read-only sharing,
 expired holders retained after parent death without descendant-cleanup receipts,
 read-only registration preserving prior bindings, issuing-owner release removing
@@ -344,8 +348,8 @@ usage (metered and adapter-reported, never summed) and persisted ACP events.
 It never exports a native transcript.
 `evidence.py` is the shared session boundary over it. `host_backed()` is the one
 workspace-kind classification: `local`, `sandbox`, `tmux`, and `docker` (host
-workspace bind-mounted) are attributable; `remote` is recorded
-`unsupported_nonlocal`; unknown kinds fail closed. `begin_session_evidence()`
+workspace bind-mounted) are attributable; `remote` and `container` are recorded
+`unsupported_nonlocal` with a `baseline_note`; unknown kinds fail closed. `begin_session_evidence()`
 persists the baseline before an environment is resolved or a prompt is sent and
 returns the loader the verifier consumes; `finish_session_evidence()` persists
 the final delta. Entry points that persist a session use it — `run_agent_task`

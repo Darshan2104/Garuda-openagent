@@ -116,7 +116,7 @@ def test_every_workspace_kind_is_classified_exactly_once():
     assert evidence.HOST_BACKED_KINDS | evidence.NONLOCAL_KINDS == set(WORKSPACE_KINDS)
     assert not evidence.HOST_BACKED_KINDS & evidence.NONLOCAL_KINDS
     assert evidence.HOST_BACKED_KINDS == {"local", "sandbox", "tmux", "docker"}
-    assert evidence.NONLOCAL_KINDS == {"remote"}
+    assert evidence.NONLOCAL_KINDS == {"remote", "container"}
     assert {kind for kind in WORKSPACE_KINDS if evidence.host_backed(kind)} == {
         "local",
         "sandbox",
@@ -136,9 +136,13 @@ def test_cli_workspace_kind_choices_are_the_classified_set():
         for sub in action.choices.values():
             for option in sub._actions:
                 if option.dest in ("workspace_kind", "web_workspace_kind"):
-                    seen.append(set(option.choices))
+                    seen.append((sub.prog.split()[-1], set(option.choices)))
     assert seen, "no --workspace-kind option found"
-    assert all(choices == set(WORKSPACE_KINDS) for choices in seen)
+    # Attaching (`container`) needs --container, which only `garuda run` has.
+    for command, choices in seen:
+        expected = set(WORKSPACE_KINDS) - ({"container"} if command != "run" else set())
+        assert choices == expected, command
+    assert any(command == "run" for command, _ in seen)
 
 
 async def test_host_backed_kinds_really_run_on_the_host_path(tmp_path, monkeypatch):
@@ -350,7 +354,9 @@ async def test_host_backed_kinds_get_full_attribution_through_run_agent_task(
     assert "agent-made.txt" in _verdicts(events)[-1]["workspace_delta"]["changed"]
 
 
-async def test_remote_run_records_unsupported_nonlocal_end_to_end(repo, tmp_path, monkeypatch):
+@pytest.mark.parametrize("kind", ["remote", "container"])
+async def test_nonlocal_run_records_unsupported_nonlocal_end_to_end(
+        repo, tmp_path, monkeypatch, kind):
     from garuda.workspace.local import LocalEnvironment
 
     async def local_env(_kind, root, *_args, **_kwargs):
@@ -358,11 +364,12 @@ async def test_remote_run_records_unsupported_nonlocal_end_to_end(repo, tmp_path
 
     monkeypatch.setattr("garuda.interfaces.runner.resolve_environment", local_env)
     store = SessionStore(tmp_path / "sessions")
-    result, events = await _run(repo, store, "remote-e2e", workspace_kind="remote")
+    result, events = await _run(repo, store, f"{kind}-e2e", workspace_kind=kind)
     assert result.success
     assert _verdicts(events)[-1]["workspace_delta"] == {"attribution": "unsupported_nonlocal"}
-    meta = store.load_meta("remote-e2e")
+    meta = store.load_meta(f"{kind}-e2e")
     assert meta["baseline_state"] == "unsupported_nonlocal"
+    assert f"workspace kind {kind!r} changes files outside" in meta["baseline_note"]
     assert meta["delta_attribution"] == "unsupported_nonlocal"
     assert "delta_changed" not in meta
 

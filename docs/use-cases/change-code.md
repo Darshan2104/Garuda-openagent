@@ -294,6 +294,52 @@ garuda run --workspace-kind docker --docker-image python:3.12 --no-network -t "R
     it as a bind mount and does not copy files. Use only a Docker daemon and
     SSH or TLS setup you trust.
 
+## Work inside a container that is already running
+
+<p class="gd-facts">Changes files: yes, inside the container · Runs in: your running container · Needs: Docker</p>
+
+**Use it when** the real environment is a container someone already started:
+a dev container, a CI service container, or a task container with the
+toolchain and files the work needs.
+
+```bash
+docker run -d --name my-dev -w /app python:3.12-slim sleep infinity
+garuda run --workspace-kind container --container my-dev --container-workdir /app -t "Fix the failing test and run it"
+```
+
+**What happens**
+
+- Every native tool acts inside the container: `bash` runs there, and
+  `read_file`, `write_file`, `edit`, `grep` and `ls` read and write its files.
+  Relative paths start at `--container-workdir` (default: the image's
+  `WORKDIR`, else `/`). There is no host shell wrapper, so heredocs and quotes
+  reach the container unchanged.
+- Garuda **attaches only**. It never creates, stops or removes the container,
+  and records the attachment as not owned (`workspace_container.owned: false`
+  in the session). `--docker-host` reaches a container on another daemon;
+  `--docker-image`, `--docker-memory`, `--docker-cpus` and `--no-network` do
+  not apply.
+- Commands run under `bash` when the image has it, else `sh`, and are bounded
+  inside the container by coreutils `timeout` when it is there.
+- The `--workspace` directory on the host only anchors the session (leases,
+  records). The container's files are not on the host, so no session diff is
+  attributed: the session records `baseline_state: unsupported_nonlocal` with a
+  note. The completion verifier's `verification_commands` and permission rules
+  still apply inside the container; path rules match container paths relative
+  to the working directory.
+- Acceptance checks (`--check`, garuda.yaml `checks`) run on the host
+  workspace, which is not the container's tree, so a run with any refuses
+  before starting (`verification.workspace_unsupported`).
+- The container must already be running, and the working directory must exist.
+  A missing `--container` refuses with `workspace.container_required`, and
+  `--container` with another kind with `workspace.container_kind`.
+
+!!! warning "Not a sandbox"
+    The agent has whatever access the container has, including its mounts,
+    network and user. If Garuda is killed mid-run, the workspace lease stays
+    held until the container is stopped or restarted, or you check
+    `docker top my-dev` and remove the executor record the refusal names.
+
 ## Limit writes and network with the OS sandbox
 
 <p class="gd-facts">Changes files: yes · Runs on: your machine, under Bubblewrap or Seatbelt</p>

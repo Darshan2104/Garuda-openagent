@@ -68,6 +68,7 @@ Claude Code or Codex needs no API key. A role with `harness: native` does.
 | Docker workspace | Commands in a container, optionally offline | `garuda run --workspace-kind docker --no-network -t "…"` | Native (API key) | [Level 2](../use-cases/change-code.md#run-untrusted-code-in-docker) |
 | OS sandbox | Bubblewrap or Seatbelt limits on writes and network | `garuda run --workspace-kind sandbox -t "…"` | Native (API key) | [Level 2](../use-cases/change-code.md#limit-writes-and-network-with-the-os-sandbox) |
 | Remote Docker | A container on another Docker host | `garuda run --workspace-kind remote --docker-host ssh://host -t "…"` | Native (API key) | [Safety guide](../guides/safety-and-workspaces.md#remote-docker-workspace) |
+| Attach to a running container | Every native tool acts inside an existing container; Garuda never creates, stops or removes it | `garuda run --workspace-kind container --container my-dev -t "…"` | Native (API key) | [Level 2](../use-cases/change-code.md#work-inside-a-container-that-is-already-running) |
 | Worktree sessions | Each session edits its own Git branch | `garuda run --isolation worktree -t "…"` | Native or harness | [Level 4](../use-cases/parallel.md#let-two-tasks-edit-at-once) |
 | Checked merge | Merge a worktree only if checks pass in Docker | `garuda sessions merge NAME --check "…"` | Any | [Level 4](../use-cases/parallel.md#check-and-merge-a-worktree-session) |
 

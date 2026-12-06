@@ -118,8 +118,14 @@ class RemoteWorkspace:
 
 class RemoteEnvironment:
     def __init__(self, docker_base: list[str], container_name: str, workspace_root: str = "/workspace",
-                 host_workspace_root: str | Path | None = None):
+                 host_workspace_root: str | Path | None = None, *, shell: str = "bash",
+                 container_timeout: bool = True):
         self._docker_base = docker_base
+        # The login shell commands run under, and whether the image has a
+        # coreutils `timeout` to bound them container-side. Containers Garuda
+        # starts always have both; an attached image may lack either.
+        self._shell = shell
+        self._container_timeout = container_timeout
         self._container_name = container_name
         self._workspace_root = workspace_root
         self._host_workspace_root = (
@@ -149,21 +155,23 @@ class RemoteEnvironment:
         # Bound the command container-side (see docker.py) so a killed client can't
         # leave the remote command running.
         inner = f"cd {shlex.quote(workdir)} && {command}"
-        if timeout is not None:
+        if timeout is not None and self._container_timeout:
             # Ceil, never 0: coreutils reads `timeout 0s` as *no limit*, so
             # `int(0.5)` silently made a sub-second budget unbounded.
             budget = max(1, math.ceil(timeout))
-            shell = f"timeout --kill-after=5s {budget}s bash -lc {shlex.quote(inner)}"
+            shell = f"timeout --kill-after=5s {budget}s {self._shell} -lc {shlex.quote(inner)}"
             client_timeout: float | None = timeout + 15
         else:
+            # Without a container-side `timeout` only the client wait bounds the
+            # command; the exec'd process may outlive a killed client.
             shell = inner
-            client_timeout = None
+            client_timeout = timeout
         start = time.monotonic()
         process = await asyncio.create_subprocess_exec(
             *self._docker_base,
             "exec",
             self._container_name,
-            "bash",
+            self._shell,
             "-lc",
             shell,
             stdout=asyncio.subprocess.PIPE,
@@ -264,4 +272,9 @@ class RemoteEnvironment:
 
     async def write_file(self, path: str, content: str) -> None:
         target = path if path.startswith("/") else f"{self._workspace_root}/{path}"
+        # `docker cp` does not create missing parents; a local write does.
+        parent = target.rsplit("/", 1)[0] or "/"
+        made = await self._exec_argv(["mkdir", "-p", "--", parent])
+        if made.exit_code != 0:
+            raise OSError(made.stderr.strip() or f"Cannot create the parent directory of {path}")
         await upload_text(self._docker_base, self._container_name, target, content)
