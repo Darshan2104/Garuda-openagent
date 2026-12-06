@@ -1,10 +1,12 @@
 """Session worktrees and safe integration on real repositories (#157, plan B.5)."""
 
+import asyncio
 import hashlib
 import os
 import shutil
 import stat
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -21,6 +23,7 @@ from garuda.workspace import snapshot_proto as snap
 from garuda.workspace import worktrees as wt
 from garuda.workspace.lease import LeaseStore
 from garuda.workspace.worktrees import WorktreeError
+from tests import fake_docker
 
 IMAGE = "python:3.12-slim"
 
@@ -60,7 +63,7 @@ def _checkout_state(repo: Path) -> tuple:
     )
 
 
-def _passing(directory, command, image, timeout):
+def _passing(directory, command, image, timeout, session_id=None):
     return {"command": command, "exit_code": 0, "passed": True}
 
 
@@ -193,7 +196,7 @@ def test_merge_refuses_conflicts_failed_checks_and_tree_changes(repo, monkeypatc
         wt.merge_session(meta, checks=["false"], image=IMAGE)
     assert caught.value.code == "integration.check_failed"
 
-    def tamper(directory, command, image, timeout):
+    def tamper(directory, command, image, timeout, session_id=None):
         (directory / "planted.txt").write_text("x")
         return _passing(directory, command, image, timeout)
 
@@ -513,8 +516,13 @@ def test_a_timed_out_check_removes_its_container(tmp_path, monkeypatch):
     # Killing the `docker run` client on a timeout leaves its container running
     # the check; the container is named so it can be removed.
     calls = []
+    real_run = subprocess.run
 
     def run(argv, **kwargs):
+        if argv[0] != "/usr/bin/docker":
+            # Not Docker: e.g. `ps`, which macOS asks for this process's identity
+            # when the container's owner labels are built.
+            return real_run(argv, **kwargs)
         calls.append(list(argv))
         if argv[1] == "run":
             raise subprocess.TimeoutExpired(argv, kwargs.get("timeout"))
@@ -527,3 +535,209 @@ def test_a_timed_out_check_removes_its_container(tmp_path, monkeypatch):
     name = calls[0][calls[0].index("--name") + 1]
     assert name.startswith("garuda-check-")
     assert calls[1] == ["/usr/bin/docker", "rm", "--force", name]
+
+
+# --- crash cleanup and failure output -------------------------------------------
+
+
+def _label(argv, key):
+    values = [argv[i + 1] for i in range(len(argv) - 1) if argv[i] == "--label"]
+    return next(value.split("=", 1)[1] for value in values if value.split("=", 1)[0] == key)
+
+
+def test_merge_check_containers_carry_the_merged_session_and_this_process(
+        repo, tmp_path, monkeypatch):
+    """Unlabelled, a container a killed merge left could never be swept."""
+    from garuda.core import acceptance as ac
+
+    log = fake_docker.install(tmp_path / "bin", monkeypatch)
+    meta, tree = _session(repo)
+    (tree / "b.txt").write_text("b\n")
+    wt.merge_session(meta, checks=["true"], image=IMAGE)
+    tree_id = sh(repo, "rev-parse", "HEAD^{tree}")
+    wt.check_snapshot_tree(repo, tree_id, checks=["true"], image=IMAGE, session_id="parent-1")
+    merged, worker = fake_docker.calls(log)
+    for argv, session in ((merged, "s1"), (worker, "parent-1")):
+        assert argv[argv.index("--name") + 1].startswith("garuda-check-")
+        assert _label(argv, "garuda.check") == session
+        assert _label(argv, "garuda.check.pid") == str(os.getpid())
+        assert _label(argv, "garuda.check.host") == ac._host_tag()
+
+
+@pytest.mark.skipif(sys.platform != "linux",
+                    reason="owner death is proved only on Linux (no host identity elsewhere)")
+def test_runtime_recover_of_the_merged_session_removes_a_dead_merges_container(
+        repo, tmp_path, monkeypatch):
+    from garuda.core import acceptance as ac
+    from garuda.runtime.recovery import _process_identity, recover
+
+    asyncio.run(_run(repo, "mergedrun", isolation="worktree"))
+    bin_dir = tmp_path / "bin"
+    fake_docker.install(bin_dir, monkeypatch)
+    child = subprocess.Popen(["sleep", "30"])
+    dead = {"garuda.check": "mergedrun", "garuda.check.pid": str(child.pid),
+            "garuda.check.identity": _process_identity(child.pid),
+            "garuda.check.host": ac._host_tag()}
+    child.kill()
+    child.wait()
+    live = {**dead, "garuda.check.pid": str(os.getpid()),
+            "garuda.check.identity": _process_identity(os.getpid())}
+    fake_docker.add_container(bin_dir, "garuda-check-dead-merge", dead)
+    fake_docker.add_container(bin_dir, "garuda-check-live-merge", live)
+
+    report = recover(SessionStore(), "mergedrun", release_dead_owner=True)
+
+    assert fake_docker.containers(bin_dir) == ["garuda-check-live-merge"]
+    assert any("removed leftover check container garuda-check-dead-merge" in note
+               for note in report.notes), report.notes
+
+
+def test_a_failed_merge_check_prints_its_redacted_output(repo, tmp_path, monkeypatch, capsys):
+    from garuda.interfaces.main import build_parser, run_sessions
+
+    asyncio.run(_run(repo, "failrun", isolation="worktree"))
+    fake_docker.install(tmp_path / "bin", monkeypatch)
+    key = "sk-ant-" + "c" * 40  # in the output only, never in the command line
+    check = f"echo expected 2 got 3 in test_math; printf 'sk-ant-%s\\n' {'c' * 40}; exit 4"
+    args = build_parser().parse_args(["sessions", "merge", "failrun", "--check", check,
+                                      "--image", IMAGE, "--workspace", str(repo)])
+
+    assert run_sessions(args) == 2
+
+    err = capsys.readouterr().err
+    assert "integration.check_failed" in err
+    assert "the check exited 4" in err
+    assert "expected 2 got 3 in test_math" in err
+    assert key not in err
+
+
+def test_a_check_command_with_a_secret_is_redacted_wherever_it_is_shown(
+        repo, tmp_path, monkeypatch, capsys):
+    """The error, the outcome and the CLI used to echo a failed check's command verbatim."""
+    from garuda.interfaces.main import build_parser, run_sessions
+
+    asyncio.run(_run(repo, "secretrun", isolation="worktree"))
+    fake_docker.install(tmp_path / "bin", monkeypatch)
+    key = "sk-ant-" + "e" * 40
+    check = f"API_KEY={key} sh -c 'exit 5'"
+    tree = sh(repo, "rev-parse", "HEAD^{tree}")
+    with pytest.raises(WorktreeError) as caught:
+        wt.check_snapshot_tree(repo, tree, checks=[check], image=IMAGE)
+    assert key not in str(caught.value) and key not in caught.value.check["command"]
+    assert "check failed: API_KEY=" in str(caught.value)
+    passed = wt.check_snapshot_tree(repo, tree, checks=[f"true {key}"], image=IMAGE)
+    assert key not in passed[0]["command"] and passed[0]["command"].startswith("true ")
+
+    args = build_parser().parse_args(["sessions", "merge", "secretrun", "--check", check,
+                                      "--image", IMAGE, "--workspace", str(repo)])
+    assert run_sessions(args) == 2
+    captured = capsys.readouterr()
+    assert "integration.check_failed" in captured.err and "the check exited 5" in captured.err
+    assert key not in captured.out + captured.err
+
+
+def test_a_failed_check_carries_its_bounded_redacted_outcome(repo, tmp_path, monkeypatch):
+    fake_docker.install(tmp_path / "bin", monkeypatch)
+    key = "sk-ant-" + "d" * 40
+    tree = sh(repo, "rev-parse", "HEAD^{tree}")
+    with pytest.raises(WorktreeError) as caught:
+        wt.check_snapshot_tree(repo, tree, checks=[f"echo {key}; yes x | head -5000; exit 1"],
+                               image=IMAGE)
+    failed = caught.value.check
+    assert caught.value.code == "integration.check_failed"
+    assert failed["exit_code"] == 1 and not failed["passed"]
+    assert key not in failed["output_tail"] and 0 < len(failed["output_tail"]) <= 2000
+
+
+@pytest.mark.skipif(not fake_docker.real_image_available(),
+                    reason=f"needs Docker with {fake_docker.LOCAL_IMAGE} local")
+def test_real_merge_check_container_of_a_killed_garuda_is_removed_by_recover(repo, tmp_path):
+    """SIGKILL mid-merge-check: the container runs on until `runtime recover` removes it."""
+    import signal
+    import sys
+    import time
+
+    from garuda.runtime.recovery import recover
+
+    asyncio.run(_run(repo, "killedmerge", isolation="worktree"))
+    docker = shutil.which("docker")
+
+    def listed():
+        return subprocess.run([docker, "container", "ls", "--all", "--quiet", "--filter",
+                               "label=garuda.check=killedmerge"], capture_output=True,
+                              text=True, timeout=30).stdout.split()
+
+    script = ("import sys; from garuda.interfaces.main import build_parser, run_sessions; "
+              "run_sessions(build_parser().parse_args(['sessions', 'merge', 'killedmerge', "
+              "'--check', 'sleep 300', '--image', sys.argv[1], '--workspace', sys.argv[2]]))")
+    child = subprocess.Popen([sys.executable, "-c", script, fake_docker.LOCAL_IMAGE, str(repo)],
+                             cwd=Path(__file__).resolve().parents[1], start_new_session=True)
+    try:
+        deadline = time.time() + 60
+        while not listed() and time.time() < deadline:
+            time.sleep(0.5)
+        assert listed(), "the merge check container never started"
+        os.kill(child.pid, signal.SIGKILL)
+        child.wait()
+        time.sleep(1)
+        assert listed(), "the container was expected to outlive the killed merge"
+        report = recover(SessionStore(), "killedmerge", release_dead_owner=True)
+        assert any("removed leftover check container" in note for note in report.notes), report
+        assert listed() == []
+    finally:
+        if child.poll() is None:
+            child.kill()
+        for identity in listed():
+            subprocess.run([docker, "rm", "--force", identity], capture_output=True, timeout=60)
+
+
+# --- the checker runs as you ---------------------------------------------------
+
+
+def _you(monkeypatch, uid, gid):
+    from garuda.workspace import confined_acp
+
+    monkeypatch.setattr(confined_acp.os, "getuid", lambda: uid)
+    monkeypatch.setattr(confined_acp.os, "getgid", lambda: gid)
+
+
+@pytest.mark.parametrize("uid, gid, user", [(1234, 2345, "1234:2345"), (0, 0, "65534:65534")])
+def test_the_checker_runs_as_you_and_never_as_root(repo, tmp_path, monkeypatch, uid, gid, user):
+    # The checked tree is materialized under your umask in a 0700 temporary
+    # directory, which uid 65534 cannot read; only a root Garuda falls back to it.
+    log = fake_docker.install(tmp_path / "bin", monkeypatch)
+    _you(monkeypatch, uid, gid)
+    tree = sh(repo, "rev-parse", "HEAD^{tree}")
+    (outcome,) = wt.check_snapshot_tree(repo, tree, checks=["grep -q one app.txt"], image=IMAGE)
+    assert outcome["passed"], outcome
+    (argv,) = fake_docker.calls(log)
+    for flag in (["--user", user], ["--network", "none"], ["--read-only"], ["--cap-drop", "ALL"],
+                 ["--security-opt", "no-new-privileges"], ["--tmpfs", "/tmp:rw,size=256m"]):
+        assert any(argv[i:i + len(flag)] == flag for i in range(len(argv))), flag
+    assert any(part.endswith(":/src:ro") for part in argv)
+
+
+@pytest.mark.skipif(not fake_docker.real_image_available(),
+                    reason=f"needs Docker with {fake_docker.LOCAL_IMAGE} local")
+def test_real_checks_read_a_private_tree(repo):
+    # A worker check mounts its 0700 temporary directory itself; a merge check
+    # mounts a tree written under your umask (here 077). Both must be readable.
+    LOCAL_IMAGE = fake_docker.LOCAL_IMAGE
+    tree = sh(repo, "rev-parse", "HEAD^{tree}")
+    (outcome,) = wt.check_snapshot_tree(repo, tree, checks=["grep -q one app.txt"],
+                                        image=LOCAL_IMAGE, timeout=120)
+    assert outcome["passed"], outcome
+    meta, worktree = _session(repo)
+    (worktree / "app.txt").write_text("two\n")
+    previous = os.umask(0o077)
+    try:
+        result = wt.merge_session(meta, checks=["grep -q two app.txt"], image=LOCAL_IMAGE,
+                                  timeout=120)
+        assert result.checks[0]["passed"]
+        meta, worktree = _session(repo, "s2")
+        (worktree / "b.txt").write_text("b\n")
+        with pytest.raises(WorktreeError) as caught:  # still read-only as you
+            wt.merge_session(meta, checks=["touch /src/x"], image=LOCAL_IMAGE, timeout=120)
+        assert caught.value.code == "integration.check_failed"
+    finally:
+        os.umask(previous)

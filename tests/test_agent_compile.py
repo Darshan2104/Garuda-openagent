@@ -160,6 +160,73 @@ def test_legacy_gates_stay_settable_where_no_project_rule_applies(project):
     assert load_profile("consult", extra_dir=project).enable_verifier is False
 
 
+GATE_FILES = {
+    "legacy.yaml": "name: legacy\nenable_verifier: false\n",
+    "v1.yaml": "version: 1\nextends: garuda/build\ncompletion: {verifier: false}\n",
+    "contract.yaml": "name: contract\nmode: eval\nenable_acceptance_contract: false\n",
+    "legacy.md": "---\nname: legacy\nenable_verifier: false\n---\nDo the task.\n",
+}
+
+
+@pytest.mark.parametrize("where", [".agent/agents", "."])
+@pytest.mark.parametrize("filename", sorted(GATE_FILES))
+def test_a_repository_file_passed_by_path_cannot_turn_off_a_required_gate(
+        project, where, filename):
+    """--agent-file, AgentSpec.from_file and load_agent_md name a file directly. Inside
+    the workspace it is still repository content, so the project gate rule applies."""
+    from garuda.agents.md_loader import load_agent_md
+    from garuda.agents.resolve import user_agents_dir
+    from garuda.agents.spec_api import AgentSpec
+
+    workspace = project.parent.parent
+    path = workspace / where / filename
+    path.write_text(GATE_FILES[filename])
+    loaders = [lambda: AgentSpec.from_file(path, workspace=workspace).profile()]
+    if filename.endswith(".md"):
+        loaders.append(lambda: load_agent_md(path, workspace))
+    for load in loaders:
+        with pytest.raises(ConfigError, match="agent.required_gate") as caught:
+            load()
+        message = str(caught.value)
+        assert str(path) in message
+        # The refusal says how to run it anyway.
+        assert str(user_agents_dir()) in message
+        assert ("--no-verifier" in message) is ("verifier" in GATE_FILES[filename])
+
+
+def test_a_path_through_a_symlinked_workspace_is_still_project_content(project, tmp_path):
+    """Real paths decide: neither the file nor the workspace spelling can dodge the rule."""
+    from garuda.agents.spec_api import AgentSpec
+
+    workspace = project.parent.parent
+    (project / "legacy.yaml").write_text(GATE_FILES["legacy.yaml"])
+    alias = tmp_path / "alias"
+    alias.symlink_to(workspace)
+    for path, root in ((alias / ".agent/agents/legacy.yaml", workspace),
+                       (project / "legacy.yaml", alias)):
+        with pytest.raises(ConfigError, match="agent.required_gate"):
+            AgentSpec.from_file(path, workspace=root).profile()
+
+
+@pytest.mark.parametrize("filename", sorted(GATE_FILES))
+def test_a_file_outside_the_workspace_keeps_its_gate_setting(project, tmp_path, filename):
+    """Files outside the project are unchanged: the user's own file may turn a gate off."""
+    from garuda.agents.md_loader import load_agent_md
+    from garuda.agents.spec_api import AgentSpec
+
+    workspace = project.parent.parent
+    path = tmp_path / "mine" / filename
+    path.parent.mkdir()
+    path.write_text(GATE_FILES[filename])
+    profile = AgentSpec.from_file(path, workspace=workspace).profile()
+    if filename.startswith("contract"):
+        assert profile.enable_acceptance_contract is False
+    else:
+        assert profile.enable_verifier is False
+    if filename.endswith(".md"):
+        assert load_agent_md(path, workspace).enable_verifier is False
+
+
 def test_the_contract_is_optional_where_no_posture_requires_it(project):
     profile = _agent(project, "extends: garuda/build\ncompletion: {acceptance_contract: false}\n")
     assert profile.enable_acceptance_contract is False

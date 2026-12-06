@@ -103,7 +103,7 @@ garuda run --resume retry-fix --as codex -t "Review what the last session change
     | Flag | Use |
     |---|---|
     | `--agent NAME` | Agent definition, such as `build` (native default), `plan`, `explore`, `reviewer`, `harbor`, or your own. For an ACP role, the [role agent projection](../guides/configuration.md#a-roles-agent) applies |
-    | `--agent-file PATH` | Run a definition file instead of a named agent; selects a source and grants no trust |
+    | `--agent-file PATH` | Run a definition file instead of a named agent; selects a source and grants no trust (a file inside the workspace is project content) |
     | `--agents-dir DIR` | Profiles directory to use instead of `.agent/agents` and `.garuda/agents` (built-ins still apply) |
     | `--runtime ID` | A trusted runtime id or project alias. Naming one, including `native`, pins it; omitted, routing rules may choose (native is the default) |
     | `--mode MODE` | Run posture: `interactive` (default), `readonly`, `eval` or `rigorous` (`standard` = `interactive`). The completion gates are native-loop features: `eval` and `rigorous` on an ACP runtime refuse with `run.options_unsupported` |
@@ -373,7 +373,10 @@ garuda sessions cancel retry-fix
 
 Check a worktree session's work merged into a branch, in Docker with no
 network, and publish it as `refs/garuda/integration/<session>`. It never
-changes your checkout; it prints the command that applies the commit.
+changes your checkout; it prints the command that applies the commit. A failed
+check prints its exit code and the last 2000 characters of its output
+(redacted). Each check container is labelled `garuda.check=<session>`, so
+`garuda runtime recover --session <session>` removes one left by a killed merge.
 
 ```bash
 garuda sessions merge retry-fix --check "pytest -q" --into main
@@ -938,6 +941,7 @@ garuda agent migrate .agent/agents/old.yaml --write
 | `PATH` | The legacy profile |
 | `--write` | Replace the file, keeping a backup; refuses if behaviour would change (`agent.migrate_changes_behaviour`) |
 | `--accept-tightening` | Write even where version 1 is stricter than the old file |
+| `--workspace DIR` | Project the file is judged in (default `.`); a file inside it that turns off a required completion gate is refused (`agent.required_gate`) and not written |
 
 ### `garuda memory list`
 
@@ -1109,7 +1113,11 @@ garuda runtime resume --session latest -t "Finish the remaining tests"
 
 Classify and recover a session: `resumable`, `rolled_back` or `external`. It
 also releases the session's workspace leases and capacity slots (and its flow
-steps' slots) once their owner is proved dead with no surviving descendant.
+steps' slots) once their owner is proved dead with no surviving descendant,
+and removes the session's check containers (label `garuda.check=<session id>`:
+its `mode: docker` checks, the `sessions merge` checks of that session and the
+editing-worker integration checks it ran) whose launching Garuda process is
+proved gone; a container of a live process is never touched.
 
 ```bash
 garuda runtime recover --session 3f2a9c1e --json

@@ -212,6 +212,7 @@ class FlowExecutionService:
         if context.flow.get("isolation", "shared") != "shared":
             raise engine.FlowStopped("flow.isolation_unsupported",
                                      "a dashboard flow resumes only in the shared checkout")
+        await _refuse_missing_docker(request)
         from garuda.flows.launch import launch_step
 
         runner = engine.FlowRunner(
@@ -338,6 +339,7 @@ class FlowExecutionService:
                 context.resolved, plan.workspace, context.configuration_sources, permissions)
             if request is None:
                 request = permissions = None
+        await _refuse_missing_docker(request)
 
         from garuda.agents.run_workspace import run_workspace
 
@@ -733,6 +735,8 @@ class FlowExecutionService:
         if resumed and isolation is not None:
             raise engine.FlowStopped("flow.isolation_resume",
                                      "a resumed flow keeps the workspace it ran in")
+        if not rerun_checks:  # a check phase run again launches no step; its checks ask
+            await _refuse_missing_docker(request)
 
         async def execute(path, session, execution, worktree):
             runner = engine.FlowRunner(self.store, path, name, flow, resolved, task=task,
@@ -803,6 +807,23 @@ class FlowExecutionService:
                 return await execute(path, flow_session, execution, worktree)
         except WorktreeError as exc:
             raise engine.FlowStopped(exc.code, str(exc)) from exc
+
+
+async def _refuse_missing_docker(request) -> None:
+    """Refuse a flow whose ``mode: docker`` checks cannot run, before any step does.
+
+    Otherwise every step would run (and spend quota) only for the check phase
+    to find Docker or the image missing. Each check still asks again when it
+    runs: Docker can go away during the flow.
+    """
+    from garuda.core.acceptance import DEFAULT_CHECK_IMAGE, docker_checks_refusal
+
+    images = [check.image or DEFAULT_CHECK_IMAGE for check in
+              (request.checks if request is not None else ()) if check.mode == "docker"]
+    if images:
+        refused = await asyncio.to_thread(docker_checks_refusal, images)
+        if refused is not None:
+            raise engine.FlowStopped(*refused)
 
 
 def _refuse_beside_waiter(meta: dict) -> None:

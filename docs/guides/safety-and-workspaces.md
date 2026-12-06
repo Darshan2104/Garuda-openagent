@@ -220,8 +220,9 @@ garuda sessions remove-worktree docstrings
 - External harnesses accept `--isolation` too. `--no-edits` refuses it
   (`config.conflict`): a no-edits run is checked in place.
 - `garuda sessions merge` never changes your checkout. It runs every `--check`
-  (at least one is required) in Docker against the merged tree, read-only and
-  without network (default image `python:3.12-slim`, `--image` to change it),
+  (at least one is required) in Docker against the merged tree, read-only,
+  without network and as you (never root; default image `python:3.12-slim`,
+  `--image` to change it),
   then publishes `refs/garuda/integration/<session>` with the
   `git merge --ff-only` command for you to run. Without Docker it refuses.
 - `garuda sessions remove-worktree` refuses while the work is unpublished;
@@ -466,7 +467,12 @@ harnesses:
 Without a configured image, without Docker, or if the proof fails, the run
 refuses with `workspace.readonly_unenforced`. The image setting is user-only.
 Build or pull the image yourself: the proof never pulls it. The container runs
-as an unprivileged user (uid 65534) with `HOME=/scratch`. A `mounts` entry may
+as you (your uid and gid, never root; uid 65534 only when Garuda itself runs as
+root) with `HOME=/scratch`, so it can read a private (`0700`) workspace, and
+the proof refuses a workspace the container cannot list. Every mount is
+read-only, so running as you grants no write. It does let the harness read
+every workspace file you can read, including owner-only ones, so keep secrets
+out of a workspace you review this way. A `mounts` entry may
 not be your home directory, a hidden directory in it (a possible credential
 store), the Docker socket, or a path that overlaps the workspace.
 

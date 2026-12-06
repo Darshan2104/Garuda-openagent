@@ -7,6 +7,10 @@ Docker confinement, and only when a preflight proves it:
   ``.git`` too);
 - scratch space is writable and bounded (``/scratch``, ``/tmp``);
 - the container user is not root, has no capabilities and cannot gain any;
+  it is you (your uid and gid, see :func:`container_user`), so it reads the
+  workspace as you do;
+- the workspace is readable (a uid that cannot list it would leave the
+  harness blind);
 - no Docker socket, host home or other workspace is mounted, and nothing
   from a host credential store (extra mounts under a hidden directory of your
   home, or the socket, are refused);
@@ -41,6 +45,7 @@ CONTAINER_WORKSPACE = "/workspace"
 CODE = "workspace.readonly_unenforced"
 _PROBE = (
     'test "$(id -u)" != 0'
+    " && ls /workspace >/dev/null"
     " && ! touch /workspace/.garuda-probe 2>/dev/null"
     " && { test ! -d /workspace/.git || ! touch /workspace/.git/.garuda-probe 2>/dev/null; }"
     " && touch /scratch/.garuda-probe && test ! -e /var/run/docker.sock"
@@ -98,9 +103,19 @@ def _check_mounts(mounts, workspace: Path) -> None:
             raise ConfinementRefused(f"{source} overlaps the workspace")
 
 
+def container_user() -> tuple[int, int]:
+    """Who a confined container runs as: you, so it reads a ``0700`` workspace
+    exactly as you do (uid 65534 cannot enter it); 65534 only when Garuda runs
+    as root, never root. Every mount stays read-only, so this grants no write."""
+    uid, gid = os.getuid(), os.getgid()
+    return (uid, gid) if uid and gid else (65534, 65534)
+
+
 def docker_argv(workspace, confinement: Confinement, command: list[str], *,
-                user: tuple[int, int] = (65534, 65534)) -> list[str]:
-    """``user`` is the container's uid and gid, never root; it owns ``/scratch``."""
+                user: tuple[int, int] | None = None) -> list[str]:
+    """``user`` is the container's uid and gid (default :func:`container_user`),
+    never root; it owns ``/scratch``."""
+    user = container_user() if user is None else user
     if 0 in user:
         raise ValueError("the confined user cannot be root")
     uid, gid = user
@@ -154,7 +169,7 @@ def preflight(workspace, confinement: Confinement | None, *, timeout: float = 12
     if result.returncode != 0:
         raise ConfinementRefused(
             "the confinement probe failed (the image is missing, runs as root, or the "
-            "source was writable): " + result.stderr.decode(errors="replace").strip()[-300:])
+            "source was writable or unreadable): " + result.stderr.decode(errors="replace").strip()[-300:])
     for leftover in (root / ".garuda-probe", root / ".git" / ".garuda-probe"):
         if leftover.exists():
             raise ConfinementRefused(f"the probe wrote {leftover}; the source is not read-only")

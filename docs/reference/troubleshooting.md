@@ -303,9 +303,15 @@ Click a problem to see the fix.
     ```
 
     `-p no:cacheprovider` stops pytest from trying to write its cache to the
-    read-only mount. Other codes: `integration.no_confined_checker` (Docker
+    read-only mount. Below the error, `garuda sessions merge` prints the failed
+    check's exit code (or that it timed out) and the last 2000 characters of
+    its output, with secrets redacted. Other codes: `integration.no_confined_checker` (Docker
     isn't available; a host check is never used instead), and a merge conflict
     refuses before any check runs.
+
+    If Garuda was killed while a merge check ran, its container goes on running
+    the check; `garuda runtime recover --session NAME` (the merged session)
+    removes it once that Garuda process is proved gone.
 
 ??? question "A `--no-edits` run exits with status 3 and withholds its answer"
 
@@ -473,7 +479,8 @@ Click a problem to see the fix.
     - `agent.project_widening`, `agent.required_gate`: a project agent asked for
       more permission than `agents.project_ceiling` allows, or tried to turn off
       a required check (`completion.verifier`, or a legacy profile's
-      `enable_verifier: false`).
+      `enable_verifier: false`). A file inside the workspace is a project
+      agent even when you pass it with `--agent-file`.
     - `agent.output_schema_*`: the output schema uses an unsupported keyword or
       a reference outside the file.
 
@@ -834,7 +841,7 @@ the same place means the harness failed without a numbered error.
 | `agent.mcp_tools_unknown` | The agent uses MCP servers whose tools are known only to a running server, so `garuda agent check` cannot list them. Informational. | Start a run (or `garuda mcp list`) to see the tools those servers provide. |
 | `skill.tool_not_granted` | A skill the agent loads names tools in `allowed-tools` that the agent does not have. A warning; `allowed-tools` is advisory. | Grant those tools to the agent, or expect the skill to work without them. |
 | `agent.project_widening` | A project agent asked for more permission than `agents.project_ceiling` allows. | Lower the permissions in the project file, or pass `--permission-mode` for one run. |
-| `agent.required_gate` | A project agent tried to turn off `completion.verifier`, or the acceptance contract in `eval` or `rigorous` mode. A legacy project profile (no `version:`) is held to the same rule: `enable_verifier: false`, or `enable_acceptance_contract: false` with `mode: eval` or `rigorous`. The message names the file and the key. Project trust does not lift it. | Remove the key from the project file. To run without the gate, put the agent in your user agents (`~/.agent/agents/`), or pass `--no-verifier` for one run. |
+| `agent.required_gate` | A project agent tried to turn off `completion.verifier`, or the acceptance contract in `eval` or `rigorous` mode. A legacy project profile (no `version:`) is held to the same rule: `enable_verifier: false`, or `enable_acceptance_contract: false` with `mode: eval` or `rigorous`. A file whose real path is inside the workspace is a project agent however it is named, so `--agent-file`, `garuda agent check PATH` and `garuda agent migrate PATH` refuse it too (migrate writes nothing). The message names the file and the key. Project trust does not lift it. | Remove the key from the project file, and pass `--no-verifier` for one run to skip the verifier. To run the file as your own, move it to your user agents directory (`~/.agent/agents/`; the message prints the path) or anywhere outside the workspace. |
 | `agent.legacy_warning` | A legacy profile (no `version:`) has a key that version 1 reads differently or ignores. A warning from `garuda agent check`. | Fix the key, or run `garuda agent migrate PATH` to see the version 1 form. |
 | `agent.migrate_changes_behaviour` | `garuda agent migrate PATH --write` found that the version 1 form would behave differently, so it wrote nothing (exit 2). The preview lists each `changes behaviour` line. | Edit the file by hand using the preview, or keep the legacy file, which still works. |
 | `agent.migrate_conflict` | The file changed between `garuda agent migrate` reading it and writing it, so nothing was replaced. | Run `garuda agent migrate PATH --write` again. |
@@ -1063,8 +1070,8 @@ These come from the dashboard's owned flow gateway (start, preview or Resume but
 | Code | Meaning | What to do |
 |---|---|---|
 | `verification.no_trusted_check` | No check you stand behind ran, so verification is `unavailable`. The dashboard's starter previews report it too. | Add a check to `garuda.yaml`, or pass `--check COMMAND`. |
-| `verification.docker_unavailable` | A `mode: docker` check could not start: no `docker` executable, or the Docker daemon did not answer. The check is `refused` and never ran, so verification cannot be `passed`. | Install or start Docker (`docker info` must work for your user), then run the checks again. |
-| `verification.docker_image_missing` | A `mode: docker` check's image (`checks[].image`, default `python:3.12-slim`) is not present locally; Garuda never pulls it. The check is `refused`, or `failed` if the image vanished as it started. | `docker pull IMAGE` (or build it), then run the checks again. |
+| `verification.docker_unavailable` | A `mode: docker` check could not start: no `docker` executable, or the Docker daemon did not answer. `garuda run`, `garuda flow run` (with or without `--check`) and `garuda flow resume` ask before anything starts and refuse (exit 2, no agent or step launched, no quota spent); a check that finds Docker gone when it runs is `refused` and never ran, so verification cannot be `passed`. | Install or start Docker (`docker info` must work for your user), then start (or resume) again, or run the checks again. |
+| `verification.docker_image_missing` | A `mode: docker` check's image (`checks[].image`, default `python:3.12-slim`) is not present locally; Garuda never pulls it. A run or flow with that check refuses at start (as for `verification.docker_unavailable`); at check time the check is `refused`, or `failed` if the image vanished as it started. | `docker pull IMAGE` (or build it), then start (or resume) again, or run the checks again. |
 | `verification.unsupported_supervisor` | Flow checks need the Linux supervisor; on this host verification is `unavailable` and no check runs. | Run the checked flow on Linux. |
 | `verification.candidate_changed` | The workspace changed while the checks ran, so the verdict is `invalidated`. | Do not edit the workspace during checks; start a new checked flow. |
 | `verification.check_changed_tree` | A check changed the files it was checking (for example a cache or build output), so its result is void and verification `invalidated`. | Make the check write outside the workspace (for pytest, `-p no:cacheprovider`), then run it again. |
@@ -1102,7 +1109,7 @@ These come from the dashboard's owned flow gateway (start, preview or Resume but
 | `integration.no_destination` | No branch to merge into: `HEAD` is detached, the `--into` name is not a branch name, or that branch does not exist. | Pass `--into BRANCH` with an existing branch. |
 | `integration.conflicts` | The session's work conflicts with the destination branch (the message lists files), or an editing worker's patch does not apply cleanly. Nothing was checked or published. | Resolve the conflict in the worktree or the destination branch, then merge again. |
 | `integration.preview_failed` | Git's `merge-tree` preview of the merge failed; the message is Git's error. | Check the repository with Git (Git 2.38 or later has `merge-tree --write-tree`), then merge again. |
-| `integration.check_failed` | A merge check failed in its Docker container (no network, read-only, non-root). | Fix the code, or build an image with your test tools and pass `--image`. |
+| `integration.check_failed` | A merge check failed in its Docker container (no network, read-only, non-root). `garuda sessions merge` prints its exit code and its redacted, bounded output tail; the command is shown redacted too. | Fix the code, or build an image with your test tools and pass `--image`. |
 | `integration.no_confined_checker` | Docker is not available, so merge checks cannot run; a host check is never used instead. | Start Docker (`docker info`), then merge again. |
 | `integration.no_trusted_check` | `garuda sessions merge` was run without `--check`, or editing-worker integration (SDK) has no checks or image configured. A merge never publishes unchecked work. | Pass at least one `--check COMMAND` to `sessions merge` (configure `checks` and `image` for editing workers). |
 | `integration.check_changed_tree` | A merge or integration check changed the tree it was checking. | Make the check write outside the source tree, then merge again. |

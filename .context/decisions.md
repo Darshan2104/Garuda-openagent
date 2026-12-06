@@ -2,7 +2,7 @@
 
 ## 2026-12-06 — Owned parent-side refusals settle; a failed turn with a failed close quarantines
 
-Extends the entry below (#963). **Owned flows** (`--check`, dashboard): a
+Extends the #963 entry below. **Owned flows** (`--check`, dashboard): a
 refusal the parent raised after the attempt's intent wrote no receipt, so the
 flow stopped with an unsettled intent (a checked flow then failed its evidence
 coverage with `flow.verification_reconciliation_required`) and resume
@@ -39,6 +39,59 @@ turn whose close returned keeps its failed receipt, also on a confined
 (read-only Docker) step: a clean close is the same proof a successful step
 settles on. `garuda run`, the SDK and the ACP server only gain the two
 exception attributes.
+
+## 2026-12-06 — Merge and editing-worker check containers carry the check labels
+
+`worktrees._run_check` (the `garuda sessions merge` checker and, through
+`check_snapshot_tree`, the editing-worker integration checker) now labels its
+`garuda-check-*` containers with `acceptance.check_labels`, exactly as
+`mode: docker` checks are. The session is the one whose recovery owns the
+check: `sessions merge` uses the merged session; an editing-worker
+integration uses the integrating parent session (`integrate(session_id=)`).
+`garuda runtime recover --session S` already sweeps `garuda.check=S`
+(`recovery.recover` with `release_dead_owner`, which runs for a completed
+worktree run or flow session too), so a container a killed merge or parent
+left is removed once its launching process is proved gone, with the same
+liveness, host and name rules; no new recovery path was needed. A failed
+merge check's outcome rides on `WorktreeError.check`, and its output tail is
+redacted and bounded by `acceptance._tail` (2000 characters) before it is
+stored or printed; `garuda sessions merge` prints the exit code (or the
+timeout) and that tail under the error. The check command itself is
+redacted the same way (`redact_text`) wherever it is echoed: the
+`integration.check_failed` message, the outcome's `command` and the CLI.
+
+## 2026-12-06 — Docker check containers are labelled for crash cleanup; flows ask for Docker at start
+
+A `mode: docker` check container (`garuda-check-<hex>`, already `--rm`) now
+carries `garuda.check=<session id>` (a flow's checks: the flow session) and
+`garuda.check.pid`, `.identity` (start identity) and `.host` (a digest of
+boot id, pid namespace and machine) of the Garuda process that launched it and
+waits for its result. Killing that process mid-check used to leave the
+container running until its command exited, with nothing able to tell it was
+orphaned. `garuda runtime recover --session S` (and so the checked-flow crash
+continuation, which runs the same recovery) lists the containers labelled
+`garuda.check=S` and removes each one whose launching process is proved dead
+by pid and start identity on this host; a live or unprovable process's
+container, one labelled by another host (a shared daemon), and any container
+not named `garuda-check-*` are kept. The owner labels, not the session label,
+decide: a resumed flow reuses its session id but runs in a new process, so
+only the dead process's containers go, never the check a live resume is
+running. It is best effort with notes, not a refusal: the container mounts the
+workspace read-only and its result has no reader, so a daemon that does not
+answer must not strand the flow's lease. The integration checker's
+`garuda-check-*` containers (`worktrees._run_check`) carry no labels and are
+never swept.
+
+A run or flow whose effective checks include a `mode: docker` check now asks
+Docker for each image before anything starts: `garuda run`, `garuda flow run`
+(with or without `--check`), `garuda flow resume` and the dashboard's owned
+flow start and resume refuse with `verification.docker_unavailable` or
+`verification.docker_image_missing` (exit 2) before any agent or step runs.
+Before, every step ran (spending quota) and only the check phase found Docker
+missing. Only checks with an acceptance authority count (an agent-suggested
+check never runs). A flow whose check phase runs again (#772) launches no step,
+so it is not asked at start; every check still asks when it runs, since
+Docker can go away during a flow.
 
 ## 2026-12-06 — An unchecked flow step whose harness refuses to start settles with a receipt
 
@@ -6624,6 +6677,22 @@ project trust does not lift it; the user's own agents, packaged agents and the
 for an omitted `garuda run --isolation` (not for `--resume`); a run that refuses
 the flag refuses the configured value with the same code and names the setting.
 
+## 2026-12-06: A definition file passed by path is judged by where it lives
+
+`--agent-file`, `AgentSpec.from_file`, `load_agent_md`, `garuda agent check
+PATH` and `garuda agent migrate PATH` used to label the file `inline`, so a
+repository file passed by path escaped the project gate rule
+(`agent.required_gate`). Now `resolve.path_authority` decides as the project
+ceiling does (`authority.profile_authority`, real paths): a file inside the
+workspace, outside the user's Garuda home and the package, is `project`
+content; any other file keeps `inline`, unchanged. An explicit
+`--agent-file` is not treated as the user's choice, because the threat is a
+repository telling its user to pass one of its own files. The refusal says how
+to run it anyway: move the file to the user agents directory (it prints it),
+or remove the key and pass `--no-verifier`. `agent migrate` gains
+`--workspace`; a file refused there is reported (exit 2) and never written,
+since its version 1 form is refused the same way.
+
 ## 2026-12-06: `mode: docker` checks run in read-only containers
 
 A `checks[]` entry with `mode: docker` used to be recorded `skipped` and never
@@ -6647,3 +6716,37 @@ or `failed`, never `passed`. A supervised (flow) check removes its container
 by name when the `docker run` client did not exit on its own (timeout,
 cancellation, invalidation), since the process supervisor owns the client,
 not the daemon's container.
+
+## 2026-12-06: Confined ACP runs and merge checks run as you, not uid 65534
+
+Read-only confined ACP runs (`confined_acp.docker_argv`, and so the preflight
+probe, owned role containers and consult targets) and the `garuda sessions
+merge` / editing-worker checker (`worktrees._run_check`) ran as uid 65534. That
+uid cannot read a `0700` or `0750` bind mount: the worker checker mounts its
+`0700` temporary directory itself, so every worker check failed; a merge check
+failed under a `077` umask; and a confined harness on a private workspace saw
+nothing while the probe still passed (it only tested that writes fail). Both
+now run as `confined_acp.container_user()`: the invoking uid and gid, 65534
+only when Garuda runs as root, never root (`mode: docker` acceptance checks
+already did, and now share the function). The probe also lists `/workspace`,
+so a container that cannot read it is refused with
+`workspace.readonly_unenforced` instead of launching blind.
+
+Running as your uid does not widen what the container can change: the
+workspace and every extra mount are bind-mounted read-only (the kernel refuses
+writes whatever the uid, and remounting needs `CAP_SYS_ADMIN`, which
+`--cap-drop ALL` and `no-new-privileges` remove), the root filesystem is
+`--read-only`, only the tmpfs `/scratch` and `/tmp` are writable, and no Docker
+socket, home or credential store is mounted. Docker adds no supplementary
+groups, and the container has its own network, IPC and PID namespaces, so the
+uid reaches host files only through those read-only mounts. What it does
+widen is reading: owner- or group-only files inside the workspace (a `0600`
+`.env`, say) were hidden from 65534 and are now readable, and a confined ACP
+run has network access to reach its model. Confinement is a write boundary,
+not a secrecy one; the harness is there to read the workspace, a host run
+reads those files too, and the guide says to keep secrets out of a workspace
+reviewed this way. Merge and docker checks have no network. In an image that
+names the same uid (1000 is `node` in node images) the container user owns
+that user's image files, but the root filesystem is read-only, so that grants
+nothing. `snapshot_proto.run_confined_check` (a spike with no product caller)
+still uses 65534.

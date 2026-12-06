@@ -241,6 +241,12 @@ async def test_docker_check_runs_supervised_in_a_container_not_skipped(case, mon
                  ["-v", f"{context.workspace}:/workspace:ro"], ["-w", "/workspace"],
                  ["-e", "CHECK_VAR=v1"]):
         assert any(argv[i:i + len(flag)] == flag for i in range(len(argv))), flag
+    # Labelled with the flow session and this process, so recovery can remove the
+    # container if this process dies mid-check, and never while it lives.
+    assert ["--label", f"garuda.check={context.parent_id}"] in [
+        argv[i:i + 2] for i in range(len(argv))]
+    assert ["--label", f"garuda.check.pid={os.getpid()}"] in [
+        argv[i:i + 2] for i in range(len(argv))]
     # The terminal records hold the docker receipts and still validate.
     directory = store.session_dir(context.parent_id) / f"acceptance-{context.phase_id}"
     records = [json.loads(path.read_text()) for path in directory.glob("receipt-*.json")]

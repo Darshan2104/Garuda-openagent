@@ -1289,6 +1289,8 @@ def recover(
     proved absent (``docker`` answers whether a container name still exists;
     ``None`` = cannot tell). A flow whose owner died ``running`` is then
     recorded ``interrupted``. A flow step session is redirected to its flow.
+    Docker check containers of the session whose Garuda process is proved gone
+    are removed (:func:`garuda.core.acceptance.remove_orphaned_check_containers`).
 
     Order: refuse while a retained workspace lease or a live owning Garuda
     process names the session; audit the persisted trail and classify (both
@@ -1347,6 +1349,13 @@ def recover(
     reaped, notes = _settle_children(store, source, session_id, children, is_alive=is_alive,
                                      reap=reap, identify=identify, reap_timeout=reap_timeout)
     if release_dead_owner:
+        # A docker check's container outlives a Garuda killed mid-check: remove
+        # the session's ones whose launching process is proved gone, never a
+        # live process's. Best effort: the container cannot write the workspace.
+        from garuda.core.acceptance import remove_orphaned_check_containers
+
+        notes += remove_orphaned_check_containers(session_id)
+
         def _settle_step(step_session: str) -> tuple[list[int], list[str]]:
             try:
                 step_children = _live_children(store, step_session)

@@ -189,6 +189,19 @@ async def run_task(args) -> int:
     # tags, runtimes, models or the workspace are touched (C.1).
     resolved_config = check_garuda_config(args)
     args._config = resolved_config
+    # Its `mode: docker` checks run after the agent: refuse now, before any quota
+    # is spent, when Docker or a check image is missing (each check asks again).
+    from garuda.core.acceptance import (
+        checks_with_authority,
+        docker_check_images,
+        docker_checks_refusal,
+    )
+
+    images = docker_check_images(checks_with_authority(resolved_config))
+    refused = docker_checks_refusal(images) if images else None
+    if refused is not None:
+        print(f"Error: {refused[0]}: {refused[1]}", file=sys.stderr)
+        return 2
     # An omitted --isolation takes garuda.yaml `sessions.isolation`; a run that
     # refuses the flag refuses the configured value too, naming where it came from.
     apply_isolation_default(args, resolved_config)

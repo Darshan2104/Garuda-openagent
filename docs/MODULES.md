@@ -24,7 +24,7 @@ a behaviour.
 |---|---|
 | `loop.py` | `DefaultAgent`: the turn loop, and nothing else. Model call → tool step → repeat. Re-exports the constants callers import from here. |
 | `run_state.py` | `prepare_run` (assembly: tool filtering, buffer, context bootstrap, subagent/collection wiring, deadline) and `RunState` (what the loop reads and writes, plus result building). |
-| `acceptance.py` | C.5 attributed verification: runs `user-config`, `trusted-project` and `user-request` checks after a session, writes a receipt each (authority, command, code fingerprint, exit code, bounded redacted output), runs a `mode: docker` check in the C.8a read-only container (refused with a typed code when Docker or its image is missing), voids a check that changes the tree, withholds a pass when the session changed that check's own test infrastructure, and derives verification; agent-suggested checks only ever set the self-check. |
+| `acceptance.py` | C.5 attributed verification: runs `user-config`, `trusted-project` and `user-request` checks after a session, writes a receipt each (authority, command, code fingerprint, exit code, bounded redacted output), runs a `mode: docker` check in the C.8a read-only container (refused with a typed code when Docker or its image is missing; `docker_checks_refusal` is the same question asked when a run or flow starts), labels that container with its session and launching process so `remove_orphaned_check_containers` (called by `garuda runtime recover`) can remove one a killed Garuda left, voids a check that changes the tree, withholds a pass when the session changed that check's own test infrastructure, and derives verification; agent-suggested checks only ever set the self-check. |
 | `acceptance_runner.py`, `acceptance_request.py` | Internal asynchronous acceptance boundary for frozen authorized checks and a parent-owned candidate/evidence context. Checks retain the caller's lease, apply effective permission ceilings, use the shared receipt policy, and quarantine the owner on execution/publication uncertainty. No CLI or flow activation is added here. |
 | `acceptance_records.py` | Private, phase-scoped intent, launch authorization and immutable receipt records. Duplicate attempts reconcile without replay; lost authorization or receipt publication remains uncertain. |
 | `acceptance_work.py`, `acceptance_worker.py` | Fixed supervised helpers for source/lease/candidate validation and durable publication, keeping filesystem locks, Git and writers off the event loop. |
@@ -247,7 +247,8 @@ closed, user files never touched; storage through `runtime/strict_store.py`:
 owner-only, no-follow lock, atomic fsynced writes) plus worktree isolation
 keys. `confined_acp.py` (C.8a) proves the boundary for readonly ACP runs before adapter launch.
 The preflight checks the selected workspace and `.git` are unwritable, scratch is writable,
-the user is unprivileged and no socket, home or credential store is mounted. The adapter
+the user is not root (it is the invoking user, 65534 only for a root Garuda, so a private
+workspace stays readable; the probe lists it) and no socket, home or credential store is mounted. The adapter
 runs in the user's image with the workspace mounted read-only at `/workspace`.
 An absent image or failed proof returns `workspace.readonly_unenforced`.
 After proof, `interfaces/runtime_cli.py` attaches the broker's readonly ACP
@@ -265,7 +266,10 @@ the new worktree and a resumed session returns to its own. `merge_session`
 (`garuda sessions merge`) locks integration per repository, snapshots the
 worktree, previews with `merge-tree`, writes the merged tree to a scratch
 directory, runs each required check in Docker against it read-only (no check
-or no Docker refuses; a tree change voids the evidence), revalidates the
+or no Docker refuses; a tree change voids the evidence; a failed check's
+`WorktreeError.check` carries its redacted output tail; containers carry
+`acceptance.check_labels` for the merged session, so `runtime recover` can
+remove one a killed merge left), revalidates the
 destination and publishes only `refs/garuda/integration/<id>` by
 compare-and-swap. A worktree is a separate place to edit, not confinement. `runtime/capacity.py` holds one finite slot pool per
 runtime (`native`, `claude`, `codex`, …) shared by every launch through
