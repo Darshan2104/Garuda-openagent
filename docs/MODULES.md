@@ -266,7 +266,10 @@ the new worktree and a resumed session returns to its own. `merge_session`
 (`garuda sessions merge`) locks integration per repository, snapshots the
 worktree, previews with `merge-tree`, writes the merged tree to a scratch
 directory, runs each required check in Docker against it read-only (no check
-or no Docker refuses; a tree change voids the evidence), revalidates the
+or no Docker refuses; a tree change voids the evidence; a failed check's
+`WorktreeError.check` carries its redacted output tail; containers carry
+`acceptance.check_labels` for the merged session, so `runtime recover` can
+remove one a killed merge left), revalidates the
 destination and publishes only `refs/garuda/integration/<id>` by
 compare-and-swap. A worktree is a separate place to edit, not confinement. `runtime/capacity.py` holds one finite slot pool per
 runtime (`native`, `claude`, `codex`, …) shared by every launch through

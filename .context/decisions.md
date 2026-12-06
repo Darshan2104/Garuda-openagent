@@ -1,5 +1,25 @@
 # Durable decisions
 
+## 2026-12-06 — Merge and editing-worker check containers carry the check labels
+
+`worktrees._run_check` (the `garuda sessions merge` checker and, through
+`check_snapshot_tree`, the editing-worker integration checker) now labels its
+`garuda-check-*` containers with `acceptance.check_labels`, exactly as
+`mode: docker` checks are. The session is the one whose recovery owns the
+check: `sessions merge` uses the merged session; an editing-worker
+integration uses the integrating parent session (`integrate(session_id=)`).
+`garuda runtime recover --session S` already sweeps `garuda.check=S`
+(`recovery.recover` with `release_dead_owner`, which runs for a completed
+worktree run or flow session too), so a container a killed merge or parent
+left is removed once its launching process is proved gone, with the same
+liveness, host and name rules; no new recovery path was needed. A failed
+merge check's outcome rides on `WorktreeError.check`, and its output tail is
+redacted and bounded by `acceptance._tail` (2000 characters) before it is
+stored or printed; `garuda sessions merge` prints the exit code (or the
+timeout) and that tail under the error. The check command itself is
+redacted the same way (`redact_text`) wherever it is echoed: the
+`integration.check_failed` message, the outcome's `command` and the CLI.
+
 ## 2026-12-06 — Docker check containers are labelled for crash cleanup; flows ask for Docker at start
 
 A `mode: docker` check container (`garuda-check-<hex>`, already `--rm`) now

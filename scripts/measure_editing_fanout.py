@@ -222,7 +222,7 @@ async def run_measurement(out: str | Path, *, delay: float = 0.05) -> dict:
             "GARUDA_RECOVERY_ROOT": str(root / "recovery"),
         }
 
-        def fixture_check(directory, command, image, timeout):
+        def fixture_check(directory, command, image, timeout, session_id=None):
             # Inspect the actually materialized candidate. Only Docker dispatch
             # is replaced; tree stability checks, permissions and apply are real.
             files = list(Path(directory).glob("*.txt"))

@@ -278,9 +278,15 @@ Click a problem to see the fix.
     ```
 
     `-p no:cacheprovider` stops pytest from trying to write its cache to the
-    read-only mount. Other codes: `integration.no_confined_checker` (Docker
+    read-only mount. Below the error, `garuda sessions merge` prints the failed
+    check's exit code (or that it timed out) and the last 2000 characters of
+    its output, with secrets redacted. Other codes: `integration.no_confined_checker` (Docker
     isn't available; a host check is never used instead), and a merge conflict
     refuses before any check runs.
+
+    If Garuda was killed while a merge check ran, its container goes on running
+    the check; `garuda runtime recover --session NAME` (the merged session)
+    removes it once that Garuda process is proved gone.
 
 ??? question "A `--no-edits` run exits with status 3 and withholds its answer"
 
@@ -1078,7 +1084,7 @@ These come from the dashboard's owned flow gateway (start, preview or Resume but
 | `integration.no_destination` | No branch to merge into: `HEAD` is detached, the `--into` name is not a branch name, or that branch does not exist. | Pass `--into BRANCH` with an existing branch. |
 | `integration.conflicts` | The session's work conflicts with the destination branch (the message lists files), or an editing worker's patch does not apply cleanly. Nothing was checked or published. | Resolve the conflict in the worktree or the destination branch, then merge again. |
 | `integration.preview_failed` | Git's `merge-tree` preview of the merge failed; the message is Git's error. | Check the repository with Git (Git 2.38 or later has `merge-tree --write-tree`), then merge again. |
-| `integration.check_failed` | A merge check failed in its Docker container (no network, read-only, non-root). | Fix the code, or build an image with your test tools and pass `--image`. |
+| `integration.check_failed` | A merge check failed in its Docker container (no network, read-only, non-root). `garuda sessions merge` prints its exit code and its redacted, bounded output tail; the command is shown redacted too. | Fix the code, or build an image with your test tools and pass `--image`. |
 | `integration.no_confined_checker` | Docker is not available, so merge checks cannot run; a host check is never used instead. | Start Docker (`docker info`), then merge again. |
 | `integration.no_trusted_check` | `garuda sessions merge` was run without `--check`, or editing-worker integration (SDK) has no checks or image configured. A merge never publishes unchecked work. | Pass at least one `--check COMMAND` to `sessions merge` (configure `checks` and `image` for editing workers). |
 | `integration.check_changed_tree` | A merge or integration check changed the tree it was checking. | Make the check write outside the source tree, then merge again. |

@@ -373,7 +373,10 @@ garuda sessions cancel retry-fix
 
 Check a worktree session's work merged into a branch, in Docker with no
 network, and publish it as `refs/garuda/integration/<session>`. It never
-changes your checkout; it prints the command that applies the commit.
+changes your checkout; it prints the command that applies the commit. A failed
+check prints its exit code and the last 2000 characters of its output
+(redacted). Each check container is labelled `garuda.check=<session>`, so
+`garuda runtime recover --session <session>` removes one left by a killed merge.
 
 ```bash
 garuda sessions merge retry-fix --check "pytest -q" --into main
@@ -1111,9 +1114,10 @@ garuda runtime resume --session latest -t "Finish the remaining tests"
 Classify and recover a session: `resumable`, `rolled_back` or `external`. It
 also releases the session's workspace leases and capacity slots (and its flow
 steps' slots) once their owner is proved dead with no surviving descendant,
-and removes the session's `mode: docker` check containers (label
-`garuda.check=<session id>`) whose launching Garuda process is proved gone;
-a container of a live process is never touched.
+and removes the session's check containers (label `garuda.check=<session id>`:
+its `mode: docker` checks, the `sessions merge` checks of that session and the
+editing-worker integration checks it ran) whose launching Garuda process is
+proved gone; a container of a live process is never touched.
 
 ```bash
 garuda runtime recover --session 3f2a9c1e --json

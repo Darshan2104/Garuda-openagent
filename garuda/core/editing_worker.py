@@ -513,7 +513,7 @@ class LocalEditingWorkers:
                     raise WorktreeError("integration.permission_denied", "parent refused an integration check")
             check_task = asyncio.create_task(asyncio.to_thread(
                 check_snapshot_tree, parent, check_tree, checks=list(self.checks),
-                image=self.image, timeout=self.timeout,
+                image=self.image, timeout=self.timeout, session_id=session_id,
             ))
             try:
                 checks = await asyncio.shield(check_task)
