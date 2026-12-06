@@ -603,3 +603,20 @@ async def test_a_resume_settles_the_ledger_of_the_run_that_crashed(tmp_path, mon
                                   resume="crashed", **_native_run_kwargs(tmp_path, store))
     assert result.success
     assert len(_ledger_rows("crashed")) == _logged_calls(store, "crashed") == 2
+
+
+async def test_a_chat_settles_its_ledger_when_it_is_saved(monkeypatch):
+    """`garuda chat` saves its session without the runner, so it settles the ledger itself."""
+    from types import SimpleNamespace
+
+    from garuda.interfaces import cli
+    from garuda.workspace import evidence
+
+    settled, finished = [], []
+    monkeypatch.setattr(usage, "settle", lambda store, sid: settled.append((store, sid)))
+    monkeypatch.setattr(evidence, "finish_session_evidence", lambda *_a: {})
+    store = SimpleNamespace(finish=lambda sid, result: finished.append(sid))
+    session = SimpleNamespace(events=SimpleNamespace(session_id="chat-1"),
+                              context=SimpleNamespace(get_messages=lambda: []))
+    await cli._persist_chat_session(store, session, None, ".")
+    assert finished == ["chat-1"] and settled == [(store, "chat-1")]

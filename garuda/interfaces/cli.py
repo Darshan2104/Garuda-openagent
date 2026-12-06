@@ -426,4 +426,9 @@ async def _persist_chat_session(
         store.finish(session.events.session_id, result)
     except OSError:
         pass
+    # Records the ledger observer could not write are taken from the persisted log,
+    # as at the end of every other native run (never raises).
+    from garuda.observability import usage as usage_ledger
+
+    await asyncio.to_thread(usage_ledger.settle, store, session.events.session_id)
     return result
