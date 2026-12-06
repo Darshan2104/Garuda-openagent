@@ -115,7 +115,7 @@ def test_a_worktree_flow_leaves_the_checkout_untouched_until_merge(repo, monkeyp
     assert [e["event"] for e in engine.journal(store, flow_id)] == ["intent", "receipt"] * 3
 
     monkeypatch.setattr("garuda.workspace.worktrees._run_check", lambda directory, command, image,
-                        timeout: {"command": command, "exit_code": 0, "passed": True})
+                        timeout, session_id=None: {"command": command, "exit_code": 0, "passed": True})
     code, out = _run(monkeypatch, capsys, "sessions", "merge", flow_id, "--check", "true",
                      "--workspace", str(repo))
     assert code == 0, out
@@ -399,7 +399,7 @@ def test_a_checked_worktree_flow_runs_its_checks_in_the_worktree(
     assert cp.listing(engine.flow_dir(store, flow_id))[-1]["step"] == "build"
 
     monkeypatch.setattr("garuda.workspace.worktrees._run_check", lambda directory, command, image,
-                        timeout: {"command": command, "exit_code": 0, "passed": True})
+                        timeout, session_id=None: {"command": command, "exit_code": 0, "passed": True})
     code, out = _run(monkeypatch, capsys, "sessions", "merge", flow_id, "--check", "true",
                      "--workspace", str(repo))
     if passed:

@@ -123,15 +123,20 @@ async def test_native_worker_is_isolated_typed_and_explicitly_integrated(editing
     assert CapacityStore().holders("native") == []
     checked = []
 
-    def confined_checker(directory, command, image, timeout):
+    def confined_checker(directory, command, image, timeout, session_id=None):
         # Stand in only for Docker dispatch, observing the actual materialized
         # candidate. Snapshot construction, checks, revalidation and apply run real.
         checked.append((Path(directory, "main.txt").read_text(), command, image))
+        sessions.append(session_id)
         return {"command": command, "exit_code": 0, "passed": True}
 
+    sessions = []
     monkeypatch.setattr("garuda.workspace.worktrees._run_check", confined_checker)
     outcome = await _integrate(runner, workers, receipt)
     assert outcome["state"] == "integrated"
+    # The checker's containers belong to the integrating parent session, whose
+    # `garuda runtime recover` removes them if this process dies mid-check.
+    assert sessions and set(sessions) == {runner.events.session_id}
     assert not child.exists()
     assert outcome["repository_state"] == "removed"
     assert checked == [("worker\n", "test -s main.txt", "checker")]
@@ -841,7 +846,7 @@ async def test_capacity_refused_admission_settles_and_later_admission_proceeds(e
     ready = _receipt(await runner.run("editor", "edit main.txt", editing_worker=True))
     checked = []
 
-    def confined_checker(directory, command, image, timeout):
+    def confined_checker(directory, command, image, timeout, session_id=None):
         checked.append((Path(directory, "main.txt").read_text(), command, image))
         return {"command": command, "exit_code": 0, "passed": True}
 

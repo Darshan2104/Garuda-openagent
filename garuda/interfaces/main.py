@@ -2590,6 +2590,13 @@ def run_sessions_merge(args) -> int:
         )
     except (WorktreeError, ProjectIdentityError, OSError, ValueError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
+        failed = getattr(exc, "check", None)
+        if isinstance(failed, dict):  # why the check failed: its redacted, bounded output
+            print("[garuda] the check timed out" if failed.get("timed_out") else
+                  f"[garuda] the check exited {failed.get('exit_code')}; its output "
+                  "(last 2000 characters, redacted):", file=sys.stderr)
+            if failed.get("output_tail"):
+                print(failed["output_tail"].rstrip("\n"), file=sys.stderr)
         return 2
     for check in result.checks:
         print(f"[garuda] check passed in Docker: {check['command']}")

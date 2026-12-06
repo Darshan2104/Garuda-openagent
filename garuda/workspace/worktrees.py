@@ -53,9 +53,12 @@ ISOLATION_MODES = ("shared", "worktree", "auto")
 class WorktreeError(Exception):
     """A worktree or integration request was refused; ``code`` says why."""
 
-    def __init__(self, code: str, message: str):
+    def __init__(self, code: str, message: str, *, check: dict | None = None):
         super().__init__(f"{code}: {message}")
         self.code = code
+        #: The failed check's outcome (``integration.check_failed``): its exit code
+        #: and redacted, bounded output tail, so the caller can show why.
+        self.check = check
 
     @classmethod
     def from_snapshot(cls, exc: SnapshotRefused) -> WorktreeError:
@@ -261,10 +264,18 @@ def _materialize(repo: Path, tree: str, dest: Path) -> None:
         git(repo, "--work-tree", str(dest), "checkout-index", "--all", "--force", index=index)
 
 
-def _run_check(directory: Path, command: str, image: str, timeout: float) -> dict:
+def _run_check(directory: Path, command: str, image: str, timeout: float,
+               session_id: str | None = None) -> dict:
+    """Run one integration check in a confined container.
+
+    The container carries :func:`garuda.core.acceptance.check_labels` (``session_id``
+    and this process), so one a killed Garuda left is removed by
+    ``garuda runtime recover --session SESSION`` once this process is proved gone.
+    """
     docker = shutil.which("docker")
     if docker is None:
         raise WorktreeError("integration.no_confined_checker", "Docker is not available")
+    from garuda.core.acceptance import _tail, check_labels
     from garuda.workspace.confined_acp import container_user, remove_container
 
     # As you (65534 only when Garuda runs as root): the tree is materialized
@@ -274,7 +285,8 @@ def _run_check(directory: Path, command: str, image: str, timeout: float) -> dic
     # client does not stop its container, which would go on running the check.
     name = f"garuda-check-{uuid.uuid4().hex}"
     argv = [
-        docker, "run", "--rm", "--name", name, "--network", "none", "--read-only",
+        docker, "run", "--rm", "--name", name, *check_labels(session_id),
+        "--network", "none", "--read-only",
         "--tmpfs", "/tmp:rw,size=256m", "--user", f"{uid}:{gid}",
         "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
         "-v", f"{directory}:/src:ro", "-w", "/src", image, "sh", "-c", command,
@@ -288,13 +300,18 @@ def _run_check(directory: Path, command: str, image: str, timeout: float) -> dic
         "command": command,
         "exit_code": result.returncode,
         "passed": result.returncode == 0,
-        "output_tail": (result.stdout + result.stderr).decode(errors="replace")[-2000:],
+        "output_tail": _tail((result.stdout + result.stderr).decode(errors="replace")),
     }
 
 
+def _check_failed(command: str, outcome: dict) -> WorktreeError:
+    return WorktreeError("integration.check_failed", f"check failed: {command}", check=outcome)
+
+
 def check_snapshot_tree(repo: Path, tree: str, *, checks: list[str], image: str,
-                        timeout: float = 600) -> list[dict]:
-    """Check an exact candidate tree with the session integration checker."""
+                        timeout: float = 600, session_id: str | None = None) -> list[dict]:
+    """Check an exact candidate tree with the session integration checker
+    (``session_id``, the integrating parent session, labels its containers)."""
     if not checks:
         raise WorktreeError("integration.no_trusted_check", "editing integration requires trusted checks")
     outcomes = []
@@ -303,10 +320,10 @@ def check_snapshot_tree(repo: Path, tree: str, *, checks: list[str], image: str,
         _materialize(repo, tree, directory)
         before = _tree_digest(directory)
         for command in checks:
-            outcome = _run_check(directory, command, image, timeout)
+            outcome = _run_check(directory, command, image, timeout, session_id)
             outcomes.append(outcome)
             if not outcome["passed"]:
-                raise WorktreeError("integration.check_failed", f"check failed: {command}")
+                raise _check_failed(command, outcome)
         if _tree_digest(directory) != before:
             raise WorktreeError("integration.check_changed_tree", "a check changed the candidate tree")
     return outcomes
@@ -544,10 +561,10 @@ def _merge_locked(repo_path, worktree, session_id, checks, image, destination, t
         _materialize(repo_path, preview.tree, tree_dir)
         before = _tree_digest(tree_dir)
         for command in checks:
-            outcome = _run_check(tree_dir, command, image, timeout)
+            outcome = _run_check(tree_dir, command, image, timeout, session_id)
             results.append(outcome)
             if not outcome["passed"]:
-                raise WorktreeError("integration.check_failed", f"check failed: {command}")
+                raise _check_failed(command, outcome)
         if _tree_digest(tree_dir) != before:
             raise WorktreeError("integration.check_changed_tree", "a check changed the tree")
     if git(repo_path, "rev-parse", "--verify", ref).stdout.decode().strip() != dest_commit:
