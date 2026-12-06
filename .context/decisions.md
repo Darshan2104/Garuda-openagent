@@ -6548,3 +6548,14 @@ positive Docker size: `0` (no limit to Docker) and an empty value are
 `agent.invalid_value`, since a definition may only narrow the grant. A project
 `harnesses.<id>.max_parallel` lower than yours is not `config.conflict`; only
 your own value is compared with `settings.yaml` `capacity`.
+
+## 2026-12-06: Legacy project profiles keep the completion gate; sessions.isolation is read
+
+A legacy project profile (no `version:`) is held to the version 1 project rule
+for required completion gates: `enable_verifier: false`, or
+`enable_acceptance_contract: false` under `mode: eval`/`rigorous`, refuses with
+`agent.required_gate` naming the file and the legacy key. As for version 1,
+project trust does not lift it; the user's own agents, packaged agents and the
+`--no-verifier` flag still can. garuda.yaml `sessions.isolation` is the default
+for an omitted `garuda run --isolation` (not for `--resume`); a run that refuses
+the flag refuses the configured value with the same code and names the setting.

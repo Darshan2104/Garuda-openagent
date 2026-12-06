@@ -144,7 +144,9 @@ async def run_task(args) -> int:
         _session_record,
         _session_tags,
         agent_selection,
+        apply_isolation_default,
         check_garuda_config,
+        isolation_refusal,
         run_acp_command,
         run_agent_task,
         task_text,
@@ -153,7 +155,8 @@ async def run_task(args) -> int:
 
     fork = getattr(args, "fork", None)
     validate_fork_request(fork=fork, fork_at=getattr(args, "fork_at", None),
-                          resume=getattr(args, "resume", None), isolation=getattr(args, "isolation", "shared"))
+                          resume=getattr(args, "resume", None),
+                          isolation=getattr(args, "isolation", None) or "shared")
     if fork is not None:
         if getattr(args, "as_runtime", None) or getattr(args, "runtime", None) not in (None, "native"):
             raise ValueError("context fork requires the native runtime")
@@ -186,6 +189,21 @@ async def run_task(args) -> int:
     # tags, runtimes, models or the workspace are touched (C.1).
     resolved_config = check_garuda_config(args)
     args._config = resolved_config
+    # An omitted --isolation takes garuda.yaml `sessions.isolation`; a run that
+    # refuses the flag refuses the configured value too, naming where it came from.
+    apply_isolation_default(args, resolved_config)
+    if fork is not None:
+        try:
+            validate_fork_request(fork=fork, fork_at=getattr(args, "fork_at", None),
+                                  resume=getattr(args, "resume", None), isolation=args.isolation)
+        except ValueError as exc:
+            raise ValueError(isolation_refusal(args, str(exc))) from None
+    if (getattr(args, "isolation_source", None) is not None
+            and getattr(args, "workspace_kind", "local") != "local"):
+        from garuda.workspace.worktrees import WorktreeError
+
+        raise WorktreeError("worktree.unsupported_kind", isolation_refusal(
+            args, f"--isolation {args.isolation} needs a local workspace"))
     if getattr(args, "no_edits", False):
         _require_in_place(args)
         args.permission_mode = "readonly"

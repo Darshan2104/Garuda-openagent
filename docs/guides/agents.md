@@ -220,7 +220,7 @@ Version 1 is strict, so a mistake is caught before anything runs:
 | `agent.unsupported_field` | A recognised field that isn't supported yet |
 | `agent.invalid_value`, `agent.unknown_tool_option` | A bad value or tool option |
 | `agent.invalid_budget` | Output reserve plus safety margin don't fit `context.max_tokens`, or a deadline isn't positive |
-| `agent.required_gate` | A project agent tried to turn off `completion.verifier`, or the acceptance contract in `eval` or `rigorous` mode |
+| `agent.required_gate` | A project agent, or a legacy project profile, tried to turn off `completion.verifier` (`enable_verifier`), or the acceptance contract in `eval` or `rigorous` mode |
 | `agent.project_widening` | A project agent asked for more than `agents.project_ceiling` allows |
 | `agent.output_schema_invalid`, `_unsupported`, `_ref`, `_too_large` | A problem with the output schema |
 
@@ -271,7 +271,11 @@ is refused by name (`agent.field_unsupported`).
 
 ## Older profiles
 
-Files without `version:` are legacy profiles and keep working unchanged.
+Files without `version:` are legacy profiles and keep working unchanged, with
+one exception: a legacy profile in a project's agents directory can't turn off
+the completion verifier (`enable_verifier: false`), or the acceptance contract
+in `eval` or `rigorous` mode, just as a version 1 project file can't
+(`agent.required_gate`). Move such a profile to your user agents directory.
 `garuda agent migrate PATH` shows the version 1 form and confirms it resolves
 to the same agent; `--write` replaces the file, preserves its file permissions,
 and keeps an owner-only backup. If the

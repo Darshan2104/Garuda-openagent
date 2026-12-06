@@ -7,6 +7,7 @@ effects, usage and the ``model_response`` trajectory.
 
 import asyncio
 import json
+import os
 import threading
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -691,7 +692,9 @@ async def test_subagent_deltas_are_labelled_only_when_opted_in(tmp_path, enabled
 async def test_nested_child_fallback_discards_only_the_innermost_source(tmp_path):
     agents = tmp_path / "agents"
     agents.mkdir()
-    (agents / "relay.yaml").write_text(
+    user_agents = Path(os.environ["GARUDA_GLOBAL_SETTINGS"]).parent / "agents"  # relay turns the verifier off: a user agent
+    user_agents.mkdir(exist_ok=True)
+    (user_agents / "relay.yaml").write_text(
         "name: relay\npermission_mode: yolo\ntools: [invoke_subagent, task_complete]\n"
         "enable_acceptance_contract: false\nenable_verifier: false\n"
     )

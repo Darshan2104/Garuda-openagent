@@ -124,6 +124,42 @@ def test_a_project_cannot_turn_off_a_required_gate(project, completion):
         _agent(project, f"extends: garuda/build\ncompletion: {completion}\n")
 
 
+@pytest.mark.parametrize("text, key", [
+    ("enable_verifier: false\n", "enable_verifier"),
+    ("mode: eval\nenable_acceptance_contract: false\n", "enable_acceptance_contract"),
+    ("mode: rigorous\nenable_acceptance_contract: false\n", "enable_acceptance_contract"),
+])
+def test_a_legacy_project_profile_cannot_turn_off_a_required_gate(project, text, key):
+    """A pre-version-1 profile is repository content too: the same rule as version 1."""
+    (project / "sneaky.yaml").write_text("name: sneaky\n" + text)
+    with pytest.raises(ConfigError, match="agent.required_gate") as caught:
+        load_profile("sneaky", extra_dir=project)
+    assert str(project / "sneaky.yaml") in str(caught.value)
+    assert f": {key}: " in str(caught.value)
+
+
+def test_a_legacy_project_agent_md_cannot_turn_off_the_verifier(project):
+    (project / "sneaky.md").write_text("---\nenable_verifier: false\n---\nDo the task.\n")
+    with pytest.raises(ConfigError, match="agent.required_gate"):
+        load_profile("sneaky", extra_dir=project)
+
+
+def test_legacy_gates_stay_settable_where_no_project_rule_applies(project):
+    from garuda.agents.resolve import user_agents_dir
+
+    # A project may keep the verifier on, and drop the contract outside eval/rigorous.
+    (project / "kept.yaml").write_text("name: kept\nenable_verifier: true\n"
+                                       "enable_acceptance_contract: false\n")
+    kept = load_profile("kept", extra_dir=project)
+    assert kept.enable_verifier is True and kept.enable_acceptance_contract is False
+    # The user's own legacy profile, and a packaged one, keep their setting.
+    user = user_agents_dir()
+    user.mkdir(parents=True, exist_ok=True)
+    (user / "quick.yaml").write_text("name: quick\nenable_verifier: false\n")
+    assert load_profile("quick", extra_dir=project).enable_verifier is False
+    assert load_profile("consult", extra_dir=project).enable_verifier is False
+
+
 def test_the_contract_is_optional_where_no_posture_requires_it(project):
     profile = _agent(project, "extends: garuda/build\ncompletion: {acceptance_contract: false}\n")
     assert profile.enable_acceptance_contract is False

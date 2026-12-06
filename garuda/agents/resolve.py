@@ -650,10 +650,14 @@ def activate(agent: ResolvedAgent):
             "agent.unsupported_field", pending[0].split(" ")[0],
             f"recognized but not supported yet: {', '.join(pending)}",
             source=str(agent.source.path))
-    if agent.versioned:
-        from garuda.agents.compile import check
+    from garuda.agents.compile import check, required_gates
 
+    if agent.versioned:
         check(agent)
+    else:
+        # A legacy profile skips the version 1 budget checks, but not the
+        # project rule for required completion gates.
+        required_gates(agent)
     profile = agent.to_profile()
     profile.spec_version = spec.VERSION if agent.versioned else None
     return profile

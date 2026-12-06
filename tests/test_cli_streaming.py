@@ -6,6 +6,7 @@ import json
 import os
 import re
 import sys
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -668,7 +669,7 @@ async def test_no_stream_chat_resumes_spinner_after_approval(chat):
 
 async def test_nested_children_render_each_source(command):
     run, workspace = command
-    agents = workspace / ".agent" / "agents"
+    agents = Path(os.environ["GARUDA_GLOBAL_SETTINGS"]).parent / "agents"  # relay turns the verifier off: a user agent
     agents.mkdir(parents=True)
     (agents / "relay.yaml").write_text(
         "name: relay\npermission_mode: yolo\ntools: [invoke_subagent, task_complete]\n"

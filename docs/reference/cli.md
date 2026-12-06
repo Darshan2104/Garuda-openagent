@@ -88,7 +88,7 @@ garuda run --resume retry-fix --as codex -t "Review what the last session change
     | Flag | Use |
     |---|---|
     | `--workspace DIR` | Workspace root (default: current directory). A missing path refuses with `workspace.missing`, a file with `workspace.not_directory` (exit 2) |
-    | `--isolation MODE` | `shared` (default): edit the workspace; `worktree`: a linked Git worktree on branch `garuda/<session>` (merge it with `garuda sessions merge`); `auto`: a worktree only while another session edits. Uncommitted source changes are not carried over. Not confinement |
+    | `--isolation MODE` | `shared` (default, unless garuda.yaml `sessions.isolation` sets another): edit the workspace; `worktree`: a linked Git worktree on branch `garuda/<session>` (merge it with `garuda sessions merge`); `auto`: a worktree only while another session edits. Uncommitted source changes are not carried over. Not confinement |
     | `--workspace-kind KIND` | `local` (default), `sandbox`, `tmux`, `docker` or `remote`. ACP roles require `local`; the other kinds are for the native loop |
     | `--docker-image IMAGE` | Container image for `docker` and `remote` (default `ubuntu:22.04`) |
     | `--docker-host HOST` | Remote Docker daemon host (`DOCKER_HOST`) |
