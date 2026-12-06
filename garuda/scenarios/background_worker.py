@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 
 from garuda.interfaces.bg_sessions import BackgroundRefused
-from garuda.scenarios.background import BackgroundAdmission, checked_request, matches
+from garuda.scenarios.background import BackgroundAdmission, checked_request, failure_record, matches
 
 
 async def run(session_id, document, *, store, queue=None, poll_max=1.0):
@@ -118,13 +118,27 @@ async def run(session_id, document, *, store, queue=None, poll_max=1.0):
         if store.load_meta(session_id).get("flow_state") != "quarantined":
             store.update_meta(session_id, advanced({"status": "cancelled", "flow_state": "interrupted",
                                                     "state": session_state.interrupted(cancelled=True)}))
-    except Exception:
+    except Exception as exc:
         import traceback
 
-        traceback.print_exc()
-        if store.load_meta(session_id).get("flow_state") != "quarantined":
-            store.update_meta(session_id, advanced({"status": "failed", "flow_state": "stopped",
-                                                    "state": session_state.interrupted()}))
+        traceback.print_exc()  # the full traceback stays in worker.log
+        cause = exc
+
+        def failed(meta):
+            # Never only a log line: the session and its operation carry the cause.
+            if meta.get("flow_state") == "quarantined":
+                return {}
+            failure = failure_record(cause, launched=meta.get("flow_operation") is not None)
+            update = {"status": "failed", "flow_state": "stopped",
+                      "state": session_state.interrupted(), "background_failure": failure}
+            if failure["refused"]:
+                update.update(status="refused", state=session_state.validate(
+                    {**session_state.interrupted(), "work": "stopped", "outcome": "refused"}))
+            if not meta.get("error_code"):  # a cause the run recorded itself is kept
+                update.update(error_code=failure["code"], error_detail=failure["detail"])
+            return advanced(update)
+
+        store.mutate_meta(session_id, failed)
     finally:
         if heartbeat is not None:
             heartbeat.cancel()

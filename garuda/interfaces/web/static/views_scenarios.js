@@ -371,7 +371,9 @@ var OPERATION_REASONS = {
   "worker.dead": "Its worker died.",
   "server.shutdown": "The dashboard shut down while it ran.",
   "flow.quarantined": "The flow is quarantined: a step's process tree or evidence was not proved closed.",
-  "background.quarantined": "The background run is quarantined."
+  "background.quarantined": "The background run is quarantined.",
+  "workspace.busy": "Another session holds the workspace, so it was refused before anything ran.",
+  "capacity.unavailable": "Its runtime had no free capacity slot, so it was refused before anything ran."
 };
 
 function operationReasonHtml(row) {
@@ -379,7 +381,9 @@ function operationReasonHtml(row) {
   var known = OPERATION_REASONS[row.reason];
   var history = row.reason === "owner.lost";
   return '<p class="notice' + (history ? "" : " err") + ' operation-reason" data-reason="' + esc(row.reason) + '">' +
-    (known ? esc(known) + " " : "") + "<code>" + esc(row.reason) + "</code></p>";
+    (known ? esc(known) + " " : "") + "<code>" + esc(row.reason) + "</code>" +
+    // A background worker's recorded cause, one redacted line with its next step.
+    (row.detail ? '<br><span class="operation-detail">' + esc(row.detail) + "</span>" : "") + "</p>";
 }
 
 function starterOperationHtml(row, approvals, where, grace, timeout, settled) {
