@@ -86,6 +86,11 @@ DEFAULT_MODES: dict[str, dict[str, str]] = {
 
 
 class RoleRefused(Exception):
+    #: Set by ``run_acp_task`` on a refusal it raises: True only when it proved no
+    #: harness process of the run is left (none was started, or the runtime closed
+    #: and reaped it); False when it could not. None: nobody said.
+    harness_closed: bool | None = None
+
     def __init__(self, code: str, message: str):
         super().__init__(f"{code}: {message}")
         self.code = code
