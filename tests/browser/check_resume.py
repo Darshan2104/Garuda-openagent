@@ -31,6 +31,7 @@ REFUSALS = [  # (code, HTTP status, a command the page must offer)
     ("flow.resume_invalid", 400, None), ("starter.operation_invalid", 400, None),
     ("flow.resume_unknown", 404, None), ("starter.operation_scope_changed", 403, None),
     ("flow.resume_not_owned", 409, f"garuda flow resume {SID}"),
+    ("flow.resume_role_run", 409, None),
     ("flow.resume_record_mismatch", 409, None), ("flow.resume_start_unsettled", 409, None),
     ("flow.resume_definition_changed", 409, None), ("flow.resume_authority_changed", 409, None),
     ("flow.resume_completed", 409, None),

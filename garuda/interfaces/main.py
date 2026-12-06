@@ -1294,10 +1294,23 @@ def run_sessions(args) -> int:
                     print(f"  inherited: {inherited['source']}; tokens: "
                           f"{tokens if tokens is not None else 'unknown'}")
         return 0
-    rows = read_model.sessions(store, limit=args.limit, queue=queue)
+    # A damaged record (a meta.json that is not an object, an unreadable file, a field the
+    # row cannot be built from) is left out and counted, as the dashboard's lists do.
+    unreadable: list[str] = []
+    rows = read_model.sessions(store, limit=args.limit, queue=queue, unreadable=unreadable)
+    skipped = sorted(set(unreadable))
     if getattr(args, "json", False):
-        print(_json.dumps({"sessions": rows}, indent=2, default=str))
+        print(_json.dumps({"sessions": rows, "unreadable_sessions": {
+            "count": len(skipped), "ids": [name[:128] for name in skipped[:50]]}},
+            indent=2, default=str))
         return 0
+    if skipped:
+        import sys
+
+        shown = ", ".join(_visible(name[:128]) for name in skipped[:10])
+        more = f" and {len(skipped) - 10} more" if len(skipped) > 10 else ""
+        print(f"{len(skipped)} session(s) could not be read and are not listed: {shown}{more}",
+              file=sys.stderr)
     if not rows:
         print("No saved sessions.")
         return 0
@@ -1897,7 +1910,11 @@ def _flow_live_lines(live: dict | None) -> list[str]:
                      f"session(s), {live.get('rotations') or 0} rotation(s), "
                      f"{live.get('continuations') or 0} continuation(s)")
         else:
-            head += ", no turn finished yet" if running else ", no turn finished"
+            # Turn counts here come only from a long step's progress records. A plain step
+            # writes none, yet its measured attempt below may say "turns 1, tool calls 5":
+            # say what is missing, never that no turn finished.
+            head += (", no turn progress recorded yet" if running
+                     else ", no turn progress recorded")
         lines.append(head)
         detail = []
         if live.get("session_id"):

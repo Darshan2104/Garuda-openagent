@@ -836,7 +836,10 @@ Only a running attempt gets the `live:` line. When nothing runs (the flow is
 stopped or paused, or its process is gone) the line describes the last
 attempt instead, with the flow's state and process, for example
 `last attempt: step build (attempt 1), stopped (process exited), no turn
-finished`, and the `--json` view says `"running": false`. `running` is true
+progress recorded`, and the `--json` view says `"running": false`. Turn counts
+on this line come only from a long step's progress records; a plain step writes
+none, so its counts are on its attempt's measure line instead (`turns 1, tool
+calls 5`). `running` is true
 only while the attempt's intent is open and the flow's process is not known
 to be gone.
 

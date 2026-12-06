@@ -167,9 +167,10 @@ def test_a_stopped_flow_prints_its_last_attempt_not_a_live_line(repo, monkeypatc
 
     code, out = _main(monkeypatch, capsys, "flow", "show", flow_id, "--workspace", str(repo))
     assert code == 0, out
-    assert "live:" not in out and "no turn finished yet" not in out
-    assert ("last attempt: step build (attempt 1), stopped (process exited), no turn finished"
-            in out)
+    assert "live:" not in out and "no turn progress recorded yet" not in out
+    assert ("last attempt: step build (attempt 1), stopped (process exited), "
+            "no turn progress recorded" in out)
+    assert "no turn finished" not in out
     assert "stopped at step build: role.option_not_applied" in out
     assert "paused after step build (attempt 1)" in out
     live = read_model.flow_in_flight(store, flow_id)

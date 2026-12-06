@@ -114,8 +114,12 @@ def _task(entry, inputs, sources, session_text, handoff_text="") -> str:
         if field["type"] != "text" or name not in inputs:
             continue
         label = field.get("label", name.replace("_", " ").title())
+        # The value reaches the model as the user typed it (already redacted): every line
+        # is prefixed with "| ", so no line of it can close or open the fence, and it is
+        # never HTML-escaped (`"` read as `&quot;` in a command). The fence's own
+        # attributes stay escaped; any page that shows this task escapes it there.
         parts += [f'<starter-field name="{escape(name, quote=True)}" label="{escape(label, quote=True)}">',
-                  "\n".join("| " + escape(line) for line in inputs[name].splitlines()),
+                  "\n".join("| " + line for line in inputs[name].splitlines()),
                   "</starter-field>"]
     for source in sources:
         if source["kind"] == "file":

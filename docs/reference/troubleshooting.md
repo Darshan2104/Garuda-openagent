@@ -1028,6 +1028,7 @@ These come from the dashboard's owned flow gateway (start, preview or Resume but
 | `flow.resume_invalid` | The resume request was malformed: it needs exactly `operation_id` and `session_id`, both canonical UUIDv4, and a new operation ID. HTTP 400. | Reload the page and resume again. |
 | `flow.resume_unknown` | This dashboard's session store has no such flow. HTTP 404. | Open the flow from Sessions in the dashboard that started it. |
 | `flow.resume_not_owned` | The flow was not started by a dashboard, so the dashboard cannot resume it. | Resume it from a terminal: `garuda flow resume FLOW`. |
+| `flow.resume_role_run` | A dashboard started this session as a role run (Run a task as a chosen role or Ask role, foreground or queued in the background); a role run is not resumable from the dashboard. HTTP 409. | Start it again from Starters. |
 | `flow.resume_record_mismatch` | The flow's start record is missing, malformed or does not match the flow, so its admitted authority cannot be proved. | Start a new run of the flow. |
 | `flow.resume_start_unsettled` | The flow's start operation has not settled yet. | Wait until the start operation is terminal, then resume. |
 | `flow.resume_owner_unknown` | An unfinished start or resume of this flow belongs to a dashboard process that can be proved neither alive nor dead; the message names its pid. | Make sure that process and its group have exited, then resume again. |
