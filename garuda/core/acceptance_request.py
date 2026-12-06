@@ -40,10 +40,16 @@ class FrozenCheck:
     cwd: str = "."
     mode: str = "host"
     env: tuple[tuple[str, str], ...] = ()
+    #: A ``docker`` check's image; None runs the default (``DEFAULT_CHECK_IMAGE``).
+    image: str | None = None
 
     def document(self):
         if self.authority not in ACCEPTANCE or self.mode not in {"host", "docker"}:
             raise ValueError("check authority or environment is unsupported")
+        if self.image is not None and (
+                self.mode != "docker" or not isinstance(self.image, str) or not self.image
+                or self.image.startswith("-") or any(c.isspace() or c == "\0" for c in self.image)):
+            raise ValueError("invalid check image")
         if not isinstance(self.run, (str, tuple)) or not self.run:
             raise ValueError("check command is empty")
         words = (self.run,) if isinstance(self.run, str) else self.run
@@ -58,8 +64,10 @@ class FrozenCheck:
         if any(not isinstance(k, str) or not k or "=" in k or "\0" in k
                or not isinstance(v, str) or "\0" in v for k, v in self.env):
             raise ValueError("invalid check environment")
+        # Only a named image enters the document, so no other check's identity moves.
         return {"run": self.run, "authority": self.authority, "cwd": self.cwd,
-                "mode": self.mode, "env": dict(self.env)}
+                "mode": self.mode, "env": dict(self.env),
+                **({"image": self.image} if self.image is not None else {})}
 
     @property
     def identity(self):
@@ -188,7 +196,7 @@ def freeze_resolved_checks(resolved, workspace, source_facts, permissions) -> Fr
         checks.append(FrozenCheck(
             run=tuple(definition["run"]) if isinstance(definition["run"], list) else definition["run"],
             authority=authority, cwd=definition.get("cwd", "."), mode=definition.get("mode", "host"),
-            env=tuple(sorted(definition.get("env", {}).items())),
+            env=tuple(sorted(definition.get("env", {}).items())), image=definition.get("image"),
         ))
     sources = tuple(FrozenSource(fact.path, fact.digest) for fact in source_facts)
     configured = gy.check_limits(resolved)

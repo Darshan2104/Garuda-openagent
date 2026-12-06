@@ -1648,8 +1648,19 @@ class FlowRunner:
                 held = [r["step"] for r in prior_receipts
                         if r.get("status") == "quarantined"]
                 if held:
-                    attempt = next(r.get("attempt") for r in prior_receipts
-                                   if r.get("status") == "quarantined")
+                    first = next(r for r in prior_receipts if r.get("status") == "quarantined")
+                    attempt = first.get("attempt")
+                    refusal = first.get("start_refusal")
+                    if isinstance(refusal, dict):
+                        # Its harness refused to start; the flow's process did not die.
+                        raise FlowStopped(
+                            "flow.quarantined",
+                            f"{first['step']} (attempt {attempt}) refused to start "
+                            f"({refusal.get('code')}: {refusal.get('message')}), and Garuda "
+                            "could not prove its harness process is gone; it is never replayed. "
+                            "Next: make sure nothing from it still runs, inspect the workspace "
+                            f"(`git status`), then start a new flow: `garuda flow run {self.name}`",
+                            step=first["step"])
                     raise FlowStopped(
                         "flow.quarantined",
                         f"{', '.join(held)} (attempt {attempt}) was launched but the flow's "
@@ -2670,6 +2681,36 @@ class FlowRunner:
         except Exception as exc:  # noqa: BLE001 - never fail a settled attempt on its checkpoint
             await _settled_sync(checkpoints.record_failure, self.dir, step, attempt, exc)
 
+    async def _quarantine_start_refusal(self, step: dict, attempt: int, role: str, exc,
+                                        started: tuple[str, float]) -> FlowStopped:
+        """Quarantine an in-process attempt whose launch refused without proof its harness is gone.
+
+        The refusal (``role.start_failed`` after a close that did not prove the
+        harness's process group reaped, a confined harness whose container may
+        outlive its client, or a launcher that did not say) came after the
+        attempt's intent. Its receipt is ``quarantined``, as :func:`recover`
+        would write it, but names the start failure; the flow stops with
+        ``flow.cleanup_unproved`` and a resume never replays the attempt.
+        """
+        from garuda.flows.launch import start_refusal
+
+        refusal = start_refusal(exc)
+        await _settled_sync(_write_once, self.dir / "receipts" / _receipt_name(step["id"], attempt), {
+            "index": step["index"], "step": step["id"], "role": role, "attempt": attempt,
+            "status": "quarantined", "start_refusal": refusal,
+            "reason": f"the step's harness refused to start ({refusal['code']}) and Garuda "
+                      "could not prove its process is gone; it is not replayed — inspect the "
+                      "workspace before continuing",
+            "recorded_at": _now(), **_timing(started),
+        })
+        return FlowStopped(
+            "flow.cleanup_unproved",
+            f"step {step['id']} (attempt {attempt}) refused to start ({refusal['code']}: "
+            f"{refusal['message']}), and Garuda could not prove its harness process is gone; "
+            "it is never replayed. Make sure nothing from it still runs, inspect the workspace "
+            f"(`git status`), then start a new flow: `garuda flow run {self.name}`",
+            step=step["id"])
+
     async def _run_step(self, step: dict, done: list[dict], lease, *, attempt: int = 1,
                         prompt_extra: str | prompting.Findings | prompting.Packet = "",
                         review_admission=None) -> dict:
@@ -2810,6 +2851,12 @@ class FlowRunner:
             })
             raise stop from exc
         except RoleRefused as exc:
+            if started is not None and not self.require_owned:
+                # The launch refused after its intent, and nothing proved its harness
+                # gone (a proved start refusal comes back as a failed result): it is
+                # quarantined now, naming the start failure, and never replayed.
+                stop = await self._quarantine_start_refusal(step, attempt, role, exc, started)
+                raise stop from exc
             raise FlowStopped(exc.code, str(exc), step=step["id"]) from exc
         except StepInterrupted as exc:
             # The owned worker tree and its confinement closed under a signal
@@ -2907,9 +2954,10 @@ class FlowRunner:
             cause = await _settled_sync(self._step_cause, outcome) if not outcome.success else None
             stop = FlowStopped(loop_stop["code"], str(loop_stop.get("message") or ""),
                                step=step["id"], cause=cause)
-        if stop is None and outcome.refusal is not None and self.require_owned:
+        if stop is None and outcome.refusal is not None:
             # The owned worker refused the role (logged-out harness, model not
-            # offered, ...): the attempt closed and is bounded like any failed
+            # offered, ...), or an in-process harness refused to start and was
+            # proved gone: the attempt closed and is bounded like any failed
             # step, so it stops with the role's own code (#738).
             stop = FlowStopped(outcome.refusal["code"], outcome.refusal["message"], step=step["id"])
             stop.settled_refusal = True

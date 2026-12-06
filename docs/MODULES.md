@@ -24,7 +24,7 @@ a behaviour.
 |---|---|
 | `loop.py` | `DefaultAgent`: the turn loop, and nothing else. Model call → tool step → repeat. Re-exports the constants callers import from here. |
 | `run_state.py` | `prepare_run` (assembly: tool filtering, buffer, context bootstrap, subagent/collection wiring, deadline) and `RunState` (what the loop reads and writes, plus result building). |
-| `acceptance.py` | C.5 attributed verification: runs `user-config`, `trusted-project` and `user-request` checks after a session, writes a receipt each (authority, command, code fingerprint, exit code, bounded redacted output), voids a check that changes the tree, withholds a pass when the session changed that check's own test infrastructure, and derives verification; agent-suggested checks only ever set the self-check. |
+| `acceptance.py` | C.5 attributed verification: runs `user-config`, `trusted-project` and `user-request` checks after a session, writes a receipt each (authority, command, code fingerprint, exit code, bounded redacted output), runs a `mode: docker` check in the C.8a read-only container (refused with a typed code when Docker or its image is missing), voids a check that changes the tree, withholds a pass when the session changed that check's own test infrastructure, and derives verification; agent-suggested checks only ever set the self-check. |
 | `acceptance_runner.py`, `acceptance_request.py` | Internal asynchronous acceptance boundary for frozen authorized checks and a parent-owned candidate/evidence context. Checks retain the caller's lease, apply effective permission ceilings, use the shared receipt policy, and quarantine the owner on execution/publication uncertainty. No CLI or flow activation is added here. |
 | `acceptance_records.py` | Private, phase-scoped intent, launch authorization and immutable receipt records. Duplicate attempts reconcile without replay; lost authorization or receipt publication remains uncertain. |
 | `acceptance_work.py`, `acceptance_worker.py` | Fixed supervised helpers for source/lease/candidate validation and durable publication, keeping filesystem locks, Git and writers off the event loop. |
@@ -681,7 +681,11 @@ A worker whose role pipeline raises `RoleRefused` (`role.start_failed`,
 `role.model_unavailable`, ...) reports it as a typed `refusal` result
 (`role`/`harness`/`config` codes only), so the step stops with that code and a
 checked flow can resume it (#738); a refusal after a quarantine request is
-still unproved cleanup.
+still unproved cleanup. In-process (unchecked) ACP steps get the same result:
+`run_acp_task` sets `RoleRefused.harness_closed` when it proved the harness
+never started or was closed and reaped, and `flows.launch` returns such a
+refusal as a failed result; an unproved one is quarantined by the engine with
+`flow.cleanup_unproved`, naming the start failure.
 Source/ceiling and absent-input mutation tests exercise that refusal. Project configuration
 and trust-grant reads report their exact bytes to an active source capture;
 `freeze_resolved_checks` requires those identities for configured checks, and

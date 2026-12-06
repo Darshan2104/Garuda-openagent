@@ -22,6 +22,19 @@ evidence. If the session changed the **test infrastructure that check
 depends on** — ``conftest.py`` for pytest, ``package.json`` for ``npm test``
 — that check cannot pass verification (``verification.test_infra_changed``);
 an edit to some other tool's infrastructure leaves it alone.
+
+A ``mode: docker`` check runs the same command in a container instead of on
+the host, with the confinement read-only ACP runs use (C.8a,
+:mod:`garuda.workspace.confined_acp`): the workspace mounted read-only at
+``/workspace`` (the check's ``cwd`` inside it), no network, your own uid and
+gid (never root) with no capabilities, writable scratch only in ``/tmp`` and
+``/scratch``, and
+only the check's own ``env`` (no host environment, so no host credential). The
+image is the check's ``image``, else :data:`DEFAULT_CHECK_IMAGE`; Garuda never
+pulls it. The same timeout, output capture and before/after fingerprint rule
+apply. When Docker or the image is missing the check is ``refused`` with
+``verification.docker_unavailable`` or ``verification.docker_image_missing``
+and never launched. A check that is not run never counts towards ``passed``.
 """
 
 from __future__ import annotations
@@ -30,14 +43,23 @@ import fnmatch
 import hashlib
 import json
 import os
+import posixpath
 import re
 import shlex
+import shutil
 import subprocess
 import time
+import uuid
 from pathlib import Path
 
 ACCEPTANCE = ("user-config", "trusted-project", "user-request")
 OUTPUT_TAIL = 2000
+
+#: The image of a ``mode: docker`` check that names none; also the default of
+#: ``garuda sessions merge --image``. It must already be present locally.
+DEFAULT_CHECK_IMAGE = "python:3.12-slim"
+DOCKER_UNAVAILABLE = "verification.docker_unavailable"
+DOCKER_IMAGE_MISSING = "verification.docker_image_missing"
 
 #: First command word -> the test-infrastructure files its result depends on.
 INFRA = {
@@ -122,6 +144,107 @@ def evaluate_receipt(receipt: dict, *, before, after, exit_code, output: str,
     return receipt
 
 
+def docker_preflight(image: str, *, timeout: float = 60.0) -> tuple[str, str] | None:
+    """Why a docker check cannot launch, as ``(code, reason)``; None when it can.
+
+    Asks the Docker daemon for the image without pulling it, so a missing
+    executable, an unreachable daemon and an absent image are told apart.
+    """
+    from garuda.workspace.confined_acp import _docker_env
+
+    docker = shutil.which("docker")
+    if docker is None:
+        return DOCKER_UNAVAILABLE, "Docker is not available (no docker executable on PATH)"
+    try:
+        result = subprocess.run([docker, "image", "inspect", "--format", "{{.Id}}", image],
+                                capture_output=True, timeout=timeout,
+                                stdin=subprocess.DEVNULL, env=_docker_env())
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return DOCKER_UNAVAILABLE, f"Docker did not answer: {exc}"
+    if result.returncode == 0:
+        return None
+    error = " ".join(result.stderr.decode(errors="replace").split())
+    if "no such image" in error.lower():
+        return DOCKER_IMAGE_MISSING, (f"the image {image} is not present locally; Garuda "
+                                      f"never pulls a check image (run `docker pull {image}`)")
+    return DOCKER_UNAVAILABLE, f"Docker is not usable: {error[-300:]}"
+
+
+def container_cwd(root, cwd) -> str | None:
+    """The container directory for host ``cwd`` inside ``root``; None if it leaves it."""
+    from garuda.workspace.confined_acp import CONTAINER_WORKSPACE
+
+    rel = os.path.relpath(os.path.realpath(cwd), os.path.realpath(root))
+    if rel == ".." or rel.startswith(".." + os.sep) or os.path.isabs(rel):
+        return None
+    return posixpath.normpath(posixpath.join(CONTAINER_WORKSPACE, Path(rel).as_posix()))
+
+
+def check_user() -> tuple[int, int]:
+    """Who a docker check runs as: you, so it reads the workspace exactly as a
+    host check would (uid 65534 cannot enter a ``0700`` workspace); never root."""
+    uid, gid = os.getuid(), os.getgid()
+    return (uid, gid) if uid and gid else (65534, 65534)
+
+
+def container_name() -> str:
+    return f"garuda-check-{uuid.uuid4().hex}"
+
+
+def docker_check_argv(run, image: str, workspace, *, workdir: str, env=None,
+                      name: str) -> list[str]:
+    """The ``docker run`` argv of a docker check: the C.8a read-only confinement
+    (:func:`garuda.workspace.confined_acp.docker_argv`), named so a timed-out
+    container can be removed, never pulling, with no network."""
+    from garuda.workspace.confined_acp import Confinement, docker_argv
+
+    command = ["sh", "-c", run] if isinstance(run, str) else list(run)
+    argv = docker_argv(workspace, Confinement(image=image), command, user=check_user())
+    argv[argv.index("-w") + 1] = workdir
+    at = len(argv) - len(command) - 1  # the image; the check env comes last, so it wins
+    argv[at:at] = [part for key, value in dict(env or {}).items()
+                   for part in ("-e", f"{key}={value}")]
+    argv[2:2] = ["--name", name, "--pull", "never", "--network", "none"]
+    return argv
+
+
+def classify_docker(receipt: dict, image: str) -> dict:
+    """Name a launched docker check whose image vanished before it started."""
+    if (receipt.get("status") == "failed" and receipt.get("exit_code") == 125
+            and "no such image" in (receipt.get("output_tail") or "").lower()):
+        receipt.update(code=DOCKER_IMAGE_MISSING,
+                       reason=f"the image {image} is not present locally")
+    return receipt
+
+
+def _run_docker(check: dict, receipt: dict, root: Path, cwd: Path, changed, timeout) -> dict:
+    from garuda.workspace.confined_acp import _docker_env, remove_container
+
+    image = receipt["image"]
+    refused = docker_preflight(image)
+    if refused is not None:
+        return {**receipt, "status": "refused", "code": refused[0], "reason": refused[1]}
+    name = container_name()
+    argv = docker_check_argv(check["run"], image, root, workdir=container_cwd(root, cwd),
+                             env=check.get("env"), name=name)
+    before = fingerprint(root)
+    try:
+        result = subprocess.run(argv, capture_output=True, timeout=timeout,
+                                stdin=subprocess.DEVNULL, env=_docker_env())
+        exit_code, output = result.returncode, (result.stdout + result.stderr).decode(
+            errors="replace")
+    except subprocess.TimeoutExpired:
+        # Killing the client leaves its container running: remove it by name.
+        remove_container(argv[0], name)
+        exit_code, output = None, "timed out"
+    except OSError as exc:
+        exit_code, output = None, f"could not run: {exc}"
+    after = fingerprint(root)
+    return classify_docker(evaluate_receipt(
+        receipt, before=before, after=after, exit_code=exit_code, output=output,
+        changed=changed, duration_s=time.time() - receipt["started_at"]), image)
+
+
 def run_check(check: dict, authority: str, workspace, changed: list[str], *,
               timeout: float = 900.0) -> dict:
     """Run one acceptance check and return its receipt."""
@@ -129,14 +252,17 @@ def run_check(check: dict, authority: str, workspace, changed: list[str], *,
     run = check["run"]
     receipt = {"run": run, "authority": authority, "cwd": check.get("cwd", "."),
                "mode": check.get("mode", "host"), "started_at": time.time()}
+    if receipt["mode"] == "docker":
+        receipt["image"] = check.get("image") or DEFAULT_CHECK_IMAGE
     if authority not in ACCEPTANCE:
         return {**receipt, "status": "refused", "reason": f"{authority} is not an acceptance authority"}
-    if receipt["mode"] != "host":
-        return {**receipt, "status": "skipped",
-                "reason": "docker checks arrive with read-only confinement (C.8a)"}
+    if receipt["mode"] not in ("host", "docker"):
+        return {**receipt, "status": "refused", "reason": f"unknown check mode {receipt['mode']!r}"}
     cwd = (root / receipt["cwd"]).resolve()
     if cwd != root and root not in cwd.parents:
         return {**receipt, "status": "refused", "reason": "cwd leaves the workspace"}
+    if receipt["mode"] == "docker":
+        return _run_docker(check, receipt, root, cwd, changed, timeout)
     before = fingerprint(root)
     env = {**os.environ, **(check.get("env") or {})}
     try:

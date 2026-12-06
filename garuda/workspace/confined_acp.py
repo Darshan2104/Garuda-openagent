@@ -98,14 +98,19 @@ def _check_mounts(mounts, workspace: Path) -> None:
             raise ConfinementRefused(f"{source} overlaps the workspace")
 
 
-def docker_argv(workspace, confinement: Confinement, command: list[str]) -> list[str]:
+def docker_argv(workspace, confinement: Confinement, command: list[str], *,
+                user: tuple[int, int] = (65534, 65534)) -> list[str]:
+    """``user`` is the container's uid and gid, never root; it owns ``/scratch``."""
+    if 0 in user:
+        raise ValueError("the confined user cannot be root")
+    uid, gid = user
     docker = shutil.which("docker") or "docker"
     ws = str(Path(workspace).resolve())
     argv = [
         docker, "run", "-i", "--rm", "--read-only",
-        "--user", "65534:65534", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
+        "--user", f"{uid}:{gid}", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
         "--tmpfs", "/tmp:rw,size=256m,mode=1777",
-        "--tmpfs", "/scratch:rw,size=512m,uid=65534,gid=65534,mode=700",
+        "--tmpfs", f"/scratch:rw,size=512m,uid={uid},gid={gid},mode=700",
         "-e", "HOME=/scratch", "-e", "TMPDIR=/scratch",
         "-v", f"{ws}:{CONTAINER_WORKSPACE}:ro", "-w", CONTAINER_WORKSPACE,
     ]

@@ -1,5 +1,29 @@
 # Durable decisions
 
+## 2026-12-06 — An unchecked flow step whose harness refuses to start settles with a receipt
+
+`run_acp_task` raises a role refusal (`role.start_failed`, `role.adapter_mismatch`,
+`role.options_unproven`, ...) after the flow journaled the attempt's intent. An
+in-process (unchecked) flow wrote no receipt, so the flow stopped with an
+unsettled intent and `garuda flow resume` quarantined the step as if the flow's
+process had died mid-step. `run_acp_task` now marks the refusal
+`harness_closed`: True when no runtime was built (refusals from the option
+checks before the lease are marked explicitly) or `runtime.close()` returned,
+which terminated and reaped the harness's whole process group (a failed start's
+unproved cleanup keeps the process handle, so that close raises again); False
+when close raised or the harness ran confined (its Docker container can outlive
+the client). `flows.launch` returns a proved refusal as a failed `StepResult`
+with `refusal`, exactly as an owned worker reports one (#738), so the receipt is
+`stopped` with the refusal's code and `stop.refused: true`, it is never retried,
+and a resume runs the step as a new attempt. An unproved refusal (or one from a
+launcher that says nothing) after the intent is quarantined at once: a
+`quarantined` receipt carrying `start_refusal`, written as `recover()` writes
+one, and the stop `flow.cleanup_unproved` (flow `quarantined`); resume's
+`flow.quarantined` names the start failure instead of a dead process. Checked
+and dashboard-owned flows are unchanged: their owned worker already reports
+the refusal with the step's proved closure, and parent-side refusals keep the
+current stop. A refusal before the intent still writes nothing.
+
 ## 2026-12-06 — `--permission-mode` sets a role-less ACP run; `--mcp-config` refuses on ACP (#661)
 
 A `garuda run` on an ACP harness with no role takes its permission from an
@@ -6559,3 +6583,27 @@ project trust does not lift it; the user's own agents, packaged agents and the
 `--no-verifier` flag still can. garuda.yaml `sessions.isolation` is the default
 for an omitted `garuda run --isolation` (not for `--resume`); a run that refuses
 the flag refuses the configured value with the same code and names the setting.
+
+## 2026-12-06: `mode: docker` checks run in read-only containers
+
+A `checks[]` entry with `mode: docker` used to be recorded `skipped` and never
+run. It now runs, for `garuda run` sessions and checked flows alike, through
+the C.8a confinement argv (`confined_acp.docker_argv`): the workspace mounted
+read-only at `/workspace` (`cwd` inside it), `--network none`, `--pull never`,
+no capabilities, writable `/tmp` and `/scratch` only, and only the check's own
+`env` (no host environment). The image is `checks[].image` (docker only), else
+`python:3.12-slim`, the `garuda sessions merge --image` default. The container
+runs as the invoking user's uid/gid (65534 when Garuda runs as root), because
+uid 65534 cannot enter an ordinary `0700` workspace. Read-only, not
+read-write-then-fingerprint: a docker check can never change the evidence it
+judges, and the before/after fingerprint rule still applies unchanged (it
+catches a host-side change during the check). A write into the workspace fails
+the check rather than voiding it. Before launch Garuda asks Docker for the
+image; no Docker or daemon is `refused` with `verification.docker_unavailable`,
+an absent image `verification.docker_image_missing`. Refused is an unlaunched
+status, so a flow needs no terminal process record for it, and
+`verification_from` never counts it: verification can only be `unavailable`
+or `failed`, never `passed`. A supervised (flow) check removes its container
+by name when the `docker run` client did not exit on its own (timeout,
+cancellation, invalidation), since the process supervisor owns the client,
+not the daemon's container.

@@ -20,6 +20,12 @@ An ACP step whose role has ``consult`` targets (#927) passes them as
 session records the grant as inert (``consult.transport_unsupported``) and the
 flow CLI reports it once per attempt. Consulting from a flow step stays off.
 
+An ACP step whose harness refuses to start (``RoleRefused`` from
+``run_acp_task``) returns a failed result with that ``refusal`` when the
+refusal says its harness is proved gone (``harness_closed``), so the engine
+writes a settled receipt; otherwise the refusal propagates and the engine
+quarantines the attempt.
+
 An ACP step with a turn spec (``launch.turns``: declared outputs or
 ``long_run``) passes :class:`garuda.flows.long_step.StepTurns` as
 ``run_acp_task``'s ``after_turn`` hook: one repair turn for bad output blocks
@@ -76,6 +82,7 @@ async def _acp(launch: StepLaunch) -> StepResult:
     from garuda.core.sessions import SessionStore
     from garuda.flows.quota_recovery import RecoveryWaiting
     from garuda.interfaces.runtime_cli import run_acp_task
+    from garuda.runtime.roles import RoleRefused
     from garuda.workspace.no_edits import deny_all
 
     plan = launch.role_plan
@@ -107,6 +114,16 @@ async def _acp(launch: StepLaunch) -> StepResult:
     except RecoveryWaiting as exc:
         return StepResult(session_id, False, "", error=_redacted(exc), quota_wait=True,
                           closure={"status": "closed"})
+    except RoleRefused as exc:
+        if exc.harness_closed is not True:
+            raise  # its harness may still run: the flow quarantines the attempt
+        # The harness refused to start (logged out, adapter mismatch, options not
+        # proven, ...) and is proved gone: a settled, failed attempt with the
+        # refusal's own code, which `flow resume` runs again as a new attempt.
+        refusal = start_refusal(exc)
+        return StepResult(session_id, False, "", error=f"{refusal['code']}: {refusal['message']}",
+                          refusal=refusal,
+                          closure={"status": "closed"} if launch.quota_recovery else None)
     except AcpError as exc:
         # The agent stopped (ended its turn, exited, timed out): a failed step
         # with its reason, not an interrupted flow. The reason (remote error
@@ -127,6 +144,15 @@ async def _acp(launch: StepLaunch) -> StepResult:
                       closure={"status": "closed"} if launch.quota_recovery else None,
                       error=(hook.stop or {}).get("message", ""),
                       stop_reason=summary.get("stop_reason"), turns=hook.record())
+
+
+def start_refusal(exc) -> dict:
+    """A role refusal as a step's ``{"code", "message"}``: redacted, one line, bounded."""
+    from garuda.runtime.role_control import MAX_REFUSAL_MESSAGE
+
+    message = str(exc).removeprefix(f"{exc.code}: ")
+    return {"code": exc.code,
+            "message": " ".join(_redacted(message).splitlines())[:MAX_REFUSAL_MESSAGE]}
 
 
 def allow_list(launch: StepLaunch) -> dict:

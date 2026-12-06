@@ -309,17 +309,18 @@ See [What passes between steps](../guides/sessions-and-flows.md#what-passes-betw
 
 Commands that verify a session or a checked flow. Checks accumulate across
 your file, the project file and `--check` flags, and an identical check (same
-`run`, `cwd`, `env` and `mode`) is listed once. A project's checks are
+`run`, `cwd`, `env`, `mode` and `image`) is listed once. A project's checks are
 withheld until you trust the file.
 
 | Key | Type | Default | Allowed values | Notes |
 |---|---|---|---|---|
 | `checks` | list | none | strings or mappings | The configured checks. |
-| `checks[]` | string or mapping | none | a command string, or a mapping with `run`, `cwd`, `env`, `mode` | A bare string is the same as `{run: STRING}`. |
+| `checks[]` | string or mapping | none | a command string, or a mapping with `run`, `cwd`, `env`, `mode`, `image` | A bare string is the same as `{run: STRING}`. |
 | `checks[].run` | string or list of strings | required | a shell command string, or a non-empty argv list | A string runs through the shell; a list runs as an argv without a shell. |
 | `checks[].cwd` | string | `.` | a relative path inside the repository, without `..` | Where the command runs. |
 | `checks[].env` | mapping | none | variable names to non-empty strings | Added to Garuda's environment for the command. Quote numbers (`"8080"`), since a YAML number is refused. |
-| `checks[].mode` | string | `host` | `host`, `docker` | Where the check runs. `docker` checks are not run yet: a session records them as skipped, and a checked flow refuses them as unavailable. |
+| `checks[].mode` | string | `host` | `host`, `docker` | Where the check runs. `docker` runs the command in a container: your workspace mounted read-only at `/workspace` (`cwd` inside it), no network, your own user and group (never root) without capabilities, writable `/tmp` and `/scratch` (also `HOME` and `TMPDIR`), and only the check's `env` (no host environment). The same timeout, output capture and fingerprint rule apply, and a write into the workspace fails as a read-only filesystem. With no Docker, or the image not present locally, the check is `refused` (`verification.docker_unavailable`, `verification.docker_image_missing`) and never counts as passed. |
+| `checks[].image` | string | `python:3.12-slim` | a local Docker image reference | *`mode: docker` only* (refused on a host check). The image the check runs in. Garuda never pulls it: `docker pull` or `docker build` it first. |
 
 ```yaml
 version: 1
@@ -329,6 +330,9 @@ checks:
     cwd: web
     env: {CI: "1", PORT: "8080"}
     mode: host
+  - run: python -m pytest -q -p no:cacheprovider
+    mode: docker
+    image: my-checks:latest
 ```
 
 See [Verification](../guides/sessions-and-flows.md#verification).

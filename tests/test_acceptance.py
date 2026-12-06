@@ -13,6 +13,7 @@ from garuda.core import acceptance as ac
 from garuda.core.sessions import SessionStore
 from garuda.runtime.session_state import finished, validate
 from garuda.types import AgentResult
+from tests import fake_docker
 
 
 def test_cold_receipt_redaction_works_without_an_inference_transport():
@@ -126,12 +127,118 @@ def test_an_authoritative_grader_verdict_stands_without_checks(ws):
     assert state["self_check"] == {"status": "passed", "source": "native-completion-gate"}
 
 
-def test_receipts_refuse_escapes_and_defer_docker(ws):
+def test_receipts_refuse_escapes(ws):
     store, sid = _session(ws)
-    ac.accept(store, sid, ws, [(_check("true", cwd="../.."), "user-config"),
-                               (_check("true", mode="docker"), "user-config")])
+    ac.accept(store, sid, ws, [(_check("true", cwd="../.."), "user-config")])
     statuses = [r["status"] for r in store.load_meta(sid)["acceptance_receipts"]]
-    assert statuses == ["refused", "skipped"]
+    assert statuses == ["refused"]
+
+
+@pytest.mark.parametrize("unrun", ["skipped", "refused", "cancelled"])
+def test_a_check_that_did_not_run_never_lets_verification_pass(unrun):
+    passed = {"authority": "user-config", "status": "passed"}
+    other = {"authority": "user-config", "status": unrun}
+    for receipts in ([passed, other], [other, passed], [other]):
+        assert ac.verification_from(receipts)["status"] == "unavailable"
+
+
+def test_a_docker_check_runs_in_a_read_only_container_not_skipped(ws, tmp_path, monkeypatch):
+    """#docker-mode: `mode: docker` used to come back `skipped` with nothing run."""
+    log = fake_docker.install(tmp_path / "bin", monkeypatch)
+    monkeypatch.setenv("HOST_SECRET", "sk-host-only-value")
+    (ws / "sub").mkdir()
+    store, sid = _session(ws)
+    verification = ac.accept(store, sid, ws, [
+        (_check("test -f ../a.txt && echo $FAKE_IMAGE $CI ${HOST_SECRET:-none} $(pwd)",
+                mode="docker", cwd="sub", env={"CI": "1"}), "user-config"),
+        (_check(["sh", "-c", "exit 3"], mode="docker", image="my-checks:1"), "user-config"),
+    ])
+    first, second = store.load_meta(sid)["acceptance_receipts"]
+    assert first["status"] == "passed" and first["mode"] == "docker"
+    assert first["image"] == ac.DEFAULT_CHECK_IMAGE
+    assert f"python:3.12-slim 1 none {ws.resolve()}/sub" in first["output_tail"]
+    assert first["fingerprint"]
+    assert second["status"] == "failed" and second["exit_code"] == 3
+    assert second["image"] == "my-checks:1"
+    assert verification["status"] == "failed"
+    runs = [argv for argv in fake_docker.calls(log) if argv[0] == "run"]
+    assert len(runs) == 2
+    argv = runs[0]
+    for flag in (["--network", "none"], ["--pull", "never"], ["--read-only"],
+                 ["--cap-drop", "ALL"], ["-v", f"{ws.resolve()}:/workspace:ro"],
+                 ["-w", "/workspace/sub"], ["-e", "CI=1"],
+                 ["--user", f"{os.getuid()}:{os.getgid()}"]):
+        assert any(argv[i:i + len(flag)] == flag for i in range(len(argv))), flag
+    assert argv[argv.index(ac.DEFAULT_CHECK_IMAGE) + 1:][:2] == ["sh", "-c"]
+    assert not any("sk-host-only-value" in part for part in argv)
+    assert runs[1][-4:] == ["my-checks:1", "sh", "-c", "exit 3"]
+
+
+@pytest.mark.parametrize("image, code", [
+    ("missing:1", ac.DOCKER_IMAGE_MISSING), ("down:1", ac.DOCKER_UNAVAILABLE)])
+def test_a_docker_check_without_its_image_or_daemon_is_refused_never_run(
+        ws, tmp_path, monkeypatch, image, code):
+    log = fake_docker.install(tmp_path / "bin", monkeypatch)
+    store, sid = _session(ws)
+    verification = ac.accept(store, sid, ws, [
+        (_check("true"), "user-config"), (_check("true", mode="docker", image=image), "user-config")])
+    receipt = store.load_meta(sid)["acceptance_receipts"][1]
+    assert receipt["status"] == "refused" and receipt["code"] == code
+    assert image in receipt["reason"] or "Docker" in receipt["reason"]
+    assert verification["status"] == "unavailable"
+    assert not [argv for argv in fake_docker.calls(log) if argv[0] == "run"]
+
+
+def test_a_docker_check_without_docker_is_refused(ws, monkeypatch):
+    which = shutil.which
+    monkeypatch.setattr(ac.shutil, "which",
+                        lambda name, *a, **k: None if name == "docker" else which(name, *a, **k))
+    receipt = ac.run_check(_check("true", mode="docker"), "user-request", ws, [])
+    assert receipt["status"] == "refused"
+    assert receipt["code"] == ac.DOCKER_UNAVAILABLE
+    assert ac.verification_from([receipt])["status"] == "unavailable"
+
+
+def test_a_timed_out_docker_check_fails_and_removes_its_container(ws, tmp_path, monkeypatch):
+    log = fake_docker.install(tmp_path / "bin", monkeypatch)
+    receipt = ac.run_check(_check("exec sleep 30", mode="docker"), "user-request", ws, [],
+                           timeout=1)
+    assert receipt["status"] == "failed" and receipt["reason"] == "timed out"
+    (run,) = [argv for argv in fake_docker.calls(log) if argv[0] == "run"]
+    name = run[run.index("--name") + 1]
+    assert name.startswith("garuda-check-")
+    assert ["rm", "--force", name] in fake_docker.calls(log)
+
+
+def test_docker_check_config_keys():
+    from garuda.config import garuda_yaml as gy
+
+    parsed = gy.parse({"version": 1, "checks": [
+        {"run": "pytest", "mode": "docker", "image": "my-checks:1"},
+        {"run": "pytest", "mode": "docker"}]})
+    assert parsed["checks"][0]["image"] == "my-checks:1"
+    assert gy._check_key(parsed["checks"][0]) != gy._check_key(parsed["checks"][1])
+    for bad in ({"run": "pytest", "image": "x"}, {"run": "pytest", "mode": "host", "image": "x"},
+                {"run": "pytest", "mode": "docker", "image": "--privileged"}):
+        with pytest.raises(gy.ConfigError):
+            gy.parse({"version": 1, "checks": [bad]})
+
+
+@pytest.mark.skipif(not fake_docker.real_image_available(),
+                    reason=f"needs Docker and a local {fake_docker.LOCAL_IMAGE} image")
+def test_real_docker_check_is_confined_and_judged_like_a_host_check(ws):
+    image = fake_docker.LOCAL_IMAGE
+    probe = ("test -f a.txt && test \"$(pwd)\" = /workspace && test \"$(id -u)\" != 0"
+             " && ! touch a.txt 2>/dev/null && touch /tmp/x /scratch/y"
+             " && ! wget -q -T 3 -O /dev/null http://1.1.1.1/ 2>/dev/null")
+    passed = ac.run_check(_check(probe, mode="docker", image=image), "user-request", ws, [])
+    assert passed["status"] == "passed", passed
+    assert passed["image"] == image
+    wrote = ac.run_check(_check("echo x > a.txt", mode="docker", image=image),
+                         "user-request", ws, [])
+    assert wrote["status"] == "failed", wrote
+    assert "Read-only file system" in wrote["output_tail"]
+    assert (ws / "a.txt").read_text() == "a\n"
 
 
 def test_output_is_bounded_and_redacted(ws):
