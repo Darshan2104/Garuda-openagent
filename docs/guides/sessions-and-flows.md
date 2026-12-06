@@ -312,6 +312,7 @@ garuda flow list                # packaged, user and project flows, with the rol
 garuda flow run plan-build-review -t "Add a --version flag"
 garuda flow run plan-build-review -f task.md   # the task from a file
 garuda flow show FLOW_ID        # steps, attempts, receipts, outputs
+garuda flow show                # this project's recent flows and their state, newest first
 garuda flow show FLOW_ID --json # the whole trajectory as one JSON object
 garuda flow export FLOW_ID --out trace.jsonl
 ```
@@ -319,6 +320,18 @@ garuda flow export FLOW_ID --out trace.jsonl
 To write your own flow, add it under `flows:` in your `garuda.yaml`; the keys
 are in [Roles and flows: garuda.yaml](configuration.md#roles-and-flows-garudayaml)
 and, one by one, in [`flows`](../reference/configuration.md#flows).
+
+Before its first step starts, `flow run` writes the flow ID to stderr, so you
+can watch the flow from another shell while it runs (`flow resume` does the
+same before its next step, for checked flows too):
+
+```text
+[garuda] flow 5d4e57e4-… started (watch: garuda flow show 5d4e57e4-…)
+```
+
+Lost it? `garuda flow show` with no ID lists this project's recent flow
+sessions, newest first, with their state (`working` while the flow's process
+runs). The line goes to stderr only, so stdout is exactly as below.
 
 `flow run` prints a line per step attempt, the review result and the
 verification, then one JSON line with the flow ID:
@@ -338,7 +351,7 @@ completed, 3 when it stopped, 143 after SIGTERM, and 2 when it refused to
 start (an unknown flow, a missing role, an invalid `garuda.yaml`).
 
 `flow show`, `flow export`, `flow resume` and `flow rollback` take the flow ID
-printed at the end of `flow run`, a unique prefix of it, its name or `latest`
+printed when `flow run` starts and at its end, a unique prefix of it, its name or `latest`
 (the newest flow in this project). `flow show` prints the flow's state, then
 one line per step attempt with its status, outputs, harness and model, and
 duration, and a measure line under each:
