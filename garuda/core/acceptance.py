@@ -180,13 +180,6 @@ def container_cwd(root, cwd) -> str | None:
     return posixpath.normpath(posixpath.join(CONTAINER_WORKSPACE, Path(rel).as_posix()))
 
 
-def check_user() -> tuple[int, int]:
-    """Who a docker check runs as: you, so it reads the workspace exactly as a
-    host check would (uid 65534 cannot enter a ``0700`` workspace); never root."""
-    uid, gid = os.getuid(), os.getgid()
-    return (uid, gid) if uid and gid else (65534, 65534)
-
-
 def container_name() -> str:
     return f"garuda-check-{uuid.uuid4().hex}"
 
@@ -199,7 +192,7 @@ def docker_check_argv(run, image: str, workspace, *, workdir: str, env=None,
     from garuda.workspace.confined_acp import Confinement, docker_argv
 
     command = ["sh", "-c", run] if isinstance(run, str) else list(run)
-    argv = docker_argv(workspace, Confinement(image=image), command, user=check_user())
+    argv = docker_argv(workspace, Confinement(image=image), command)  # runs as you
     argv[argv.index("-w") + 1] = workdir
     at = len(argv) - len(command) - 1  # the image; the check env comes last, so it wins
     argv[at:at] = [part for key, value in dict(env or {}).items()

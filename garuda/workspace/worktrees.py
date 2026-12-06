@@ -265,14 +265,17 @@ def _run_check(directory: Path, command: str, image: str, timeout: float) -> dic
     docker = shutil.which("docker")
     if docker is None:
         raise WorktreeError("integration.no_confined_checker", "Docker is not available")
-    from garuda.workspace.confined_acp import remove_container
+    from garuda.workspace.confined_acp import container_user, remove_container
 
+    # As you (65534 only when Garuda runs as root): the tree is materialized
+    # under your umask in a 0700 temporary directory that uid 65534 cannot read.
+    uid, gid = container_user()
     # Named, so a timed-out check can be removed: killing the `docker run`
     # client does not stop its container, which would go on running the check.
     name = f"garuda-check-{uuid.uuid4().hex}"
     argv = [
         docker, "run", "--rm", "--name", name, "--network", "none", "--read-only",
-        "--tmpfs", "/tmp:rw,size=256m", "--user", "65534:65534",
+        "--tmpfs", "/tmp:rw,size=256m", "--user", f"{uid}:{gid}",
         "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
         "-v", f"{directory}:/src:ro", "-w", "/src", image, "sh", "-c", command,
     ]

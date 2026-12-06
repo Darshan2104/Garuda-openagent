@@ -191,7 +191,7 @@ checkout aren't carried over.
 `garuda sessions merge S --check CMD` snapshots the worktree (uncommitted
 edits included), previews the merge into your branch (or `--into BRANCH`),
 runs each check in Docker against the merged tree (read-only mount, no
-network, no Docker socket, not root), and publishes
+network, no Docker socket, as your uid and gid, never root), and publishes
 `refs/garuda/integration/<S>` with the `git merge --ff-only` command to apply
 it. It never changes your checkout. `garuda sessions remove-worktree S`
 removes the worktree once its work is published (`--force` otherwise).
