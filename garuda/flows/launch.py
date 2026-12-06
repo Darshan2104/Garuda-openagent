@@ -24,7 +24,10 @@ An ACP step whose harness refuses to start (``RoleRefused`` from
 ``run_acp_task``) returns a failed result with that ``refusal`` when the
 refusal says its harness is proved gone (``harness_closed``), so the engine
 writes a settled receipt; otherwise the refusal propagates and the engine
-quarantines the attempt.
+quarantines the attempt. A failed turn (``AcpError``) is a failed result, unless
+closing its harness raised (``close_error``): then it raises
+:class:`~garuda.flows.engine.StepCleanupUnproved` and the engine quarantines the
+attempt (``flow.cleanup_unproved``).
 
 An ACP step with a turn spec (``launch.turns``: declared outputs or
 ``long_run``) passes :class:`garuda.flows.long_step.StepTurns` as
@@ -37,7 +40,7 @@ from __future__ import annotations
 
 import time
 
-from garuda.flows.engine import StepLaunch, StepResult
+from garuda.flows.engine import StepCleanupUnproved, StepLaunch, StepResult
 
 
 async def launch_step(launch: StepLaunch) -> StepResult:
@@ -125,6 +128,12 @@ async def _acp(launch: StepLaunch) -> StepResult:
                           refusal=refusal,
                           closure={"status": "closed"} if launch.quota_recovery else None)
     except AcpError as exc:
+        if getattr(exc, "close_error", None):
+            # Closing the harness after the failed turn raised: nothing proves its
+            # process gone, so the attempt is quarantined, never a failed receipt
+            # that a resume runs past.
+            raise StepCleanupUnproved(session_id, _redacted(exc),
+                                      _redacted(exc.close_error)) from exc
         # The agent stopped (ended its turn, exited, timed out): a failed step
         # with its reason, not an interrupted flow. The reason (remote error
         # data, stderr tail) is agent-supplied and lands in the step receipt,
