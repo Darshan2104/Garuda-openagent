@@ -13,6 +13,7 @@ from garuda.context.tags import TagError
 from garuda.core.project_identity import ProjectIdentityError
 from garuda.flows.engine import FlowStopped
 from garuda.interfaces.bg_sessions import BackgroundRefused
+from garuda.interfaces.text_fields import render_fields
 from garuda.scenarios.catalog import load_catalog, selects_flow
 from garuda.scenarios.compile import compile_scenario
 from garuda.scenarios.service import RESOLUTION_ERRORS, StarterService
@@ -21,6 +22,8 @@ from garuda.workspace.confined_acp import ConfinementRefused
 
 TEXT_FIELDS = ('goal', 'requirements', 'exclude', 'constraints', 'feedback', 'current',
                'desired', 'question', 'role', 'variant', 'plan_artifact', 'flow')
+RESULT_FIELDS = ('goal', 'constraints', 'requirements', 'exclude', 'approved_scope', 'supplied_sources',
+                 'output', 'acceptance_receipts', 'identities', 'artifacts', 'coverage')
 
 #: ``starter run`` help per field; which fields a starter takes is in ``starter show <id>``.
 FIELD_HELP = {
@@ -41,7 +44,8 @@ FIELD_HELP = {
 
 def add_parser(subparsers):
     parser = subparsers.add_parser('starter', help='Discover, preview and run packaged Garuda starters')
-    commands = parser.add_subparsers(dest='starter_command', required=True)
+    # Required, but enforced by `main.missing_subcommand`: help on stderr, exit 2.
+    commands = parser.add_subparsers(dest='starter_command')
     listing = commands.add_parser('list', help='List starters and configured readiness')
     listing.add_argument('--workspace', default='.')
     listing.add_argument('--json', action='store_true')
@@ -142,13 +146,13 @@ def render(data, *, as_json=False):
         print(f"verification: {state['verification']}; limits: {json.dumps(plan['limits'])}")
         for diagnostic in state['diagnostics']:
             print(f"  {diagnostic['message']} — {diagnostic['fix']}")
-        print(json.dumps({'sources': plan['sources'], 'checks': plan['checks'], 'options': plan['options']}, indent=2))
+        print(render_fields({'sources': plan['sources'], 'checks': plan['checks'], 'options': plan['options']}))
         print(plan['equivalent_command'])
     elif 'coverage' in data:
         state = data['state']
         print(f"session {data['session_id']}: process={state['process']}, work={state['work']}, outcome={state['outcome']}")
         print(f"review: {data.get('review_label', 'unknown')}; verification: {data['verification']['status']}")
-        print(json.dumps({key: data.get(key) for key in ('goal', 'constraints', 'requirements', 'exclude', 'approved_scope', 'supplied_sources', 'output', 'acceptance_receipts', 'identities', 'artifacts', 'coverage')}, indent=2))
+        print(render_fields({key: data.get(key) for key in RESULT_FIELDS}))
         action = data['next_action']
         print(f"Next: {action['label']}")
         if action.get('command'):

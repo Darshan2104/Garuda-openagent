@@ -77,7 +77,8 @@ async def test_a_gate_pass_without_evidence_records_no_evidence(tmp_path, mode, 
     monkeypatch.setenv("GARUDA_SESSIONS_DIR", str(store.root))
     args = ["sessions", "show", "s1", "--workspace", str(tmp_path)]
     assert run_sessions(build_parser().parse_args(args)) == 0
-    assert "'status': 'no_evidence'" in capsys.readouterr().out
+    shown = capsys.readouterr().out
+    assert "\nself_check:\n" in shown and "\n  status: no_evidence" in shown and "{'" not in shown
     assert run_sessions(build_parser().parse_args([*args, "--json"])) == 0
     assert json.loads(capsys.readouterr().out)["self_check"]["status"] == "no_evidence"
 

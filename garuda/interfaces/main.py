@@ -16,7 +16,6 @@ from garuda.interfaces.runner import (
 )
 from garuda.interfaces.web.live import DEFAULT_MAX_PERMISSION as WEB_DEFAULT_MAX_PERMISSION
 from garuda.interfaces.web.security import DEFAULT_PORT as WEB_DEFAULT_PORT
-from garuda.model.litellm_model import LitellmModel  # noqa: F401
 from garuda.tools import build_toolkit  # noqa: F401
 from garuda.workspace.factory import WORKSPACE_KINDS
 from garuda.workspace.paths import workspace_refusal  # noqa: F401  (moved, #798)
@@ -140,6 +139,51 @@ def _session_tags(args, task: str, *, exclude: str | None = None):
     )
 
 
+def version_text() -> str:
+    """``garuda <version>``, plus the commit when running from a git checkout."""
+    import subprocess
+
+    from garuda import __version__
+
+    text = f"garuda {__version__}"
+    root = Path(__file__).resolve().parents[2]
+    if not (root / ".git").exists():
+        return text  # an installed wheel: the package version is the whole story
+    try:
+        done = subprocess.run(
+            ["git", "-C", str(root), "rev-parse", "--short=12", "HEAD"],
+            capture_output=True, text=True, timeout=2, check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return text
+    commit = done.stdout.strip()
+    return f"{text} (git {commit})" if done.returncode == 0 and commit else text
+
+
+# Groups whose bare form is a command of its own: `garuda sessions` lists sessions.
+_BARE_GROUPS = frozenset({"sessions"})
+
+
+def missing_subcommand(parser, args):
+    """The deepest command group named without its required subcommand, or None.
+
+    Every such group answers alike: its help on stderr and exit status 2, the
+    status argparse uses for any other incomplete command line.
+    """
+    import argparse
+
+    current, path = parser, []
+    while True:
+        groups = [action for action in current._actions if isinstance(action, argparse._SubParsersAction)]
+        if not groups:
+            return None
+        chosen = getattr(args, groups[0].dest, None)
+        if chosen is None:
+            return None if path and path[-1] in _BARE_GROUPS else current
+        path.append(chosen)
+        current = groups[0].choices[chosen]
+
+
 def _harness_model_arg(value: str) -> str:
     """An ``init --model`` value: ``HARNESS=ID`` with both parts non-empty."""
     import argparse
@@ -185,8 +229,19 @@ def build_parser():
                 raise argparse.ArgumentError(action, f"invalid choice: {value!r} (choose from {choices})")
             super()._check_value(action, value)
 
+    class VersionAction(argparse.Action):
+        def __init__(self, option_strings, dest=argparse.SUPPRESS, default=argparse.SUPPRESS, help=None):
+            super().__init__(option_strings, dest=dest, default=default, nargs=0, help=help)
+
+        def __call__(self, parser, namespace, values, option_string=None):
+            # Computed only when asked: the git lookup never slows other commands.
+            print(version_text())
+            parser.exit()
+
     parser = PublicArgumentParser(prog="garuda", description="Garuda Open Agent harness")
     parser.register("action", "parsers", PublicSubparsers)
+    parser.add_argument("--version", action=VersionAction,
+                        help="Print the Garuda version (and git commit from a checkout) and exit")
     subparsers = parser.add_subparsers(dest="command")
     from garuda.interfaces.scenario_cli import add_parser as add_starter_parser
 
@@ -1199,9 +1254,9 @@ def run_sessions(args) -> int:
                 for key in ("usage", "cost"):
                     if shown.get(key) == "unknown":
                         shown[key] = "unknown (not metered by Garuda; see Reported usage)"
-            # A string value may be recorded agent or user text: never raw escapes.
-            print("\n".join(f"{k}: {_visible(v) if isinstance(v, str) else v}"
-                            for k, v in shown.items() if k != "spend"))
+            from garuda.interfaces.text_fields import render_fields
+
+            print(render_fields({k: v for k, v in shown.items() if k != "spend"}))
             if reported:
                 print(f"Reported usage: {reported_usage_line(reported)}")
             if steps_reported is not None:
@@ -3617,9 +3672,13 @@ async def run_task_guarded(args) -> int:
 
 def main() -> None:
     import asyncio
+    import sys
 
     parser = build_parser()
     args = parser.parse_args()
+    if (group := missing_subcommand(parser, args)) is not None:
+        group.print_help(sys.stderr)
+        raise SystemExit(2)
     if args.command == "_consult-mcp":
         from garuda.interfaces.consult_mcp import main as consult_mcp_main
 
@@ -3651,54 +3710,33 @@ def main() -> None:
     if args.command == "init":
         raise SystemExit(run_init(args))
     if args.command == "config":
-        if args.config_command is None:
-            parser.parse_args(["config", "--help"])
         raise SystemExit(run_config(args))
     if args.command == "agent":
-        if args.agent_command is None:
-            parser.parse_args(["agent", "--help"])
         raise SystemExit(run_agent(args))
     if args.command == "memory":
-        if args.memory_command is None:
-            parser.parse_args(["memory", "--help"])
         from garuda.interfaces.memory_cli import run_memory
 
         raise SystemExit(run_memory(args))
     if args.command == "flow":
-        if args.flow_command is None:
-            parser.parse_args(["flow", "--help"])
         raise SystemExit(run_flow(args))
     if args.command == "recovery":
-        if args.recovery_command is None:
-            parser.parse_args(["recovery", "--help"])
         from garuda.interfaces.recovery_cli import run_recovery
 
         raise SystemExit(run_recovery(args))
     if args.command == "approvals":
-        if args.approvals_command is None:
-            parser.parse_args(["approvals", "--help"])
         raise SystemExit(run_approvals(args))
-    if args.command == "eval":
-        if args.eval_command == "dual-model" and args.dual_model_command == "report":
-            raise SystemExit(run_dual_model_report(args))
-        parser.parse_args(["eval", "--help"])
-        raise SystemExit(1)
-    if args.command == "mcp":
-        if args.mcp_command == "list":
-            raise SystemExit(asyncio.run(run_mcp_list(args)))
-        if args.mcp_command == "trust":
-            raise SystemExit(run_mcp_trust(args))
-        parser.parse_args(["mcp", "--help"])
-        raise SystemExit(1)
-    if args.command == "lsp":
-        if args.lsp_command == "list":
-            raise SystemExit(run_lsp_list(args))
-        parser.parse_args(["lsp", "--help"])
-        raise SystemExit(1)
+    if args.command == "eval" and args.dual_model_command == "report":
+        raise SystemExit(run_dual_model_report(args))
+    if args.command == "mcp" and args.mcp_command == "list":
+        raise SystemExit(asyncio.run(run_mcp_list(args)))
+    if args.command == "mcp" and args.mcp_command == "trust":
+        raise SystemExit(run_mcp_trust(args))
+    if args.command == "lsp" and args.lsp_command == "list":
+        raise SystemExit(run_lsp_list(args))
     if args.command == "recipe" and args.recipe_command == "run":
         raise SystemExit(asyncio.run(run_recipe_command(args)))
-    parser.print_help()
-    raise SystemExit(1)
+    parser.print_help(sys.stderr)
+    raise SystemExit(2)
 
 
 if __name__ == "__main__":

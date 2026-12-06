@@ -12,6 +12,9 @@ entry points (`__worker`, `_consult-mcp`) are callable by Garuda's own
 subprocesses and are not documented here. `tests/test_docs_reference.py` fails
 when a public command or flag is missing from this page.
 
+`garuda --version` prints the installed version, plus the git commit when Garuda
+runs from a checkout.
+
 !!! note "Native loop or external harness"
 
     Commands that run Garuda's own model loop (`garuda run` without a role or
@@ -27,7 +30,7 @@ when a public command or flag is missing from this page.
 |---|---|
 | `0` | Success. |
 | `1` | The work ran and failed, or a check command (`doctor`, `config check`, `agent check`) found an error. |
-| `2` | Usage error (argparse) or a typed refusal before any work started: `Error: CODE: message` on stderr. |
+| `2` | Usage error (argparse) or a typed refusal before any work started: `Error: CODE: message` on stderr. A command group named without its subcommand (for example `garuda flow` or `garuda eval`) prints that group's help on stderr and exits 2; bare `garuda sessions` is a command of its own and lists sessions. |
 | `3` | The work finished but its result is held back or needs attention: a stopped flow, a `--no-edits` run that changed the workspace, a `recovery tick` with a blocked flow, or failed release gates with `--require-passing-gates`. |
 | `130`, `143` | Interrupted by SIGINT (Ctrl-C) or SIGTERM; the session is settled `cancelled` (flows `interrupted`). |
 
@@ -296,7 +299,7 @@ garuda starter result 3f2a9c1e --json
 
 | Flag | Use |
 |---|---|
-| `SESSION` | Full session id, or a project session name with `--workspace` |
+| `SESSION` | Session id, unique prefix, name or `latest` in the project, resolved as `sessions show` resolves it |
 | `--workspace DIR` | Project (default `.`) |
 | `--json` | One JSON document |
 | `--limit N` | Records per page (default `50`) |
@@ -339,7 +342,8 @@ garuda sessions --limit 5
 
 One session in full: state, queue, pending approvals, flow, and what it ran as
 (`workspace_kind`, `adapter`, `agent_segment`, `acp_session.session_request`,
-`acp_mode`, `initial_selection`, and `reported_model` beside `model`).
+`acp_mode`, `initial_selection`, and `reported_model` beside `model`). Nested
+values print as indented `key: value` lines; `--json` is the exact record.
 
 ```bash
 garuda sessions show retry-fix --json

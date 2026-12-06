@@ -1608,13 +1608,25 @@ def test_sessions_show_labels_the_offered_mode_apart_from_the_mode_that_ran(
     code, out = _main(monkeypatch, capsys, "sessions", "show", meta["session_id"],
                       "--workspace", str(fake_acp))
     assert code == 0, out
-    lines = {line.split(":", 1)[0]: line for line in out.splitlines() if ": " in line}
-    offered, ran = lines["acp_session"], lines["acp_mode"]
-    assert "'current'" not in offered
-    assert "'modes': {'at_start': 'ask'" in offered
-    assert "{'id': 'mode', 'category': 'mode', 'at_start': 'ask'" in offered
-    assert ran.startswith("acp_mode: {'mode': 'edit'")
-    assert "'harness_mode': 'edit'" in lines["role"]
+    def block(name):
+        """The top-level field ``name`` with its indented lines (readable show, #954)."""
+        found, rows = False, []
+        for line in out.splitlines():
+            if found and line and not line.startswith(" "):
+                break
+            found = found or line.split(":", 1)[0] == name
+            if found:
+                rows.append(line.strip())
+        return rows
+
+    offered, ran = block("acp_session"), block("acp_mode")
+    assert not any(row.startswith("current:") for row in offered)
+    mode_option = offered.index("- id: mode")
+    assert offered[mode_option + 1:mode_option + 3] == ["category: mode", "at_start: ask"]
+    modes = offered.index("modes:")
+    assert "at_start: ask" in offered[modes + 1:]
+    assert "mode: edit" in ran
+    assert "harness_mode: edit" in block("role")
 
     code, out = _main(monkeypatch, capsys, "sessions", "show", meta["session_id"],
                       "--workspace", str(fake_acp), "--json")

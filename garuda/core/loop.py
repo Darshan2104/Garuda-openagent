@@ -48,8 +48,8 @@ from garuda.core.steering import (
 from garuda.core.termination import TerminalStrategy
 from garuda.core.tool_runner import PARALLEL_SAFE_TOOLS
 from garuda.model import accounting, streaming
-from garuda.model.litellm_model import TOOL_ARG_PARSE_ERROR_KEY
 from garuda.model.protocol import ContextOverflowError, Model
+from garuda.model.tool_calls import TOOL_ARG_PARSE_ERROR_KEY
 from garuda.model.usage import usage_metadata
 from garuda.plugins.hooks import HookRegistry
 from garuda.tools.protocol import Tool

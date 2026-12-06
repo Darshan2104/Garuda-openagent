@@ -202,6 +202,10 @@ def test_a_reused_pid_is_never_signalled(env):
     queue.cancel(scope, session_id)  # let the real worker leave
     _wait(lambda: not _alive(worker["pid"]), "the worker to exit")
 
+    # A recycled pid starts later than the process that held it. macOS identities
+    # carry the start time to the second only, so a stand-in started in the same
+    # second as a quick worker would not model a reused pid.
+    time.sleep(1.1)
     bystander = subprocess.Popen(["sleep", "60"], start_new_session=True)
     try:
         from garuda.runtime import session_state

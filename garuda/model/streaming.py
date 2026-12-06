@@ -21,8 +21,8 @@ import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
-from garuda.model.litellm_model import _merge_tool_fragment, _ordered_slots, _parse_tool_calls
 from garuda.model.protocol import ContextOverflowError, ModelResponse, StreamDelta, supports_streaming
+from garuda.model.tool_calls import _merge_tool_fragment, _ordered_slots, _parse_tool_calls
 from garuda.model.usage import (
     attach_usage,
     attempts_for,

@@ -507,12 +507,14 @@ def _forbid_startup(monkeypatch):
         raise AssertionError("startup ran after a refused runtime selection")
 
     import garuda.interfaces.main as cli_main
+    import garuda.model.litellm_model as litellm_model
     import garuda.sdk.conversation as sdk_conversation
     import garuda.sdk.software_agent as sdk_agent
 
     monkeypatch.setattr(cli_main, "load_profile", _boom)
     monkeypatch.setattr(cli_main, "build_toolkit", _boom)
-    monkeypatch.setattr(cli_main, "LitellmModel", _boom)
+    # The native model is built lazily by the factory; patch it where it lives.
+    monkeypatch.setattr(litellm_model, "LitellmModel", _boom)
     monkeypatch.setattr(sdk_agent, "load_profile", _boom)
     monkeypatch.setattr(sdk_conversation.AgentSession, "create", _boom)
     monkeypatch.setattr(sdk_conversation, "resolve_environment", _boom)
