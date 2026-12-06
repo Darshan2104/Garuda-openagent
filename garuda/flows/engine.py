@@ -215,12 +215,16 @@ def _settled_refusal(receipt: dict) -> bool:
 
 
 def _unstarted_refusal(receipt: dict) -> bool:
-    """A parent refusal settled before the attempt's worker started: no session,
-    closure or evidence boundary, and no start time."""
+    """A refusal settled before the attempt's owned worker started (a
+    :data:`PARENT_REFUSALS` code, or a typed role refusal from its preparation):
+    no session, closure or evidence boundary, and no start time."""
+    from garuda.runtime.role_control import refusal_code
+
     stop = receipt.get("stop")
     return (receipt.get("status") == "stopped" and receipt.get("success") is False
             and receipt.get("session_id") is None and isinstance(stop, dict)
-            and stop.get("refused") is True and stop.get("code") in PARENT_REFUSALS
+            and stop.get("refused") is True
+            and (stop.get("code") in PARENT_REFUSALS or refusal_code(stop.get("code")))
             and "closure" not in receipt and "evidence_boundary" not in receipt
             and receipt.get("started_at", False) is None)
 

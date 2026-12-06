@@ -47,7 +47,7 @@ def _events(store, flow_id):
 
 
 @linux
-@pytest.mark.parametrize("code", sorted(engine.PARENT_REFUSALS))
+@pytest.mark.parametrize("code", [*sorted(engine.PARENT_REFUSALS), "role.model_unavailable"])
 def test_a_checked_attempt_refused_before_its_worker_starts_settles_and_resumes(
     harness, monkeypatch, capsys, code
 ):
