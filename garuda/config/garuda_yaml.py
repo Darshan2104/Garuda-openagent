@@ -90,7 +90,7 @@ ARTIFACTS = ("plan", "patch", "review", "findings", "notes", "summary")
 LEGACY_KEYS = ("runtimes", "disabled_runtimes", "runtime_refs", "routing", "models",
                "model_bindings", "model_bindings_default", "model_binding", "collection",
                "capacity", "agents", "hooks", "load_project_tools", "trust_project_hooks",
-               "mcp_merge")
+               "mcp_merge", "browser")
 
 USER, PROJECT, CLI, PACKAGE = "user-config", "trusted-project", "user-request", "package-default"
 

@@ -129,7 +129,7 @@ an oversized outline return an explicit fallback without source or partial outli
 Reading: `documents.py`, `image_read.py`. CSV spreadsheet reads count complete
 records, preserve quoted cells in tab-separated output, and mark omitted rows
 after the positive `max_rows` limit.
-Network: `web.py` — SSRF guard, redirect re-validation, and pinned-IP connect.
+Network: `web.py` — SSRF guard, redirect re-validation, and pinned-IP connect. `browser.py` — the opt-in `browser` tool (#979): the global-only `browser` setting (loopback bridge URL, project entries ignored), a proxy-free bridge client with typed errors, per-session bridge names closed with the run through `agents/setup.py` and `OwnedRunResources`, bounded and redacted results, and screenshots in a private temp directory. Its read/act split lives in `core/permissions.py` (`PermissionEngine._decide_browser`).
 `web_fetch` heads its text with the delivered response's provenance (final
 URL after redirects, status, charset and its source, retrieval time,
 Last-Modified or `unknown`, body bytes and SHA-256, completeness) and returns

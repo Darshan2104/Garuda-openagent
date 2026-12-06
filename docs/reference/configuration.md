@@ -447,8 +447,43 @@ project) each one is refused with `config.conflict` and a pointer to
 | `load_project_tools` | Refused; stays in `settings.yaml`. |
 | `trust_project_hooks` | Refused; stays in `settings.yaml`. |
 | `mcp_merge` | Refused; stays in `settings.yaml`. |
+| `browser` | Refused; stays in the global `settings.yaml` (see [browser](#browser-in-settingsyaml)). |
 
 `garuda config migrate` previews the user `garuda.yaml` built from your
 `settings.yaml`; `--write` writes it and keeps a backup of an existing file. It
 never removes anything from `settings.yaml`, and running it twice changes
 nothing.
+
+## browser (in settings.yaml)
+
+The built-in `browser` tool lets a native agent use a web browser through a
+local browser bridge (today: Kimi WebBridge). The bridge drives **your real,
+signed-in browser**, so read
+[the browser tool in the safety guide](../guides/safety-and-workspaces.md#the-browser-tool-drives-your-real-browser)
+before you turn it on. It is off by default and only the global settings file
+(`~/.agent/settings.yaml`, or `GARUDA_GLOBAL_SETTINGS`) can turn it on:
+
+```yaml
+# ~/.agent/settings.yaml
+browser:
+  bridge: kimi-webbridge
+  url: http://127.0.0.1:10086
+```
+
+| Key | Meaning |
+|---|---|
+| `browser.bridge` | Required. The bridge protocol; `kimi-webbridge` is the only one. |
+| `browser.url` | The bridge address (default `http://127.0.0.1:10086`). Plain `http://` on a loopback host (`127.0.0.1`, `::1`, `localhost`) only, with no path; anything else refuses with `browser.non_loopback_url` or `browser.invalid`. |
+| `browser.timeout` | Seconds one bridge call may take (default 30, at most 300). |
+| `browser.max_output_bytes` | Largest tool result returned to the model (default 16000, at most 200000). Longer output is cut with a note. |
+
+- An agent gets the tool only when the setting is present **and** its `tools`
+  list names `browser`, for example
+  `tools: {preset: none, add: [browser, read_file, write_file, task_complete]}`.
+  An agent with no `tools` list does not get it.
+- A `browser` key in a project's `settings.yaml` is ignored with the warning
+  `agent.untrusted_project_browser`: a repository can't turn the tool on or
+  point it at another address.
+- An invalid entry fails the run of an agent that asks for the tool, and
+  `garuda doctor` reports it. Agents that don't ask are unaffected.
+
