@@ -125,6 +125,21 @@ class AgentConfig:
     # `docker exec`, so a response with twenty of them would open twenty
     # containers' worth of work at once and contend with itself.
     max_parallel_reads: int = 8
+    # Escalation for a tool call that keeps failing with the identical result
+    # (core/repeat_guard.py): steer with a specific note after this many identical
+    # failures, refuse to execute it again once it has failed identically
+    # ``block_after`` times, and wind the run down after ``stop_after`` blocked
+    # attempts. A changed call, a changed result or a success resets the count;
+    # a successful workspace change lets the next identical attempt run again.
+    # 0 disables a step.
+    repeat_failure_steer_after: int = 3
+    repeat_failure_block_after: int = 4
+    repeat_failure_stop_after: int = 5
+    # Consecutive model responses without a tool call (empty, or text only) before
+    # the run winds down with reason ``no_tool_calls``; a specific note is queued
+    # at 3. Only applies where a tool-free response does not already end the run
+    # (the completion verifier is on). 0 disables the stop.
+    no_tool_stop_after: int = 5
     # Run contiguous runs of side-effect-free verification commands concurrently
     # at the completion gate. Cannot change a verdict — the allowlist in
     # core/evidence.py admits only non-mutating readers, and evidence stays in the

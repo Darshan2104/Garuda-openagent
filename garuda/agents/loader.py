@@ -50,6 +50,10 @@ class AgentProfile:
     # completion verifier, and Docker limits that may only narrow the grant.
     condenser: str = AgentConfig.condenser
     deadline_sec: float | None = AgentConfig.deadline_sec
+    repeat_failure_steer_after: int = AgentConfig.repeat_failure_steer_after
+    repeat_failure_block_after: int = AgentConfig.repeat_failure_block_after
+    repeat_failure_stop_after: int = AgentConfig.repeat_failure_stop_after
+    no_tool_stop_after: int = AgentConfig.no_tool_stop_after
     enable_verifier: bool = True
     docker_network: bool | None = None
     docker_memory: str | None = None
@@ -117,6 +121,10 @@ class AgentProfile:
             enable_verifier=self.enable_verifier,
             condenser=self.condenser,
             deadline_sec=self.deadline_sec,
+            repeat_failure_steer_after=self.repeat_failure_steer_after,
+            repeat_failure_block_after=self.repeat_failure_block_after,
+            repeat_failure_stop_after=self.repeat_failure_stop_after,
+            no_tool_stop_after=self.no_tool_stop_after,
             tool_options=dict(self.tool_options or {}),
             subagents=list(self.subagents) if self.subagents is not None else None,
             removed_tools=list(self.tools_removed or []),

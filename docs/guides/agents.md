@@ -104,6 +104,8 @@ the effective value of each.
 | | `context.condenser` | `microcompact`, `recent_window` or `summarizing` |
 | | `context.request_preflight`, `context.adaptive_output`, `context.working_state_card`, `context.three_step_summary` | Context management switches |
 | Limits | `limits.max_turns`, `limits.deadline_sec` | Turn and wall-clock budgets |
+| | `limits.repeat_failure_steer_after`, `limits.repeat_failure_block_after`, `limits.repeat_failure_stop_after` | [Repeated-failure guard](../use-cases/change-code.md#stop-a-run-repeating-the-same-failing-call): steer after 3 identical failures (default), refuse the call once it has failed identically 4 times, wind the run down after 5 refused attempts. `0` turns a step off |
+| | `limits.no_tool_stop_after` | Wind the run down after this many responses in a row that call no tool (default 5; `0` never). A specific note replaces the plain reminder from the 3rd. Applies only where a tool-free response does not already end the run |
 | Completion | `completion.mode`, `completion.verifier`, `completion.acceptance_contract` | When work counts as done |
 | Workspace | `workspace.kind`, `workspace.docker.image`, `.network`, `.memory`, `.cpus` | Where commands run. `.memory` (a size such as `512m` or `2g`) and `.cpus` only narrow the limits you grant; an empty or `0` memory size, which Docker would read as no limit, is refused with `agent.invalid_value` |
 | Output | `output.schema` | A JSON Schema the final result must match ([below](#structured-output)) |
