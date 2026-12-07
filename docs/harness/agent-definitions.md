@@ -1,5 +1,14 @@
 # Agent definitions
 
+An agent definition is one YAML (or `agent.md`) file that bundles the
+harness settings the other pages in this section describe one by one: the
+[model](models.md), [instructions](project-instructions.md),
+[tools](tools.md), [permissions](permissions.md), [skills](skills.md),
+[memory notes](memory.md), [context](context.md) and
+[limits](budgets-and-checks.md) of one agent. Write one when the packaged
+`build`, `plan` or `explore` agents ([Modes](modes.md#the-packaged-agents))
+don't fit a job.
+
 An **agent definition** says how one Garuda agent behaves: its instructions,
 tools, permissions, limits and model; the native runtime runs it as a
 **profile**, selected with `--agent`. This page explains the format and every
@@ -156,8 +165,8 @@ the effective value of each.
 | 200k | 182k | 136.5k | 12.7k |
 
 Recognised but not supported yet: `write_policy` (set it on a
-[role](../guides/configuration.md#roles-and-flows-garudayaml) instead) and `hooks.*`
-(use [settings hooks](../guides/configuration.md#permissions-and-hooks)). They are
+[role](../workflows/roles.md) instead) and `hooks.*`
+(use [settings hooks](hooks.md)). They are
 refused with `agent.unsupported_field` rather than ignored.
 
 ## Tools
@@ -211,7 +220,7 @@ tools:
   `find`, `wait`, `screenshot`, `list_tabs`, `scroll`) or an act action
   (`click`, `fill`, `send_keys`, `evaluate`, `upload`, `cdp`, `network`).
   Permissions treat them differently; see
-  [the browser tool](../guides/safety-and-workspaces.md#the-browser-tool-drives-your-real-browser)
+  [the browser tool](browser.md)
   and [the `browser` setting](../reference/configuration.md#browser-in-settingsyaml).
   A browsing agent needs no `bash`:
 
@@ -337,7 +346,7 @@ agent = SoftwareAgent(workspace=".", agent=spec.narrow(limits={"max_turns": 40})
 
 ## Agents on roles and external harnesses
 
-A [role](../guides/configuration.md#a-roles-agent) can run under an agent with
+A [role](../workflows/roles.md) can run under an agent with
 `agent: careful-coder`. A native role runs it exactly as `--agent` would. An
 external harness keeps its own prompt, skills and memory, so it receives only
 the agent's effort, permission mode and added instructions; any other field
@@ -360,11 +369,15 @@ the version 1 form would be refused just the same. If the
 result would behave differently, `--write` refuses; where it is only stricter,
 it waits for `--accept-tightening`.
 
-## Next steps
+## See also
 
-- [Level 3 · Teach it your project](../use-cases/customize.md#create-your-own-agent):
-  recipes for creating and using your own agent.
-- [Configuration](../guides/configuration.md#a-roles-agent): run an agent definition as a
-  role, on the native loop or an external harness.
-- [Safety and workspaces](../guides/safety-and-workspaces.md): what the permission modes
-  and workspace kinds an agent sets actually protect.
+- [CLI reference: `garuda agent`](../reference/cli.md#garuda-agent-list) and
+  [Configuration reference](../reference/configuration.md)
+- Tutorial: [Create your own agent](../use-cases/customize.md#create-your-own-agent)
+- [Modes](modes.md), [Permissions](permissions.md), [Built-in tools](tools.md),
+  [Skills](skills.md), [Memory notes](memory.md), [Context management](context.md),
+  [Budgets and acceptance checks](budgets-and-checks.md)
+- [Workflows](../workflows/index.md): run an agent definition as a role, and
+  [Harness and workflows together](../guides/harness-and-workflows.md)
+- [Workspaces and sandboxes](workspaces.md): what the permission modes and
+  workspace kinds an agent sets actually protect
