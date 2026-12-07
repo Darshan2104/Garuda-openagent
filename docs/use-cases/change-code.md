@@ -557,6 +557,32 @@ garuda run --reasoning-effort high -t "Find the race condition in the job queue"
 
 To change the default for every run, see [Configuration](../guides/configuration.md#models).
 
+### Use a local model without an API key
+
+<p class="gd-facts">Needs: a local OpenAI-compatible server (for example `mlx_lm.server` on port 8080)</p>
+
+```yaml
+# ~/.agent/settings.yaml
+models:
+  local:
+    model: openai/qwen3.5-4b-mlx-4bit
+    api_base: http://127.0.0.1:8080/v1
+```
+
+```bash
+garuda run --model local -t "Explain what utils.py does"
+garuda web --allow-workspace .   # Chat → Model: local (ready)
+```
+
+- No `OPENAI_API_BASE` or `OPENAI_API_KEY` is needed: the alias's `api_base`
+  applies wherever the model is named, including a role's
+  `model_id: openai/qwen3.5-4b-mlx-4bit`.
+- Add `model_bindings: {local: {reasoning: local}}` and
+  `model_bindings_default: local` to make it the default everywhere.
+- With neither a key nor a local alias, Garuda refuses with
+  `model.credential_missing` before sending a request, and names the variable
+  to set. Details: [Local OpenAI-compatible models](../guides/configuration.md#local-openai-compatible-models).
+
 ### Inspect why a model response ended
 
 Callers using the model helpers can distinguish a token limit from a normal

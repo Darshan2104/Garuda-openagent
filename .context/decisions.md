@@ -6763,3 +6763,27 @@ otherwise, never silently clamped. `remote` sends work to another Docker daemon
 chosen by the environment, not by a rank, so a request may name it only when it
 is the operator's kind. Starters and flows take no workspace kind from a
 request. `/api/config` publishes `workspace_kind` and `workspace_kinds`.
+
+## 2026-12-07: native models refuse a missing credential before any request; named models resolve through aliases
+
+A native model with no usable credential used to be built and called, so a
+dashboard chat or `garuda run` without `OPENROUTER_API_KEY` failed only at its
+first turn with a provider 401. `ModelFactory.build_spec` now checks first, for
+every transport whose admission record says `auth_kind: api_key_env`
+(`garuda/model/credentials.py`): ready when the provider key variable is set or
+the spec has an `api_base`; otherwise `MissingCredentialError`
+(`model.credential_missing`, a `ConfigError`) names the variable and the ways
+out. The rule is a static provider-to-variable table, not
+`litellm.validate_environment`, which is not side-effect free (for `chatgpt/` it
+starts a device-code login). Providers outside the table read `unknown` and are
+not refused, since their credentials (cloud profiles, default credentials) are
+invisible to such a check. `chatgpt/` and `github_copilot/` are subscription
+logins and are refused: the native loop never uses subscription material. When
+an `api_base` is set and the provider key is unset, a fixed non-secret
+placeholder key is sent to that endpoint, because LiteLLM's OpenAI client
+refuses to send without one. A model named by a flag, environment variable,
+role `model_id` or dashboard chat now resolves through the trusted global
+`models:` aliases (by alias name, or by a string equal to an alias's `model`),
+so an alias's `api_base` applies everywhere; aliases that send one model string
+to different endpoints refuse rather than guess. Only global settings can set
+`api_base`, so a project still cannot redirect content.

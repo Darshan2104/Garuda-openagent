@@ -150,6 +150,10 @@ function renderChatStart(options) {
   var models = (config.recent_models || []).map(function (name) {
     return '<option value="' + esc(name) + '"></option>';
   }).join("");
+  var choices = chatModelChoices(config);
+  var modelOptions = choices.map(function (choice, index) {
+    return '<option value="' + esc(index) + '">' + esc(choice.label) + "</option>";
+  }).join("") + '<option value="other">Other model (type a provider/model)…</option>';
   render(
     '<div class="page-head"><h1>Chat</h1></div>' + gone +
     (live ? '<div class="card"><div class="page-head sub-head"><h2>Open chats</h2></div>' + live + "</div>" : "") +
@@ -161,11 +165,14 @@ function renderChatStart(options) {
     '<div class="composer-row chat-new-fields">' +
     (workspaces ? '<label>Workspace <select id="chat-new-workspace">' + workspaces + "</select></label>" : "") +
     (agents ? '<label>Agent <select id="chat-new-agent">' + agents + "</select></label>" : "") +
-    '<label>Model <input id="chat-new-model" list="chat-new-models" placeholder="' +
-    esc(config.default_model || "default") + '"></label>' +
+    '<label>Model <select id="chat-new-model-choice">' + modelOptions + "</select></label>" +
+    '<label id="chat-new-model-other" hidden>Model name <input id="chat-new-model" ' +
+    'list="chat-new-models" placeholder="provider/model or a settings.yaml alias"></label>' +
     '<datalist id="chat-new-models">' + models + "</datalist>" +
     (modes ? '<label>Permission <select id="chat-new-permission">' + modes + "</select></label>" : "") +
     "</div>" +
+    '<div id="chat-new-model-note"></div>' +
+    '<div id="chat-new-error"></div>' +
     '<div class="composer-row"><button type="submit" class="btn btn-primary" id="chat-new-start">' +
     'Start chat</button><span class="stat-sub" id="chat-new-state"></span></div>' +
     "</form></div>"
@@ -174,6 +181,8 @@ function renderChatStart(options) {
     event.preventDefault();
     startChat();
   });
+  el("chat-new-model-choice").addEventListener("change", function () { showModelChoice(choices); });
+  showModelChoice(choices);
   view().querySelectorAll("[data-resume]").forEach(function (button) {
     button.addEventListener("click", function () {
       var id = button.getAttribute("data-resume");
@@ -184,20 +193,88 @@ function renderChatStart(options) {
   renderOtherChats();
 }
 
+/* The models Garuda's own loop can call here (`native_models` from /api/config, the same
+ * credential readings the Providers page shows): the configured default first, then every
+ * settings.yaml alias. Each says whether it is ready — a key variable is set, or the alias
+ * names an `api_base` — so a model with no credential is visible before Start, not after
+ * a provider 401. `value` is what the start request sends: nothing for the default. */
+function chatModelChoices(config) {
+  var native = config.native_models || {};
+  var out = [];
+  var add = function (row, value, name) {
+    var cred = row.credential || {};
+    out.push({
+      value: value, ready: cred.ready !== false, state: cred.state || "unknown",
+      detail: cred.detail || "", keyEnv: cred.key_env || [],
+      label: name + " — " + row.model + (row.endpoint ? " @ " + row.endpoint : "") +
+             " (" + (cred.ready === false ? "not ready" : cred.state === "unknown" ? "not checked" : "ready") + ")"
+    });
+  };
+  if (native.default) add(native.default, undefined, "Default");
+  (native.aliases || []).forEach(function (row) { add(row, row.id, row.id); });
+  if (!out.length) {
+    out.push({ value: undefined, ready: true, state: "unknown", detail: "", keyEnv: [],
+               label: "Default — " + (config.default_model || "the configured model") });
+  }
+  return out;
+}
+
+function selectedModelChoice(choices) {
+  var node = el("chat-new-model-choice");
+  if (!node || node.value === "other") return null;
+  return choices[Number(node.value)] || null;
+}
+
+/* Under the picker: what the selected model needs. A model with no credential disables
+ * Start and names every way out; the server refuses it the same way regardless. */
+function showModelChoice(choices) {
+  var choice = selectedModelChoice(choices);
+  var other = el("chat-new-model-other");
+  if (other) other.hidden = !!choice;
+  var note = el("chat-new-model-note");
+  var button = el("chat-new-start");
+  var blocked = !!(choice && !choice.ready);
+  if (button) button.disabled = blocked;
+  if (!note) return;
+  if (!blocked) {
+    note.innerHTML = choice && choice.detail
+      ? '<div class="stat-sub" data-model-state="' + esc(choice.state) + '">' + esc(choice.detail) + "</div>"
+      : "";
+    return;
+  }
+  note.innerHTML = modelCredentialNotice(choice.detail, choice.keyEnv);
+}
+
+function modelCredentialNotice(message, keyEnv) {
+  var key = keyEnv && keyEnv.length ? keyEnv[0] : "the provider's API key variable";
+  return '<div class="notice err" data-model-credential="missing">' +
+    '<div class="notice-title">This model has no usable credential</div>' +
+    '<div class="notice-body">' + esc(message) + "</div>" +
+    '<div class="notice-body">Ways out: export ' + esc(key) + " where the dashboard runs and " +
+    "restart it; or add a local OpenAI-compatible model alias with <code>api_base</code> to " +
+    "your global settings.yaml and pick it here; or run a Claude or Codex role from " +
+    '<a href="#/starters">Starters</a> or <a href="#/flows">Flows</a>. ' +
+    "No request was sent.</div></div>";
+}
+
 function startChat() {
   var button = el("chat-new-start");
   if (!button || button.disabled) return Promise.resolve();
   var config = STATE.config || {};
   var value = function (id) { var node = el(id); return node ? node.value : ""; };
+  var choices = chatModelChoices(config);
+  var choice = selectedModelChoice(choices);
   var spec = {
     workspace: value("chat-new-workspace") === "" ? 0 : Number(value("chat-new-workspace")),
     agent: value("chat-new-agent") || config.default_agent || undefined,
-    model: value("chat-new-model").trim() || undefined,
+    model: choice ? choice.value : (value("chat-new-model").trim() || undefined),
     permission_mode: value("chat-new-permission") || config.max_permission || undefined
   };
   button.disabled = true;
   var state = el("chat-new-state");
   if (state) state.textContent = "Opening a workspace and an environment…";
+  var failure = el("chat-new-error");
+  if (failure) failure.innerHTML = "";
   return api("/api/chat", { method: "POST", body: spec })
     .then(function (chat) {
       chatStore(CHAT_ID_KEY, chat.chat_id);
@@ -207,7 +284,14 @@ function startChat() {
       if (isSuperseded(err)) return;
       if (err.status === 401) { render(tokenRequiredPanel()); return; }
       var node = el("chat-new-state");
-      if (node) node.textContent = "Could not start the chat — " + err.code + ": " + err.message;
+      if (err.code === "model_credential_missing") {
+        // Refused before any session, lease or request: say what is missing and the ways out.
+        if (node) node.textContent = "";
+        var box = el("chat-new-error");
+        if (box) box.innerHTML = modelCredentialNotice(err.message, []);
+      } else if (node) {
+        node.textContent = "Could not start the chat — " + err.code + ": " + err.message;
+      }
       var again = el("chat-new-start");
       if (again) again.disabled = false;
     });

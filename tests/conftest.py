@@ -68,6 +68,22 @@ def _isolate_garuda_home(tmp_path_factory, monkeypatch):
     monkeypatch.delenv("GARUDA_RECOVERY_ROOT", raising=False)
 
 
+@pytest.fixture(autouse=True)
+def _default_model_credential(monkeypatch):
+    """A dummy key for the built-in default model's provider (OpenRouter).
+
+    The model factory refuses a model with no usable credential before building a client
+    (``model.credential_missing``), and most tests resolve the default model without ever
+    calling it. Not a real key: a test that reached OpenRouter would get the same 401 it
+    got with no key. ``tests/test_native_model_credentials.py`` removes it to test the
+    refusal.
+    """
+    import os
+
+    if not os.environ.get("OPENROUTER_API_KEY"):
+        monkeypatch.setenv("OPENROUTER_API_KEY", "test-dummy-openrouter-key")
+
+
 #: The shipped harnesses' documented login-check commands, as bare names
 #: resolved on PATH (``codex``, ``claude``), read like ``_SHIPPED`` above.
 _SHIPPED_PROBES = frozenset(

@@ -606,8 +606,12 @@ semantics, and migration notes required; private endpoints never admissible.
 Import-time admission checks only the shipped record; that the named integration
 test exists is a repository check (`assert_repository_admission`, run in CI), so
 an installed wheel without `tests/` still imports.
-`config.py` owns role specs/bindings, provenance, compat translation, and
-collection-narrowing; `factory.py` builds one client per role per run. The
+`config.py` owns role specs/bindings, provenance, compat translation,
+collection-narrowing, and `resolve_model_name` (a named model resolves through the
+trusted global aliases, so their `api_base` applies); `factory.py` builds one client
+per role per run, after `credentials.py` (a static provider-to-key-variable table,
+never a LiteLLM probe) refuses a model with no usable credential with
+`model.credential_missing`. The
 reasoning client owns the parent loop. An enabled collection client runs only
 after `delegate_collection`, with its own `ContextManager`, limits, terminal
 contract, and sibling event log; ordinary `invoke_subagent` stays on reasoning.

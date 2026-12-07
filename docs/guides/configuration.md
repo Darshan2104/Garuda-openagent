@@ -107,6 +107,54 @@ The optional collection model follows the same order with
 `--collection-model` and `GARUDA_COLLECTION_MODEL`. The `[garuda] reasoning=…`
 line at startup names the model and where it came from.
 
+A model named by `--model`, a model environment variable, a role's `model_id`
+or the dashboard chat resolves through the `models:` aliases of your global
+`settings.yaml`: an alias name uses that alias, and a provider string equal to
+an alias's `model` uses that alias too, with its `api_base`, `timeout_sec` and
+limits. Two aliases that send the same model string to different `api_base`
+values are ambiguous, and the run is refused until you name one alias.
+
+### Local OpenAI-compatible models
+
+A local server such as `mlx_lm.server`, llama.cpp's server, vLLM or LM Studio
+needs no provider key. Point an alias at it with `api_base` in the global
+`~/.agent/settings.yaml` (a project file may not set `api_base`) and make it
+the default binding:
+
+```yaml
+# ~/.agent/settings.yaml
+models:
+  local:
+    model: openai/qwen3.5-4b-mlx-4bit   # openai/ = the OpenAI-compatible API
+    api_base: http://127.0.0.1:8080/v1
+    timeout_sec: 900
+model_bindings:
+  local:
+    reasoning: local
+model_bindings_default: local
+```
+
+`garuda run`, `garuda chat`, native roles, the SDK and dashboard chat then call
+`http://127.0.0.1:8080/v1` with no `OPENAI_API_BASE` or `OPENAI_API_KEY`
+exported. When the provider's key variable is unset, Garuda sends a fixed
+placeholder key to that endpoint (a local server ignores it). Without the
+`model_bindings` default, select the alias by name: `--model local`, a role's
+`model_id: local` (or the alias's own `openai/…` string), or **local** in the
+dashboard's Chat model picker.
+
+### Credentials
+
+Before any request, Garuda checks that the selected native model can be
+called: its provider's key variable is set (`OPENROUTER_API_KEY` for the
+default model, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` and so on), or its alias
+names an `api_base`. Otherwise every entry point refuses with
+`model.credential_missing`, naming the missing variable and the ways out: set
+the key, configure a local model alias as above, or run a Claude or Codex role
+from Starters or Flows. No request is sent. A provider outside Garuda's key
+table (for example Bedrock or Vertex, which use cloud credentials) is not
+checked. A subscription login is never a native-loop credential: models on
+LiteLLM's `chatgpt/` and `github_copilot/` providers are refused.
+
 ### Bounded collection model
 
 A bound collection model does nothing unless collection is enabled. Global

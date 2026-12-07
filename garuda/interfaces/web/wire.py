@@ -26,6 +26,8 @@ CODE_PAYLOAD_TOO_LARGE = "payload_too_large"
 CODE_EXPIRED = "expired"
 CODE_READ_ONLY = "read_only"
 CODE_UNAVAILABLE = "unavailable"
+#: The selected native model has no usable credential; refused before any network call.
+CODE_MODEL_CREDENTIAL_MISSING = "model_credential_missing"
 
 JSON_CONTENT_TYPE = "application/json; charset=utf-8"
 

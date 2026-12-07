@@ -11,6 +11,7 @@ panel and the saved file without any check in this suite reaching the network.
 
 import asyncio
 import io
+import os
 import sys
 from email.message import Message as Headers
 from pathlib import Path
@@ -121,6 +122,10 @@ async def main() -> None:
 
     from garuda.interfaces import session as session_module
 
+    # The real `create` resolves the default model through the model factory, which refuses
+    # a model with no credential before building it; a dummy key lets it build the client
+    # the script model then replaces. Nothing is ever sent with it.
+    os.environ.setdefault("OPENROUTER_API_KEY", "local-browser-protocol-fixture")
     original_create = session_module.AgentSession.create.__func__
 
     async def create_with_script(cls, **kwargs):
