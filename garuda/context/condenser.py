@@ -58,6 +58,9 @@ class CondenserContext:
     # is asked for judgement rather than recall, and carried into the rebuilt
     # history so those facts survive verbatim rather than through a paraphrase.
     working_state: str = ""
+    # Set by ``force_compact`` after the provider rejected the prompt: every
+    # threshold trips, and the "worth summarizing" guard does not apply.
+    forced: bool = False
 
     @property
     def free_tokens(self) -> int:
@@ -383,9 +386,7 @@ def _rebuild_with_summary(
     # An empty model response still gets the historical current-summary header.
     # Omit it only when there were no current inputs to summarize.
     if summary or any(INHERITED_CONTEXT_KEY not in m.metadata for m in messages):
-        rebuilt.append(
-            Message(role=Role.USER, content=f"Conversation summary (context compacted):\n{summary}")
-        )
+        rebuilt.append(Message(role=Role.USER, content=f"{_SUMMARY_HEADER}\n{summary}"))
     rebuilt.extend(recent)
     return rebuilt
 
@@ -454,6 +455,48 @@ async def build_summary(cx: CondenserContext) -> tuple[str, list[Message]]:
 # don't pay a 3-call summarize every single turn (the "re-summarize cliff").
 _RESUMMARIZE_MIN_GROWTH = 8
 _CRITICAL_FRACTION = 0.92
+# A summary rebuild keeps the system prompt, the task and the recent turns, and
+# adds a summary of its own (often 500-1,500 tokens). On a small window the fixed
+# prompt alone can sit past the critical fraction, which bypasses the growth
+# guard; there a summary is only worth a model call when it drops at least this
+# much history (or a twentieth of the capacity, on a tiny one). With nothing
+# droppable at all, no summary runs at any usage.
+_MIN_SUMMARIZE_GAIN_TOKENS = 2_000
+_SUMMARY_HEADER = "Conversation summary (context compacted):"
+
+
+def droppable_tokens(cx: CondenserContext) -> int:
+    """Rough tokens a summary rebuild would remove from the history.
+
+    Everything but the system prompt, the task, the kept recent turns,
+    carried-over inherited summaries and an earlier summary (which the new one
+    replaces with something of similar size). Local estimate, chars / 4.
+    """
+    system = cx.messages[0] if cx.messages and cx.messages[0].role == Role.SYSTEM else None
+    task = next((m for m in cx.messages if m.role == Role.USER), None)
+    kept = {id(system), id(task)}
+    kept.update(id(m) for m in recent_messages(cx.messages, cx.keep_recent_turns, exclude=kept))
+    chars = 0
+    for message in cx.messages:
+        if id(message) in kept or (message.content or "").startswith(_SUMMARY_HEADER):
+            continue
+        chars += len(message.content or "")
+        for call in message.tool_calls or ():
+            chars += len(call.name) + len(str(call.arguments))
+    return chars // 4
+
+
+def worth_summarizing(cx: CondenserContext, *, critical: bool = False) -> bool:
+    """Whether a summary rebuild would free any history (enough, when ``critical``).
+
+    A forced compaction (the provider already rejected the prompt) always may.
+    """
+    if cx.forced:
+        return True
+    droppable = droppable_tokens(cx)
+    if not critical:
+        return droppable > 0
+    return droppable >= min(_MIN_SUMMARIZE_GAIN_TOKENS, cx.max_context_tokens // 20)
 
 
 class MicrocompactCondenser:
@@ -499,10 +542,13 @@ class MicrocompactCondenser:
             return None
         # Guard against re-summarizing every turn after a rebuild (nothing left to
         # prune, still over threshold): require real growth, unless we're critical.
-        if (
-            len(cx.messages) <= self._last_summary_len + _RESUMMARIZE_MIN_GROWTH
-            and cx.usage_fraction < _CRITICAL_FRACTION
-        ):
+        grown = len(cx.messages) > self._last_summary_len + _RESUMMARIZE_MIN_GROWTH
+        if not grown and cx.usage_fraction < _CRITICAL_FRACTION:
+            return None
+        # Re-summarizing soon after a summary, only because usage is critical, has
+        # to drop a real amount: otherwise a small window whose fixed prompt sits
+        # past the critical fraction pays a summary call on every turn.
+        if not worth_summarizing(cx, critical=not grown and self._last_summary_len > 0):
             return None
         summary, inherited = await self._summarize(cx)
         rebuilt = _rebuild_with_summary(cx.messages, summary, cx.keep_recent_turns, inherited)
@@ -582,7 +628,7 @@ class SummarizingCondenser:
 
     async def condense(self, cx: CondenserContext) -> list[Message] | None:
         self.last_outcome = None
-        if cx.free_tokens >= cx.proactive_threshold:
+        if cx.free_tokens >= cx.proactive_threshold or not worth_summarizing(cx):
             return None
         summary, inherited = await build_summary(cx)
         rebuilt = _rebuild_with_summary(cx.messages, summary, cx.keep_recent_turns, inherited)

@@ -33,6 +33,11 @@ logger = logging.getLogger(__name__)
 
 # How long a stream keeps its provider slot while ``aclose`` runs.
 _STREAM_CLOSE_GRACE = 5.0
+# litellm providers that deliver a tool-level ``cache_control`` (checked against
+# litellm 1.87's request transforms): the Anthropic-format configs keep it
+# (anthropic, bedrock invoke, vertex_ai, azure_ai) and bedrock converse turns it
+# into a ``cachePoint`` tool block.
+_TOOL_CACHE_PROVIDERS = frozenset({"anthropic", "bedrock", "vertex_ai", "azure_ai"})
 # Closes that outlived the grace period; referenced until they finish.
 _background_closes: set[asyncio.Task] = set()
 
@@ -343,6 +348,7 @@ class LitellmModel:
         # AgentConfig.preserve_reasoning for the measurement behind the default.
         self._preserve_reasoning = preserve_reasoning
         self._vision_support: bool | None = None
+        self._tool_cache_support: bool | None = None
 
     @classmethod
     def from_config(cls, model_name: str, config, **overrides) -> "LitellmModel":
@@ -422,6 +428,16 @@ class LitellmModel:
                 mark_last(previous_turn)
         return messages
 
+    def _tool_cache_supported(self) -> bool:
+        """Whether this route accepts ``cache_control`` on a tool (cached)."""
+        if self._tool_cache_support is None:
+            try:
+                provider = litellm.get_llm_provider(self._model_name)[1]
+            except Exception:
+                provider = None
+            self._tool_cache_support = provider in _TOOL_CACHE_PROVIDERS
+        return self._tool_cache_support
+
     def _cache_tools(self, tools: list[dict]) -> list[dict]:
         """A copy of ``tools`` with a breakpoint on the last schema.
 
@@ -432,10 +448,14 @@ class LitellmModel:
         several thousand tokens of schemas. The caller's list is never mutated: it
         is the run's stable schema object.
 
-        Not for OpenRouter, whose handling of a tool-level ``cache_control`` is not
-        documented; message breakpoints already work there.
+        Only on routes where litellm 1.87 is known to deliver it (see
+        ``_TOOL_CACHE_PROVIDERS``). Elsewhere a name containing "claude" says
+        nothing about the backend: ``litellm_proxy/`` forwards the field to
+        whatever the proxy fronts, OpenRouter does not document it, and the
+        OpenAI-compatible configs strip it anyway. Message breakpoints still
+        apply on those routes.
         """
-        if not tools or self._model_name.lower().startswith("openrouter/"):
+        if not tools or not self._tool_cache_supported():
             return tools
         return [*tools[:-1], {**tools[-1], "cache_control": {"type": "ephemeral"}}]
 

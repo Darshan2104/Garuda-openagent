@@ -7,8 +7,9 @@ set ``context.max_tokens``, the window comes from the model's own metadata
 (litellm's ``max_input_tokens``) and falls back to 128k when that is unknown.
 An explicit value always wins and is never clamped.
 
-A derived window is clamped to ``[MIN_DERIVED_WINDOW, MAX_DERIVED_WINDOW]``. The
-ceiling is a cost decision, not a capability one: cache reads make a long
+A derived window is capped at ``MAX_DERIVED_WINDOW`` and never raised: a model
+whose table entry says 4k is budgeted at 4k, because budgeting above the real
+window only moves the overflow to the provider. The cap is a cost decision, not a capability one: cache reads make a long
 context cheap to carry, but compaction only starts paying for itself somewhere
 past 150k tokens, and a 1M window that is never compacted carries every token
 of a long run on every call. Set ``context.max_tokens`` to go above it.
@@ -22,7 +23,6 @@ from dataclasses import dataclass
 logger = logging.getLogger(__name__)
 
 DEFAULT_CONTEXT_TOKENS = 128_000
-MIN_DERIVED_WINDOW = 8_192
 MAX_DERIVED_WINDOW = 200_000
 
 # Where a window came from, as reported on the run's budget events.
@@ -40,6 +40,10 @@ SUMMARIZE_FREE_FRACTION = 0.07
 # overflows, nor so far from it that a small window summarizes before pruning.
 SUMMARIZE_FREE_FLOOR = 2_000
 SUMMARIZE_FREE_CEILING_FRACTION = 0.25
+# An explicit threshold is the user's choice, but one at or above the prompt
+# capacity means "free is always below it": the summarizing condenser would run
+# on every turn. Above half the capacity it is clamped (the manager logs it).
+SUMMARIZE_EXPLICIT_CEILING_FRACTION = 0.5
 
 
 @dataclass(frozen=True)
@@ -85,9 +89,10 @@ def resolve_context_window(configured: int | None, model_name: str | None) -> Co
     derived = _model_window(model_name or "")
     if derived is None:
         return ContextWindow(DEFAULT_CONTEXT_TOKENS, SOURCE_DEFAULT)
-    clamped = max(MIN_DERIVED_WINDOW, min(MAX_DERIVED_WINDOW, derived))
+    # Capped, never raised: budgeting above the model's real window overflows.
+    clamped = min(MAX_DERIVED_WINDOW, derived)
     if clamped != derived:
-        logger.debug("Context window for %s: model reports %d, clamped to %d",
+        logger.debug("Context window for %s: model reports %d, capped at %d",
                      model_name, derived, clamped)
     return ContextWindow(clamped, SOURCE_MODEL)
 
@@ -99,6 +104,10 @@ def derived_reserve(window: ContextWindow, reserved: int, margin: int) -> int:
     window. For a window the user did not choose, keep at least half of it for
     the prompt; an explicit window is the user's arithmetic and is left alone
     (agent compilation already refuses a reserve that does not fit it).
+
+    The reserve is also the ceiling on what is requested: when it is below an
+    explicit ``model.max_output_tokens``, ``ContextManager.output_ceiling``
+    clamps the request to it, so prompt plus output never exceed the window.
     """
     if window.source == SOURCE_CONFIG:
         return reserved
@@ -108,11 +117,18 @@ def derived_reserve(window: ContextWindow, reserved: int, margin: int) -> int:
 def summarize_free_threshold(configured: int | None, capacity: int) -> int:
     """Free tokens below which the condenser may summarize.
 
-    An explicit ``context.summarize_when_free_below_tokens`` is used as is.
-    Otherwise the threshold is a fraction of the prompt capacity, so it scales
-    with the window.
+    An explicit ``context.summarize_when_free_below_tokens`` is used as is up to
+    half the prompt capacity and clamped there. It can only be checked against
+    the real window now, and a value at or above the capacity would summarize
+    on every turn. Otherwise the threshold is a fraction of the prompt capacity,
+    so it scales with the window.
     """
     if configured is not None:
-        return max(0, int(configured))
+        return max(0, min(int(configured), explicit_summarize_ceiling(capacity)))
     scaled = max(SUMMARIZE_FREE_FLOOR, round(capacity * SUMMARIZE_FREE_FRACTION))
     return min(scaled, int(capacity * SUMMARIZE_FREE_CEILING_FRACTION))
+
+
+def explicit_summarize_ceiling(capacity: int) -> int:
+    """The largest explicit summarize threshold a prompt capacity allows."""
+    return int(capacity * SUMMARIZE_EXPLICIT_CEILING_FRACTION)

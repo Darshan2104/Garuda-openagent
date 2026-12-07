@@ -409,11 +409,15 @@ current history, preserves source markers on derived summaries, and carries
 inherited summaries unchanged without another model call when no raw inherited
 inputs remain. Microcompact keeps independent running notes for the two segments.
 `window.py` resolves the window a run budgets against: an explicit
-`context.max_tokens`, else the model's `max_input_tokens` from litellm (clamped
-to 8k–200k), else 128k. It also keeps the output reserve from taking more than
-half of a derived window and scales the summarize threshold with the prompt
-capacity when none is set. `ContextManager` reports the window and its source
-on every `budget` event.
+`context.max_tokens`, else the model's `max_input_tokens` from litellm (capped
+at 200k, never raised), else 128k. It also keeps the output reserve from taking
+more than half of a derived window and scales the summarize threshold with the
+prompt capacity when none is set; an explicit threshold above half the capacity
+is clamped there. `ContextManager` reports the window and its source on every
+`budget` event, and `output_ceiling` clamps the requested `max_tokens` to the
+reserve so prompt plus output never exceed the window. The condensers skip a
+summary when less than about 2k tokens of history lie outside the system
+prompt, task and recent turns, since it would free nothing.
 Current inputs retain their summary header even for an empty model response.
 Archive pointers attach to untagged summaries (or after the task) and identify
 inherited message counts and source sessions.
@@ -530,8 +534,9 @@ both kinds of preview. Consult and collection forwarding stays excluded.
 `protocol.py` is the `Model` interface. `litellm_model.py` is the real
 implementation (streaming, tool calls, reasoning effort, prompt caching, retries).
 On Anthropic models it places up to four cache breakpoints: the last tool schema
-(not on OpenRouter), the system prompt, the end of the previous request, and the
-last message;
+(only on litellm routes known to deliver it: `anthropic`, `bedrock`, `vertex_ai`,
+`azure_ai`; not on OpenRouter, `litellm_proxy` or OpenAI-compatible routes), the
+system prompt, the end of the previous request, and the last message;
 `streaming.py` is the one accumulator that turns `stream()` into the response
 `complete()` would return: fragmented tool calls are parsed only after the
 terminal chunk, usage snapshots and `attempt_usage` are kept once, a failed or

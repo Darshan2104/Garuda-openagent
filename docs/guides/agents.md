@@ -111,8 +111,9 @@ the effective value of each.
 ### Context budget
 
 - `context.max_tokens` is the context window. Leave it unset and the window
-  comes from the model's own metadata (litellm's `max_input_tokens`), clamped
-  to 8,192–200,000 tokens, or 128,000 when the model is unknown. A value you
+  comes from the model's own metadata (litellm's `max_input_tokens`), capped
+  at 200,000 tokens (a smaller window is used as is, never raised), or 128,000
+  when the model is unknown. A value you
   set always wins and is not clamped. Above 200k a long run carries every
   token on every call, and compaction only starts paying for itself past
   about 150k, so going higher is your choice to make explicitly. Each `budget`
@@ -120,13 +121,23 @@ the effective value of each.
   `config`, `model` or `default`).
 - With a derived window, the output reserve is capped so at least half the
   window stays for the prompt: the 16k default would otherwise take half of a
-  32k local model.
+  32k local model. The output requested from the model is capped the same way:
+  `model.max_output_tokens: 20000` on a 32k model requests 14,384 tokens (half
+  the window less the 2,000 safety margin), and a warning says so once.
 - `context.summarize_when_free_below_tokens` summarizes once **free** prompt
   tokens fall below the value. `context.summarize_after_tokens` is the older
   name for the same setting and still works; it does not mean "after this
   many tokens". Set one of them, not both. Unset, the threshold is 7% of the
   prompt capacity (at least 2,000 tokens): about 7.7k free on a 128k window,
-  12.7k on 200k, and 2k on 32k.
+  12.7k on 200k, and 2k on 32k. A value you set is checked against the real
+  window at run time and clamped to half the prompt capacity, with a warning:
+  `8000` on a 16k model would otherwise equal the whole 8k capacity and
+  summarize on every turn.
+- A summary is skipped when less than about 2,000 tokens of history lie outside
+  the system prompt, the task and the recent turns it keeps; it would free
+  nothing. On a small window the fixed prompt can fill most of the capacity on
+  its own (the `build` agent's system prompt and tool schemas are about 6.6k
+  tokens), and a warning says so once when it passes 75%.
 - Old tool output is pruned at 75% of the prompt capacity, before any
   summary. Both thresholds are fractions of the window, so they scale with it.
   Summarizing is a late guard on purpose: cache reads make a long context cheap

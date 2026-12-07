@@ -259,7 +259,7 @@ class AgentConfig:
     persistent_shell: bool = False
     allowed_tools: list[str] | None = None
     # The context window to budget against. None takes the model's own
-    # max_input_tokens from litellm (clamped to 8k..200k), or 128k when the model
+    # max_input_tokens from litellm (capped at 200k, never raised), or 128k when the model
     # is unknown; an int is an explicit choice and always wins.
     max_context_tokens: int | None = None
     skills: list[str] | None = None
