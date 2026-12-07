@@ -26,7 +26,7 @@ from garuda.context.manager import ContextManager
 from garuda.core.contract import derive_contract
 from garuda.core.events import EventStore, EventType
 from garuda.core.evidence import is_discriminating
-from garuda.core.permissions import PermissionEngine
+from garuda.core.permissions import WRITE_TOOLS, PermissionEngine
 from garuda.core.side_effects import SideEffectLedger
 from garuda.core.verifier import CompletionGateState, CompletionVerifier
 from garuda.model.protocol import Model
@@ -49,19 +49,28 @@ CONTRACT_REJECT_LIMIT = 3
 # long tail (the failure summary), with a pointer to page the rest.
 REJECTION_FEEDBACK_MAX_BYTES = 6_144
 
-def latest_execution(events: EventStore) -> dict | None:
+#: Tools whose successful call edits workspace files: an edit after the run's latest
+#: execution-class check leaves that check describing an older workspace (#988).
+EDIT_TOOLS = frozenset(WRITE_TOOLS) | {"python_codemod"}
+
+
+def latest_execution(events: EventStore, edits_since: int = 0) -> dict | None:
     """The run's most recent execution- or assertion-class shell command and its outcome.
 
     Read from the event log rather than the transcript because a ``tool_result``
     event carries ``is_error`` structurally (for ``bash`` that is a non-zero exit),
     and the log survives compaction. Inspection commands (`ls`, `cat`, `which`) are
     skipped — their exit codes say nothing about the work — and so are calls the
-    permission policy denied, which never ran. Returns ``{"command", "failed"}`` or
-    ``None`` when the run executed no such command.
+    permission policy denied, which never ran. Returns ``{"command", "failed",
+    "edited_after"}`` or ``None`` when the run executed no such command;
+    ``edited_after`` is whether a file-edit tool (:data:`EDIT_TOOLS`) succeeded after
+    it. Edits made through ``bash`` are not seen. Only edits at event index
+    ``edits_since`` or later count: a session's trail spans its earlier turns, and
+    a follow-up run that edits nothing must not inherit an earlier turn's edit.
     """
     commands: dict[str, str] = {}
     latest: dict | None = None
-    for event in events.get_all():
+    for index, event in enumerate(events.get_all()):
         payload = event.get("payload") or {}
         kind = event.get("type")
         if kind == EventType.TOOL_CALL.value and payload.get("name") == "bash":
@@ -73,7 +82,13 @@ def latest_execution(events: EventStore) -> dict | None:
             if command is None or payload.get("permission_denied"):
                 continue
             if is_discriminating(command):
-                latest = {"command": command, "failed": bool(payload.get("is_error"))}
+                latest = {"command": command, "failed": bool(payload.get("is_error")),
+                          "edited_after": False}
+        elif (kind == EventType.TOOL_RESULT.value and latest is not None
+              and index >= edits_since and payload.get("name") in EDIT_TOOLS
+              and not payload.get("is_error")
+              and not payload.get("permission_denied")):
+            latest["edited_after"] = True
     return latest
 
 
@@ -127,6 +142,13 @@ class CompletionGate:
     failure_message: str = ""
     self_check_status: str | None = None
     authoritative_grader_verdict: bool | None = None
+    # Where this run starts in a trail that may hold the session's earlier turns:
+    # the refuse-once stale-check latch is per run, so only this run's edits count.
+    run_start: int | None = None
+
+    def __post_init__(self) -> None:
+        if self.run_start is None:
+            self.run_start = len(self.events.get_all())
 
     def _defer(self, content: str) -> None:
         """Queue a USER-role message to append *after* the call's tool result.
@@ -195,7 +217,7 @@ class CompletionGate:
             answer_rationale=answer_rationale,
             gate=self.gate,
             workspace_delta_loader=self.workspace_delta_loader,
-            latest_execution=latest_execution(self.events),
+            latest_execution=latest_execution(self.events, self.run_start),
         )
         payload = {
             "approved": result.approved,

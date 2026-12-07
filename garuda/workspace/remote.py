@@ -118,8 +118,18 @@ class RemoteWorkspace:
 
 class RemoteEnvironment:
     def __init__(self, docker_base: list[str], container_name: str, workspace_root: str = "/workspace",
-                 host_workspace_root: str | Path | None = None):
+                 host_workspace_root: str | Path | None = None, *, shell: str = "bash",
+                 container_timeout: bool = True, login_shell: bool = True):
         self._docker_base = docker_base
+        # The shell commands run under, and whether the image has a coreutils
+        # `timeout` to bound them container-side. Containers Garuda starts
+        # always have both; an attached image may lack either. An attached
+        # container gets a non-login shell: a login shell sources /etc/profile,
+        # which on Debian-based images resets PATH and drops the image's
+        # `ENV PATH` entries (`go`, `cargo`), unlike plain `docker exec`.
+        self._shell = shell
+        self._shell_flag = "-lc" if login_shell else "-c"
+        self._container_timeout = container_timeout
         self._container_name = container_name
         self._workspace_root = workspace_root
         self._host_workspace_root = (
@@ -149,12 +159,24 @@ class RemoteEnvironment:
         # Bound the command container-side (see docker.py) so a killed client can't
         # leave the remote command running.
         inner = f"cd {shlex.quote(workdir)} && {command}"
-        if timeout is not None:
+        pidfile = None
+        if timeout is not None and self._container_timeout:
             # Ceil, never 0: coreutils reads `timeout 0s` as *no limit*, so
             # `int(0.5)` silently made a sub-second budget unbounded.
             budget = max(1, math.ceil(timeout))
-            shell = f"timeout --kill-after=5s {budget}s bash -lc {shlex.quote(inner)}"
+            shell = (f"timeout --kill-after=5s {budget}s {self._shell} {self._shell_flag} "
+                     f"{shlex.quote(inner)}")
             client_timeout: float | None = timeout + 15
+        elif timeout is not None:
+            # No coreutils `timeout` (busybox's signals only its direct child,
+            # so a command's own children outlive it). Each `docker exec`
+            # process leads its own process group: the shell records its pid,
+            # and a timeout kills that whole group from a second exec.
+            pidfile = f"/tmp/.garuda-exec-{uuid.uuid4().hex}.pid"
+            quoted = shlex.quote(pidfile)
+            cleanup = shlex.quote(f"rm -f {quoted}")
+            shell = f"{{ echo $$ > {quoted}; }} 2>/dev/null; trap {cleanup} EXIT; {inner}"
+            client_timeout = timeout
         else:
             shell = inner
             client_timeout = None
@@ -163,8 +185,8 @@ class RemoteEnvironment:
             *self._docker_base,
             "exec",
             self._container_name,
-            "bash",
-            "-lc",
+            self._shell,
+            self._shell_flag,
             shell,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
@@ -175,14 +197,19 @@ class RemoteEnvironment:
                 timeout=client_timeout,
             )
         except (TimeoutError, asyncio.TimeoutError):
-            process.kill()
-            try:
+            message = f"Command timed out after {timeout}s and was killed."
+            if pidfile is not None and not await self._kill_exec_group(pidfile):
+                message = (f"Command timed out after {timeout}s. Garuda stopped waiting but could "
+                           "not confirm the command was killed inside the container; it may "
+                           "still be running (check `ps` there).")
+            # The group kill can end the client first.
+            with contextlib.suppress(ProcessLookupError):
+                process.kill()
+            with contextlib.suppress(ProcessLookupError):
                 await process.wait()
-            except ProcessLookupError:
-                pass
             return ExecResult(
                 stdout="",
-                stderr=f"Command timed out after {timeout}s and was killed.",
+                stderr=message,
                 exit_code=124,
                 duration_ms=int((time.monotonic() - start) * 1000),
                 truncated=True,
@@ -195,20 +222,34 @@ class RemoteEnvironment:
             duration_ms=duration_ms,
         )
 
-    async def _exec_argv(self, argv: list[str], timeout: float = 60.0) -> ExecResult:
-        """Run argv in the container with no shell — see docker.py._exec_argv."""
+    async def _kill_exec_group(self, pidfile: str) -> bool:
+        """Kill the process group a timed-out command recorded in ``pidfile``."""
+        script = ('p=$(cat "$1" 2>/dev/null) && [ -n "$p" ] || exit 3; '
+                  'kill -9 -"$p"; code=$?; rm -f "$1"; exit $code')
+        result = await self._exec_argv(["sh", "-c", script, "kill", pidfile], timeout=10.0)
+        return result.exit_code == 0
+
+    async def _exec_argv(self, argv: list[str], timeout: float = 60.0,
+                         stdin: bytes | None = None) -> ExecResult:
+        """Run argv in the container with no shell — see docker.py._exec_argv.
+
+        ``stdin``, when given, is streamed to the command (``docker exec -i``).
+        """
         start = time.monotonic()
         process = await asyncio.create_subprocess_exec(
             *self._docker_base,
             "exec",
+            *(["-i"] if stdin is not None else []),
             self._container_name,
             *argv,
+            **({"stdin": asyncio.subprocess.PIPE} if stdin is not None else {}),
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
         )
         try:
             stdout_bytes, stderr_bytes = await asyncio.wait_for(
-                process.communicate(), timeout=timeout
+                process.communicate(stdin) if stdin is not None else process.communicate(),
+                timeout=timeout,
             )
         except (TimeoutError, asyncio.TimeoutError):
             process.kill()
@@ -264,4 +305,12 @@ class RemoteEnvironment:
 
     async def write_file(self, path: str, content: str) -> None:
         target = path if path.startswith("/") else f"{self._workspace_root}/{path}"
+        # `docker cp` does not create missing parents; a local write does.
+        parent = target.rsplit("/", 1)[0] or "/"
+        made = await self._exec_argv(["mkdir", "-p", "--", parent])
+        if made.exit_code != 0:
+            raise OSError(made.stderr.strip() or f"Cannot create the parent directory of {path}")
+        await self._put_text(target, content)
+
+    async def _put_text(self, target: str, content: str) -> None:
         await upload_text(self._docker_base, self._container_name, target, content)

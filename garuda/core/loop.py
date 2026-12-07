@@ -373,14 +373,18 @@ class DefaultAgent:
         tools = state.tools_schema if tools is None else tools
         gate = state.config.spend_gate
         reservation = None
-        max_tokens = state.config.max_tokens
+        # Never more output than the context reserved: prompt budget plus output
+        # requested must fit the window (a derived window may shrink the reserve
+        # below an explicit max_output_tokens).
+        max_tokens = state.context.output_ceiling(state.config.max_tokens)
         if gate is not None:
             # Prompt as the context gauge measures it, plus the requested output
             # ceiling. A refusal raises before anything is sent.
             if gate.max_tokens is not None:
                 reservation = await accounting.admit_call(
                     gate, "main", model, messages, tools=tools,
-                    max_tokens=reserved_output_tokens(state.config),
+                    max_tokens=min(reserved_output_tokens(state.config),
+                                   state.context.reserved_output_tokens),
                     shrink_output=True,
                 )
                 max_tokens = reservation.output_tokens

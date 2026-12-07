@@ -2476,8 +2476,9 @@ class FlowRunner:
             ref = next(art.ArtifactRef.from_dict(o) for o in receipt["outputs"]
                        if o["type"] == "review")
             try:
-                parsed = rv.parse(art.load(self.dir, ref,
-                                           workspace_version=await self._version_for_flow()))
+                parsed = rv.gate(rv.parse(art.load(
+                    self.dir, ref, workspace_version=await self._version_for_flow())),
+                    spec.get("gate", rv.DEFAULT_GATE))
             except (rv.ReviewInvalid, art.ArtifactError) as exc:
                 raise FlowStopped("flow.review_invalid", str(exc), step=terminal["id"]) from exc
             candidate = packet["candidate"]["workspace_version"]
@@ -2491,7 +2492,10 @@ class FlowRunner:
                             "packet_digest": packet["digest"],
                             "candidate": memory.candidate_record(packet),
                             **({"structured": parsed.structured}
-                               if parsed.structured is not None else {})})
+                               if parsed.structured is not None else {}),
+                            **({"requirements": [list(r) for r in parsed.requirements]}
+                               if parsed.requirements else {}),
+                            **({"gate": parsed.gated} if parsed.gated else {})})
             independence = self._independence(step, terminal, done, spec, reviewed_plan,
                                               receipt)
             if independence["policy"] == "required" and independence["decision"] != "independent":

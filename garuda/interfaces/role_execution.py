@@ -174,6 +174,14 @@ async def run_task(args) -> int:
         if refusal:
             print(f"Error: {refusal}", file=sys.stderr)
             return 2
+    from garuda.workspace.factory import container_options_refusal
+
+    refusal = container_options_refusal(getattr(args, "workspace_kind", "local"),
+                                        getattr(args, "container", None),
+                                        getattr(args, "container_workdir", None))
+    if refusal:
+        print(f"Error: {refusal}", file=sys.stderr)
+        return 2
     # Run-tree spend caps (#405) are validated by the gate that will enforce them,
     # before any runtime is selected: an invalid cap never reaches a run.
     spend_caps = (getattr(args, "max_run_tokens", None), getattr(args, "max_run_cost_usd", None))
@@ -197,6 +205,15 @@ async def run_task(args) -> int:
         docker_checks_refusal,
     )
 
+    if (getattr(args, "workspace_kind", "local") == "container"
+            and checks_with_authority(resolved_config)):
+        # Acceptance checks run against the host workspace path, which is not
+        # the attached container's tree: they would pass or fail the wrong files.
+        print("Error: verification.workspace_unsupported: acceptance checks (--check, "
+              "garuda.yaml checks) run on the host workspace, which an attached container "
+              "does not share; verify with task_complete verification_commands, which run "
+              "inside the container", file=sys.stderr)
+        return 2
     images = docker_check_images(checks_with_authority(resolved_config))
     refused = docker_checks_refusal(images) if images else None
     if refused is not None:
@@ -430,6 +447,8 @@ async def run_task(args) -> int:
     config.workspace_kind = args.workspace_kind
     config.docker_image = args.docker_image
     config.docker_host = args.docker_host
+    config.container = getattr(args, "container", None)
+    config.container_workdir = getattr(args, "container_workdir", None)
     config.sandbox_allow_network = getattr(args, "allow_network", False)
     config.sandbox_require = not getattr(args, "allow_unsandboxed", False)
     config.docker_network = "none" if getattr(args, "no_network", False) else "bridge"

@@ -11,7 +11,9 @@ mutates. `local`, `sandbox` (a guarded `LocalEnvironment` on the host root),
 workspace bind-mounted at `/workspace`) all qualify. `remote` bind-mounts a
 path on the remote daemon's host, so the local path says nothing about what
 changed there; it is recorded as `unsupported_nonlocal`, never as an empty
-delta. An unknown kind fails closed. `docker` is classified by kind: a
+delta. `container` attaches to a running container whose files are not
+under the host path at all, so it is recorded the same way. An unknown kind
+fails closed. `docker` is classified by kind: a
 `DOCKER_HOST`/context pointing at a remote daemon is the `remote` kind's case
 and must be configured as such, or the host path is not what the container
 sees. Files a root container creates unreadable to the host user fail the
@@ -42,7 +44,12 @@ logger = logging.getLogger(__name__)
 #: Kinds whose mutated tree is the host workspace path.
 HOST_BACKED_KINDS = frozenset({"local", "sandbox", "tmux", "docker"})
 #: Kinds whose mutated tree is elsewhere; attribution is recorded unsupported.
-NONLOCAL_KINDS = frozenset({"remote"})
+NONLOCAL_KINDS = frozenset({"remote", "container"})
+
+#: Why a non-local session has no diff, recorded next to its baseline state.
+NONLOCAL_NOTE = ("workspace kind {kind!r} changes files outside the host workspace path, "
+                 "so no session diff is attributed; the verifier's verification commands "
+                 "still run inside the workspace")
 
 #: Session meta key holding the capture taken when a session finished: the
 #: evidence a resume uses to prove nothing changed between sessions.
@@ -254,7 +261,10 @@ def record_session_baseline(
     refusal reason recorded as ``baseline_inherit_refused``.
     """
     if not host_backed(workspace_kind):
-        nonlocal_meta: dict = {"baseline_state": BASELINE_UNSUPPORTED_NONLOCAL, "baseline": {}}
+        nonlocal_meta: dict = {
+            "baseline_state": BASELINE_UNSUPPORTED_NONLOCAL, "baseline": {},
+            "baseline_note": NONLOCAL_NOTE.format(kind=workspace_kind),
+        }
         if inherit_from:
             nonlocal_meta["baseline_inherit_refused"] = "workspace is not host-backed"
         try:

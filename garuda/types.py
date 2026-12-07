@@ -66,7 +66,11 @@ class AgentConfig:
     permission_mode: str = "smart"
     # Same as garuda.context.shaper.DEFAULT_MAX_OUTPUT_BYTES (the why is there).
     max_output_bytes: int = 16_384
-    proactive_summarize_threshold: int = 8000
+    # Summarize when FREE prompt tokens fall below this (authored as
+    # context.summarize_when_free_below_tokens, or the older and misleading
+    # context.summarize_after_tokens). None scales it with the window: 7% of the
+    # prompt capacity, at least 2k (garuda/context/window.py).
+    proactive_summarize_threshold: int | None = None
     # The structural completion gate: task_complete must carry evidence. Cheap —
     # no model call — so it is on in every posture, and off only as an ablation.
     enable_verifier: bool = True
@@ -233,6 +237,10 @@ class AgentConfig:
     workspace_kind: str = "local"
     docker_image: str = "ubuntu:22.04"
     docker_host: str | None = None
+    # workspace_kind "container": the running container to attach to (name or
+    # id) and the directory inside it (None: the image's WORKDIR). Never owned.
+    container: str | None = None
+    container_workdir: str | None = None
     sandbox_allow_network: bool = False
     sandbox_require: bool = True
     docker_network: str = "bridge"
@@ -270,7 +278,10 @@ class AgentConfig:
     # (local env only; opt-in). Off by default to keep bash fully isolated per call.
     persistent_shell: bool = False
     allowed_tools: list[str] | None = None
-    max_context_tokens: int = 128_000
+    # The context window to budget against. None takes the model's own
+    # max_input_tokens from litellm (capped at 200k, never raised), or 128k when the model
+    # is unknown; an int is an explicit choice and always wins.
+    max_context_tokens: int | None = None
     skills: list[str] | None = None
     skills_dirs: list[str] | None = None
     # Things the user should know about how the prompt was built (for example a

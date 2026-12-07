@@ -3,6 +3,7 @@ import time
 import uuid
 
 from garuda.core.side_effects import LAUNCH_DIR, is_backgrounding, read_launch, wrap_launch
+from garuda.tools.background import _unsupported_backend
 from garuda.tools.protocol import ToolContext, ToolEffect, positive_int, positive_number
 from garuda.types import ToolResult
 from garuda.workspace.protocol import Environment
@@ -25,7 +26,7 @@ BUDGET_CAPPED_NOTE = (
 SLEEP_HINT_MIN_SEC = 10.0
 
 SLEEP_HINT_NOTE = (
-    "\n\n[hint] This command slept {seconds:.0f}s in the foreground. To wait for a job, start "
+    "\n\n[hint] {what} To wait for a job, start "
     "it with bash_background and call task_output(task_id=..., wait_seconds=N, "
     "until=\"<regex>\"): it returns as soon as the job exits or prints the pattern, in one call."
 )
@@ -52,6 +53,23 @@ def foreground_sleep_seconds(command: str) -> float | None:
     if rest.split(" ", 1)[0] in {"sleep", "while", "until", "for", "if", "do", "then"}:
         return None
     return float(match.group(1)) * _SLEEP_UNITS[match.group(2)]
+
+
+def _sleep_hint(slept: float, timeout: float | None) -> str:
+    """The hint, its first sentence true to what the command actually did."""
+    if timeout is not None and timeout < slept:
+        # The leading sleep outlasted the command's timeout, so it was cut short.
+        what = (f"This command asked to sleep {slept:.0f}s in the foreground and was "
+                f"killed by its {timeout:.0f}s timeout first.")
+    else:
+        what = f"This command slept {slept:.0f}s in the foreground."
+    return SLEEP_HINT_NOTE.format(what=what)
+
+
+def _background_usable(env: Environment, ctx: ToolContext) -> bool:
+    """Whether bash_background can actually run a task here (offered and supported)."""
+    return ("bash_background" not in getattr(ctx, "removed_tools", ())
+            and _unsupported_backend(env) is None)
 
 
 def resolve_timeout(
@@ -179,9 +197,8 @@ class BashTool:
                 else "tool_output_option_clipped"
             )
         slept = foreground_sleep_seconds(command)
-        if (slept is not None and slept >= SLEEP_HINT_MIN_SEC
-                and "bash_background" not in getattr(ctx, "removed_tools", ())):
-            output += SLEEP_HINT_NOTE.format(seconds=slept)
+        if slept is not None and slept >= SLEEP_HINT_MIN_SEC and _background_usable(env, ctx):
+            output += _sleep_hint(slept, effective)
         if asked is not None:
             output += BUDGET_CAPPED_NOTE.format(
                 capped=effective, asked=asked, remaining=remaining or 0.0

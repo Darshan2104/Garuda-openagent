@@ -33,6 +33,11 @@ logger = logging.getLogger(__name__)
 
 # How long a stream keeps its provider slot while ``aclose`` runs.
 _STREAM_CLOSE_GRACE = 5.0
+# litellm providers that deliver a tool-level ``cache_control`` (checked against
+# litellm 1.87's request transforms): the Anthropic-format configs keep it
+# (anthropic, bedrock invoke, vertex_ai, azure_ai) and bedrock converse turns it
+# into a ``cachePoint`` tool block.
+_TOOL_CACHE_PROVIDERS = frozenset({"anthropic", "bedrock", "vertex_ai", "azure_ai"})
 # Closes that outlived the grace period; referenced until they finish.
 _background_closes: set[asyncio.Task] = set()
 
@@ -343,6 +348,7 @@ class LitellmModel:
         # AgentConfig.preserve_reasoning for the measurement behind the default.
         self._preserve_reasoning = preserve_reasoning
         self._vision_support: bool | None = None
+        self._tool_cache_support: bool | None = None
 
     @classmethod
     def from_config(cls, model_name: str, config, **overrides) -> "LitellmModel":
@@ -383,10 +389,18 @@ class LitellmModel:
         return self._enable_prompt_caching and self._is_anthropic()
 
     def _apply_cache_control(self, messages: list[dict]) -> list[dict]:
-        """Mark the system prompt and the last message as Anthropic cache breakpoints.
+        """Mark Anthropic cache breakpoints on the system prompt and the history.
 
-        The system breakpoint caches the stable prefix; the moving last-message
-        breakpoint caches the growing conversation incrementally.
+        * the system message: the stable prefix of the run;
+        * the last message of the *previous* request — the newest message before
+          the newest assistant turn. That is exactly where the previous call put
+          its moving breakpoint, so this call reads it back even when the turn
+          appended more content blocks than the provider's 20-block lookback
+          (a parallel batch of reads plus nudges and a state card can);
+        * the last message: caches the growing conversation for the next call.
+
+        With the tool-schema breakpoint (:meth:`_cache_tools`) that is at most
+        four, the provider's limit.
         """
 
         def mark(payload: dict) -> None:
@@ -396,13 +410,54 @@ class LitellmModel:
                     {"type": "text", "text": content, "cache_control": {"type": "ephemeral"}}
                 ]
 
+        def mark_last(upto: int) -> int | None:
+            for index in range(upto - 1, -1, -1):
+                payload = messages[index]
+                if payload.get("content") and payload["role"] != "system":
+                    mark(payload)
+                    return index
+            return None
+
         if messages and messages[0]["role"] == "system":
             mark(messages[0])
-        for payload in reversed(messages):
-            if payload.get("content") and payload["role"] != "system":
-                mark(payload)
-                break
+        last = mark_last(len(messages))
+        if last is not None:
+            previous_turn = next((i for i in range(last - 1, -1, -1)
+                                  if messages[i]["role"] == "assistant"), None)
+            if previous_turn is not None:
+                mark_last(previous_turn)
         return messages
+
+    def _tool_cache_supported(self) -> bool:
+        """Whether this route accepts ``cache_control`` on a tool (cached)."""
+        if self._tool_cache_support is None:
+            try:
+                provider = litellm.get_llm_provider(self._model_name)[1]
+            except Exception:
+                provider = None
+            self._tool_cache_support = provider in _TOOL_CACHE_PROVIDERS
+        return self._tool_cache_support
+
+    def _cache_tools(self, tools: list[dict]) -> list[dict]:
+        """A copy of ``tools`` with a breakpoint on the last schema.
+
+        Tools precede the system prompt in Anthropic's prefix, and the toolset is
+        often shared by runs whose system prompts differ (flow steps, retries,
+        subagents of one profile). The system breakpoint can only be read back by a
+        run with the same system prompt; this one lets those runs share the
+        several thousand tokens of schemas. The caller's list is never mutated: it
+        is the run's stable schema object.
+
+        Only on routes where litellm 1.87 is known to deliver it (see
+        ``_TOOL_CACHE_PROVIDERS``). Elsewhere a name containing "claude" says
+        nothing about the backend: ``litellm_proxy/`` forwards the field to
+        whatever the proxy fronts, OpenRouter does not document it, and the
+        OpenAI-compatible configs strip it anyway. Message breakpoints still
+        apply on those routes.
+        """
+        if not tools or not self._tool_cache_supported():
+            return tools
+        return [*tools[:-1], {**tools[-1], "cache_control": {"type": "ephemeral"}}]
 
     def _build_kwargs(
         self,
@@ -436,7 +491,8 @@ class LitellmModel:
         if self._api_base:
             kwargs["api_base"] = self._api_base
         if tools:
-            kwargs["tools"] = tools
+            kwargs["tools"] = (self._cache_tools(tools) if self._supports_cache_control()
+                               else tools)
             kwargs["tool_choice"] = "auto"
         if temperature is not None:
             kwargs["temperature"] = temperature

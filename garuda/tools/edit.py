@@ -13,6 +13,37 @@ from garuda.workspace.protocol import Environment, WorkspaceAccessDenied
 
 _SNIPPET_CONTEXT_LINES = 2
 
+
+class UndecodableText(ValueError):
+    """The file is not UTF-8, so an in-place text edit would corrupt it."""
+
+    def __init__(self, path: str):
+        super().__init__(
+            f"Cannot edit {path}: it is not valid UTF-8 text, and writing the edit back "
+            "would replace every byte that could not be decoded. Change it with bash "
+            "using a tool that keeps its encoding (for example `sed`, or Python opening "
+            "it with the file's real encoding).")
+
+
+async def read_editable_text(env: Environment, path: str) -> str:
+    """Read ``path`` for an in-place edit, refusing text that is not UTF-8.
+
+    Some backends (docker, remote, container) decode with ``errors="replace"``;
+    writing that text back would silently rewrite the undecodable bytes as
+    U+FFFD. A replacement character in the text is checked against the raw
+    bytes, so a file that really contains U+FFFD still edits.
+    """
+    try:
+        content = await env.read_file(path)
+    except UnicodeDecodeError as exc:
+        raise UndecodableText(path) from exc
+    if "�" in content:
+        try:
+            (await env.read_bytes(path)).decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise UndecodableText(path) from exc
+    return content
+
 # A read_file line-number prefix: leading spaces, digits, then a TAB — matches
 # ReadFileTool's `f"{i:>{width}}\t{line}"` rendering. Models sometimes paste these
 # into old_string verbatim; stripping them recovers the real text.
@@ -397,7 +428,9 @@ class EditTool:
             )
 
         try:
-            content = await env.read_file(path)
+            content = await read_editable_text(env, path)
+        except UndecodableText as exc:
+            return ToolResult(tool_call_id="", content=str(exc), is_error=True)
         except (FileNotFoundError, IsADirectoryError, OSError) as exc:
             return ToolResult(
                 tool_call_id="",

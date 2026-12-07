@@ -607,6 +607,40 @@ def build_tools_schema(tools: list[Tool]) -> list[dict]:
     ]
 
 
+def _drop_unusable_tools(tools: list[Tool], config: AgentConfig, buffer) -> list[Tool]:
+    """Leave out built-in tools that can only fail in this run's posture.
+
+    Every schema is sent on every call, so a tool the run cannot use costs its
+    schema in every request and invites a turn spent on an error:
+
+    * ``contract`` (about 2 KB of schema) resolves acceptance criteria, which
+      exist only when ``enable_acceptance_contract`` is on. Off, the completion
+      gate never binds a contract and the tool can only answer "no criteria".
+    * the ``buffer_*`` readers need the session buffer; without one
+      (``buffer_tool_output`` off and none inherited) nothing is ever spilled
+      to read back.
+
+    Matched by type, not name, so a caller's own tool that happens to share a
+    name is never removed. Order is preserved for a stable cached prefix.
+    """
+    from garuda.tools.buffer_tools import (
+        BufferGrepTool,
+        BufferListTool,
+        BufferQueryTool,
+        BufferSliceTool,
+    )
+    from garuda.tools.contract import ContractTool
+
+    unusable: tuple[type, ...] = ()
+    if not config.enable_acceptance_contract:
+        unusable += (ContractTool,)
+    if buffer is None:
+        unusable += (BufferGrepTool, BufferListTool, BufferQueryTool, BufferSliceTool)
+    if not unusable:
+        return tools
+    return [tool for tool in tools if not isinstance(tool, unusable)]
+
+
 def _filter_tools(tools: list[Tool], allowed_names: list[str]) -> list[Tool]:
     """Restrict the toolset to the profile's list, keeping what a run cannot work without."""
     allowed = set(allowed_names)
@@ -881,6 +915,11 @@ async def prepare_run(
 
         tools = [TaskCompleteTool.with_output(config.output_schema)
                  if type(t) is TaskCompleteTool else t for t in tools]
+    # Subagents delegate from the full set: a child's posture may differ (an eval
+    # child of an interactive parent needs `contract`), and its own prepare_run
+    # drops what it cannot use.
+    delegable = list(tools)
+    tools = _drop_unusable_tools(tools, config, buffer)
     tool_map = {tool.name: tool for tool in tools}
     tools_schema = build_tools_schema(tools)
     # Told to the context after dynamic tool insertion: a reused context has the
@@ -905,7 +944,7 @@ async def prepare_run(
             approval_handler=permissions.approval_handler,
             hooks=hooks,
             parent_permissions=permissions,
-            parent_tools=list(tools),
+            parent_tools=delegable,
             allowed=config.subagents,
             notes=notes_ledger,
             depth=config.delegation_depth + 1,

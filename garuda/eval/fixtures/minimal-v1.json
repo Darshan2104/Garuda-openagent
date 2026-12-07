@@ -62,6 +62,8 @@
     "workspace_kind": "local",
     "docker_image": "ubuntu:22.04",
     "docker_host": null,
+    "container": null,
+    "container_workdir": null,
     "sandbox_allow_network": false,
     "sandbox_require": false,
     "docker_network": "bridge",

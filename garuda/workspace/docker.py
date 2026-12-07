@@ -300,4 +300,9 @@ class DockerEnvironment:
 
     async def write_file(self, path: str, content: str) -> None:
         target = path if path.startswith("/") else f"{self._workspace_root}/{path}"
+        # `docker cp` does not create missing parents; a local write does.
+        parent = target.rsplit("/", 1)[0] or "/"
+        made = await self._exec_argv(["mkdir", "-p", "--", parent])
+        if made.exit_code != 0:
+            raise OSError(made.stderr.strip() or f"Cannot create the parent directory of {path}")
         await upload_text(["docker"], self._container_name, target, content)

@@ -32,7 +32,7 @@ a behaviour.
 | `repeat_guard.py` | `RepeatFailureGuard` (#976): session-wide count of identical failures, keyed on the call's fingerprint (tool plus exact arguments; only a one-line bash `command` is normalised, dropping extra unquoted spaces and output-only redirects such as `2>&1`, so whitespace-sensitive arguments like edit text stay distinct) and a digest of the failing result (exit code plus output). Steers with a specific note, then refuses the call before execution (in `ToolRunner._execute_timed`, so sequential and parallel calls alike), then requests a wind-down; emits `repeated_failure` events. A success forgets the call, a changed result restarts its count, a successful possibly-mutating call re-arms every entry for one more real attempt, background work or a detached launch within the last 5 minutes suspends blocking, a call whose outcome may depend on time or outside state (`depends_on_time`: waits, network, process/port/service probes, timeouts, tools not known to be workspace-only) is steered toward one bounded wait but never refused, nested `code_cell` calls count once per cell, access refusals are not counted, a mutating success cancels a pending stop, and the terminal tool is exempt. Thresholds: `AgentConfig.repeat_failure_*`. |
 | `tool_runner.py` | Executing direct, discovered and code-cell bridge target calls through permissions, hooks, validation, memo, ledger, output shaping/buffering and events. Rechecks parallel eligibility after hooks. `PARALLEL_SAFE_TOOLS` lives here and the fan-out is bounded by `AgentConfig.max_parallel_reads`. |
 | `metrics.py` | Per-turn model latency, tool latency and wall-clock, compaction and checkpoint time, cache-hit rate. Rolls up onto `AgentResult.metadata["metrics"]` and emits one `turn_metrics` event per turn. |
-| `completion.py` | The `task_complete` gate: acceptance contract, side-effect sweep, verification, and the yield-breaker that stops it livelocking. Records approved self-checks as `passed` only for execution- or assertion-class verification commands run and examined in that attempt, otherwise `no_evidence`; inspection-only commands, tool results and workspace changes do not qualify. Passes the run's latest execution-class bash outcome (`latest_execution`, read from events) to the verifier, which rejects inspection-only verification offered over a failed execution outside readonly mode. `record_unexamined_rejection` counts refusals for unresolved criteria, invalid summaries, unavailable baselines, policy denials, raised answer-check hooks, and unreachable or unclear LLM verdicts without locking out the same commands. Failed checks and explicit judge rejections still constrain resubmission. Rejection feedback over 6 KiB (a failed check's full stdout/stderr) is stored in the session buffer and enters the conversation as a head+tail buffer stub. |
+| `completion.py` | The `task_complete` gate: acceptance contract, side-effect sweep, verification, and the yield-breaker that stops it livelocking. Records approved self-checks as `passed` only for execution- or assertion-class verification commands run and examined in that attempt, otherwise `no_evidence`; inspection-only commands, tool results and workspace changes do not qualify. Passes the run's latest execution-class bash outcome (`latest_execution`, read from events) to the verifier, which rejects inspection-only verification offered over a failed execution outside readonly mode. It also notes a file-edit tool call after that execution; only this run's edits count, since a session's trail spans its earlier turns; the verifier then refuses, once per run, a completion that offers no execution- or assertion-class check, since the latest check predates the final edit. `record_unexamined_rejection` counts refusals for unresolved criteria, invalid summaries, unavailable baselines, policy denials, raised answer-check hooks, and unreachable or unclear LLM verdicts without locking out the same commands. Failed checks and explicit judge rejections still constrain resubmission. Rejection feedback over 6 KiB (a failed check's full stdout/stderr) is stored in the session buffer and enters the conversation as a head+tail buffer stub. |
 | `termination.py` | The run-scoped terminal-tool strategy boundary, plus the adapter that preserves the default `task_complete` gate. |
 | `collection.py` | Structured collection requests/reports, the child coordinator and completion gate, sibling trace linkage, and the collection-worker tool ceiling: trusted effect provenance plus profile/request/network/permission intersection. Buffer grants use the context owner's selected-storage reference discovery and the existing scoped buffer view. These are guardrails, not confinement. |
 | `modes.py` | Run postures. The presets that map one `mode` onto a coherent gate set. |
@@ -88,9 +88,10 @@ acquires a Python dependency. Unsupported environments refuse before launch.
 Execution: `bash.py` (a command that backgrounds something also records the
 process group it leaves behind, so the pre-completion sweep has an exact handle
 on it, and a plain `sleep N` of 10 s or more gets a hint to wait on a
-background task instead), `background.py` (`task_output` `wait_seconds`/`until`
-blocks until exit, a regex match on new output or a capped, deadline-bounded
-timeout), `tmux.py`.
+background task instead, when background tasks are usable), `background.py`
+(`task_output` `wait_seconds`/`until` blocks until exit, loss of the task, a
+regex match on new output — searched chunk by chunk inside the probe process
+under a CPU timer — or a capped, deadline-bounded timeout), `tmux.py`.
 Files: `files.py`, `edit.py`, `multi_edit.py` (with `source_version.py`: reads
 report a session-, path- and content-bound version token; edits honour an
 optional `expected_version`, required under the `tools.options` edit contract
@@ -178,7 +179,10 @@ cleanup uncertainty into the existing session quarantine path across entry point
 `protocol.py` is the `Environment` interface every tool talks to, including
 `read_bytes` for image/document reads under the backend's file-path policy. Implementations:
 `local.py`, `docker.py`, `remote.py`, `tmux.py` (persistent panes with marker
-polling), selected by `factory.py`. Managed tmux panes use Bash without startup
+polling), and `attached.py` (kind `container`: `docker exec` into a
+running container Garuda does not own, rooted at its working directory, `bash`
+or `sh` as the image has, non-login; writes stream to the exec user's redirect
+so files keep owner and mode), selected by `factory.py`. Managed tmux panes use Bash without startup
 files, disable history expansion and avoid user history files. Safely quoted
 `eval` framing keeps completion markers outside user comments, so only raw-key
 requests (`marker_polling: false`) need smart-mode history approval in
@@ -237,7 +241,9 @@ released by this service; non-local workers and concurrency remain unsupported.
 safety and liveness for text and binary reads. `executors.py` records each
 tmux session and docker/remote container before it starts (tmux socket and
 session name; docker endpoint and container name) and forgets it after a clean
-stop, so dead-owner reclaim can demand proof that it is gone (#730). `lease.py`
+stop, so dead-owner reclaim can demand proof that it is gone (#730). An attached
+container is recorded with `owned: false`, its id and start time; it is proved
+stale once gone, replaced, stopped or restarted, and its hint never removes it. `lease.py`
 issues mutating-workspace leases (one live mutating owner, read-only sharing,
 expired holders retained after parent death without descendant-cleanup receipts,
 read-only registration preserving prior bindings, issuing-owner release removing
@@ -351,8 +357,8 @@ usage (metered and adapter-reported, never summed) and persisted ACP events.
 It never exports a native transcript.
 `evidence.py` is the shared session boundary over it. `host_backed()` is the one
 workspace-kind classification: `local`, `sandbox`, `tmux`, and `docker` (host
-workspace bind-mounted) are attributable; `remote` is recorded
-`unsupported_nonlocal`; unknown kinds fail closed. `begin_session_evidence()`
+workspace bind-mounted) are attributable; `remote` and `container` are recorded
+`unsupported_nonlocal` with a `baseline_note`; unknown kinds fail closed. `begin_session_evidence()`
 persists the baseline before an environment is resolved or a prompt is sent and
 returns the loader the verifier consumes; `finish_session_evidence()` persists
 the final delta. Entry points that persist a session use it — `run_agent_task`
@@ -411,6 +417,17 @@ Compaction summarizes dropped fork-inherited inputs separately from untagged
 current history, preserves source markers on derived summaries, and carries
 inherited summaries unchanged without another model call when no raw inherited
 inputs remain. Microcompact keeps independent running notes for the two segments.
+`window.py` resolves the window a run budgets against: an explicit
+`context.max_tokens`, else the model's `max_input_tokens` from litellm (capped
+at 200k, never raised), else 128k. It also keeps the output reserve from taking
+more than half of a derived window and scales the summarize threshold with the
+prompt capacity when none is set; an explicit threshold above half the capacity
+is clamped there. `ContextManager` reports the window and its source on every
+`budget` event, and `output_ceiling` clamps the requested `max_tokens` to the
+reserve so prompt plus output never exceed the window. A critical re-summary
+right after a summary needs about 2k tokens of droppable history (outside the
+system prompt, task and recent turns), so a small window whose fixed prompt
+sits past the critical mark does not summarize on every turn.
 Current inputs retain their summary header even for an empty model response.
 Archive pointers attach to untagged summaries (or after the task) and identify
 inherited message counts and source sessions.
@@ -525,7 +542,11 @@ both kinds of preview. Consult and collection forwarding stays excluded.
 ## `model/` — provider access
 
 `protocol.py` is the `Model` interface. `litellm_model.py` is the real
-implementation (streaming, tool calls, reasoning effort, prompt caching, retries);
+implementation (streaming, tool calls, reasoning effort, prompt caching, retries).
+On Anthropic models it places up to four cache breakpoints: the last tool schema
+(only on litellm routes known to deliver it: `anthropic`, `bedrock`, `vertex_ai`,
+`azure_ai`; not on OpenRouter, `litellm_proxy` or OpenAI-compatible routes), the
+system prompt, the end of the previous request, and the last message;
 `streaming.py` is the one accumulator that turns `stream()` into the response
 `complete()` would return: fragmented tool calls are parsed only after the
 terminal chunk, usage snapshots and `attempt_usage` are kept once, a failed or
@@ -949,7 +970,7 @@ declared outputs only from the structured-output envelope, and writes an
 immutable receipt. An intent without a receipt is quarantined by `recover`,
 never replayed; `resume` continues past receipted steps only, and past a reviewed step only after its recorded `review_approved` (else `flow.review_unresolved`). An ACP step's artifacts come from its full in-memory reply, not the bounded stored summary. `artifacts.py`
 stores bounded artifacts once (owner-only, no symlinks) and refuses forged,
-escaping, symlinked or stale inputs. `review.py` (C.7) parses the bounded review block whose `FORMAT` every reviewer prompt states (`verdict:` plus `- [severity]` findings, an empty `findings:` for none; under an approval a common "no findings" line such as `- none.` also reads as none (#761); invalid output stops the flow, resumable on a checked flow by rerunning the reviewer, a blocker or major finding requests changes), drives the retry loop — only the reviewed step reruns with the findings, `max_rounds: N` meaning at most N+1 pairs — and enforces independence: the reviewer's actual runtime and model may not match the reviewed role's, its fallbacks' or its consults'. Results read `review_approved` / `review_changes_requested`, never verification. A reviewer may instead return a strict version 2 JSON review (severity, workspace-relative path and line range, message, evidence, verification, optional uncalibrated confidence); invalid structured output stops the flow like an invalid line review. `build_packet` freezes each round's review packet from the reviewed step's receipt and session records (candidate workspace version, recorded changed files or `unknown`, reviewer role/plan/no-edits, digest); the engine refuses `flow.review_stale_candidate` when the workspace differs from that candidate before or after the review, reports a change list cut by session meta as incomplete (or unknown without a recorded `delta_changed_total`), and, when the candidate version is unknown or outside a git work tree, marks the binding unenforced and refuses an independent review with `flow.review_candidate_unknown` (#362). `review_evidence.py` (#421) adds the real loader outcome for each changed `garuda.yaml` or `.agent/agents/` / `.garuda/agents/` definition (bounded: loaded with config digest, project-supplied keys and withheld untrusted values, or the loader refusal; `not-loaded` for a nested `garuda.yaml`, `shadowed` with the winning path for an outranked definition), parsing only; its `complete` follows the change list's own completeness, so a cut or unknown change list never yields a complete config block. A `parallel` group (C.8b) runs every member at once on one detached A.5 snapshot repository, never the workspace: native members run `readonly`, external ones must be `readonly` roles whose Docker confinement is preflighted before any member launches, and the source and snapshot must both be unchanged afterwards. `packaged.py` (C.6b) ships `plan-only`, `pair` and `plan-build-review` (scout, planner and reviewer steps `no-edits`), lets a same-name configured flow replace one, and lists the roles a flow needs when some are missing. `launch.py` starts native steps through
+escaping, symlinked or stale inputs. `review.py` (C.7) parses the bounded review block whose `FORMAT` every reviewer prompt states (`verdict:` plus `- [severity]` findings, an empty `findings:` for none; under an approval a common "no findings" line such as `- none.` also reads as none (#761); invalid output stops the flow, resumable on a checked flow by rerunning the reviewer, a blocker or major finding requests changes; an optional `requirements:` ledger of `- R<n> met|unmet|unverified:` lines), applies the derived-severity `gate` (`review.gate: strict` by default: an unmet requirement, or a minor/nit finding citing one or stating that a check fails or a requirement is not met, becomes a major finding naming what blocked it and `changes`; `unverified` does not block; `labels` trusts the labels), drives the retry loop — only the reviewed step reruns with the findings, `max_rounds: N` meaning at most N+1 pairs — and enforces independence: the reviewer's actual runtime and model may not match the reviewed role's, its fallbacks' or its consults'. Results read `review_approved` / `review_changes_requested`, never verification. A reviewer may instead return a strict version 2 JSON review (severity, workspace-relative path and line range, message, evidence, verification, optional uncalibrated confidence); invalid structured output stops the flow like an invalid line review. `build_packet` freezes each round's review packet from the reviewed step's receipt and session records (candidate workspace version, recorded changed files or `unknown`, reviewer role/plan/no-edits, digest); the engine refuses `flow.review_stale_candidate` when the workspace differs from that candidate before or after the review, reports a change list cut by session meta as incomplete (or unknown without a recorded `delta_changed_total`), and, when the candidate version is unknown or outside a git work tree, marks the binding unenforced and refuses an independent review with `flow.review_candidate_unknown` (#362). `review_evidence.py` (#421) adds the real loader outcome for each changed `garuda.yaml` or `.agent/agents/` / `.garuda/agents/` definition (bounded: loaded with config digest, project-supplied keys and withheld untrusted values, or the loader refusal; `not-loaded` for a nested `garuda.yaml`, `shadowed` with the winning path for an outranked definition), parsing only; its `complete` follows the change list's own completeness, so a cut or unknown change list never yields a complete config block. A `parallel` group (C.8b) runs every member at once on one detached A.5 snapshot repository, never the workspace: native members run `readonly`, external ones must be `readonly` roles whose Docker confinement is preflighted before any member launches, and the source and snapshot must both be unchanged afterwards. `packaged.py` (C.6b) ships `plan-only`, `pair` and `plan-build-review` (scout, planner and reviewer steps `no-edits`), lets a same-name configured flow replace one, and lists the roles a flow needs when some are missing. `launch.py` starts native steps through
 `run_agent_task` and ACP steps through `run_acp_task`, each borrowing the flow's
 lease. The engine's quota-recovery hooks capture settled review checkpoints,
 classify only proved Codex quota stops after child closure, and validate the

@@ -89,9 +89,11 @@ garuda run --resume retry-fix --as codex -t "Review what the last session change
     |---|---|
     | `--workspace DIR` | Workspace root (default: current directory). A missing path refuses with `workspace.missing`, a file with `workspace.not_directory` (exit 2) |
     | `--isolation MODE` | `shared` (default, unless garuda.yaml `sessions.isolation` sets another): edit the workspace; `worktree`: a linked Git worktree on branch `garuda/<session>` (merge it with `garuda sessions merge`); `auto`: a worktree only while another session edits. Uncommitted source changes are not carried over. Not confinement |
-    | `--workspace-kind KIND` | `local` (default), `sandbox`, `tmux`, `docker` or `remote`. ACP roles require `local`; the other kinds are for the native loop |
+    | `--workspace-kind KIND` | `local` (default), `sandbox`, `tmux`, `docker`, `remote` or `container`. ACP roles require `local`; the other kinds are for the native loop |
+    | `--container NAME_OR_ID` | With `--workspace-kind container` (required there, refused otherwise): the running container every native tool acts in. Garuda never creates, stops or removes it ([use case](../use-cases/change-code.md#work-inside-a-container-that-is-already-running)) |
+    | `--container-workdir PATH` | Absolute working directory inside `--container` (default: the image's `WORKDIR`, else `/`) |
     | `--docker-image IMAGE` | Container image for `docker` and `remote` (default `ubuntu:22.04`) |
-    | `--docker-host HOST` | Remote Docker daemon host (`DOCKER_HOST`) |
+    | `--docker-host HOST` | Remote Docker daemon host (`DOCKER_HOST`); also used by `container` |
     | `--docker-memory SIZE` | Container memory limit (default `2g`) |
     | `--docker-cpus N` | Container CPU limit (default `2`) |
     | `--no-network` | Disable container networking for `docker` and `remote` (default: bridged) |
@@ -166,7 +168,7 @@ garuda chat --agent plan --permission-mode readonly --with retry-fix
 |---|---|
 | `--model`, `--reasoning-model`, `--collection-model`, `--no-collection` | As for `garuda run` |
 | `--workspace DIR` | Workspace root (default `.`) |
-| `--workspace-kind KIND` | `local` (default), `sandbox`, `tmux`, `docker` or `remote` |
+| `--workspace-kind KIND` | `local` (default), `sandbox`, `tmux`, `docker` or `remote` (`container` is `garuda run` only) |
 | `--docker-image IMAGE`, `--docker-host HOST` | As for `garuda run` (default image `ubuntu:22.04`) |
 | `--agent NAME` | Agent (default `build`) |
 | `--agent-file PATH` | Chat with a definition file instead of a named agent |

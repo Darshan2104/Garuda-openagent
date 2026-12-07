@@ -240,6 +240,9 @@ class CompletionGateState:
     # Set once the gate has given up on the contract. Latched, so the run reports
     # the stall a single time instead of on every later attempt.
     contract_yielded: bool = False
+    # Set once the gate has refused a completion whose latest check predates an edit
+    # (#988). Latched: the refusal asks once, then a resubmission is judged as before.
+    stale_check_refused: bool = False
 
     def record_rejection(self, commands: list[str], feedback: str | None) -> None:
         """Record a rejection that actually judged the evidence.
@@ -332,6 +335,15 @@ UNRESOLVED_FAILURE_FEEDBACK = (
     "verification_commands. If the task only asks you to report or explain the failure, "
     "not to make it pass, call task_complete without verification_commands and say so in "
     "the summary; it is then recorded as no_evidence, not as a passed self-check."
+)
+
+STALE_CHECK_FEEDBACK = (
+    "Completion rejected: files were edited after the last check this run executed, and "
+    "the verification offered now runs no check, so nothing has tested the final state.\n"
+    "Last executed check (before the edit): `{command}`\n"
+    "Run it, or a check that covers the edit, again now and include it in "
+    "verification_commands. If the edit cannot affect any check, say why in the summary "
+    "and call task_complete again."
 )
 
 
@@ -541,6 +553,9 @@ class CompletionVerifier:
         unresolved = self._unresolved_failure(observed, config, latest_execution, checklist)
         if unresolved is not None:
             return unresolved
+        stale = self._stale_check(observed, config, latest_execution, checklist, gate)
+        if stale is not None:
+            return stale
 
         # Optional domain grader (research/coding/eval profiles plug in their own
         # correctness check without core knowing the benchmark). A returned
@@ -651,6 +666,45 @@ class CompletionVerifier:
             ),
             # Recorded without locking the command set out: the remedy may be the
             # command-free completion this feedback offers for report-only tasks.
+            commands_unexamined=True,
+        )
+
+    def _stale_check(
+        self,
+        observed: list[dict],
+        config: AgentConfig,
+        latest_execution: dict | None,
+        checklist: dict,
+        gate: CompletionGateState | None,
+    ) -> "VerificationResult | None":
+        """Refuse, once, a completion whose last check ran before the last edit (#988).
+
+        The verification commands offered at the gate run now, after every edit, so
+        a discriminating one among them already tests the final state. This covers
+        the rest: the run executed a check, then edited files with an edit tool, and
+        now offers no execution- or assertion-class command (or none at all). The
+        latest check then describes a workspace that no longer exists. Not for a
+        read-only run or under an authoritative grader. Refused once per run, so an
+        agent with a reason the edit cannot matter is never locked out.
+        """
+        if latest_execution is None or latest_execution.get("failed"):
+            return None
+        if not latest_execution.get("edited_after") or has_discriminating_evidence(observed):
+            return None
+        if getattr(config, "permission_mode", None) == "readonly":
+            return None
+        if self._has_authoritative_grader(config):
+            return None
+        if gate is None or gate.stale_check_refused:
+            return None
+        gate.stale_check_refused = True
+        checklist["checked_after_last_edit"] = False
+        return VerificationResult(
+            approved=False,
+            checklist=checklist,
+            evidence=observed,
+            feedback=STALE_CHECK_FEEDBACK.format(
+                command=str(latest_execution.get("command", ""))[:300]),
             commands_unexamined=True,
         )
 
