@@ -216,3 +216,44 @@ nav:
           - Issue enrichment and publishing: roadmap/2026-08-31-issue-enrichment-and-docs-publishing-design.md
       - Design records:
           - design/index.md
+          - Quota-aware workflow continuation: design/2026-10-24-quota-auto-resume-design.md
+          - Dashboard run extensions: design/2026-10-17-dashboard-run-extensions-design.md
+          - Dual-model delegation and routing: design/2026-09-14-dual-model-delegation-and-runtime-routing-design.md
+          - Pluggable terminal strategy: design/2026-09-28-pluggable-terminal-strategy-design.md
+          - Collection forced terminal submission: design/2026-09-29-collection-forced-terminal-submission-design.md
+          - Paired-trial report CLI: design/2026-09-29-paired-trial-report-cli-design.md
+          - Runtime session references: design/2026-09-29-runtime-session-ref-resolution-design.md
+          - Documentation refresh: design/2026-09-30-documentation-refresh-design.md
+          - Teams and sessions: design/2026-10-01-teams-and-sessions-design.md
+          - Agent definitions: design/2026-10-01-agent-definitions-design.md
+          - Flow verification ownership: design/2026-10-08-flow-verification-ownership-design.md
+          - Owned one-click flow starts: design/2026-10-08-owned-one-click-flow-starts-design.md
+      - Implementation plans:
+          - plans/index.md
+          - Quota-aware workflow continuation: plans/2026-10-24-quota-auto-resume-implementation.md
+          - Dashboard run extensions: plans/2026-10-17-dashboard-run-extensions-implementation.md
+          - Ready-to-use workflow scenarios: plans/2026-10-06-ready-to-use-workflow-scenarios.md
+          - Starter P0 contracts: plans/2026-10-07-starter-p0-contracts.md
+          - Owned acceptance runner: plans/2026-10-12-owned-acceptance-runner-implementation.md
+          - Owned role execution: plans/2026-10-12-owned-role-execution-implementation.md
+          - Owned flow verification: plans/2026-10-12-owned-flow-verification-implementation.md
+          - Dual-model delegation and routing: plans/2026-09-14-dual-model-delegation-and-runtime-routing-implementation.md
+          - Collection forced terminal submission: plans/2026-09-29-collection-forced-terminal-submission-implementation.md
+          - Paired-trial report CLI: plans/2026-09-29-paired-trial-report-cli-implementation.md
+          - Runtime session references: plans/2026-09-29-runtime-session-ref-resolution-implementation.md
+          - Documentation refresh: plans/2026-09-30-documentation-refresh-implementation.md
+          - Feature quality campaign: plans/2026-10-26-feature-quality-campaign.md
+          - GitHub Pages publishing: plans/2026-10-01-github-pages-implementation.md
+          - Teams and sessions: plans/2026-10-01-teams-and-sessions-implementation.md
+          - Agent definitions: plans/2026-10-01-agent-definitions-implementation.md
+      - Archive:
+          - archive/index.md
+          - October workflow review: archive/2026-10-26-workflow-review.md
+          - Agent feature study: archive/2026-10-26-agent-feature-study.md
+          - Existing feature comparison: archive/2026-10-26-existing-feature-comparison.md
+          - Harness RFC: archive/2026-07-02-GARUDA_OPEN_AGENT_RFC.md
+          - Configuration and scalability: archive/2026-07-08-CONFIG_SCALABILITY_PLAN.md
+          - Engineering plan: archive/2026-07-17-ENGINEERING_PLAN.md
+          - Module build phases: archive/2026-07-17-MODULES-build-phases.md
+          - Review findings: archive/2026-07-28-REVIEW_FINDINGS.md
+          - Security and correctness record: archive/2026-07-28-SECURITY_CORRECTNESS_TODO.md
