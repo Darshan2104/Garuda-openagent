@@ -60,6 +60,8 @@ VERSION = 1
 MAX_STEPS = 32
 MAX_PARALLEL_REVIEWERS = 16
 MAX_RETRIES = 10
+#: The longest ``flows.<name>.steps[].prompt`` (#980), in characters.
+STEP_PROMPT_MAX = 4_000
 MAX_CONSULTS = 100
 #: Bounds of `harnesses.<id>.handshake_timeout_sec`, the ACP startup deadline.
 MIN_HANDSHAKE_SEC = 5
@@ -90,7 +92,7 @@ ARTIFACTS = ("plan", "patch", "review", "findings", "notes", "summary")
 LEGACY_KEYS = ("runtimes", "disabled_runtimes", "runtime_refs", "routing", "models",
                "model_bindings", "model_bindings_default", "model_binding", "collection",
                "capacity", "agents", "hooks", "load_project_tools", "trust_project_hooks",
-               "mcp_merge")
+               "mcp_merge", "browser")
 
 USER, PROJECT, CLI, PACKAGE = "user-config", "trusted-project", "user-request", "package-default"
 
@@ -322,7 +324,7 @@ def _step(value, path) -> dict:
     if isinstance(value, dict) and "flow" in value:
         _fail(f"{path}.flow", "a step cannot be a flow (nested flows are not supported)")
     data = _mapping(value, path, ("id", "role", "parallel", "write_policy", "inputs", "outputs",
-                                  "retries", "review", "limits", "long_run"))
+                                  "retries", "review", "limits", "long_run", "prompt"))
     out: dict[str, Any] = {}
     if "id" in data:
         out["id"] = _name(data["id"], f"{path}.id")
@@ -355,6 +357,11 @@ def _step(value, path) -> dict:
             _fail(f"{path}.long_run", "a parallel group cannot run long; give a single role step "
                   "long_run")
         out["long_run"] = _long_run(data["long_run"], f"{path}.long_run")
+    if "prompt" in data:
+        if "parallel" in out:
+            _fail(f"{path}.prompt", "a parallel group cannot have a prompt; give each member "
+                  "its own role step, or put shared instructions in the task")
+        out["prompt"] = step_prompt(data["prompt"], f"{path}.prompt")
     if "review" in data:
         review = _mapping(data["review"], f"{path}.review",
                           ("by", "max_rounds", "independent", "gate"))
@@ -372,6 +379,31 @@ def _step(value, path) -> dict:
                 _fail(f"{path}.review.gate", "must be strict or labels")
             out["review"]["gate"] = review["gate"]
     return out
+
+
+def step_prompt(value, path) -> str:
+    """A step's own instructions (#980): operator text, sent unfenced after the task.
+
+    Stored stripped, and only when written, so a flow without it keeps its
+    definition digest. It may not look like Garuda's own prompt text: no line
+    may start with ``[garuda]`` and no ``fence=`` may appear, so it can neither
+    forge a ``[garuda]`` line nor pass for a fenced block (an input, a diff,
+    the review packet or findings). Control characters other than a newline or
+    a tab are refused.
+    """
+    if not isinstance(value, str) or not value.strip():
+        _fail(path, "must be a non-empty string")
+    text = value.strip()
+    if len(text) > STEP_PROMPT_MAX:
+        _fail(path, f"at most {STEP_PROMPT_MAX} characters (this one has {len(text)})")
+    if any(c not in "\n\t" and (ord(c) < 32 or 127 <= ord(c) < 160) for c in text):
+        _fail(path, "must not contain control characters other than newlines and tabs")
+    for number, line in enumerate(text.split("\n"), 1):
+        if line.lstrip().lower().startswith("[garuda]"):
+            _fail(path, f"line {number} starts with [garuda]; those lines are Garuda's own")
+    if "fence=" in text.lower():
+        _fail(path, "must not contain fence=; fenced blocks are Garuda's own")
+    return text
 
 
 def _limits(value, path) -> dict:
