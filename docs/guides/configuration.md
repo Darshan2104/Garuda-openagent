@@ -107,6 +107,14 @@ The optional collection model follows the same order with
 `--collection-model` and `GARUDA_COLLECTION_MODEL`. The `[garuda] reasoning=…`
 line at startup names the model and where it came from.
 
+A model you name is used exactly, even when it is the built-in default's own
+string: `--model openrouter/deepseek/deepseek-v4-flash-0731` beats your
+bindings and `GARUDA_MODEL`, and with no `OPENROUTER_API_KEY` it is refused
+rather than replaced by a local binding. Name no model to let the bindings
+decide. The SDK (`SoftwareAgent`, `Conversation`), `garuda serve` and
+`garuda web` (`--web-model`) follow the same rule: their model defaults to
+unset (`None`), not to the built-in.
+
 A model named by `--model`, a model environment variable, a role's `model_id`
 or the dashboard chat resolves through the `models:` aliases of your global
 `settings.yaml`: an alias name uses that alias, and a provider string equal to

@@ -99,10 +99,12 @@ async def test_the_env_var_overrides_the_default(tmp_path, monkeypatch):
 
 
 def test_server_and_sdk_agree_with_the_cli():
-    assert ServerConfig().model == DEFAULT_MODEL
+    """Unset is None everywhere, as the CLI flags are: the built-in is what resolution
+    falls back to, never a stand-in for "unspecified" (that masked an explicit choice)."""
+    assert ServerConfig().model is None
     for cls in (SoftwareAgent, Conversation):
         default = inspect.signature(cls.__init__).parameters["model"].default
-        assert default == DEFAULT_MODEL, f"{cls.__name__} disagrees"
+        assert default is None, f"{cls.__name__} disagrees"
 
 
 def test_the_default_model_asks_openrouter_for_its_real_cost():

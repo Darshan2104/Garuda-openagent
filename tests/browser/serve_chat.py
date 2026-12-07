@@ -54,13 +54,17 @@ class ArmedAskModel(ScriptModel):
         self._armed = False
         self._calls = 0
         self._delegating = False
+        self._markup_step = 0
 
     def arm(self, task="") -> None:
         self._armed = True
         self._delegating = "delegate-child-preview" in task
+        self._markup_step = 1 if "markup-check" in task else 0
 
     async def complete(self, messages, tools=None, temperature=None, max_tokens=None):
         self._calls += 1
+        if self._markup_step:
+            return self._markup_reply()
         if self._delegating:
             if self._armed:
                 self._armed = False
@@ -83,6 +87,26 @@ class ArmedAskModel(ScriptModel):
                 "summary": "Finished the requested build directory cleanup operation.",
             }),
         ])
+
+    def _markup_reply(self) -> ModelResponse:
+        """A local model's shape (seen live with Qwen on mlx_lm.server): thinking, then
+        whitespace as the text of every reply that only calls tools, then an answer that
+        names code in backticks (and markup that must stay literal)."""
+        self._armed = False
+        step, self._markup_step = self._markup_step, self._markup_step + 1
+        read = ToolCall(f"m{self._calls}", "read_file", {"path": "grounding/spec.txt"})
+        if step == 1:
+            return ModelResponse(content="\n\n", reasoning_content="I should read the spec first.",
+                                 tool_calls=[read])
+        if step == 2:
+            return ModelResponse(content="\n\n", tool_calls=[read])
+        self._markup_step = 0
+        return ModelResponse(
+            content="\n\n`calc.py` defines `add`; <b>not bold</b>.\n",
+            reasoning_content="Now I can answer.\n\n",
+            tool_calls=[ToolCall(f"mdone{self._calls}", "task_complete", {
+                "summary": "Explained that calc.py defines the add function for the user.",
+            })])
 
     async def stream(self, messages, tools=None, temperature=None, max_tokens=None):
         if self._delegating and any(m.role == "user" and "child-preview-task" in (m.content or "")
