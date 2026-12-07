@@ -536,6 +536,61 @@ attempt gets its task prompt again (after a usage-limit pause, with a note that
 it continues saved work); a [long step](#long-steps)'s new attempt also gets a
 brief of how far the earlier attempts got.
 
+### Step instructions
+
+Every step receives the flow's task (`-t`). To give a step its own job, set
+`prompt` on it in `garuda.yaml`; no separate agent definition is needed:
+
+```yaml
+flows:
+  todos:
+    description: Collect the TODOs, then summarize them
+    steps:
+      - id: collect
+        role: planner
+        outputs: [notes]
+        prompt: |
+          List every TODO comment in the repository, one per line, with its file.
+      - id: summarize
+        role: planner
+        inputs: [notes]
+        outputs: [summary]
+        prompt: Group the collected TODOs by theme, in at most ten lines.
+```
+
+```bash
+garuda flow run todos -t "Tidy up the TODO comments"
+```
+
+The step's prompt follows the task and the `[garuda]` line naming the step and
+its role (and the read-only preamble, for a step that must not edit),
+introduced by `[garuda] Instructions for this step, from the flow's
+configuration:`. It comes from your configuration, not from another step, so
+it is not fenced. It comes before any input, diff, findings or review packet.
+It applies on ACP and native roles, to writable, `no-edits` and `readonly`
+steps, to the terminal reviewer (whose review packet and its digest are
+unchanged: the reviewer's prompt sits outside the packet, and the reviewer does
+not see the reviewed step's prompt, so put review criteria in the reviewer
+step's own `prompt`), and the same text is sent on every retry, review round,
+`flow resume` and long-step session rotation. A resume reads the flow from
+`garuda.yaml` as it is then, as it does for every other step key; a checked
+flow refuses a resume whose flow definition changed.
+
+When the flow loads, `prompt` must be a non-empty string of at most 4,000
+characters (it is stored without leading and trailing blank space). A line
+starting with `[garuda]`, the text `fence=`, and control characters other than
+newlines and tabs are refused, so a step prompt can never pass for one of
+Garuda's own lines or for a fenced block. A parallel group cannot have a
+`prompt`; give each member its own role step instead. A step without `prompt`
+gets exactly the prompt it got before the key existed, and no packaged flow
+sets one.
+
+`garuda config show --flow NAME` prints each step's `prompt`. Each attempt's
+receipt records it in `measure.prompt.parts` as a `step_prompt` part, with
+its size (including its `[garuda]` line) and `digest` (`sha256:` of the
+text); `garuda flow show` prints the size and the start of the digest on the
+attempt's measure line.
+
 ### What passes between steps
 
 Steps hand each other typed **artifacts** (`plan`, `patch`, `review`,
