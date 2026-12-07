@@ -81,10 +81,8 @@ def refuse_unservable_options(runtime: str, *, model, agent, reasoning_model=Non
     """Refuse native-only options on a runtime that would ignore them."""
     if runtime == "native":
         return
-    from garuda.model.protocol import DEFAULT_MODEL
-
     ignored = []
-    if model is not None and not (isinstance(model, str) and model == DEFAULT_MODEL):
+    if model is not None:
         ignored.append("model")
     for name, value in (("reasoning_model", reasoning_model),
                         ("collection_model", collection_model),

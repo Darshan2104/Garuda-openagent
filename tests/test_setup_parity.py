@@ -250,7 +250,7 @@ async def test_agent_session_and_sdk_resolve_like_cli(tmp_path, monkeypatch):
 
     agent = SoftwareAgent(workspace=str(tmp_path))
     convo = agent.conversation()
-    assert convo._model_name == DEFAULT_MODEL
+    assert convo._model_name is None
     assert convo._reasoning_model is None
     await convo.close()
 

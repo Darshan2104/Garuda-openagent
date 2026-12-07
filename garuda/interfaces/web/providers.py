@@ -182,7 +182,6 @@ def native_models(*, default_model: str | None = None,
     from garuda.config.routing import load_global_orchestration
     from garuda.model.config import ConfigError, resolve_model_bindings
     from garuda.model.credentials import credential_status, endpoint_label
-    from garuda.model.protocol import DEFAULT_MODEL
 
     def row(spec, **extra) -> dict[str, Any]:
         status = credential_status(spec.model, api_base=spec.api_base, env=env)
@@ -196,7 +195,9 @@ def native_models(*, default_model: str | None = None,
     binding = orch.model_bindings.get(orch.default_binding)
     if binding is None and len(orch.model_bindings) == 1:
         binding = next(iter(orch.model_bindings.values()))
-    explicit = default_model if default_model and default_model != DEFAULT_MODEL else None
+    # `--web-model`, when set, is explicit like any named model: the built-in's own
+    # string included. Unset, the default is what the bindings resolve to.
+    explicit = default_model or None
     try:
         bindings, provenance = resolve_model_bindings(
             explicit_reasoning=explicit, no_collection=True, global_binding=binding,

@@ -10,7 +10,6 @@ from typing import TYPE_CHECKING, Any
 from garuda.core.events import EventStore
 from garuda.interfaces.runner import resolve_environment
 from garuda.interfaces.session import AgentSession
-from garuda.model.protocol import DEFAULT_MODEL
 from garuda.types import AgentResult
 from garuda.workspace.protocol import Environment
 from garuda.workspace.settlement import settle_task
@@ -31,7 +30,7 @@ class Conversation:
     def __init__(
         self,
         workspace: str | Path = ".",
-        model: str | object = DEFAULT_MODEL,
+        model: str | object | None = None,
         agent: str = "build",
         agents_dir: str | Path | None = None,
         mcp_config: str | None = None,
@@ -224,7 +223,7 @@ class Conversation:
             recorded["events_path"] = store.begin(
                 session.events.session_id,
                 task=task,
-                model=getattr(session.model, "model_name", str(self._model_name)),
+                model=getattr(session.model, "model_name", None) or str(self._model_name or "unknown"),
                 agent=session.profile.name,
                 workspace=path,
             )

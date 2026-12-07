@@ -661,6 +661,60 @@ with sync_playwright() as p:
     page.wait_for_selector(".chat-child-preview", state="detached", timeout=20_000)
     wait_until_idle(page)
 
+    # --- a tool-only reply draws no bubble; backticked code reads as code ------
+    # A local model's replies that only call tools carry "\n\n" as their text; each one drew
+    # an empty AGENT row. Its answer's `calc.py` showed literal backticks.
+    previous_turns = page.evaluate("STATE.chat.info.turns")
+    page.fill("#chat-task", "markup-check")
+    page.click("#chat-send")
+    page.wait_for_function("turns => STATE.chat.info.turns === turns + 1",
+                           arg=previous_turns, timeout=10_000)
+    blank_previews = page.evaluate("""async () => {
+        let blank = 0;
+        for (let i = 0; i < 40; i++) {
+            const pre = document.querySelector('.chat-preview pre');
+            if (pre && !pre.textContent.trim()) blank++;
+            if (Array.from(document.querySelectorAll('#chat-rows .chat-agent pre'))
+                    .some(p => p.textContent.includes('defines'))) break;
+            await new Promise(r => setTimeout(r, 150));
+        }
+        return blank;
+    }""")
+    text_contains(page, "#chat-rows", "defines")
+    wait_until_idle(page)
+    rows = page.evaluate("""() => {
+        const all = Array.from(document.querySelectorAll('#chat-rows .chat-row')).map(row => ({
+            kind: row.querySelector('.chat-who').textContent,
+            text: row.querySelector('pre').textContent,
+            code: Array.from(row.querySelectorAll('pre code')).map(c => c.textContent),
+            bold: !!row.querySelector('pre b'),
+        }));
+        const start = all.map(r => r.kind === 'you' && r.text.includes('markup-check')).lastIndexOf(true);
+        return all.slice(start + 1);
+    }""")
+    print("\nmarkup turn rows:", [(r["kind"], r["text"][:40]) for r in rows])
+    empty = [r["kind"] for r in rows if r["kind"] in ("agent", "thinking") and not r["text"].strip()]
+    if empty:
+        problems.append(f"a reply with no text drew empty rows: {empty}")
+    if blank_previews:
+        problems.append(f"a whitespace-only stream drew an empty 'writing…' bubble ({blank_previews} polls)")
+    answers = [r for r in rows if r["kind"] == "agent"]
+    if [r["kind"] for r in rows].count("tool") != 2 or [r["kind"] for r in rows].count("thinking") != 2:
+        problems.append(f"tool or thinking rows were lost with the empty ones: {[r['kind'] for r in rows]}")
+    if len(answers) != 1:
+        problems.append(f"the markup turn drew {len(answers)} AGENT rows, expected its one answer")
+    if answers:
+        answer = answers[-1]
+        if answer["code"] != ["calc.py", "add"]:
+            problems.append(f"backticked spans were not rendered as code: {answer['code']} in {answer['text']!r}")
+        if "`" in answer["text"]:
+            problems.append(f"literal backticks shown in the answer: {answer['text']!r}")
+        if answer["bold"] or "<b>not bold</b>" not in answer["text"]:
+            problems.append(f"markup in the answer was interpreted, not shown literally: {answer['text']!r}")
+        if answer["text"] != answer["text"].lstrip("\n"):
+            problems.append("the answer kept the model's leading blank lines")
+    page.screenshot(path=f"{SHOTS}/chat-markup.png", full_page=True)
+
     # --- narrow screen, both themes -------------------------------------------
     narrow(page, "chat")
 

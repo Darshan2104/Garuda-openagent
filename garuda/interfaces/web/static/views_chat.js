@@ -941,8 +941,13 @@ function ingestChatEvent(chat, event) {
   var payload = event.payload || {};
   chat.lastEvent = event.timestamp;
   if (event.type === "model_response") {
-    if (payload.reasoning) appendChatRow(chat, "thinking", payload.reasoning);
-    if (payload.content) appendChatRow(chat, "agent", payload.content);
+    // A reply that only calls tools often carries whitespace as its text (a local
+    // model's "\n\n" after its thinking): that is no message, so it gets no bubble.
+    // The event keeps it verbatim; only the transcript row is skipped or trimmed.
+    var thinking = chatProse(payload.reasoning);
+    var answer = chatProse(payload.content);
+    if (thinking) appendChatRow(chat, "thinking", thinking);
+    if (answer) appendChatRow(chat, "agent", answer);
   } else if (event.type === "tool_call") {
     appendChatRow(chat, "tool", payload.name + " " + JSON.stringify(payload.arguments || {}),
                   false, payload.name);
@@ -979,6 +984,12 @@ function ingestChatEvent(chat, event) {
     }
   }
   if (chat.rows.length > CHAT_MAX_ROWS) chat.rows = chat.rows.slice(-CHAT_MAX_ROWS);
+}
+
+/* Model text as a transcript shows it: leading blank lines and trailing whitespace
+ * dropped (a first line's own indentation kept), so whitespace alone is "". */
+function chatProse(value) {
+  return String(value || "").replace(/^(?:[ \t]*\r?\n)+/, "").replace(/\s+$/, "");
 }
 
 /* One short line, credentials removed: a provider's error text is its own. */
@@ -1019,11 +1030,14 @@ function appendChatRow(chat, kind, text, isError, toolName) {
 }
 
 function chatRowHtml(row) {
+  var text = fmt.truncate(row.text, 4000);
   return (
     '<div class="chat-row chat-' + row.kind + (row.family ? " f-" + row.family : "") + '">' +
     '<span class="chat-who">' + esc(row.kind) + "</span>" +
     "<pre" + (row.error ? ' class="out-err"' : "") + ">" +
-    esc(fmt.truncate(row.text, 4000)) + "</pre></div>"
+    // The agent's prose names files and symbols in backticks: escaped first, then each
+    // `span` reads as code (`codeText`). Tool output and arguments stay verbatim.
+    (row.kind === "agent" ? codeText(text) : esc(text)) + "</pre></div>"
   );
 }
 
@@ -1071,7 +1085,7 @@ function renderChatLog() {
       Number(item.depth) + ' · writing…</summary><pre>' + esc(item.text) + '</pre></details>';
   }).join("") + (preview
     ? '<div class="chat-row chat-agent chat-preview"><span class="chat-who">writing…</span><pre>' +
-      esc(preview.text) + '</pre></div>' : "");
+      codeText(preview.text) + '</pre></div>' : "");
   if (liveHtml !== chat.liveHtml) {
     liveNode.innerHTML = liveHtml;
     chat.liveHtml = liveHtml;
