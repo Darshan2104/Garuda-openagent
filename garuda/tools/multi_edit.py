@@ -10,7 +10,13 @@ workspace backend's write guarantees. It reuses the same layered matcher as `edi
 too.
 """
 
-from garuda.tools.edit import _first_diff, _snippet_around, resolve_edit
+from garuda.tools.edit import (
+    UndecodableText,
+    _first_diff,
+    _snippet_around,
+    read_editable_text,
+    resolve_edit,
+)
 from garuda.tools.protocol import ToolContext, ToolEffect
 from garuda.tools.source_version import contract_option, precondition_error
 from garuda.types import ToolResult
@@ -84,7 +90,9 @@ class MultiEditTool:
             )
 
         try:
-            content = await env.read_file(path)
+            content = await read_editable_text(env, path)
+        except UndecodableText as exc:
+            return ToolResult(tool_call_id="", content=str(exc), is_error=True)
         except (FileNotFoundError, IsADirectoryError, OSError) as exc:
             return ToolResult(
                 tool_call_id="",

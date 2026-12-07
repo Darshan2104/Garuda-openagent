@@ -282,7 +282,8 @@ fastest way to learn the system.
    ACP role planning uses `agents/role_agent.py::bind` for definitions from the
    role or an explicit CLI selection. Queue admission also uses this binding
    and checks the admitted definition digest again before execution.
-3. **Environment** — `workspace/factory.py` picks local, Docker, remote, or tmux.
+3. **Environment** — `workspace/factory.py` picks local, Docker, remote, tmux,
+   or an attached running container (kind `container`, never owned).
    Everything the agent runs goes through the `Environment` protocol
    (`workspace/protocol.py`), which is what makes the same loop work in a
    container and on the host.
@@ -291,6 +292,12 @@ fastest way to learn the system.
    collaborators assembled by `core/run_state.py::prepare_run` — `run_state.py`
    (setup and carried state), `steering.py` (what the harness tells the model
    between turns), `tool_runner.py` (executing calls), `completion.py` (the gate).
+   Stuck runs escalate rather than only nudge: `repeat_guard.py` names a call
+   that keeps failing identically, then refuses it before execution (only when a
+   repeat cannot change the outcome; time- or state-dependent calls are only
+   steered), then winds
+   the run down (`repeated_failure`); `steering.py` does the same for responses
+   that call no tool (`no_tool_calls`), through the ordinary final-turn path.
    `core/rigorous.py` wraps the whole thing with plan/execute/critic when the mode
    asks for it. The packaged read-only planner selects from the caller's
    admitted tool instances and enforces the caller's permissions, tool-effect
@@ -949,7 +956,12 @@ fastest way to learn the system.
 6. **Context** — `context/manager.py` holds the conversation; `shaper.py` caps
    output, `condenser.py` compacts when the window fills, `summarizer.py` produces
    the summaries. Compacted history is archived to session buffers
-   (`core/buffer.py`), not destroyed.
+   (`core/buffer.py`), not destroyed. The window comes from the agent definition
+   or, unset, from the model's metadata (`window.py`); the prune and summarize
+   thresholds are fractions of it. `prepare_run` leaves out built-in tools the
+   posture cannot use (`contract` without the acceptance contract, the
+   `buffer_*` readers without a buffer), so their schemas are not sent on every
+   call; subagents still delegate from the full set.
    New buffer captures become discoverable only after a complete UTF-8 write
    and atomic replacement; interrupted staging files stay out of discovery.
    Publication validates and holds no-follow descriptors for the selected session,

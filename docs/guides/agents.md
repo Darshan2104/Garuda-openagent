@@ -99,14 +99,61 @@ the effective value of each.
 | | `tools.tmux`, `tools.marker_polling` | Terminal tool behaviour |
 | Permissions | `permissions.mode` | `readonly`, `smart`, `auto` or `yolo` |
 | | `permissions.rules.tools`, `.paths`, `.bash` | Allow, ask and deny rules |
-| Context | `context.max_tokens`, `context.summarize_after_tokens`, `context.reserved_output_tokens`, `context.safety_margin_tokens` | The context budget |
+| Context | `context.max_tokens`, `context.summarize_when_free_below_tokens`, `context.reserved_output_tokens`, `context.safety_margin_tokens` | The context budget ([below](#context-budget)) |
 | | `context.max_tool_output_bytes`, `context.min_tool_output_bytes` | Tool output size (defaults 16384 and 2048 bytes; larger output is spilled to the session buffer) |
 | | `context.condenser` | `microcompact`, `recent_window` or `summarizing` |
 | | `context.request_preflight`, `context.adaptive_output`, `context.working_state_card`, `context.three_step_summary` | Context management switches |
 | Limits | `limits.max_turns`, `limits.deadline_sec` | Turn and wall-clock budgets |
+| | `limits.repeat_failure_steer_after`, `limits.repeat_failure_block_after`, `limits.repeat_failure_stop_after` | [Repeated-failure guard](../use-cases/change-code.md#stop-a-run-repeating-the-same-failing-call): steer after 3 identical failures (default), refuse the call once it has failed identically 4 times, wind the run down after 5 refused attempts. `0` turns a step off |
+| | `limits.no_tool_stop_after` | Wind the run down after this many responses in a row that call no tool (default 5; `0` never). A specific note replaces the plain reminder from the 3rd. Applies only where a tool-free response does not already end the run |
 | Completion | `completion.mode`, `completion.verifier`, `completion.acceptance_contract` | When work counts as done |
 | Workspace | `workspace.kind`, `workspace.docker.image`, `.network`, `.memory`, `.cpus` | Where commands run. `.memory` (a size such as `512m` or `2g`) and `.cpus` only narrow the limits you grant; an empty or `0` memory size, which Docker would read as no limit, is refused with `agent.invalid_value` |
 | Output | `output.schema` | A JSON Schema the final result must match ([below](#structured-output)) |
+
+### Context budget
+
+- `context.max_tokens` is the context window. Leave it unset and the window
+  comes from the model's own metadata (litellm's `max_input_tokens`), capped
+  at 200,000 tokens (a smaller window is used as is, never raised), or 128,000
+  when the model is unknown. A value you
+  set always wins and is not clamped. Above 200k a long run carries every
+  token on every call, and compaction only starts paying for itself past
+  about 150k, so going higher is your choice to make explicitly. Each `budget`
+  event records the window and where it came from (`context_window_source`:
+  `config`, `model` or `default`).
+- With a derived window, the output reserve is capped so at least half the
+  window stays for the prompt: the 16k default would otherwise take half of a
+  32k local model. The output requested from the model is capped the same way:
+  `model.max_output_tokens: 20000` on a 32k model requests 14,384 tokens (half
+  the window less the 2,000 safety margin), and a warning says so once.
+- `context.summarize_when_free_below_tokens` summarizes once **free** prompt
+  tokens fall below the value. `context.summarize_after_tokens` is the older
+  name for the same setting and still works; it does not mean "after this
+  many tokens". Set one of them, not both. Unset, the threshold is 7% of the
+  prompt capacity (at least 2,000 tokens): about 7.7k free on a 128k window,
+  12.7k on 200k, and 2k on 32k. A value you set is checked against the real
+  window at run time and clamped to half the prompt capacity, with a warning:
+  `8000` on a 16k model would otherwise equal the whole 8k capacity and
+  summarize on every turn.
+- On a small window the fixed prompt can fill most of the capacity on its own
+  (the `build` agent's system prompt and tool schemas are about 6.6k tokens),
+  so usage sits past the 92% critical mark that normally lets `microcompact`
+  summarize again right away. After its first summary it then summarizes again
+  only when about 2,000 tokens of history (or a twentieth of the capacity) lie
+  outside the system prompt, the task and the recent turns, or after the usual
+  growth of eight messages; `summarizing` skips a summary that would drop no
+  history. A warning says once when the fixed prompt passes 75% of the
+  capacity.
+- Old tool output is pruned at 75% of the prompt capacity, before any
+  summary. Both thresholds are fractions of the window, so they scale with it.
+  Summarizing is a late guard on purpose: cache reads make a long context cheap
+  to carry, and a summary rebuild rewrites the whole cached history.
+
+| Window | Prompt capacity | Prune at | Summarize when free below |
+|---|---|---|---|
+| 32k (derived) | 16k | 12k | 2k |
+| 128k | 110k | 82.5k | 7.7k |
+| 200k | 182k | 136.5k | 12.7k |
 
 Recognised but not supported yet: `write_policy` (set it on a
 [role](configuration.md#roles-and-flows-garudayaml) instead) and `hooks.*`

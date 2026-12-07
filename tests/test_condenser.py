@@ -249,6 +249,10 @@ async def test_compaction_splits_inherited_inputs_and_carries_summary_without_ca
     # Remove the raw inherited recent window by moving it to a current-only
     # recent window before this second compaction; only the old summary is dropped.
     cx.messages = [m for m in rebuilt if m is not retained] + [Message(role=Role.ASSISTANT, content="CURRENT later")]
+    # As after real growth: a critical re-summary straight after the first one
+    # must drop real history (test_context_window), which is not what this checks.
+    if incremental:
+        condenser._last_summary_len = 0
     second = await condenser.condense(cx)
     assert any(m is summary for m in second)
     assert len(calls) == 3 * responses_per_segment

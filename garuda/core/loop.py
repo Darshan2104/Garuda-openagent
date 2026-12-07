@@ -373,14 +373,18 @@ class DefaultAgent:
         tools = state.tools_schema if tools is None else tools
         gate = state.config.spend_gate
         reservation = None
-        max_tokens = state.config.max_tokens
+        # Never more output than the context reserved: prompt budget plus output
+        # requested must fit the window (a derived window may shrink the reserve
+        # below an explicit max_output_tokens).
+        max_tokens = state.context.output_ceiling(state.config.max_tokens)
         if gate is not None:
             # Prompt as the context gauge measures it, plus the requested output
             # ceiling. A refusal raises before anything is sent.
             if gate.max_tokens is not None:
                 reservation = await accounting.admit_call(
                     gate, "main", model, messages, tools=tools,
-                    max_tokens=reserved_output_tokens(state.config),
+                    max_tokens=min(reserved_output_tokens(state.config),
+                                   state.context.reserved_output_tokens),
                     shrink_output=True,
                 )
                 max_tokens = reservation.output_tokens
@@ -576,8 +580,14 @@ class DefaultAgent:
                         EventType.SESSION_END, {"success": True, "turns": turn}
                     )
                 return state.bare_result(True, state.final_message, turn)
-            state.context.append(Message(role=Role.USER, content=CONTINUE_NUDGE))
+            # Counted: a model that keeps answering without a tool call gets a
+            # specific note, then the run winds down (Steering.note_no_tool_response).
+            empty = not (response.content or "").strip()
+            note = state.steering.note_no_tool_response(empty, state.events, turn)
+            state.context.append(Message(role=Role.USER, content=note))
             return None
+
+        state.steering.note_tool_response()
 
         try:
             if self._is_parallel_batch(response.tool_calls):
@@ -829,6 +839,7 @@ class DefaultAgent:
             had_success=not tool_result.is_error,
             events=state.events,
             turn=turn,
+            failure=_failure_line(call, tool_result) if tool_result.is_error else None,
         )
         if state.advisor is not None:
             if not tool_result.is_error and (
@@ -941,7 +952,8 @@ class DefaultAgent:
         exceeded" — after the forced final turn it usually holds the best answer the
         run produced, and discarding it loses work that was actually done.
         """
-        reason = "deadline" if state.steering.deadline_exceeded() else "max_turns"
+        reason = state.steering.stop_reason or (
+            "deadline" if state.steering.deadline_exceeded() else "max_turns")
         turns = min(turn, state.config.max_turns)
         if state.emit_session_events:
             state.events.append(
@@ -960,6 +972,14 @@ class DefaultAgent:
             or "Budget exhausted before the task was verified.",
             turns,
         )
+
+
+def _failure_line(call, tool_result) -> str:
+    """``call: error`` on one line, for the escalated failure-streak steer."""
+    from garuda.core.action_memo import call_label
+    from garuda.core.repeat_guard import error_summary
+
+    return f"{call_label(call, limit=120)}: {error_summary(tool_result.content, limit=160)}"
 
 
 def _record_system_digest(state, messages) -> None:

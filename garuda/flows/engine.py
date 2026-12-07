@@ -550,7 +550,9 @@ def owned_resume_check(store, flow_session: str, meta: dict, *, now: float | Non
     ``garuda flow resume`` would continue for the same kind of flow qualifies:
     a checked flow needs its resume checkpoint (a resumable checked stop before
     its checks began); a flow without checks needs a stop in
-    :data:`RESUMABLE_CHECKED_STOPS` or an interruption between steps. Running,
+    :data:`RESUMABLE_CHECKED_STOPS`, its stopped step's settled refusal
+    (:func:`_stopped_on_settled_refusal`, as a checked flow's checkpoint accepts)
+    or an interruption between steps. Running,
     completed, quarantined and unsettled (launched, never receipted) states
     refuse; nothing is written to make a state resumable. Returns the checked
     flow's original check request, or ``None`` for a flow without checks.
@@ -664,10 +666,30 @@ def owned_resume_check(store, flow_session: str, meta: dict, *, now: float | Non
                 "resumes); start a new flow")
         return request
     if state == "stopped" and stop.get("code") not in RESUMABLE_CHECKED_STOPS:
-        raise FlowStopped("flow.stop_not_resumable",
-                          f"the flow stopped with {stop.get('code')}, which is not resumable; "
-                          "start a new flow")
+        try:
+            settled = _stopped_on_settled_refusal(store, flow_session, stop)
+        except (OSError, ValueError) as exc:
+            raise FlowStopped("flow.verification_reconciliation_required",
+                              "the flow's step records are unreadable; it is never resumed") from exc
+        if not settled:
+            raise FlowStopped("flow.stop_not_resumable",
+                              f"the flow stopped with {stop.get('code')}, which is not resumable; "
+                              "start a new flow")
     return None
+
+
+def _stopped_on_settled_refusal(store, flow_session: str, stop: dict) -> bool:
+    """The flow's recorded stop is its stopped step's settled refusal (#738), read only.
+
+    Proved from the step's latest receipt (:func:`_settled_refusal`, with the same
+    code), never from the recorded stop code or its ``refused`` mark alone: a role
+    or :data:`PARENT_REFUSALS` code the step did not settle on is not resumable.
+    """
+    step, code = stop.get("step"), stop.get("code")
+    if not isinstance(step, str) or not isinstance(code, str):
+        return False
+    rows = [row for row in receipts(store, flow_session) if row.get("step") == step]
+    return bool(rows) and _settled_refusal(rows[-1]) and rows[-1]["stop"].get("code") == code
 
 
 def refuse_live_flow(leases, flow_session: str) -> None:
@@ -2021,6 +2043,7 @@ class FlowRunner:
                 "status": "failed", "state": finished(success=False),
                 **({"flow_resume_checkpoint": checkpoint} if checkpoint is not None else {}),
                 "flow_stop": {"code": failure.code, "step": failure.step, "message": str(failure),
+                              **({"refused": True} if failure.settled_refusal else {}),
                               **({"cause": failure.cause} if failure.cause else {})}})
             if refusal is not None:
                 raise refusal from refusal.__cause__
@@ -2453,8 +2476,9 @@ class FlowRunner:
             ref = next(art.ArtifactRef.from_dict(o) for o in receipt["outputs"]
                        if o["type"] == "review")
             try:
-                parsed = rv.parse(art.load(self.dir, ref,
-                                           workspace_version=await self._version_for_flow()))
+                parsed = rv.gate(rv.parse(art.load(
+                    self.dir, ref, workspace_version=await self._version_for_flow())),
+                    spec.get("gate", rv.DEFAULT_GATE))
             except (rv.ReviewInvalid, art.ArtifactError) as exc:
                 raise FlowStopped("flow.review_invalid", str(exc), step=terminal["id"]) from exc
             candidate = packet["candidate"]["workspace_version"]
@@ -2468,7 +2492,10 @@ class FlowRunner:
                             "packet_digest": packet["digest"],
                             "candidate": memory.candidate_record(packet),
                             **({"structured": parsed.structured}
-                               if parsed.structured is not None else {})})
+                               if parsed.structured is not None else {}),
+                            **({"requirements": [list(r) for r in parsed.requirements]}
+                               if parsed.requirements else {}),
+                            **({"gate": parsed.gated} if parsed.gated else {})})
             independence = self._independence(step, terminal, done, spec, reviewed_plan,
                                               receipt)
             if independence["policy"] == "required" and independence["decision"] != "independent":

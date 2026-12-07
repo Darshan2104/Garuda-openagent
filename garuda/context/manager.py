@@ -21,6 +21,12 @@ from garuda.context.shaper import (
     shape_observation,
     shape_observation_evidence,
 )
+from garuda.context.window import (
+    derived_reserve,
+    explicit_summarize_ceiling,
+    resolve_context_window,
+    summarize_free_threshold,
+)
 from garuda.model.protocol import Model, count_request_tokens, estimate_tools_tokens
 from garuda.types import Message, Role
 
@@ -28,6 +34,10 @@ if TYPE_CHECKING:
     from garuda.core.buffer import ToolOutputBuffer
 
 logger = logging.getLogger(__name__)
+
+# Warn once when the part of the prompt compaction cannot touch already takes
+# this share of the prompt capacity.
+_CRITICAL_OVERHEAD_FRACTION = 0.75
 
 # A vision model bills an image by its tiled area, which cannot be recovered from a
 # data URI without decoding it. A flat, deliberately generous figure: overestimating
@@ -275,8 +285,8 @@ class ContextManager:
         self,
         model: Model,
         max_output_bytes: int = DEFAULT_MAX_OUTPUT_BYTES,
-        proactive_threshold: int = 8000,
-        max_context_tokens: int = 128_000,
+        proactive_threshold: int | None = 8000,
+        max_context_tokens: int | None = 128_000,
         enable_three_step_summary: bool = True,
         task: str = "",
         keep_recent_turns: int = 12,
@@ -290,8 +300,13 @@ class ContextManager:
     ):
         self._model = model
         self._max_output_bytes = max_output_bytes
+        # None derives each from what the run actually has: the window from the
+        # model's metadata (context/window.py), the summarize threshold as a share
+        # of the resulting capacity. An int is an explicit choice and is used as is.
         self._proactive_threshold = proactive_threshold
-        self._max_context_tokens = max_context_tokens
+        window = resolve_context_window(max_context_tokens, getattr(model, "model_name", None))
+        self._max_context_tokens = window.tokens
+        self._window_source = window.source
         self._enable_three_step_summary = enable_three_step_summary
         self._task = task
         self._keep_recent_turns = keep_recent_turns
@@ -303,11 +318,25 @@ class ContextManager:
         # window puts the run at "90% full" exactly when a long answer overflows it.
         # Both default to 0 so a bare ContextManager behaves as it always has —
         # callers that know the run's shape (prepare_run) pass real figures.
-        self._reserved_output_tokens = max(0, reserved_output_tokens)
         self._safety_margin_tokens = max(0, safety_margin_tokens)
+        # What the run asked to reserve (an explicit max_output_tokens, a thinking
+        # budget, or the default), kept so output_ceiling can tell when the derived
+        # window shrank it and the request has to shrink with it.
+        self._requested_output_tokens = max(0, reserved_output_tokens)
+        self._output_clamp_logged = False
+        self._reserved_output_tokens = derived_reserve(
+            window, self._requested_output_tokens, self._safety_margin_tokens)
+        self._overhead_warned = False
         self._tools_schema = tools_schema
         self._tool_tokens: int | None = None
         self._adaptive_output = adaptive_output
+        if (proactive_threshold is not None
+                and proactive_threshold > explicit_summarize_ceiling(self.capacity())):
+            logger.warning(
+                "context.summarize_when_free_below_tokens %d is more than half the prompt "
+                "capacity (%d of a %d-token window); using %d so the condenser does not "
+                "summarize on every turn", proactive_threshold, self.capacity(),
+                self._max_context_tokens, explicit_summarize_ceiling(self.capacity()))
         self._min_output_bytes = max(1, min(min_output_bytes, max_output_bytes))
         self._state_provider = None
         # Token accounting is anchor + delta, never a full recount per query.
@@ -600,6 +629,12 @@ class ContextManager:
             adaptive_output=self._adaptive_output,
             min_output_bytes=self._min_output_bytes,
         )
+        # The window was resolved once, here; the child reports the same origin.
+        forked._window_source = self._window_source
+        # The parent's reserve is already the clamped one; keep the original ask so
+        # the child still clamps a request above it.
+        forked._requested_output_tokens = self._requested_output_tokens
+        forked._output_clamp_logged = self._output_clamp_logged
         if mode == FORK_FULL:
             forked._messages = deepcopy(self._messages)
         elif mode == FORK_BRIEF:
@@ -735,6 +770,72 @@ class ContextManager:
             - self._safety_margin_tokens,
         )
 
+    @property
+    def context_window(self) -> int:
+        return self._max_context_tokens
+
+    @property
+    def context_window_source(self) -> str:
+        """``config``, ``model`` or ``default``: where the window came from."""
+        return self._window_source
+
+    @property
+    def reserved_output_tokens(self) -> int:
+        return self._reserved_output_tokens
+
+    def output_ceiling(self, requested: int | None) -> int | None:
+        """The ``max_tokens`` to send, so prompt plus output fit the window.
+
+        The prompt is budgeted against ``window - reserve - margin``. Requesting
+        more output than the reserve would let a full prompt plus a long answer
+        exceed the window, which the provider rejects; so a request above the
+        reserve is clamped to it. When the derived window shrank the reserve below
+        what the run asked for and nothing explicit is requested, the reserve is
+        sent rather than letting the provider's default ceiling apply. Logged
+        once per context.
+        """
+        reserve = self._reserved_output_tokens
+        shrunk = reserve < self._requested_output_tokens
+        if requested is None:
+            return reserve if shrunk else None
+        if requested <= reserve:
+            return requested
+        if not self._output_clamp_logged:
+            self._output_clamp_logged = True
+            logger.warning(
+                "Requested output of %d tokens does not fit the %d-token context window "
+                "(%s) alongside the prompt budget; requesting %d", requested,
+                self._max_context_tokens, self._window_source, reserve)
+        return reserve
+
+    def fixed_overhead_tokens(self) -> int:
+        """Tokens no compaction can remove: system prompt, task and tool schemas.
+
+        A local estimate (chars / 4), so asking costs no tokenizer pass.
+        """
+        fixed = [m for m in self._messages[:2] if m.role in (Role.SYSTEM, Role.USER)]
+        return sum(len(m.content or "") for m in fixed) // 4 + self.tool_schema_tokens()
+
+    def _warn_fixed_overhead(self) -> None:
+        """Say once when the fixed prompt alone nearly fills the capacity."""
+        if self._overhead_warned or not self._messages:
+            return
+        self._overhead_warned = True
+        try:
+            fixed = self.fixed_overhead_tokens()
+        except Exception:
+            return
+        if fixed >= self.capacity() * _CRITICAL_OVERHEAD_FRACTION:
+            logger.warning(
+                "The system prompt, task and tool schemas take about %d of the %d prompt "
+                "tokens a %d-token window leaves; compaction cannot remove them. Use a "
+                "model with a larger window, set context.max_tokens, or narrow the tools.",
+                fixed, self.capacity(), self._max_context_tokens)
+
+    def summarize_threshold(self) -> int:
+        """Free prompt tokens below which the condenser may summarize."""
+        return summarize_free_threshold(self._proactive_threshold, self.capacity())
+
     def usage_fraction(self) -> float:
         if self._max_context_tokens <= 0:
             return 0.0
@@ -750,6 +851,8 @@ class ContextManager:
             "reserved_output_tokens": self._reserved_output_tokens,
             "safety_margin_tokens": self._safety_margin_tokens,
             "max_context_tokens": self._max_context_tokens,
+            "context_window_source": self._window_source,
+            "summarize_free_below_tokens": self.summarize_threshold(),
             "capacity_tokens": capacity,
             "fraction": round(used / capacity, 4),
             "provider_anchored": self._anchor_from_provider,
@@ -758,6 +861,7 @@ class ContextManager:
 
     async def maybe_summarize(self) -> bool:
         """Ask the condenser whether/how to shrink history; apply if it does."""
+        self._warn_fixed_overhead()
         cx = CondenserContext(
             messages=self._messages,
             model=self._model,
@@ -766,7 +870,7 @@ class ContextManager:
             # Usable capacity, not the raw window: a condenser deciding "how much
             # room is left" must not count room reserved for the response.
             max_context_tokens=self.capacity(),
-            proactive_threshold=self._proactive_threshold,
+            proactive_threshold=self.summarize_threshold(),
             keep_recent_turns=self._keep_recent_turns,
             enable_three_step_summary=self._enable_three_step_summary,
             buffer=self._buffer,
@@ -833,8 +937,9 @@ class ContextManager:
             task=self._task,
             # Beyond every trigger fraction and below every free-token threshold.
             used_tokens=self.capacity() * 2,
+            forced=True,
             max_context_tokens=self.capacity(),
-            proactive_threshold=self._proactive_threshold,
+            proactive_threshold=self.summarize_threshold(),
             keep_recent_turns=self._keep_recent_turns,
             enable_three_step_summary=self._enable_three_step_summary,
             buffer=self._buffer,

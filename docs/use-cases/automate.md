@@ -888,17 +888,37 @@ asyncio.run(wait_for_server())
 
 `task_output` with `wait_seconds` returns as soon as the task exits, as soon as
 output written since the last read matches the optional `until` regex, or when
-the wait runs out. The first line after the status says which (`exited`,
-`matched` or `timeout`, also in `metadata["wait"]["reason"]`), and the body is
-only the output new since the previous read, cut to `tail_bytes`. One wait
-lasts at most 300 seconds and at most `command_budget_fraction` (default half)
-of the run's remaining wall-clock time, so it never outlasts the run; cancelling
-the run interrupts it. Without `wait_seconds` the tool returns the ordinary
-output tail at once, as before.
+the wait runs out. The first line after the status says which, also in
+`metadata["wait"]["reason"]`:
+
+- `exited`: the task finished.
+- `matched`: new output matched `until`; the matching text is in the summary and
+  in `metadata["wait"]["match"]`, even when more output followed it.
+- `ended_unsettled`: the task's processes are gone but its output capture never
+  confirmed completion (for example the capture monitor was killed). No more
+  output can arrive, so the wait stops; the output may be incomplete.
+- `until_failed`: the `until` search could not run, for example a backtracking
+  pattern used more than 2 s of CPU in one probe.
+- `timeout`: the wait ran out; the summary states the task's real state.
+
+`until` is searched over every byte written since the call started, exactly
+once, in bounded chunks (with an overlap, so a match across a chunk edge is
+found), however much output arrives between probes. The regex runs in the probe
+process under a CPU timer, never on the agent's event loop. `until` given without
+`wait_seconds` waits up to 60 seconds rather than being ignored.
+
+The body is only the output new since the previous read, cut to `tail_bytes`.
+One wait lasts at most 300 seconds and at most `command_budget_fraction`
+(default half) of the run's remaining wall-clock time, so it never outlasts the
+run; cancelling the run interrupts it. Without `wait_seconds` or `until` the tool
+returns the ordinary output tail at once, as before.
 
 A foreground `bash` call that is only `sleep N`, or `sleep N` followed by one
 simple check such as `cat log`, with N of 10 seconds or more, gets a short
-`[hint]` pointing at this pattern. It is advice; the command still runs.
+`[hint]` pointing at this pattern when `bash_background` is usable (offered to
+the agent and not on the bubblewrap backend, where it always refuses). If the
+command's timeout cut the sleep short, the hint says so. It is advice; the
+command still runs.
 
 ## Next steps
 

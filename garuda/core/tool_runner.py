@@ -26,6 +26,7 @@ from garuda.core.events import EventStore, EventType
 from garuda.core.evidence import is_discriminating
 from garuda.core.metrics import RunMetrics, stopwatch
 from garuda.core.permissions import PermissionEngine
+from garuda.core.repeat_guard import RepeatFailureGuard
 from garuda.core.side_effects import SideEffectLedger
 from garuda.core.spend import SpendLimitExceeded, describe_refusal
 from garuda.plugins.hooks import HookRegistry
@@ -141,6 +142,9 @@ class ToolRunner:
     # and every error, so it is where checks and failures get recorded.
     state: WorkingState | None = None
     reminders: ReminderObserver | None = None
+    # Escalation for a call that keeps failing identically (core/repeat_guard.py).
+    # Shared with the run's Steering, which owns the stop it may request.
+    repeat_guard: RepeatFailureGuard | None = None
 
     def _cell_scope(self) -> dict | None:
         scope = _cell_provenance.get()
@@ -322,8 +326,15 @@ class ToolRunner:
         converts ordinary tool exceptions into error results. Workspace loss and
         spend refusals escape to the loop's terminal paths.
         """
+        # Checked before execution, so a known deterministic failure costs nothing
+        # to refuse. The refusal then flows through the ordinary result path
+        # (events, hooks, transcript) exactly like an executed call's error.
+        # A nested call carries its code cell's id: within one cell a fingerprint
+        # counts once and is never refused, so one retry loop cannot trip a refusal.
+        cell = (self._cell_scope() or {}).get("cell_id")
+        blocked = self.repeat_guard.check(call, cell) if self.repeat_guard is not None else None
         with stopwatch() as elapsed:
-            result = await self.execute(call)
+            result = blocked if blocked is not None else await self.execute(call)
             if result.is_error and "artifact_capture" not in (result.metadata or {}):
                 # Lookup/argument failures and caught exceptions may return before
                 # ordinary tool shaping. Their text is observation, never legacy
@@ -333,6 +344,8 @@ class ToolRunner:
                 result.metadata["artifact_capture"] = capture
         if self.metrics is not None:
             self.metrics.note_tool(elapsed[0], result.is_error)
+        if self.repeat_guard is not None:
+            self.repeat_guard.observe(call, result, cell)
         return result, elapsed[0]
 
     def record(

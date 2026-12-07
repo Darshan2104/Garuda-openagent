@@ -4,6 +4,7 @@ command timeouts that keep their partial output."""
 import asyncio
 import os
 import shutil
+import signal
 import sys
 import time
 from pathlib import Path
@@ -143,6 +144,128 @@ async def test_invalid_until_regex_is_an_error(local):
         await _cleanup(ctx)
 
 
+async def test_until_match_is_found_behind_a_flood_of_later_output(local):
+    """The ready line is followed by far more than one tail's worth of output
+    before the first probe; the match must still be found."""
+    ctx = ToolContext(session_id="wait-flood")
+    try:
+        flood = background.MAX_OUTPUT_BYTES * 6
+        task_id = await _start(
+            f"echo SERVER-READY port 9; head -c {flood} /dev/zero | tr '\\0' x; echo; sleep 30",
+            local, ctx)
+        await asyncio.sleep(0.5)  # everything is written before the wait begins
+        started = time.monotonic()
+        result = await TaskOutputTool().execute(
+            {"task_id": task_id, "wait_seconds": 20, "until": r"SERVER-READY port \d"}, local, ctx)
+        assert time.monotonic() - started < 10
+        assert result.metadata["wait"]["reason"] == "matched", result.content
+        assert "SERVER-READY port 9" in result.metadata["wait"]["match"]
+        assert "SERVER-READY port 9" in result.content.split("--- new output", 1)[0]
+    finally:
+        await _cleanup(ctx)
+
+
+async def test_until_match_straddling_a_scan_chunk_is_found(local):
+    ctx = ToolContext(session_id="wait-straddle")
+    try:
+        # 65533 filler bytes put "READY" across the reader's 64 KiB chunk edge,
+        # and the 200 KB after it keep it out of any tail.
+        task_id = await _start(
+            "head -c 65533 /dev/zero | tr '\\0' x; printf READY; "
+            "head -c 200000 /dev/zero | tr '\\0' y; sleep 30", local, ctx)
+        await asyncio.sleep(0.5)
+        result = await TaskOutputTool().execute(
+            {"task_id": task_id, "wait_seconds": 20, "until": "xREADYy"}, local, ctx)
+        assert result.metadata["wait"]["reason"] == "matched", result.content
+    finally:
+        await _cleanup(ctx)
+
+
+async def test_until_scans_each_new_byte_across_calls(local):
+    """A wait that times out leaves read_offset at the end; the next wait only
+    looks at what arrives after it, and finds a match written then."""
+    ctx = ToolContext(session_id="wait-resume")
+    try:
+        task_id = await _start("echo early; sleep 1.5; echo LATE-MARK; sleep 30", local, ctx)
+        first = await TaskOutputTool().execute(
+            {"task_id": task_id, "wait_seconds": 0.5, "until": "LATE-MARK|early"}, local, ctx)
+        assert first.metadata["wait"]["reason"] == "matched"
+        assert "early" in first.metadata["wait"]["match"]
+        second = await TaskOutputTool().execute(
+            {"task_id": task_id, "wait_seconds": 10, "until": "LATE-MARK|early"}, local, ctx)
+        assert second.metadata["wait"]["reason"] == "matched", second.content
+        assert "LATE-MARK" in second.metadata["wait"]["match"]
+    finally:
+        await _cleanup(ctx)
+
+
+async def test_wait_ends_at_once_when_the_task_is_gone_without_a_receipt(local):
+    """Kill the capture monitor itself: its group is gone but no completion
+    receipt was written. The wait must end and say so, not report running."""
+    ctx = ToolContext(session_id="wait-unsettled")
+    try:
+        task_id = await _start("echo before-kill; sleep 30", local, ctx)
+        await asyncio.sleep(0.4)
+        task = background._TASKS[(ctx.session_id, task_id)]
+        os.killpg(int(task.pid), signal.SIGKILL)
+        await task.process.wait()  # reap, so the group stops answering
+        started = time.monotonic()
+        result = await TaskOutputTool().execute(
+            {"task_id": task_id, "wait_seconds": 30, "until": "never"}, local, ctx)
+        assert time.monotonic() - started < 5
+        assert result.metadata["wait"]["reason"] == "ended_unsettled", result.content
+        assert "still running" not in result.content
+        assert "never confirmed completion" in result.content
+        assert "before-kill" in result.content
+        plain = await TaskOutputTool().execute({"task_id": task_id}, local, ctx)
+        assert "still running" not in plain.content and "gone without a completion record" in plain.content
+    finally:
+        await _cleanup(ctx)
+
+
+async def test_backtracking_until_pattern_fails_fast_without_blocking_the_loop(local, monkeypatch):
+    monkeypatch.setattr(background, "UNTIL_REGEX_LIMIT_SEC", 0.5)
+    ctx = ToolContext(session_id="wait-redos")
+    try:
+        task_id = await _start("printf 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaab\\n'; sleep 30", local, ctx)
+        await asyncio.sleep(0.4)
+        ticks = 0
+
+        async def heartbeat():
+            nonlocal ticks
+            while True:
+                await asyncio.sleep(0.05)
+                ticks += 1
+
+        beat = asyncio.create_task(heartbeat())
+        started = time.monotonic()
+        try:
+            result = await TaskOutputTool().execute(
+                {"task_id": task_id, "wait_seconds": 30, "until": r"(a+)+$"}, local, ctx)
+        finally:
+            beat.cancel()
+        elapsed = time.monotonic() - started
+        assert elapsed < 8
+        assert ticks >= elapsed / 0.05 * 0.5  # the event loop kept running
+        assert result.metadata["wait"]["reason"] == "until_failed", result.content
+        assert "simpler pattern" in result.content
+    finally:
+        await _cleanup(ctx)
+
+
+async def test_until_without_wait_seconds_waits_by_default(local):
+    ctx = ToolContext(session_id="wait-default")
+    try:
+        task_id = await _start("sleep 0.5; echo UP; sleep 30", local, ctx)
+        result = await TaskOutputTool().execute({"task_id": task_id, "until": "UP"}, local, ctx)
+        wait = result.metadata["wait"]
+        assert wait["reason"] == "matched" and wait["defaulted"]
+        assert wait["requested_sec"] == background.DEFAULT_UNTIL_WAIT_SECONDS
+        assert "without wait_seconds" in result.content
+    finally:
+        await _cleanup(ctx)
+
+
 async def test_plain_read_keeps_full_tail(local):
     """Without wait_seconds the read is unchanged: the whole tail every time."""
     ctx = ToolContext(session_id="wait-compat")
@@ -203,6 +326,25 @@ async def test_bash_adds_background_hint_for_long_sleep():
     assert "[hint]" in result.content and "wait_seconds" in result.content
 
 
+async def test_bash_hint_absent_when_background_is_unsupported():
+    class _Bwrap(_StubEnv):
+        backend = "bwrap"
+
+    result = await BashTool().execute({"command": "sleep 60"}, _Bwrap(), ToolContext(session_id="hint"))
+    assert "[hint]" not in result.content
+
+
+async def test_bash_hint_reports_a_sleep_cut_short_by_its_timeout():
+    class _Killed:
+        async def execute(self, command, timeout=None, cwd=None):
+            return ExecResult(stdout="", stderr="timed out", exit_code=124, duration_ms=20_000)
+
+    result = await BashTool().execute(
+        {"command": "sleep 300 && cat out.log", "timeout": 20}, _Killed(), ToolContext(session_id="hint"))
+    assert "asked to sleep 300s" in result.content and "killed by its 20s timeout" in result.content
+    assert "slept 300s" not in result.content
+
+
 @pytest.mark.parametrize("command, removed", [
     ("sleep 2", frozenset()),
     ("pytest -q", frozenset()),
@@ -260,3 +402,21 @@ async def test_docker_client_backstop_keeps_partial_output(tmp_path, monkeypatch
     assert "partial-before-hang" in result.stdout
     assert "timed out after 0.5s" in result.stderr
     assert result.truncated
+
+
+async def test_docker_command_exiting_124_by_itself_is_not_a_timeout(tmp_path, monkeypatch):
+    """No coreutils needed: the fake client is the command, and it exits 124
+    (then 137) well inside its budget. Neither may be relabelled a timeout."""
+    from garuda.workspace.docker import DockerEnvironment
+
+    _fake_docker(tmp_path, monkeypatch, "print('own-output', flush=True)\nsys.exit(int(os.environ['CODE']))\n")
+    env = DockerEnvironment("box", workspace_root=str(tmp_path))
+    for code in (124, 137):
+        monkeypatch.setenv("CODE", str(code))
+        result = await env.execute("whatever", timeout=30)
+        assert result.exit_code == code
+        assert "own-output" in result.stdout
+        assert "timed out" not in result.stderr and not result.truncated
+    monkeypatch.setenv("CODE", "124")
+    unbounded = await env.execute("whatever", timeout=None)
+    assert unbounded.exit_code == 124 and not unbounded.truncated

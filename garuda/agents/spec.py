@@ -130,7 +130,10 @@ FIELDS: dict[str, Field] = {
     "hooks.session_end": _later("any", "agent hooks"),
     # context
     "context.max_tokens": _f("int", "max_context_tokens"),
+    # Summarize once FREE prompt tokens fall below this. The older name reads as
+    # "summarize after this many tokens", which is the opposite; it still works.
     "context.summarize_after_tokens": _f("int", "proactive_summarize_threshold"),
+    "context.summarize_when_free_below_tokens": _f("int", "proactive_summarize_threshold"),
     "context.max_tool_output_bytes": _f("int", "max_output_bytes"),
     "context.min_tool_output_bytes": _f("int", "min_output_bytes"),
     "context.reserved_output_tokens": _f("int", "reserved_output_tokens"),
@@ -144,6 +147,10 @@ FIELDS: dict[str, Field] = {
     # limits
     "limits.max_turns": _f("int", "max_turns"),
     "limits.deadline_sec": _f("number", "deadline_sec", nullable=True),
+    "limits.repeat_failure_steer_after": _f("int", "repeat_failure_steer_after"),
+    "limits.repeat_failure_block_after": _f("int", "repeat_failure_block_after"),
+    "limits.repeat_failure_stop_after": _f("int", "repeat_failure_stop_after"),
+    "limits.no_tool_stop_after": _f("int", "no_tool_stop_after"),
     # completion
     "completion.mode": _f("str", "mode"),
     "completion.acceptance_contract": _f("bool", "enable_acceptance_contract", nullable=True),
@@ -158,6 +165,18 @@ FIELDS: dict[str, Field] = {
     # output
     "output.schema": _f("str", None, nullable=True),  # compiled by agents/output_schema.py
 }
+
+#: Paths that spell the same field. The last is canonical (and what ``LEGACY``
+#: maps to); a file may set one of them, and a later file in an ``extends`` chain
+#: setting either replaces the other.
+SUMMARIZE_PATHS = ("context.summarize_after_tokens", "context.summarize_when_free_below_tokens")
+ALIASED_PATHS = (SUMMARIZE_PATHS,)
+
+
+def alias_group(path: str) -> tuple[str, ...]:
+    """Every path that spells the same field as ``path`` (``()`` when unaliased)."""
+    return next((group for group in ALIASED_PATHS if path in group), ())
+
 
 #: Legacy profile key -> version 1 path. ``system_prompt`` and ``tools`` are special.
 LEGACY = {f.profile: path for path, f in FIELDS.items() if f.profile}
@@ -272,6 +291,12 @@ def validate(doc: dict, *, source: str = "") -> dict[str, Any]:
             raise AgentSpecError("agent.unknown_field", path, "is not a version 1 field",
                                  source=source)
         _check_value(path, field, value, source)
+    for group in ALIASED_PATHS:
+        both = [p for p in group if p in leaves]
+        if len(both) > 1:
+            raise AgentSpecError("agent.invalid_value", both[-1],
+                                 f"sets the same field as {both[0]}; use one of them",
+                                 source=source)
     return leaves
 
 

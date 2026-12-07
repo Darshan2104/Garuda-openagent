@@ -607,6 +607,40 @@ def build_tools_schema(tools: list[Tool]) -> list[dict]:
     ]
 
 
+def _drop_unusable_tools(tools: list[Tool], config: AgentConfig, buffer) -> list[Tool]:
+    """Leave out built-in tools that can only fail in this run's posture.
+
+    Every schema is sent on every call, so a tool the run cannot use costs its
+    schema in every request and invites a turn spent on an error:
+
+    * ``contract`` (about 2 KB of schema) resolves acceptance criteria, which
+      exist only when ``enable_acceptance_contract`` is on. Off, the completion
+      gate never binds a contract and the tool can only answer "no criteria".
+    * the ``buffer_*`` readers need the session buffer; without one
+      (``buffer_tool_output`` off and none inherited) nothing is ever spilled
+      to read back.
+
+    Matched by type, not name, so a caller's own tool that happens to share a
+    name is never removed. Order is preserved for a stable cached prefix.
+    """
+    from garuda.tools.buffer_tools import (
+        BufferGrepTool,
+        BufferListTool,
+        BufferQueryTool,
+        BufferSliceTool,
+    )
+    from garuda.tools.contract import ContractTool
+
+    unusable: tuple[type, ...] = ()
+    if not config.enable_acceptance_contract:
+        unusable += (ContractTool,)
+    if buffer is None:
+        unusable += (BufferGrepTool, BufferListTool, BufferQueryTool, BufferSliceTool)
+    if not unusable:
+        return tools
+    return [tool for tool in tools if not isinstance(tool, unusable)]
+
+
 def _filter_tools(tools: list[Tool], allowed_names: list[str]) -> list[Tool]:
     """Restrict the toolset to the profile's list, keeping what a run cannot work without."""
     allowed = set(allowed_names)
@@ -881,6 +915,11 @@ async def prepare_run(
 
         tools = [TaskCompleteTool.with_output(config.output_schema)
                  if type(t) is TaskCompleteTool else t for t in tools]
+    # Subagents delegate from the full set: a child's posture may differ (an eval
+    # child of an interactive parent needs `contract`), and its own prepare_run
+    # drops what it cannot use.
+    delegable = list(tools)
+    tools = _drop_unusable_tools(tools, config, buffer)
     tool_map = {tool.name: tool for tool in tools}
     tools_schema = build_tools_schema(tools)
     # Told to the context after dynamic tool insertion: a reused context has the
@@ -905,7 +944,7 @@ async def prepare_run(
             approval_handler=permissions.approval_handler,
             hooks=hooks,
             parent_permissions=permissions,
-            parent_tools=list(tools),
+            parent_tools=delegable,
             allowed=config.subagents,
             notes=notes_ledger,
             depth=config.delegation_depth + 1,
@@ -1018,6 +1057,7 @@ async def prepare_run(
             max_turns=config.max_turns,
             started_at=started_at,
             deadline_at=deadline_at,
+            no_tool_stop_after=max(0, int(config.no_tool_stop_after)),
         ),
         memo=memo,
         ledger=ledger,
@@ -1036,6 +1076,7 @@ async def prepare_run(
         # which only exist once the run is assembled — and passing a callable keeps
         # garuda/context from having to import garuda/core to read them.
         context.set_state_provider(run_state.render_state_card)
+    _bind_repeat_guard(run_state, config, events, memo)
     if hooks.reminders.rules:
         from garuda.plugins.reminders import bind_reminders
 
@@ -1048,3 +1089,27 @@ async def prepare_run(
     if consult_context is not None:
         run_state_ref.append(run_state)  # the quiesce check and the source turn read it
     return run_state
+
+
+def _bind_repeat_guard(run_state, config, events, memo) -> None:
+    """Share one repeat guard between the runner (block) and steering (steer, stop)."""
+    from garuda.core.repeat_guard import RepeatFailureGuard
+
+    steer = max(0, int(config.repeat_failure_steer_after))
+    block = max(0, int(config.repeat_failure_block_after))
+    stop = max(0, int(config.repeat_failure_stop_after))
+    if not (steer or block):
+        return
+    guard = RepeatFailureGuard(
+        steer_after=steer,
+        block_after=block,
+        # Nothing to count toward a stop when nothing is ever blocked.
+        stop_after=stop if block else 0,
+        queue=run_state.steering.queue,
+        emit=lambda payload: events.append(EventType.REPEATED_FAILURE, payload),
+        volatile=lambda: memo.filesystem_is_volatile,
+        # The completion gate owns rejected submissions; never block one.
+        exempt=frozenset({"task_complete", getattr(run_state.terminal, "tool_name", "task_complete")}),
+    )
+    run_state.runner.repeat_guard = guard
+    run_state.steering.repeat_guard = guard

@@ -15,6 +15,11 @@ for the workspace remains whose executor is not proved gone; a record whose
 executor is proved gone is removed then. Proof is a positive "no such session
 / container" answer from the recorded server; anything else (the tool is
 missing, the server cannot be reached, an unknown answer) is not proof.
+
+An *attached* container (kind ``container``, ``owned: False``) is recorded the
+same way, but Garuda never removes it: its record is proved stale when the
+container is gone, replaced, stopped or restarted, and its stop hint never
+suggests removing it.
 """
 
 from __future__ import annotations
@@ -188,6 +193,40 @@ def _tmux_servers() -> list[int] | None:
     return found
 
 
+def _docker_argv(record: dict) -> list[str]:
+    argv = ["docker"]
+    host = record.get("docker_host")
+    if host:
+        argv += ["-H", host]
+    context = record.get("docker_context")
+    if context and not host:
+        argv += ["--context", context]
+    return argv
+
+
+def _attached_gone(record: dict, name: str) -> tuple[bool, str]:
+    """An attached container (``garuda.workspace.attached``) is never removed by
+    Garuda, so the proof is about the commands exec'd into it: they all ended
+    once the recorded container is gone, replaced, stopped or restarted."""
+    code, out = _probe([*_docker_argv(record), "inspect", "--type", "container", "--format",
+                        "{{.Id}} {{.State.Running}} {{.State.StartedAt}}", name])
+    if code is not None and code != 0 and _DOCKER_GONE.search(out):
+        return True, "docker reports no such container"
+    if code != 0:
+        return False, f"docker could not confirm the attached container's state ({out[:200] or code})"
+    fields = out.strip().split()
+    if len(fields) != 3:
+        return False, f"unreadable docker inspect answer ({out[:200]})"
+    container_id, running, started_at = fields
+    if record.get("container_id") and container_id != record["container_id"]:
+        return True, "the attached container was replaced"
+    if running != "true":
+        return True, "the attached container is stopped"
+    if record.get("started_at") and started_at != record["started_at"]:
+        return True, "the attached container was restarted"
+    return False, "the attached container still runs and commands exec'd into it may too"
+
+
 def executor_gone(record: dict) -> tuple[bool, str]:
     """``(True, why)`` only when the recorded executor is proved gone."""
     kind, name = record.get("kind"), record.get("name")
@@ -215,15 +254,10 @@ def executor_gone(record: dict) -> tuple[bool, str]:
                 return False, (f"its socket does not answer, but tmux server process(es) "
                                f"{', '.join(map(str, servers))} still run")
         return False, f"tmux could not confirm the session is gone ({out[:200] or code})"
+    if kind == "container":
+        return _attached_gone(record, name)
     if kind in ("docker", "remote"):
-        argv = ["docker"]
-        host = record.get("docker_host")
-        if host:
-            argv += ["-H", host]
-        context = record.get("docker_context")
-        if context and not host:
-            argv += ["--context", context]
-        code, out = _probe([*argv, "inspect", "--type", "container", "--format",
+        code, out = _probe([*_docker_argv(record), "inspect", "--type", "container", "--format",
                             "{{.State.Status}}", name])
         if code == 0:
             return False, f"the container still exists (state {out.strip()[:40] or 'unknown'})"
@@ -240,6 +274,10 @@ def stop_hint(record: dict | None, path: Path) -> str:
     if record.get("kind") == "tmux":
         socket = record.get("socket") or default_tmux_socket()
         return f"stop it with `tmux -S {shlex.quote(str(socket))} kill-session -t {shlex.quote('=' + name)}`"
+    if record.get("kind") == "container" or record.get("owned") is False:
+        from garuda.workspace.attached import attached_stop_hint
+
+        return f"{attached_stop_hint(record)} {path}"
     if record.get("kind") in ("docker", "remote"):
         host = record.get("docker_host")
         prefix = f"docker -H {shlex.quote(host)}" if host else "docker"

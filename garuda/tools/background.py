@@ -44,6 +44,12 @@ MAX_WAIT_SECONDS = 300.0
 # once, then back off so a long wait costs a probe every few seconds at most.
 _WAIT_FIRST_POLL_SEC = 0.2
 _WAIT_MAX_POLL_SEC = 2.0
+# `until` without wait_seconds would otherwise be ignored; wait this long instead.
+DEFAULT_UNTIL_WAIT_SECONDS = 60.0
+# CPU time one probe may spend matching `until`. The regex runs in the probe
+# subprocess (never on the event loop) under a timer, so a backtracking pattern
+# costs at most this long and is reported instead of stalling the run.
+UNTIL_REGEX_LIMIT_SEC = 2.0
 
 # The capture owner remains alive until all inherited stdout handles close.
 # Launcher exit alone says nothing about a descendant still holding the pipe.
@@ -84,7 +90,53 @@ os.replace(temporary, sys.argv[2], src_dir_fd=directory, dst_dir_fd=directory)
 raise SystemExit(code)
 """
 
-_CAPTURE_READ = r"""import hashlib, json, os, re, stat, sys, time
+_CAPTURE_READ = r"""import hashlib, json, os, re, signal, stat, sys, time
+
+SCAN_CHUNK = 65536
+SCAN_OVERLAP = 4096
+SCAN_MOST = 8 * 1024 * 1024
+
+def scan(fd, start, end, pattern, limit_sec):
+    # Search log bytes [start, end) for an `until` regex in bounded windows: each
+    # window is the tail of the previous one (cut to a line start) plus one new
+    # chunk, so a match straddling a chunk edge is still seen and memory stays
+    # bounded. A timer bounds a pathological (backtracking) pattern.
+    try:
+        compiled = re.compile(pattern)
+    except (re.error, RecursionError, OverflowError) as exc:
+        return {'error': 'invalid regex: ' + str(exc), 'scanned': start}
+    def expire(signum, frame):
+        raise TimeoutError
+    previous = signal.signal(signal.SIGALRM, expire)
+    signal.setitimer(signal.ITIMER_REAL, limit_sec)
+    carry = b''
+    position = start
+    stop = min(end, start + SCAN_MOST)
+    try:
+        while position < stop:
+            block = os.pread(fd, min(SCAN_CHUNK, stop - position), position)
+            if not block:
+                raise ValueError('capture log was truncated')
+            window = carry + block
+            position += len(block)
+            found = compiled.search(window.decode('utf-8', 'replace'))
+            if found:
+                text = found.string
+                first = max(text.rfind('\n', 0, found.start()) + 1, found.start() - 150)
+                last = text.find('\n', found.end())
+                last = len(text) if last < 0 else last
+                return {'scanned': position, 'resume': position,
+                        'match': text[first:min(last, found.end() + 150)][:400]}
+            carry = window[-SCAN_OVERLAP:]
+            cut = carry.find(b'\n')
+            if len(window) > SCAN_OVERLAP and 0 <= cut < len(carry) - 1:
+                carry = carry[cut + 1:]
+    except TimeoutError:
+        return {'error': 'timeout', 'scanned': position}
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, previous)
+    return {'scanned': position, 'resume': position - len(carry), 'match': None}
 
 def snapshot(info):
     return [info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns]
@@ -189,20 +241,26 @@ def read_capture():
                     raise ValueError('capture digest does not match its receipt')
                 if state == 'UNSETTLED':
                     state = 'EXITED'
-            return state, before.st_size, data
+            found = None
+            if len(sys.argv) > 8:
+                found = scan(fd, max(0, int(sys.argv[6])), before.st_size, sys.argv[7], float(sys.argv[8]))
+            return state, before.st_size, data, found
         finally:
             os.close(fd)
     finally:
         os.close(directory)
 
 try:
-    state, size, data = read_capture()
+    state, size, data, found = read_capture()
 except FileNotFoundError:
     sys.stdout.buffer.write(b'UNKNOWN\nMISSING\n')
 except (OSError, ValueError, TypeError, KeyError, UnicodeError, RecursionError):
     sys.stdout.buffer.write(b'UNKNOWN\nUNSAFE\n')
 else:
-    sys.stdout.buffer.write((state + '\nSIZE ' + str(size) + '\n').encode() + data)
+    header = state + '\nSIZE ' + str(size) + '\n'
+    if found is not None:
+        header += 'SCAN ' + json.dumps(found, sort_keys=True) + '\n'
+    sys.stdout.buffer.write(header.encode() + data)
 """
 
 _CAPTURE_LAUNCH = r"""import json, os, subprocess, sys
@@ -257,7 +315,10 @@ def _unsupported_backend(env: Environment) -> str | None:
     backend = getattr(env, "backend", None)
     if backend == "bwrap":
         return BWRAP_UNSUPPORTED
-    return None
+    # An environment that knows it cannot host one says why (an attached
+    # container without python3, which the launcher and reaper need).
+    reason = getattr(env, "background_unsupported", None)
+    return reason if isinstance(reason, str) and reason else None
 
 
 def _kill_process_group(pid: str, signal_name: str) -> str:
@@ -532,14 +593,14 @@ class TaskOutputTool:
                 "description": (
                     f"Block up to this many seconds (max {MAX_WAIT_SECONDS:.0f}, never past the "
                     "run's remaining time) for the task to exit or for `until` to match. "
-                    "Default 0: return at once."
+                    f"Default 0: return at once; {DEFAULT_UNTIL_WAIT_SECONDS:.0f} when `until` is given."
                 ),
             },
             "until": {
                 "type": "string",
                 "description": (
-                    "With wait_seconds: a Python regex. Return as soon as output written "
-                    "since the last read matches it (for example \"Listening on|ERROR\")."
+                    "A Python regex. Wait until output written since the last read matches "
+                    "it (for example \"Listening on|ERROR\"); every new byte is searched once."
                 ),
             },
         },
@@ -574,12 +635,13 @@ class TaskOutputTool:
                 )})
         binding = json.dumps([directory_identity, log_identity], separators=(",", ":"))
 
-        async def read(limit: int):
-            return _parse_probe(await env.execute(
-                f"{python} -c {shlex.quote(_CAPTURE_READ)} {shlex.quote(task.pid)} "
-                f"{shlex.quote(task.log_path)} {limit} {MAX_OUTPUT_BYTES} {shlex.quote(binding)}",
-                timeout=15.0,
-            ))
+        async def read(limit: int, scan_from: int | None = None, until: str | None = None):
+            command = (f"{python} -c {shlex.quote(_CAPTURE_READ)} {shlex.quote(task.pid)} "
+                       f"{shlex.quote(task.log_path)} {limit} {MAX_OUTPUT_BYTES} {shlex.quote(binding)}")
+            if until is not None:
+                # The regex runs in the probe process, never on this event loop.
+                command += f" {int(scan_from or 0)} {shlex.quote(until)} {UNTIL_REGEX_LIMIT_SEC}"
+            return _parse_probe(await env.execute(command, timeout=15.0))
 
         try:
             wait_seconds = float(arguments.get("wait_seconds") or 0)
@@ -588,21 +650,25 @@ class TaskOutputTool:
         if not wait_seconds > 0:  # also rejects NaN
             wait_seconds = 0.0
         pattern = None
-        if wait_seconds and arguments.get("until"):
+        defaulted = False
+        if arguments.get("until"):
             try:
                 pattern = re.compile(str(arguments["until"]))
-            except re.error as exc:
+            except (re.error, RecursionError, OverflowError) as exc:
                 return ToolResult(tool_call_id="", is_error=True,
                                   content=f"Invalid `until` regex: {exc}", metadata=_task_state(ctx))
+            if not wait_seconds:
+                # A pattern only means something while waiting; do not drop it.
+                wait_seconds, defaulted = DEFAULT_UNTIL_WAIT_SECONDS, True
         wait = None
         if wait_seconds:
             probe, status, size_line, output, wait = await _wait_for_task(
                 read, task, wait_seconds, pattern, ctx)
+            if defaulted:
+                wait["defaulted"] = True
         else:
             probe, status, size_line, output = await read(tail_bytes)
-        state = {"RUNNING": "still running", "EXITED": "exited"}.get(
-            status, "awaiting confirmed output settlement",
-        )
+        state = _STATE_TEXT.get(status, "in an unknown state (its process group could not be checked)")
         from garuda.core.artifact_read_model import source_capture
 
         if size_line in {"MISSING", "UNSAFE"}:
@@ -661,10 +727,21 @@ class TaskOutputTool:
                 count = f"{max(0, new_bytes)} bytes"
             content = (
                 f"Task {task.task_id} ({task.command}) is {state}.\n"
-                f"[wait] {_wait_summary(wait)}\n"
+                f"[wait] {_wait_summary(wait, state)}\n"
                 f"--- new output since last read ({count}) ---\n{output}"
             )
         return ToolResult(tool_call_id="", content=content, metadata=metadata)
+
+
+_STATE_TEXT = {
+    "RUNNING": "still running",
+    "EXITED": "exited",
+    # The process group is gone but the capture monitor never wrote its
+    # completion receipt (for example it was killed): nothing more will be
+    # written, and what was captured may be incomplete.
+    "UNSETTLED": ("gone without a completion record (its processes ended but the output "
+                  "capture never confirmed completion; the output may be incomplete)"),
+}
 
 
 def _parse_probe(probe):
@@ -673,6 +750,18 @@ def _parse_probe(probe):
     size_line = lines[1].strip() if len(lines) > 1 else "MISSING"
     output = lines[2] if len(lines) > 2 else ""
     return probe, status, size_line, output
+
+
+def _split_scan(output: str) -> tuple[dict | None, str]:
+    """Separate a probe's ``SCAN {json}`` line (present for `until` probes)."""
+    if not output.startswith("SCAN "):
+        return None, output
+    line, _, rest = output.partition("\n")
+    try:
+        found = json.loads(line.removeprefix("SCAN "))
+    except ValueError:
+        return None, rest
+    return (found if isinstance(found, dict) else None), rest
 
 
 def _probe_size(size_line: str) -> int | None:
@@ -718,56 +807,104 @@ def _wait_budget(requested: float, ctx: ToolContext) -> tuple[float, str | None]
 
 
 async def _wait_for_task(read, task: "BackgroundTask", requested: float, pattern, ctx: ToolContext):
-    """Probe a task until it exits, its new output matches, or the wait runs out.
+    """Probe a task until it ends, its new output matches, or the wait runs out.
 
     Every probe is an ordinary capture read, and the pause between probes is an
     ``asyncio.sleep``, so cancelling the run interrupts the wait at once.
+
+    With a pattern, each probe also searches the log from where the previous
+    probe stopped (keeping a small overlap so a match across a chunk edge is
+    seen), so every byte written since the call started is examined however
+    much arrives between probes. The search runs inside the probe process
+    under a CPU timer: a pathological regex fails the wait instead of
+    blocking the event loop.
     """
     budget, note = _wait_budget(requested, ctx)
     start = time.monotonic()
     end = start + budget
     interval = _WAIT_FIRST_POLL_SEC
-    since = task.read_offset
+    resume = task.read_offset
     reason = "timeout"
+    detail = None
     while True:
-        probe, status, size_line, output = await read(MAX_OUTPUT_BYTES)
+        if pattern is None:
+            probe, status, size_line, _ = await read(1)
+            found = None
+        else:
+            probe, status, size_line, rest = await read(1, resume, pattern.pattern)
+            found, _ = _split_scan(rest)
         if size_line in {"MISSING", "UNSAFE"}:
             reason = "unavailable"
             break
-        if status == "EXITED":
+        size = _probe_size(size_line)
+        behind = False
+        if pattern is not None:
+            if found is None:
+                reason, detail = "until_failed", (
+                    "the probe searching for `until` did not finish"
+                    + (f" (exit {probe.exit_code})" if probe.exit_code else ""))
+                break
+            if found.get("error"):
+                error = found["error"]
+                reason, detail = "until_failed", (
+                    f"matching `until` took over {UNTIL_REGEX_LIMIT_SEC:.0f}s of CPU in one probe; "
+                    "use a simpler pattern (avoid nested quantifiers such as (a+)+)"
+                    if error == "timeout" else str(error))
+                break
+            if found.get("match") is not None:
+                reason, detail = "matched", str(found["match"])
+                break
+            resume = int(found.get("resume", resume))
+            behind = size is not None and int(found.get("scanned", 0)) < size
+        if status == "EXITED" and not behind:
             reason = "exited"
             break
-        size = _probe_size(size_line)
-        if pattern is not None and size is not None and size > since:
-            if pattern.search(_byte_tail(output, size - since)):
-                reason = "matched"
-                break
+        if status == "UNSETTLED" and not behind:
+            # Nothing will write to the log again; waiting longer cannot help.
+            reason = "ended_unsettled"
+            break
         now = time.monotonic()
         if now >= end:
             break
+        if behind:
+            continue  # more unsearched output is already there: no pause
         await asyncio.sleep(min(interval, end - now))
         interval = min(_WAIT_MAX_POLL_SEC, interval * 1.5)
+    # One ordinary tail read for what the call returns.
+    probe, status, size_line, output = await read(MAX_OUTPUT_BYTES)
+    if reason == "timeout" and status in {"EXITED", "UNSETTLED"}:
+        reason = "exited" if status == "EXITED" else "ended_unsettled"
     wait = {"reason": reason, "waited_sec": round(time.monotonic() - start, 2),
             "requested_sec": requested, "budget_sec": round(budget, 2)}
     if note:
         wait["capped"] = note
     if pattern is not None:
         wait["until"] = pattern.pattern
+    if detail is not None:
+        wait["match" if reason == "matched" else "detail"] = detail
     return probe, status, size_line, output, wait
 
 
-def _wait_summary(wait: dict) -> str:
+def _wait_summary(wait: dict, state: str) -> str:
     waited = f"after {wait['waited_sec']:.1f}s"
     if wait["reason"] == "exited":
         text = f"Returned {waited}: the task exited."
+    elif wait["reason"] == "ended_unsettled":
+        text = (f"Returned {waited}: the task's processes are gone but its output capture never "
+                "confirmed completion (the capture monitor may have been killed), so no more "
+                "output will arrive and what is shown may be incomplete.")
     elif wait["reason"] == "matched":
-        text = f"Returned {waited}: new output matched until={wait['until']!r}."
+        text = f"Returned {waited}: new output matched until={wait['until']!r}: {wait['match']!r}."
+    elif wait["reason"] == "until_failed":
+        text = f"Returned {waited} without a result for until={wait['until']!r}: {wait['detail']}."
     elif wait["reason"] == "unavailable":
         text = f"Returned {waited}: the task output could not be read."
     else:
-        text = (f"Timed out {waited} with the task still running"
+        text = (f"Timed out {waited} with the task {state}"
                 + (f" and no match for until={wait['until']!r}" if "until" in wait else "")
                 + ". Call task_output again to keep waiting, or kill_task to stop it.")
+    if wait.get("defaulted"):
+        text += f" (`until` was given without wait_seconds, so it waited up to {DEFAULT_UNTIL_WAIT_SECONDS:.0f}s)"
     if "capped" in wait:
         text += f" (wait {wait['capped']})"
     return text

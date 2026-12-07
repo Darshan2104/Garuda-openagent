@@ -1,5 +1,6 @@
 from pathlib import Path
 
+from garuda.workspace.attached import AttachedContainerWorkspace
 from garuda.workspace.docker import DockerWorkspace
 from garuda.workspace.local import LocalEnvironment
 from garuda.workspace.protocol import Environment
@@ -11,7 +12,7 @@ from garuda.workspace.tmux import TmuxEnvironment
 #: Every workspace kind `create_workspace` accepts. Entry-point `choices` and
 #: the workspace-evidence classification (`garuda.workspace.evidence`) are
 #: tested against this set, so a new kind cannot ship unclassified.
-WORKSPACE_KINDS = ("local", "sandbox", "tmux", "docker", "remote")
+WORKSPACE_KINDS = ("local", "sandbox", "tmux", "docker", "remote", "container")
 
 
 class WorkspaceStartError(RuntimeError):
@@ -32,6 +33,22 @@ class WorkspaceStartError(RuntimeError):
         reason = " ".join(lines)[:400] or "no detail reported"
         super().__init__(f"{self.code}: {kind} workspace could not start {target}: {reason}")
         self.kind = kind
+
+
+def container_options_refusal(kind: str, container: str | None,
+                              container_workdir: str | None) -> str | None:
+    """Why the attach options do not fit ``kind``, or None. Checked by entry
+    points before a session exists, and again here."""
+    if kind == "container" and not (container or "").strip():
+        return ("workspace.container_required: --workspace-kind container needs "
+                "--container NAME_OR_ID (a running container to attach to)")
+    if kind != "container" and (container or container_workdir):
+        return (f"workspace.container_kind: --container/--container-workdir need "
+                f"--workspace-kind container, not {kind!r}")
+    if container_workdir is not None and not container_workdir.startswith("/"):
+        return (f"workspace.container_workdir: --container-workdir must be an absolute path "
+                f"inside the container; got {container_workdir!r}")
+    return None
 
 
 async def _start(workspace, kind: str, target: str):
@@ -58,8 +75,8 @@ def create_environment(
         return TmuxEnvironment(workspace_root=root)
     if kind == "docker":
         raise RuntimeError("Use create_workspace('docker') and workspace.get_environment()")
-    if kind == "remote":
-        raise RuntimeError("Use create_workspace('remote') and workspace.get_environment()")
+    if kind in ("remote", "container"):
+        raise RuntimeError(f"Use create_workspace({kind!r}) and workspace.get_environment()")
     raise ValueError(f"Unknown workspace kind: {kind}")
 
 
@@ -70,8 +87,19 @@ async def create_workspace(
     docker_host: str | None = None,
     sandbox_policy: SandboxPolicy | None = None,
     docker_limits: DockerLimits | None = None,
-) -> LocalEnvironment | SandboxEnvironment | TmuxEnvironment | DockerWorkspace | RemoteWorkspace:
+    container: str | None = None,
+    container_workdir: str | None = None,
+) -> (LocalEnvironment | SandboxEnvironment | TmuxEnvironment | DockerWorkspace | RemoteWorkspace
+      | AttachedContainerWorkspace):
+    """Build (and start) a workspace of ``kind``.
+
+    ``container``/``container_workdir`` name the running container and the
+    directory inside it for kind ``container``, which attaches and never owns.
+    """
     root = Path(workspace_root).resolve()
+    refusal = container_options_refusal(kind, container, container_workdir)
+    if refusal:
+        raise ValueError(refusal)
     if kind == "local":
         return LocalEnvironment(workspace_root=root)
     if kind == "sandbox":
@@ -87,4 +115,8 @@ async def create_workspace(
         )
         host = docker_host or "the DOCKER_HOST daemon"
         return await _start(workspace, kind, f"image {docker_image!r} on {host}")
+    if kind == "container":
+        workspace = AttachedContainerWorkspace(
+            root, container, workdir=container_workdir, docker_host=docker_host)
+        return await _start(workspace, kind, f"container {container!r}")
     raise ValueError(f"Unknown workspace kind: {kind}")
