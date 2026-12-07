@@ -357,6 +357,66 @@ Trusted global settings own runtime launch commands and routing policy. Project
 settings can refer to approved runtime IDs but can't define executable runtime
 commands.
 
+## The browser tool drives your real browser
+
+The optional `browser` tool (native agents only) talks to a local browser
+bridge such as Kimi WebBridge. The bridge controls **your own browser, signed in
+to your accounts**. Anything the agent does there, it does as you: it can read
+your mail, post, buy or delete. Pages are untrusted input, and a page can try
+to instruct the agent. Treat turning it on like handing over your logged-in
+laptop.
+
+- **Off by default.** Only the global settings file can turn it on (see
+  [the `browser` setting](../reference/configuration.md#browser-in-settingsyaml)),
+  and only an agent whose `tools` list names `browser` gets it. A project's
+  settings can't turn it on or change the address.
+- **Loopback only.** The bridge address must be `127.0.0.1`, `::1` or
+  `localhost`. Garuda talks to it without proxies or redirects.
+- **Read and act actions.** `navigate`, `read_page`, `snapshot`, `find`,
+  `wait`, `screenshot`, `list_tabs` and `scroll` only read. `scroll` is a fixed
+  snippet Garuda owns, not page code from the model. `click`, `fill`,
+  `send_keys`, `evaluate`, `upload`, `cdp` and `network` act. Any other action
+  is refused.
+
+| Permission mode | Read actions | Act actions |
+|---|---|---|
+| `readonly` | allowed | denied, even with a tool rule |
+| `smart` | allowed | ask; with nobody to approve (`garuda run`, flows) that is a refusal |
+| `auto`, `yolo` | allowed | allowed |
+
+- **Tool rules.** In an agent definition, `permissions.rules.tools` takes
+  `browser: allow|ask|deny` for every action and `browser:<action>` for one
+  action, which wins over `browser`. For example `browser:click: allow` lets a
+  `smart` agent click without asking, and `browser:evaluate: deny` refuses page
+  JavaScript even under `yolo`. A misspelt action refuses the definition.
+- **No-edits and readonly steps** get the read actions only. Read actions don't
+  write the workspace.
+- **Screenshots** go to a new private directory under the system temp
+  directory (`garuda-browser-*`, mode 0700), never to the workspace or a path
+  the model chooses. The result names the file. Garuda leaves the files there,
+  and they may show private pages, so delete them when you are done.
+  The bridge writes the file, so the path is on the bridge's machine. If Garuda
+  runs on another host and reaches the bridge through a reverse SSH tunnel, the
+  returned path does not exist on Garuda's host.
+- **Uploads** take files inside the workspace only, and `path_rules` screen them
+  as reads.
+- **Sessions.** Each Garuda session uses its own bridge session,
+  `garuda-<session id>`. The first page a run opens is always a new tab, so the
+  agent never takes over the tab you are using. When the run ends, Garuda
+  cleans up each bridge session it used. If the bridge reports tab-lifecycle
+  support (`capabilities.tab_lifecycle` in `/status`) and gave a `workId`,
+  Garuda calls `finish_browser_work`, which closes the tabs the run opened and
+  keeps borrowed and handoff tabs. Otherwise it calls `close_session`. Neither
+  closes a tab the agent did not open. Cleanup is best effort, with a short
+  timeout, and never fails the run.
+- **Results** are cut to `browser.max_output_bytes`, and secrets, cookies and
+  authorization headers are redacted like other tool output.
+- **Errors** are typed: `browser.daemon_unreachable` (the daemon isn't
+  running), `browser.extension_disconnected` (the browser extension isn't
+  connected), `browser.bridge_error` (the bridge refused the command),
+  `browser.timeout`, `browser.bad_reply` (something else answers on that
+  address) and `browser.invalid_arguments`.
+
 ## Dashboard and external runtimes
 
 The dashboard binds to loopback, uses a capability token, and picks workspaces

@@ -56,6 +56,7 @@ def _global_settings_diagnostics() -> list[Diagnostic]:
     from garuda.runtime.capacity import CapacityError, configured_ceiling
     from garuda.runtime.registry import RegistryError, parse_global_manifests
     from garuda.runtime.selection.scoring import parse_global_selection
+    from garuda.tools.browser import parse_browser_settings
 
     path = global_settings_path()
     source = f"global settings ({path})"
@@ -103,6 +104,7 @@ def _global_settings_diagnostics() -> list[Diagnostic]:
     check("disabled_runtimes", lambda: load_trusted_disabled(settings))
     for message in parse_language_servers(settings.get("language_servers"))[1]:
         problem("language_servers", message)
+    check("browser", lambda: parse_browser_settings(settings.get("browser")))
     # These loaders only construct rules and hook callbacks; they never fire
     # commands. Omit the workspace so project hooks/reminders are not loaded.
     check("reminders", lambda: load_reminders(strict=True))

@@ -504,9 +504,12 @@ def _check_options(options, where: str) -> None:
 
 
 def _check_tools(names, where: str) -> None:
+    from garuda.core.permissions import BROWSER_TOOL
     from garuda.tools.registry import list_tool_names
 
-    known = set(list_tool_names())
+    # `browser` is not a registry built-in: it exists only for a run whose global
+    # settings configure a bridge (#979), so naming it is valid either way.
+    known = {*list_tool_names(), BROWSER_TOOL}
     for name in names:
         if name not in known and not name.startswith("mcp__"):
             raise spec.AgentSpecError("agent.unknown_tool", "tools.add",

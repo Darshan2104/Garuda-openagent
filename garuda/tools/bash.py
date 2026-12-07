@@ -1,3 +1,4 @@
+import re
 import time
 import uuid
 
@@ -19,6 +20,38 @@ BUDGET_CAPPED_NOTE = (
     "because only {remaining:.0f}s of the run's wall-clock budget remain. A single command "
     "may not consume the rest of the run."
 )
+
+# A foreground `sleep` at least this long earns the background-wait hint.
+SLEEP_HINT_MIN_SEC = 10.0
+
+SLEEP_HINT_NOTE = (
+    "\n\n[hint] This command slept {seconds:.0f}s in the foreground. To wait for a job, start "
+    "it with bash_background and call task_output(task_id=..., wait_seconds=N, "
+    "until=\"<regex>\"): it returns as soon as the job exits or prints the pattern, in one call."
+)
+
+# `sleep N` alone, or followed by `&&` / `;` and one simple check. Anything with
+# a further separator, a loop, a subshell or a background `&` is left alone.
+_SLEEP_COMMAND = re.compile(
+    r"\s*sleep\s+(\d+(?:\.\d+)?)([smh]?)\s*(?:(?:&&|;)\s*([^;&|\n`$()<>]+(?:\|[^;&|\n`$()<>]+)?))?\s*;?\s*"
+)
+_SLEEP_UNITS = {"": 1.0, "s": 1.0, "m": 60.0, "h": 3600.0}
+
+
+def foreground_sleep_seconds(command: str) -> float | None:
+    """Seconds a command spends in a leading foreground ``sleep``, or None.
+
+    Conservative on purpose: only ``sleep N`` by itself, or followed by one
+    cheap check (``sleep 30 && cat log``, ``sleep 5; curl -s url | head``), is
+    recognised. Loops, compound commands and anything ambiguous return None.
+    """
+    match = _SLEEP_COMMAND.fullmatch(command)
+    if match is None:
+        return None
+    rest = (match.group(3) or "").strip()
+    if rest.split(" ", 1)[0] in {"sleep", "while", "until", "for", "if", "do", "then"}:
+        return None
+    return float(match.group(1)) * _SLEEP_UNITS[match.group(2)]
 
 
 def resolve_timeout(
@@ -145,6 +178,10 @@ class BashTool:
                 "environment_and_tool_output_clipped" if result.truncated
                 else "tool_output_option_clipped"
             )
+        slept = foreground_sleep_seconds(command)
+        if (slept is not None and slept >= SLEEP_HINT_MIN_SEC
+                and "bash_background" not in getattr(ctx, "removed_tools", ())):
+            output += SLEEP_HINT_NOTE.format(seconds=slept)
         if asked is not None:
             output += BUDGET_CAPPED_NOTE.format(
                 capped=effective, asked=asked, remaining=remaining or 0.0

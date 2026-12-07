@@ -196,13 +196,15 @@ function homeLiveText(live) {
 }
 
 /* The step sessions a running flow launched, nested under it (linked by their recorded
- * `flow_step`, or the flow's live view naming them), instead of rows of their own. */
+ * `flow_step`, or the flow's live view naming them), instead of rows of their own. A step
+ * with an approval waiting on you says "waiting", as Needs attention and Sessions do. */
 function homeChildrenHtml(children) {
   if (!children || !children.length) return "";
   return '<ul class="home-children">' + children.map(function (c) {
     var link = c.flow_step || {};
+    var label = listStateLabel(c);
     return '<li class="home-child" data-session="' + esc(c.session_id) + '">↳ ' + homeSessionLink(c) +
-      ' <span class="pill ' + (c.state && c.state.work === "working" ? "running" : "unknown") + '" data-state="' + esc(c.label) + '">' + esc(c.label) + "</span>" +
+      ' <span class="pill ' + (c.state && c.state.work === "working" ? "running" : "unknown") + '" data-state="' + esc(label) + '">' + esc(label) + "</span>" +
       ' <span class="stat-sub">' + (link.step ? "step " + esc(link.step) + (link.attempt ? " (attempt " + esc(link.attempt) + ")" : "") + " · " : "") +
       esc(identityText(c)) + "</span></li>";
   }).join("") + "</ul>";
@@ -455,10 +457,10 @@ function homeRenderAll(state) {
     var p = r.progress;
     var step = p ? ' · <span class="home-step">step ' + esc(p.index) + " of " + esc(p.total) + " · " + esc(p.step) +
       (p.attempt > 1 ? " (attempt " + esc(p.attempt) + ")" : "") + "</span>" : "";
-    var label = r.state && r.state.work === "queued" && r.queue ? queueText(r.queue) : r.label;
+    var label = r.state && r.state.work === "queued" && r.queue ? queueText(r.queue) : listStateLabel(r);
     return homeRow("run:" + r.session_id, "running",
       homeSessionLink(r) + (r.kind === "flow" ? ' <span class="pill unknown">flow</span>' : "") +
-      ' <span class="pill ' + (r.state && r.state.work === "working" ? "running" : "unknown") + '" data-state="' + esc(r.label) + '">' +
+      ' <span class="pill ' + (r.state && r.state.work === "working" ? "running" : "unknown") + '" data-state="' + esc(listStateLabel(r)) + '">' +
       esc(label) + "</span>" +
       '<span class="home-what stat-sub">' + esc(identityText(r)) + step + homeLiveText(r.in_flight) + "</span>" +
       '<span class="home-age">' + esc(homeElapsed(r.created_at)) + "</span>" + homeChildrenHtml(r.children));

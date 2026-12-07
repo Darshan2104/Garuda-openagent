@@ -77,7 +77,7 @@ def test_a_start_refusal_settles_and_resume_runs_a_new_attempt(repo, tmp_path, m
     _install_shim(tmp_path / "bin", profile="success")
     code, out = _main(monkeypatch, capsys, "flow", "resume", flow_id)
     assert code == 0, out
-    assert json.loads(out.strip().splitlines()[-1]) == {"flow_session": flow_id, "state": "completed"}
+    assert json.loads([line for line in out.splitlines() if line.startswith("{")][-1]) == {"flow_session": flow_id, "state": "completed"}
     attempts = [(r["step"], r["attempt"], r["status"]) for r in engine.receipts(store, flow_id)]
     assert attempts == [("work", 1, "stopped"), ("work", 2, "done")]
     assert [e["event"] for e in engine.journal(store, flow_id)] == ["intent", "receipt", "intent", "receipt"]

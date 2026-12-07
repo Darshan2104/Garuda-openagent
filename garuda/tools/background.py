@@ -19,8 +19,10 @@ import contextlib
 import json
 import logging
 import os
+import re
 import shlex
 import sys
+import time
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
@@ -35,6 +37,13 @@ logger = logging.getLogger(__name__)
 # Kept out of the workspace so background logs don't show up as untracked files.
 TASKS_DIR = "/tmp/garuda-tasks"
 MAX_OUTPUT_BYTES = 20_000
+# Longest one task_output call may block. A model that needs longer calls again;
+# a cap keeps one call from hiding a stuck job for most of a run.
+MAX_WAIT_SECONDS = 300.0
+# Probe cadence while waiting: start quick so a fast exit or match returns at
+# once, then back off so a long wait costs a probe every few seconds at most.
+_WAIT_FIRST_POLL_SEC = 0.2
+_WAIT_MAX_POLL_SEC = 2.0
 
 # The capture owner remains alive until all inherited stdout handles close.
 # Launcher exit alone says nothing about a descendant still holding the pipe.
@@ -333,6 +342,9 @@ class BackgroundTask:
     process: asyncio.subprocess.Process | None = None
     directory_identity: tuple[int, int] | None = None
     log_identity: tuple[int, int] | None = None
+    # Log size at the last successful task_output read, so a waiting read can
+    # return only what is new since then.
+    read_offset: int = 0
 
 
 _TASKS: dict[tuple[str, str], BackgroundTask] = {}
@@ -408,8 +420,9 @@ class BashBackgroundTool:
     name = "bash_background"
     description = (
         "Start a long-running command in the background (servers, watchers, slow builds). "
-        "Returns a task_id; use task_output to poll its output and kill_task to stop it. "
-        "Output is captured to a log file under /tmp (not the workspace)."
+        "Returns a task_id; use task_output to read its output (pass wait_seconds to block "
+        "until it exits or prints a pattern, instead of sleeping and polling) and "
+        "kill_task to stop it. Output is captured to a log file under /tmp (not the workspace)."
     )
     parameters = {
         "type": "object",
@@ -488,7 +501,8 @@ class BashBackgroundTool:
             tool_call_id="",
             content=(
                 f"Started background task {task_id} (pid {pid}): {command}\n"
-                f"Poll with task_output(task_id=\"{task_id}\")."
+                f"Read it with task_output(task_id=\"{task_id}\"); add wait_seconds "
+                f"(and until=\"<regex>\") to block until it exits or prints a match."
             ),
             metadata=_task_state(ctx),
         )
@@ -499,7 +513,10 @@ class TaskOutputTool:
     name = "task_output"
     description = (
         "Read the captured output of a background task started with bash_background, "
-        "and report whether it is still running."
+        "and report whether it is still running. With wait_seconds it blocks until the "
+        "task exits, until new output matches `until`, or until the wait runs out, and "
+        "returns only the output new since the last read: one call instead of a "
+        "sleep-and-poll loop."
     )
     parameters = {
         "type": "object",
@@ -509,6 +526,21 @@ class TaskOutputTool:
                 "type": "integer",
                 "description": f"Max bytes of output to return from the end (default {MAX_OUTPUT_BYTES})",
                 "default": MAX_OUTPUT_BYTES,
+            },
+            "wait_seconds": {
+                "type": "number",
+                "description": (
+                    f"Block up to this many seconds (max {MAX_WAIT_SECONDS:.0f}, never past the "
+                    "run's remaining time) for the task to exit or for `until` to match. "
+                    "Default 0: return at once."
+                ),
+            },
+            "until": {
+                "type": "string",
+                "description": (
+                    "With wait_seconds: a Python regex. Return as soon as output written "
+                    "since the last read matches it (for example \"Listening on|ERROR\")."
+                ),
             },
         },
         "required": ["task_id"],
@@ -541,15 +573,33 @@ class TaskOutputTool:
                     kind="background_tail", completeness="failed", identity=task.task_id, reason="capture_failed",
                 )})
         binding = json.dumps([directory_identity, log_identity], separators=(",", ":"))
-        probe = await env.execute(
-            f"{python} -c {shlex.quote(_CAPTURE_READ)} {shlex.quote(task.pid)} "
-            f"{shlex.quote(task.log_path)} {tail_bytes} {MAX_OUTPUT_BYTES} {shlex.quote(binding)}",
-            timeout=15.0,
-        )
-        lines = probe.stdout.split("\n", 2)
-        status = lines[0].strip() if lines else "UNKNOWN"
-        size_line = lines[1].strip() if len(lines) > 1 else "MISSING"
-        output = lines[2] if len(lines) > 2 else ""
+
+        async def read(limit: int):
+            return _parse_probe(await env.execute(
+                f"{python} -c {shlex.quote(_CAPTURE_READ)} {shlex.quote(task.pid)} "
+                f"{shlex.quote(task.log_path)} {limit} {MAX_OUTPUT_BYTES} {shlex.quote(binding)}",
+                timeout=15.0,
+            ))
+
+        try:
+            wait_seconds = float(arguments.get("wait_seconds") or 0)
+        except (TypeError, ValueError):
+            wait_seconds = 0.0
+        if not wait_seconds > 0:  # also rejects NaN
+            wait_seconds = 0.0
+        pattern = None
+        if wait_seconds and arguments.get("until"):
+            try:
+                pattern = re.compile(str(arguments["until"]))
+            except re.error as exc:
+                return ToolResult(tool_call_id="", is_error=True,
+                                  content=f"Invalid `until` regex: {exc}", metadata=_task_state(ctx))
+        wait = None
+        if wait_seconds:
+            probe, status, size_line, output, wait = await _wait_for_task(
+                read, task, wait_seconds, pattern, ctx)
+        else:
+            probe, status, size_line, output = await read(tail_bytes)
         state = {"RUNNING": "still running", "EXITED": "exited"}.get(
             status, "awaiting confirmed output settlement",
         )
@@ -567,12 +617,17 @@ class TaskOutputTool:
                 is_error=True,
                 metadata={**_task_state(ctx), "artifact_source": source},
             )
-        try:
-            total_bytes = int(size_line.removeprefix("SIZE "))
-            if total_bytes < 0 or not size_line.startswith("SIZE "):
-                raise ValueError("invalid background byte count")
-        except ValueError:
-            total_bytes = None
+        total_bytes = _probe_size(size_line)
+        since = task.read_offset
+        if wait is not None:
+            # A waiting read shows only what arrived since the previous read.
+            # Without a trustworthy byte count that slice is unknowable, so the
+            # ordinary tail is shown instead.
+            if total_bytes is not None:
+                tail_bytes = max(0, min(tail_bytes, total_bytes - since))
+            output = _byte_tail(output, tail_bytes)
+        if total_bytes is not None and not probe.truncated and probe.exit_code == 0:
+            task.read_offset = total_bytes
         if status == "EXITED" and total_bytes is not None and not probe.truncated and probe.exit_code == 0:
             # Only a safe, stable log snapshot plus settled capture-owner evidence
             # permits retirement; unsafe input remains available for reconciliation.
@@ -592,11 +647,130 @@ class TaskOutputTool:
             identity=task.task_id,
             reason=None if complete else "running_or_tail_limited",
         )
-        return ToolResult(
-            tool_call_id="",
-            content=f"Task {task.task_id} ({task.command}) is {state}.\n--- output tail ---\n{output}",
-            metadata={**_task_state(ctx), "artifact_source": source},
-        )
+        metadata = {**_task_state(ctx), "artifact_source": source}
+        if wait is None:
+            content = f"Task {task.task_id} ({task.command}) is {state}.\n--- output tail ---\n{output}"
+        else:
+            metadata["wait"] = wait
+            new_bytes = total_bytes - since if total_bytes is not None else None
+            if new_bytes is None:
+                count = "size unknown"
+            elif new_bytes > tail_bytes:
+                count = f"{new_bytes} bytes, last {tail_bytes} shown"
+            else:
+                count = f"{max(0, new_bytes)} bytes"
+            content = (
+                f"Task {task.task_id} ({task.command}) is {state}.\n"
+                f"[wait] {_wait_summary(wait)}\n"
+                f"--- new output since last read ({count}) ---\n{output}"
+            )
+        return ToolResult(tool_call_id="", content=content, metadata=metadata)
+
+
+def _parse_probe(probe):
+    lines = probe.stdout.split("\n", 2)
+    status = lines[0].strip() if lines else "UNKNOWN"
+    size_line = lines[1].strip() if len(lines) > 1 else "MISSING"
+    output = lines[2] if len(lines) > 2 else ""
+    return probe, status, size_line, output
+
+
+def _probe_size(size_line: str) -> int | None:
+    if not size_line.startswith("SIZE "):
+        return None
+    try:
+        value = int(size_line.removeprefix("SIZE "))
+    except ValueError:
+        return None
+    return value if value >= 0 else None
+
+
+def _byte_tail(text: str, limit: int) -> str:
+    """The last ``limit`` UTF-8 bytes of ``text``, starting on a character boundary."""
+    if limit <= 0:
+        return ""
+    data = text.encode("utf-8")
+    if len(data) <= limit:
+        return text
+    data = data[-limit:]
+    start = 0
+    while start < len(data) and (data[start] & 0xC0) == 0x80:
+        start += 1
+    return data[start:].decode("utf-8", errors="replace")
+
+
+def _wait_budget(requested: float, ctx: ToolContext) -> tuple[float, str | None]:
+    """Clamp a requested wait by the tool cap and the run's remaining time.
+
+    Like a foreground command, a wait may use at most ``command_budget_fraction``
+    of what is left of the run, so it can never outlast the run's deadline.
+    """
+    budget = min(requested, MAX_WAIT_SECONDS)
+    note = f"capped at {MAX_WAIT_SECONDS:.0f}s" if requested > MAX_WAIT_SECONDS else None
+    deadline = getattr(ctx, "deadline_monotonic", None)
+    if deadline is not None:
+        remaining = max(0.0, deadline - time.monotonic())
+        ceiling = remaining * getattr(ctx, "command_budget_fraction", 0.5)
+        if budget > ceiling:
+            budget = ceiling
+            note = f"capped at {ceiling:.0f}s because the run has {remaining:.0f}s left"
+    return max(0.0, budget), note
+
+
+async def _wait_for_task(read, task: "BackgroundTask", requested: float, pattern, ctx: ToolContext):
+    """Probe a task until it exits, its new output matches, or the wait runs out.
+
+    Every probe is an ordinary capture read, and the pause between probes is an
+    ``asyncio.sleep``, so cancelling the run interrupts the wait at once.
+    """
+    budget, note = _wait_budget(requested, ctx)
+    start = time.monotonic()
+    end = start + budget
+    interval = _WAIT_FIRST_POLL_SEC
+    since = task.read_offset
+    reason = "timeout"
+    while True:
+        probe, status, size_line, output = await read(MAX_OUTPUT_BYTES)
+        if size_line in {"MISSING", "UNSAFE"}:
+            reason = "unavailable"
+            break
+        if status == "EXITED":
+            reason = "exited"
+            break
+        size = _probe_size(size_line)
+        if pattern is not None and size is not None and size > since:
+            if pattern.search(_byte_tail(output, size - since)):
+                reason = "matched"
+                break
+        now = time.monotonic()
+        if now >= end:
+            break
+        await asyncio.sleep(min(interval, end - now))
+        interval = min(_WAIT_MAX_POLL_SEC, interval * 1.5)
+    wait = {"reason": reason, "waited_sec": round(time.monotonic() - start, 2),
+            "requested_sec": requested, "budget_sec": round(budget, 2)}
+    if note:
+        wait["capped"] = note
+    if pattern is not None:
+        wait["until"] = pattern.pattern
+    return probe, status, size_line, output, wait
+
+
+def _wait_summary(wait: dict) -> str:
+    waited = f"after {wait['waited_sec']:.1f}s"
+    if wait["reason"] == "exited":
+        text = f"Returned {waited}: the task exited."
+    elif wait["reason"] == "matched":
+        text = f"Returned {waited}: new output matched until={wait['until']!r}."
+    elif wait["reason"] == "unavailable":
+        text = f"Returned {waited}: the task output could not be read."
+    else:
+        text = (f"Timed out {waited} with the task still running"
+                + (f" and no match for until={wait['until']!r}" if "until" in wait else "")
+                + ". Call task_output again to keep waiting, or kill_task to stop it.")
+    if "capped" in wait:
+        text += f" (wait {wait['capped']})"
+    return text
 
 
 class KillTaskTool:

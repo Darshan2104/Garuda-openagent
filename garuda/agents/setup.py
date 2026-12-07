@@ -1347,6 +1347,12 @@ async def activate_agent_plan(
         # A read-only or empty allowlist (`tools.preset: read-only`/`none`) must
         # not gain a writer through the server configuration; `lsp` stays.
         language_tools = [t for t in language_tools if t.name != "lsp_apply"]
+    # Off unless the user's global settings configure a bridge *and* this agent's
+    # tools list names `browser` (#979). Configuration only: the bridge is not
+    # contacted until the tool is used; an invalid setting refuses here.
+    from garuda.tools.browser import browser_tools
+
+    browser = browser_tools(workspace, list(profile.tools) if profile.tools is not None else None)
     tools, mcp_manager = await build_toolkit(
         toolkit_names,
         mcp_paths,
@@ -1361,6 +1367,10 @@ async def activate_agent_plan(
         # A caller-supplied tool of the same name wins; the services never start.
         tools = tools + language_tools
         mcp_manager = OwnedRunResources(mcp_manager, *language_services)
+    if browser and not {t.name for t in browser} & {t.name for t in tools}:
+        # The run closes the bridge sessions it used, with its other resources.
+        tools = tools + browser
+        mcp_manager = OwnedRunResources(mcp_manager, *browser)
     if profile.tools_removed:
         # `tools.remove` also removes an explicit or custom tool of that name (H.6).
         tools = [tool for tool in tools if tool.name not in profile.tools_removed]

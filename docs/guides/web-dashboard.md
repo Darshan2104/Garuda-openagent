@@ -567,6 +567,12 @@ and any checks. It continues after tab or dashboard shutdown. Requests with the
 same operation ID inspect that session and queue binding, including after a
 restart or a lost HTTP response; they never enqueue or spawn again. Answer
 background requests in the **Approval inbox**, or with `garuda approvals`.
+A worker that ends before a result records why on its session and its
+operation (the code as the reason, and one redacted line with the next step),
+so the session's Result and `garuda sessions show` say it; the traceback stays
+in the session's `worker.log`. A busy workspace or full capacity before the run
+starts is `refused` (`workspace.busy`, `capacity.unavailable`), as in the
+foreground; the workspace's lease is never taken over.
 **Stop** uses the recorded worker identity and waits for owned cleanup; uncertain
 closure retains capacity. Queued cancellation removes work before dispatch.
 Missing or conflicting publication is shown as uncertainty and is never retried

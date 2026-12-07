@@ -40,7 +40,7 @@ def test_flow_session_totals_its_step_sessions_reported_usage(repo, tmp_path, mo
     code, out = _main(monkeypatch, capsys, "flow", "run", "pb", "-t", "add a feature",
                       "--workspace", str(repo))
     assert code == 0, out
-    flow_id = json.loads(out.strip().splitlines()[-1])["flow_session"]
+    flow_id = json.loads([line for line in out.splitlines() if line.startswith("{")][-1])["flow_session"]
     shown = json.loads(_show(monkeypatch, capsys, repo, "sessions", "show", flow_id, "--json"))
     total = shown["step_reported_usage"]
     assert total["source"] == "adapter_reported"

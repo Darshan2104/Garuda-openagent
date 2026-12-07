@@ -193,4 +193,5 @@ def test_flow_run_and_resume_print_the_exposure_with_its_attempt(monkeypatch, ca
     lines = out.splitlines()
     assert lines.count(f"[garuda] plan (attempt 1) (earlier run): {LINE}") == 1
     assert LINE not in "\n".join(x for x in lines if "(earlier run)" not in x)
-    assert json.loads(lines[-1]) == {"flow_session": flow_id, "state": "completed"}
+    assert json.loads([line for line in lines if line.startswith("{")][-1]) == {
+        "flow_session": flow_id, "state": "completed"}
