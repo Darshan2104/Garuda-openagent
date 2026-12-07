@@ -19,6 +19,8 @@ Field                                     Owner
                                           threshold``, ``max_output_bytes``,
                                           reserves and margins
 ``limits.max_turns/deadline_sec``         ``AgentConfig.max_turns/deadline_sec``
+``limits.repeat_failure_*``               ``AgentConfig.repeat_failure_*``
+``limits.no_tool_stop_after``             ``AgentConfig.no_tool_stop_after``
 ``completion.mode/verifier/...``          ``apply_mode_preset`` (declared fields
                                           win), ``enable_verifier``,
                                           ``enable_acceptance_contract``
@@ -77,6 +79,10 @@ def check(agent) -> None:
                       f"{low} is above context.max_tool_output_bytes ({high})", source)
     if get("limits.max_turns", 1) < 1:
         raise _budget("limits.max_turns", "must be at least 1", source)
+    for path in ("limits.repeat_failure_steer_after", "limits.repeat_failure_block_after",
+                 "limits.repeat_failure_stop_after", "limits.no_tool_stop_after"):
+        if get(path, 0) < 0:
+            raise _budget(path, "must be 0 (off) or more", source)
     required_gates(agent)
 
 

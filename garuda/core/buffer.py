@@ -34,9 +34,23 @@ logger = logging.getLogger(__name__)
 
 MAX_FILENAME_STEM = 120
 
-PREVIEW_LINES = 20
-PREVIEW_MAX_CHARS = 1500
-DEFAULT_THRESHOLD_BYTES = 30_720
+# The stub preview keeps both ends of the output: a few head lines (the command
+# banner, a file's imports) and more tail lines, because what decides the next
+# action -- the traceback, the compiler's error summary, pytest's "N failed"
+# line, read_file's "file has N lines" footer -- sits at the end. Failed calls
+# (non-zero exit) lean further toward the tail. Lines are picked first and then
+# clipped to a char budget, so one minified line cannot blow the preview up.
+PREVIEW_HEAD_LINES = 8
+PREVIEW_TAIL_LINES = 24
+PREVIEW_ERROR_HEAD_LINES = 4
+PREVIEW_ERROR_TAIL_LINES = 36
+PREVIEW_MAX_CHARS = 3000
+PREVIEW_HEAD_SHARE = 0.4
+PREVIEW_ERROR_HEAD_SHARE = 0.2
+# Total lines of an ordinary preview, kept for callers that size against it.
+PREVIEW_LINES = PREVIEW_HEAD_LINES + PREVIEW_TAIL_LINES
+# Same value as garuda.context.shaper.DEFAULT_MAX_OUTPUT_BYTES; see there for why.
+DEFAULT_THRESHOLD_BYTES = 16_384
 
 # Best-effort retention: buffer dirs untouched for longer than this are pruned so
 # on-disk buffers don't grow without bound across sessions. Well beyond any normal
@@ -88,6 +102,49 @@ class BufferRef:
     artifact: dict | None = None
 
 
+def make_preview(content: str, *, is_error: bool = False, buffer_id: str = "") -> str:
+    """Head + tail excerpt of ``content``, with a marker naming what was left out.
+
+    Bounded by ``PREVIEW_MAX_CHARS`` plus the one marker line. The marker names
+    the missing range and how to page it from the buffer, so the model asks for
+    the middle by range instead of re-running the tool or reading it all back.
+    """
+    if is_error:
+        head_n, tail_n = PREVIEW_ERROR_HEAD_LINES, PREVIEW_ERROR_TAIL_LINES
+        head_share = PREVIEW_ERROR_HEAD_SHARE
+    else:
+        head_n, tail_n, head_share = PREVIEW_HEAD_LINES, PREVIEW_TAIL_LINES, PREVIEW_HEAD_SHARE
+    head_chars = int(PREVIEW_MAX_CHARS * head_share)
+    tail_chars = PREVIEW_MAX_CHARS - head_chars
+    lines = content.splitlines()
+    total = len(lines)
+    bid = buffer_id or "<id>"
+    if total <= head_n + tail_n:
+        if len(content) <= PREVIEW_MAX_CHARS:
+            return "\n".join(lines)
+        # Few but long lines (minified JSON, one-line dumps): split by characters.
+        head, tail = content[:head_chars], content[-tail_chars:]
+        start, end = len(head), len(content) - len(tail)
+        marker = (
+            f"... [{end - start} chars omitted; page with buffer_slice("
+            f'buffer_id="{bid}", start_char={start}, end_char={end}) or buffer_grep] ...'
+        )
+        return f"{head}\n{marker}\n{tail}"
+    head_text = "\n".join(lines[:head_n])
+    if len(head_text) > head_chars:
+        head_text = head_text[:head_chars] + " ...[clipped]"
+    tail_text = "\n".join(lines[total - tail_n:])
+    if len(tail_text) > tail_chars:
+        tail_text = "[clipped]... " + tail_text[-tail_chars:]
+    first, last = head_n + 1, total - tail_n
+    marker = (
+        f"... [{last - first + 1} lines omitted ({first}-{last} of {total}); page with "
+        f'buffer_slice(buffer_id="{bid}", start_line={first}, end_line=...) '
+        f'or buffer_grep(buffer_id="{bid}", pattern="...")] ...'
+    )
+    return f"{head_text}\n{marker}\n{tail_text}"
+
+
 def format_buffer_stub(ref: BufferRef) -> str:
     """The compact message that enters the context in place of the full output."""
     flag = " exit=error" if ref.is_error else ""
@@ -103,7 +160,7 @@ def format_buffer_stub(ref: BufferRef) -> str:
     else:
         claim = f"Output stored with {ref.completeness} capture completeness"
     guide = (
-        f'{claim}; showing the first {PREVIEW_LINES} lines. Retrieve available bytes with '
+        f'{claim}; the preview shows its first and last lines. Retrieve available bytes with '
         f'buffer_grep(buffer_id="{ref.buffer_id}", pattern="..."), '
         f'buffer_slice(buffer_id="{ref.buffer_id}", start_line=N, end_line=M), '
         f"or buffer_list to see all buffers."
@@ -338,7 +395,7 @@ class ToolOutputBuffer:
         path = self._path(buffer_id)
         size_bytes = len(content.encode("utf-8"))
         lines = content.splitlines()
-        preview = "\n".join(lines[:PREVIEW_LINES])[:PREVIEW_MAX_CHARS]
+        preview = make_preview(content, is_error=is_error, buffer_id=buffer_id)
         from garuda.core.artifact_read_model import (
             MAX_IDENTITY_CHARS,
             descriptor,
@@ -773,9 +830,9 @@ class ToolOutputBuffer:
                 return []
 
         def preview(buffer_id: str, data: bytes) -> None:
-            lines = data.decode("utf-8", errors="replace").splitlines()
+            text = data.decode("utf-8", errors="replace")
             self._inspection_previews[buffer_id] = (
-                len(lines), "\n".join(lines[:PREVIEW_LINES])[:PREVIEW_MAX_CHARS],
+                len(text.splitlines()), make_preview(text, buffer_id=buffer_id),
             )
 
         def exact_record(path: Path) -> tuple[dict | None, dict | None]:

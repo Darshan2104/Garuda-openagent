@@ -14,7 +14,16 @@ from garuda.types import ToolResult
 from garuda.workspace.protocol import Environment, WorkspaceAccessDenied
 from garuda.workspace.text_reads import MAX_LINE_CHARS, MAX_PAGE_LINES, BoundedTextEnvironment
 
-DEFAULT_READ_LIMIT = 2000
+# Lines returned when the call names no limit. Sized to fit the per-result inline
+# ceiling (16 KiB) with margin: Garuda's own source averages ~50 bytes per
+# numbered line, so 250 lines is ~12.5 KB, and none of its 370 modules spills at
+# 250 (20 do at 300). A 2000-line default spilled every file over ~330 lines (a
+# third of them) to the buffer, leaving the model a preview and a second call;
+# now it gets a full first page and a footer naming the next offset. An explicit
+# limit may still ask for up to MAX_PAGE_LINES.
+DEFAULT_READ_LIMIT = 250
+# An outline is metadata, not source; it keeps the old 2000-line bound.
+OUTLINE_MAX_LINES = 2000
 
 
 class ReadFileTool:
@@ -22,7 +31,8 @@ class ReadFileTool:
     name = "read_file"
     description = (
         "Read a text file from the workspace. Output is numbered like `cat -n`. "
-        "Use offset (1-based start line) and limit (max 2000 lines), or tail=true. "
+        f"Returns {DEFAULT_READ_LIMIT} lines by default; page with offset (1-based start line) "
+        f"and limit (max {MAX_PAGE_LINES} lines), or tail=true. "
         "Set bounded=true to require bounded backend I/O (unsupported backends refuse). "
         "Set outline=true for host-parsed Python AST metadata with source identity and hidden "
         "body ranges, instead of source text. Read the relevant raw ranges before editing. "
@@ -129,7 +139,7 @@ class ReadFileTool:
                 )
             else:
                 result = self._outlines.render(
-                    content, max_lines=DEFAULT_READ_LIMIT, max_line_chars=MAX_LINE_CHARS,
+                    content, max_lines=OUTLINE_MAX_LINES, max_line_chars=MAX_LINE_CHARS,
                 )
                 digest, output = result.sha256, result.content
             return ToolResult(
@@ -178,11 +188,14 @@ class ReadFileTool:
         shown_start = offset
         shown_end = offset + len(selected) - 1
         if total is None:
-            output += f"\n(total lines unknown; showing {shown_start}-{shown_end} — use offset/limit to read more)"
+            output += (f"\n(total lines unknown; showing {shown_start}-{shown_end} — "
+                       f"continue with offset={shown_end + 1})")
         elif total > len(selected):
+            more = (f"continue with offset={shown_end + 1}" if shown_end < total
+                    else "use offset/limit to read other lines")
             output += (
                 f"\n(file has {total} lines total; showing {shown_start}-{shown_end}"
-                " — use offset/limit to read more)"
+                f" — {more})"
             )
         return _versioned(output, metadata, ctx, env, path,
                           content=content, page=page)

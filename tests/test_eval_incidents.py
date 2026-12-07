@@ -76,7 +76,7 @@ def test_incident_cli_persists_coverage_and_unknowns(tmp_path):
 
 async def test_minimal_pair_changes_only_selected_mechanism(tmp_path):
     minimal = MinimalConfig.load()
-    assert minimal.identity == "bfbc87f5526f3fefac07f8690d86ea7147fe1c2d1bab7b2d90a64f949d598986"
+    assert minimal.identity == "604e8faaddefa132fee1f9e7452b0f6646101117469fa71982b466931cca8a13"
     baseline = asdict(minimal.config(mechanism="require_discriminating_evidence", enabled=False))
     candidate = asdict(minimal.config(mechanism="require_discriminating_evidence", enabled=True))
     assert {k for k in baseline if baseline[k] != candidate[k]} == {"require_discriminating_evidence"}

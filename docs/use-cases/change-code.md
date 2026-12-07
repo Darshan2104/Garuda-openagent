@@ -560,6 +560,102 @@ Snapshots are the last persisted checkpoint, not a live provider bill.
 - To see what runs actually used, open the dashboard's
   [Usage page](parallel.md#see-usage-cost-and-limits).
 
+## Stop a run repeating the same failing call
+
+<p class="gd-facts">Works with: any native run · on by default</p>
+
+**Use it when** a model, often a small local one, keeps re-running a command
+that fails the same way every time, for example `ls -la /workspace` when the
+directory does not exist, or keeps answering without calling any tool.
+
+The native loop counts failures per call across the whole session, not only in
+a row, so a failing call interleaved with working ones is still caught. A call
+is identified by the tool name plus its exact arguments, together with the
+result it failed with: its exit code and output. The one exception is a
+one-line shell command, where extra spaces between words and output-only
+redirects such as `2>&1` or `2>/dev/null` are ignored. Everything else,
+including an edit's text, a file's content and a multi-line command, is
+compared exactly, so a retry that changes only indentation counts as a new
+call. It escalates in three steps:
+
+1. **Steer.** After 3 identical failures, the next turn starts with a note that
+   names the call and its error, says that repeating it will not change the
+   result, suggests what kind of change fits the tool and error, and warns that further identical attempts will be blocked.
+2. **Block.** Once the call has failed identically 4 times, the next identical
+   call is not run. It gets an error result beginning `[repeat blocked]` that
+   names the turn the call first failed at and repeats the original error, so
+   the model loses no information.
+3. **Stop.** After 5 blocked attempts the run winds down the way an exhausted
+   budget does: one final turn to commit an answer, then the forced final
+   submission. An unaccepted run ends with session-end reason
+   `repeated_failure`.
+
+Legitimate retries keep working. A call is refused, or counted toward the
+stop, only when repeating it cannot change the result:
+
+- A call whose result may depend on time or outside state is never blocked,
+  even when it fails the same way every time: a command that waits (`sleep`,
+  `timeout`, a `while`/`until` loop), a network client or URL (`curl`, `nc`,
+  `localhost`), a process, port or service probe (`ps`, `ss`, `docker`,
+  `systemctl`), inline code that sleeps or opens sockets, a call that timed
+  out, and any tool not known to read only the workspace (`task_output`, web,
+  browser, debugger and MCP tools). After 3 identical failures it gets a
+  different steer instead: wait once with a bound (one retry loop with a
+  deadline, or `task_output` with `wait_seconds`) rather than checking once
+  per turn.
+- For 5 minutes after a command that launches detached work (`nohup`,
+  `setsid`, `docker ... -d`, `systemctl start`), no call is blocked, since the
+  service may still be coming up.
+- A call whose result changes between attempts starts the count again.
+- Calls made from inside one `code_cell` count at most once per cell and are
+  never blocked within that cell, so a retry loop in a cell cannot trip a
+  refusal by itself.
+- A call refused for lack of access is not counted, since access can be
+  granted while the run goes on.
+- A call that succeeds is forgotten, so successful identical reads are never
+  blocked.
+- A changed command or different arguments have their own count.
+- A successful call that may change the workspace (a file write or edit, or a
+  shell command that is not a known read-only command) lets every recorded call
+  run once more, because it may now behave differently, and cancels a stop
+  requested earlier in the same response. If it fails the same way again, its
+  count carries on and the next identical attempt is blocked. A failed attempt
+  at a change does not count as a change.
+- While background work started by the agent is running (`bash_background` or
+  a shell command ending in `&`), calls are not blocked, since that work may
+  change the result. The steer still applies.
+- `task_complete` is never blocked; the completion gate handles rejected
+  submissions.
+
+Responses that call no tool are counted the same way. The first two get the
+usual reminder to call a tool or `task_complete`; from the third a specific
+note counts them and says when the run will end; after 5 in a row the run winds
+down with session-end reason `no_tool_calls`. Any tool call resets the count.
+
+The generic nudges escalate too. Three identical responses in a row, or three
+all-failing tool steps in a row, still get the general note; if the pattern
+carries on, every further three get a stronger note (for failures, one that
+lists the recent failing calls and their errors) instead of the same text
+again.
+
+Each step shows in the session log as a `repeated_failure` event. Its `action`
+is `steer`, `block` or `stop`; for a call it carries the call, its error and the
+counts, and for tool-free responses it has `kind: no_tool_response`. A stop
+also records a `budget` event with stage `final_turn` and the reason.
+
+Change the thresholds in an agent definition, or set `0` to turn a step off:
+
+```yaml
+limits:
+  repeat_failure_steer_after: 3   # identical failures before the steer
+  repeat_failure_block_after: 4   # identical failures before the call is refused
+  repeat_failure_stop_after: 5    # refused attempts before the run winds down
+  no_tool_stop_after: 5           # tool-free responses in a row before it winds down
+```
+
+In Python, set the same fields on `AgentConfig`. With blocking off, the run is
+never stopped by the repeated-failure guard.
+
 ## Name a session and build on it
 
 <p class="gd-facts">Changes files: depends on the task · Shares: a short brief, never the transcript</p>

@@ -20,7 +20,7 @@ from garuda.context.manager import (
     local_request_estimate,
     normalize_handoff,
 )
-from garuda.context.shaper import shape_observation
+from garuda.context.shaper import DEFAULT_MAX_OUTPUT_BYTES, shape_observation
 from garuda.context.state_card import CheckRecord, WorkingState
 from garuda.model.protocol import count_request_tokens, estimate_tools_tokens
 from garuda.model.script_model import ScriptModel
@@ -391,12 +391,12 @@ def test_output_budget_shrinks_as_the_window_fills():
     tighter = _budget_at(98_000)
     assert roomy > tight > tighter
     # Plenty of room means no change from the old fixed behaviour.
-    assert roomy == 30_720
+    assert roomy == DEFAULT_MAX_OUTPUT_BYTES
 
 
 def test_output_budget_respects_floor_and_ceiling():
     assert _budget_at(99_999) >= 2_048
-    assert _budget_at(0) <= 30_720
+    assert _budget_at(0) <= DEFAULT_MAX_OUTPUT_BYTES
 
 
 def test_errors_get_more_room_than_ordinary_output():
@@ -406,7 +406,7 @@ def test_errors_get_more_room_than_ordinary_output():
 
 
 def test_adaptive_output_can_be_switched_off():
-    assert _budget_at(99_000, adaptive_output=False) == 30_720
+    assert _budget_at(99_000, adaptive_output=False) == DEFAULT_MAX_OUTPUT_BYTES
 
 
 def test_output_budget_is_the_ceiling_before_the_gauge_is_anchored():
@@ -414,7 +414,7 @@ def test_output_budget_is_the_ceiling_before_the_gauge_is_anchored():
     cm.seed(_messages(2))
     assert not cm.has_token_anchor()
     # Must not trigger a full tokenizer pass per tool result just to size one.
-    assert cm.output_budget() == 30_720
+    assert cm.output_budget() == DEFAULT_MAX_OUTPUT_BYTES
 
 
 def test_error_truncation_keeps_the_tail():
