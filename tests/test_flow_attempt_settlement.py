@@ -257,6 +257,111 @@ async def test_a_dashboard_refusal_without_proof_is_quarantined_with_a_receipt(w
     (receipt,) = engine.receipts(ctx.store, session)
     assert receipt["status"] == "quarantined"
     assert receipt["start_refusal"]["code"] == "flow.authority_changed"
+    # Quarantined, never resumed.
+    with pytest.raises(engine.FlowStopped) as refused:
+        engine.owned_resume_check(ctx.store, session, meta)
+    assert refused.value.code == "flow.quarantined"
+
+
+# --- dashboard-owned flows without checks: a settled refusal resumes ----------------------
+#
+# A flow without checks that stopped on a settled refusal (the role's own code, or a
+# PARENT_REFUSALS code outside RESUMABLE_CHECKED_STOPS) resumes from the dashboard as a
+# checked flow in the same state does: proved from the step's settled receipt, never from
+# its stop code alone.
+
+
+async def _resume_completes(ctx, session, launches, refusal):
+    from garuda.core.read_model import dashboard_operation, resume_check
+
+    meta = ctx.store.load_meta(session)
+    assert meta["flow_state"] == "stopped"
+    assert engine.owned_resume_check(ctx.store, session, meta) is None
+    # Proved from the step's receipt: a stop recorded without its `refused` mark
+    # (an older Garuda) resumes too.
+    unmarked = dict(meta, flow_stop={k: v for k, v in meta["flow_stop"].items() if k != "refused"})
+    assert engine.owned_resume_check(ctx.store, session, unmarked) is None
+    assert meta["flow_stop"]["refused"] is True
+    assert resume_check(ctx.store, session, meta)["available"] is True
+    assert dashboard_operation(meta)["resumable_stop"] is True
+    # The stop code alone never makes a flow resumable: a recorded stop that is not
+    # the stopped step's settled refusal is refused.
+    forged = dict(meta, flow_stop={**meta["flow_stop"], "code": "role.other_refusal"})
+    with pytest.raises(engine.FlowStopped) as refused:
+        engine.owned_resume_check(ctx.store, session, forged)
+    assert refused.value.code == "flow.stop_not_resumable"
+
+    refusal.clear()
+    operation = str(uuid.uuid4())
+    response = await _call(ctx, RESUME, method="POST", body={"operation_id": operation, "session_id": session})
+    assert response.status in {201, 202}, _body(response)
+    resumed = await _status(ctx, operation, {"terminal", "refused", "uncertain"})
+    assert resumed["outcome"] == "completed", resumed
+    assert [launch.attempt for launch in launches] == [1, 2]
+    assert [row[:3] for row in _attempts(ctx, session)] == [("plan", 1, "stopped"), ("plan", 2, "done")]
+    assert _events(ctx.store, session) == [("intent", 1), ("receipt", 1), ("intent", 2), ("receipt", 2)]
+    meta = ctx.store.load_meta(session)
+    assert meta["flow_state"] == "completed" and meta["flow_stop"] is None
+
+
+@linux
+@pytest.mark.parametrize("code", ["flow.workspace_changed", "flow.authority_changed", "role.model_unavailable"])
+async def test_a_dashboard_flow_without_checks_resumes_an_unstarted_refusal(write_context, monkeypatch, code):
+    ctx = write_context
+    _write_config(flows={"retry": _flow(retries=0)}, agent="owned-flow")
+    workspace = ctx.allowed_workspaces[0]
+    refusal = [code]
+    launches = []
+
+    async def launch_step(launch):
+        launches.append(launch)
+        if refusal:
+            exc = RoleRefused(code, "refused before its worker started (test)")
+            exc.harness_closed = True  # as prepare_owned_step marks it: nothing started
+            raise exc
+        session = str(uuid.uuid4())
+        return StepResult(session, True, _block("plan", "p"), _closure(launch, session, workspace))
+
+    monkeypatch.setattr("garuda.flows.launch.launch_step", launch_step)
+    _preview, terminal = await _start(ctx)
+    assert terminal["outcome"] == "stopped", terminal
+    session = terminal["session_id"]
+    assert ctx.store.load_meta(session)["flow_stop"]["code"] == code
+    (receipt,) = engine.receipts(ctx.store, session)
+    assert receipt["session_id"] is None and receipt["started_at"] is None
+    assert receipt["stop"]["code"] == code and receipt["stop"]["refused"] is True
+    await _resume_completes(ctx, session, launches, refusal)
+
+
+@linux
+async def test_a_dashboard_flow_without_checks_resumes_its_workers_role_refusal(write_context, monkeypatch):
+    ctx = write_context
+    _write_config(flows={"retry": _flow(retries=2)}, agent="owned-flow")
+    workspace = ctx.allowed_workspaces[0]
+    refusal = ["role.model_unavailable"]
+    launches = []
+
+    async def launch_step(launch):
+        launches.append(launch)
+        session = str(uuid.uuid4())
+        if refusal:
+            # The owned worker refused the role and its tree was proved closed.
+            return StepResult(session, False, "", _closure(launch, session, workspace),
+                              error="model not offered (test)",
+                              refusal={"code": refusal[0], "message": "model not offered (test)"})
+        return StepResult(session, True, _block("plan", "p"), _closure(launch, session, workspace))
+
+    monkeypatch.setattr("garuda.flows.launch.launch_step", launch_step)
+    _preview, terminal = await _start(ctx)
+    assert terminal["outcome"] == "stopped", terminal
+    session = terminal["session_id"]
+    assert ctx.store.load_meta(session)["flow_stop"]["code"] == "role.model_unavailable"
+    (receipt,) = engine.receipts(ctx.store, session)
+    assert isinstance(receipt["session_id"], str) and receipt["stop"]["refused"] is True
+    assert receipt["closure"]["attempt"] == 1
+    # A settled refusal is never retried, whatever the step's retries.
+    assert [launch.attempt for launch in launches] == [1]
+    await _resume_completes(ctx, session, launches, refusal)
 
 
 # --- unchecked flows: a failed turn whose harness close raised -----------------------------
