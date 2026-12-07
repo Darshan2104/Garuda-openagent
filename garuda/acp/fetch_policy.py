@@ -2,8 +2,11 @@
 
 :func:`public_fetch` is the predicate a delegate worker's kind policy
 (:meth:`garuda.acp.broker.ApprovalBroker.allow_kinds`) applies to an ACP
-``fetch`` ask. It reads the URL from the tool call's ``rawInput`` (``url`` or
-``uri``, as claude-agent-acp's WebFetch asks carry it) and approves only:
+``fetch`` ask. It does not rely on the request's key names: every URL the ask
+names is a candidate (``rawInput.url``/``uri`` whatever they hold, any URL
+written in any string inside ``rawInput``, and any URL in the ``title``, where
+Claude writes ``Fetch https://...`` or ``Search "query"``), and every candidate
+must be:
 
 * an ``http`` or ``https`` URL without userinfo (no ``user@``) and with a host;
 * whose host is not an IP literal that is anything but globally routable
@@ -14,8 +17,11 @@
 * and is not ``localhost``, a single-label name, or a name ending in
   ``.local``, ``.localhost``, ``.internal``, ``.lan`` or ``.home.arpa``.
 
-A fetch ask without a URL (a web search with a query) is approved. A URL that
-cannot be read is refused. Names are never resolved: a public name that
+A fetch ask that names no URL anywhere (a web search) is approved; a search whose
+query contains a URL is checked like a fetch. Any other scheme (``file:``,
+``ftp:``) and a URL that cannot be read are refused, and so is a request too large
+or too deep to search (:data:`MAX_DEPTH`, :data:`MAX_STRINGS`,
+:data:`MAX_TEXT_CHARS`). Names are never resolved: a public name that
 resolves to a private address is not detected (a stated limit of the
 guardrail). Every answer carries a short reason, recorded with the decision.
 """
@@ -28,10 +34,11 @@ from urllib.parse import urlsplit
 
 #: Name suffixes that are never public.
 PRIVATE_SUFFIXES = (".local", ".localhost", ".internal", ".lan", ".home.arpa")
-#: The rawInput keys a fetch ask's URL may come in.
+#: The rawInput keys checked as URLs whatever they hold.
 URL_KEYS = ("url", "uri")
 MAX_URL_CHARS = 4096
 _NUMBER = re.compile(r"(0x[0-9a-f]*|[0-9]+)", re.I)
+
 
 
 def _ipv4_number(host: str):
@@ -117,14 +124,67 @@ def url_refusal(url) -> str | None:
     return None
 
 
-def public_fetch(tool_call) -> tuple[bool, str]:
-    """``(allowed, reason)`` for a ``fetch`` ask under the delegate policy."""
+#: A URL written anywhere in a request: ``scheme://...``, or ``file:`` in any form.
+_URL_IN_TEXT = re.compile(r"(?:\b[a-z][a-z0-9+.-]{0,30}://|\bfile:)[^\s\"'<>`]*", re.I)
+#: Bounds of what is searched for URLs; a request past them is refused.
+MAX_DEPTH = 8
+MAX_STRINGS = 500
+MAX_TEXT_CHARS = 200_000
+
+
+class _TooLarge(Exception):
+    pass
+
+
+def _strings(value, depth: int, out: list[str], budget: list[int]) -> None:
+    if depth > MAX_DEPTH:
+        raise _TooLarge
+    if isinstance(value, str):
+        budget[0] += len(value)
+        if len(out) >= MAX_STRINGS or budget[0] > MAX_TEXT_CHARS:
+            raise _TooLarge
+        out.append(value)
+    elif isinstance(value, dict):
+        for key, item in value.items():
+            _strings(key, depth + 1, out, budget)
+            _strings(item, depth + 1, out, budget)
+    elif isinstance(value, (list, tuple)):
+        for item in value:
+            _strings(item, depth + 1, out, budget)
+
+
+def url_candidates(tool_call) -> list:
+    """Every URL a fetch ask names: ``rawInput.url``/``uri`` (whatever they hold), every
+    URL written in any string inside ``rawInput`` (any key, any depth) and in the
+    ``title``. Raises :class:`_TooLarge` past the bounds."""
     raw = tool_call.get("rawInput") if isinstance(tool_call, dict) else None
-    keys = [key for key in URL_KEYS if isinstance(raw, dict) and key in raw]
-    if not keys:
+    title = tool_call.get("title") if isinstance(tool_call, dict) else None
+    found: list = [raw[key] for key in URL_KEYS if isinstance(raw, dict) and key in raw]
+    texts: list[str] = []
+    budget = [0]
+    _strings(raw, 0, texts, budget)
+    _strings(title, 0, texts, budget)
+    for text in texts:
+        for match in _URL_IN_TEXT.finditer(text):
+            found.append(match.group(0).rstrip(".,;:!?)]}'\""))
+    return found
+
+
+def public_fetch(tool_call) -> tuple[bool, str]:
+    """``(allowed, reason)`` for a ``fetch`` ask under the delegate policy.
+
+    Fails closed without relying on the request's key names: every URL candidate
+    (:func:`url_candidates`) must be a public http(s) URL; a request naming no URL
+    anywhere is a search and is allowed; one too large or deep to search is refused.
+    """
+    try:
+        candidates = url_candidates(tool_call)
+    except _TooLarge:
+        return False, "fetch refused: the request is too large or too deep to check"
+    if not candidates:
         return True, "a fetch request without a URL (a web search)"
-    for key in keys:
-        why = url_refusal(raw[key])
+    for url in candidates:
+        why = url_refusal(url)
         if why:
             return False, f"fetch refused: {why}"
     return True, "a public http(s) URL"

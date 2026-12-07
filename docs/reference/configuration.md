@@ -339,6 +339,9 @@ A worker's notes are at most 8,000 characters. What remains possible:
   and those requests can carry whatever the worker knows: its task and its notes.
 - Host names are not resolved, so a public name that resolves to a private
   address is not detected.
+- Every URL a fetch request names is checked wherever it appears (its title,
+  any field), so a web search whose query contains a private or local URL is
+  denied like a fetch of it.
 
 ## checks
 

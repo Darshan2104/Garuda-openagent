@@ -302,3 +302,46 @@ async def test_a_delegate_session_runs_in_ask_mode_and_gets_only_public_fetches(
     if label == "r1-private":
         assert record["decided_by"] == "delegate_policy" and "non-public" in record["reason"]
     assert os.listdir(scratch) == []  # Garuda itself leaves the scratch directory empty
+
+
+# --- URL candidates found anywhere in the request (key names are not relied on) -------------
+
+
+@pytest.mark.parametrize("call, allowed, words", [
+    ({"title": "Fetch https://example.com/page", "kind": "fetch"}, True, "public"),
+    ({"title": "Fetch http://192.168.0.10/admin", "kind": "fetch"}, False, "non-public"),
+    ({"title": "WebFetch", "kind": "fetch",
+      "rawInput": {"target": {"links": ["see http://127.0.0.1:8080/x"]}}}, False, "non-public"),
+    ({"title": "WebFetch", "kind": "fetch",
+      "rawInput": {"target": {"links": ["https://example.org/a"]}}}, True, "public"),
+    ({"title": "Fetch https://example.com", "kind": "fetch",
+      "rawInput": {"pages": ["https://example.org", "http://10.0.0.5/"]}}, False, "non-public"),
+    ({"title": "WebFetch", "kind": "fetch", "rawInput": {"path": "file:///etc/passwd"}},
+     False, "only http and https"),
+    ({"title": "WebFetch", "kind": "fetch", "rawInput": {"src": "ftp://example.org/f"}},
+     False, "only http and https"),
+    ({"title": "WebFetch", "kind": "fetch", "rawInput": {"url": "example.org/no-scheme"}},
+     False, "only http and https"),
+    ({"title": 'Search "EU AI act timeline 2026"', "kind": "fetch",
+      "rawInput": {"query": "EU AI act timeline 2026"}}, True, "web search"),
+    ({"title": 'Search "status of http://localhost:3000/health"', "kind": "fetch",
+      "rawInput": {"query": "status of http://localhost:3000/health"}}, False, "local"),
+])
+def test_every_url_the_request_names_is_checked(call, allowed, words):
+    from garuda.acp.fetch_policy import public_fetch
+
+    result, why = public_fetch(call)
+    assert result is allowed and words in why
+
+
+def test_a_request_too_large_or_deep_to_search_is_refused():
+    from garuda.acp.fetch_policy import MAX_DEPTH, MAX_TEXT_CHARS, public_fetch
+
+    deep: dict = {}
+    cursor = deep
+    for _ in range(MAX_DEPTH + 2):
+        cursor["k"] = {}
+        cursor = cursor["k"]
+    for raw in (deep, {"q": "x" * (MAX_TEXT_CHARS + 1)}, {"q": ["a"] * 10_000}):
+        allowed, why = public_fetch({"title": "t", "kind": "fetch", "rawInput": raw})
+        assert allowed is False and "too large or too deep" in why
