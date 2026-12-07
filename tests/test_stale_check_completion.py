@@ -112,10 +112,10 @@ async def test_end_to_end_the_run_must_check_its_final_edit(tmp_path):
         task="Make vf2.py faster.", env=LocalEnvironment(tmp_path), tools=default_tools(),
         config=_config(), model=ScriptModel([
             _call("c1", "bash", command="python3 -c 'import vf2; assert vf2.x == 1'"),
-            _call("c2", "write_file", path="vf2.py", content="x = 2\n"),
+            _call("c2", "write_file", path="vf2.py", content="x = 22  # a different size, so no stale .pyc\n"),
             _call("t1", "task_complete", summary=SUMMARY, verification_commands=[]),
             _call("t2", "task_complete", summary=SUMMARY,
-                  verification_commands=["python3 -c 'import vf2; assert vf2.x == 2'"]),
+                  verification_commands=["python3 -c 'import vf2; assert vf2.x == 22'"]),
         ]))
     verdicts = [e["payload"] for e in result.metadata["events"]
                 if e["type"] == EventType.VERIFICATION.value]
