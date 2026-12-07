@@ -16,7 +16,9 @@ keys and out-of-range limits with the value's full path (``roles.coder.effort``)
 and enforces the v1 bounds: 32 steps per flow, 16 parallel reviewers, 10 coder
 retries, 100 consults per root task. A flow step cannot be a flow.
 ``write_policy: no-edits`` is its own field, never a permission mode, and a
-parallel group cannot be ``no-edits``.
+parallel group cannot be ``no-edits``. A step is a ``role``, a ``parallel``
+group or a ``delegate`` step (lead and worker roles, 1-16 tasks per round, 1-5
+rounds, at most 30 worker sessions in all).
 
 **Layering** (:func:`resolve`) — package default < user < trusted project <
 CLI request:
@@ -88,6 +90,15 @@ DEFAULT_PARK_TIMEOUT_SEC = 300
 #: A configured flow runs in the user's checkout or in its own worktree (no ``auto``).
 FLOW_ISOLATION = ("shared", "worktree")
 ARTIFACTS = ("plan", "patch", "review", "findings", "notes", "summary")
+#: A step's kind: exactly one of these keys.
+STEP_KINDS = ("role", "parallel", "delegate")
+#: A ``delegate`` step: tasks per worker round, worker rounds, their product, defaults.
+DELEGATE_MAX_WORKERS = (1, 16)
+DELEGATE_MAX_ROUNDS = (1, 5)
+DELEGATE_MAX_SESSIONS = 30
+DELEGATE_DEFAULTS = {"max_workers": 4, "max_rounds": 2}
+#: A delegate step's outputs: ``summary`` always, ``notes`` optional (the default has both).
+DELEGATE_OUTPUTS = ("notes", "summary")
 #: Keys that belong to ``settings.yaml``; in a ``garuda.yaml`` they conflict.
 LEGACY_KEYS = ("runtimes", "disabled_runtimes", "runtime_refs", "routing", "models",
                "model_bindings", "model_bindings_default", "model_binding", "collection",
@@ -323,13 +334,16 @@ def _inputs(value, path) -> list:
 def _step(value, path) -> dict:
     if isinstance(value, dict) and "flow" in value:
         _fail(f"{path}.flow", "a step cannot be a flow (nested flows are not supported)")
-    data = _mapping(value, path, ("id", "role", "parallel", "write_policy", "inputs", "outputs",
-                                  "retries", "review", "limits", "long_run", "prompt"))
+    data = _mapping(value, path, ("id", "role", "parallel", "delegate", "write_policy", "inputs",
+                                  "outputs", "retries", "review", "limits", "long_run", "prompt"))
     out: dict[str, Any] = {}
     if "id" in data:
         out["id"] = _name(data["id"], f"{path}.id")
-    if ("role" in data) == ("parallel" in data):
-        _fail(path, "a step has exactly one of role or parallel")
+    if sum(key in data for key in STEP_KINDS) != 1:
+        _fail(path, "a step has exactly one of role or parallel" if "delegate" not in data
+              else "a step has exactly one of role, parallel or delegate")
+    if "delegate" in data:
+        return _delegate_step(data, out, path)
     if "role" in data:
         out["role"] = _name(data["role"], f"{path}.role")
     else:
@@ -378,6 +392,62 @@ def _step(value, path) -> dict:
             if review["gate"] not in ("strict", "labels"):
                 _fail(f"{path}.review.gate", "must be strict or labels")
             out["review"]["gate"] = review["gate"]
+    return out
+
+
+def _delegate_step(data: dict, out: dict, path: str) -> dict:
+    """A ``delegate`` step: a lead role writes tasks, one worker session runs per task.
+
+    ``delegate`` is ``{lead, worker, max_workers, max_rounds}`` (both counts are
+    filled with their defaults, so the normalized step always carries them).
+    ``outputs`` defaults to ``[notes, summary]`` and may only drop ``notes``;
+    ``inputs``, ``prompt`` and ``limits`` are allowed; ``write_policy``,
+    ``review``, ``retries`` and ``long_run`` are refused.
+    """
+    for key in ("write_policy", "review", "retries", "long_run"):
+        if key in data:
+            _fail(f"{path}.{key}", f"a delegate step cannot set {key}")
+    spec = _mapping(data["delegate"], f"{path}.delegate",
+                    ("lead", "worker", "max_workers", "max_rounds"))
+    for key in ("lead", "worker"):
+        if key not in spec:
+            _fail(f"{path}.delegate.{key}", "is required (a role name)")
+    settings = {"lead": _name(spec.get("lead"), f"{path}.delegate.lead"),
+                "worker": _name(spec.get("worker"), f"{path}.delegate.worker"),
+                "max_workers": _int(spec.get("max_workers", DELEGATE_DEFAULTS["max_workers"]),
+                                    f"{path}.delegate.max_workers", *DELEGATE_MAX_WORKERS),
+                "max_rounds": _int(spec.get("max_rounds", DELEGATE_DEFAULTS["max_rounds"]),
+                                   f"{path}.delegate.max_rounds", *DELEGATE_MAX_ROUNDS)}
+    if settings["max_workers"] * settings["max_rounds"] > DELEGATE_MAX_SESSIONS:
+        _fail(f"{path}.delegate", f"max_workers x max_rounds must be at most "
+              f"{DELEGATE_MAX_SESSIONS} (this one is "
+              f"{settings['max_workers'] * settings['max_rounds']})")
+    out["delegate"] = settings
+    if "inputs" in data:
+        out["inputs"] = _inputs(data["inputs"], f"{path}.inputs")
+    outputs = (_artifacts(data["outputs"], f"{path}.outputs") if "outputs" in data
+               else list(DELEGATE_OUTPUTS))
+    if "summary" not in outputs or not set(outputs) <= set(DELEGATE_OUTPUTS) \
+            or len(set(outputs)) != len(outputs):
+        _fail(f"{path}.outputs", "a delegate step outputs summary and, optionally, notes")
+    out["outputs"] = outputs
+    if "limits" in data:
+        out["limits"] = _limits(data["limits"], f"{path}.limits")
+    if "prompt" in data:
+        out["prompt"] = step_prompt(data["prompt"], f"{path}.prompt")
+    return out
+
+
+def step_roles(step: dict) -> list[str]:
+    """Every role a step names: its role, its parallel members, a delegate step's
+    lead and worker, and its reviewer; in that order, without repeats."""
+    names = [step.get("role"), *step.get("parallel", []),
+             *((step.get("delegate") or {}).get(key) for key in ("lead", "worker")),
+             (step.get("review") or {}).get("by")]
+    out: list[str] = []
+    for name in names:
+        if name and name not in out:
+            out.append(name)
     return out
 
 
@@ -448,13 +518,16 @@ def _check_silences(limits: dict, path: str) -> None:
 
 
 def auto_step_id(step: dict, index: int) -> str:
-    """The id of a step without one: ``ROLE-N`` (``group-N`` for a parallel group).
+    """The id of a step without one: ``ROLE-N`` (``group-N`` for a parallel group,
+    ``delegate-N`` for a delegate step).
 
     A role name near :data:`NAME_MAX` would give an id longer than a step id may
     be, which ``inputs`` could then not name; the role part is cut so the id fits.
     The ``-N`` suffix keeps it unique, and every id that already fit is unchanged.
     """
     suffix = f"-{index + 1}"
+    if "delegate" in step:
+        return "delegate" + suffix
     return (step.get("role") or "group")[:NAME_MAX - len(suffix)] + suffix
 
 
@@ -1086,9 +1159,8 @@ def _check_resolved(config: dict, prov: dict[str, str], files: dict[str, str]) -
                 fail(f"roles.{name}.consult", f"roles.{name}", f"names no role {consulted!r}")
     for name, flow in config.get("flows", {}).items():
         for i, step in enumerate(flow["steps"]):
-            for ref in [step.get("role"), *step.get("parallel", []),
-                        step.get("review", {}).get("by")]:
-                if ref and ref not in roles:
+            for ref in step_roles(step):
+                if ref not in roles:
                     fail(f"flows.{name}.steps[{i}]", f"flows.{name}", f"names no role {ref!r}")
 
 

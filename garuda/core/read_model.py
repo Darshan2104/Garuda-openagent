@@ -168,6 +168,9 @@ def _attempt(receipt: dict) -> dict:
         # What the attempt cost and how much context it used (#832); ``None`` for a
         # receipt written before it.
         "measure": receipt.get("measure") if isinstance(receipt.get("measure"), dict) else None,
+        # A delegate step's attempt: its rounds (lead decision, tasks, workers) and final turn.
+        **({"kind": "delegate", "rounds": receipt.get("rounds") or [],
+            "final": receipt.get("final")} if receipt.get("kind") == "delegate" else {}),
     }
 
 

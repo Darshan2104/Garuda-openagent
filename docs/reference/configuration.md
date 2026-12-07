@@ -240,9 +240,14 @@ may not be shorter than the flow's `silence_min`).
 | `flows.<name>.long_run.max_turns` | integer | 200 | 1 to 1000 | The most turns the step sends; it pauses with `flow.step_max_turns`. |
 | `flows.<name>.long_run.no_progress_turns` | integer | 3 | 1 to 50 | Turns without a measurable change before the step pauses (`flow.step_no_progress`). |
 | `flows.<name>.steps` | list of mappings | required | 1 to 32 steps | The steps, run in order. A step cannot be a flow (a `flow` key is refused). |
-| `flows.<name>.steps[].id` | name | `<role>-<N>` for a role step, `group-<N>` for a parallel group (N is the step's 1-based position; a role name too long for a 48-character id is cut to fit) | unique within the flow | The step's id, used by `inputs[].from`, receipts and resume. |
-| `flows.<name>.steps[].role` | name | none | a role name | The role that runs the step. Exactly one of `role` and `parallel` is required. |
+| `flows.<name>.steps[].id` | name | `<role>-<N>` for a role step, `group-<N>` for a parallel group, `delegate-<N>` for a delegate step (N is the step's 1-based position; a role name too long for a 48-character id is cut to fit) | unique within the flow | The step's id, used by `inputs[].from`, receipts and resume. |
+| `flows.<name>.steps[].role` | name | none | a role name | The role that runs the step. Exactly one of `role`, `parallel` and `delegate` is required. |
 | `flows.<name>.steps[].parallel` | list of names | none | 1 to 16 distinct role names | Roles that run side by side on one snapshot, usually reviewers. A parallel group cannot be reviewed, retried, given `long_run` or set `no-edits`. |
+| `flows.<name>.steps[].delegate` | mapping | none | `lead`, `worker`, `max_workers`, `max_rounds` | A lead role writes a task list; Garuda runs one worker session per task in parallel, then the lead starts another round or writes the summary. Its `outputs` default to `[notes, summary]` and may only drop `notes`; `inputs`, `prompt` and `limits` (applied to each session) are allowed; `write_policy`, `review`, `retries` and `long_run` are refused, and so is `from: STEP:MEMBER` naming it. Checked and dashboard-started flows refuse it (`flow.delegate_verification_unavailable`). Its sessions run on the host under a guardrail, not in confinement: see below the table. |
+| `flows.<name>.steps[].delegate.lead` | name | required | a role name | The role that plans, delegates and writes the summary. Every permission request it makes is denied. |
+| `flows.<name>.steps[].delegate.worker` | name | required | a role name | The role each task runs as. Only ACP tool kind `fetch` (web search and fetch) is approved, when an allow-once option is offered; everything else is denied. Both roles must run on `claude` or `codex` with `permissions: smart` (`flow.delegate_role_unsupported`). |
+| `flows.<name>.steps[].delegate.max_workers` | integer | 4 | 1 to 16 | Tasks per round; more is an invalid task list, never cut. At most `harnesses.<id>.max_parallel` workers run at once; the rest wait. |
+| `flows.<name>.steps[].delegate.max_rounds` | integer | 2 | 1 to 5, and `max_workers` x `max_rounds` at most 30 | Worker rounds; the lead takes up to `max_rounds + 1` turns. |
 | `flows.<name>.steps[].write_policy` | string | `edits` | `edits`, `no-edits` | The step is no-edits when either the step or its role says `no-edits`. Refused as `no-edits` on a parallel group. |
 | `flows.<name>.steps[].inputs` | list | none | artifact types or `{type, from}` mappings | What the step receives. Each input must be an output of an earlier step; a type is asked for plainly or by producer, never both, and the same producer at most once. |
 | `flows.<name>.steps[].inputs[]` | string or mapping | none | `plan`, `patch`, `review`, `findings`, `notes`, `summary`, or a mapping with `type` and `from` | A plain type takes the latest earlier artifact of that type (every member's, after a parallel group). |
@@ -313,6 +318,17 @@ See [What passes between steps](../workflows/defining-flows.md#artifacts-inputs-
 [Long steps](../workflows/long-running-steps.md#long-steps-the-turn-loop),
 [Reviews](../workflows/defining-flows.md#review-loops) and
 [Worktree flows and checkpoints](../workflows/long-running-steps.md#worktree-isolation-and-checkpoints).
+
+A delegate step's sessions are a guardrail, not a sandbox. Each runs in its own
+empty scratch directory under the flow's session directory, in the harness's
+ask-before-change mode (`default` on Claude, `read-only` on Codex) whatever its
+role names, without its role's `approvals.allow`. Garuda checks that your
+workspace and every scratch directory are unchanged afterwards
+(`flow.no_edits_changed` withholds the outputs; a worker that wrote to its scratch
+directory counts as failed). A harness process could still write elsewhere on
+the host, and a web page a worker reads can try to steer it; it has no approved
+way to read host files, run commands or edit. A worker's notes are at most 8,000
+characters.
 
 ## checks
 

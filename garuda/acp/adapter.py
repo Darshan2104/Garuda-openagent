@@ -275,9 +275,11 @@ class AcpRuntime:
     def allow_commands(self, decide) -> None:
         """Auto-approve a flow role's allow-listed shell commands (#861); flows only.
 
-        ``decide(action, tool_call)`` (:meth:`ApprovalBroker.allow_list`) returns
-        an allowed, recorded decision or ``None``; ``None`` (and any failure)
-        leaves the ask to the usual handler. Never used with a confined handler.
+        ``decide(action, tool_call)`` (:meth:`ApprovalBroker.allow_list`, or a
+        delegate worker's :meth:`ApprovalBroker.allow_kinds`) returns an allowed,
+        recorded decision or ``None``; ``None`` (and any failure) leaves the ask
+        to the usual handler. Never used with a confined handler, and only when
+        the ask offers an allow-once option.
         """
         self._allow_list = decide
 
@@ -1225,7 +1227,9 @@ class AcpRuntime:
 
     async def _allow_listed(self, approval_id: str, tool_call: dict[str, Any],
                             options: list, action: str) -> bool:
-        """Answer an allow-listed command ask (#861); ``False`` leaves it to the handler."""
+        """Answer an allow-listed command ask (#861) or a delegate worker's approved
+        tool kind; ``False`` leaves it to the handler. The settled event names the
+        decision's own tool kind and reason."""
         if (self._allow_list is None or self._confined_approval_handler is not None
                 or _pick_option(options, allow=True) is None):
             return False
@@ -1239,7 +1243,8 @@ class AcpRuntime:
             return False
         self._emit(RuntimeEventKind.LIFECYCLE, {
             "state": "approval_settled", "approval_id": approval_id,
-            "tool_kind": "execute", "outcome": "allow", "reason": "allow-list",
+            "tool_kind": getattr(decision, "tool_kind", "execute"), "outcome": "allow",
+            "reason": getattr(decision, "reason", "allow-list"),
         })
         try:
             await self.permission_response(approval_id=approval_id, allow=True)

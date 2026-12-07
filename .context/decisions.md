@@ -6802,3 +6802,26 @@ for "no model chosen" (`SoftwareAgent`, `Conversation`, `ServerConfig.model`,
 (explicit > env > bindings > built-in). The dashboard records the resolved model
 (`safe_model_identity(session.model)`, as `garuda run` and `garuda chat` do), not
 the request, so the chat API, chat list and session meta name the model called.
+
+## 2026-12-07: delegate steps run unconfined under a kind-policy guardrail
+
+A flow step kind `delegate` (a lead writes a task list, one worker session runs
+per task in parallel, the lead loops or summarizes) is for web research, which
+Docker confinement cannot serve without network and which the read-only
+`parallel:` path never allowed. Its sessions therefore launch with
+`no_edits=False` and no lease capability, each in an empty scratch directory
+under the flow directory, with the harness's ask-before-change mode forced
+(`default` on Claude, `read-only` on Codex) and the role's `approvals.allow`
+removed. The lead's permission asks are all denied; a worker's are denied except
+ACP tool kind `fetch` with an allow-once option, approved and recorded by
+`ApprovalBroker.allow_kinds` (`decided_by: delegate_policy`). Only `claude` and
+`codex` roles with `permissions: smart` qualify: `readonly`/`no-edits` roles
+promise confinement this step does not give, and `auto`/`yolo` modes may approve
+before Garuda's policy sees an ask. The workspace is compared before and after
+the step and each scratch directory must stay empty. This is a guardrail, not a
+sandbox: a harness process could still write elsewhere on the host, and the
+harness's own user-level permission settings (for example a Claude Code
+`settings.json` allow rule) are outside Garuda's view. `parallel:` groups,
+no-edits steps and read-only roles keep requiring Docker confinement; checked
+and dashboard-owned flows refuse a delegate step
+(`flow.delegate_verification_unavailable`).

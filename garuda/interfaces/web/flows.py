@@ -50,7 +50,7 @@ STARTER = "run-flow"
 _SOURCES = {gy.PACKAGE: "packaged", gy.USER: "user", gy.PROJECT: "project"}
 #: The shapes the owned engine refuses, reported even when no gateway exists (read-only).
 SHAPE_CODES = ("starter.parallel_ownership_unavailable", "flow.retries_unsupported",
-               "starter.isolation_unsupported")
+               "starter.isolation_unsupported", "flow.delegate_verification_unavailable")
 _NAME_FIX = "Review `garuda config show` and rerun `garuda init`."
 
 

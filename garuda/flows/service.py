@@ -759,11 +759,12 @@ class FlowExecutionService:
             elif not resumed:
                 candidate = FlowRecovery(self.store)
                 if candidate.records.settings().get("enabled") is True:
-                    if request is not None or any("parallel" in step or step.get("retries")
+                    if request is not None or any("parallel" in step or "delegate" in step
+                                                  or step.get("retries")
                                                   for step in flow["steps"]):
                         runner.quota_recovery_status = {"state": "unsupported", "reason":
-                            "quota recovery does not support protected/check-enabled, parallel "
-                            "or retrying flows"}
+                            "quota recovery does not support protected/check-enabled, parallel, "
+                            "delegate or retrying flows"}
                     else:
                         runner.quota_recovery = candidate
             if rerun_checks:

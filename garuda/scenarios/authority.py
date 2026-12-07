@@ -222,6 +222,15 @@ def flow_authority(plan, context, *, max_permission: str, server_epoch: str,
                   f"runs: {PARALLEL_OWNED_REASON}.",
                   f"Run `garuda flow run {plan.target}` from a terminal, which runs parallel "
                   "groups, or make the step sequential for one-click Start.")
+        if step.get("delegate"):
+            from garuda.flows.engine import DELEGATE_OWNED_REASON, DELEGATE_OWNED_STOP
+
+            block(DELEGATE_OWNED_STOP,
+                  f"Step {step.get('id')} is a delegate step, which a dashboard start never "
+                  f"runs: {DELEGATE_OWNED_REASON}.",
+                  f"Run `garuda flow run {plan.target}` from a terminal, which runs delegate "
+                  "steps.")
+            continue
         names = [step.get("role"), *step.get("parallel", [])]
         reviewer = step.get("review", {}).get("by")
         if reviewer:

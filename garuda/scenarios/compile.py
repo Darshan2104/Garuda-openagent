@@ -67,6 +67,11 @@ def _limits(flow: dict | None) -> dict:
         return {"max_role_invocations": 1, "review_pairs": 0, "cost": "unknown"}
     invocations, pairs = 0, 0
     for step in flow["steps"]:
+        if "delegate" in step:
+            # Every lead turn may take a repair session; every round its full task list.
+            spec = step["delegate"]
+            invocations += 2 * (spec["max_rounds"] + 1) + spec["max_workers"] * spec["max_rounds"]
+            continue
         invocations += (len(step.get("parallel", [])) or 1) + step.get("retries", 0)
         if "review" in step:
             rounds = step["review"].get("max_rounds", 1)

@@ -857,6 +857,7 @@ async def run_acp_task(
     status_report=None,
     approvals_allow=(),
     consult_unattached=(),
+    approvals_allow_kinds=(),
 ) -> dict[str, Any]:
     """Run one task on an ACP runtime under the same invariants as native.
 
@@ -902,6 +903,13 @@ async def run_acp_task(
     recorded with ``decided_by: allow_list`` (:mod:`garuda.acp.allow_list`).
     A read-only run never uses it. Without it, as for `garuda run` and the
     SDK, every ask goes to ``approval`` as before.
+
+    ``approvals_allow_kinds`` (flows only: a delegate worker's ``("fetch",)``) is
+    the ACP tool kinds approved without a person when the ask offers an
+    allow-once option, recorded with ``decided_by: delegate_policy``
+    (:meth:`garuda.acp.broker.ApprovalBroker.allow_kinds`). With an allow-list
+    too, the allow-list is asked first. A read-only run never uses it; without
+    it (the default) nothing changes.
 
     ``permission`` is the run's own permission when it has no role (the CLI's
     explicit ``--permission-mode``); a role run ignores it, and
@@ -1120,6 +1128,9 @@ async def run_acp_task(
         if approvals_allow and not readonly and confinement is None:
             allow_list = broker.allow_list(approvals_allow, workspace, session_id=session_id,
                                            runtime_id=manifest.runtime_id)
+        if approvals_allow_kinds and not readonly and confinement is None:
+            allow_list = _first_allowed(allow_list, broker.allow_kinds(
+                approvals_allow_kinds, session_id=session_id, runtime_id=manifest.runtime_id))
 
         def make_runtime():
             runtime = build_runtime()
@@ -1449,6 +1460,23 @@ async def run_acp_task(
             if not began:
                 discard_new_worktree(worktree)
     return outcome
+
+
+def _first_allowed(*decides):
+    """One ``decide(action, tool_call)`` trying each given one in order; the first
+    allowed decision wins, else ``None``. ``None`` entries are skipped."""
+    decides = [decide for decide in decides if decide is not None]
+    if len(decides) == 1:
+        return decides[0]
+
+    def decide(action, tool_call):
+        for one in decides:
+            decision = one(action, tool_call)
+            if decision:
+                return decision
+        return None
+
+    return decide
 
 
 def _reply_of(events) -> str:

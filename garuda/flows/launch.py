@@ -34,6 +34,12 @@ An ACP step with a turn spec (``launch.turns``: declared outputs or
 ``run_acp_task``'s ``after_turn`` hook: one repair turn for bad output blocks
 (#819) and, with ``long_run``, the turn loop. The step's output is then the
 reply the hook chose, and its result carries the hook's record (``turns``).
+
+A delegate session (:mod:`garuda.flows.delegate`) sets ``harness_mode`` (the
+harness's ask-before-change mode, which replaces the role's own before
+``run_acp_task`` checks and sets it) and, for a worker, ``approve_kinds``
+(passed as ``approvals_allow_kinds``). Every other launch leaves both unset and
+launches exactly as before.
 """
 
 from __future__ import annotations
@@ -89,6 +95,11 @@ async def _acp(launch: StepLaunch) -> StepResult:
     from garuda.workspace.no_edits import deny_all
 
     plan = launch.role_plan
+    if launch.harness_mode is not None:
+        from dataclasses import replace
+
+        # The mode is part of the role plan run_acp_task checks, sets and records.
+        plan = replace(plan, harness_mode=launch.harness_mode)
     store = launch.store or SessionStore()
     session_id = str(uuid.uuid4())
     linked = _link(launch, store, session_id)
@@ -112,6 +123,8 @@ async def _acp(launch: StepLaunch) -> StepResult:
             **({"session_record": linked} if linked is not None else {}),
             **status_report(getattr(launch, "status_path", None)),
             **allow_list(launch),
+            **({"approvals_allow_kinds": tuple(launch.approve_kinds)}
+               if launch.approve_kinds else {}),
             **consult_grant(plan),
         )
     except RecoveryWaiting as exc:

@@ -90,9 +90,8 @@ def listing(resolved) -> list[dict]:
 def required_roles(flow: dict) -> list[str]:
     roles = []
     for step in flow["steps"]:
-        for name in [step.get("role"), *step.get("parallel", []),
-                     step.get("review", {}).get("by")]:
-            if name and name not in roles:
+        for name in gy.step_roles(step):
+            if name not in roles:
                 roles.append(name)
     return roles
 
