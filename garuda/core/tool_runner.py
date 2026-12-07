@@ -310,7 +310,10 @@ class ToolRunner:
         # Checked before execution, so a known deterministic failure costs nothing
         # to refuse. The refusal then flows through the ordinary result path
         # (events, hooks, transcript) exactly like an executed call's error.
-        blocked = self.repeat_guard.check(call) if self.repeat_guard is not None else None
+        # A nested call carries its code cell's id: within one cell a fingerprint
+        # counts once and is never refused, so one retry loop cannot trip a refusal.
+        cell = (self._cell_scope() or {}).get("cell_id")
+        blocked = self.repeat_guard.check(call, cell) if self.repeat_guard is not None else None
         with stopwatch() as elapsed:
             result = blocked if blocked is not None else await self.execute(call)
             if result.is_error and "artifact_capture" not in (result.metadata or {}):
@@ -323,7 +326,7 @@ class ToolRunner:
         if self.metrics is not None:
             self.metrics.note_tool(elapsed[0], result.is_error)
         if self.repeat_guard is not None:
-            self.repeat_guard.observe(call, result)
+            self.repeat_guard.observe(call, result, cell)
         return result, elapsed[0]
 
     def record(

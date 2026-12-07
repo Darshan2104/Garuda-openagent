@@ -16,7 +16,9 @@ from garuda.agents.loader import load_profile
 from garuda.core.events import EventStore
 from garuda.core.loop import DefaultAgent
 from garuda.core.repeat_guard import (
+    DETACHED_WINDOW_S,
     RepeatFailureGuard,
+    depends_on_time,
     error_summary,
     fingerprint,
     outcome_digest,
@@ -323,9 +325,9 @@ def _fail(cid: str, text: str = "exit_code: 1\nstdout:\n\nstderr:\nls: /x: No su
 def test_blocking_is_suspended_while_background_work_runs():
     live = [True]
     guard = RepeatFailureGuard(volatile=lambda: live[0])
-    call = ToolCall(id="1", name="bash", arguments={"command": "curl localhost:8000"})
+    call = ToolCall(id="1", name="bash", arguments={"command": "cat out/ready.txt"})
     for _ in range(6):
-        guard.observe(call, _fail("1", "curl: (7) Failed to connect"))
+        guard.observe(call, _fail("1", "cat: out/ready.txt: No such file or directory"))
     assert guard.check(call) is None
     live[0] = False
     assert guard.check(call) is not None
@@ -411,3 +413,182 @@ def test_a_memo_pointer_to_the_same_failure_counts_as_the_same_outcome():
     assert guard.failure_count(call) == 4
     blocked = guard.check(call)
     assert blocked is not None and "No such file or directory" in blocked.content
+
+
+# --- review of PR #989: only a call that cannot change outcome is refused --------
+
+async def test_polling_a_starting_service_is_steered_but_never_refused(tmp_path: Path):
+    # `sleep && curl -sf .../health` fails identically while a service starts. It
+    # must never be refused, and never count toward ending the run.
+    probe = "sleep 0.01 && curl -sf http://127.0.0.1:9/health"
+    responses = [_bash(probe, f"p{i}") for i in range(1, 9)] + [_done()]
+    result, events = await _run(tmp_path, responses)
+    assert all("[repeat blocked]" not in _tool_text(result, f"p{i}") for i in range(1, 9))
+    assert [p["action"] for p in _guard_events(events)] == ["steer"]
+    assert _guard_events(events, "steer")[0]["time_dependent"] is True
+    steer = _user_notes(result, "[repeated failure]")[0]
+    assert "Wait once, with a bound" in steer and "will be blocked" not in steer
+    assert _session_end(events).get("reason") != "repeated_failure"
+
+
+def test_a_detached_launch_suspends_refusals_for_a_while():
+    # `docker compose up -d`, then a probe the classifier cannot tell is waiting.
+    now = [0.0]
+    guard = RepeatFailureGuard(clock=lambda: now[0])
+    guard.observe(ToolCall(id="u", name="bash", arguments={"command": "docker compose up -d"}),
+                  ToolResult(tool_call_id="u", content="exit_code: 0\nstarted"))
+    probe = ToolCall(id="1", name="bash", arguments={"command": "cat /srv/app/ready"})
+    for _ in range(6):
+        guard.observe(probe, _fail("1", "cat: /srv/app/ready: No such file or directory"))
+    now[0] = DETACHED_WINDOW_S - 1
+    assert guard.check(probe) is None
+    now[0] = DETACHED_WINDOW_S + 1
+    assert guard.check(probe) is not None
+
+
+@pytest.mark.parametrize(("name", "arguments", "expected"), [
+    ("bash", {"command": "ls -la /workspace"}, False),
+    ("bash", {"command": "python -m pytest -q tests/test_x.py"}, False),
+    ("bash", {"command": "cat /app/out.txt | head -5"}, False),
+    ("read_file", {"path": "/workspace/a.py"}, False),
+    ("edit", {"path": "a.py", "old_string": "a", "new_string": "b"}, False),
+    ("bash", {"command": "sleep 5 && cat ready.txt"}, True),
+    ("bash", {"command": "curl -sf localhost:8080/health"}, True),
+    ("bash", {"command": "until nc -z localhost 5432; do sleep 1; done"}, True),
+    ("bash", {"command": "ps aux | grep server"}, True),
+    ("bash", {"command": "docker logs web"}, True),
+    ("bash", {"command": "python -c 'import time; time.sleep(2); print(open(\"f\").read())'"}, True),
+    ("bash", {"command": "python check.py --url http://127.0.0.1:8000/"}, True),
+    ("code_cell", {"code": "import time\ntime.sleep(1)\nresult = tool('ls', {})"}, True),
+    ("task_output", {"task_id": "t1"}, True),
+    ("web_fetch", {"url": "https://example.com"}, True),
+    ("some_mcp_tool", {"q": "x"}, True),
+])
+def test_depends_on_time(name, arguments, expected):
+    assert depends_on_time(ToolCall(id="1", name=name, arguments=arguments)) is expected
+
+
+def test_a_timed_out_call_is_never_refused():
+    guard = RepeatFailureGuard()
+    call = ToolCall(id="1", name="bash", arguments={"command": "python -m pytest -q"})
+    for _ in range(6):
+        guard.observe(call, _fail("1", "Command timed out after 120s and was killed."))
+    assert guard.failure_count(call) == 6 and guard.check(call) is None
+
+
+def test_task_output_is_never_refused():
+    guard = RepeatFailureGuard()
+    call = ToolCall(id="1", name="task_output", arguments={"task_id": "t1"})
+    for _ in range(6):
+        guard.observe(call, _fail("1", "Unknown background task: t1"))
+    assert guard.check(call) is None
+
+
+def test_the_original_976_case_still_escalates_and_stops():
+    guard = RepeatFailureGuard()
+    call = ToolCall(id="1", name="bash", arguments={"command": "ls -la /workspace"})
+    error = "exit_code: 2\nstdout:\n\nstderr:\nls: cannot access '/workspace': No such file or directory"
+    for _ in range(4):
+        guard.observe(call, _fail("1", error))
+    refusals = [guard.check(call) for _ in range(5)]
+    assert all(r is not None for r in refusals) and guard.stop_requested
+
+
+def _cell_runner(tmp_path: Path):
+    from garuda.context.manager import ContextManager
+    from garuda.core.action_memo import ActionMemo
+    from garuda.core.permissions import PermissionEngine
+    from garuda.core.side_effects import SideEffectLedger
+    from garuda.core.tool_runner import ToolRunner
+    from garuda.plugins.hooks import HookRegistry
+    from garuda.tools.protocol import ToolContext
+
+    env = LocalEnvironment(workspace_root=tmp_path)
+    runner = ToolRunner(
+        tool_map={tool.name: tool for tool in default_tools()}, env=env,
+        ctx=ToolContext(session_id="cells"), context=ContextManager(model=None),
+        permissions=PermissionEngine(workspace_root=env.workspace_root), hooks=HookRegistry(),
+        events=EventStore(session_id="cells"), ledger=SideEffectLedger(), memo=ActionMemo(),
+    )
+    runner.repeat_guard = RepeatFailureGuard()
+    return runner
+
+
+async def test_a_retry_loop_inside_one_code_cell_cannot_trip_a_refusal(tmp_path: Path):
+    # The nested calls of one cell reach the guard through the ordinary runner path
+    # (the same bridge a code cell's tool() uses). Ten identical failures in one
+    # cell count once and are never refused.
+    runner = _cell_runner(tmp_path)
+    for index in range(1, 11):
+        out = await runner._run_cell_tool("bash", {"command": MISSING}, index, 1, "cell-a")
+        assert out["is_error"] and "[repeat blocked]" not in out["content"]
+    call = ToolCall(id="x", name="bash", arguments={"command": MISSING})
+    assert runner.repeat_guard.failure_count(call) == 1
+    assert runner.repeat_guard.blocked_total == 0
+
+
+async def test_identical_failures_across_code_cells_still_escalate(tmp_path: Path):
+    runner = _cell_runner(tmp_path)
+    for cell in ("c1", "c2", "c3", "c4"):
+        for index in (1, 2):
+            await runner._run_cell_tool("bash", {"command": MISSING}, index, 1, cell)
+    out = await runner._run_cell_tool("bash", {"command": MISSING}, 1, 1, "c5")
+    assert out["content"].startswith("[repeat blocked]")
+
+
+def test_a_workspace_change_cancels_a_pending_stop():
+    guard = RepeatFailureGuard(steer_after=0, block_after=2, stop_after=1)
+    call = ToolCall(id="1", name="bash", arguments={"command": "cat made.txt"})
+    guard.observe(call, _fail("1"))
+    guard.observe(call, _fail("1"))
+    assert guard.check(call) is not None and guard.stop_requested
+    write = ToolCall(id="w", name="write_file", arguments={"path": "made.txt", "content": "x"})
+    guard.observe(write, ToolResult(tool_call_id="w", content="Wrote made.txt"))
+    assert not guard.stop_requested and guard.blocked_total == 0
+
+
+async def test_a_write_in_the_same_response_as_the_stopping_block_keeps_the_run_going(tmp_path: Path):
+    both = ModelResponse(content=None, tool_calls=[
+        ToolCall(id="a3", name="bash", arguments={"command": "cat made.txt"}),
+        ToolCall(id="w", name="write_file", arguments={"path": "made.txt", "content": "now here\n"}),
+    ])
+    responses = [_bash("cat made.txt", "a1"), _bash("cat made.txt", "a2"), both,
+                 _bash("cat made.txt", "a4"), _done()]
+    result, events = await _run(tmp_path, responses, repeat_failure_steer_after=0,
+                                repeat_failure_block_after=2, repeat_failure_stop_after=1)
+    assert _tool_text(result, "a3").startswith("[repeat blocked]")
+    assert "now here" in _tool_text(result, "a4")
+    assert _session_end(events).get("reason") != "repeated_failure"
+    assert not _user_notes(result, "[repeated failure] The run is ending")
+
+
+def test_access_refusals_are_never_counted():
+    guard = RepeatFailureGuard(steer_after=1, block_after=1, stop_after=1)
+    call = ToolCall(id="1", name="read_file", arguments={"path": "/etc/secret"})
+    for _ in range(5):
+        guard.observe(call, ToolResult(tool_call_id="1", content="Access to /etc/secret denied",
+                                       is_error=True, metadata={"permission_denied": True}))
+    assert guard.failure_count(call) == 0 and guard.check(call) is None
+
+
+@pytest.mark.parametrize(("name", "arguments", "error", "expected"), [
+    ("edit", {"path": "a.py", "old_string": "x", "new_string": "y"},
+     "old_string not found in a.py", "re-read the current text"),
+    ("bash", {"command": "pytest -q"}, "(exit 1) FAILED tests/test_a.py::test_x - AssertionError",
+     "Fix the cause it points at"),
+    ("bash", {"command": "ls /missing"}, "(exit 2) ls: /missing: No such file or directory",
+     "find out what is really there"),
+    ("bash", {"command": "rg foo"}, "(exit 127) bash: rg: command not found", "not available"),
+])
+def test_advice_fits_the_tool_and_the_error(name, arguments, error, expected):
+    guard = RepeatFailureGuard(steer_after=3, block_after=4, stop_after=0)
+    notes: list[str] = []
+    guard.queue = notes.append
+    call = ToolCall(id="1", name=name, arguments=arguments)
+    for _ in range(4):
+        guard.observe(call, _fail("1", error))
+    blocked = guard.check(call)
+    assert blocked is not None
+    for text in (notes[0], blocked.content):
+        assert expected in text
+        assert "pwd" not in text and "parent directory" not in text
