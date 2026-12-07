@@ -1423,8 +1423,7 @@ function sessionHeadHtml(page) {
   var labelCls = died ? died.cls : row.pause ? "paused" : (row.crashed || sessionFailed(row) ? "failed" : (isActive(state) ? "running" : (state.outcome === "completed" ? "success" : "unknown")));
   // An approval waiting on you (one only this dashboard's broker holds counts too) makes a
   // working session "waiting", as the Overview says it.
-  var waiting = !row.crashed && state.work === "working" && row.approvals_live > 0;
-  var label = died ? died.label : row.pause ? pauseLabel(row.pause) : (waiting ? "waiting" : row.label);
+  var label = died ? died.label : row.pause ? pauseLabel(row.pause) : listStateLabel(row);
   return '<h1>' + esc(row.name || String(row.session_id).slice(0, 8)) + "</h1>" +
     '<span class="pill ' + labelCls + '" id="session-label" data-state="' + esc(label) + '">' + esc(label) + "</span>" +
     (row.pause ? '<span class="stat-sub" id="session-pause">' + esc(pauseText(row.pause, row.flow && row.flow.stop)) + "</span>" : "") +
@@ -1607,6 +1606,15 @@ function sessionDetailView(id) {
   var page = STATE.sessionPage = { id: id, row: null, stop: { phase: "idle", message: "" }, syncError: null,
                                    refreshing: false, rowPoller: null, tail: null, streamable: false };
   render('<div class="loading">Loading session…</div>');
+  // `garuda sessions` prints the short id. A prefix is looked up in the list first, so
+  // opening one never sends a read that is bound to fail (a 404 in the browser console).
+  if (SHORT_SESSION_ID.test(id)) return resolveShortSessionId(page, id);
+  return loadSessionDetail(page, id, false);
+}
+
+/* The session page for `id`. `prefixChecked`: the list was already asked about `id` as a
+ * prefix and named no other session, so a 404 means no session starts with it. */
+function loadSessionDetail(page, id, prefixChecked) {
   return api("/api/sessions/" + encodeURIComponent(id)).then(function (row) {
     if (STATE.sessionPage !== page) return;
     page.row = row;
@@ -1650,8 +1658,7 @@ function sessionDetailView(id) {
   }).catch(function (err) {
     if (isSuperseded(err) || STATE.sessionPage !== page) return;
     if (err.status === 401) { render(tokenRequiredPanel()); return; }
-    // `garuda sessions` prints the short id: a unique prefix opens its session.
-    if (err.status === 404 && SHORT_SESSION_ID.test(id)) return resolveShortSessionId(page, id, err);
+    if (err.status === 404 && prefixChecked) { render(sessionPrefixHtml(id, [], err)); return; }
     // A damaged record is its own answer (typed 409): say what is wrong, in the server's sentence.
     var unreadable = err.code === "session_unreadable" || err.code === "session_being_written";
     render('<div class="notice err" id="session-unreadable" data-code="' + esc(err.code || "") + '"><div class="notice-title">' +
@@ -1666,28 +1673,34 @@ function sessionDetailView(id) {
 var SHORT_SESSION_ID = /^[0-9a-f][0-9a-f-]{3,34}$/;
 
 /* A session id prefix (the 8 characters `garuda sessions` prints): the one session whose id
- * starts with it replaces it in the address, query kept; several are listed to choose from. */
-function resolveShortSessionId(page, prefix, notFound) {
+ * starts with it replaces it in the address, query kept; several are listed to choose from.
+ * A session whose whole id it is, none listed, or a failed list read load `prefix` itself,
+ * so a session the list does not show (an unreadable one) still answers for itself. */
+function resolveShortSessionId(page, prefix) {
   return api("/api/sessions?limit=50&q=" + encodeURIComponent(prefix)).then(function (payload) {
     if (STATE.sessionPage !== page) return;
     var rows = (payload.sessions || []).filter(function (r) { return String(r.session_id || "").indexOf(prefix) === 0; });
+    if (!rows.length || rows.some(function (r) { return r.session_id === prefix; })) return loadSessionDetail(page, prefix, true);
     if (rows.length === 1) {
       var hash = location.hash || "";
       var query = hash.indexOf("?") >= 0 ? hash.slice(hash.indexOf("?")) : "";
       location.replace("#/sessions/" + encodeURIComponent(rows[0].session_id) + query);
       return;
     }
-    render('<div class="notice' + (rows.length ? "" : " err") + '" id="session-prefix"><div class="notice-title">' +
-      (rows.length ? "Several sessions start with " + esc(prefix) : "No session starts with " + esc(prefix)) + "</div>" +
-      '<div class="notice-body">' + (rows.length ? '<ul>' + rows.map(function (r) {
-        return '<li><a href="#/sessions/' + encodeURIComponent(r.session_id) + '"><code>' + esc(r.session_id) + "</code></a> " +
-          esc(r.name || "") + "</li>";
-      }).join("") + "</ul>" : esc(notFound.message)) + '</div><p><a href="#/sessions">All sessions</a></p></div>');
+    render(sessionPrefixHtml(prefix, rows, null));
   }, function (err) {
     if (isSuperseded(err) || STATE.sessionPage !== page) return;
-    render('<div class="notice err"><div class="notice-title">Could not load the session</div>' +
-           '<div class="notice-body">' + esc(notFound.message) + '</div><p><a href="#/sessions">All sessions</a></p></div>');
+    return loadSessionDetail(page, prefix, true);
   });
+}
+
+function sessionPrefixHtml(prefix, rows, notFound) {
+  return '<div class="notice' + (rows.length ? "" : " err") + '" id="session-prefix"><div class="notice-title">' +
+    (rows.length ? "Several sessions start with " + esc(prefix) : "No session starts with " + esc(prefix)) + "</div>" +
+    '<div class="notice-body">' + (rows.length ? '<ul>' + rows.map(function (r) {
+      return '<li><a href="#/sessions/' + encodeURIComponent(r.session_id) + '"><code>' + esc(r.session_id) + "</code></a> " +
+        esc(r.name || "") + "</li>";
+    }).join("") + "</ul>" : esc(notFound.message)) + '</div><p><a href="#/sessions">All sessions</a></p></div>';
 }
 
 /* The operation of a running flow started by this (writable) dashboard: its latest resume,

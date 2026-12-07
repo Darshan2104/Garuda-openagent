@@ -1066,9 +1066,9 @@ These come from the dashboard's owned flow gateway (start, preview or Resume but
 | `flow.resume_authority_changed` | The dashboard's permission ceiling or a role's admitted authority changed since the flow started. | Restart the dashboard with the ceiling it started under, or start a new run. |
 | `flow.resume_completed` | The flow already completed; there is nothing to resume. | Run it again from the Flows page if you need another run. |
 | `flow.resume_quota_wait` | The flow is paused on a usage limit whose reset (plus Garuda's margin) has not passed yet. | Resume it after the reset time shown. |
-| `workspace.busy` | Reason on a dashboard flow operation that was refused before launch: another session holds the workspace lease. | Wait for that session to finish, then start again. |
+| `workspace.busy` | Reason on a dashboard flow operation that was refused before launch: another session holds the workspace lease. A background run's worker records it the same way: the operation and its session read `refused`, and the session's error carries the lease's message. | Wait for that session to finish, then start again. When the message says the holder's owner is dead, run the `garuda runtime recover --session S` it names first. |
 | `flow.stopped` | Reason on a dashboard flow operation that stopped before its flow session existed, when the stop's own code could not be recorded. | Read the server log for the stop, fix it, and start again. |
-| `flow.failed` | Reason on a dashboard flow operation that failed with an unexpected error before its flow session existed. | Read the dashboard's log for the error; start again, and report it if it repeats. |
+| `flow.failed` | Reason on a dashboard flow operation that failed with an unexpected error before its flow session existed. For a background run it is also the session's error code, with the error's type and message on one redacted line. | Read the dashboard's log (for a background run, the session's `worker.log`) for the error; start again, and report it if it repeats. |
 
 ### Checks and verification
 
@@ -1227,6 +1227,7 @@ The first eight codes are the `reason` of a dashboard start, resume or **Queue i
 | `publication.uncertain` | Garuda could not durably record how an operation ended (the session store refused a write, or the flow's records and the operation disagree), so its status is `uncertain`. It is never retried automatically. | Open the session to see what actually ran (`garuda flow show FLOW`), and make sure the session store is writable. |
 | `server.shutdown` | The dashboard shut down while the operation ran. One not yet launched reads `abandoned`; one that launched settles from its flow's state, or `uncertain`. | Start the dashboard again. If the flow's session page offers **Resume**, use it. |
 | `background.admission_changed` | A queued `--bg` run's worker found that its runtime binding or configuration no longer matches what was frozen when it was queued (for example `garuda.yaml` changed), so it refused. `garuda sessions show SESSION --json` shows `status: refused` with this `background_refusal`. | Queue the run again with the current configuration. |
+| `background.refused` | A dashboard background run's worker refused before running anything: its queue binding, admitted sources, configuration or authority changed while it waited. The operation reads `terminal` (`stopped`, or `interrupted` when it was still queued) with this reason, and the session's error says which check refused. | Preview and start it again. |
 | `background.fallback_unbound` | `garuda run --bg` refused a role with a `fallback` chain: a background run needs its runtime fixed before it is queued. | Run it in the foreground, or use a role without `fallback`. |
 
 ### Consults
