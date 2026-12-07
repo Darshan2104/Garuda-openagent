@@ -567,10 +567,10 @@ async def test_buffer_capture_failure_survives_message_and_event_delivery(tmp_pa
     monkeypatch.setattr(buffer, "store", fail_store)
     responses = [
         ModelResponse(content=None, tool_calls=[ToolCall(
-            id="capture-fails", name="bash", arguments={"command": "printf 'lots of output'"},
+            id="capture-fails", name="bash", arguments={"command": "seq 1 2000"},
         )]),
         ModelResponse(content=None, tool_calls=[ToolCall(
-            id="another-capture-fails", name="bash", arguments={"command": "printf 'more output'"},
+            id="another-capture-fails", name="bash", arguments={"command": "seq 2001 4000"},
         )]),
         ModelResponse(content=None, tool_calls=[ToolCall(
             id="done", name="task_complete", arguments={"summary": "done"},
@@ -990,7 +990,7 @@ async def test_interrupted_delivery_retains_completed_capture_facts_without_expo
                 await never.wait()
             completed.add(slot)
             produced.set()
-            return ToolResult(tool_call_id="", content="UNPROCESSED_CAPTURE_PAYLOAD " * 100,
+            return ToolResult(tool_call_id="", content="UNPROCESSED_CAPTURE_PAYLOAD " * 300,
                               metadata={"artifact_source": source_capture(
                                   kind="tool_observation", completeness="complete" if capture_kind == "complete-inline" else "partial",
                                   omitted_source_bytes=0 if capture_kind == "complete-inline" else 9,
@@ -1066,7 +1066,7 @@ async def test_hook_rewritten_buffer_stub_keeps_its_payload_when_pruned(tmp_path
     from garuda.tools.protocol import ToolEffect
     from garuda.types import ToolResult
 
-    original = "ORIGINAL_CAPTURE " * 100
+    original = "ORIGINAL_CAPTURE " * 300
     owner = _buffer(tmp_path)
 
     class BufferedRead:

@@ -608,7 +608,7 @@ async def test_native_resume_uses_the_callers_store_for_live_buffer_retrieval(tm
     source = await _run("first", "Completed the selected-store run.", tmp_path, source_events, store=store)
     assert source.success
     owner = ToolOutputBuffer(source_events.session_id, root=store.session_dir(source_events.session_id) / "buffers")
-    capture = owner.store("selected", "SELECTED_STORE_PAYLOAD", capture=source_capture(
+    capture = owner.store("selected", "SELECTED_STORE_PAYLOAD " * 300, capture=source_capture(
         kind="tool_observation", completeness="partial", omitted_source_bytes=5,
     )).artifact
     source.messages.extend([

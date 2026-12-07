@@ -160,12 +160,10 @@ async def test_brief_collection_grants_only_owned_buffer_references(tmp_path, ca
     assert ("buffer:parent-secret" in brief) is (capture_kind in {"legacy", "buffer"})
     if runner_delivery is not None:
         capture = runner_delivery.metadata["artifact_capture"]
-        if capture_kind == "workspace-refusal":
-            assert capture["owner"]["kind"] == "buffer"
-            captured = owner.read(capture["owner"]["reference"])
-        else:
-            assert capture["owner"]["kind"] == "inline-tool-result"
-            captured = runner_delivery.content
+        # A short refusal stays inline even at threshold 1: its spill stub
+        # would be larger than the refusal itself.
+        assert capture["owner"]["kind"] == "inline-tool-result"
+        captured = runner_delivery.content
         assert capture["digest"]["sha256"] == hashlib.sha256(captured.encode()).hexdigest()
         persisted = next(message for message in parent.get_messages() if message.tool_call_id == "parent-read")
         assert persisted.content == runner_delivery.content

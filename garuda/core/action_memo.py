@@ -125,6 +125,26 @@ UNCHANGED_STUB = (
 # Provider tool-call ids can run to ~1 KB; only short ones are worth quoting.
 _MAX_QUOTED_CALL_ID = 64
 
+# A pointer must never outlive its target. The pointer is far below the prune
+# size, so the condenser pass that prunes or summarizes away the original also
+# rewrites any pointer at it (same pass, so no extra prompt-cache rewrite).
+UNCHANGED_PREFIX = "[unchanged] Identical "
+_UNCHANGED_LIVE_CLAUSE = (
+    "and that full result is still in the conversation above. Use it instead of re-reading."
+)
+_UNCHANGED_GONE_CLAUSE = (
+    "but that result has since been pruned or summarized out of the conversation, so it "
+    "is no longer above. Re-run the call if you still need its content."
+)
+assert _UNCHANGED_LIVE_CLAUSE in UNCHANGED_STUB and UNCHANGED_STUB.startswith(UNCHANGED_PREFIX)
+
+
+def retire_unchanged_pointer(content: str) -> str:
+    """Rewrite an ``[unchanged]`` pointer whose target left the context."""
+    if _UNCHANGED_LIVE_CLAUSE in content:
+        return content.replace(_UNCHANGED_LIVE_CLAUSE, _UNCHANGED_GONE_CLAUSE)
+    return f"{content.rstrip()} {_UNCHANGED_GONE_CLAUSE}"
+
 
 def call_signature(call: ToolCall) -> str:
     try:
