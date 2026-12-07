@@ -119,23 +119,28 @@ def make_preview(content: str, *, is_error: bool = False, buffer_id: str = "") -
     lines = content.splitlines()
     total = len(lines)
     bid = buffer_id or "<id>"
-    if total <= head_n + tail_n:
+    if total <= head_n + tail_n and len(content) <= PREVIEW_MAX_CHARS:
+        return "\n".join(lines)
+    head_text = "\n".join(lines[:head_n])
+    tail_text = "\n".join(lines[max(head_n, total - tail_n):])
+    if total <= head_n + tail_n or len(head_text) > head_chars or len(tail_text) > tail_chars:
+        # Few but long lines (minified JSON, one-line dumps), or kept lines too
+        # long for their share: split by characters instead. Clipping the kept
+        # lines and naming only the skipped *lines* would under-report what is
+        # missing -- most of the bytes can sit inside the clipped lines -- so the
+        # marker counts every omitted char and gives the exact char range back.
         if len(content) <= PREVIEW_MAX_CHARS:
             return "\n".join(lines)
-        # Few but long lines (minified JSON, one-line dumps): split by characters.
         head, tail = content[:head_chars], content[-tail_chars:]
         start, end = len(head), len(content) - len(tail)
+        first_line = content.count("\n", 0, start) + 1
+        last_line = content.count("\n", 0, end - 1) + 1
         marker = (
-            f"... [{end - start} chars omitted; page with buffer_slice("
+            f"... [{end - start} of {len(content)} chars omitted (within lines "
+            f"{first_line}-{last_line} of {total}); page with buffer_slice("
             f'buffer_id="{bid}", start_char={start}, end_char={end}) or buffer_grep] ...'
         )
         return f"{head}\n{marker}\n{tail}"
-    head_text = "\n".join(lines[:head_n])
-    if len(head_text) > head_chars:
-        head_text = head_text[:head_chars] + " ...[clipped]"
-    tail_text = "\n".join(lines[total - tail_n:])
-    if len(tail_text) > tail_chars:
-        tail_text = "[clipped]... " + tail_text[-tail_chars:]
     first, last = head_n + 1, total - tail_n
     marker = (
         f"... [{last - first + 1} lines omitted ({first}-{last} of {total}); page with "
@@ -166,6 +171,24 @@ def format_buffer_stub(ref: BufferRef) -> str:
         f"or buffer_list to see all buffers."
     )
     return f"{header}\n{guide}\n--- preview ---\n{ref.preview}"
+
+
+def stub_saves_space(content: str, buffer_id: str, *, tool_name: str = "", is_error: bool = False) -> bool:
+    """Whether spilling ``content`` would put fewer bytes in context than it holds.
+
+    Under context pressure the spill threshold can drop to a few KB, below the
+    preview's own size, so a short output would be "spilled" as a header plus a
+    preview that is the whole body: a stub larger than what it replaces. Sized
+    against the longest completeness wording, so the real stub is never bigger.
+    """
+    provisional = BufferRef(
+        buffer_id=buffer_id, path="", size_bytes=len(content.encode("utf-8")),
+        line_count=len(content.splitlines()),
+        preview=make_preview(content, is_error=is_error, buffer_id=buffer_id),
+        tool_name=tool_name, is_error=is_error, completeness="unknown",
+    )
+    stub = format_buffer_stub(provisional)
+    return len(stub.encode("utf-8")) < len(content.encode("utf-8"))
 
 
 class ToolOutputBuffer:
