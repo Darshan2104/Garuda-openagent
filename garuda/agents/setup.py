@@ -1185,6 +1185,9 @@ def plan_agent_run(
         profile_binding=profile_binding,
         project_binding=project_binding,
         global_binding=default_binding,
+        # A named model (flag, env, role `model_id`, dashboard chat) resolves through the
+        # trusted aliases, so an alias's `api_base` applies wherever it is named.
+        global_models=global_orch.models,
     )
 
     # Compatibility period: legacy profile/config reasoning knobs become the

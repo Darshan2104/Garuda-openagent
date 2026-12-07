@@ -9,7 +9,8 @@ agent on one task ([Harness](../harness/index.md)). When you are done here,
 team of roles that plan, build and review ([Workflows](../workflows/index.md)).
 
 <p class="gd-facts">Before you start: Python 3.12+, Git, macOS or Linux · and either a
-Claude Code, Codex or OpenCode login, or a model provider API key</p>
+Claude Code, Codex or OpenCode login, a model provider API key, or a local
+OpenAI-compatible model server</p>
 
 ```mermaid
 flowchart LR
@@ -70,7 +71,7 @@ Garuda does not ship a model. Each run goes to one of two kinds of runtime:
 | | External harness | Native loop |
 |---|---|---|
 | What runs the agent | Claude Code, Codex or OpenCode, launched by Garuda over ACP | Garuda's own agent loop, calling a model API |
-| What you need | Node.js 22+, the vendor CLI logged in with your own account, and (for Claude Code and Codex) its ACP adapter | A provider API key, such as `OPENROUTER_API_KEY` |
+| What you need | Node.js 22+, the vendor CLI logged in with your own account, and (for Claude Code and Codex) its ACP adapter | A provider API key, such as `OPENROUTER_API_KEY`, or a local OpenAI-compatible model configured as an alias with `api_base` |
 | Cost | Your subscription or the vendor's own billing | Per-token API charges |
 | Works for | `garuda run` with a role or `--runtime`, flows, the dashboard's flows and role runs, the Python SDK | Everything, including `garuda chat`, the dashboard's Chat page, `garuda serve` jobs, recipes, subagents, MCP servers and `--mode eval`/`rigorous` |
 
@@ -156,7 +157,13 @@ flow can mix them step by step. The full split is in
 
     You can also choose a model for a single run with `--model provider/model`.
     A Claude or ChatGPT subscription login is not an API key: the native loop
-    refuses it.
+    refuses it. A model with no usable key is refused before any request
+    (`model.credential_missing`).
+
+    To run on a local OpenAI-compatible server (`mlx_lm.server`, llama.cpp,
+    vLLM, LM Studio) instead, with no key, add it as a model alias with
+    `api_base` in `~/.agent/settings.yaml`; see
+    [Use a local model](../harness/models.md#use-a-local-model).
 
 !!! warning "Cost and data"
     Model calls can cost money or use your subscription's quota. The task text,

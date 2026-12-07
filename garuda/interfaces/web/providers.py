@@ -167,6 +167,50 @@ def cards(entries: list[dict], manifests: dict, *, ledger: Ledger | None = None,
     return {"generated_at": now, "harnesses": harness_cards, "providers": provider_cards}
 
 
+def native_models(*, default_model: str | None = None,
+                  env: dict[str, str] | None = None) -> dict[str, Any]:
+    """Which models Garuda's own loop can call here, read before any network call.
+
+    ``default`` is what a run or chat that names no model resolves to (``default_model``
+    is the dashboard's own ``--model``, when it has one); ``aliases`` are the trusted
+    ``models:`` entries of the global ``settings.yaml``. Each carries the credential
+    reading of ``garuda.model.credentials`` — the rule ``ModelFactory`` refuses with — so
+    the Chat page offers exactly what a start will accept. A profile's or project's own
+    ``model_binding`` is not applied to ``default``; the start itself stays authoritative.
+    Never reads a key's value, only whether its variable is set.
+    """
+    from garuda.config.routing import load_global_orchestration
+    from garuda.model.config import ConfigError, resolve_model_bindings
+    from garuda.model.credentials import credential_status, endpoint_label
+    from garuda.model.protocol import DEFAULT_MODEL
+
+    def row(spec, **extra) -> dict[str, Any]:
+        status = credential_status(spec.model, api_base=spec.api_base, env=env)
+        return {"model": spec.model, "endpoint": endpoint_label(spec.api_base),
+                "credential": status.as_dict(), **extra}
+
+    try:
+        orch = load_global_orchestration()
+    except ConfigError as exc:
+        return {"default": None, "aliases": [], "error": str(exc)}
+    binding = orch.model_bindings.get(orch.default_binding)
+    if binding is None and len(orch.model_bindings) == 1:
+        binding = next(iter(orch.model_bindings.values()))
+    explicit = default_model if default_model and default_model != DEFAULT_MODEL else None
+    try:
+        bindings, provenance = resolve_model_bindings(
+            explicit_reasoning=explicit, no_collection=True, global_binding=binding,
+            global_models=orch.models, env=env)
+        default = row(bindings.reasoning, source=provenance["reasoning"].provenance.value)
+    except ConfigError as exc:
+        default = None
+        error = str(exc)
+    else:
+        error = None
+    aliases = [row(spec, id=name) for name, spec in orch.models.items()]
+    return {"default": default, "aliases": aliases, "error": error}
+
+
 def annotate_setup_logins(payload: dict[str, Any], checks: dict[str, dict]) -> dict[str, Any]:
     """Setup's view with each harness's login reading and when it was taken.
 

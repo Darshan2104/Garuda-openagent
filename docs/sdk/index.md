@@ -22,7 +22,8 @@ python -c "import garuda.sdk"
 ```
 
 Runs on the native harness (the default) need a provider API key, for example
-`OPENROUTER_API_KEY` for the default model. Runs on an external harness need
+`OPENROUTER_API_KEY` for the default model, or a
+[local model alias](../harness/models.md#use-a-local-model) with `api_base`. Runs on an external harness need
 that harness installed and logged in, and no API key.
 
 ## The public surface

@@ -48,6 +48,14 @@ change. It is resolved in this order; the first match wins:
    the default binding in your global settings;
 4. the built-in default, `openrouter/deepseek/deepseek-v4-flash-0731`.
 
+A model named by `--model`, a model environment variable, a role's `model_id`
+or the dashboard chat resolves through the `models:` aliases of your global
+`settings.yaml` (see below): an alias name uses that alias, and a provider
+string equal to an alias's `model` uses that alias too, with its `api_base`,
+`timeout_sec` and limits. Two aliases that send the same model string to
+different `api_base` values are ambiguous, and the run is refused until you
+name one alias.
+
 ### Name your models in settings
 
 Define aliases and bindings in your global `~/.agent/settings.yaml`:
@@ -90,15 +98,18 @@ the models you authorized, never send your code somewhere new.
 
 ### Use a local model
 
-Run any server that offers the OpenAI chat-completions API on your machine,
-then name it as an alias with LiteLLM's `openai/` prefix and an `api_base`:
+A local server that speaks the OpenAI chat-completions API (`mlx_lm.server`,
+llama.cpp's server, vLLM, LM Studio and others) needs no provider key. Point
+an alias at it with `api_base` in your global `~/.agent/settings.yaml` (a
+project file may not set `api_base`) and make it the default binding:
 
 ```yaml
 # ~/.agent/settings.yaml
 models:
   local:
-    model: openai/MODEL_NAME          # the name your server serves
+    model: openai/MODEL_NAME          # openai/ = the OpenAI-compatible API
     api_base: http://127.0.0.1:8080/v1
+    timeout_sec: 900
 model_bindings:
   local:
     reasoning: local
@@ -106,15 +117,17 @@ model_bindings_default: local
 ```
 
 ```bash
-export OPENAI_API_KEY=placeholder   # LiteLLM's OpenAI client needs a value; a local server may ignore it
 garuda run -t "Explain how this project is organized"
 ```
 
-- The alias's `api_base` applies only when the model comes from a binding.
-  A model named with `--model` or `GARUDA_MODEL` (or a role's `model_id` in a
-  `garuda.yaml`) is a bare name without your alias settings, so LiteLLM sends
-  it to its default endpoint. In that case set the endpoint in LiteLLM's
-  environment variable instead: `export OPENAI_API_BASE=http://127.0.0.1:8080/v1`.
+- `garuda run`, `garuda chat`, native roles, the SDK and dashboard chat then
+  call that endpoint. You do not need to export `OPENAI_API_BASE` or
+  `OPENAI_API_KEY`: when the provider's key variable is unset, Garuda sends a
+  fixed placeholder key to the alias's own endpoint, which a local server
+  ignores.
+- Without the `model_bindings` default, select the alias by name:
+  `--model local`, a role's `model_id: local` (or the alias's own `openai/…`
+  string), or **local** in the dashboard's Chat model picker.
 - The model must support tool (function) calling: every action the harness
   takes is a tool call.
 - Garuda takes the context window from LiteLLM's model metadata. A local model
@@ -124,6 +137,21 @@ garuda run -t "Explain how this project is organized"
 - Small models tend to repeat failing calls; the
   [repeated-failure guard](budgets-and-checks.md#stop-a-run-repeating-the-same-failing-call)
   stops that.
+
+### Credentials
+
+Before any request, Garuda checks that the selected native model can be
+called: its provider's key variable is set (`OPENROUTER_API_KEY` for the
+default model, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` and so on), or its alias
+names an `api_base`. Otherwise every entry point refuses with
+`model.credential_missing`, naming the missing variable and the ways out: set
+the key, configure a local model alias as above, or run a Claude or Codex role
+from Starters or Flows. No request is sent.
+
+- A provider outside Garuda's key table (for example Bedrock or Vertex, which
+  use cloud credentials) is not checked.
+- A subscription login is never a native-loop credential: models on LiteLLM's
+  `chatgpt/` and `github_copilot/` providers are refused.
 
 ### Thinking and output settings for one run
 
@@ -150,14 +178,16 @@ agent definition sets the same with `model.effort`,
 
 ## In a workflow
 
-A role with `harness: native` names its model with `model_id`, which is used
-exactly as written (the local-model note about `api_base` above applies). An
+A role with `harness: native` names its model with `model_id`: an alias name
+or a provider string, resolved through your aliases as described above, so a
+role can use a local model. An
 external harness picks its model through its own login and options, not
 through these settings. See [Workflows](../workflows/index.md).
 
 ## Limits and gotchas
 
-- The provider credential must match the model's provider prefix.
+- The provider credential must match the model's provider prefix; a missing
+  one is refused before any request (`model.credential_missing`).
 - Garuda does not guess prices it does not know: cost is reported as unknown,
   never zero ([Budgets](budgets-and-checks.md#cap-tokens-and-cost)).
 - Project settings that name an unknown binding, or try to define models or an

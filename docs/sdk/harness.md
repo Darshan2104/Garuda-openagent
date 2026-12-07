@@ -30,7 +30,9 @@ async def main():
 asyncio.run(main())
 ```
 
-The native harness needs a provider API key for the model you choose.
+The native harness needs a provider API key for the model you choose, or a
+[local model alias](../harness/models.md#use-a-local-model) with `api_base`. A model with neither
+is refused before any request (`model.credential_missing`).
 
 ## Constructor arguments
 

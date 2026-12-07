@@ -76,6 +76,15 @@ the fix. If you only have a code, search this page for it, or jump to
     `OPENROUTER_API_KEY`; another provider needs its own variable. Check which
     model was selected on the `[garuda] reasoning=…` line at startup.
 
+    `model.credential_missing` means Garuda found no key variable for the
+    selected model's provider and no `api_base` on its alias, so it refused
+    before sending anything (`garuda run` and `garuda chat` exit 2; the
+    dashboard's Chat shows it instead of opening a chat). With no provider key,
+    use a local OpenAI-compatible model: see
+    [Local OpenAI-compatible models](../harness/models.md#use-a-local-model).
+    If a local model's calls still go to `api.openai.com`, the model you selected
+    is not the alias: name the alias, or use exactly its `model` string.
+
     Garuda never turns a vendor CLI login (Claude Code, Codex, …) into an API key
     for the native runtime. To use a subscription, run that harness through
     [ACP](../use-cases/advanced.md#run-a-task-with-claude-code-codex-or-another-harness).
@@ -770,6 +779,7 @@ the same place means the harness failed without a numbered error.
 | `settings.invalid` | `garuda doctor` found an invalid value in `~/.agent/settings.yaml` (or `GARUDA_GLOBAL_SETTINGS`). Errors from every section are collected with the file, key and a hint; exit 1, and harness probes are skipped. | Fix the named key as the hint says, then rerun `garuda doctor`. |
 | `init.requires_confirmation` | `garuda init` had no terminal to confirm in and `--yes` was not passed, so the proposed `garuda.yaml` was not written (exit 2). | Run it in a terminal, or pass `--yes` to write it without asking. |
 | `init.model_unused` | `garuda init --model HARNESS=ID` named a harness that init did not find on `PATH` (with none found, only `native` is accepted), or one that no proposed role uses (when Claude Code is installed every role uses `claude`), so nothing was written (exit 2). | Check the spelling against the `harnesses found` line, install the harness, or drop that `--model`. |
+| `model.credential_missing` | The selected native model has no usable credential: its provider's key variable (named in the message) is unset and its alias sets no `api_base`, or it is a subscription provider (`chatgpt/`, `github_copilot/`). Refused before any request by `garuda run`, `garuda chat`, native roles, the SDK and the dashboard's Chat (`400 model_credential_missing`). | Export the named key; or add a local OpenAI-compatible model alias with `api_base` ([how](../harness/models.md#use-a-local-model)) and select it; or run a Claude or Codex role from Starters or Flows. |
 | `mcp.config_invalid` | `garuda mcp list` or `garuda mcp trust` could not read an MCP config file; the message gives the same refusal `garuda run` would (exit 2). | Fix the config file named in the message; `garuda mcp list --no-connect` shows which files were found. |
 | `agent.untrusted_project_code` | A project MCP server is not trusted for this repository. An optional server is skipped with this warning; a run whose agent requires the server (or whose entry is marked required) is refused. | Review the server, then run `garuda mcp trust --workspace W NAME`. |
 | `agent.untrusted_project_language_server` | The project's `settings.yaml` sets `language_servers`, which Garuda reads only from the global settings file, so the entry was ignored. A warning. | Move the `language_servers` entry to `~/.agent/settings.yaml` if you want it. |

@@ -86,6 +86,13 @@ class SpecError(ValueError):
     """A bad request. Surfaces as a 400 with the message."""
 
 
+class ModelCredentialMissing(SpecError):
+    """The chat's model has no usable credential (``model.credential_missing``).
+
+    Raised by ``start_chat`` before any session, lease or environment exists, so a chat
+    whose first turn could only fail with a provider 401 is never opened."""
+
+
 class BusyError(RuntimeError):
     """A turn is already in flight for this chat. Surfaces as a 409."""
 
@@ -320,6 +327,7 @@ class LiveRuns:
         # lazy provider closes that ordering gap without reaching into private state.
         holder: dict[str, EventStore] = {}
         from garuda.agents.resolve import AgentNotFound
+        from garuda.model.credentials import MissingCredentialError
 
         try:
             session = await AgentSession.create(
@@ -332,6 +340,10 @@ class LiveRuns:
                 approval_handler=self.approvals.make_handler(chat_id, lambda: holder.get("events")),
                 workspace_kind=workspace_kind,
             )
+        except MissingCredentialError as exc:
+            # The shared model factory refuses before building a client: no request was
+            # sent and nothing was opened. Typed, so the Chat page can say what to do.
+            raise ModelCredentialMissing(str(exc)) from exc
         except (AgentNotFound, ConfigError) as exc:
             # An unknown or malformed agent name: refused before any session,
             # lease or environment exists, as a 400 rather than a 500.

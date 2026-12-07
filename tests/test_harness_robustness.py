@@ -326,9 +326,13 @@ class TestChatHonoursPermissionPosture:
         ],
     )
     @pytest.mark.asyncio
-    async def test_permission_precedence(self, agent, mode, permission_mode, expected):
+    async def test_permission_precedence(self, agent, mode, permission_mode, expected,
+                                         monkeypatch):
         from garuda.interfaces.session import AgentSession
 
+        # The factory refuses a model with no credential before building it; a dummy key
+        # lets this one build. No request is sent.
+        monkeypatch.setenv("OPENAI_API_KEY", "test-dummy-openai-key")
         session = await AgentSession.create(
             agent_name=agent,
             model="openai/gpt-4o-mini",

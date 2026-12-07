@@ -275,8 +275,12 @@ def test_legacy_workspace_kinds_are_kept(project, kind):
     assert load_profile("legacy", extra_dir=project).to_agent_config().workspace_kind == kind
 
 
-async def test_effort_and_thinking_reach_the_reasoning_model(tmp_path, project):
+async def test_effort_and_thinking_reach_the_reasoning_model(tmp_path, project, monkeypatch):
     from garuda.agents.setup import prepare_agent_run
+
+    # The factory refuses a model with no credential before building it; a dummy key
+    # lets this one build. No request is sent.
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-dummy-anthropic-key")
 
     (project / "think.yaml").write_text(
         "version: 1\nextends: garuda/explore\nmodel: {effort: high, thinking_budget_tokens: 4096}\n")

@@ -10,7 +10,8 @@ each step in full.
 
 !!! info "Before you start"
     Python 3.12+, Git, and macOS or Linux (on Windows, use WSL 2). Plus one of:
-    a Claude Code or Codex login (Node.js 22+), or a model provider API key.
+    a Claude Code or Codex login (Node.js 22+), a model provider API key, or a
+    local OpenAI-compatible model server.
     Model calls use your subscription quota or cost money.
 
 ## 1. Install Garuda
@@ -64,7 +65,9 @@ garuda --help
 
     This runs Garuda's own agent loop. The default model is DeepSeek through
     OpenRouter; pick another with `--model provider/model` or `GARUDA_MODEL`
-    ([providers](../guides/getting-started.md#3-connect-a-model)).
+    ([providers](../guides/getting-started.md#3-connect-a-model)). A local
+    OpenAI-compatible server needs no key: see
+    [Use a local model](../harness/models.md#use-a-local-model).
 
 ## 3. Run one task (the harness or a single role)
 

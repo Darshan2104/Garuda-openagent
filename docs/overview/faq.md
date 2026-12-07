@@ -26,8 +26,9 @@ tools, permissions, workspace and session (`garuda run`, `garuda chat`).
 
 No, if you use a harness subscription. A role on Claude Code, Codex, Cursor,
 OpenCode, Pi, Goose or oh-my-pi uses that tool's own login, and a flow whose
-roles all run on harnesses needs no key at all. You need a provider API key
-only for Garuda's **native loop**: `garuda chat`, recipes, the Python SDK,
+roles all run on harnesses needs no key at all. You need a provider API key,
+or a [local model](../harness/models.md#use-a-local-model) configured with
+`api_base`, only for Garuda's **native loop**: `garuda chat`, recipes, the Python SDK,
 `garuda serve` jobs, dashboard chat, `--mode eval`/`rigorous`, and any role
 with `harness: native`. A Claude or ChatGPT subscription login is not an API
 key, and the native loop refuses it. See

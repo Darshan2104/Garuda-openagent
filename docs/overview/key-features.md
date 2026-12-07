@@ -34,7 +34,8 @@ Read: [Workflows](../workflows/index.md) ·
 
 ## Harness: one agent, done carefully
 
-- **Any model:** any LiteLLM provider with an API key, with retries,
+- **Any model:** any LiteLLM provider with an API key, or a local
+  OpenAI-compatible server with no key, with retries,
   streaming, reasoning settings, prompt caching and cost accounting.
 - **Tools:** file reads and edits, bounded search, shell and background
   jobs, documents, web fetch, language servers, an optional browser tool, and

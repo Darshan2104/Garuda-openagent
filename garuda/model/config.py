@@ -242,6 +242,43 @@ def _provider_of(model_name: str) -> str:
     return model_name.split("/", 1)[0] if "/" in model_name else model_name
 
 
+def resolve_model_name(name: str, models: dict[str, ModelSpec] | None) -> ModelSpec:
+    """The spec for a model *named* by a flag, an environment variable or a role.
+
+    ``--model``, ``GARUDA_MODEL``/``GARUDA_REASONING_MODEL``, a role's ``model_id`` and the
+    dashboard chat's model all name a model with a string. Against the trusted global
+    aliases (``settings.yaml`` ``models:``):
+
+    * an alias name resolves to that alias, with its ``api_base``, timeout and limits;
+    * a provider model string equal to an alias's ``model`` resolves to that alias too, so
+      ``model_id: openai/local-model`` reaches the endpoint the alias configures instead of
+      the provider's public API;
+    * aliases that share that model string but send it to different endpoints are
+      ambiguous and refuse (name the alias instead): where content goes is never guessed;
+    * anything else is used as written.
+
+    Only global settings define aliases (``check_project_trust`` refuses a project
+    ``api_base``), so a name can only reach an endpoint the user configured.
+    """
+    if not models:
+        return ModelSpec(model=name)
+    if name in models:
+        return models[name]
+    matches = {alias: spec for alias, spec in models.items() if spec.model == name}
+    distinct = set(matches.values())
+    if len(distinct) == 1:
+        return distinct.pop()
+    if distinct:
+        bases = {spec.api_base for spec in distinct}
+        if len(bases) == 1:
+            return ModelSpec(model=name, api_base=bases.pop())
+        raise ConfigError(
+            f"model {name!r} matches aliases {sorted(matches)} that set different "
+            "api_base values; name one alias instead"
+        )
+    return ModelSpec(model=name)
+
+
 def resolve_model_bindings(
     *,
     explicit_reasoning: str | None = None,
@@ -259,6 +296,8 @@ def resolve_model_bindings(
     Order: explicit args > role env > legacy GARUDA_MODEL (reasoning) >
     route > profile > project > global > built-in. An absent collection model
     yields ``None`` so single-model runs keep today's tool schema.
+    A named model (explicit or env) resolves through ``global_models``
+    (:func:`resolve_model_name`), so an alias's ``api_base`` applies to it.
     """
     env = env if env is not None else dict(os.environ)
     provenance: dict[str, ResolvedField] = {}
@@ -270,13 +309,13 @@ def resolve_model_bindings(
         legacy: str | None,
     ) -> tuple[ModelSpec | None, ResolvedField]:
         if explicit:
-            spec = ModelSpec(model=explicit)
+            spec = resolve_model_name(explicit, global_models)
             return spec, ResolvedField(spec, Provenance.EXPLICIT, "cli")
         if role_env:
-            spec = ModelSpec(model=role_env)
+            spec = resolve_model_name(role_env, global_models)
             return spec, ResolvedField(spec, Provenance.ENV, REASONING_ENV_VAR if role == "reasoning" else COLLECTION_ENV_VAR)
         if role == "reasoning" and legacy:
-            spec = ModelSpec(model=legacy)
+            spec = resolve_model_name(legacy, global_models)
             return spec, ResolvedField(spec, Provenance.LEGACY_ENV, MODEL_ENV_VAR)
         for bindings, prov in (
             (route_binding, Provenance.ROUTE),

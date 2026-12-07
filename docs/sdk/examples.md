@@ -2,7 +2,8 @@
 
 Complete programs you can copy. Each one runs from a Git checkout with Garuda
 installed in the active virtual environment. The native examples need a
-provider API key (for example `OPENROUTER_API_KEY`); the harness examples need
+provider API key (for example `OPENROUTER_API_KEY`) or a
+[local model alias](../harness/models.md#use-a-local-model); the harness examples need
 Claude Code or Codex installed and logged in.
 
 | Example | Runs on | Shows |

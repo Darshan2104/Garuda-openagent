@@ -320,7 +320,50 @@ def microcompact_messages(
                 )
             message.metadata["pruned"] = True
             pruned += 1
+    if pruned:
+        retire_orphaned_pointers(messages)
     return pruned
+
+
+def retire_orphaned_pointers(messages: list[Message]) -> int:
+    """Rewrite ``[unchanged]`` repeat-read pointers whose target is gone, in place.
+
+    A pointer answers a repeated call by referring to the earlier result instead
+    of resending it. Its target is the latest earlier non-pointer result of the
+    identical call (same name and arguments). Once that result is pruned or no
+    longer in ``messages`` (summarized or windowed away), the pointer would claim
+    content that is not there; it is rewritten to say so. Callers run this in the
+    pass that already rewrote history, and the target always precedes the
+    pointer, so it never moves the prompt-cache boundary. Returns the count.
+    """
+    from garuda.core.action_memo import (
+        UNCHANGED_PREFIX,
+        call_signature,
+        retire_unchanged_pointer,
+    )
+
+    signatures: dict[str, str] = {}
+    latest: dict[str, Message] = {}
+    retired = 0
+    for message in messages:
+        if message.role == Role.ASSISTANT:
+            for call in message.tool_calls or []:
+                signatures[call.id] = call_signature(call)
+            continue
+        if message.role != Role.TOOL:
+            continue
+        signature = signatures.get(message.tool_call_id or "")
+        if (message.content or "").startswith(UNCHANGED_PREFIX):
+            if message.metadata.get("pointer_retired"):
+                continue
+            target = latest.get(signature) if signature is not None else None
+            if target is None or target.metadata.get("pruned"):
+                message.content = retire_unchanged_pointer(message.content)
+                message.metadata["pointer_retired"] = True
+                retired += 1
+        elif signature is not None:
+            latest[signature] = message
+    return retired
 
 
 def recent_messages(
@@ -388,6 +431,7 @@ def _rebuild_with_summary(
     if summary or any(INHERITED_CONTEXT_KEY not in m.metadata for m in messages):
         rebuilt.append(Message(role=Role.USER, content=f"{_SUMMARY_HEADER}\n{summary}"))
     rebuilt.extend(recent)
+    retire_orphaned_pointers(rebuilt)
     return rebuilt
 
 
@@ -617,6 +661,7 @@ class RecentWindowCondenser:
             return None
         # No `pruned`: nothing was stubbed in place. How many messages this dropped
         # is the manager's messages_before/after delta, which every action reports.
+        retire_orphaned_pointers(rebuilt)
         self.last_outcome = CondenseOutcome("recent_window", "window")
         return rebuilt
 

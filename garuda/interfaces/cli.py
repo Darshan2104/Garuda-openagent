@@ -183,24 +183,32 @@ async def chat_loop(args) -> int:
         else None
     )
 
-    session = await AgentSession.create(
-        agent_name=selection,
-        model=getattr(args, "model", None),
-        reasoning_model=getattr(args, "reasoning_model", None),
-        collection_model=getattr(args, "collection_model", None),
-        no_collection=getattr(args, "no_collection", False),
-        workspace=args.workspace,
-        agents_dir=agents_dir,
-        mcp_config_path=getattr(args, "mcp_config", None),
-        # None, not a literal mode: a fallback value here would override the
-        # profile's own `mode` for any caller whose args lack the attribute.
-        mode=getattr(args, "mode", None),
-        permission_mode=getattr(args, "permission_mode", None),
-        approval_handler=approval,
-        workspace_kind=getattr(args, "workspace_kind", "local"),
-        docker_image=getattr(args, "docker_image", "ubuntu:22.04"),
-        docker_host=getattr(args, "docker_host", None),
-    )
+    from garuda.model.config import ConfigError
+
+    try:
+        session = await AgentSession.create(
+            agent_name=selection,
+            model=getattr(args, "model", None),
+            reasoning_model=getattr(args, "reasoning_model", None),
+            collection_model=getattr(args, "collection_model", None),
+            no_collection=getattr(args, "no_collection", False),
+            workspace=args.workspace,
+            agents_dir=agents_dir,
+            mcp_config_path=getattr(args, "mcp_config", None),
+            # None, not a literal mode: a fallback value here would override the
+            # profile's own `mode` for any caller whose args lack the attribute.
+            mode=getattr(args, "mode", None),
+            permission_mode=getattr(args, "permission_mode", None),
+            approval_handler=approval,
+            workspace_kind=getattr(args, "workspace_kind", "local"),
+            docker_image=getattr(args, "docker_image", "ubuntu:22.04"),
+            docker_host=getattr(args, "docker_host", None),
+        )
+    except ConfigError as exc:
+        # Before any session or model call: an unknown alias, a refused model, or a model
+        # with no usable credential (`model.credential_missing`) names the fix.
+        print(f"Error: chat refused to start: {exc}", file=sys.stderr)
+        return 2
 
     store = SessionStore()
     # `--with`/`--with-id` are resolved — or refused — before the session

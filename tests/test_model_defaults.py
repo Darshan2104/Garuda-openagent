@@ -88,6 +88,7 @@ async def test_the_env_var_overrides_the_default(tmp_path, monkeypatch):
 
     monkeypatch.delenv("GARUDA_REASONING_MODEL", raising=False)
     monkeypatch.setenv(MODEL_ENV_VAR, "anthropic/claude-sonnet-5")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-dummy-anthropic-key")
     prepared = await prepare_agent_run("build", workspace=str(tmp_path))
     try:
         assert prepared.bindings.reasoning.model == "anthropic/claude-sonnet-5"

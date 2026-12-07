@@ -82,6 +82,58 @@ def pending_count(page):
     return len(server(page, "/api/approvals")["body"]["approvals"])
 
 
+def check_model_picker(page):
+    """The model picker marks a model with no credential, and a refused start says why.
+
+    Rendered from the page's own config with the default's credential reading flipped,
+    then restored, so the real start below still uses the served (ready) default."""
+    labels = page.eval_on_selector_all("#chat-new-model-choice option", "os => os.map(o => o.textContent)")
+    print("model choices:", labels)
+    if not labels or not labels[0].startswith("Default"):
+        problems.append(f"the model picker did not offer the default first: {labels}")
+    page.evaluate("""() => {
+        window.__savedConfig = JSON.stringify(STATE.config);
+        STATE.config.native_models = {default: {model: 'openrouter/x/y', endpoint: null, source: 'builtin',
+            credential: {state: 'missing_key', ready: false, key_env: ['OPENROUTER_API_KEY'],
+                         detail: 'no credential: OPENROUTER_API_KEY <b>is</b> not set'}},
+            aliases: [{id: 'local', model: 'openai/m', endpoint: 'http://127.0.0.1:8080',
+                       credential: {state: 'ready', ready: true, via: 'api_base', key_env: ['OPENAI_API_KEY'],
+                                    detail: 'ready: calls http://127.0.0.1:8080'}}]};
+        renderChatStart({});
+    }""")
+    notice = page.text_content("#chat-new-model-note") or ""
+    if "OPENROUTER_API_KEY <b>is</b> not set" not in notice:
+        problems.append(f"a model with no credential was not explained (escaped): {notice!r}")
+    if not page.is_disabled("#chat-new-start"):
+        problems.append("Start chat stayed enabled for a model with no credential")
+    page.select_option("#chat-new-model-choice", "1")
+    if page.is_disabled("#chat-new-start"):
+        problems.append("Start chat stayed disabled for a ready local alias")
+    page.screenshot(path=f"{SHOTS}/chat-model-picker.png", full_page=True)
+
+    expected_http_errors["on"] = True
+    def refuse(route):
+        route.fulfill(status=400, content_type="application/json", body=(
+            '{"error": {"code": "model_credential_missing", "message": '
+            '"model.credential_missing: reasoning model \'local\' needs OPENAI_API_KEY"}}'))
+
+    page.route("**/api/chat", lambda route: refuse(route) if route.request.method == "POST"
+               else route.continue_())
+    page.click("#chat-new-start")
+    try:
+        page.wait_for_selector("#chat-new-error [data-model-credential]", timeout=5_000)
+    except PlaywrightTimeoutError:
+        problems.append("a model_credential_missing refusal was not shown on the Chat page")
+    error = page.text_content("#chat-new-error") or ""
+    if "needs OPENAI_API_KEY" not in error or "Starters" not in error:
+        problems.append(f"the refusal did not name the key and the ways out: {error!r}")
+    page.unroute("**/api/chat")
+    expected_http_errors["on"] = False
+    page.evaluate("() => { STATE.config = JSON.parse(window.__savedConfig); renderChatStart({}); }")
+    if page.is_disabled("#chat-new-start"):
+        problems.append("the served default model was not ready (serve_chat sets a dummy key)")
+
+
 def open_dashboard(browser, width=1400, height=1000):
     page = throttle(browser.new_page(viewport={"width": width, "height": height}))
     collect(page)
@@ -181,6 +233,7 @@ with sync_playwright() as p:
         problems.append("opening #/chat created a conversation (and a workspace) by itself")
     if page.query_selector("#chat-new-form"):
         page.screenshot(path=f"{SHOTS}/chat-start.png", full_page=True)
+        check_model_picker(page)
         page.click("#chat-new-start")
     else:
         problems.append("the Chat page offered no explicit New chat start")
