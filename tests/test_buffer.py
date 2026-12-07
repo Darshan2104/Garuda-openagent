@@ -858,7 +858,8 @@ async def test_cached_clipped_reads_retain_capture_loss_through_resume_and_compa
                            buffer_tool_output=False),
     )
     reads = [m for m in result.messages if m.role == Role.TOOL and m.name == "read_file"]
-    assert len(reads) == 2 and "[cached]" in reads[1].content
+    # The first read is still live in the window, so the repeat is a pointer.
+    assert len(reads) == 2 and "[unchanged]" in reads[1].content
     first = reads[0].metadata["artifact_capture"]
     assert first["omitted_view_bytes"] > 0
     cached = reads[1].metadata.get("artifact_capture")

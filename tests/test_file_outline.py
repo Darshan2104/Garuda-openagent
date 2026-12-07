@@ -211,7 +211,7 @@ async def test_outline_parse_cache_uses_content_and_settings_not_path(tmp_path, 
     assert "function updated [lines 2-2]" in result.content
     assert parsed == [source, changed]
 
-    monkeypatch.setattr(files, "DEFAULT_READ_LIMIT", 1)
+    monkeypatch.setattr(files, "OUTLINE_MAX_LINES", 1)
     bounded = await tool.execute({"path": "two.pyi", "outline": True}, env, CTX)
     assert "No outline returned" in bounded.content
     assert parsed == [source, changed, source]

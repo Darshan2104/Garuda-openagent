@@ -421,7 +421,17 @@ class ContextManager:
     def get_messages(self) -> list[Message]:
         return order_tool_results(self._messages)
 
-    def output_budget(self, is_error: bool = False) -> int:
+    @property
+    def buffer(self) -> "ToolOutputBuffer | None":
+        """The session's tool-output buffer, when one is attached."""
+        return self._buffer
+
+    @property
+    def max_output_bytes(self) -> int:
+        """The configured per-result ceiling (before adaptive shrinking)."""
+        return self._max_output_bytes
+
+    def output_budget(self, is_error: bool = False, ceiling: int | None = None) -> int:
         """Bytes one tool result may occupy, given how full the window already is.
 
         A fixed cap spends the same on a 29 KB grep at 10% usage as at 95%, which is
@@ -436,14 +446,34 @@ class ContextManager:
         Never triggers a full token count — this is called once per tool result. If
         the gauge is not anchored yet, the run has barely started and the ceiling is
         the right answer anyway.
+
+        ``ceiling`` replaces the configured ceiling for one call (an explicit
+        read_file window may sit inline above it); the adaptive share still applies.
         """
+        top = self._max_output_bytes if ceiling is None else ceiling
         if not self._adaptive_output or not self.has_token_anchor():
-            return self._max_output_bytes
+            return top
         free = max(0, self.capacity() - self._used_tokens())
         allowance = int(free * BYTES_PER_TOKEN * OUTPUT_SHARE_OF_FREE)
         floor = max(self._min_output_bytes, ERROR_OUTPUT_FLOOR_BYTES) if is_error \
             else self._min_output_bytes
-        return max(min(floor, self._max_output_bytes), min(self._max_output_bytes, allowance))
+        return max(min(floor, top), min(top, allowance))
+
+    def holds_tool_result(self, tool_call_id: str, content: str) -> bool:
+        """True when the TOOL message answering ``tool_call_id`` is still in the
+        live window with exactly ``content`` -- not pruned, elided, summarized
+        away or rewritten. Lets a repeat read point back at it instead of
+        re-sending the same bytes.
+        """
+        if not tool_call_id:
+            return False
+        for message in reversed(self._messages):
+            if message.role == Role.TOOL and message.tool_call_id == tool_call_id:
+                return (
+                    not message.metadata.get("pruned")
+                    and message.content == content
+                )
+        return False
 
     def shape_observation(self, output: str, is_error: bool = False) -> str:
         return shape_observation(output, self.output_budget(is_error), is_error=is_error)

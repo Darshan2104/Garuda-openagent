@@ -64,7 +64,8 @@ class AgentConfig:
     max_turns: int = 200
     mode: str = "interactive"
     permission_mode: str = "smart"
-    max_output_bytes: int = 30_720
+    # Same as garuda.context.shaper.DEFAULT_MAX_OUTPUT_BYTES (the why is there).
+    max_output_bytes: int = 16_384
     proactive_summarize_threshold: int = 8000
     # The structural completion gate: task_complete must carry evidence. Cheap —
     # no model call — so it is on in every posture, and off only as an ablation.
@@ -172,7 +173,7 @@ class AgentConfig:
     editing_worker_fanout: bool = False
     stream_subagent_deltas: bool = False
     buffer_tool_output: bool = True
-    buffer_threshold_bytes: int = 30_720
+    buffer_threshold_bytes: int = 16_384
     # Context window held back for the model's own response. The window is shared
     # between prompt and completion, so budgeting the prompt against the whole of it
     # declares "10% free" at the exact moment a long answer will not fit.
@@ -200,7 +201,7 @@ class AgentConfig:
     # so without this the measured prompt is never the prompt that gets sent.
     enable_request_preflight: bool = True
     # Scale the per-tool-result byte budget to how much window is left, instead of
-    # spending a flat 30 KiB whether the run is 10% or 95% full. Under pressure this
+    # spending a flat 16 KiB whether the run is 10% or 95% full. Under pressure this
     # mostly moves output into the buffer (lossless, still greppable) rather than
     # truncating it. False restores the flat max_output_bytes.
     enable_adaptive_output: bool = True
