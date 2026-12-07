@@ -291,6 +291,12 @@ fastest way to learn the system.
    collaborators assembled by `core/run_state.py::prepare_run` — `run_state.py`
    (setup and carried state), `steering.py` (what the harness tells the model
    between turns), `tool_runner.py` (executing calls), `completion.py` (the gate).
+   Stuck runs escalate rather than only nudge: `repeat_guard.py` names a call
+   that keeps failing identically, then refuses it before execution (only when a
+   repeat cannot change the outcome; time- or state-dependent calls are only
+   steered), then winds
+   the run down (`repeated_failure`); `steering.py` does the same for responses
+   that call no tool (`no_tool_calls`), through the ordinary final-turn path.
    `core/rigorous.py` wraps the whole thing with plan/execute/critic when the mode
    asks for it. The packaged read-only planner selects from the caller's
    admitted tool instances and enforces the caller's permissions, tool-effect
