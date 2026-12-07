@@ -181,20 +181,33 @@ paths. Nothing is reverted. It also catches changes made by other processes.
 
 ### When a run dies
 
-Each editing session holds a **lease** on its workspace. If a run's process
-dies, Garuda cannot prove its commands also stopped, so the lease stays held:
+Each editing session holds a **lease** on its workspace, and each run holds a
+**slot** in its runtime's
+[capacity](../features/usage-and-limits.md#runtime-capacity). If a run's
+process dies, Garuda cannot prove its commands also stopped, so it keeps both
+held rather than let a second run edit beside a possible leftover process:
 
 - `garuda sessions` shows the session as `crashed`, and `garuda doctor` lists
-  the held lease (`lease.stale`).
+  the held lease (`lease.stale`) and slot (`capacity.stale`).
+  `garuda sessions show ID --json` lists both, including the slots of a flow's
+  steps.
 - Later editing runs on that workspace are refused; read-only and
   `--no-edits` runs still work. Meanwhile you can work in a worktree, which
   takes its own lease.
-- `garuda runtime recover --session ID` releases it once it proves the owner
-  and every process it started are gone. Don't delete lease records by hand.
+- `garuda runtime recover --session ID` releases both once it proves the owner
+  is gone: its process has exited, its recorded child processes are stopped,
+  and no process it started is still running (each carries the owner's
+  `GARUDA_OWNER_LINEAGE` token, checked through `/proc`). A running owner is
+  never evicted, and a lease or slot its owner quarantined stays held. Don't
+  delete lease or capacity records by hand.
 
 Stopping with ++ctrl+c++, `garuda sessions cancel` or the dashboard's Stop
-releases the lease. A hard kill, or closing the terminal under a running
-`garuda chat`, may not.
+releases both. A hard kill, or closing the terminal under a running
+`garuda chat`, may not. A hard kill of only a flow step's or dashboard run's
+role worker is different: its supervisor still proves the worker's process
+tree has stopped, so the step fails and the run releases both itself. How
+ownership and quarantine work is described for contributors in
+[Architecture: conventions](../ARCHITECTURE.md#conventions).
 
 ### Before you run
 

@@ -897,7 +897,7 @@ field. A flow step's own session names its flow and step in the
 list (**step build (attempt 1) of flow …**) and on its page. A queue that can't be read shows as `unknown`, not as empty. A
 session row's own usage and cost still read `unknown`; the Usage page has the
 totals, and a session's detail adds `reported_usage`, what an external harness's
-adapter reported (see [Sessions](sessions-and-flows.md)).
+adapter reported (see [Sessions](../harness/sessions.md#external-harness-sessions)).
 
 ## Chat
 
@@ -979,7 +979,7 @@ decision.
 
 ## Usage
 
-`#/usage` summarizes the [usage ledger](configuration.md#usage-ledger) over the
+`#/usage` summarizes the [usage ledger](../features/usage-and-limits.md#the-usage-ledger) over the
 last 24 hours, 7 days or 30 days (rolling UTC windows): totals, the share of
 work by type, a harness × model table, tokens per day, and tables by role, by
 origin (run, subagent, flow, consult) and by opaque project ID, with the median
@@ -1245,8 +1245,19 @@ flag: [CLI reference](../reference/cli.md).
 | `--web-workspace-kind` | The least confined workspace a conversation can run in |
 | `--allow-agent` | Which agents a request can name; a request never sends a definition |
 
-See [Safety and workspaces](safety-and-workspaces.md) for workspace and
-permission guidance. Run the opt-in real-browser checks in
+A browser request can ask for the `--max-permission` posture or a stricter
+one, never a looser one, and subagents that run starts stay within the same
+ceiling. External harnesses (Claude Code, Codex and others) are different:
+Garuda launches the harness you logged in to and records its approvals,
+session state, leases and workspace changes, but it does not enforce native
+tool permissions or completion checks inside it. The harness edits and runs
+commands with its own authority; read
+[External harnesses](external-harnesses.md#native-and-acp-behavior-differ)
+before using one on untrusted code.
+
+See [Workspaces and sandboxes](../harness/workspaces.md) and
+[Permissions](../harness/permissions.md) for workspace and permission
+guidance. Run the opt-in real-browser checks in
 [Browser checks](../development/browser-checks.md) after changing dashboard
 behavior or presentation.
 
@@ -1259,5 +1270,5 @@ cannot acquire the workspace while the previous turn is still settling.
 
 - [Watch it all in the dashboard](../use-cases/parallel.md#watch-it-all-in-the-dashboard): a short tour of the pages.
 - [Ready-to-use workflows](../use-cases/workflows.md#preview-or-start-in-the-dashboard): preview or start a Starter.
-- [Sessions and flows](sessions-and-flows.md): what the session and flow pages are showing.
-- [Safety and workspaces](safety-and-workspaces.md): choose a workspace boundary before allowing write mode.
+- [Sessions](../harness/sessions.md) and [Workflows](../workflows/index.md): what the session and flow pages are showing.
+- [Workspaces and sandboxes](../harness/workspaces.md): choose a workspace boundary before allowing write mode.

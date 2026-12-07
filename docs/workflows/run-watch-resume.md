@@ -113,6 +113,30 @@ where the harness reports one; Claude does, Codex does not), `stop_reason`,
 `approval_denied` and `liveness`. Usage keeps Garuda's metered total and the
 harness's own report apart; they are never added.
 
+- `model` is the model that ran and `model_source` where it came from: `role`
+  (the role's `model_id`), `agent` (the model the harness reported, for a role
+  that leaves the model to the harness) or `session` (a native step).
+- `prompt.parts` lists the prompt's pieces in order (`task`, `preamble`, each
+  `input`, `output_instructions`, `findings` or `brief`, `packet`, `note`).
+  `est_tokens` is characters divided by 4, an estimate.
+- `summary.measure` totals the flow: `sessions`, `turns`, `tool_calls`,
+  `prompt_chars`, `prompt_est_tokens`, the largest `peak_context_used` and
+  `reported_cost_usd` (`cost_complete` is true only when every attempt
+  reported its whole cost).
+
+Plain `flow show` prints one measure line per attempt, for example:
+
+```text
+prompt ~165 tok (659 chars); sessions 1, turns 1, tool calls 6; peak context 24953/200000 (12 reports); USD 0.0398 reported; stop end_turn
+```
+
+For a checked flow, `verification` holds the verdict and each check's
+command (redacted), mode, exit code, duration and receipt, and `coverage`
+says how far the records were proved; see
+[What checked guarantees](checked-flows.md#what-checked-guarantees).
+Receipts recorded by older Garuda versions report `null` for fields they did
+not keep.
+
 ### Export a trajectory
 
 ```bash

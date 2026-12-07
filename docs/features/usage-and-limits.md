@@ -115,23 +115,72 @@ spend; they are not a prepaid maximum. Both are native-loop only: on an
 external harness they are refused (`run.acp_limit_unenforceable`). Spend caps
 and the settled spend show in `garuda sessions show` and the dashboard.
 
+## Runtime capacity
+
+Limit how many runs of one runtime may be active at once, across every way of
+starting one (CLI, SDK, dashboard, server, flow steps and handoffs):
+
+```yaml
+# ~/.agent/settings.yaml
+capacity:
+  native: 2
+  claude: 1
+  codex: 1
+```
+
+- A foreground run that finds its runtime full is refused at once
+  (`runtime 'native' is at its capacity of 1`).
+- Background runs (`garuda run --bg`) wait in a first-in, first-out queue per
+  user and runtime (`~/.agent/queue/`) and draw from the same limit. There is no
+  separate queue limit.
+- A runtime with no entry is not limited. Only your global settings can set
+  this. The same ceiling can be written as `harnesses.<id>.max_parallel` in
+  your own `garuda.yaml`; when both are set they must agree (`config.conflict`
+  otherwise). A project file cannot raise either one. See
+  [`harnesses`](../reference/configuration.md#harnesses).
+- A runtime alias shares its target's limit and queue.
+- Background runs fix their role before they queue. `garuda run --bg` refuses
+  a role with a `fallback:` chain (`background.fallback_unbound`); run it in
+  the foreground. The worker refuses if the role's runtime or model changed
+  while it waited.
+- A slot whose owner died stays held until Garuda can prove its processes are
+  gone; see [When a run dies](../harness/workspaces.md#when-a-run-dies).
+
 ## Study traces
 
-By default an external harness session's trail (`acp-events.jsonl`) holds
-metadata only. To keep redacted, bounded tool titles, commands, paths and
-error messages (never tool output), opt in in your global settings:
+An external harness session keeps a trail in `acp-events.jsonl`. By default it
+holds metadata only: ids, tool kinds, statuses, lifecycle, prompt digests and
+usage reports, never the harness's messages or tool calls. To study and tune a
+flow, opt in to tool detail in your global settings (a project file cannot set
+it):
 
 ```yaml
 # ~/.agent/settings.yaml
 observability:
-  trace_detail: commands
+  trace_detail: commands   # metadata (default) | commands
 ```
 
-Then `garuda sessions show SESSION --json` includes `approval_summary` (how many
-tool calls were refused), `reported_usage`, `acp_session` (the models, efforts
-and modes the harness offered), `error` and `trace_detail` (`metadata` or
-`commands`). `garuda flow export FLOW_ID --out trace.jsonl` writes every
-attempt with its events. A project file cannot set `trace_detail`.
+With `commands`, each tool call and result also keeps its title, command, up
+to five paths it names, the parent tool call when it ran inside a harness
+subagent, and the message of an error event. Each field is redacted for
+secret patterns and cut to 300 characters (500 for an error message); a cut
+field says `truncated`, a scrubbed one `redacted`. Tool output is never kept,
+not even a failed call's.
+
+- The level is read when the run starts. The session records it as
+  `trace_detail` (`metadata` or `commands`; `null` for native sessions and
+  older ones), so a study knows what it can rely on.
+- A long trail is rotated at 64 MiB to `acp-events.000001.jsonl`, then
+  `000002`, and so on. The newest 8 rotated files are kept. `sessions show`,
+  `flow export`, `--trajectory FILE` and the dashboard read every kept file in
+  order; a trail that lost its oldest files says `pruned`.
+
+Then `garuda sessions show SESSION --json` includes `approval_summary` (how
+many tool calls were refused), `reported_usage`, `acp_session` (the models,
+efforts and modes the harness offered), `error` and `trace_detail`; see
+[External harness sessions](../harness/sessions.md#external-harness-sessions).
+`garuda flow export FLOW_ID --out trace.jsonl` writes every attempt with its
+events.
 
 ## Limits and gotchas
 

@@ -56,6 +56,30 @@ assignments (`DB_PASSWORD=...`, `OPENAI_API_KEY: ...`, `sk-ant-` tokens and
 similar) on a best-effort basis; keep secrets out of commands and output
 anyway.
 
+### External harness sessions
+
+For a run on an external harness (Claude Code, Codex and others),
+`garuda sessions show` adds what the harness reported and met:
+
+| Field (`--json`) | What it holds |
+|---|---|
+| `reported_usage` | Cost, model, context use and adapter version the harness adapter reported, the latest report per segment. Garuda did not meter it, so the session's own `usage` and `cost` stay unknown and no spend cap counts it |
+| `step_reported_usage` | On a flow's own session: its step sessions' reported costs added up, with `cost_complete` and `models`. `null` on other sessions |
+| `approval_summary` | Tool approval requests: `requested`, `allowed`, `denied`, `all_denied`, and `allow_listed` when a role's allow-list allowed any. Timed-out, disconnected and cancelled requests count as denied. `null` only for native runs |
+| `acp_session` | What the agent offered at start: its identity, options with their default values, and modes. `acp_mode` is the permission mode that ran; `session_request` names the `cwd` and the MCP servers offered (never their commands or environment) |
+| `adapter` | The harness, its catalog version, and the name and version the adapter reported. `agent_segment` and `agent_digest` name the role's agent definition |
+| `initial_selection` | How the runtime was chosen ([Routing](../features/routing-and-handoff.md#the-classifier)) |
+| `workspace_kind` | The workspace kind; a read-only run's container is recorded as `confinement` |
+| `event_log` | Which logs exist: `native` (Garuda's event log) and `external` (the harness's trail). A flow's own session has neither; each step keeps its own |
+| `error` | The code and message of a failed run, such as `role.option_missing` |
+
+A run whose tool calls were all refused can still end `completed`.
+`garuda run` then prints a warning such as `1 of 1 tool approval requests were
+not allowed (every one was blocked)`; the exit status does not change. These
+fields are recorded when the run starts, so a run that failed early still shows
+them. For opt-in tool detail, see
+[Study traces](../features/usage-and-limits.md#study-traces).
+
 ### Names and references
 
 - `--name NAME` names a session, unique in the project. Without it Garuda

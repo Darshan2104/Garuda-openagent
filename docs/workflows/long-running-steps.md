@@ -132,10 +132,29 @@ flow build-and-review: running
   last checkpoint: 3 (build attempt 1: stopped) at 2026-11-27T10:58:02+00:00
 ```
 
-The `silence:` state is `ok`, `tool_running`, `approval_parked`, `warn` (80%
-of the limit) or `over`. A paused flow prints its stop code and
-`paused after step STEP (attempt N)`. `--json` carries the same under `live`.
+The `silence:` state is `ok`, `tool_running` (a tool call is in flight),
+`approval_parked` (a permission request waits for a person; this never counts
+as silence), `warn` (idle for 80% of the limit that applies now) or `over` (the
+watchdog stops the turn). A paused flow prints its stop code and
+`paused after step STEP (attempt N)`, with the reset time for a quota wait.
 Every turn is a line in the flow's `progress/STEP-ATTEMPT.jsonl`.
+
+Only a running attempt gets the `live:` line. When nothing runs, the line
+describes the last attempt instead, for example
+`last attempt: step build (attempt 1), stopped (process exited), no turn progress recorded`.
+A plain (not long) step writes no progress records, so its turn counts are on
+its attempt's measure line.
+
+`garuda flow show --json` carries the same under `live`, and the dashboard
+reads the same view. Useful fields: `running`, `state`, `step`, `attempt`,
+`session_id`, `turns`, `rotations`, `continuations`, `last_turn_at`,
+`last_activity_at`, `idle_sec`, `deadline_at`, `context_used`,
+`context_size`, `silence_state`, `silence_limit_sec`,
+`tool_silence_limit_sec`, `tool_in_flight`, `approval_parked`,
+`last_checkpoint`, `paused`, and `recent_turns` (the last 10 turns). Unknown
+facts are `null`. Whether a tool call is in flight or an approval is parked
+comes from `progress/STEP-ATTEMPT.status.json`, written only for an ACP step
+with `limits` or `long_run`.
 
 ## Worktree isolation and checkpoints
 
