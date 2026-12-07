@@ -356,6 +356,30 @@ function providerCardHtml(card) {
   return '<div class="card provider-card" data-provider="' + esc(card.id) + '" data-kind="' + esc(card.kind) + '">' + head + body + "</div>";
 }
 
+/* Garuda's own model loop: which configured models have a usable credential, read without
+ * contacting anything (a key variable is set, or the alias names an `api_base`). The Chat
+ * page offers the same rows, and a chat start refuses on the same rule. */
+function nativeModelsHtml(native) {
+  if (!native) return "";
+  var rows = [];
+  if (native.default) rows.push({ name: "default (" + native.default.source + ")", row: native.default });
+  (native.aliases || []).forEach(function (row) { rows.push({ name: row.id, row: row }); });
+  var body = rows.map(function (item) {
+    var cred = item.row.credential || {};
+    var pill = cred.ready === false ? "failed" : cred.state === "ready" ? "success" : "unknown";
+    return '<tr data-native-model="' + esc(item.name) + '"><td>' + esc(item.name) + '</td><td class="mono">' +
+      esc(item.row.model) + "</td><td>" + esc(item.row.endpoint || "provider API") + '</td><td><span class="pill ' +
+      pill + '">' + esc(cred.state || "unknown") + '</span> <span class="stat-sub">' + esc(cred.detail || "") +
+      "</span></td></tr>";
+  }).join("");
+  return '<div class="card" id="native-models"><h2>Native model loop <span class="stat-sub">' +
+    "chat and native roles · credentials read from the environment, never sent</span></h2>" +
+    (native.error ? '<div class="notice err"><div class="notice-body">' + esc(native.error) + "</div></div>" : "") +
+    (body ? '<div class="table-wrap"><table class="table table-stack"><thead><tr><th>Model</th><th>Name</th>' +
+            "<th>Endpoint</th><th>Credential</th></tr></thead><tbody>" + body + "</tbody></table></div>"
+          : '<div class="empty">No models configured.</div>') + "</div>";
+}
+
 function providersView() {
   render('<div class="loading">Loading providers…</div>');
   return api("/api/providers").then(function (payload) {
@@ -367,6 +391,7 @@ function providersView() {
       '<div id="providers-error"></div>' +
       '<p class="stat-sub">Limits come only from sources Garuda has proved for the exact harness version; everything else reads unknown. ' +
       "Refresh re-runs the documented status reads and never sends a prompt.</p>" +
+      nativeModelsHtml(payload.native_models) +
       '<div class="grid cols-2" id="provider-cards">' + (cards.length ? cards.map(providerCardHtml).join("") : '<div class="empty">No harnesses or providers yet.</div>') + "</div>"
     );
     el("providers-refresh").addEventListener("click", function () {

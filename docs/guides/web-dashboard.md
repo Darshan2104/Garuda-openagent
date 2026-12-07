@@ -85,7 +85,7 @@ the page you were on.
 | Answer an approval | **Approvals** (the tab's red count), or the operation panel on the session page | Write mode |
 | Resume a stopped dashboard flow | The flow's session page → **Resume** | Write mode, the dashboard that started it ([Resume a dashboard flow](#resume-a-dashboard-flow)) |
 | Stop a background session | **Sessions** → the session → **Stop** | Write mode; a foreground flow or run started here has no Stop, only stopping the dashboard ends it |
-| Talk to the native agent | **Chat** | Write mode and a model key; external harnesses run only as roles |
+| Talk to the native agent | **Chat** | Write mode and a model key or a local model alias with `api_base`; external harnesses run only as roles |
 | Hand a session off or recover one | **Runtimes** | Write mode for prepare and recovery |
 | Watch runs, usage and setup | **Overview**, **Runs**, **Sessions**, **Usage**, **Setup**, **Providers** | Also read-only |
 
@@ -907,7 +907,20 @@ agent, model and permission choices the server accepts. A chat runs Garuda's
 own model loop, so the model suggestions leave out what this machine ran that
 such a loop cannot call (`flow`, `acp:claude/haiku` and other external agents),
 and a chat asked for one is refused with the reason; run an external agent as a
-role from **Starters** or **Flows**. If the previous chat is
+role from **Starters** or **Flows**.
+
+The **Model** picker lists the default (what a chat that names no model
+resolves to, including your `model_bindings` default) and every alias in your
+global `settings.yaml`, each marked ready or not ready from the same reading
+the Providers page shows: ready when its provider's key variable is set or the
+alias names an `api_base` (a local OpenAI-compatible server; see
+[Local OpenAI-compatible models](configuration.md#local-openai-compatible-models)).
+Picking a model that is not ready names the missing variable and disables
+**Start chat**; **Other model** takes any `provider/model` or alias name. A
+start whose model has no credential is refused before any session, workspace
+lease or request (`400 model_credential_missing`), and the page shows the
+message with the ways out instead of opening a chat whose first turn would fail
+with a provider error. If the previous chat is
 no longer open on the server (ended, reclaimed after sitting unwatched, or the
 dashboard restarted), the page says so instead of opening a new one; its
 transcript stays in Runs.
@@ -1026,6 +1039,12 @@ command. A limit reading shows its age the same way (**observed 3d ago**).
   [skip that harness](../use-cases/advanced.md#skip-a-harness-whose-subscription-limit-is-used-up).
 - **Observed use** over 5 hours, 7 days and 30 days is labelled *through Garuda
   only*: use outside Garuda draws on the same quota.
+- **Native model loop** lists the default model and every `settings.yaml`
+  alias with its endpoint and credential state: `ready` (a key variable is
+  set, or the alias names an `api_base`), `missing_key` (with the variable to
+  set), `subscription` (refused), or `unknown` (a provider whose credential
+  Garuda cannot see, not refused). It reads whether a variable is set, never
+  its value, and contacts nothing. The Chat page offers the same rows.
 - **Refresh** (not in `--read-only`) re-runs the documented status reads and
   never sends a prompt.
 
@@ -1167,15 +1186,15 @@ Providers page discards it.
 | `POST /api/sessions/<id>/approvals/<approval>` | Answer one: `{"allow": true, "digest": "…"}` (write) |
 | `GET /api/usage?range=24h\|7d\|30d` | Usage statistics |
 | `GET /api/usage/export?range=…&format=csv\|json` | Usage export |
-| `GET /api/providers`, `POST /api/providers/refresh` | Provider cards; refresh (write) |
+| `GET /api/providers`, `POST /api/providers/refresh` | Provider cards and `native_models` (credential state per configured model); refresh (write) |
 | `GET /api/setup` | The Setup view |
 | `GET /api/memory/proposals` | Pending memory note proposals (read-only) |
 | `GET /api/runtimes`, `GET /api/runtimes/<id>` | Runtime list and detail |
 | `GET`, `POST /api/runs/<id>/handoff` | Preview and prepare a handoff |
 | `GET /api/runs/<id>/diff` | Session workspace delta |
 | `GET`, `POST /api/runs/<id>/recover` | Classify and run recovery |
-| `GET /api/health`, `GET /api/config`, `GET /api/agents` | Version, mode and capabilities; what the chat form may offer (models this machine ran, modes, agents, allowlisted workspaces by index, permission modes up to the ceiling, `workspace_kind` and the `workspace_kinds` a request may ask for); agent list |
-| `POST /api/chat`, `GET /api/chat`, `GET`, `DELETE /api/chat/<id>` | Open, list, read (also the chat's heartbeat) and close a chat (write) |
+| `GET /api/health`, `GET /api/config`, `GET /api/agents` | Version, mode and capabilities; what the chat form may offer (`native_models`: the default and each configured alias with its credential state; models this machine ran, modes, agents, allowlisted workspaces by index, permission modes up to the ceiling, `workspace_kind` and the `workspace_kinds` a request may ask for); agent list |
+| `POST /api/chat`, `GET /api/chat`, `GET`, `DELETE /api/chat/<id>` | Open (`400 model_credential_missing` when the model has no usable credential, before anything opens), list, read (also the chat's heartbeat) and close a chat (write) |
 | `POST /api/chat/<id>/turn`, `POST /api/chat/<id>/stop` | Send one turn (`{"task": "…"}`; `409 turn_in_flight` while one runs), or stop the turn in flight without ending the chat (write) |
 | `GET`, `POST /api/chat/<id>/sources` | List, or add, a chat's grounding files and URLs (write) |
 | `GET /api/approvals`, `POST /api/approvals/<ask>` | A chat's pending asks (polling them is the heartbeat), and answer one with `approved`, `owner` and `digest` (write) |

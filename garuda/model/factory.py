@@ -60,11 +60,16 @@ def register_transport(
 
 
 def _litellm_builder(spec: ModelSpec) -> Any:
+    from garuda.model.credentials import LOCAL_ENDPOINT_KEY, needs_local_endpoint_key
     from garuda.model.litellm_model import LitellmModel
 
     extra: dict[str, Any] = {}
     if spec.max_attempts is not None:
         extra["max_retries"] = spec.max_attempts
+    if needs_local_endpoint_key(spec.model, spec.api_base):
+        # A local OpenAI-compatible server needs no key, but LiteLLM's client refuses to
+        # send without one; a placeholder (not a secret) goes to the alias's own endpoint.
+        extra["api_key"] = LOCAL_ENDPOINT_KEY
     return LitellmModel(
         model_name=spec.model,
         api_base=spec.api_base,
@@ -116,6 +121,12 @@ class ModelFactory:
             raise ConfigError(
                 f"{role}: transport {spec.transport!r} is not admissible: {exc}"
             ) from exc
+        if record.auth_kind == "api_key_env":
+            # Before a client exists, so a model with no usable credential refuses with
+            # the missing variable and the ways out instead of a provider 401.
+            from garuda.model.credentials import require_credential
+
+            require_credential(spec.model, api_base=spec.api_base, role=role)
         return builder(spec)
 
     def build(

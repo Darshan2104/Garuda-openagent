@@ -444,8 +444,12 @@ def _orch(bindings, default="default"):
     return SimpleNamespace(model_bindings=bindings, default_binding=default)
 
 
-def test_setup_binds_the_collection_model_with_one_attempt():
+def test_setup_binds_the_collection_model_with_one_attempt(monkeypatch):
     from garuda.agents.setup import resolve_runtime_classifier
+
+    # The factory refuses a model with no credential before building it; a dummy key
+    # lets this one build. No request is sent.
+    monkeypatch.setenv("OPENAI_API_KEY", "test-dummy-openai-key")
 
     bindings = {"default": ModelBindings(
         reasoning=ModelSpec(model="openai/gpt-4o"),
@@ -461,8 +465,12 @@ def test_setup_binds_the_collection_model_with_one_attempt():
     assert classifier.model._request_timeout == 15.0
 
 
-def test_setup_skips_without_collection_unless_reasoning_is_allowed():
+def test_setup_skips_without_collection_unless_reasoning_is_allowed(monkeypatch):
     from garuda.agents.setup import resolve_runtime_classifier
+
+    # The factory refuses a model with no credential before building it; a dummy key
+    # lets this one build. No request is sent.
+    monkeypatch.setenv("OPENAI_API_KEY", "test-dummy-openai-key")
 
     bindings = {"default": ModelBindings(reasoning=ModelSpec(model="openai/gpt-4o"))}
     classifier, reason = resolve_runtime_classifier(
@@ -638,8 +646,13 @@ def test_candidate_ids_keep_their_case():
     assert policy.candidates == ("Codex-Beta", "native")
 
 
-def test_setup_drops_reasoning_knobs_so_the_output_budget_holds():
+def test_setup_drops_reasoning_knobs_so_the_output_budget_holds(monkeypatch):
     from garuda.agents.setup import resolve_runtime_classifier
+
+    # The factory refuses a model with no credential before building it; a dummy key
+    # lets this one build. No request is sent.
+    monkeypatch.setenv("OPENAI_API_KEY", "test-dummy-openai-key")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-dummy-anthropic-key")
 
     bindings = {"default": ModelBindings(
         reasoning=ModelSpec(model="openai/gpt-4o"),

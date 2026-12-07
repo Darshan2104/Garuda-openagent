@@ -37,6 +37,7 @@ from garuda.interfaces.web.session_index import unreadable_report
 from garuda.interfaces.web.tail import tail_records
 from garuda.interfaces.web.wire import (
     CODE_EXPIRED,
+    CODE_MODEL_CREDENTIAL_MISSING,
     CODE_READ_ONLY,
     BadRequest,
     Request,
@@ -313,6 +314,8 @@ def _config(request: Request, ctx: DashboardContext, _match) -> Response:
     Modes and gate fields are served from ``core/modes.py`` itself rather than a copied
     list, so the UI cannot describe a posture the harness does not have.
     """
+    from garuda.interfaces.web import providers
+
     models = sorted(
         {meta["model"] for meta in ctx.store.list_sessions(limit=reads.MAX_LIMIT, unreadable=[])
          if isinstance(meta.get("model"), str) and meta["model"]
@@ -323,6 +326,11 @@ def _config(request: Request, ctx: DashboardContext, _match) -> Response:
     return ok(
         {
             "default_model": DEFAULT_MODEL,
+            # What the native loop can call here: the default and every configured alias,
+            # each with the credential reading the start refuses on (the Providers page
+            # shows the same rows).
+            "native_models": providers.native_models(
+                default_model=ctx.live.default_model if ctx.live else None),
             # There is no model catalog anywhere in the repo — models are free-text
             # litellm strings — so the UI offers what this machine has actually run.
             "recent_models": models,
@@ -911,6 +919,8 @@ def _start_chat(request: Request, ctx: DashboardContext, _match) -> Response:
     try:
         spec = live_module.ChatSpec.parse(request.json_body())
         payload = live_module.call_on_loop(ctx.loop, ctx.live.start_chat(spec))
+    except live_module.ModelCredentialMissing as exc:
+        return error(CODE_MODEL_CREDENTIAL_MISSING, str(exc), status=400)
     except live_module.SpecError as exc:
         return invalid(str(exc))
     except live_module.WorkspaceBusy as exc:
@@ -1267,7 +1277,10 @@ def _providers(request: Request, ctx: DashboardContext, _match) -> Response:
 
     registry = registry_from_context(ctx.extra, str(ctx.workspace))
     entries = list_runtimes(registry=registry, memo=ctx.discovery)
-    return ok(providers.cards(entries, {m.runtime_id: m for m in registry.manifests}))
+    payload = providers.cards(entries, {m.runtime_id: m for m in registry.manifests})
+    payload["native_models"] = providers.native_models(
+        default_model=ctx.live.default_model if ctx.live else None)
+    return ok(payload)
 
 
 @route("POST", r"/api/providers/refresh")
