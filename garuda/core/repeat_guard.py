@@ -101,6 +101,10 @@ REPEATED_FAILURE_FINAL_NUDGE = (
 )
 
 _WS = re.compile(r"\s+")
+# The action memo may answer a repeated read with a short pointer to the earlier,
+# still-visible result instead of a copy ("[unchanged] Identical <tool> call ...").
+# For a failed read that pointer stands for the same failure, not a new outcome.
+_MEMO_POINTER = re.compile(r"\A\s*\[unchanged\] Identical ")
 _CACHE_SUFFIX = re.compile(r"\n\n\[cached\] Identical call already made.*\Z", re.DOTALL)
 _SECTION_HEADER = re.compile(r"^(stdout|stderr):\s*$")
 _EXIT_LINE = re.compile(r"^exit_code:\s*(-?\d+)\s*$")
@@ -296,8 +300,11 @@ class RepeatFailureGuard:
                     entry.rearmed = True
                 self.blocked_total = 0
             return
-        outcome = outcome_digest(result.content)
         entry = self._failures.get(key)
+        if entry is not None and _MEMO_POINTER.match(_outcome_text(result.content)):
+            outcome = entry.outcome  # a memo pointer to the same recorded failure
+        else:
+            outcome = outcome_digest(result.content)
         if entry is None or entry.outcome != outcome:
             entry = _Failure(outcome=outcome, label=call_label(call),
                              error=error_summary(result.content), first_turn=self.turn)

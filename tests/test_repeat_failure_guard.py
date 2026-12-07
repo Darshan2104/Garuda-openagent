@@ -394,3 +394,20 @@ def test_stop_is_requested_after_the_configured_number_of_blocks():
     guard.observe(call, _fail("1"))
     assert guard.check(call) is not None and not guard.stop_requested
     assert guard.check(call) is not None and guard.stop_requested
+
+
+def test_a_memo_pointer_to_the_same_failure_counts_as_the_same_outcome():
+    """The action memo may answer a repeated failed read with a pointer to the
+    earlier result instead of a copy; that is the same failure, not a new one."""
+    guard = RepeatFailureGuard(steer_after=3, block_after=4, stop_after=0)
+    call = ToolCall(id="r", name="read_file", arguments={"path": "/missing.py"})
+    error = "Cannot read /missing.py: [Errno 2] No such file or directory"
+    guard.observe(call, ToolResult(tool_call_id="r1", content=error, is_error=True))
+    pointer = ("[unchanged] Identical read_file call already made at step 1; the workspace "
+               "has not been modified since, and that full result is still in the conversation "
+               "above. Use it instead of re-reading.")
+    for n in range(2, 5):
+        guard.observe(call, ToolResult(tool_call_id=f"r{n}", content=pointer, is_error=True))
+    assert guard.failure_count(call) == 4
+    blocked = guard.check(call)
+    assert blocked is not None and "No such file or directory" in blocked.content
