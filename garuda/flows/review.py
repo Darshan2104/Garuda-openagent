@@ -12,7 +12,7 @@ is a bounded block::
 With nothing to report the ``findings:`` section stays empty. An approval
 that marks "no findings" in a common way instead (``- none.``, ``No
 findings``, ``findings: none``) parses as no findings (#761); ``verdict:
-changes`` still needs at least one real finding, and a "none" line never sits
+changes`` still needs at least one real finding (or an unmet requirement), and a "none" line never sits
 beside findings. Invalid output stops the flow; a checked flow stopped that
 way resumes by running the reviewer again on the same candidate. A ``blocker`` or ``major`` finding requests
 changes even under ``verdict: approve``. On changes, only the reviewed step
@@ -34,17 +34,23 @@ A review may carry a **requirements ledger** before its findings (#988)::
     - R1 met: writes out.csv; ran ./check.sh, exit 0
     - R2 unmet: rows past the due date are kept; 5 late orders in plan.csv
 
-Each line is ``- <id> met|unmet|unverified: <the requirement; the evidence>``.
+Each line is ``- <id> met|unmet|unverified: <the requirement; the evidence>``;
+``- R1: met - ...``, ``- R1 [met] ...`` and a status given last (``- R1 the
+endpoint is missing, unmet``) read the same, and a ``- none`` line is skipped.
 The structured form takes ``"requirements": [{"id", "status", "evidence"}]``
-and an optional ``"requirement"`` id on a finding.
+and an optional ``"requirement"`` id on a finding. ``verdict: changes`` with an
+unmet requirement needs no other finding.
 
-The **gate** (``review.gate``, default ``strict``) derives severity instead of
-trusting the label (:func:`gate`): an ``unmet`` requirement, and a finding of
-any label that cites one or describes a failing check or an unmet task
-requirement, block approval. Such a minor or nit finding is raised to major, an
-unmet requirement no finding cites becomes a major finding, and ``approve``
-becomes ``changes``. It only ever turns an approval into changes. ``gate:
-labels`` keeps the stated labels (only blocker or major blocks).
+The **gate** (``review.gate``, default ``strict``) derives severity from
+explicit signals instead of trusting the label (:func:`gate`): a requirement
+the ledger marks ``unmet``, and a minor or nit finding that cites one or itself
+states that a check fails or a stated requirement is not met
+(:func:`blocking_reason`; a structured finding's ``verification`` is not read).
+Such a finding is raised to major, an unmet requirement no finding cites
+becomes a major finding, each saying what blocked it, and ``approve`` becomes
+``changes``. An ``unverified`` requirement does not block. The gate only ever
+turns an approval into changes. ``gate: labels`` keeps the stated labels (only
+blocker or major blocks).
 
 Independence (on unless ``independent: false``): the reviewer's actual
 runtime and model must differ from the reviewed role's, from every fallback
@@ -85,9 +91,15 @@ _FINDING = re.compile(r"^-\s*\[(blocker|major|minor|nit)\]\s*(.+)$")
 _NO_FINDINGS = re.compile(
     r"^(?:-\s*)?(?:none|no findings?|no issues?(?: found)?|nothing(?: to report)?|n/a)"
     r"(?:\s*[.:;,!)\u2013\u2014-].*)?$", re.IGNORECASE)
-#: A requirements-ledger line: ``- R1 met: text`` (also ``- R1 [met] text``).
+#: A requirements-ledger line (#988): ``- R1 met: text``, also ``- R1: met - text``,
+#: ``- R1 [met] text`` or ``* **R1** (met) text``; the status is a whole word.
+_LEDGER_ID = r"^[-*]\s*\**\s*(R\d{1,3})\s*\**\s*[:.)\u2013\u2014-]?\s*"
 _REQUIREMENT = re.compile(
-    r"^-\s*(R\d{1,3})\s*[\[(]?\s*(met|unmet|unverified)\s*[\])]?\s*[:–—-]?\s*(.*)$",
+    _LEDGER_ID + r"[\[(*]*\s*(met|unmet|unverified)\b\s*[\])*]*\s*[:;,.\u2013\u2014-]?\s*(.*)$",
+    re.IGNORECASE)
+#: The status last instead: ``- R1 metrics endpoint missing, unmet``.
+_REQUIREMENT_LAST = re.compile(
+    _LEDGER_ID + r"(.+?)\s*[:;,.(\[\u2013\u2014-]\s*\**(met|unmet|unverified)\**\s*[\])]?\s*\.?$",
     re.IGNORECASE)
 REQUIREMENT_STATUSES = ("met", "unmet", "unverified")
 MAX_REQUIREMENTS = 50
@@ -96,26 +108,40 @@ MAX_REQUIREMENTS = 50
 GATES = ("strict", "labels")
 DEFAULT_GATE = "strict"
 _CITE = re.compile(r"\bR(\d{1,3})\b")
-_CHECK = (r"(?:(?:test|check|assert|verif|gate|grader|build|compil|lint|suite|benchmark|"
-          r"validat)\w*|ci)")
-_FAIL = (r"(?:fail(?:s|ed|ing|ures?)?|crash(?:es|ed)?|does not pass|doesn't pass|"
-         r"do not pass|did not pass|not passing)")
-_REQ = (r"(?:requirements?|the task|task (?:text|statement)|spec(?:ification)?|"
-        r"acceptance criteri(?:on|a)|criteri(?:on|a))")
-_UNMET = (r"(?:unmet|not met|not satisfied|does not (?:meet|satisfy)|doesn't (?:meet|satisfy)|"
-          r"violat(?:es|ed|ing|ion of)|contradicts?|deviates? from)")
-#: Text that describes a failing check or an unmet task requirement.
-_BLOCKING_TEXT = [
-    (re.compile(rf"\b{_CHECK}\b[^.;\n]{{0,60}}?\b(?P<word>{_FAIL})\b", re.I), "a failing check"),
-    (re.compile(rf"\b(?P<word>{_FAIL})\b[^.;\n]{{0,40}}?\b{_CHECK}\b", re.I), "a failing check"),
-    (re.compile(rf"\b(?P<word>{_UNMET})\b[^.;\n]{{0,40}}?\b{_REQ}\b", re.I),
+# The strict gate reads only statements, never topics (#988): "the speed test fails"
+# blocks, while "no test covers the failure path", "add a test that fails on empty
+# input" or "the message when validation fails is terse" do not.
+_CHECK_NOUN = (r"(?:tests?|test_\w+|checks?|builds?|(?:test )?suites?|ci|lint(?:er)?|grader|"
+               r"assert(?:ion)?s?|pytest)")
+_FAILED = (r"(?:fails|failed|is failing|are failing|still fails|keeps failing|does not pass|"
+           r"doesn't pass|did not pass|didn't pass|errors out|crashes|crashed|"
+           r"exits? non-?zero|exited non-?zero|exited with (?:code|status) [1-9]\d*)")
+_REQ_NOUN = r"(?:requirements?|R\d{1,3}|acceptance criteri(?:on|a))"
+_NOT_MET = (r"(?:is not met|are not met|was not met|not met|unmet|is not satisfied|"
+            r"are not satisfied|not satisfied|is violated|are violated|is not implemented)")
+_BREAKS = (r"(?:violates|violated|does not meet|doesn't meet|did not meet|does not satisfy|"
+           r"doesn't satisfy|did not satisfy|fails|breaks)")
+_GAP = r"(?P<gap>(?:\s+(?:[^\s.;:!?,]|\.(?=\S))+){0,4}?)"
+#: A finding that states a failing check or an unmet stated requirement.
+_STATED = [
+    (re.compile(rf"\b(?P<noun>{_CHECK_NOUN}){_GAP}\s+(?P<word>{_FAILED})(?!\w)", re.I),
+     "a failing check"),
+    (re.compile(rf"\b(?P<word>failing|failed)\s+(?P<noun>{_CHECK_NOUN})\b", re.I),
+     "a failing check"),
+    (re.compile(rf"\b(?P<noun>{_REQ_NOUN}){_GAP}\s+(?P<word>{_NOT_MET})\b", re.I),
      "an unmet requirement"),
-    (re.compile(rf"\b{_REQ}\b[^.;\n]{{0,40}}?\b(?P<word>{_UNMET})\b", re.I),
+    (re.compile(rf"\b(?P<word>{_BREAKS})\s+(?:(?:the|a|an|its|this|task's|stated)\s+)*"
+                rf"(?P<noun>{_REQ_NOUN})\b", re.I),
      "an unmet requirement"),
 ]
-#: A negation just before the failure word: "no test fails", "never fails".
-_NEGATED = re.compile(r"\b(?:no|never|none|zero|without|nothing|not|cannot|can't|won't|"
-                      r"doesn't|don't|didn't)\b\W*(?:\w+\W+)?$", re.I)
+#: Words inside the statement that make it hypothetical, negated or a suggestion.
+_HEDGE_GAP = frozenset("that which who would could might may should will can not no never "
+                       "longer if when unless".split())
+#: Words earlier in the clause that do the same: "add a test that fails", "no test fails".
+_HEDGE_CLAUSE = re.compile(
+    r"\b(?:add|adding|write|writing|need|needs|needed|missing|lacks?|lacking|no|not|none|"
+    r"nothing|never|without|consider|suggest|maybe|perhaps|if|when|whenever|unless|once|until|"
+    r"could|would|should|might|may|ensure)\b", re.I)
 STRUCTURED_VERSION = 2
 MAX_REVIEW_BYTES = 64 * 1024
 _STRUCTURED_FIELDS = {"severity", "path", "lines", "message", "evidence", "verification",
@@ -156,8 +182,25 @@ class Review:
         return "\n".join(f"- [{s}] {t}" for s, t in self.findings)
 
 
+def _ledger_line(line: str) -> tuple[str, str, str] | None:
+    """``(id, status, text)`` from one ledger line, else ``None``."""
+    match = _REQUIREMENT.match(line)
+    if match:
+        rid, status, text = match.groups()
+    else:
+        match = _REQUIREMENT_LAST.match(line)
+        if not match:
+            return None
+        rid, text, status = match.groups()
+    return rid.upper(), status.lower(), text.strip()[:MAX_FINDING_CHARS]
+
+
 def _requirements(lines: list[str]) -> tuple[list[tuple[str, str, str]], list[str]]:
-    """A leading ``requirements:`` section, and the lines after it."""
+    """A leading ``requirements:`` section, and the lines after it.
+
+    A "none" line in it (``- none``, ``n/a``) is skipped, so a reviewer that
+    ends its ledger that way still parses.
+    """
     if not lines or not lines[0].lower().startswith("requirements:"):
         return [], lines
     inline = lines[0].split(":", 1)[1].strip()
@@ -166,14 +209,15 @@ def _requirements(lines: list[str]) -> tuple[list[tuple[str, str, str]], list[st
     found: list[tuple[str, str, str]] = []
     rest = lines[1:]
     while rest and not rest[0].lower().startswith("findings:") and not _FINDING.match(rest[0]):
-        match = _REQUIREMENT.match(rest[0])
-        if not match:
-            raise ReviewInvalid(f"not a requirement line: {rest[0][:80]!r}")
+        line, rest = rest[0], rest[1:]
+        if _NO_FINDINGS.match(line):
+            continue
+        requirement = _ledger_line(line)
+        if requirement is None:
+            raise ReviewInvalid(f"not a requirement line: {line[:80]!r}")
         if len(found) >= MAX_REQUIREMENTS:
             raise ReviewInvalid(f"more than {MAX_REQUIREMENTS} requirements")
-        found.append((match.group(1).upper(), match.group(2).lower(),
-                      match.group(3).strip()[:MAX_FINDING_CHARS]))
-        rest = rest[1:]
+        found.append(requirement)
     return found, rest
 
 
@@ -215,57 +259,104 @@ def parse(text: str) -> Review:
         if len(findings) >= MAX_FINDINGS:
             raise ReviewInvalid(f"more than {MAX_FINDINGS} findings")
         findings.append((match.group(1), match.group(2)[:MAX_FINDING_CHARS]))
-    if verdict == "changes" and not findings:
-        raise ReviewInvalid("`verdict: changes` needs at least one finding")
+    if verdict == "changes" and not findings and not _unmet(requirements):
+        raise ReviewInvalid("`verdict: changes` needs at least one finding or unmet requirement")
     if marked_none and findings:
         raise ReviewInvalid("a \"no findings\" line cannot stand beside findings")
     return Review(verdict, findings, requirements=requirements)
 
 
+def _unmet(requirements: list[tuple[str, str, str]]) -> list[str]:
+    return [rid for rid, status, _ in requirements if status == "unmet"]
+
+
+def _hedged(text: str, match: re.Match) -> bool:
+    """Whether a matched statement is hypothetical, negated or a suggestion."""
+    gap = (match.groupdict().get("gap") or "").lower().split()
+    if any(word.strip("()'\"") in _HEDGE_GAP for word in gap):
+        return True
+    clause = re.split(r"[.;:!?,]\s", text[:match.start()])[-1]
+    return bool(_HEDGE_CLAUSE.search(clause))
+
+
 def blocking_reason(text: str, unmet: frozenset | set = frozenset()) -> str | None:
     """Why a finding's text blocks approval under the strict gate, else ``None``.
 
-    It cites an ``unmet`` requirement of the ledger, or it describes a failing
-    check or an unmet task requirement, not negated ("no test fails" does not).
+    It cites a requirement the ledger marks ``unmet``, or it states that a check
+    fails (``the speed test fails``, ``2 failing tests``) or that a stated
+    requirement is not met (``R2 is not met``, ``violates the requirement
+    that ...``). Topics are not statements: a finding about tests, failure paths
+    or the spec that does not say a check failed or a requirement is unmet never
+    blocks, nor does a hypothetical, negated or suggested one (``would fail``,
+    ``no test fails``, ``add a test that fails on empty input``).
     """
     for number in _CITE.findall(text):
         if f"R{int(number)}" in unmet:
-            return f"cites unmet requirement R{int(number)}"
-    for pattern, what in _BLOCKING_TEXT:
+            return f"it cites R{int(number)}, which the requirements ledger marks unmet"
+    for pattern, what in _STATED:
         for match in pattern.finditer(text):
-            if not _NEGATED.search(text[:match.start("word")]):
-                return f"describes {what}"
+            if not _hedged(text, match):
+                return f"it states {what} (\"{match.group(0).strip()[:80]}\")"
     return None
+
+
+def _note(text: str, note: str) -> str:
+    """``text`` with the gate's ``note`` appended, within the finding bound."""
+    note = f" [review gate: {note}]"
+    return text[:max(0, MAX_FINDING_CHARS * 3 - len(note))] + note
 
 
 def gate(review: Review, mode: str = DEFAULT_GATE) -> Review:
     """``review`` with its severity derived from what it says (#988).
 
-    ``labels`` returns it unchanged. ``strict`` raises a minor or nit finding
-    that :func:`blocking_reason` flags to major, adds a major finding for each
-    unmet requirement no finding cites, and turns ``approve`` into ``changes``
-    when it did either. It never weakens a review.
+    ``strict`` blocks on explicit signals only: a requirement the ledger marks
+    ``unmet``, and a minor or nit finding that :func:`blocking_reason` flags
+    (it cites an unmet requirement or states a failing check or an unmet
+    requirement). Such a finding is raised to major and an unmet requirement
+    no finding cites becomes a major finding, each saying what blocked it, so
+    the next build round can act on it; ``approve`` then becomes ``changes``.
+    An ``unverified`` requirement does not block: a reviewer that cannot run
+    something says so instead of approving blind, and acceptance checks run
+    after review. A structured finding is read from its message and evidence,
+    never from its ``verification`` (how to check a fix), and its recorded
+    severity follows the gate. ``labels`` keeps the stated labels; it only adds
+    the unmet requirements as findings to a ``changes`` verdict that has none.
+    The gate never weakens a review.
     """
-    if mode != "strict":
-        return review
-    unmet = {rid for rid, status, _ in review.requirements if status == "unmet"}
+    unmet = _unmet(review.requirements)
+    strict = mode == "strict"
     findings, raised = [], []
+    structured = [dict(f) for f in review.structured] if review.structured is not None else None
     cited: set[str] = set()
     for index, (severity, text) in enumerate(review.findings):
-        cited |= {f"R{int(n)}" for n in _CITE.findall(text)}
-        reason = blocking_reason(text, unmet) if severity in ("minor", "nit") else None
+        if structured is not None:
+            item = structured[index]
+            scanned = f"{item['message']}\n{item['evidence']}"
+            if item.get("requirement"):
+                scanned = f"{item['requirement']}: {scanned}"
+        else:
+            scanned = text
+        cited |= {f"R{int(n)}" for n in _CITE.findall(scanned)}
+        reason = (blocking_reason(scanned, set(unmet))
+                  if strict and severity in ("minor", "nit") else None)
         if reason:
             raised.append({"finding": index + 1, "from": severity, "reason": reason})
+            text = _note(text, f"raised from {severity} to major because {reason}")
+            if structured is not None:
+                structured[index].update(severity="major", stated_severity=severity)
             severity = "major"
         findings.append((severity, text))
-    added = [rid for rid, status, _ in review.requirements
-             if status == "unmet" and rid not in cited]
+    if strict or (review.verdict == "changes" and not review.findings):
+        added = [rid for rid in unmet if rid not in cited]
+    else:
+        added = []
     texts = {rid: text for rid, _, text in review.requirements}
     for rid in added:
-        findings.append(("major", f"{rid} unmet: {texts[rid]}"[:MAX_FINDING_CHARS]))
+        findings.append(("major", _note(f"{rid} unmet: {texts[rid]}",
+                                        f"the requirements ledger marks {rid} unmet")))
     if not raised and not added:
         return review
-    return Review("changes", findings, review.structured, review.requirements,
+    return Review("changes", findings, structured, review.requirements,
                   {"mode": mode, "stated_verdict": review.verdict, "raised": raised,
                    "added": added})
 
@@ -384,8 +475,6 @@ def _parse_structured(text: str) -> Review:
     if not isinstance(raw, list) or len(raw) > MAX_FINDINGS:
         raise ReviewInvalid(f"findings must be a list of at most {MAX_FINDINGS}")
     structured = [_finding(item, index) for index, item in enumerate(raw, start=1)]
-    if verdict == "changes" and not structured:
-        raise ReviewInvalid("`verdict: changes` needs at least one finding")
 
     def summary(f: dict) -> str:
         where = f["path"] + (f":{f['lines'][0]}-{f['lines'][1]}" if f["lines"] else "")
@@ -393,6 +482,8 @@ def _parse_structured(text: str) -> Review:
                 f"verify: {f['verification']})")[:MAX_FINDING_CHARS * 3]
 
     requirements = _structured_requirements(data.get("requirements", []))
+    if verdict == "changes" and not structured and not _unmet(requirements):
+        raise ReviewInvalid("`verdict: changes` needs at least one finding or unmet requirement")
     return Review(verdict, [(f["severity"], (f"{f['requirement']}: " if f.get("requirement")
                                              else "") + summary(f)) for f in structured],
                   structured, requirements)

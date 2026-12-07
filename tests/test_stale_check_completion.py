@@ -101,6 +101,22 @@ def test_latest_execution_records_an_edit_after_it():
     assert latest_execution(events)["edited_after"] is False
 
 
+def test_a_follow_up_run_does_not_inherit_an_earlier_turns_edit():
+    """The trail spans the session's turns; the refuse-once latch is per run."""
+    from garuda.core.completion import CompletionGate
+
+    events = EventStore()
+    _bash(events, "1", "python3 bench.py")
+    _edit(events, "2")  # the earlier turn ended check -> edit
+    assert latest_execution(events)["edited_after"] is True
+    gate = CompletionGate(task="t", config=_config(), context=None, env=None, events=events,
+                          tool_map={})
+    assert gate.run_start == len(events.get_all())
+    assert latest_execution(events, gate.run_start)["edited_after"] is False
+    _edit(events, "3")  # an edit in this run after the (earlier) check still counts
+    assert latest_execution(events, gate.run_start)["edited_after"] is True
+
+
 def _call(call_id, name, **arguments):
     return ModelResponse(content=None, tool_calls=[ToolCall(id=call_id, name=name,
                                                             arguments=arguments)])

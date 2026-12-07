@@ -691,7 +691,9 @@ flows:
 - `max_rounds` (0 to 10, default 1) is how many times the reviewed step may
   run again with the findings, so `2` allows three rounds.
 - `gate` (default `strict`) derives a finding's severity: an unmet
-  requirement or a failing check requests changes whatever its label.
+  requirement, or a finding that states a check fails or a requirement is not
+  met, requests changes whatever its label. A nit that only mentions tests or
+  the spec does not, and an `unverified` requirement does not block.
   `labels` trusts the labels.
 - `independent` (default `true`) refuses a reviewer that runs as the same
   harness and model as the reviewed role, one of its fallbacks, or a role it
