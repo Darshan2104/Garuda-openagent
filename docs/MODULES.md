@@ -87,9 +87,10 @@ acquires a Python dependency. Unsupported environments refuse before launch.
 Execution: `bash.py` (a command that backgrounds something also records the
 process group it leaves behind, so the pre-completion sweep has an exact handle
 on it, and a plain `sleep N` of 10 s or more gets a hint to wait on a
-background task instead), `background.py` (`task_output` `wait_seconds`/`until`
-blocks until exit, a regex match on new output or a capped, deadline-bounded
-timeout), `tmux.py`.
+background task instead, when background tasks are usable), `background.py`
+(`task_output` `wait_seconds`/`until` blocks until exit, loss of the task, a
+regex match on new output — searched chunk by chunk inside the probe process
+under a CPU timer — or a capped, deadline-bounded timeout), `tmux.py`.
 Files: `files.py`, `edit.py`, `multi_edit.py` (with `source_version.py`: reads
 report a session-, path- and content-bound version token; edits honour an
 optional `expected_version`, required under the `tools.options` edit contract
