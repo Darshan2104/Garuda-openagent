@@ -166,6 +166,9 @@ async def test_owned_resume_refuses_changed_authority_and_unresumable_states(
         ({"flow_state": "completed", "status": "completed"}, "flow.resume_completed"),
         ({"flow_stop": {"code": "flow.authority_changed", "step": "scout", "message": "x"}},
          "flow.stop_not_resumable"),
+        # A recorded `refused` mark is not proof: no settled receipt of the step says so.
+        ({"flow_stop": {"code": "flow.authority_changed", "step": "scout", "message": "x",
+                        "refused": True}}, "flow.stop_not_resumable"),
     ]
     for updates, code in states:
         ctx.store.update_meta(session, updates)

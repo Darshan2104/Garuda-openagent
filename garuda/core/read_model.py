@@ -1174,7 +1174,8 @@ def dashboard_operation(meta: dict, state: dict | None = None) -> dict | None:
     Read from the flow's own records: its ``flow_operation`` binding under an owned
     publication policy (``owned-flow`` or ``flow-verification``), not a background or role
     run. ``resumable_stop`` says whether its recorded stop is one a resume continues
-    (a settled stop in the engine's resumable set, or a usage-limit wait); the owned
+    (a settled stop in the engine's resumable set, a settled refusal the engine
+    recorded as ``refused``, or a usage-limit wait); the owned
     resume itself checks again, and :func:`session_result`'s ``resume_check`` says what
     it would answer now.
 
@@ -1198,7 +1199,8 @@ def dashboard_operation(meta: dict, state: dict | None = None) -> dict | None:
         from garuda.flows.engine import QUOTA_WAIT_STOP, RESUMABLE_CHECKED_STOPS
 
         resumable = (meta.get("flow_state") in {"stopped", "interrupted"} and meta.get("status") == "failed"
-                     and (code is None or code in RESUMABLE_CHECKED_STOPS or code == QUOTA_WAIT_STOP))
+                     and (code is None or code in RESUMABLE_CHECKED_STOPS or code == QUOTA_WAIT_STOP
+                          or stop.get("refused") is True))
     except ImportError:  # pragma: no cover - the engine moved: unknown, never a guess
         resumable = None
     try:

@@ -445,7 +445,7 @@ function flowDisclosuresHtml(data) {
       "Refusals, interruptions, deadlines, silence and usage limits are never retried.</li>");
   }
   notes.push('<li id="flow-resume">A flow started here that stops on a resumable stop (paused, interrupted, a usage limit ' +
-    "after its reset) is resumed from its session page with <strong>Resume</strong>, by this dashboard in write mode, under " +
+    "after its reset, a settled refusal) is resumed from its session page with <strong>Resume</strong>, by this dashboard in write mode, under " +
     "the plan and permissions its start admitted. <code>garuda flow resume</code> refuses it (<code>flow.operation_managed</code>). " +
     "If the dashboard's server is killed (SIGKILL, the OOM killer) or the machine reboots while a step runs, that step never " +
     "settles; the dashboard started again offers <strong>Resume</strong> once it proves that step's processes are gone, and runs the " +

@@ -62,6 +62,7 @@ def test_a_start_refusal_settles_and_resume_runs_a_new_attempt(repo, tmp_path, m
     meta = store.load_meta(flow_id)
     assert meta["flow_state"] == "stopped"
     assert meta["flow_stop"]["code"] == "role.start_failed"
+    assert meta["flow_stop"]["refused"] is True  # a settled refusal, as its receipt says
     (receipt,) = engine.receipts(store, flow_id)
     assert receipt["status"] == "stopped" and receipt["success"] is False
     assert receipt["stop"]["code"] == "role.start_failed"
