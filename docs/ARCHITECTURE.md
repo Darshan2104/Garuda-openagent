@@ -608,8 +608,9 @@ fastest way to learn the system.
    never a second execution engine. `flows/quota_recovery.py` captures
    configuration/source facts at admission, checkpoints receipts, review-loop
    state and workspace content at settled boundaries under the flow's retained
-   lease, and enrolls only future sequential CLI flows with eligible Codex
-   steps. The hourly `runtime/recovery_schedule.py` wrapper (user cron by
+   lease, and enrolls only future sequential CLI flows with eligible Codex or
+   Claude steps (only Codex has an account limit read; a Claude-only flow is
+   never probed). The hourly `runtime/recovery_schedule.py` wrapper (user cron by
    default, or an opt-in macOS LaunchAgent) invokes
    `-m garuda.interfaces.main recovery tick` outside any workspace, using the
    absolute current interpreter path without resolving away a virtualenv
@@ -687,7 +688,7 @@ fastest way to learn the system.
    than silently omitting recovery state.
    The facade accepts public `flow run --check` selections: it freezes the effective
    configured and explicit checks with their parsed source identities before
-   admission. `build-review` automatically selects authorized configured checks;
+   admission. The `build-review` starter automatically selects authorized configured checks;
     planning starters do not. The engine revalidates those sources under the
     retained lease before any step and owns the check phase.
     New flows acquire the engine's workspace lease before creating their parent
