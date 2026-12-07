@@ -204,3 +204,45 @@ async def test_a_completed_flow_is_not_resumed(repo, unchecked):  # noqa: F811
         await flows.resume(result.flow_id)
     assert refused.value.code == "flow.already_completed"
     assert len(flows.get(result.flow_id).steps) == 2  # nothing ran again
+
+
+async def test_a_failing_last_progress_read_does_not_fail_a_finished_flow(repo, unchecked,  # noqa: F811
+                                                                         monkeypatch):
+    from garuda.flows import engine
+
+    journal, failed = engine.journal, []
+
+    def unreadable_once_finished(store, flow_session):
+        # The read after the flow ended (its final progress poll) fails.
+        if store.load_meta(flow_session).get("flow_state") == "completed":
+            failed.append(flow_session)
+            raise OSError("journal unreadable")
+        return journal(store, flow_session)
+
+    monkeypatch.setattr(engine, "journal", unreadable_once_finished)
+    events = []
+    result = await Flows(repo).run("pb", "ship it", on_event=events.append)
+    assert failed and result.completed and len(result.steps) == 2
+    assert events[-1].kind == "finished" and events[-1].status == "completed"
+
+
+async def test_a_dropped_flow_run_keeps_running(repo, unchecked):  # noqa: F811
+    import gc
+
+    from garuda.core.sessions import SessionStore
+    from garuda.sdk import flows as sdk_flows
+
+    held = []
+    # While it runs, the flow task is held strongly, not only by its FlowRun.
+    unchecked["during_build"] = lambda launch: held.append(
+        [task for task in sdk_flows._RUNNING if not task.done()])
+    flow_id = (await Flows(repo).start("pb", "ship it")).flow_id  # the FlowRun is dropped
+    gc.collect()
+    for _ in range(500):
+        if SessionStore().load_meta(flow_id).get("flow_state") == "completed":
+            break
+        await asyncio.sleep(0.02)
+        gc.collect()
+    assert Flows(repo).get(flow_id).completed
+    assert len(held) == 1 and len(held[0]) == 1
+    assert not sdk_flows._RUNNING  # released once the flow ended

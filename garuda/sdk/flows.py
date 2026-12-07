@@ -32,6 +32,9 @@ _log = logging.getLogger(__name__)
 #: How often a running flow's journal is read for step events, in seconds.
 POLL_INTERVAL = 0.2
 
+#: Flow tasks still running, held strongly until they finish.
+_RUNNING: set[asyncio.Task] = set()
+
 FlowEventCallback = Callable[["FlowEvent"], "Awaitable[None] | None"]
 
 
@@ -260,6 +263,10 @@ class FlowRun:
         loop = asyncio.get_running_loop()
         self._admitted = loop.create_future()
         self._task = asyncio.ensure_future(self._drive(start))
+        # The loop holds tasks weakly: keep a running flow alive even if its
+        # FlowRun is dropped (`await flows.start(...)` without keeping the result).
+        _RUNNING.add(self._task)
+        self._task.add_done_callback(_RUNNING.discard)
         await asyncio.wait({self._task, self._admitted}, return_when=asyncio.FIRST_COMPLETED)
         if not self._admitted.done():
             # Ended before admission: a refusal, or a flow with nothing left to run.
@@ -292,7 +299,7 @@ class FlowRun:
                 await watcher
             self.flow_id = self.flow_id or outcome.flow.flow_session
             self._started(self.flow_id)
-            await self._poll()
+            await self._poll_quietly()
             self._outcome = await asyncio.to_thread(_recorded, self._store, self.flow_id,
                                                     outcome.flow.stopped)
             stop = self._outcome.stop
@@ -309,10 +316,13 @@ class FlowRun:
         """Turn the flow journal's new entries into step events while the flow runs."""
         while not work.done():
             await asyncio.wait({work}, timeout=POLL_INTERVAL)
-            try:
-                await self._poll()
-            except Exception:  # noqa: BLE001 - progress is best-effort; the result is not
-                _log.debug("flow %s: progress read failed", self.flow_id, exc_info=True)
+            await self._poll_quietly()
+
+    async def _poll_quietly(self) -> None:
+        try:
+            await self._poll()
+        except Exception:  # noqa: BLE001 - progress is best-effort; the result is not
+            _log.debug("flow %s: progress read failed", self.flow_id, exc_info=True)
 
     async def _poll(self) -> None:
         if self.flow_id is None:
