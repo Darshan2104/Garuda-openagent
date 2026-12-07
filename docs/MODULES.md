@@ -86,7 +86,10 @@ acquires a Python dependency. Unsupported environments refuse before launch.
 
 Execution: `bash.py` (a command that backgrounds something also records the
 process group it leaves behind, so the pre-completion sweep has an exact handle
-on it), `background.py`, `tmux.py`.
+on it, and a plain `sleep N` of 10 s or more gets a hint to wait on a
+background task instead), `background.py` (`task_output` `wait_seconds`/`until`
+blocks until exit, a regex match on new output or a capped, deadline-bounded
+timeout), `tmux.py`.
 Files: `files.py`, `edit.py`, `multi_edit.py` (with `source_version.py`: reads
 report a session-, path- and content-bound version token; edits honour an
 optional `expected_version`, required under the `tools.options` edit contract
@@ -178,7 +181,10 @@ polling), selected by `factory.py`. Managed tmux panes use Bash without startup
 files, disable history expansion and avoid user history files. Safely quoted
 `eval` framing keeps completion markers outside user comments, so only raw-key
 requests (`marker_polling: false`) need smart-mode history approval in
-`core/permissions.py`. `parse_tmux_version` gates pane start on tmux 3.2 or newer.
+`core/permissions.py`. `parse_tmux_version` gates pane start on tmux 3.2 or newer. A timed-out command
+keeps the output it printed and gets a `Command timed out after Ns` note on
+`local.py` and `docker.py` alike (Docker: the in-container `timeout` and the
+client backstop both drain the pipes before reporting).
 
 `file_writes.py` owns local UTF-8 validation and sibling-file publication
 (flush/fsync/replace, existing mode and symlink referent preserved, failed staging
