@@ -512,10 +512,13 @@ directory does not exist, or keeps answering without calling any tool.
 
 The native loop counts failures per call across the whole session, not only in
 a row, so a failing call interleaved with working ones is still caught. A call
-is identified by the tool name plus its arguments (whitespace-normalised, and
-with output-only redirects such as `2>&1` or `2>/dev/null` ignored), together
-with the result it failed with: its exit code and output. It escalates in three
-steps:
+is identified by the tool name plus its exact arguments, together with the
+result it failed with: its exit code and output. The one exception is a
+one-line shell command, where extra spaces between words and output-only
+redirects such as `2>&1` or `2>/dev/null` are ignored. Everything else,
+including an edit's text, a file's content and a multi-line command, is
+compared exactly, so a retry that changes only indentation counts as a new
+call. It escalates in three steps:
 
 1. **Steer.** After 3 identical failures, the next turn starts with a note that
    names the call and its error, says that repeating it will not change the

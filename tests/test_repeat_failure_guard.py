@@ -347,6 +347,34 @@ def test_fingerprint_ignores_whitespace_and_stream_redirects_but_not_arguments()
     assert fingerprint(a) == fingerprint(b) == fingerprint(c) != fingerprint(d)
 
 
+def test_only_a_one_line_shell_command_is_normalised():
+    # Quoted text and multi-line bodies keep their whitespace.
+    quoted = [ToolCall(id=str(i), name="bash", arguments={"command": c})
+              for i, c in enumerate(['grep "a  b" f', 'grep "a b" f'])]
+    assert fingerprint(quoted[0]) != fingerprint(quoted[1])
+    heredoc = [ToolCall(id=str(i), name="bash", arguments={"command": f"python - <<EOF\nif x:\n{pad}y()\nEOF"})
+               for i, pad in enumerate(["  ", "    "])]
+    assert fingerprint(heredoc[0]) != fingerprint(heredoc[1])
+    edits = [ToolCall(id=str(i), name="edit",
+                      arguments={"path": "a.py", "old_string": f"{pad}return x", "new_string": "return y"})
+             for i, pad in enumerate(["  ", "    "])]
+    assert fingerprint(edits[0]) != fingerprint(edits[1])
+
+
+async def test_edits_differing_only_in_indentation_are_never_blocked(tmp_path: Path):
+    # A model correcting an edit's indentation really changed the call, even when
+    # every attempt fails with the same "not found" error.
+    (tmp_path / "a.py").write_text("def f():\n    return 1\n")
+    pads = ["", " ", "  ", "   ", "     ", "      "]
+    responses = [_call("edit", f"e{i}", path="a.py", old_string=f"{pad}return 2", new_string="return 3")
+                 for i, pad in enumerate(pads)] + [_done()]
+    result, events = await _run(tmp_path, responses)
+    texts = [_tool_text(result, f"e{i}") for i in range(len(pads))]
+    assert len({error_summary(t) for t in texts}) == 1  # the same error every time
+    assert all("[repeat blocked]" not in t for t in texts)
+    assert _guard_events(events) == []
+
+
 def test_outcome_digest_ignores_the_stream_but_not_the_exit_code():
     on_stderr = "exit_code: 1\nstdout:\n\nstderr:\nls: /x: No such file or directory"
     on_stdout = "exit_code: 1\nstdout:\nls: /x: No such file or directory\nstderr:\n"

@@ -12,7 +12,8 @@ deterministic failure repeated unchanged cannot succeed, so the turns it spends
 are pure waste.
 
 This guard counts failures session-wide, keyed on a *fingerprint* (tool name
-plus normalised arguments) together with the *outcome* (a digest of the error
+plus arguments, compared exactly except that a one-line bash command drops
+output-only redirects and extra spaces) together with the *outcome* (a digest of the error
 the call produced: exit code and output). It escalates in three steps:
 
 1. **steer** — after ``steer_after`` identical failures, a specific note naming
@@ -109,27 +110,60 @@ _EXIT_LINE = re.compile(r"^exit_code:\s*(-?\d+)\s*$")
 _HARMLESS_REDIRECT = re.compile(r"(?<!\S)(?:[12]?>&[12]|(?:[12&]?>)\s*/dev/null)(?!\S)")
 
 
-def _normalise(value: Any) -> Any:
-    if isinstance(value, str):
-        return _WS.sub(" ", value).strip()
-    if isinstance(value, dict):
-        return {str(k): _normalise(v) for k, v in value.items()}
-    if isinstance(value, (list, tuple)):
-        return [_normalise(v) for v in value]
-    return value
+def _collapse_unquoted_spaces(command: str) -> str:
+    """Collapse runs of spaces and tabs between words, leaving quoted text alone."""
+    out: list[str] = []
+    quote: str | None = None
+    escaped = False
+    for char in command:
+        if escaped:
+            escaped = False
+        elif char == "\\" and quote != "'":
+            escaped = True
+        elif quote is not None:
+            if char == quote:
+                quote = None
+        elif char in "'\"":
+            quote = char
+        elif char in " \t":
+            if out and out[-1] == " ":
+                continue
+            char = " "
+        out.append(char)
+    return "".join(out)
 
 
 def _strip_redirects(command: str) -> str:
-    return _WS.sub(" ", _HARMLESS_REDIRECT.sub(" ", command)).strip()
+    return _collapse_unquoted_spaces(_HARMLESS_REDIRECT.sub(" ", command)).strip()
+
+
+def normalise_command(command: str) -> str:
+    """The shell command as the fingerprint sees it.
+
+    A one-line command drops output-only redirects (``2>&1``, ``2>/dev/null``) and
+    collapses runs of spaces between words outside quotes. A multi-line command
+    (a heredoc, an inline script) only loses its outer whitespace: its body is
+    content, and a retry that changes only indentation really is a different call.
+    """
+    text = command.strip()
+    if "\n" in text:
+        return text
+    return _strip_redirects(text)
 
 
 def fingerprint(call: ToolCall) -> str:
-    """Tool name plus normalised arguments (whitespace, and harmless shell redirects)."""
+    """Tool name plus arguments, compared exactly except for a bash ``command``.
+
+    Only the shell command is normalised (``normalise_command``). Every other
+    argument is compared as sent: for an edit's ``old_string``, a file's
+    ``content`` or a code cell, whitespace is meaning, and a retry that changes
+    only indentation must not be counted as an identical repeat.
+    """
     arguments = dict(call.arguments or {})
     if call.name == "bash" and isinstance(arguments.get("command"), str):
-        arguments["command"] = _strip_redirects(arguments["command"])
+        arguments["command"] = normalise_command(arguments["command"])
     try:
-        args = json.dumps(_normalise(arguments), sort_keys=True, default=str)
+        args = json.dumps(arguments, sort_keys=True, default=str)
     except (TypeError, ValueError):
         args = str(call.arguments)
     return f"{call.name}:{args}"
