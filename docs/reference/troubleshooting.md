@@ -87,7 +87,7 @@ the fix. If you only have a code, search this page for it, or jump to
     `GARUDA_REASONING_MODEL` in your shell beats `GARUDA_MODEL`. Read the
     `[garuda] reasoning=…` startup line to confirm the model and where its
     setting came from. The full order is in
-    [Configuration → Models](../guides/configuration.md#models).
+    [How the model is chosen](../harness/models.md#how-the-model-is-chosen).
 
 ??? question "Rate limits, quota, or unexpected cost"
 
@@ -122,7 +122,7 @@ the fix. If you only have a code, search this page for it, or jump to
     dashboard's Approvals page or with `garuda approvals answer`, or give it
     more time with `approvals: {park_timeout_sec: 1800}` in `~/.agent/garuda.yaml`
     (30 to 86400 seconds). A project `garuda.yaml` can only shorten it. See
-    [Configuration](../guides/configuration.md#roles-and-flows-garudayaml).
+    [Configuration](../workflows/configuration.md).
     A foreground step of a flow started from the dashboard asks the dashboard
     instead: its approval waits a fixed 5 minutes, which
     `park_timeout_sec` does not change.
@@ -276,7 +276,7 @@ the fix. If you only have a code, search this page for it, or jump to
     killed attempt's subreaper supervisor and worker gone by their recorded
     pids and start times. With all of that proved it records the attempt as
     stopped (`flow.interrupted`) and runs the step again as the next attempt
-    (see [Crash continuation](../guides/sessions-and-flows.md#crash-continuation-checked-flows)).
+    (see [Crash continuation](../workflows/recovery.md#crash-continuation-checked-flows)).
     Otherwise it refuses with `flow.interrupted_unsettled`, says what is
     uncertain and what to run: a survivor is named by pid (stop it and resume
     again), a container comes with the `docker rm -f NAME` to run, and an
@@ -414,7 +414,7 @@ the fix. If you only have a code, search this page for it, or jump to
     can happen on a loaded machine. Raise its deadline in your user
     `garuda.yaml`, for example
     `harnesses: {codex: {handshake_timeout_sec: 90}}` (5 to 600 seconds;
-    default 30). See [Roles and flows](../guides/configuration.md#roles-and-flows-garudayaml).
+    default 30). See [Roles and flows](../workflows/configuration.md).
 
 ??? question "A `consult` call is refused (`consult.*`)"
 
@@ -567,7 +567,7 @@ the fix. If you only have a code, search this page for it, or jump to
     (`garuda sessions show ID`) for what it was doing, raise the limit in
     `garuda.yaml` if the work needs longer, then `garuda flow resume FLOW_ID`
     to run the step again. See
-    [Step limits](../guides/sessions-and-flows.md#step-limits).
+    [Step limits](../workflows/long-running-steps.md#step-limits).
 
 ??? question "A flow stops with `flow.step_no_progress`, `flow.step_max_turns` or `flow.step_refused`"
 
@@ -580,7 +580,7 @@ the fix. If you only have a code, search this page for it, or jump to
     (`progress/STEP-ATTEMPT.jsonl` beside the flow's receipts, see `garuda flow
     show`) for each turn's stop reason, change and progress note, adjust the
     task or `long_run`, then `garuda flow resume FLOW_ID`. See
-    [Long steps](../guides/sessions-and-flows.md#long-steps).
+    [Long steps](../workflows/long-running-steps.md#long-steps-the-turn-loop).
 
 ??? question "A long flow step looks stuck"
 
@@ -813,13 +813,13 @@ the same place means the harness failed without a numbered error.
 | `role.option_unavailable` | The value the role sets (effort or mode) is not among those the harness offers for this model; the message lists them and, for a mode, which `permissions` fit. | Use one of the listed values, or another model. |
 | `role.option_not_applied` | Garuda set an option but the harness reports a different value afterwards (for example the model does not support that mode). | Choose a model that supports the option, or the permissions the message suggests. |
 | `role.adapter_mismatch` | The ACP adapter reported a different version at `initialize` than the `--version` Garuda checked before launch, so no option was set and nothing was prompted. | Reinstall a single adapter version so `--version` and the running agent agree. |
-| `role.mode_unknown` | The requested `harness_mode` is not one Garuda knows for that harness, so it cannot check it against the role's permissions. | Use a mode from [A role's harness mode](../guides/configuration.md#a-roles-harness-mode). |
-| `role.mode_exceeds_permissions` | The role's `harness_mode` (or `--harness-mode`) needs more than the role's `permissions` or the step allows; a no-edits step allows only modes that cannot write. Refused before launch. | Pick a mode that fits (see [A role's harness mode](../guides/configuration.md#a-roles-harness-mode)), or raise the role's `permissions`. |
+| `role.mode_unknown` | The requested `harness_mode` is not one Garuda knows for that harness, so it cannot check it against the role's permissions. | Use a mode from [A role's harness mode](../workflows/roles.md#a-roles-harness-mode). |
+| `role.mode_exceeds_permissions` | The role's `harness_mode` (or `--harness-mode`) needs more than the role's `permissions` or the step allows; a no-edits step allows only modes that cannot write. Refused before launch. | Pick a mode that fits (see [A role's harness mode](../workflows/roles.md#a-roles-harness-mode)), or raise the role's `permissions`. |
 | `role.mode_needs_role` | `--harness-mode` was given without a role. | Add `--role NAME`, or drop `--harness-mode`. |
 | `role.mode_unenforced` | Before the first prompt, the mode the harness reports needs more permission than the run allows, or the harness reports no mode or one Garuda cannot classify. | Use a proven adapter version (the message names them), or give the role `permissions` that cover the reported mode. |
 | `role.workspace_unsupported` | A role on an external harness, or a run that names one with `--runtime`, cannot run in a non-local `--workspace-kind` (sandbox, tmux, docker or remote), because those flags do not confine an external harness. A `fallback:` chain skips such entries with this reason. | Run that role with the local workspace kind (read-only roles get Docker through `harnesses.ID.confinement.image`), or use a native role. |
 | `role.start_failed` | The role's harness could not start (for example logged out or timed out). A role is bound to its harness, so no other runtime is used. A flow step stops with this code, records the attempt as a stopped receipt and releases its lease and slot. If a flow without `--check` cannot prove the harness process gone after the failed start, it quarantines the attempt instead (`flow.cleanup_unproved`, naming this code). | Fix the cause in the message (log in, install, raise the handshake timeout), then run again or `garuda flow resume FLOW`, which runs the step again as a new attempt. |
-| `agent.field_unsupported` | A role on an external harness names an agent with a field the harness cannot honour (only effort, permission mode and added instructions pass; for example `tools.mcp`, `model.binding`, `instructions.mode: replace` or `output.schema` are refused), or sets `permissions.mode` on an adapter that cannot select modes. | Remove the named fields from that agent, give the role a separate agent, or run the role on the native harness. See [A role's agent](../guides/configuration.md#a-roles-agent). |
+| `agent.field_unsupported` | A role on an external harness names an agent with a field the harness cannot honour (only effort, permission mode and added instructions pass; for example `tools.mcp`, `model.binding`, `instructions.mode: replace` or `output.schema` are refused), or sets `permissions.mode` on an adapter that cannot select modes. | Remove the named fields from that agent, give the role a separate agent, or run the role on the native harness. See [A role's agent](../workflows/roles.md#a-roles-agent). |
 
 ### Agent definitions
 
@@ -1241,7 +1241,7 @@ The first eight codes are the `reason` of a dashboard start, resume or **Queue i
 
 ### Consults
 
-A refused consult is returned to the asking agent as the `consult` tool's result and counted on the `consults:` line of `garuda sessions show`. See [Consults](../guides/sessions-and-flows.md#consults).
+A refused consult is returned to the asking agent as the `consult` tool's result and counted on the `consults:` line of `garuda sessions show`. See [Consults](../workflows/roles.md#consults).
 
 | Code | Meaning | What to do |
 |---|---|---|
@@ -1325,14 +1325,14 @@ Editing workers and `fan_out_editing_workers` exist only in the Python API (`Loc
 
 | Code | Meaning | What to do |
 |---|---|---|
-| `hook.failed_blocked` | A `before_tool` guard hook exited with a code other than 0 or 2, could not start, timed out or failed, or the run's deadline passed before it ran, so the tool call was blocked. Logged as a warning. | Fix the hook command (exit 0 allows, 2 blocks, finish within `timeout`), or set `on_failure: allow` on it in your global settings file to make it advisory. See [Permissions and hooks](../guides/configuration.md#permissions-and-hooks). |
-| `reminder.invalid` | A reminder rule or `reminders` block in a settings file is malformed or unreadable. It is skipped with a warning naming its source and location, or loading refuses when `reminders.strict: true`. | Fix the rule at the named location. See [Conditional reminders](../guides/configuration.md#conditional-reminders). |
+| `hook.failed_blocked` | A `before_tool` guard hook exited with a code other than 0 or 2, could not start, timed out or failed, or the run's deadline passed before it ran, so the tool call was blocked. Logged as a warning. | Fix the hook command (exit 0 allows, 2 blocks, finish within `timeout`), or set `on_failure: allow` on it in your global settings file to make it advisory. See [Permissions and hooks](../harness/hooks.md). |
+| `reminder.invalid` | A reminder rule or `reminders` block in a settings file is malformed or unreadable. It is skipped with a warning naming its source and location, or loading refuses when `reminders.strict: true`. | Fix the rule at the named location. See [Conditional reminders](../harness/hooks.md#reminders). |
 | `reminder.untrusted` | A project `.agent/settings.yaml` (or `.garuda/settings.yaml`) has reminders, but the global `trust_project_hooks: true` is not set, so they are ignored with a warning. | Set `trust_project_hooks: true` in `~/.agent/settings.yaml` (this also enables project hooks), or move the rules to your global file. |
 | `sdk.tools_unsupported` | Python SDK: custom tools or `load_project_tools=True` on an ACP runtime, which runs its own tools. Raised as `ToolsUnsupportedOnRuntime` before the harness starts. | Use `runtime="native"` for custom tools, or run without them. |
 | `sdk.options_unsupported` | Python SDK: a native-only option on an ACP runtime (`model=`, `reasoning_model=`, `collection_model=`, `model_binding=`, a non-default `agent=` or `mode=`, `mcp_config=`, `run(resume=...)`, `resume_all_projects=`, `events=`). Raised as `OptionsUnsupportedOnRuntime` before the harness starts. | Remove the option or use `runtime="native"`; to continue an ACP run, use a conversation. |
 | `storage.unavailable` | Garuda could not create or lock its session store (`~/.agent/sessions`, or `GARUDA_SESSIONS_DIR`), usually because you cannot write it. The CLI prints `Error: storage.unavailable: session store unavailable: ...` and exits 2; nothing was started or written. | Make the directory writable and owner-only (`chmod 700`), or point `GARUDA_SESSIONS_DIR` at one that is. |
 | `storage.corrupt_record` | A stored record is unreadable, malformed or from a newer Garuda version. Nothing was changed. | If a newer Garuda wrote it, upgrade. Otherwise do not edit Garuda's session files; collect `garuda runtime support --session S` and report it. |
-| `ledger.unavailable` | The usage ledger (`~/.agent/usage/`) could not be locked or written. The run continues; the record is logged at debug level. When a native run, dashboard chat or SDK conversation ends, and when a resume recovers a run that crashed, Garuda adds the records the ledger lacks from the session's event log (`usage.settle`, once per call), so they are missing from usage totals only while the ledger stays unwritable. | Make `~/.agent/usage` writable by you and owner-only. See [Usage ledger](../guides/configuration.md#usage-ledger). |
+| `ledger.unavailable` | The usage ledger (`~/.agent/usage/`) could not be locked or written. The run continues; the record is logged at debug level. When a native run, dashboard chat or SDK conversation ends, and when a resume recovers a run that crashed, Garuda adds the records the ledger lacks from the session's event log (`usage.settle`, once per call), so they are missing from usage totals only while the ledger stays unwritable. | Make `~/.agent/usage` writable by you and owner-only. See [Usage ledger](../features/usage-and-limits.md#the-usage-ledger). |
 | `ledger.unknown_kind` | The usage ledger refused a record of an unknown kind. Internal integrity guard; the run continues without that record. | Nothing to do unless usage totals look wrong; then report it with `garuda runtime support --session S`. |
 | `ledger.field_not_in_schema` | The usage ledger refused a record with a field outside its schema (it never stores text, prompts or paths). Internal integrity guard. | Nothing to do unless usage totals look wrong; then report it with `garuda runtime support --session S`. |
 | `ledger.invalid_value` | The usage ledger refused a record with an invalid field value. Internal integrity guard. | Nothing to do unless usage totals look wrong; then report it with `garuda runtime support --session S`. |
@@ -1364,6 +1364,7 @@ those gaps with a transcript, current configuration, or a provider probe.
 ## Next steps
 
 - [Cheat sheet](cheat-sheet.md): everyday commands, ready to copy.
-- [Sessions and flows](../guides/sessions-and-flows.md): how runs are recorded, resumed and recovered.
-- [Safety and workspaces](../guides/safety-and-workspaces.md): what each workspace kind and permission mode guarantees.
+- [Sessions](../harness/sessions.md): how runs are recorded and resumed.
+- [Recovery](../workflows/recovery.md): how a stopped flow is resumed or recovered.
+- [Workspaces and sandboxes](../harness/workspaces.md): what each workspace kind and permission mode guarantees.
 - [CLI reference](cli.md): every command and flag.

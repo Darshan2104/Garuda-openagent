@@ -48,7 +48,7 @@ other than `local` (`role.workspace_unsupported`) rather than run on the host.
 Only
 [read-only runs](#read-only-acp-runs) go into Docker. When running untrusted
 code, use the vendor's controls and an independently isolated workspace. See
-[Safety and workspaces](safety-and-workspaces.md).
+[Workspaces and sandboxes](../harness/workspaces.md).
 
 ## Vendor setup
 
@@ -365,7 +365,7 @@ classifier. A project may define aliases to trusted runtime IDs or opt out of
 the classifier, but can't provide an executable command or broaden global
 authority. The classifier receives bounded task metadata and approved
 candidates, not file contents or tools, and its choice is revalidated. Details:
-[Initial runtime selection](configuration.md#initial-runtime-selection).
+[Initial runtime selection](../features/routing-and-handoff.md#choose-the-starting-runtime).
 
 Selection only runs the version and login probes of runtimes it could choose:
 the one you named, or the targets of your rules, classifier candidates, and

@@ -15,7 +15,7 @@
 "use strict";
 
 var FLOW_SOURCE_LABEL = { packaged: "packaged example", user: "your config", project: "project file" };
-var FLOW_GUIDE = "https://darshan2104.github.io/Garuda-openagent/guides/configuration/#roles-and-flows-garudayaml";
+var FLOW_GUIDE = "https://darshan2104.github.io/Garuda-openagent/workflows/configuration/";
 
 function stopFlowViews() { STATE.flowView = null; }
 

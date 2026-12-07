@@ -83,7 +83,7 @@ wanted changes after the last round.
   guardrail. For a real read-only boundary, give them
   `write_policy: no-edits` and a Docker confinement image (as Garuda's packaged
   `plan-build-review` flow does); see
-  [Read-only external harnesses run in Docker](../../docs/guides/safety-and-workspaces.md#read-only-external-harnesses-run-in-docker).
+  [Read-only external harnesses run in Docker](../../docs/workflows/roles.md#read-only-roles-run-in-docker).
 - The coder runs with `permissions: auto` so it can edit unattended, and may
   run `python -m pytest...` without asking (`approvals.allow`).
 
@@ -92,7 +92,7 @@ wanted changes after the last round.
 `garuda flow show latest` names the stopped step and the code. Because this is
 a checked flow, `garuda flow resume latest` continues after a failed step,
 Ctrl-C, or a usage limit; see
-[Resume after an interruption or usage limit](../../docs/guides/sessions-and-flows.md#resume-after-an-interruption-or-usage-limit).
+[Resume after an interruption or usage limit](../../docs/workflows/recovery.md#what-to-do-when-a-flow-stops).
 
 ## Verified
 

@@ -78,7 +78,7 @@ No. Finished steps are kept, and after the reset `garuda flow resume FLOW_ID`
 runs the stopped step again from the workspace as it was left. With quota
 recovery enabled, Codex and Claude flows continue by themselves; see
 [Resume after an interruption or usage
-limit](../guides/sessions-and-flows.md#resume-after-an-interruption-or-usage-limit)
+limit](../workflows/recovery.md#what-to-do-when-a-flow-stops)
 and [Continue quota-stopped
 flows](../use-cases/automate.md#continue-quota-stopped-codex-and-claude-flows).
 
@@ -97,7 +97,7 @@ Docker workspace for anything untrusted.
     Permission rules and the `sandbox` workspace kind reduce risk but do not
     stop the agent from reading host files. Docker (local or remote) is the
     documented boundary for untrusted code. See
-    [Safety and workspaces](../guides/safety-and-workspaces.md).
+    [Workspaces and sandboxes](../harness/workspaces.md).
 
 ### What data leaves my machine?
 

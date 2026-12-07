@@ -14,10 +14,10 @@ every role and fallback before a run.
 
 Keys of `~/.agent/settings.yaml` (models, routing, runtimes, `capacity`,
 `agents.project_ceiling` and the rest) are covered in the
-[Configuration guide](../guides/configuration.md#where-settings-live). For the
+[Where settings live](../harness/index.md#where-settings-live). For the
 narrative explanation of roles and flows, see
-[Roles and flows: garuda.yaml](../guides/configuration.md#roles-and-flows-garudayaml)
-and [Sessions and flows](../guides/sessions-and-flows.md#flows).
+[Roles and flows: garuda.yaml](../workflows/configuration.md)
+and [Workflows](../workflows/index.md).
 
 A native agent's own budgets (`limits.max_turns`, `limits.deadline_sec`, and
 the stuck-run limits `limits.repeat_failure_steer_after`,
@@ -117,9 +117,9 @@ harnesses:
     max_parallel: 1
 ```
 
-See [Harness startup timeout](../guides/configuration.md#harness-startup-timeout),
-[Runtime capacity](../guides/configuration.md#runtime-capacity) and
-[Read-only external harnesses run in Docker](../guides/safety-and-workspaces.md#read-only-external-harnesses-run-in-docker).
+See [Harness startup timeout](../workflows/configuration.md#harnesses),
+[Runtime capacity](../features/usage-and-limits.md#runtime-capacity) and
+[Read-only external harnesses run in Docker](../workflows/roles.md#read-only-roles-run-in-docker).
 
 ## roles
 
@@ -204,11 +204,11 @@ roles:
   planner: {harness: native, model_id: provider/model-b}
 ```
 
-See [A role's harness mode](../guides/configuration.md#a-roles-harness-mode),
-[Commands a flow step may run without you](../guides/configuration.md#commands-a-flow-step-may-run-without-you),
-[A role's agent](../guides/configuration.md#a-roles-agent),
-[Fallbacks](../guides/configuration.md#fallbacks) and
-[Consults](../guides/sessions-and-flows.md#consults).
+See [A role's harness mode](../workflows/roles.md#a-roles-harness-mode),
+[Commands a flow step may run without you](../workflows/roles.md#commands-a-flow-step-may-run-without-you),
+[A role's agent](../workflows/roles.md#a-roles-agent),
+[Fallbacks](../workflows/roles.md#fallbacks) and
+[Consults](../workflows/roles.md#consults).
 
 ## flows
 
@@ -307,12 +307,12 @@ flows:
         outputs: [summary]
 ```
 
-See [What passes between steps](../guides/sessions-and-flows.md#what-passes-between-steps),
-[Retries](../guides/sessions-and-flows.md#retries),
-[Step limits](../guides/sessions-and-flows.md#step-limits),
-[Long steps](../guides/sessions-and-flows.md#long-steps),
-[Reviews](../guides/sessions-and-flows.md#reviews) and
-[Worktree flows and checkpoints](../guides/sessions-and-flows.md#worktree-flows-and-checkpoints).
+See [What passes between steps](../workflows/defining-flows.md#artifacts-inputs-and-outputs),
+[Retries](../workflows/defining-flows.md#retries),
+[Step limits](../workflows/long-running-steps.md#step-limits),
+[Long steps](../workflows/long-running-steps.md#long-steps-the-turn-loop),
+[Reviews](../workflows/defining-flows.md#review-loops) and
+[Worktree flows and checkpoints](../workflows/long-running-steps.md#worktree-isolation-and-checkpoints).
 
 ## checks
 
@@ -344,7 +344,7 @@ checks:
     image: my-checks:latest
 ```
 
-See [Verification](../guides/sessions-and-flows.md#verification).
+See [Check entries](../workflows/checked-flows.md#check-entries).
 
 ## check_limits
 
@@ -366,7 +366,7 @@ check_limits:
   phase_timeout_sec: 21600
 ```
 
-See [Check time limits](../guides/configuration.md#check-time-limits).
+See [Check time limits](../workflows/checked-flows.md#check-time-limits).
 
 ## consults
 
@@ -399,7 +399,7 @@ consults:
   max_output_tokens: 2048
 ```
 
-See [Consults](../guides/sessions-and-flows.md#consults).
+See [Consults](../workflows/roles.md#consults).
 
 ## sessions
 
@@ -429,7 +429,7 @@ approvals:
   park_timeout_sec: 1800
 ```
 
-See [Approvals from elsewhere](../guides/sessions-and-flows.md#approvals-from-elsewhere).
+See [Approvals in flows](../workflows/run-watch-resume.md#approvals).
 A role's command allow-list is `roles.<name>.approvals.allow`, in
 [roles](#roles).
 
@@ -468,7 +468,7 @@ nothing.
 The built-in `browser` tool lets a native agent use a web browser through a
 local browser bridge (today: Kimi WebBridge). The bridge drives **your real,
 signed-in browser**, so read
-[the browser tool in the safety guide](../guides/safety-and-workspaces.md#the-browser-tool-drives-your-real-browser)
+[the browser tool page](../harness/browser.md)
 before you turn it on. It is off by default and only the global settings file
 (`~/.agent/settings.yaml`, or `GARUDA_GLOBAL_SETTINGS`) can turn it on:
 

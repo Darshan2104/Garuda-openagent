@@ -34,7 +34,7 @@ Read: [Your first flow](../workflows/first-flow.md) ·
 - Fallback models, runtime routing rules, and skipping a harness whose
   subscription limit is used up.
 
-Read: [Configure models, harnesses and roles](../guides/configuration.md) ·
+Read: [Workflow configuration](../workflows/configuration.md) ·
 [External harnesses](../guides/external-harnesses.md)
 
 ## Verified, not claimed
@@ -45,7 +45,7 @@ The agent saying "done" is a *self-check*. A session is *verified* only by an
 for each check; a check that changes the code it checks, or depends on test
 infrastructure the session itself changed, cannot pass.
 
-Read: [Verification](../guides/sessions-and-flows.md#verification) ·
+Read: [Acceptance checks](../harness/budgets-and-checks.md#acceptance-checks) ·
 [Verify the result with your own check](../use-cases/change-code.md#verify-the-result-with-your-own-check)
 
 ## Safety and workspaces
@@ -59,7 +59,7 @@ Read: [Verification](../guides/sessions-and-flows.md#verification) ·
 - Trust prompts before any project-supplied code (hooks, tools, MCP servers,
   checks) runs.
 
-Read: [Safety and workspaces](../guides/safety-and-workspaces.md)
+Read: [Workspaces and sandboxes](../harness/workspaces.md)
 
 ## Sessions you can inspect, resume and hand on
 
@@ -69,7 +69,7 @@ session to Claude Code or Codex, run tasks in the background with a queue and
 per-runtime capacity, and let Codex and Claude flows that hit a quota limit
 continue automatically after the reset.
 
-Read: [Sessions and flows](../guides/sessions-and-flows.md) ·
+Read: [Workflows](../workflows/index.md) ·
 [Level 4 · Run work in parallel](../use-cases/parallel.md) ·
 [Continue quota-stopped flows](../use-cases/automate.md#continue-quota-stopped-codex-and-claude-flows)
 

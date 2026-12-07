@@ -81,7 +81,7 @@ garuda run --mode readonly -t "Explain how this project is organized and where t
     - Native runs need a model credential. See [Install and first run](getting-started.md#3-connect-a-model).
     - Check the selected model printed at startup. Model calls can cost money.
     - For untrusted code, choose **Docker, no network**. See
-      [Safety and workspaces](safety-and-workspaces.md).
+      [Workspaces and sandboxes](../harness/workspaces.md).
 
 ## What the builder does not cover
 

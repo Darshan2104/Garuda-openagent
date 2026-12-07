@@ -446,7 +446,7 @@ garuda run --deadline-sec 900 --max-turns 30 -t "Fix the flaky test in tests/tes
 - In a flow, bound each step in `garuda.yaml` instead: `limits:
   {deadline_min: 90, silence_min: 15}` stops a step that runs too long
   (`flow.step_deadline`) or whose harness goes quiet (`flow.step_silent`). See
-  [Step limits](../guides/sessions-and-flows.md#step-limits).
+  [Step limits](../workflows/long-running-steps.md#step-limits).
 - `--max-turns` caps the number of agent turns. An ACP harness runs its own tool
   loop inside one Garuda turn, so `garuda run` refuses `--max-turns` on an ACP
   runtime; use `--deadline-sec` there. When the role or `--runtime` names an ACP
@@ -709,7 +709,7 @@ garuda run --reasoning-effort high -t "Find the race condition in the job queue"
   across providers. `--thinking-budget TOKENS` sets an Anthropic thinking
   budget.
 
-To change the default for every run, see [Configuration](../guides/configuration.md#models).
+To change the default for every run, see [Configuration](../harness/models.md#how-the-model-is-chosen).
 
 ### Inspect why a model response ended
 
@@ -1018,4 +1018,4 @@ can prevent restoration. Review any `restoration_failed` report before continuin
 
 - [Level 3 · Teach it your project](customize.md): make every run understand your project.
 - [Level 5 · Build a team of roles](teams.md): plan, build and review with independent roles.
-- [Safety and workspaces](../guides/safety-and-workspaces.md): workspace kinds and their limits.
+- [Workspaces and sandboxes](../harness/workspaces.md): workspace kinds and their limits.

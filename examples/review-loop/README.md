@@ -69,7 +69,7 @@ If the last round still requests changes, the flow stops with
 - An approved review is not verification. Add `--check "python -m pytest -q"`
   (Linux) to have your tests decide.
 
-More in [Reviews](../../docs/guides/sessions-and-flows.md#reviews).
+More in [Reviews](../../docs/workflows/defining-flows.md#review-loops).
 
 ## Verified
 

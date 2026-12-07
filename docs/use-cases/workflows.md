@@ -72,7 +72,7 @@ See [Web dashboard](../guides/web-dashboard.md#starters).
 Install and authenticate an official supported harness using its own CLI, or
 configure a native provider and its credential. Garuda does not import vendor
 subscription credentials. See [External harnesses](../guides/external-harnesses.md)
-and [Configuration](../guides/configuration.md). For a complete setup on Codex
+and [Configuration](../workflows/configuration.md). For a complete setup on Codex
 and Claude Code logins, with results from every starter, see the
 [worked example](codex-and-claude.md).
 
@@ -367,7 +367,7 @@ runs the step again; otherwise it refuses with `flow.interrupted_unsettled`. A
 flow that ran in its own worktree can also go back to an earlier step's files
 with `garuda flow rollback FLOW_ID --to N`. Role continuation uses the existing `garuda run --resume SESSION_ID --task "Continue the recorded task"`
 (and ACP recovery where applicable); starter commands add no new resume engine.
-See [Sessions and flows](../guides/sessions-and-flows.md). Preview and result
+See [Recovery](../workflows/recovery.md). Preview and result
 next actions are suggestions: checks, approvals, implementation and recovery
 remain explicit actions.
 

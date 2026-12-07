@@ -63,6 +63,9 @@ plugins:
       redirect_maps:
         guides/agents.md: harness/agent-definitions.md
         guides/first-flow.md: workflows/first-flow.md
+        guides/configuration.md: workflows/configuration.md
+        guides/sessions-and-flows.md: workflows/index.md
+        guides/safety-and-workspaces.md: harness/workspaces.md
 
 markdown_extensions:
   - admonition
@@ -194,10 +197,6 @@ nav:
       - Cheat sheet: reference/cheat-sheet.md
       - Feature index: reference/features.md
       - Troubleshooting: reference/troubleshooting.md
-      - Legacy guides:
-          - Configure models, harnesses and roles: guides/configuration.md
-          - Sessions and flows: guides/sessions-and-flows.md
-          - Safety and workspaces: guides/safety-and-workspaces.md
   - Project:
       - Architecture: ARCHITECTURE.md
       - Module map: MODULES.md

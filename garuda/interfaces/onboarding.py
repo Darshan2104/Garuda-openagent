@@ -354,8 +354,8 @@ GUARDRAIL_ALLOW = ("git status", "git status --short", "git diff", "git diff --s
                    "git diff --cached", "git log --oneline", "git show --stat", "ls", "ls *",
                    "grep *")
 #: Where building and naming a confinement image is described.
-CONFINEMENT_DOCS = ("https://darshan2104.github.io/Garuda-openagent/guides/safety-and-workspaces/"
-                    "#read-only-external-harnesses-run-in-docker")
+CONFINEMENT_DOCS = ("https://darshan2104.github.io/Garuda-openagent/workflows/roles/"
+                    "#read-only-roles-run-in-docker")
 _NO_EDITS_ROLES = ("scout", "planner", "reviewer")
 
 

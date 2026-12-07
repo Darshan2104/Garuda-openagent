@@ -7,7 +7,7 @@ commands such as `ls`, `cat`, `grep`, `rg`, `head`, and `tree`.
 !!! info "Read-only is a guardrail, not a sandbox"
     Read-only runs still execute on your machine and can read files your user
     can read. They can't run interpreters, build tools, test runners, `find`,
-    or `git`. They also have [known gaps](../guides/safety-and-workspaces.md#read-only-mode-limits):
+    or `git`. They also have [known gaps](../harness/permissions.md#read-only-gaps):
     MCP tools aren't held to read-only, and environment variables can be
     printed. Check `git status` afterwards, add
     [`--no-edits`](#make-sure-a-run-changes-nothing) to have Garuda check for
@@ -24,7 +24,7 @@ commands such as `ls`, `cat`, `grep`, `rg`, `head`, and `tree`.
     the paged `grep`, the `investigate` subagent) belong to that loop; an
     external harness uses its own tools. A read-only or `--no-edits` run on an
     external harness runs only inside a
-    [Docker confinement image](../guides/safety-and-workspaces.md#read-only-external-harnesses-run-in-docker).
+    [Docker confinement image](../workflows/roles.md#read-only-roles-run-in-docker).
     `garuda sessions` and the dashboard work for every run.
 
 ## Ask questions about a codebase
@@ -158,7 +158,7 @@ garuda run --no-edits -t "Explain how errors are reported to the user"
 
 `--no-edits` checks the workspace in place, so it can't be combined with
 `--isolation`. More in
-[Safety → no-edits runs](../guides/safety-and-workspaces.md#no-edits-runs-a-guardrail-not-confinement).
+[Check that a run changed nothing](../harness/workspaces.md#check-that-a-run-changed-nothing).
 
 ## Review your uncommitted changes
 
@@ -391,5 +391,5 @@ another session store. To talk to the agent from the browser, see
 ## Next steps
 
 - [Level 2 · Change code](change-code.md): let Garuda edit files, with Git as a safety net.
-- [Safety and workspaces](../guides/safety-and-workspaces.md): what read-only does and doesn't guarantee.
+- [Workspaces and sandboxes](../harness/workspaces.md): what read-only does and doesn't guarantee.
 - [Level 5 · Build a team of roles](teams.md): run read-only roles on Claude Code or Codex.

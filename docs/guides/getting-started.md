@@ -75,7 +75,7 @@ Garuda does not ship a model. Each run goes to one of two kinds of runtime:
 
 Most people start with a harness they already pay for. You can use both: a
 flow can mix them step by step. The full split is in
-[API key or subscription](configuration.md#api-key-or-subscription).
+[API key or subscription](../harness/index.md#what-it-needs).
 
 ## 3. Connect a model
 
@@ -198,7 +198,7 @@ cd ~/garuda-reconnect
     `permissions: smart` lets the harness edit files in the workspace and asks
     you before anything else. A read-only harness run (`--mode readonly`,
     `--no-edits`) needs a Docker image; see
-    [Read-only external harnesses run in Docker](safety-and-workspaces.md#read-only-external-harnesses-run-in-docker).
+    [Read-only external harnesses run in Docker](../workflows/roles.md#read-only-roles-run-in-docker).
 
 === "On the native loop"
 
@@ -210,7 +210,7 @@ cd ~/garuda-reconnect
     model, the agent's live answer, and its final answer.
     `--mode readonly` blocks Garuda's file-writing tools and any shell command
     that isn't a plain inspection command. It is a guardrail with
-    [known gaps](safety-and-workspaces.md#read-only-mode-limits), not a
+    [known gaps](../harness/permissions.md#read-only-gaps), not a
     sandbox. To run untrusted code, use a
     [Docker workspace](../use-cases/change-code.md#run-untrusted-code-in-docker).
 
@@ -234,7 +234,7 @@ its role and model, outcome, final message, reported usage and its
 **verification**, which stays `unavailable` until a check you trust runs.
 Add `--check "python -m pytest -q"` to a run to have Garuda run your tests
 afterwards and record the result
-([Verification](sessions-and-flows.md#verification)).
+([Acceptance checks](../harness/budgets-and-checks.md#acceptance-checks)).
 
 Sessions live under `~/.agent/sessions/<id>/`; set `GARUDA_SESSIONS_DIR` to
 keep them elsewhere. `garuda web` shows the same sessions in a

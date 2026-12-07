@@ -59,7 +59,7 @@ garuda config check --probe
   what that harness offers for the model. A model with no effort setting, or
   without the mode a role's `permissions` needs, is reported now instead of at
   launch. Without `--probe` it runs nothing. See
-  [Configuration](../guides/configuration.md#a-roles-harness-mode).
+  [Configuration](../workflows/roles.md#a-roles-harness-mode).
 
 A `garuda.yaml` you might end up with:
 
@@ -109,7 +109,7 @@ A `garuda.yaml` you might end up with:
   nothing](explore.md#make-sure-a-run-changes-nothing).
 - The file is strict: an unknown key or a bad value is refused with its full
   path before anything starts. Every key is in
-  [Configuration → roles and flows](../guides/configuration.md#roles-and-flows-garudayaml).
+  [Workflow configuration](../workflows/configuration.md).
 
 ## Run a task as a role
 
@@ -289,7 +289,7 @@ sequenceDiagram
   (SIGKILL, the OOM killer, a reboot) of a checked flow, resume does the same
   only once it proves the step's whole process tree is gone; otherwise it
   refuses with `flow.interrupted_unsettled` and says what is uncertain. See
-  [Crash continuation](../guides/sessions-and-flows.md#crash-continuation-checked-flows). Before
+  [Crash continuation](../workflows/recovery.md#crash-continuation-checked-flows). Before
   checks begin, a checked CLI flow can retry a settled step failure, a missing
   output, an invalid review, or a confinement refusal; any other stop refuses
   with `flow.stop_not_resumable`. A failed review step can retry against the
@@ -326,7 +326,7 @@ sequenceDiagram
 
 !!! warning "External roles in flows"
     - A foreground flow answers no approval requests, so each external step
-      runs in a [harness mode](../guides/configuration.md#a-roles-harness-mode)
+      runs in a [harness mode](../workflows/roles.md#a-roles-harness-mode)
       that fits it: a Claude Code coder in `acceptEdits`, a Codex coder in
       `workspace-write` (or `agent` with `permissions: auto`), and no-edits
       steps in Claude Code's `default` and Codex's `read-only`. Whatever a mode
@@ -371,7 +371,7 @@ flows:
 ```
 
 A flow that needs a role you haven't defined refuses and lists the roles it
-needs. More in the [Sessions and flows guide](../guides/sessions-and-flows.md).
+needs. More in the [Workflows section](../workflows/index.md).
 
 A flow or a step can also set:
 
@@ -398,7 +398,7 @@ flows:
   `tool_silence_min` (default 120) applies instead. `garuda flow resume` runs
   the stopped step again. A checked step without `deadline_min` is killed by a
   one-hour backstop and the flow is quarantined, so give a checked step that may
-  run longer a deadline. See [Step limits](../guides/sessions-and-flows.md#step-limits).
+  run longer a deadline. See [Step limits](../workflows/long-running-steps.md#step-limits).
 - `isolation: worktree` works like `--isolation worktree`, with a checkpoint
   after every step; see [Run a flow in its own worktree](parallel.md#run-a-flow-in-its-own-worktree).
 - `retries: N` (0 to 10) reruns a plain step that failed. A reviewed step
@@ -410,7 +410,7 @@ flows:
   receives all their findings. External members must be `permissions: readonly`
   roles with a [confinement image](#keep-a-role-from-changing-anything), and a
   checked flow refuses a group (`flow.parallel_verification_unavailable`). See
-  [Flow steps](../guides/configuration.md#flow-steps).
+  [Flow steps](../workflows/defining-flows.md#steps).
 
 Runnable `garuda.yaml` files for these shapes (a review loop, mixed
 harnesses, a parallel review group, an overnight worktree step) are in the
@@ -442,7 +442,7 @@ garuda flow show latest     # turns, harness sessions and repairs per step
 ```
 
 Each turn is recorded in the attempt's progress file; see
-[Long steps](../guides/sessions-and-flows.md#long-steps).
+[Long steps](../workflows/long-running-steps.md#long-steps-the-turn-loop).
 
 ## Let one role ask another
 
@@ -1043,5 +1043,5 @@ from `settings.yaml`, and running it twice changes nothing.
 
 - [Your first flow](../workflows/first-flow.md): run a plan → build → review flow line by line.
 - [Worked example: Codex and Claude](codex-and-claude.md): cross-vendor flows on real projects.
-- [Configuration → roles and flows](../guides/configuration.md#roles-and-flows-garudayaml): every `garuda.yaml` key.
+- [Workflow configuration](../workflows/configuration.md): every `garuda.yaml` key.
 - [Level 6 · Automate](automate.md): drive Garuda from scripts, CI and your own programs.

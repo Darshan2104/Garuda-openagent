@@ -385,7 +385,7 @@ Naming a runtime with `--runtime` pins it, including `--runtime native`; omit
 the flag to let rules pick another runtime. Every condition in a rule must match; higher `priority` wins. An optional
 classifier model can pick between approved candidates when no rule matches.
 Its answer is re-checked, and on any doubt the default is used. See
-[Configuration → initial runtime selection](../guides/configuration.md#initial-runtime-selection).
+[Choose the starting runtime](../features/routing-and-handoff.md#choose-the-starting-runtime).
 
 ## Skip a harness whose subscription limit is used up
 
@@ -445,7 +445,7 @@ collection:
   folder.
 - `--no-collection` turns the role off for one run.
 
-Budgets and evidence rules: [Configuration → bounded collection model](../guides/configuration.md#bounded-collection-model).
+Budgets and evidence rules: [A cheaper model for investigation](../harness/subagents.md#a-cheaper-model-for-investigation).
 
 When `--max-run-tokens` or `--max-run-cost-usd` is selected, collection calls and
 their reasoning-model fallbacks also consume that root budget. Collection's own
