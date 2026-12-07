@@ -416,6 +416,17 @@ Compaction summarizes dropped fork-inherited inputs separately from untagged
 current history, preserves source markers on derived summaries, and carries
 inherited summaries unchanged without another model call when no raw inherited
 inputs remain. Microcompact keeps independent running notes for the two segments.
+`window.py` resolves the window a run budgets against: an explicit
+`context.max_tokens`, else the model's `max_input_tokens` from litellm (capped
+at 200k, never raised), else 128k. It also keeps the output reserve from taking
+more than half of a derived window and scales the summarize threshold with the
+prompt capacity when none is set; an explicit threshold above half the capacity
+is clamped there. `ContextManager` reports the window and its source on every
+`budget` event, and `output_ceiling` clamps the requested `max_tokens` to the
+reserve so prompt plus output never exceed the window. A critical re-summary
+right after a summary needs about 2k tokens of droppable history (outside the
+system prompt, task and recent turns), so a small window whose fixed prompt
+sits past the critical mark does not summarize on every turn.
 Current inputs retain their summary header even for an empty model response.
 Archive pointers attach to untagged summaries (or after the task) and identify
 inherited message counts and source sessions.
@@ -530,7 +541,11 @@ both kinds of preview. Consult and collection forwarding stays excluded.
 ## `model/` — provider access
 
 `protocol.py` is the `Model` interface. `litellm_model.py` is the real
-implementation (streaming, tool calls, reasoning effort, prompt caching, retries);
+implementation (streaming, tool calls, reasoning effort, prompt caching, retries).
+On Anthropic models it places up to four cache breakpoints: the last tool schema
+(only on litellm routes known to deliver it: `anthropic`, `bedrock`, `vertex_ai`,
+`azure_ai`; not on OpenRouter, `litellm_proxy` or OpenAI-compatible routes), the
+system prompt, the end of the previous request, and the last message;
 `streaming.py` is the one accumulator that turns `stream()` into the response
 `complete()` would return: fragmented tool calls are parsed only after the
 terminal chunk, usage snapshots and `attempt_usage` are kept once, a failed or

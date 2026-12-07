@@ -421,6 +421,10 @@ def _declared(leaves: dict[str, Any]) -> set[str]:
 def _merge(current: dict[str, Any], prov: dict[str, Source], leaves: dict[str, Any],
            source: Source) -> None:
     for path, value in leaves.items():
+        for other in spec.alias_group(path):
+            if other != path:
+                current.pop(other, None)
+                prov.pop(other, None)
         target = spec.FIELDS.get(path)
         if (target is not None and target.kind in ("rules", "map") and isinstance(value, dict)
                 and isinstance(current.get(path), dict)):

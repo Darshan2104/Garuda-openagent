@@ -68,7 +68,7 @@ async def test_tools_schema_is_built_once_and_reaches_the_budget(tmp_path: Path)
     assert state.tools_schema == build_tools_schema(state.tools)
     # The gauge must know what the schemas cost — they ride on every single call.
     assert state.context.tool_schema_tokens() > 0
-    assert state.context.capacity() < state.config.max_context_tokens
+    assert state.context.capacity() < state.context.context_window
 
 
 async def test_preflight_sees_messages_added_after_the_top_of_turn(tmp_path: Path):
