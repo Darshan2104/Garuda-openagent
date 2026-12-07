@@ -18,7 +18,7 @@ command, what happened when it ran, and where to see it in the dashboard.
 ## 1. Set up once
 
 Install the adapter versions on which Garuda has proven it can set a role's
-model, effort and [harness mode](../guides/configuration.md#a-roles-harness-mode).
+model, effort and [harness mode](../workflows/roles.md#a-roles-harness-mode).
 Codex ACP 2.9.0 offers `gpt-6.2-sol`. Version 2.1.1 remains proven for role
 options and is the only Codex adapter with proof for quota-bound recovery and
 consult forwarding, so install `codex-acp@2.1.1` instead if you want flows
@@ -108,7 +108,7 @@ harness that means Docker: each of those steps runs the harness inside the
 Garuda proves that boundary before the harness starts. Build each image
 yourself with the adapter installed and logged in inside it; Garuda passes no
 host login in. See
-[Read-only external harnesses run in Docker](../guides/safety-and-workspaces.md#read-only-external-harnesses-run-in-docker).
+[Read-only external harnesses run in Docker](../workflows/roles.md#read-only-roles-run-in-docker).
 Without an image, a no-edits step refuses with
 `workspace.readonly_unenforced` and never falls back to the host, and
 `garuda starter list` shows every starter except `run-with-role` as
@@ -136,7 +136,7 @@ step in Claude's `default` or Codex's `read-only`. Under `permissions: smart`
 a Codex coder would run in `workspace-write` and be refused the test runs it
 asks for. Section 5 shows how to switch.
 
-The no-edits roles use a small [agent definition](../guides/agents.md). Save it
+The no-edits roles use a small [agent definition](../harness/agent-definitions.md). Save it
 as `read-only.yaml` in the `agents/` folder next to your `garuda.yaml`:
 
 ```yaml
@@ -367,7 +367,7 @@ roles:
   careful-coder: {harness: claude, model_id: sonnet, effort: high, harness_mode: default}
 ```
 
-See [A role's harness mode](../guides/configuration.md#a-roles-harness-mode)
+See [A role's harness mode](../workflows/roles.md#a-roles-harness-mode)
 for every mode, what it needs and the defaults.
 
 ## 6. Watch it in the dashboard
@@ -436,7 +436,7 @@ what is waiting. Codex flows are enrolled only on the host Codex adapter
 can look at the workspace first. A flow started with `--check` runs each step
 under a Linux supervisor; there, `flow resume` continues after a hard kill
 when Garuda can prove the step's processes are gone. See
-[Interruptions](../guides/sessions-and-flows.md#interruptions).
+[Interruptions](../workflows/recovery.md#interruptions-and-quarantine).
 
 **To undo a step's edits,** start the flow in its own worktree:
 
@@ -458,7 +458,7 @@ attempt. `flow rollback` refuses while the flow is running, and it records the
 current state first, so the command it prints undoes it. When you are happy,
 `garuda sessions merge FLOW_ID --check "python -m pytest -q"` checks the result
 and merges it into your branch. See
-[Worktree flows and checkpoints](../guides/sessions-and-flows.md#worktree-flows-and-checkpoints).
+[Worktree flows and checkpoints](../workflows/long-running-steps.md#worktree-isolation-and-checkpoints).
 
 ## What to watch for
 
@@ -470,7 +470,7 @@ and merges it into your branch. See
   holding the flow, and `long_run` keeps one step prompting the same harness
   over many turns. See
   [Let one step work for hours](teams.md#let-one-step-work-for-hours) and
-  [Step limits](../guides/sessions-and-flows.md#step-limits).
+  [Step limits](../workflows/long-running-steps.md#step-limits).
 - **Asking modes need someone to answer.** In a flow or headless run, every
   request is denied. Codex then ends its turn, and the step fails with the
   denied action named.

@@ -104,7 +104,7 @@ garuda run --resume retry-fix --as codex -t "Review what the last session change
 
     | Flag | Use |
     |---|---|
-    | `--agent NAME` | Agent definition, such as `build` (native default), `plan`, `explore`, `reviewer`, `harbor`, or your own. For an ACP role, the [role agent projection](../guides/configuration.md#a-roles-agent) applies |
+    | `--agent NAME` | Agent definition, such as `build` (native default), `plan`, `explore`, `reviewer`, `harbor`, or your own. For an ACP role, the [role agent projection](../workflows/roles.md#a-roles-agent) applies |
     | `--agent-file PATH` | Run a definition file instead of a named agent; selects a source and grants no trust (a file inside the workspace is project content) |
     | `--agents-dir DIR` | Profiles directory to use instead of `.agent/agents` and `.garuda/agents` (built-ins still apply) |
     | `--runtime ID` | A trusted runtime id or project alias. Naming one, including `native`, pins it; omitted, routing rules may choose (native is the default) |
@@ -521,8 +521,9 @@ garuda flow list --json
 ### `garuda flow run`
 
 Run a flow by name. Each step runs as its role; step `limits`
-(`deadline_min`, `silence_min`, `max_turns`, …) stop a step that overruns or
-goes silent, and a `long_run` step continues over several harness sessions.
+(`deadline_min`, `silence_min`, `tool_silence_min`) stop a step that overruns or
+goes silent, and a `long_run` step (`max_hours`, `max_turns`, …) continues over
+several harness sessions.
 With `--check`, the checks run under the flow's retained workspace owner
 before the workspace is released (Linux only).
 
@@ -573,7 +574,7 @@ garuda flow show --json --limit 5
 | `FLOW` | Flow session id, unique prefix, name or `latest`; an unknown one refuses with `flow.session_not_found`, a non-flow session with `flow.not_a_flow`. Omit it to list recent flow sessions |
 | `--workspace DIR` | Project whose sessions a prefix, name or `latest` is looked up in, or whose flows are listed |
 | `--limit N` | Without `FLOW`: most recent flow sessions to list (default 20) |
-| `--json` | Without `FLOW`: `{"flows": [...]}`, each with `flow_session`, `flow`, `state`, `flow_state`, `updated_at`, `task`. With it, the whole trajectory: journal, then every attempt with role, runtime, model and `model_source`, `adapter_version`, effort, fallback, timings, artifact digests, outcome, error code, approval counts and usage, plus `verification` and `checkpoints`. See [Study a flow run](../guides/sessions-and-flows.md#study-a-flow-run) |
+| `--json` | Without `FLOW`: `{"flows": [...]}`, each with `flow_session`, `flow`, `state`, `flow_state`, `updated_at`, `task`. With it, the whole trajectory: journal, then every attempt with role, runtime, model and `model_source`, `adapter_version`, effort, fallback, timings, artifact digests, outcome, error code, approval counts and usage, plus `verification` and `checkpoints`. See [Study a flow run](../workflows/run-watch-resume.md#study-a-flow-run) |
 
 ### `garuda flow export`
 
@@ -622,7 +623,7 @@ Exit codes as for `garuda flow run`.
 Restore a stopped worktree flow's files to checkpoint `N` after checkpointing
 the current state. Refuses while the flow runs (`flow.running`) and for a
 shared flow (`flow.rollback_shared`). See
-[Worktree flows and checkpoints](../guides/sessions-and-flows.md#worktree-flows-and-checkpoints).
+[Worktree flows and checkpoints](../workflows/long-running-steps.md#worktree-isolation-and-checkpoints).
 
 ```bash
 garuda flow rollback latest --to 2

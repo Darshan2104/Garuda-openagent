@@ -1,0 +1,201 @@
+# Workflow configuration
+
+Roles, flows and checks live in `garuda.yaml`. This page lists every
+workflow-related key in one place, with what it does and the page that
+explains it. Types, defaults and ranges for every key are in the
+[Configuration reference](../reference/configuration.md).
+
+Use it as a map when you write or review a `garuda.yaml`.
+
+## Quick example
+
+```yaml
+# ~/.agent/garuda.yaml
+version: 1
+defaults: {role: coder}
+harnesses:
+  claude: {allowed_models: [opus, sonnet], max_parallel: 2}
+roles:
+  coder:    {harness: claude, model_id: sonnet, permissions: auto,
+             approvals: {allow: ["python -m pytest*"]}}
+  reviewer: {harness: claude, model_id: opus, permissions: smart, harness_mode: default}
+flows:
+  reviewed-build:
+    isolation: worktree
+    limits: {deadline_min: 240, silence_min: 30}
+    steps:
+      - {id: build, role: coder, outputs: [patch], review: {by: reviewer, max_rounds: 2}}
+      - {id: review, role: reviewer, inputs: [patch], outputs: [review]}
+checks:
+  - python -m pytest -q
+check_limits: {timeout_sec: 1800}
+approvals: {park_timeout_sec: 600}
+sessions: {keep_days: 30}
+```
+
+```bash
+garuda config check
+garuda config show --json
+```
+
+## Where the file lives
+
+- The **user** file is `~/.agent/garuda.yaml`, next to your `settings.yaml`.
+  It is trusted.
+- A **project** file `garuda.yaml` at the repository root may add checks and
+  flows and narrow your roles. What it would *run* (its checks, a native model
+  string) waits for `garuda config trust`.
+- `garuda init` proposes a user file; `garuda init --project` proposes a
+  project file with checks from marker files.
+
+Nothing needs the file: without it, `garuda run` works as before and only the
+packaged flows exist (with no roles to run them).
+
+## How layers combine
+
+Layers apply in order: package default, user file, project file, command line.
+
+- A role or flow with the same name **replaces** the whole definition below it.
+- Permission ceilings and consult limits **intersect**: the stricter wins.
+- Checks **accumulate**; an identical check is listed once.
+- `harnesses`, `sessions.keep_days`, `fallback` chains, `consult` grants and a
+  role's `approvals.allow` are **yours only**: a project file may keep a
+  subset or remove them, never add (`config.project_widening`).
+- `check_limits` and `approvals.park_timeout_sec` may only be **lowered** by a
+  project file.
+- `--runtime`, `--model` or `--resume … --as` skips an implicit
+  `defaults.role`.
+
+The file is strict. Unknown or duplicate keys, YAML tags, values out of range
+and a `settings.yaml` key such as `routing` (`config.conflict`) are refused
+with the full path of the value before anything starts. A `version` other than
+`1` is `config.unsupported_version`.
+
+## Top-level keys
+
+| Key | What it holds | Explained in | Reference |
+|---|---|---|---|
+| `version` | Always `1` | This page | [version](../reference/configuration.md#version) |
+| `defaults.role` | The role `garuda run` uses without `--role` | [Roles](roles.md#run-a-single-task-as-a-role) | [defaults](../reference/configuration.md#defaults) |
+| `harnesses` | Per-harness settings: allowed models, parallel runs, confinement, startup timeout | [Harnesses](#harnesses) | [harnesses](../reference/configuration.md#harnesses) |
+| `roles` | Named jobs: harness, model, effort, permissions | [Roles](roles.md) | [roles](../reference/configuration.md#roles) |
+| `flows` | Named lists of steps | [Defining a flow](defining-flows.md) | [flows](../reference/configuration.md#flows) |
+| `checks` | Acceptance commands for runs and flows | [Checked flows](checked-flows.md#check-entries) | [checks](../reference/configuration.md#checks) |
+| `check_limits` | Time limits for checks | [Checked flows](checked-flows.md#check-time-limits) | [check_limits](../reference/configuration.md#check_limits) |
+| `consults` | Limits on one role asking another | [Roles](roles.md#consults) | [consults](../reference/configuration.md#consults) |
+| `sessions` | Default isolation for `garuda run`, checkpoint retention | [Long-running steps](long-running-steps.md#worktree-isolation-and-checkpoints) | [sessions](../reference/configuration.md#sessions) |
+| `approvals` | How long a parked approval waits | [Run, watch and resume](run-watch-resume.md#approvals) | [approvals](../reference/configuration.md#approvals) |
+
+## Role keys
+
+| Key | What it does | Explained in |
+|---|---|---|
+| `harness`, `model_id`, `effort` | Who does the work, with which exact model and effort | [Role keys](roles.md#role-keys) |
+| `permissions`, `write_policy` | The ceiling, and whether the role may change the workspace | [Role keys](roles.md#role-keys), [Read-only roles](roles.md#read-only-roles-run-in-docker) |
+| `harness_mode` | The harness's own permission mode | [A role's harness mode](roles.md#a-roles-harness-mode) |
+| `agent` (`profile`) | An agent definition to run under | [A role's agent](roles.md#a-roles-agent) |
+| `fallback` | Harnesses to try before the run starts | [Fallbacks](roles.md#fallbacks) |
+| `approvals.allow` | Shell commands an unattended flow step may run | [Commands a flow step may run](roles.md#commands-a-flow-step-may-run-without-you) |
+| `consult` | Roles this role may ask | [Consults](roles.md#consults) |
+| `description` | Free text | |
+
+## Flow and step keys
+
+| Key | Where | What it does | Explained in |
+|---|---|---|---|
+| `description` | flow | Shown in `garuda flow list` and the dashboard | [Defining a flow](defining-flows.md) |
+| `isolation` | flow | `shared` or `worktree` | [Isolation](defining-flows.md#isolation-shared-or-worktree) |
+| `steps` | flow | 1 to 32 steps | [Steps](defining-flows.md#steps) |
+| `id` | step | The step's name | [Steps](defining-flows.md#steps) |
+| `role` / `parallel` | step | One role, or a group of read-only reviewers | [Parallel groups](defining-flows.md#parallel-groups) |
+| `inputs` / `outputs` | step | Typed artifacts in and out; `{type, from}` names a producer | [Artifacts](defining-flows.md#artifacts-inputs-and-outputs) |
+| `write_policy` | step | `no-edits` makes the step read-only | [Read-only steps](defining-flows.md#read-only-steps) |
+| `prompt` | step | The step's own instructions | [The step prompt key](prompting.md#the-step-prompt-key) |
+| `review` (`by`, `max_rounds`, `gate`, `independent`) | step | A review loop with the last step | [Review loops](defining-flows.md#review-loops) |
+| `retries` | step | Extra attempts on failure | [Retries](defining-flows.md#retries) |
+| `limits` (`deadline_min`, `silence_min`, `tool_silence_min`) | flow or step | Deadline and silence watchdog | [Step limits](long-running-steps.md#step-limits) |
+| `long_run` (`max_hours`, `session_turns`, `session_hours`, `max_turns`, `no_progress_turns`) | flow or step | A multi-turn loop for one step | [Long steps](long-running-steps.md#long-steps-the-turn-loop) |
+
+`limits` and `long_run` on a flow are the default for every step; a step's own
+keys override them key by key, and the combined values are checked again.
+
+## Harnesses
+
+`harnesses.<id>` holds settings for one harness, user file only:
+
+| Key | What it does |
+|---|---|
+| `allowed_models` | Every role and fallback `model_id` for this harness must be in the list |
+| `max_parallel` | 1 to 64 runs of this harness at once |
+| `confinement` (`image`, `command`, `mounts`) | The Docker image read-only roles run in ([Read-only roles](roles.md#read-only-roles-run-in-docker)) |
+| `handshake_timeout_sec` | 5 to 600 seconds (default 30) to wait for the harness's startup calls. Raise it when runs fail with `initialize exceeded its 30s deadline` |
+
+## Trust a project file
+
+A project file can narrow your roles without asking. It cannot make Garuda run
+something it chose (its `checks`, or a model string for `harness: native`)
+until you trust it:
+
+```bash
+garuda config trust
+```
+
+It shows exactly what the file would run and asks. Trust covers those exact
+bytes in that repository; any change needs trust again, a symlinked
+`garuda.yaml` is refused, and a headless run never creates trust. Until then
+those values are ignored and runs say so (`config.project_untrusted`). A role
+a project adds may not ask for more than `agents.project_ceiling` in
+`settings.yaml` (default `smart`).
+
+## Migrate from settings.yaml
+
+```bash
+garuda config migrate
+garuda config migrate --write
+```
+
+`config migrate` previews the user `garuda.yaml` that carries what
+`settings.yaml` already says (trusted runtimes as `harnesses`, `capacity` as
+`max_parallel`). `--write` applies it and keeps a backup of an existing file.
+It never removes anything from `settings.yaml`, and running it twice changes
+nothing.
+
+## Validate a file
+
+```bash
+garuda config check
+garuda config check --probe
+garuda config show --flow reviewed-build
+garuda flow list
+```
+
+`config check` loads every layer and checks each role; `--probe` asks each
+external harness what it offers ([Check roles before a run](roles.md#check-roles-before-a-run)).
+`flow list` shows every flow you can run and any role it needs that you have
+not defined.
+
+## With the native harness
+
+Every key here applies to native roles too, except those marked *ACP only* in
+the reference: `harness_mode`, `approvals`, `limits.silence_min`,
+`limits.tool_silence_min` and `long_run` (a flow-level `long_run` skips native
+steps; a step-level one refuses at start with `flow.long_run_unsupported`). A
+native role's `model_id` is a provider model string. See
+[The Garuda harness](../harness/index.md).
+
+## Limits and gotchas
+
+- A flow in a later layer replaces an earlier one whole; there is no per-key
+  merge of flows.
+- Editing a flow changes its digest, and a checked flow refuses to resume
+  after its definition changed.
+- Settings for the native loop (models, MCP, hooks, routing) belong in
+  `settings.yaml`, not here.
+
+## See also
+
+- [Configuration reference](../reference/configuration.md): every key with
+  type, default and range.
+- [CLI reference](../reference/cli.md#garuda-config-show): `garuda config`.
+- [Roles](roles.md), [Defining a flow](defining-flows.md),
+  [Checked flows](checked-flows.md).

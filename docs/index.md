@@ -5,126 +5,114 @@ hide:
 
 # Introduction
 
-> Configure the models you already use, then run them as a team: one plans,
-> one builds, one reviews, and your own checks decide whether the work is done.
+> One runtime, two ways to work: a single agent you control closely, or a
+> team of agents that plan, build and review, with your own checks deciding
+> whether the work is done.
 
-Garuda is an open-source runtime for multi-agent coding workflows. You name
-**roles** in one `garuda.yaml` file (a planner on one model, a coder on
-another, an independent reviewer on a third), each pinned to an exact
-**harness** such as Claude Code or Codex and an exact model. Garuda runs them
-as a **flow** (plan → build → review, with review rounds), screens what they
-may do, keeps the work in a workspace you choose, verifies the result with
-checks you trust, and records every step in a **session** you can inspect,
-resume or hand on.
+Garuda is an open-source runtime for AI coding agents. It has two main parts.
+You can use either one alone, or both together.
+
+<div class="grid cards" markdown>
+
+-   :material-robot: **The harness**
+
+    ---
+
+    Garuda's own agent loop. One model works on your task with Garuda's
+    tools, and Garuda screens every tool call. You shape it with
+    permissions, modes, skills, MCP servers, hooks and an `AGENTS.md` file.
+
+    `garuda run -t "…"` · `garuda chat`
+
+    [:octicons-arrow-right-24: Harness](harness/index.md)
+
+-   :material-account-group: **Workflows**
+
+    ---
+
+    Several agents on one task. You name **roles** in `garuda.yaml` (a
+    planner, a coder, a reviewer), each on a harness such as Claude Code or
+    Codex, and chain them into a **flow** with review rounds and checks.
+
+    `garuda flow run NAME -t "…"`
+
+    [:octicons-arrow-right-24: Workflows](workflows/index.md)
+
+</div>
 
 [Quick start](overview/quickstart.md){ .md-button .md-button--primary }
-[Key features](overview/key-features.md){ .md-button }
-[FAQs](overview/faq.md){ .md-button }
+[How Garuda works](guides/how-garuda-works.md){ .md-button }
+[Harness and workflows together](guides/harness-and-workflows.md){ .md-button }
 
-## Why Garuda
+## Which one do I need?
 
-- **Use the subscriptions you already pay for.** Claude Code, Codex, Cursor,
-  OpenCode, Pi, Goose and oh-my-pi are driven through the Agent Client
-  Protocol (ACP) with your own login. No API key is needed for a flow whose
-  roles all run on a harness.
-- **Different models for different jobs.** A reviewer on a different model
-  from the coder gives an independent second opinion; a cheaper model can
-  scout while a stronger one plans.
-- **"Done" means your tests passed.** The agent's own completion claim is
-  recorded as a *self-check*. A run is *verified* only by an acceptance check
-  you stand behind, such as `--check "python -m pytest -q"`.
-- **Everything is inspectable.** Every run and every flow step is saved as a
-  session with its events, usage and cost, viewable from the CLI or a local
-  web dashboard.
+| You want to… | Use | Start at |
+|---|---|---|
+| Ask questions about a codebase, or have one agent make a change | The harness | [Run and chat](harness/run-and-chat.md) |
+| Control exactly what an agent may read, write and run | The harness | [Permissions](harness/permissions.md) |
+| Give an agent your project's rules, skills and extra tools | The harness | [Project instructions](harness/project-instructions.md), [Skills](harness/skills.md), [MCP servers](harness/mcp.md) |
+| Use the Claude Code or Codex subscription you already pay for | Workflows | [Connecting harnesses over ACP](guides/external-harnesses.md) |
+| Have one model plan, another build and a third review | Workflows | [Your first flow](workflows/first-flow.md) |
+| Let a step run for hours and recover from limits and crashes | Workflows | [Long-running steps](workflows/long-running-steps.md), [Recovery](workflows/recovery.md) |
+| Run Garuda's own agent as one role inside a team | Both | [Harness and workflows together](guides/harness-and-workflows.md) |
+| Call Garuda from Python | SDK | [Python SDK](sdk/index.md) |
 
 ## How it fits together
 
 ```mermaid
 flowchart LR
-  you(["You: task + garuda.yaml"]) --> flow{"Flow"}
+  you(["You: task"]) --> one["Harness<br/>one agent, Garuda's tools"]
+  you --> flow{"Workflow<br/>garuda.yaml flow"}
   flow --> plan["plan<br/>planner · model A"]
   plan --> build["build<br/>coder · model B"]
   build --> review["review<br/>reviewer · model C"]
   review -- "changes requested" --> build
-  review -- approved --> checks{"Your acceptance<br/>checks"}
-  checks --> session[("Sessions,<br/>dashboard")]
+  review -- approved --> checks{"Your checks"}
+  one --> session[("Sessions,<br/>dashboard")]
+  checks --> session
 ```
 
-Each step runs as its role on that role's harness and model, in your checkout
-or an isolated Git worktree or Docker container. A single task works the same
-way without a flow: `garuda run --role coder -t "…"`.
+Each flow step runs as its role, on that role's harness and model. A role can
+run on an external harness (Claude Code, Codex and others, driven over the
+Agent Client Protocol with their own login) or on Garuda's own harness (with a
+provider API key or a local model). Every run and every step is saved as a
+session you can inspect, resume or hand on.
 
-## Two ways a role can run
-
-| | External harness | Native loop |
+| | Harness (native) | External harness in a workflow |
 |---|---|---|
-| What runs the agent | Claude Code, Codex, OpenCode, … launched by Garuda over ACP | Garuda's own model-and-tool loop |
-| Credentials | The vendor CLI's own login (your subscription) | A provider API key (OpenRouter, Anthropic, OpenAI, any LiteLLM provider) |
-| Who enforces permissions | The harness, within the mode Garuda allows | Garuda, on every tool call |
-| Typical use | Roles and flows | `garuda chat`, recipes, the Python SDK, eval runs |
+| What runs the agent | Garuda's own model-and-tool loop | Claude Code, Codex, OpenCode and others, launched by Garuda |
+| Credentials | A provider API key, or a local model | The vendor CLI's own login (your subscription) |
+| Who enforces permissions | Garuda, on every tool call | The harness, within the mode Garuda allows |
+| Tools, skills, MCP, hooks | Garuda's, configured by you | The harness's own |
 
-A flow can mix both step by step. [How Garuda works](guides/how-garuda-works.md)
-explains runtimes, workspaces, permissions and sessions in one page.
+## Why Garuda
 
-## Where to start
+- **Use the subscriptions you already pay for.** A flow whose roles all run
+  on external harnesses needs no API key.
+- **Different models for different jobs.** A reviewer on a different model
+  from the coder gives an independent second opinion.
+- **"Done" means your tests passed.** The agent's own completion claim is a
+  *self-check*. A run is *verified* only by a check you stand behind, such as
+  `--check "python -m pytest -q"`.
+- **Everything is inspectable.** Every run and flow step is a session with
+  its events, usage and cost, in the CLI or a local web dashboard.
 
-<div class="grid cards" markdown>
+## What is in the docs
 
--   :material-rocket-launch: **Quick start**
-
-    ---
-
-    Install, connect Claude Code (or Codex, or an API key), run one task,
-    then a plan → build → review flow.
-
-    [:octicons-arrow-right-24: Quick start](overview/quickstart.md)
-
--   :material-account-group: **Your first flow**
-
-    ---
-
-    Define a planner, coder and reviewer on the models you choose, and read,
-    resume and verify the flow.
-
-    [:octicons-arrow-right-24: First flow](guides/first-flow.md)
-
--   :material-stairs: **Use cases**
-
-    ---
-
-    "I want to… → run this" recipes from reading code safely to teams of
-    roles and automation.
-
-    [:octicons-arrow-right-24: Use cases](use-cases/index.md)
-
--   :material-folder-play: **Runnable examples**
-
-    ---
-
-    Copy-paste configs with expected output: one agent on Claude Code,
-    plan → build → review, review loops, parallel reviewers, mixed harnesses.
-
-    [:octicons-arrow-right-24: Examples](https://github.com/Darshan2104/Garuda-openagent/tree/main/examples)
-
-</div>
-
-## What is in the box
-
-| Component | What it is for | Read |
-|---|---|---|
-| `garuda.yaml` roles and flows | Name each role's harness and model; chain roles into flows | [Configure models, harnesses and roles](guides/configuration.md) |
-| Agent definitions | Versioned agents that extend the packaged ones | [Agent definitions](guides/agents.md) |
-| Sessions and flows | Records, resume, handoff, background runs, verification | [Sessions and flows](guides/sessions-and-flows.md) |
-| Workspaces and permissions | Local, sandbox, Docker or remote execution; permission modes | [Safety and workspaces](guides/safety-and-workspaces.md) |
-| Web dashboard | Sessions, flows, approvals, usage and setup diagnostics in a browser | [Web dashboard](guides/web-dashboard.md) |
-| Packaged starters | Ready-to-run planning, feedback, build-and-review journeys | [Ready-to-use workflows](use-cases/workflows.md) |
-| CLI, SDK, JSON-RPC service | Every way to drive Garuda | [CLI reference](reference/cli.md), [Level 6 · Automate](use-cases/automate.md) |
-| Evaluation | Harbor benchmark adapter, trajectories, offline evidence | [Evaluation](evaluation/index.md) |
+| Section | What it covers |
+|---|---|
+| [Harness](harness/index.md) | Running one agent: models, modes, permissions, tools, workspaces, `AGENTS.md`, agent definitions, skills, MCP, hooks, memory, sessions |
+| [Workflows](workflows/index.md) | Roles, connecting harnesses over ACP, defining flows, prompting, checked flows, long-running steps, recovery, starters |
+| [More features](features/index.md) | Web dashboard, scheduled recovery (cron), CI and scripts, recipes, HTTP and ACP servers, routing, usage, benchmarks |
+| [SDK](sdk/index.md) | Using the harness and workflows from Python code |
+| [Blog](how-it-works/index.md) | Short explainers on how each part works inside |
+| [Reference](reference/cli.md) | Every command, every `garuda.yaml` key, a cheat sheet and troubleshooting |
+| [Tutorials](use-cases/index.md) | "I want to… → run this" recipes from easy to advanced |
 
 !!! warning "Safety in one sentence"
     Permission rules and the `sandbox` workspace kind are guardrails, not a
-    security boundary: use a [Docker workspace](guides/safety-and-workspaces.md)
-    for code you don't trust.
+    security boundary: use a [Docker workspace](harness/workspaces.md) for
+    code you don't trust.
 
 ## Community and contributing
 

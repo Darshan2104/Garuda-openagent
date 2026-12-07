@@ -13,7 +13,7 @@ A parallel group in a `garuda.yaml` flow is always a group of **read-only
 reviewers** of one snapshot of the workspace. Garuda has no parallel editing
 fan-out inside a flow; to have several agents edit at once, run separate
 sessions in their own worktrees (`garuda run --bg --isolation worktree`, see
-[Worktree sessions](../../docs/guides/sessions-and-flows.md#worktree-sessions)).
+[Worktree sessions](../../docs/harness/sessions.md#worktree-sessions)).
 
 ## Prerequisites
 
@@ -23,7 +23,7 @@ sessions in their own worktrees (`garuda run --bg --isolation worktree`, see
   role, and Garuda runs every read-only external role in Docker confinement.
   Build the image yourself (Garuda never pulls it) and put its name in
   `harnesses.claude.confinement.image`. See
-  [Read-only external harnesses run in Docker](../../docs/guides/safety-and-workspaces.md#read-only-external-harnesses-run-in-docker).
+  [Read-only external harnesses run in Docker](../../docs/workflows/roles.md#read-only-roles-run-in-docker).
 - If you have no such image, use [review-loop](../review-loop/README.md)
   instead: a single reviewer that runs without Docker.
 

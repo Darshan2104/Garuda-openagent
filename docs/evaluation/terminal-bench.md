@@ -42,7 +42,7 @@ that were not run as failures, the rate over the full set is 28 of 66
     then rejected. It approved 28 of the 29 failed terminal-bench@5 tasks,
     including 12 of the 13 failures on the Mac. A review
     is a second opinion, not verification, which is why Garuda keeps the two
-    apart ([Verification](../guides/sessions-and-flows.md#verification)).
+    apart ([Acceptance checks](../harness/budgets-and-checks.md#acceptance-checks)).
 
 ## Run it yourself (native loop)
 
@@ -76,6 +76,6 @@ of the agent's self-report.
 ## Next steps
 
 - [Evaluation](index.md): trajectories, ablations and offline evidence
-- [Your first flow](../guides/first-flow.md): the plan → build → review flow
+- [Your first flow](../workflows/first-flow.md): the plan → build → review flow
   used for these results
 - [SpreadsheetBench](spreadsheet-bench.md) and [PDF and OfficeQA](pdf-officeqa.md)

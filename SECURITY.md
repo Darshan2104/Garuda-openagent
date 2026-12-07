@@ -28,6 +28,7 @@ Use a Docker workspace for untrusted workspace commands. Garuda itself, model
 calls, MCP servers, and host tools remain outside that container. External
 harnesses require their own controls and an independently isolated workspace.
 
-Read [Safety and workspaces](docs/guides/safety-and-workspaces.md) and
+Read [Workspaces and sandboxes](docs/harness/workspaces.md),
+[Permissions](docs/harness/permissions.md) and
 [External harnesses](docs/guides/external-harnesses.md) for the controls and
 their limits.

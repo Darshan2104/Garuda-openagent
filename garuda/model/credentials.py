@@ -200,7 +200,7 @@ def refusal_message(status: CredentialStatus, *, role: str = "reasoning") -> str
         "an alias with `api_base` in your global settings.yaml (`models:` plus a "
         "`model_bindings` default) and select it; or run a harness role (Claude, Codex) "
         "from Starters or Flows instead of the native loop. "
-        "See docs/guides/configuration.md#local-openai-compatible-models."
+        "See docs/harness/models.md#use-a-local-model."
     )
 
 

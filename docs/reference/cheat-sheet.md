@@ -12,6 +12,8 @@ provider API key. With only a Claude Code or Codex subscription, use roles
 
 ## Set up
 
+Docs: [Harness](../harness/index.md#where-settings-live), [Roles](../workflows/roles.md#set-up-roles-with-garuda-init).
+
 ```bash
 python -m pip install -e .                 # from a clone of the repository
 garuda --help
@@ -34,6 +36,8 @@ from both usage and the command list.
 
 ## Use your Claude Code or Codex login
 
+Docs: [External harnesses](../guides/external-harnesses.md), [Roles](../workflows/roles.md).
+
 ```bash
 garuda run --role coder -t "Add input validation to the signup form"
 garuda run --role reviewer --no-edits -t "Explain how errors are reported"
@@ -48,6 +52,8 @@ a flow.
 
 ## Read and understand (read-only, native loop)
 
+Docs: [Permissions](../harness/permissions.md), [Modes](../harness/modes.md).
+
 ```bash
 garuda run --mode readonly -t "Explain how this project is organized"
 garuda run --agent explore -t "Find where the config file is parsed"
@@ -56,6 +62,8 @@ garuda run --agent reviewer --mode readonly -t "Review the changes in review.dif
 ```
 
 ## Change code (native loop)
+
+Docs: [Run and chat](../harness/run-and-chat.md).
 
 ```bash
 garuda run -t "Fix the failing test in tests/test_parser.py"
@@ -66,6 +74,8 @@ garuda chat --workspace .
 
 ## Verify and guard
 
+Docs: [Acceptance checks](../harness/budgets-and-checks.md#acceptance-checks), [Check that a run changed nothing](../harness/workspaces.md#check-that-a-run-changed-nothing).
+
 ```bash
 garuda run --check "python -m pytest -q" -t "Fix the failing tests"
 garuda run --check "npm test" --check "npm run lint" -t "Fix the lint errors"
@@ -73,6 +83,8 @@ garuda run --no-edits -t "Explain how errors are reported"
 ```
 
 ## Choose where commands run (native loop)
+
+Docs: [Workspaces and sandboxes](../harness/workspaces.md).
 
 ```bash
 garuda run --workspace-kind sandbox -t "Run the tests"
@@ -84,6 +96,8 @@ garuda run --workspace /srv/app --workspace-kind remote --docker-host ssh://buil
 
 ## Limit a run (native loop)
 
+Docs: [Budgets and checks](../harness/budgets-and-checks.md).
+
 ```bash
 garuda run --deadline-sec 900 -t "Fix the flaky test"
 garuda run --max-turns 30 -t "Fix the flaky test"
@@ -93,6 +107,8 @@ garuda run --no-collection -t "Fix the flaky test"
 ```
 
 ## Sessions
+
+Docs: [Sessions](../harness/sessions.md).
 
 ```bash
 garuda sessions
@@ -112,6 +128,8 @@ garuda run --fork fix-login --fork-at 12 -t "Try the other approach"   # native 
 
 ## Background and parallel work
 
+Docs: [Run in the background](../harness/sessions.md#run-in-the-background), [Git worktrees](../harness/workspaces.md#git-worktrees).
+
 ```bash
 garuda run --bg --name docstrings -t "Add docstrings to src/calc"
 garuda run --bg --isolation worktree --name usage-docs -t "Add a Usage section to README.md"
@@ -126,6 +144,8 @@ garuda approvals answer latest APPROVAL_ID --deny
 ```
 
 ## Agents and memory
+
+Docs: [Agent definitions](../harness/agent-definitions.md), [Memory](../harness/memory.md).
 
 ```bash
 garuda agent list
@@ -143,6 +163,8 @@ garuda memory search "retry policy" --limit 3
 ```
 
 ## Roles and flows
+
+Docs: [Roles](../workflows/roles.md), [Defining flows](../workflows/defining-flows.md), [Run, watch and resume](../workflows/run-watch-resume.md).
 
 ```bash
 garuda config show
@@ -168,10 +190,13 @@ garuda sessions merge FLOW_ID --check "python -m pytest -q"
 ```
 
 A step's `limits` (`deadline_min`, `silence_min`, `tool_silence_min`) and
-`long_run` are set in `garuda.yaml`; see the
+`long_run` are set in `garuda.yaml`; see
+[Long-running steps](../workflows/long-running-steps.md#step-limits) and the
 [Configuration reference](configuration.md).
 
 ## Usage limits and quota recovery
+
+Docs: [Recovery](../workflows/recovery.md), [Scheduled recovery](../features/scheduled-recovery.md), [Usage and limits](../features/usage-and-limits.md).
 
 ```bash
 garuda recovery enable                     # before starting the flows it should cover
@@ -188,6 +213,8 @@ Without either, run `garuda flow resume FLOW_ID` once the limit has reset.
 
 ## Dashboard
 
+Docs: [Web dashboard](../guides/web-dashboard.md).
+
 ```bash
 garuda web --read-only
 garuda web --allow-workspace . --max-permission smart
@@ -195,6 +222,8 @@ garuda web --allow-workspace ~/code/api --allow-workspace ~/code/web --port 8790
 ```
 
 ## Automation
+
+Docs: [CI and scripts](../features/ci-and-scripts.md), [Recipes](../features/recipes.md), [SDK](../sdk/index.md), [HTTP and ACP server](../features/http-and-acp-server.md).
 
 `recipe run` and `serve` are native loop.
 
@@ -209,6 +238,8 @@ garuda doctor --json
 
 ## MCP
 
+Docs: [MCP servers](../harness/mcp.md).
+
 ```bash
 garuda mcp list --no-connect
 garuda mcp trust
@@ -218,11 +249,15 @@ garuda run --mcp-config tools.json -t "Use the issue tracker to find open bugs"
 
 ## Language servers
 
+Docs: [Language servers](../harness/language-servers.md).
+
 ```bash
 garuda lsp list
 ```
 
 ## External harnesses
+
+Docs: [External harnesses](../guides/external-harnesses.md), [Routing and handoff](../features/routing-and-handoff.md).
 
 ```bash
 garuda runtime list
@@ -241,6 +276,8 @@ garuda runtime support --session latest --select causes,identities --preview
 the native loop produced.
 
 ## Packaged starters
+
+Docs: [Starters](../workflows/starters.md).
 
 ```bash
 garuda starter --help
@@ -289,6 +326,6 @@ The packaged example command creates a new standalone repository:
 
 ## Next steps
 
-- [Feature index](features.md): every feature, whether it needs the native loop or a harness, and where it is demonstrated.
+- [Feature index](features.md): every feature, whether it needs the native loop or a harness, its docs page and its tutorial.
 - [CLI reference](cli.md): every flag and its default.
 - [Troubleshooting](troubleshooting.md): what an error or stop code means and what to do.

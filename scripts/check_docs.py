@@ -93,7 +93,13 @@ USER_DOC_EXCLUDED_PREFIXES = (
 COMMAND_FENCE_LANGUAGES = frozenset({"bash", "console", "sh", "shell", "text", "zsh"})
 COMMAND_IGNORE_MARKER = "docs-command-ignore"
 # Pages that must demonstrate every public command (see find_undemonstrated_commands).
-DEMO_DOC_PREFIXES = ("docs/use-cases/",)
+DEMO_DOC_PREFIXES = (
+    "docs/use-cases/",
+    "docs/harness/",
+    "docs/workflows/",
+    "docs/features/",
+    "docs/sdk/",
+)
 DEMO_DOC_FILES = frozenset({"docs/reference/cheat-sheet.md"})
 
 LINK_RE = re.compile(r"\[[^\]]*\]\(([^)]+)\)")

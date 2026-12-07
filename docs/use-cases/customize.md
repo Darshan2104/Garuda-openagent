@@ -34,7 +34,7 @@ your-project/
     agent on such a role passes on only its effort, permission mode and added
     instructions, and any other field is refused by name
     (`agent.field_unsupported`). See
-    [Agents on roles and external harnesses](../guides/agents.md#agents-on-roles-and-external-harnesses).
+    [Agents on roles and external harnesses](../harness/agent-definitions.md#agents-on-roles-and-external-harnesses).
 
 ## Give Garuda project instructions
 
@@ -142,7 +142,7 @@ garuda run --agent docs-writer -t "Update the install section of README.md for P
 - Instructions are guidance, not enforcement. Use rules for anything that must
   not happen.
 
-Every field is listed in the [Agent definitions guide](../guides/agents.md).
+Every field is listed in the [Agent definitions guide](../harness/agent-definitions.md).
 
 ??? note "Have an older profile without `version: 1`? Migrate it"
 
@@ -388,8 +388,9 @@ dc6c49fc  scope: project  session: 563025e0-…  state: pending
 - A proposal changes nothing until you accept it at a terminal. A headless run
   can propose but never accept.
 - Accepted project notes go to `.agent/memory.md`; user notes go to
-  `~/.agent/memory.md`. Both load into later runs as reviewed information, not
-  as instructions.
+  `~/.agent/memory.md`. Both load into later runs of agents that set
+  `memory.notes: propose`, as reviewed information, not as instructions. The
+  packaged `build` agent does not set it, so make your own agent for this.
 - Proposals are short (500 characters, ten per task), and anything that looks
   like a secret is refused.
 
@@ -483,12 +484,16 @@ enforcement; `garuda agent check` warns when an agent lacks a tool a skill
 lists.
 
 **Choose which skills an agent sees.** Skills come from this project
-(`.agent/skills/`), then `~/.agent/skills/`, then the packaged ones; when two
-share a name, the nearer one wins. An agent can narrow the set:
+(`.agent/skills/`), then `~/.agent/skills/`, then the packaged ones (none ship
+today); when two share a name, the nearer one wins. The packaged `build`,
+`plan` and `explore` agents are older-format profiles: they see project skills
+only and do not load `~/.agent/AGENTS.md`. Your own version 1 agent (for
+example one that `extends: garuda/build`) sees all sources. An agent can narrow
+the set:
 
 ```yaml
 skills:
-  from: [project]            # ignore user and packaged skills
+  from: [project]            # ignore user skills
   include: [release-notes]   # only these (omit for all; [] for none)
   load: index                # names only, read on demand; `full` puts every body in the prompt
 ```
@@ -583,7 +588,7 @@ shown as `failed` with its reason. A local server that crashes mid-run is
 restarted a few times, but a call that was running when it crashed is never
 retried for you.
 
-More in [Configuration → MCP](../guides/configuration.md#mcp).
+More in [MCP servers](../harness/mcp.md).
 
 ## Read MCP resources and prompts
 
@@ -788,7 +793,7 @@ Hook command '~/.agent/hooks/no-rm.sh' blocked tool bash (exit code 2)
   `trust_project_hooks: true` in your global settings, and they always fail
   closed.
 
-More in [Configuration → permissions and hooks](../guides/configuration.md#permissions-and-hooks).
+More in [Hooks](../harness/hooks.md).
 
 ## Remind the agent after relevant tool calls
 
@@ -833,7 +838,7 @@ trigger/injection/duplicate/cap counts are in the dashboard's existing run JSON
 at `GET /api/runs/<session-id>` under `trajectory.reminders`, and in bounded
 `reminder` records in the session event log. Logs omit reminder text, tool
 arguments, results and model reasoning. Matching limits and the full schema are
-in [Configuration → conditional reminders](../guides/configuration.md#conditional-reminders).
+in [Hooks: reminders](../harness/hooks.md#reminders).
 
 ## Add your own Python tools
 
@@ -880,10 +885,10 @@ garuda run --load-project-tools -t "How many words are in README.md?"
   by itself. Opt in per run with `--load-project-tools`, or for all projects
   with `load_project_tools: true` in `~/.agent/settings.yaml`.
 - Project hooks follow the same rule, with `trust_project_hooks: true`. See
-  [Safety → trusted configuration](../guides/safety-and-workspaces.md#trusted-configuration-and-executable-extensions).
+  [What a repository can and cannot do](../harness/project-instructions.md#what-a-repository-can-and-cannot-do).
 
 ## Next steps
 
 - [Level 4 · Run work in parallel](parallel.md): run several tasks at once.
-- [Agents guide](../guides/agents.md): every field of an agent definition.
+- [Agents guide](../harness/agent-definitions.md): every field of an agent definition.
 - [Level 5 · Build a team of roles](teams.md): put your agents on roles and flows.

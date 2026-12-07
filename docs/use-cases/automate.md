@@ -138,7 +138,7 @@ native loop.
     ```
 
     The diff reaches the model, and read-only mode is a guardrail with
-    [known gaps](../guides/safety-and-workspaces.md#read-only-mode-limits).
+    [known gaps](../harness/permissions.md#read-only-gaps).
     GitHub masks the secret in logs, and pull requests from forks don't receive
     it. Run this only on changes you are willing to send to your provider.
 
@@ -445,7 +445,7 @@ recorded Codex executable is blocked, not resumed. The schedule keeps the
 `claude-agent-acp`. A checked flow (`--check`) is never enrolled; it waits
 out a Claude limit in its own `garuda flow run` process instead and then
 continues under its original checks (see
-[Usage limits in checked flows](../guides/sessions-and-flows.md#usage-limits-in-checked-flows)).
+[Usage limits in checked flows](../workflows/recovery.md#usage-limits-in-checked-flows)).
 A step's `retries` never rerun a quota wait.
 
 This release does not recover standalone `chat` or `run` sessions,

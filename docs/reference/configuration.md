@@ -14,16 +14,16 @@ every role and fallback before a run.
 
 Keys of `~/.agent/settings.yaml` (models, routing, runtimes, `capacity`,
 `agents.project_ceiling` and the rest) are covered in the
-[Configuration guide](../guides/configuration.md#where-settings-live). For the
+[Where settings live](../harness/index.md#where-settings-live). For the
 narrative explanation of roles and flows, see
-[Roles and flows: garuda.yaml](../guides/configuration.md#roles-and-flows-garudayaml)
-and [Sessions and flows](../guides/sessions-and-flows.md#flows).
+[Roles and flows: garuda.yaml](../workflows/configuration.md)
+and [Workflows](../workflows/index.md).
 
 A native agent's own budgets (`limits.max_turns`, `limits.deadline_sec`, and
 the stuck-run limits `limits.repeat_failure_steer_after`,
 `limits.repeat_failure_block_after`, `limits.repeat_failure_stop_after` and
 `limits.no_tool_stop_after`) are not `garuda.yaml` keys: they live in the
-[agent definition](../guides/agents.md) a role names with
+[agent definition](../harness/agent-definitions.md) a role names with
 `roles.<name>.agent`.
 
 ## Rules for the whole file
@@ -117,9 +117,9 @@ harnesses:
     max_parallel: 1
 ```
 
-See [Harness startup timeout](../guides/configuration.md#harness-startup-timeout),
-[Runtime capacity](../guides/configuration.md#runtime-capacity) and
-[Read-only external harnesses run in Docker](../guides/safety-and-workspaces.md#read-only-external-harnesses-run-in-docker).
+See [Harness startup timeout](../workflows/configuration.md#harnesses),
+[Runtime capacity](../features/usage-and-limits.md#runtime-capacity) and
+[Read-only external harnesses run in Docker](../workflows/roles.md#read-only-roles-run-in-docker).
 
 ## roles
 
@@ -137,11 +137,11 @@ the project defines may not set `fallback`, `consult` or a non-empty
 | `roles` | mapping | none | role name to role | The roles runs and flow steps can use. |
 | `roles.<name>` | mapping | none | the keys below | One role; a project role of the same name replaces yours, narrowed as above. |
 | `roles.<name>.harness` | name | required | `native`, a built-in ACP harness id, or a `runtimes:` id or alias from `settings.yaml` | The runtime the role runs on. `native` is Garuda's own model loop (*Native loop only*: needs a provider API key or a local model alias with `api_base`). An unknown or disabled harness refuses when the role is used. |
-| `roles.<name>.model_id` | string | the harness's own default (for `native`, your configured model) | an exact model id, used as written | On `native`, a provider model string or a `settings.yaml` model alias, which a project file may set only once trusted; a string equal to an alias's `model` uses that alias's `api_base` ([local models](../guides/configuration.md#local-openai-compatible-models)). On an ACP harness it is set with `session/set_config_option` on a proven adapter version, and the agent must offer the exact id. Must be in `harnesses.<id>.allowed_models` when that is set. |
+| `roles.<name>.model_id` | string | the harness's own default (for `native`, your configured model) | an exact model id, used as written | On `native`, a provider model string or a `settings.yaml` model alias, which a project file may set only once trusted; a string equal to an alias's `model` uses that alias's `api_base` ([local models](../harness/models.md#use-a-local-model)). On an ACP harness it is set with `session/set_config_option` on a proven adapter version, and the agent must offer the exact id. Must be in `harnesses.<id>.allowed_models` when that is set. |
 | `roles.<name>.effort` | string | the harness's or model's default | `minimal`, `low`, `medium`, `high` | Reasoning effort. Native runs use it as `--reasoning-effort`; ACP runs set it only on a proven adapter version. |
 | `roles.<name>.permissions` | string | unset (the run's own mode; an ACP run with no role setting may do at most `smart`) | `readonly`, `smart`, `auto`, `yolo` (most to least restrictive) | The role's permission ceiling; the stricter of it and the run's own mode applies. Layers intersect. `readonly` on an ACP harness needs `confinement`. |
 | `roles.<name>.write_policy` | string | `edits` | `edits`, `no-edits` | `no-edits` asks the role not to change the workspace and is checked afterwards; on an ACP harness it needs `confinement`. A project cannot relax your `no-edits`. |
-| `roles.<name>.agent` | name | none (native runs use the packaged `build` agent) | an agent definition name | The [agent definition](../guides/agents.md) the role runs under; its digest becomes part of the role's identity. |
+| `roles.<name>.agent` | name | none (native runs use the packaged `build` agent) | an agent definition name | The [agent definition](../harness/agent-definitions.md) the role runs under; its digest becomes part of the role's identity. |
 | `roles.<name>.profile` | name | none | an agent definition name | Older spelling of `agent`. Naming two different agents in `agent` and `profile` is `config.conflict`. |
 | `roles.<name>.description` | string | none | non-empty text | Free text for people. It is part of the role definition, so changing it changes the role's digest. |
 | `roles.<name>.harness_mode` | string | the mode the role's permissions select on `claude` and `codex`; elsewhere the agent's own | the harness's mode names, for example `default`, `plan`, `acceptEdits`, `auto`, `bypassPermissions` (claude) or `read-only`, `workspace-write`, `agent`, `agent-full-access` (codex) | *ACP only.* The harness's own permission mode. Only checked as a non-empty string at load; at run an unknown mode is `role.mode_unknown` and one above the permissions is `role.mode_exceeds_permissions`. `--harness-mode` overrides it, and fallback entries do not inherit it. |
@@ -204,11 +204,11 @@ roles:
   planner: {harness: native, model_id: provider/model-b}
 ```
 
-See [A role's harness mode](../guides/configuration.md#a-roles-harness-mode),
-[Commands a flow step may run without you](../guides/configuration.md#commands-a-flow-step-may-run-without-you),
-[A role's agent](../guides/configuration.md#a-roles-agent),
-[Fallbacks](../guides/configuration.md#fallbacks) and
-[Consults](../guides/sessions-and-flows.md#consults).
+See [A role's harness mode](../workflows/roles.md#a-roles-harness-mode),
+[Commands a flow step may run without you](../workflows/roles.md#commands-a-flow-step-may-run-without-you),
+[A role's agent](../workflows/roles.md#a-roles-agent),
+[Fallbacks](../workflows/roles.md#fallbacks) and
+[Consults](../workflows/roles.md#consults).
 
 ## flows
 
@@ -307,12 +307,12 @@ flows:
         outputs: [summary]
 ```
 
-See [What passes between steps](../guides/sessions-and-flows.md#what-passes-between-steps),
-[Retries](../guides/sessions-and-flows.md#retries),
-[Step limits](../guides/sessions-and-flows.md#step-limits),
-[Long steps](../guides/sessions-and-flows.md#long-steps),
-[Reviews](../guides/sessions-and-flows.md#reviews) and
-[Worktree flows and checkpoints](../guides/sessions-and-flows.md#worktree-flows-and-checkpoints).
+See [What passes between steps](../workflows/defining-flows.md#artifacts-inputs-and-outputs),
+[Retries](../workflows/defining-flows.md#retries),
+[Step limits](../workflows/long-running-steps.md#step-limits),
+[Long steps](../workflows/long-running-steps.md#long-steps-the-turn-loop),
+[Reviews](../workflows/defining-flows.md#review-loops) and
+[Worktree flows and checkpoints](../workflows/long-running-steps.md#worktree-isolation-and-checkpoints).
 
 ## checks
 
@@ -344,7 +344,7 @@ checks:
     image: my-checks:latest
 ```
 
-See [Verification](../guides/sessions-and-flows.md#verification).
+See [Check entries](../workflows/checked-flows.md#check-entries).
 
 ## check_limits
 
@@ -366,7 +366,7 @@ check_limits:
   phase_timeout_sec: 21600
 ```
 
-See [Check time limits](../guides/configuration.md#check-time-limits).
+See [Check time limits](../workflows/checked-flows.md#check-time-limits).
 
 ## consults
 
@@ -399,7 +399,7 @@ consults:
   max_output_tokens: 2048
 ```
 
-See [Consults](../guides/sessions-and-flows.md#consults).
+See [Consults](../workflows/roles.md#consults).
 
 ## sessions
 
@@ -429,7 +429,7 @@ approvals:
   park_timeout_sec: 1800
 ```
 
-See [Approvals from elsewhere](../guides/sessions-and-flows.md#approvals-from-elsewhere).
+See [Approvals in flows](../workflows/run-watch-resume.md#approvals).
 A role's command allow-list is `roles.<name>.approvals.allow`, in
 [roles](#roles).
 
@@ -468,7 +468,7 @@ nothing.
 The built-in `browser` tool lets a native agent use a web browser through a
 local browser bridge (today: Kimi WebBridge). The bridge drives **your real,
 signed-in browser**, so read
-[the browser tool in the safety guide](../guides/safety-and-workspaces.md#the-browser-tool-drives-your-real-browser)
+[the browser tool page](../harness/browser.md)
 before you turn it on. It is off by default and only the global settings file
 (`~/.agent/settings.yaml`, or `GARUDA_GLOBAL_SETTINGS`) can turn it on:
 

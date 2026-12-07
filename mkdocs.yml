@@ -59,6 +59,13 @@ extra_javascript:
 
 plugins:
   - search
+  - redirects:
+      redirect_maps:
+        guides/agents.md: harness/agent-definitions.md
+        guides/first-flow.md: workflows/first-flow.md
+        guides/configuration.md: workflows/configuration.md
+        guides/sessions-and-flows.md: workflows/index.md
+        guides/safety-and-workspaces.md: harness/workspaces.md
 
 markdown_extensions:
   - admonition
@@ -88,25 +95,14 @@ markdown_extensions:
       permalink: true
 
 nav:
-  - Overview:
+  - Get started:
       - Introduction: index.md
-      - Quick start: overview/quickstart.md
-      - Key features: overview/key-features.md
-      - FAQs: overview/faq.md
-      - Blog: https://darshan2104.github.io/Garuda-openagent/blog/
-  - Usage:
       - Install and first run: guides/getting-started.md
+      - Quick start: overview/quickstart.md
       - How Garuda works: guides/how-garuda-works.md
-      - Your first flow: guides/first-flow.md
-      - Models, harnesses and roles:
-          - Configure models, harnesses and roles: guides/configuration.md
-          - External harnesses: guides/external-harnesses.md
-          - Agent definitions: guides/agents.md
-      - Sessions and flows: guides/sessions-and-flows.md
-      - Safety and workspaces: guides/safety-and-workspaces.md
-      - Web dashboard: guides/web-dashboard.md
-      - Command builder: guides/command-builder.md
-      - Use cases:
+      - Harness and workflows together: guides/harness-and-workflows.md
+      - Key features: overview/key-features.md
+      - Tutorials:
           - use-cases/index.md
           - Ready-to-use workflows: use-cases/workflows.md
           - "Worked example: Codex and Claude": use-cases/codex-and-claude.md
@@ -117,26 +113,97 @@ nav:
           - "Level 5 · Build a team of roles": use-cases/teams.md
           - "Level 6 · Automate": use-cases/automate.md
           - "Level 7 · Advanced": use-cases/advanced.md
+      - FAQs: overview/faq.md
+  - Harness:
+      - harness/index.md
+      - Run and chat: harness/run-and-chat.md
+      - Models and providers: harness/models.md
+      - Modes: harness/modes.md
+      - Permissions: harness/permissions.md
+      - Built-in tools: harness/tools.md
+      - Browser tool: harness/browser.md
+      - Workspaces and sandboxes: harness/workspaces.md
+      - Project instructions (AGENTS.md): harness/project-instructions.md
+      - Agent definitions: harness/agent-definitions.md
+      - Skills: harness/skills.md
+      - MCP servers: harness/mcp.md
+      - Hooks and reminders: harness/hooks.md
+      - Custom Python tools: harness/python-tools.md
+      - Subagents and editing workers: harness/subagents.md
+      - Memory notes: harness/memory.md
+      - Language servers and diagnostics: harness/language-servers.md
+      - Sessions: harness/sessions.md
+      - Context management: harness/context.md
+      - Budgets and acceptance checks: harness/budgets-and-checks.md
+  - Workflows:
+      - workflows/index.md
+      - Your first flow: workflows/first-flow.md
+      - Roles: workflows/roles.md
+      - Connecting harnesses over ACP: guides/external-harnesses.md
+      - Defining a flow: workflows/defining-flows.md
+      - Prompting: workflows/prompting.md
+      - Configuration: workflows/configuration.md
+      - Checked flows: workflows/checked-flows.md
+      - Long-running steps: workflows/long-running-steps.md
+      - Run, watch and resume: workflows/run-watch-resume.md
+      - Recovery: workflows/recovery.md
+      - Starters and ready-made workflows: workflows/starters.md
+      - Examples: workflows/examples.md
+  - More features:
+      - features/index.md
+      - Web dashboard: guides/web-dashboard.md
+      - Command builder: guides/command-builder.md
+      - Scheduled recovery (cron): features/scheduled-recovery.md
+      - CI and scripts: features/ci-and-scripts.md
+      - Recipes: features/recipes.md
+      - HTTP service and ACP server: features/http-and-acp-server.md
+      - Routing and handoff: features/routing-and-handoff.md
+      - Usage, cost and limits: features/usage-and-limits.md
+      - Diagnostics: features/diagnostics.md
+      - Benchmarks and evaluation:
+          - evaluation/index.md
+          - Terminal-Bench: evaluation/terminal-bench.md
+          - SpreadsheetBench: evaluation/spreadsheet-bench.md
+          - PDF and OfficeQA: evaluation/pdf-officeqa.md
+          - Dual-model routing: evaluation/dual-model-routing.md
+  - SDK:
+      - sdk/index.md
+      - Run the harness: sdk/harness.md
+      - Conversations: sdk/conversations.md
+      - AgentSpec and custom tools: sdk/agentspec-and-tools.md
+      - Run an external harness: sdk/external-harness.md
+      - Run workflows from Python: sdk/workflows.md
+      - Events, streaming and errors: sdk/events-and-errors.md
+      - Examples: sdk/examples.md
+  - Blog:
+      - how-it-works/index.md
+      - How the native harness runs a task: how-it-works/native-harness-loop.md
+      - How a tool call gets screened: how-it-works/permissions.md
+      - How the harness manages context: how-it-works/context.md
+      - How tools, skills and MCP servers are loaded: how-it-works/tools-skills-mcp.md
+      - How sessions are recorded and resumed: how-it-works/sessions.md
+      - How workspaces isolate commands: how-it-works/workspaces.md
+      - How Garuda drives another harness over ACP: how-it-works/acp.md
+      - How a flow runs, step by step: how-it-works/flow-engine.md
+      - How agents hand work to each other: how-it-works/handoff.md
+      - How checked flows prove the result: how-it-works/checked-flows.md
+      - How one step runs for hours: how-it-works/long-steps.md
+      - How quota recovery works: how-it-works/quota-recovery.md
+      - How the SDK maps onto the runtime: how-it-works/sdk.md
+      - "Inside Garuda (long read)": https://darshan2104.github.io/Garuda-openagent/blog/
   - Reference:
       - CLI reference: reference/cli.md
       - Configuration reference: reference/configuration.md
       - Cheat sheet: reference/cheat-sheet.md
       - Feature index: reference/features.md
       - Troubleshooting: reference/troubleshooting.md
-  - Evaluation:
-      - evaluation/index.md
-      - Terminal-Bench: evaluation/terminal-bench.md
-      - SpreadsheetBench: evaluation/spreadsheet-bench.md
-      - PDF and OfficeQA: evaluation/pdf-officeqa.md
-      - Dual-model routing: evaluation/dual-model-routing.md
-  - Contributing:
+  - Project:
       - Architecture: ARCHITECTURE.md
       - Module map: MODULES.md
       - Development guide: development/development.md
       - Browser checks: development/browser-checks.md
       - Dashboard design: development/dashboard-design.md
       - omp ACP conformance: development/omp-acp-conformance.md
-  - Project internals:
       - Major changes: major-changes.md
       - Open backlog: BACKLOG.md
       - November QA fix validation: development/qa-fixes-2026-11-19.md

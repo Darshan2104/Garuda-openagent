@@ -6,6 +6,21 @@ counts as done, and it records everything in a session. This page is the
 one-page mental model for anyone starting out: read it before the task guides,
 or come back to it when a term in another page is unclear.
 
+## Two parts: the harness and workflows
+
+Garuda has two parts that you can use alone or together:
+
+- The **harness** runs one agent on one task: the model, its tools, what it
+  may do, where its commands run, when its work counts as done, and the
+  session that records it. `garuda run` and `garuda chat` use it. See the
+  [Harness](../harness/index.md) section.
+- **Workflows** name roles in `garuda.yaml` (a harness such as Claude Code,
+  Codex or the native harness, plus an exact model) and chain them into flows:
+  plan, build, review, with checks and recovery. `garuda flow run` uses them.
+  See the [Workflows](../workflows/index.md) section.
+
+[Harness and workflows together](harness-and-workflows.md) shows how they
+combine. The rest of this page follows one run from task to session record.
 Click a step to jump to its explanation.
 
 ```mermaid
@@ -75,12 +90,17 @@ Every tool call passes through the **permission mode**:
 | `auto` | Allows every request; only per-tool `tool_rules` still apply (currently the same as `yolo`) |
 | `yolo` | Allows every request; only per-tool `tool_rules` still apply. Use only inside a boundary you trust independently |
 
-In `garuda run`, nobody is there to answer an "ask", so it is denied and
-recorded. `garuda chat` and the dashboard show you the prompt instead.
+In a plain `garuda run`, nobody is there to answer an "ask", so it is denied
+and recorded. `garuda chat` and the dashboard show you the prompt instead.
+Background flow steps started from the dashboard, the ACP server and role
+workers with external approvals **park** the ask instead: it waits until
+someone answers it ([the dashboard's Approvals page](web-dashboard.md#approvals))
+or until it times out and is denied
+(default 300 seconds, set by `approvals.park_timeout_sec`).
 
 A subagent started with `invoke_subagent` can never do more than its parent:
 each call must pass both its own profile's rules and the parent's, and the
-stricter decision wins. See [read-only limits](safety-and-workspaces.md#read-only-mode-limits).
+stricter decision wins. See [read-only limits](../harness/permissions.md#read-only-gaps).
 
 ## 3. Workspace: where commands run
 
@@ -91,7 +111,7 @@ commands are executed in it.
 |---|---|---|
 | `local` (default) | on your machine, as you | None: permission rules are guardrails only |
 | `tmux` | on your machine, in a visible tmux session | None |
-| `sandbox` | under Bubblewrap or macOS Seatbelt | Limits writes and network. Does **not** stop host file reads |
+| `sandbox` | under Bubblewrap (Linux) or Seatbelt (macOS) | Limits writes and network. On macOS it does **not** stop host file reads; on Linux it sees only the workspace, a fixed list of system folders read-only (`/usr`, `/etc`, `/opt` and similar) and scratch paths such as `/tmp` |
 | `docker` | in a local container, project at `/workspace` | Yes, for workspace commands. The documented boundary for untrusted code |
 | `remote` | in a container on another Docker host | Docker boundary on that host |
 
@@ -189,10 +209,10 @@ task (for example plan → build → independent review), each as its own sessio
 passing only typed artifacts between them. Run one with
 `garuda flow run NAME -t "…"`; a flow that stopped (a failed step, a usage
 limit) continues where it stopped with `garuda flow resume FLOW_ID`
-([how](sessions-and-flows.md#resume-after-an-interruption-or-usage-limit)). A
+([how](../workflows/recovery.md#what-to-do-when-a-flow-stops)). A
 role can also **consult** another role with one read-only question. See
 [Level 5](../use-cases/teams.md) and the
-[Sessions and flows guide](sessions-and-flows.md).
+[Workflows section](../workflows/index.md).
 
 ## Glossary
 
@@ -203,7 +223,7 @@ ACP
 Agent definition
 :   A versioned file that defines an agent: instructions, tools, permission
     rules and limits. Version 1 definitions `extend` a packaged agent. Manage
-    them with `garuda agent ...`; see [Agent definitions](agents.md).
+    them with `garuda agent ...`; see [Agent definitions](../harness/agent-definitions.md).
 
 Artifact
 :   A typed output (`plan`, `patch`, `review`, …) that one flow step hands to
@@ -277,6 +297,9 @@ Worktree session
 ## Next steps
 
 - [Install and first run](getting-started.md): put the model into practice.
-- [Your first flow](first-flow.md): roles and a plan → build → review flow.
-- [Safety and workspaces](safety-and-workspaces.md): what each permission mode
-  and workspace kind does and does not protect.
+- [Your first flow](../workflows/first-flow.md): roles and a plan → build → review flow.
+- [Harness](../harness/index.md): every part of a single run, page by page.
+- [Workflows](../workflows/index.md): roles, flows, checks and recovery.
+- [Permissions](../harness/permissions.md) and
+  [Workspaces and sandboxes](../harness/workspaces.md): what each permission
+  mode and workspace kind does and does not protect.

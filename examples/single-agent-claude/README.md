@@ -71,5 +71,5 @@ session and record the result as its verification.
   to ask denies those requests.
 - `--resume latest` on a harness starts a new, linked session from a brief of
   the earlier one; see
-  [Resume after an interruption](../../docs/guides/sessions-and-flows.md#resume-after-an-interruption-or-usage-limit).
+  [Resume after an interruption](../../docs/workflows/recovery.md#what-to-do-when-a-flow-stops).
 - Next: a [plan, build and review flow](../plan-build-review/README.md).

@@ -36,7 +36,7 @@ checked flow runs each step in a supervised worker, so after Ctrl-C, a reboot
 or a usage limit `garuda flow resume latest` continues the step. A flow
 without checks cannot resume a step that was interrupted half-way
 (`flow.quarantined`); see
-[Resume after an interruption](../../docs/guides/sessions-and-flows.md#resume-after-an-interruption-or-usage-limit).
+[Resume after an interruption](../../docs/workflows/recovery.md#what-to-do-when-a-flow-stops).
 
 ## Expected output
 
@@ -109,8 +109,8 @@ unpublished (`worktree.unmerged`); `--force` removes it anyway.
 A step stopped by a limit (`flow.step_deadline`, `flow.step_silent`,
 `flow.step_no_progress`, `flow.step_max_turns`) resumes with
 `garuda flow resume latest`, and the new attempt gets a brief of how far the
-earlier ones got. Details: [Long steps](../../docs/guides/sessions-and-flows.md#long-steps)
-and [Step limits](../../docs/guides/configuration.md#step-limits).
+earlier ones got. Details: [Long steps](../../docs/workflows/long-running-steps.md#long-steps-the-turn-loop)
+and [Step limits](../../docs/workflows/long-running-steps.md#step-limits).
 
 ## Verified
 

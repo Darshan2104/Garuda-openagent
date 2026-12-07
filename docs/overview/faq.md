@@ -9,16 +9,26 @@ has the full story.
 
 1. Do the [Quick start](quickstart.md): install, connect one harness or API
    key, run one task, then a plan → build → review flow.
-2. Read [Your first flow](../guides/first-flow.md) to understand roles, steps,
+2. Read [Your first flow](../workflows/first-flow.md) to understand roles, steps,
    reviews and verification.
-3. Pick recipes from the [Use cases](../use-cases/index.md), easy to hard.
+3. Pick recipes from the [Tutorials](../use-cases/index.md), easy to hard.
+
+### What are the harness and workflows?
+
+Garuda's two parts. The **harness** runs one agent on one task: its model,
+tools, permissions, workspace and session (`garuda run`, `garuda chat`).
+**Workflows** name roles on Claude Code, Codex or the native harness in
+`garuda.yaml` and chain them into flows (`garuda flow run`). See
+[Harness and workflows](../guides/harness-and-workflows.md), then the
+[Harness](../harness/index.md) and [Workflows](../workflows/index.md) sections.
 
 ### Do I need an API key?
 
 No, if you use a harness subscription. A role on Claude Code, Codex, Cursor,
 OpenCode, Pi, Goose or oh-my-pi uses that tool's own login, and a flow whose
-roles all run on harnesses needs no key at all. You need a provider API key
-only for Garuda's **native loop**: `garuda chat`, recipes, the Python SDK,
+roles all run on harnesses needs no key at all. You need a provider API key,
+or a [local model](../harness/models.md#use-a-local-model) configured with
+`api_base`, only for Garuda's **native loop**: `garuda chat`, recipes, the Python SDK,
 `garuda serve` jobs, dashboard chat, `--mode eval`/`rigorous`, and any role
 with `harness: native`. A Claude or ChatGPT subscription login is not an API
 key, and the native loop refuses it. See
@@ -58,7 +68,7 @@ cost; `garuda web` shows them by model and provider.
   loop's bundle of tools, permission rules and prompt, chosen with `--agent`.
 
 See [How Garuda works](../guides/how-garuda-works.md) and
-[Agent definitions](../guides/agents.md).
+[Agent definitions](../harness/agent-definitions.md).
 
 ### Can one flow use Claude Code and Codex together?
 
@@ -78,7 +88,7 @@ No. Finished steps are kept, and after the reset `garuda flow resume FLOW_ID`
 runs the stopped step again from the workspace as it was left. With quota
 recovery enabled, Codex and Claude flows continue by themselves; see
 [Resume after an interruption or usage
-limit](../guides/sessions-and-flows.md#resume-after-an-interruption-or-usage-limit)
+limit](../workflows/recovery.md#what-to-do-when-a-flow-stops)
 and [Continue quota-stopped
 flows](../use-cases/automate.md#continue-quota-stopped-codex-and-claude-flows).
 
@@ -87,17 +97,20 @@ flows](../use-cases/automate.md#continue-quota-stopped-codex-and-claude-flows).
 ### It edited files without asking. Is that safe?
 
 It did what its permission mode allowed. `smart` lets the agent edit files in
-the workspace and asks before riskier actions; with nobody to answer (a
-headless run or a flow step) the ask is denied and recorded. `auto` and `yolo`
+the workspace and asks before riskier actions. In a headless run nobody can
+answer, so the ask is denied and recorded. A background flow step started
+from the dashboard parks it instead, until you answer it or it times out
+([Who answers "ask"](../harness/permissions.md#who-answers-ask)). `auto` and `yolo`
 allow everything. Run in a Git repository so `git diff` shows every change,
 use `--mode readonly` or `--no-edits` to inspect without editing, and use a
 Docker workspace for anything untrusted.
 
 !!! warning "Guardrails are not a sandbox"
-    Permission rules and the `sandbox` workspace kind reduce risk but do not
-    stop the agent from reading host files. Docker (local or remote) is the
+    Permission rules and the `sandbox` workspace kind reduce risk. Neither is
+    a full boundary: permission rules are guardrails, and on macOS the sandbox
+    does not stop the agent from reading host files. Docker (local or remote) is the
     documented boundary for untrusted code. See
-    [Safety and workspaces](../guides/safety-and-workspaces.md).
+    [Workspaces and sandboxes](../harness/workspaces.md).
 
 ### What data leaves my machine?
 
@@ -111,8 +124,10 @@ it.
 
 Under `~/.agent/sessions/<id>/`, or wherever `GARUDA_SESSIONS_DIR` points.
 `garuda sessions` lists them and `garuda sessions show latest` prints one.
-Your configuration lives in `~/.agent/garuda.yaml` (user) and the project's
-`.agent/` directory.
+See [Sessions](../harness/sessions.md).
+Your configuration lives in `~/.agent/settings.yaml` and `~/.agent/garuda.yaml`
+(user) and the project's `.agent/` directory
+([Where settings live](../harness/index.md#where-settings-live)).
 
 ## Help
 

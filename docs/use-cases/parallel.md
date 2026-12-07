@@ -251,7 +251,7 @@ garuda flow rollback FLOW_ID --to 1
 - A dashboard start runs only in the shared checkout; a flow that sets
   `isolation: worktree` runs from the terminal.
 
-More in [Worktree flows and checkpoints](../guides/sessions-and-flows.md#worktree-flows-and-checkpoints).
+More in [Worktree flows and checkpoints](../workflows/long-running-steps.md#worktree-isolation-and-checkpoints).
 
 ## Answer an approval from another terminal or the browser
 
@@ -462,5 +462,5 @@ garuda sessions show latest --json
 ## Next steps
 
 - [Level 5 · Build a team of roles](teams.md): give each kind of work its own harness and model.
-- [Sessions and flows](../guides/sessions-and-flows.md): worktree sessions, merges and recovery in depth.
+- [Worktree sessions](../harness/sessions.md#worktree-sessions): worktree sessions, merges and recovery in depth.
 - [Web dashboard](../guides/web-dashboard.md): everything the dashboard shows.

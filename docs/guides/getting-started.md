@@ -3,12 +3,14 @@
 This is the full walkthrough for a new user: install Garuda, choose how
 models run, connect a harness or an API key, run a first task, and find and
 continue the saved session. If you only want the five-minute version, see the
-[Quickstart](../overview/quickstart.md). When you are done here,
-[Your first flow](first-flow.md) takes you on to a team of agents that plan,
-build and review.
+[Quickstart](../overview/quickstart.md). This page uses the **harness**: one
+agent on one task ([Harness](../harness/index.md)). When you are done here,
+[Your first flow](../workflows/first-flow.md) takes you on to **workflows**: a
+team of roles that plan, build and review ([Workflows](../workflows/index.md)).
 
 <p class="gd-facts">Before you start: Python 3.12+, Git, macOS or Linux · and either a
-Claude Code, Codex or OpenCode login, or a model provider API key</p>
+Claude Code, Codex or OpenCode login, a model provider API key, or a local
+OpenAI-compatible model server</p>
 
 ```mermaid
 flowchart LR
@@ -69,13 +71,13 @@ Garuda does not ship a model. Each run goes to one of two kinds of runtime:
 | | External harness | Native loop |
 |---|---|---|
 | What runs the agent | Claude Code, Codex or OpenCode, launched by Garuda over ACP | Garuda's own agent loop, calling a model API |
-| What you need | Node.js 22+, the vendor CLI logged in with your own account, and (for Claude Code and Codex) its ACP adapter | A provider API key, such as `OPENROUTER_API_KEY` |
+| What you need | Node.js 22+, the vendor CLI logged in with your own account, and (for Claude Code and Codex) its ACP adapter | A provider API key, such as `OPENROUTER_API_KEY`, or a local OpenAI-compatible model configured as an alias with `api_base` |
 | Cost | Your subscription or the vendor's own billing | Per-token API charges |
 | Works for | `garuda run` with a role or `--runtime`, flows, the dashboard's flows and role runs, the Python SDK | Everything, including `garuda chat`, the dashboard's Chat page, `garuda serve` jobs, recipes, subagents, MCP servers and `--mode eval`/`rigorous` |
 
 Most people start with a harness they already pay for. You can use both: a
 flow can mix them step by step. The full split is in
-[API key or subscription](configuration.md#api-key-or-subscription).
+[API key or subscription](../harness/index.md#what-it-needs).
 
 ## 3. Connect a model
 
@@ -155,7 +157,13 @@ flow can mix them step by step. The full split is in
 
     You can also choose a model for a single run with `--model provider/model`.
     A Claude or ChatGPT subscription login is not an API key: the native loop
-    refuses it.
+    refuses it. A model with no usable key is refused before any request
+    (`model.credential_missing`).
+
+    To run on a local OpenAI-compatible server (`mlx_lm.server`, llama.cpp,
+    vLLM, LM Studio) instead, with no key, add it as a model alias with
+    `api_base` in `~/.agent/settings.yaml`; see
+    [Use a local model](../harness/models.md#use-a-local-model).
 
 !!! warning "Cost and data"
     Model calls can cost money or use your subscription's quota. The task text,
@@ -198,7 +206,7 @@ cd ~/garuda-reconnect
     `permissions: smart` lets the harness edit files in the workspace and asks
     you before anything else. A read-only harness run (`--mode readonly`,
     `--no-edits`) needs a Docker image; see
-    [Read-only external harnesses run in Docker](safety-and-workspaces.md#read-only-external-harnesses-run-in-docker).
+    [Read-only external harnesses run in Docker](../workflows/roles.md#read-only-roles-run-in-docker).
 
 === "On the native loop"
 
@@ -210,7 +218,7 @@ cd ~/garuda-reconnect
     model, the agent's live answer, and its final answer.
     `--mode readonly` blocks Garuda's file-writing tools and any shell command
     that isn't a plain inspection command. It is a guardrail with
-    [known gaps](safety-and-workspaces.md#read-only-mode-limits), not a
+    [known gaps](../harness/permissions.md#read-only-gaps), not a
     sandbox. To run untrusted code, use a
     [Docker workspace](../use-cases/change-code.md#run-untrusted-code-in-docker).
 
@@ -234,7 +242,7 @@ its role and model, outcome, final message, reported usage and its
 **verification**, which stays `unavailable` until a check you trust runs.
 Add `--check "python -m pytest -q"` to a run to have Garuda run your tests
 afterwards and record the result
-([Verification](sessions-and-flows.md#verification)).
+([Acceptance checks](../harness/budgets-and-checks.md#acceptance-checks)).
 
 Sessions live under `~/.agent/sessions/<id>/`; set `GARUDA_SESSIONS_DIR` to
 keep them elsewhere. `garuda web` shows the same sessions in a
@@ -275,7 +283,7 @@ Work down this list; each step narrows the problem:
 
     Define roles and run a plan → build → review flow, then read and resume it.
 
-    [:octicons-arrow-right-24: First flow](first-flow.md)
+    [:octicons-arrow-right-24: First flow](../workflows/first-flow.md)
 
 -   :material-folder-play: **Runnable examples**
 
@@ -284,15 +292,23 @@ Work down this list; each step narrows the problem:
     Copy-paste configs: review loops, parallel reviewers, long runs, mixed
     harnesses, the SDK and the dashboard.
 
-    [:octicons-arrow-right-24: Examples](https://github.com/Darshan2104/Garuda-openagent/tree/main/examples)
+    [:octicons-arrow-right-24: Examples](../workflows/examples.md)
 
--   :material-stairs: **Use cases**
+-   :material-tools: **The harness, page by page**
 
     ---
 
-    Short recipes ordered from easy to hard.
+    Models, tools, permissions, workspaces, checks and sessions for one run.
 
-    [:octicons-arrow-right-24: Use cases](../use-cases/index.md)
+    [:octicons-arrow-right-24: Harness](../harness/index.md)
+
+-   :material-stairs: **Tutorials**
+
+    ---
+
+    Short recipes in seven levels, easy to hard.
+
+    [:octicons-arrow-right-24: Tutorials](../use-cases/index.md)
 
 -   :material-lightbulb-on-outline: **How Garuda works**
 
