@@ -522,7 +522,7 @@ call. It escalates in three steps:
 
 1. **Steer.** After 3 identical failures, the next turn starts with a note that
    names the call and its error, says that repeating it will not change the
-   result, and warns that further identical attempts will be blocked.
+   result, suggests what kind of change fits the tool and error, and warns that further identical attempts will be blocked.
 2. **Block.** Once the call has failed identically 4 times, the next identical
    call is not run. It gets an error result beginning `[repeat blocked]` that
    names the turn the call first failed at and repeats the original error, so
@@ -532,18 +532,37 @@ call. It escalates in three steps:
    submission. An unaccepted run ends with session-end reason
    `repeated_failure`.
 
-Legitimate retries keep working:
+Legitimate retries keep working. A call is refused, or counted toward the
+stop, only when repeating it cannot change the result:
 
-- A call whose result changes between attempts (polling, a flaky network) is
-  never blocked. A different result starts the count again.
+- A call whose result may depend on time or outside state is never blocked,
+  even when it fails the same way every time: a command that waits (`sleep`,
+  `timeout`, a `while`/`until` loop), a network client or URL (`curl`, `nc`,
+  `localhost`), a process, port or service probe (`ps`, `ss`, `docker`,
+  `systemctl`), inline code that sleeps or opens sockets, a call that timed
+  out, and any tool not known to read only the workspace (`task_output`, web,
+  browser, debugger and MCP tools). After 3 identical failures it gets a
+  different steer instead: wait once with a bound (one retry loop with a
+  deadline, or `task_output` with `wait_seconds`) rather than checking once
+  per turn.
+- For 5 minutes after a command that launches detached work (`nohup`,
+  `setsid`, `docker ... -d`, `systemctl start`), no call is blocked, since the
+  service may still be coming up.
+- A call whose result changes between attempts starts the count again.
+- Calls made from inside one `code_cell` count at most once per cell and are
+  never blocked within that cell, so a retry loop in a cell cannot trip a
+  refusal by itself.
+- A call refused for lack of access is not counted, since access can be
+  granted while the run goes on.
 - A call that succeeds is forgotten, so successful identical reads are never
   blocked.
 - A changed command or different arguments have their own count.
 - A successful call that may change the workspace (a file write or edit, or a
   shell command that is not a known read-only command) lets every recorded call
-  run once more, because it may now behave differently. If it fails the same
-  way again, its count carries on and the next identical attempt is blocked. A
-  failed attempt at a change does not count as a change.
+  run once more, because it may now behave differently, and cancels a stop
+  requested earlier in the same response. If it fails the same way again, its
+  count carries on and the next identical attempt is blocked. A failed attempt
+  at a change does not count as a change.
 - While background work started by the agent is running (`bash_background` or
   a shell command ending in `&`), calls are not blocked, since that work may
   change the result. The steer still applies.

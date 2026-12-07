@@ -108,8 +108,9 @@ REPEAT_POLL_NOTE = (
     "It checks something that changes over time, so it is not refused, but polling it once "
     "per turn spends a whole turn on each check. Wait once, with a bound: a single command "
     "that retries until it succeeds or a deadline passes (for example "
-    "`for i in $(seq 30); do <check> && break; sleep 2; done`), or read a background task's "
-    "output. If it still fails after a generous wait, look for the cause (logs, the process "
+    "`for i in $(seq 30); do <check> && break; sleep 2; done`), or, for a background task, "
+    "one `task_output` call with `wait_seconds` (and `until` for the line you expect). "
+    "If it still fails after a generous wait, look for the cause (logs, the process "
     "state, the configuration) instead of checking again."
 )
 
