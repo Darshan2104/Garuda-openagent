@@ -4,7 +4,8 @@ The Python SDK in `garuda.sdk` is a thin layer over the same code paths the CLI 
 
 **In brief**
 
-- `garuda.sdk` exports two entry points, `SoftwareAgent` and `Conversation`, plus typed errors. It has no flow API; flows run through the `garuda flow` commands.
+- `garuda.sdk` exports `SoftwareAgent` and `Conversation` for agent runs, `Flows` for `garuda.yaml` flows, and typed errors.
+- `Flows` calls `FlowExecutionService` and the flow lookups in `garuda/flows/lookup.py`, the code behind `garuda flow run`, `garuda flow resume` and `garuda flow show`, so the CLI and the SDK see and resume the same flow sessions.
 - With `runtime="native"` (the default), a run goes through `prepare_agent_run` and `run_agent_task`, the function behind `garuda run`.
 - With any other runtime id, the SDK starts an ACP harness through the same registry the CLI uses and sends one prompt per turn.
 - Options that a harness would silently ignore (custom tools, `model=`, `mcp_config=`, Docker, `resume=`) are refused before anything launches.

@@ -121,6 +121,10 @@ Each has a `code` attribute matching the CLI's refusal code.
 | `UnknownRuntime` | `harness.unknown` | `ValueError` | `runtime=` (or `switch_runtime(target)`) names no configured runtime | Pick one of `error.known` |
 | `OptionsUnsupportedOnRuntime` | `sdk.options_unsupported` | `ValueError` | A native-only option on an external harness | See [the table](external-harness.md#options-refused-on-a-harness) |
 | `ToolsUnsupportedOnRuntime` | `sdk.tools_unsupported` | `ValueError` | Custom or project tools on an external harness | Use `runtime="native"` |
+| `FlowRefused` | the CLI's (`flow.unknown`, `flow.missing_roles`, `task.missing`, …) | `RuntimeError` | `Flows.start`, `run` or `resume` is refused before a step runs | Read `code`; see [Run workflows from Python](workflows.md#errors) |
+| `FlowConfigInvalid` | `config.invalid`, `config.not_project_file`, … | `FlowRefused` | The layered `garuda.yaml` is invalid | Fix the file; `garuda config check` names the value |
+| `FlowNotFound` | `flow.session_not_found`, `flow.not_a_flow` | `FlowRefused` | `Flows.get`, `trajectory` or `resume` names no flow in the project | `Flows.list_flows()` shows ids |
+| `FlowNotResumable` | `flow.already_completed`, `flow.stop_not_resumable` | `FlowRefused` | `Flows.resume` of a completed flow or an unresumable stop | Start a new flow |
 
 ```python
 import asyncio

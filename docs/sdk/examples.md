@@ -234,29 +234,33 @@ turn. See [Run an external harness](external-harness.md).
 
 ## Start a flow
 
-`garuda.sdk` has no flow API; call the CLI. With `garuda_flows.py` from
-[Run workflows from Python](workflows.md#a-complete-helper) next to it:
-
 ```python
+import asyncio
 import sys
 
-from garuda_flows import FlowRefused, run_flow, show_flow
+from garuda.sdk import FlowRefused, Flows
 
-try:
-    outcome = run_flow("plan-build-review", "Add bounded retry handling",
-                       on_started=lambda flow_id: print("watch with: garuda flow show", flow_id))
-except FlowRefused as refused:
-    sys.exit(f"{refused.code}: {refused}")
 
-trajectory = show_flow(outcome.flow_session)
-print(outcome.state, outcome.code or "")
-print("review:", (trajectory["review"] or {}).get("status"))
-print("cost reported by harnesses:", trajectory["summary"]["reported_cost_usd"])
-sys.exit(outcome.exit_status)
+async def main() -> int:
+    flows = Flows(".")
+    try:
+        run = await flows.start("plan-build-review", "Add bounded retry handling")
+    except FlowRefused as refused:
+        sys.exit(f"{refused.code}: {refused.message}")
+    print("watch with: garuda flow show", run.flow_id)
+    result = await run.wait()
+    trajectory = flows.trajectory(result.flow_id)
+    print(result.state, result.stop.code if result.stop else "")
+    print("review:", (result.review or {}).get("status"))
+    print("cost reported by harnesses:", trajectory["summary"]["reported_cost_usd"])
+    return 0 if result.completed else 3
+
+
+sys.exit(asyncio.run(main()))
 ```
 
 The flow's roles come from your `garuda.yaml`; `garuda flow list` shows the
-flows you can run.
+flows you can run. See [Run workflows from Python](workflows.md).
 
 ## See also
 

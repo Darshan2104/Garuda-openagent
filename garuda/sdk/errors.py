@@ -11,7 +11,8 @@ from garuda.workspace.paths import (
     require_workspace,
 )
 
-__all__ = ["AgentNotFound", "OptionsUnsupportedOnRuntime", "ToolsUnsupportedOnRuntime",
+__all__ = ["AgentNotFound", "FlowConfigInvalid", "FlowNotFound", "FlowNotResumable",
+           "FlowRefused", "OptionsUnsupportedOnRuntime", "ToolsUnsupportedOnRuntime",
            "UnknownRuntime", "WorkspaceMissing", "WorkspaceNotDirectory", "WorkspaceUnavailable",
            "refuse_unservable_options", "refuse_unservable_tools", "require_local_workspace"]
 
@@ -137,3 +138,34 @@ def refuse_unservable_options(runtime: str, *, model, agent, reasoning_model=Non
             "SoftwareAgent.conversation() for several turns in one harness session, "
             f"`garuda run --runtime {runtime} --resume SESSION -t ...` to continue a saved "
             "session, or runtime='native'")
+
+
+class FlowRefused(RuntimeError):
+    """A flow was not started, resumed or found (#996).
+
+    ``code`` is the stable code ``garuda flow`` prints as ``Error: CODE: message``
+    for the same refusal (``flow.unknown``, ``flow.missing_roles``,
+    ``task.missing``, ...); ``message`` is the rest. A flow that started and then
+    stopped is not refused: its result carries the stop.
+    """
+
+    def __init__(self, code: str, message: str):
+        super().__init__(f"{code}: {message}")
+        self.code = code
+        self.message = message
+
+
+class FlowConfigInvalid(FlowRefused):
+    """The layered ``garuda.yaml`` was refused (``config.invalid``, ...), as for the CLI."""
+
+
+class FlowNotFound(FlowRefused):
+    """No flow session matches the reference in this project, or it is not a flow."""
+
+    CODES = frozenset({"flow.session_not_found", "flow.not_a_flow"})
+
+
+class FlowNotResumable(FlowRefused):
+    """The flow cannot be resumed: it completed, or its stop is not resumable."""
+
+    CODES = frozenset({"flow.already_completed", "flow.stop_not_resumable"})

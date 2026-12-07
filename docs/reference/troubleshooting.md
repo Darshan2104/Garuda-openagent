@@ -984,6 +984,10 @@ These refusals come before a flow's first step. The CLI prints `Error: CODE: mes
 | `flow.export_failed` | `garuda flow export --out FILE` could not write the file, for example a missing directory, no permission, or a symlink at that path (it is never followed). Exit 2. | Choose a writable path that is not a symlink, or use `--out -` for standard output. |
 | `flow.not_resolved` | The dashboard Flows page could not resolve this flow's roles, so it cannot be previewed or started. | Run `garuda config show` and `garuda init` to define the roles, then reload the page. |
 | `flow.project_source` | Dashboard notice: this flow comes from the project's `garuda.yaml`, not your own configuration, and may not be trusted. | Review the flow's steps before starting it; trust the file with `garuda config trust` if you accept it. |
+| `flow.already_completed` | SDK only: `Flows.resume` was given a flow that already completed (raised as `FlowNotResumable`). `garuda flow resume` on such a flow reports it completed and runs nothing. | Start a new flow with `Flows.start`. |
+| `flow.refused` | SDK only: `Flows.start` or `resume` was refused by an error that carries no code of its own (the CLI prints its message after `Error:` and exits 2). | Read the message; `garuda flow run` with the same arguments prints the same refusal. |
+| `flow.workspace_lease` | SDK only: the workspace lease could not be read or taken for the flow; the message says why. | Read the message; `garuda flow run` with the same arguments prints the same refusal. |
+| `config.not_project_file` | SDK only: `Flows(path)` was given a file that is not the `garuda.yaml` at the root of its project, so Garuda would not read it. | Pass the project directory, or the `garuda.yaml` at the project root. |
 | `task.missing` | No task was given: `-t/--task` and `-f/--file` are both missing or blank. Over JSON-RPC, `params.task` is missing or blank (error -32602). | Pass `-t "..."` or `-f FILE`, or send a non-empty `task`. |
 | `task.file_unreadable` | The file given with `-f/--file` could not be read. Exit 2, nothing started. | Check the path and its permissions. |
 
