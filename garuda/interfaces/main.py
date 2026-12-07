@@ -1850,30 +1850,13 @@ def _resolve_flow_session(store, ref: str, workspace: str, *,
     """
     import sys
 
-    from garuda.core.project_identity import ProjectIdentityError
-    from garuda.runtime.strict_store import StorageError
+    from garuda.flows import lookup
 
     try:
-        session_id = store.resolve(ref, workspace=os.path.realpath(workspace), kind="flow")
-        try:
-            meta = store.load_meta(session_id)
-        except StorageError:
-            if not protected_meta:
-                raise
-            return session_id, None
-    except FileNotFoundError:
-        print(f"Error: flow.session_not_found: no such flow session {ref!r}", file=sys.stderr)
+        return lookup.resolve(store, ref, workspace, protected_meta=protected_meta)
+    except lookup.FlowLookupError as exc:
+        print(f"Error: {exc.code}: {exc.message}", file=sys.stderr)
         return None, None
-    except ProjectIdentityError as exc:
-        print(f"Error: {exc.code}: {exc}", file=sys.stderr)
-        return None, None
-    except (OSError, ValueError, StorageError) as exc:
-        print(f"Error: flow.session_unresolved: {exc}", file=sys.stderr)
-        return None, None
-    if meta.get("kind") != "flow":
-        print(f"Error: flow.not_a_flow: session {session_id} is not a flow session", file=sys.stderr)
-        return None, None
-    return session_id, meta
 
 
 def _export_flow(store, flow_session: str, meta: dict, out: str) -> int:
@@ -2133,25 +2116,13 @@ def _list_flow_sessions(store, args) -> int:
     import json
     import sys
 
-    from garuda.core.project_identity import ProjectIdentityError
-    from garuda.runtime.session_state import effective_state, summary_label
+    from garuda.flows import lookup
 
-    unreadable: list[str] = []
     try:
-        identity = store._resolution_identity(os.path.realpath(args.workspace))
-        flows = [meta for meta in store.list_sessions(limit=None, unreadable=unreadable)
-                 if meta.get("kind") == "flow"
-                 and store._in_project(meta, identity.project_id, identity.path)]
-    except (ProjectIdentityError, OSError, ValueError) as exc:
-        print(f"Error: flow.list_unavailable: {exc}", file=sys.stderr)
+        rows = lookup.recent(store, args.workspace, args.limit)
+    except lookup.FlowLookupError as exc:
+        print(f"Error: {exc.code}: {exc.message}", file=sys.stderr)
         return 2
-    rows = []
-    for meta in flows[:args.limit]:
-        flow = meta.get("flow") if isinstance(meta.get("flow"), dict) else {}
-        rows.append({"flow_session": meta.get("session_id"), "flow": flow.get("name"),
-                     "state": summary_label(effective_state(meta)),
-                     "flow_state": meta.get("flow_state"),
-                     "updated_at": meta.get("updated_at"), "task": meta.get("task")})
     if getattr(args, "json", False):
         print(json.dumps({"flows": rows}, indent=2, default=str))
         return 0
@@ -2287,17 +2258,9 @@ def run_flow(args) -> int:
     if args.flow_command == "rollback":
         return _rollback_flow(store, args.flow_session, meta, args.to)
     if args.flow_command == "show" and getattr(args, "json", False):
-        from garuda.flows.checkpoints import listing
-        from garuda.flows.trajectory import trajectory
+        from garuda.flows import lookup
 
-        shown = trajectory(store, args.flow_session, meta)
-        from garuda.core.read_model import flow_in_flight
-
-        # The running (or paused) step's live status, read only (no lease).
-        shown = {**shown, "live": flow_in_flight(store, args.flow_session, meta)}
-        if meta.get("isolation") == "worktree":
-            shown = {**shown, "checkpoints": listing(engine.flow_dir(store, args.flow_session))}
-        print(json.dumps(shown, indent=2, default=str))
+        print(json.dumps(lookup.shown(store, args.flow_session, meta), indent=2, default=str))
         return 0
     if args.flow_command == "show":
         flow_meta = meta.get("flow")
