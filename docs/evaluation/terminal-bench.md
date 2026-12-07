@@ -76,6 +76,6 @@ of the agent's self-report.
 ## Next steps
 
 - [Evaluation](index.md): trajectories, ablations and offline evidence
-- [Your first flow](../guides/first-flow.md): the plan → build → review flow
+- [Your first flow](../workflows/first-flow.md): the plan → build → review flow
   used for these results
 - [SpreadsheetBench](spreadsheet-bench.md) and [PDF and OfficeQA](pdf-officeqa.md)

@@ -156,8 +156,8 @@ the effective value of each.
 | 200k | 182k | 136.5k | 12.7k |
 
 Recognised but not supported yet: `write_policy` (set it on a
-[role](configuration.md#roles-and-flows-garudayaml) instead) and `hooks.*`
-(use [settings hooks](configuration.md#permissions-and-hooks)). They are
+[role](../guides/configuration.md#roles-and-flows-garudayaml) instead) and `hooks.*`
+(use [settings hooks](../guides/configuration.md#permissions-and-hooks)). They are
 refused with `agent.unsupported_field` rather than ignored.
 
 ## Tools
@@ -211,7 +211,7 @@ tools:
   `find`, `wait`, `screenshot`, `list_tabs`, `scroll`) or an act action
   (`click`, `fill`, `send_keys`, `evaluate`, `upload`, `cdp`, `network`).
   Permissions treat them differently; see
-  [the browser tool](safety-and-workspaces.md#the-browser-tool-drives-your-real-browser)
+  [the browser tool](../guides/safety-and-workspaces.md#the-browser-tool-drives-your-real-browser)
   and [the `browser` setting](../reference/configuration.md#browser-in-settingsyaml).
   A browsing agent needs no `bash`:
 
@@ -337,7 +337,7 @@ agent = SoftwareAgent(workspace=".", agent=spec.narrow(limits={"max_turns": 40})
 
 ## Agents on roles and external harnesses
 
-A [role](configuration.md#a-roles-agent) can run under an agent with
+A [role](../guides/configuration.md#a-roles-agent) can run under an agent with
 `agent: careful-coder`. A native role runs it exactly as `--agent` would. An
 external harness keeps its own prompt, skills and memory, so it receives only
 the agent's effort, permission mode and added instructions; any other field
@@ -364,7 +364,7 @@ it waits for `--accept-tightening`.
 
 - [Level 3 · Teach it your project](../use-cases/customize.md#create-your-own-agent):
   recipes for creating and using your own agent.
-- [Configuration](configuration.md#a-roles-agent): run an agent definition as a
+- [Configuration](../guides/configuration.md#a-roles-agent): run an agent definition as a
   role, on the native loop or an external harness.
-- [Safety and workspaces](safety-and-workspaces.md): what the permission modes
+- [Safety and workspaces](../guides/safety-and-workspaces.md): what the permission modes
   and workspace kinds an agent sets actually protect.

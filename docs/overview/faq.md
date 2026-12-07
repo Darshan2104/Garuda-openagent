@@ -9,7 +9,7 @@ has the full story.
 
 1. Do the [Quick start](quickstart.md): install, connect one harness or API
    key, run one task, then a plan → build → review flow.
-2. Read [Your first flow](../guides/first-flow.md) to understand roles, steps,
+2. Read [Your first flow](../workflows/first-flow.md) to understand roles, steps,
    reviews and verification.
 3. Pick recipes from the [Use cases](../use-cases/index.md), easy to hard.
 
@@ -58,7 +58,7 @@ cost; `garuda web` shows them by model and provider.
   loop's bundle of tools, permission rules and prompt, chosen with `--agent`.
 
 See [How Garuda works](../guides/how-garuda-works.md) and
-[Agent definitions](../guides/agents.md).
+[Agent definitions](../harness/agent-definitions.md).
 
 ### Can one flow use Claude Code and Codex together?
 

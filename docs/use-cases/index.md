@@ -15,7 +15,7 @@ roles and flows:
 
 1. **Set up roles**: name each job's harness and exact model
    ([Level 5 · Build a team of roles](teams.md#set-up-your-roles), or follow
-   [Your first flow](../guides/first-flow.md) step by step).
+   [Your first flow](../workflows/first-flow.md) step by step).
 2. **Run a packaged workflow**: plan, build and review with
    [Ready-to-use workflows](workflows.md) (`garuda starter list`) or
    `garuda flow run plan-build-review -t "…"`.
@@ -204,6 +204,6 @@ External harnesses, handoffs, routing, and a second model.
 
 ## Next steps
 
-- [Your first flow](../guides/first-flow.md): define roles and run a plan → build → review flow, line by line.
+- [Your first flow](../workflows/first-flow.md): define roles and run a plan → build → review flow, line by line.
 - [Ready-to-use workflows](workflows.md): the five packaged starters.
 - [Cheat sheet](../reference/cheat-sheet.md): every command on one page.

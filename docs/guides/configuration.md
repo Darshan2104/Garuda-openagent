@@ -62,7 +62,7 @@ a provider API key.
 
 | Runs on | Needs | Settings that apply |
 |---|---|---|
-| Native: `--runtime native`, a role with `harness: native`, and a plain `garuda run` with no role, runtime or routing rule | A provider API key for its model (`openrouter/...` models need an OpenRouter key) | Everything on this page, including [models](#models), collection, the routing classifier, hooks, reminders, MCP servers and every [agent definition](agents.md) field |
+| Native: `--runtime native`, a role with `harness: native`, and a plain `garuda run` with no role, runtime or routing rule | A provider API key for its model (`openrouter/...` models need an OpenRouter key) | Everything on this page, including [models](#models), collection, the routing classifier, hooks, reminders, MCP servers and every [agent definition](../harness/agent-definitions.md) field |
 | External harness: a role with `harness: claude`, `codex`, `opencode`, ..., or `--runtime claude` | The harness CLI installed and logged in with your own account or subscription ([External harnesses](external-harnesses.md)); no API key | [`garuda.yaml`](#roles-and-flows-garudayaml) roles, flows, checks, step `limits`, `long_run`, worktree isolation, `harness_mode`, `approvals.allow`, fallbacks, confinement and [capacity](#runtime-capacity), plus an agent's effort, permission mode and appended instructions |
 
 Settings hooks, reminders, collection and Garuda's MCP servers apply to native
@@ -574,7 +574,7 @@ instructions:
 ```
 
 The format, every field, and the checks Garuda runs before an agent starts are
-in the [Agent definitions guide](agents.md). A project agent can't raise its
+in the [Agent definitions guide](../harness/agent-definitions.md). A project agent can't raise its
 permission mode above `agents.project_ceiling` (default `smart`):
 
 ```yaml
@@ -1137,7 +1137,7 @@ and a long step's progress does not list it as denied. See
 
 ### A role's agent
 
-`roles.<name>.agent: careful-coder` runs the role under an [agent definition](agents.md)
+`roles.<name>.agent: careful-coder` runs the role under an [agent definition](../harness/agent-definitions.md)
 (`profile:` is the older spelling of the same key; naming two different agents is
 `config.conflict`). The definition is resolved for the harness that will actually run, after any
 fallback was chosen, and its digest becomes part of the role's identity on the session, so
@@ -1222,6 +1222,6 @@ pre-start chain is its only fallback.
   `garuda.yaml` key with its type, default and range.
 - [External harnesses](external-harnesses.md): install and log in to Claude
   Code, Codex, OpenCode and others.
-- [Your first flow](first-flow.md): put roles and a flow to work.
+- [Your first flow](../workflows/first-flow.md): put roles and a flow to work.
 - [Safety and workspaces](safety-and-workspaces.md): what permissions,
   confinement and project trust protect.

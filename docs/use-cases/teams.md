@@ -415,7 +415,7 @@ flows:
 Runnable `garuda.yaml` files for these shapes (a review loop, mixed
 harnesses, a parallel review group, an overnight worktree step) are in the
 repository's [`examples/`](https://github.com/Darshan2104/Garuda-openagent/tree/main/examples)
-folder; [Your first flow](../guides/first-flow.md) walks through one.
+folder; [Your first flow](../workflows/first-flow.md) walks through one.
 
 ### Let one step work for hours
 
@@ -1041,7 +1041,7 @@ from `settings.yaml`, and running it twice changes nothing.
 
 ## Next steps
 
-- [Your first flow](../guides/first-flow.md): run a plan → build → review flow line by line.
+- [Your first flow](../workflows/first-flow.md): run a plan → build → review flow line by line.
 - [Worked example: Codex and Claude](codex-and-claude.md): cross-vendor flows on real projects.
 - [Configuration → roles and flows](../guides/configuration.md#roles-and-flows-garudayaml): every `garuda.yaml` key.
 - [Level 6 · Automate](automate.md): drive Garuda from scripts, CI and your own programs.

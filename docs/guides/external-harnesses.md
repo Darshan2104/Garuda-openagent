@@ -765,7 +765,7 @@ opted-in check. CI doesn't set this variable or consume a subscription.
 
 ## Next steps
 
-- [Your first flow](first-flow.md): run a plan → build → review flow on
+- [Your first flow](../workflows/first-flow.md): run a plan → build → review flow on
   Claude Code.
 - [Configuration](configuration.md#roles-and-flows-garudayaml): roles, harness
   modes, approvals and fallbacks in `garuda.yaml`.

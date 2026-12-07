@@ -23,7 +23,7 @@ A native agent's own budgets (`limits.max_turns`, `limits.deadline_sec`, and
 the stuck-run limits `limits.repeat_failure_steer_after`,
 `limits.repeat_failure_block_after`, `limits.repeat_failure_stop_after` and
 `limits.no_tool_stop_after`) are not `garuda.yaml` keys: they live in the
-[agent definition](../guides/agents.md) a role names with
+[agent definition](../harness/agent-definitions.md) a role names with
 `roles.<name>.agent`.
 
 ## Rules for the whole file
@@ -141,7 +141,7 @@ the project defines may not set `fallback`, `consult` or a non-empty
 | `roles.<name>.effort` | string | the harness's or model's default | `minimal`, `low`, `medium`, `high` | Reasoning effort. Native runs use it as `--reasoning-effort`; ACP runs set it only on a proven adapter version. |
 | `roles.<name>.permissions` | string | unset (the run's own mode; an ACP run with no role setting may do at most `smart`) | `readonly`, `smart`, `auto`, `yolo` (most to least restrictive) | The role's permission ceiling; the stricter of it and the run's own mode applies. Layers intersect. `readonly` on an ACP harness needs `confinement`. |
 | `roles.<name>.write_policy` | string | `edits` | `edits`, `no-edits` | `no-edits` asks the role not to change the workspace and is checked afterwards; on an ACP harness it needs `confinement`. A project cannot relax your `no-edits`. |
-| `roles.<name>.agent` | name | none (native runs use the packaged `build` agent) | an agent definition name | The [agent definition](../guides/agents.md) the role runs under; its digest becomes part of the role's identity. |
+| `roles.<name>.agent` | name | none (native runs use the packaged `build` agent) | an agent definition name | The [agent definition](../harness/agent-definitions.md) the role runs under; its digest becomes part of the role's identity. |
 | `roles.<name>.profile` | name | none | an agent definition name | Older spelling of `agent`. Naming two different agents in `agent` and `profile` is `config.conflict`. |
 | `roles.<name>.description` | string | none | non-empty text | Free text for people. It is part of the role definition, so changing it changes the role's digest. |
 | `roles.<name>.harness_mode` | string | the mode the role's permissions select on `claude` and `codex`; elsewhere the agent's own | the harness's mode names, for example `default`, `plan`, `acceptEdits`, `auto`, `bypassPermissions` (claude) or `read-only`, `workspace-write`, `agent`, `agent-full-access` (codex) | *ACP only.* The harness's own permission mode. Only checked as a non-empty string at load; at run an unknown mode is `role.mode_unknown` and one above the permissions is `role.mode_exceeds_permissions`. `--harness-mode` overrides it, and fallback entries do not inherit it. |

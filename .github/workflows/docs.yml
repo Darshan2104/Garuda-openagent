@@ -31,7 +31,7 @@ jobs:
           cache: pip
 
       - name: Install site dependencies
-        run: pip install mkdocs mkdocs-material -c constraints.txt
+        run: pip install mkdocs mkdocs-material mkdocs-redirects -c constraints.txt
 
       - name: Check documentation contracts
         run: python scripts/check_docs.py

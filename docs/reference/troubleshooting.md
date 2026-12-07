@@ -488,7 +488,7 @@ the fix. If you only have a code, search this page for it, or jump to
     - `agent.output_schema_*`: the output schema uses an unsupported keyword or
       a reference outside the file.
 
-    See the [Agent definitions guide](../guides/agents.md#checks-before-a-run).
+    See the [Agent definitions guide](../harness/agent-definitions.md#checks-before-a-run).
 
 ??? question "A `garuda serve` request is refused with `serve.launch_override_refused` or `agent.inline_over_http`"
 
@@ -860,7 +860,7 @@ the same place means the harness failed without a numbered error.
 | `memory.trimmed` | The whole prompt was over `memory.max_total_chars` or the model's token budget, so a section (the context pack first, then notes, then project memory) was shortened or dropped. Shown by `garuda agent prompt NAME`. | Shorten that file, or raise `memory.max_total_chars`. |
 | `memory.path_escapes` | A project memory file (`memory.project`) is an absolute or `..` path, resolves outside the workspace, or is an unreadable symlink. A version 1 agent is refused; a legacy profile skips the file with this diagnostic. | Point `memory.project` at a file inside the repository. |
 | `agent.output_schema_invalid` | The `output.schema` file is not a valid JSON Schema object, or a node in it has the wrong shape. | Fix the schema file named by the path. |
-| `agent.output_schema_unsupported` | The schema uses a keyword Garuda refuses rather than ignores: `format`, `pattern`, `patternProperties`, `content*`, `$id`, `$anchor` or `$dynamic*`. | Remove the keyword; see [Structured output](../guides/agents.md#structured-output). |
+| `agent.output_schema_unsupported` | The schema uses a keyword Garuda refuses rather than ignores: `format`, `pattern`, `patternProperties`, `content*`, `$id`, `$anchor` or `$dynamic*`. | Remove the keyword; see [Structured output](../harness/agent-definitions.md#structured-output). |
 | `agent.output_schema_ref` | A `$ref` leaves the file, does not resolve, or points into data such as `default`, `examples`, `const` or `enum`. | Use only same-file references to schema nodes (`#/$defs/...`). |
 | `agent.output_schema_too_large` | The schema is over 64 KiB, 32 levels deep or 64 references. | Shrink the schema (size, depth, references). |
 | `agent.output_invalid` | The agent's final `result` still did not match its `output.schema` after two repair turns, so the run failed and returned no output. | Tell the agent in its instructions what the result must look like, or relax the schema. |

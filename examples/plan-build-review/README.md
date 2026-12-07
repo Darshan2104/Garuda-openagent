@@ -3,7 +3,7 @@
 A three-step flow on Claude Code: **Fable** plans, **Opus** builds, **Fable**
 reviews. If the reviewer requests changes, the coder gets one more round
 (`max_rounds: 1`). Your tests, passed with `--check`, decide whether the result
-is verified. [Your first flow](../../docs/guides/first-flow.md) walks through
+is verified. [Your first flow](../../docs/workflows/first-flow.md) walks through
 this example line by line.
 
 ```text

@@ -19,7 +19,7 @@ sends the coder back when the reviewer requests changes, up to `max_rounds`.
 - Packaged **starters** for common journeys: plan a change, turn feedback
   into a plan, build with an independent review, ask a role.
 
-Read: [Your first flow](../guides/first-flow.md) ·
+Read: [Your first flow](../workflows/first-flow.md) ·
 [Level 5 · Build a team of roles](../use-cases/teams.md) ·
 [Ready-to-use workflows](../use-cases/workflows.md)
 
@@ -79,7 +79,7 @@ Versioned agent definitions that extend the packaged ones, project
 instructions, skills, MCP servers, language servers, hooks, your own Python
 tools, structured JSON output, and memory notes that only you accept.
 
-Read: [Agent definitions](../guides/agents.md) ·
+Read: [Agent definitions](../harness/agent-definitions.md) ·
 [Level 3 · Teach it your project](../use-cases/customize.md)
 
 ## A local web dashboard

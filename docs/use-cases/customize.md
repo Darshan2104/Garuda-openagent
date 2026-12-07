@@ -34,7 +34,7 @@ your-project/
     agent on such a role passes on only its effort, permission mode and added
     instructions, and any other field is refused by name
     (`agent.field_unsupported`). See
-    [Agents on roles and external harnesses](../guides/agents.md#agents-on-roles-and-external-harnesses).
+    [Agents on roles and external harnesses](../harness/agent-definitions.md#agents-on-roles-and-external-harnesses).
 
 ## Give Garuda project instructions
 
@@ -142,7 +142,7 @@ garuda run --agent docs-writer -t "Update the install section of README.md for P
 - Instructions are guidance, not enforcement. Use rules for anything that must
   not happen.
 
-Every field is listed in the [Agent definitions guide](../guides/agents.md).
+Every field is listed in the [Agent definitions guide](../harness/agent-definitions.md).
 
 ??? note "Have an older profile without `version: 1`? Migrate it"
 
@@ -885,5 +885,5 @@ garuda run --load-project-tools -t "How many words are in README.md?"
 ## Next steps
 
 - [Level 4 · Run work in parallel](parallel.md): run several tasks at once.
-- [Agents guide](../guides/agents.md): every field of an agent definition.
+- [Agents guide](../harness/agent-definitions.md): every field of an agent definition.
 - [Level 5 · Build a team of roles](teams.md): put your agents on roles and flows.

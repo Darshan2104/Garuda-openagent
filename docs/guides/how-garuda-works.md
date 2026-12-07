@@ -203,7 +203,7 @@ ACP
 Agent definition
 :   A versioned file that defines an agent: instructions, tools, permission
     rules and limits. Version 1 definitions `extend` a packaged agent. Manage
-    them with `garuda agent ...`; see [Agent definitions](agents.md).
+    them with `garuda agent ...`; see [Agent definitions](../harness/agent-definitions.md).
 
 Artifact
 :   A typed output (`plan`, `patch`, `review`, …) that one flow step hands to
@@ -277,6 +277,6 @@ Worktree session
 ## Next steps
 
 - [Install and first run](getting-started.md): put the model into practice.
-- [Your first flow](first-flow.md): roles and a plan → build → review flow.
+- [Your first flow](../workflows/first-flow.md): roles and a plan → build → review flow.
 - [Safety and workspaces](safety-and-workspaces.md): what each permission mode
   and workspace kind does and does not protect.

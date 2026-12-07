@@ -4,7 +4,7 @@ This is the full walkthrough for a new user: install Garuda, choose how
 models run, connect a harness or an API key, run a first task, and find and
 continue the saved session. If you only want the five-minute version, see the
 [Quickstart](../overview/quickstart.md). When you are done here,
-[Your first flow](first-flow.md) takes you on to a team of agents that plan,
+[Your first flow](../workflows/first-flow.md) takes you on to a team of agents that plan,
 build and review.
 
 <p class="gd-facts">Before you start: Python 3.12+, Git, macOS or Linux · and either a
@@ -275,7 +275,7 @@ Work down this list; each step narrows the problem:
 
     Define roles and run a plan → build → review flow, then read and resume it.
 
-    [:octicons-arrow-right-24: First flow](first-flow.md)
+    [:octicons-arrow-right-24: First flow](../workflows/first-flow.md)
 
 -   :material-folder-play: **Runnable examples**
 

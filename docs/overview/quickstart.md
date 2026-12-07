@@ -105,7 +105,7 @@ The dashboard shows sessions, flows, approvals, usage and setup diagnostics.
 
 ## Next steps
 
-- [Your first flow](../guides/first-flow.md): the flow above, line by line,
+- [Your first flow](../workflows/first-flow.md): the flow above, line by line,
   and how to resume and verify it.
 - [Configure models, harnesses and roles](../guides/configuration.md): put
   your own models in your roles.

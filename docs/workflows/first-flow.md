@@ -6,7 +6,7 @@ agent to a plan → build → review team: Fable plans and reviews, Opus codes,
 and your tests decide whether the result counts as verified. It is for anyone
 who has run a single task and wants to set up a multi-agent workflow.
 
-<p class="gd-facts">Before you start: [Install and first run](getting-started.md) done with
+<p class="gd-facts">Before you start: [Install and first run](../guides/getting-started.md) done with
 Claude Code · Linux for `--check` on a flow · about 10 minutes plus the
 agents' time</p>
 
@@ -83,7 +83,7 @@ Garuda also ships a flow called `plan-build-review` that uses the same roles,
 with the planner and reviewer as `write_policy: no-edits`. On an external
 harness that needs a Docker confinement image, which is why this example
 defines its own flow. Print any flow with `garuda config show --flow NAME`.
-The file is explained in [Roles and flows: garuda.yaml](configuration.md#roles-and-flows-garudayaml),
+The file is explained in [Roles and flows: garuda.yaml](../guides/configuration.md#roles-and-flows-garudayaml),
 and every key of [`roles`](../reference/configuration.md#roles) and [`flows`](../reference/configuration.md#flows) is in the
 [Configuration reference](../reference/configuration.md).
 
@@ -109,7 +109,7 @@ not defined (`undefined roles: scout`).
 ## 3. Run the flow
 
 A flow runs in a Git checkout with at least one commit. Use the practice
-repository from [Install and first run](getting-started.md#4-run-a-first-task), or your own:
+repository from [Install and first run](../guides/getting-started.md#4-run-a-first-task), or your own:
 
 ```bash
 cd ~/garuda-reconnect
@@ -170,7 +170,7 @@ flow plan-build-review-local: completed
 - The coder's changes are in your working tree, ready to review and commit.
 
 `garuda web` shows the same flow on the dashboard's Flows and Sessions pages,
-with each step's live status; see [Web dashboard](web-dashboard.md).
+with each step's live status; see [Web dashboard](../guides/web-dashboard.md).
 
 ## 5. When a flow stops
 
@@ -185,7 +185,7 @@ says what happened. The common cases:
 | The reviewer still wants changes after the last round (`flow.review_changes_requested`) | Start a new flow, perhaps with a higher `max_rounds` |
 
 The full table, including crashes and dashboard-started flows, is in
-[Resume after an interruption or usage limit](sessions-and-flows.md#resume-after-an-interruption-or-usage-limit).
+[Resume after an interruption or usage limit](../guides/sessions-and-flows.md#resume-after-an-interruption-or-usage-limit).
 
 ## Next steps
 
@@ -204,8 +204,8 @@ with a `garuda.yaml`, the exact commands and the output to expect:
 | `python-sdk` | Driving a harness from Python |
 | `dashboard-flow` | Starting and following a flow from `garuda web` |
 
-- To learn the flow model in depth, read [Sessions and flows](sessions-and-flows.md).
+- To learn the flow model in depth, read [Sessions and flows](../guides/sessions-and-flows.md).
 - To tune roles, harness modes and approvals, see
-  [Configuration](configuration.md#roles-and-flows-garudayaml).
+  [Configuration](../guides/configuration.md#roles-and-flows-garudayaml).
 - To pick and set up other harnesses (Codex, OpenCode), see
-  [External harnesses](external-harnesses.md).
+  [External harnesses](../guides/external-harnesses.md).

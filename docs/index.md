@@ -86,7 +86,7 @@ explains runtimes, workspaces, permissions and sessions in one page.
     Define a planner, coder and reviewer on the models you choose, and read,
     resume and verify the flow.
 
-    [:octicons-arrow-right-24: First flow](guides/first-flow.md)
+    [:octicons-arrow-right-24: First flow](workflows/first-flow.md)
 
 -   :material-stairs: **Use cases**
 
@@ -113,7 +113,7 @@ explains runtimes, workspaces, permissions and sessions in one page.
 | Component | What it is for | Read |
 |---|---|---|
 | `garuda.yaml` roles and flows | Name each role's harness and model; chain roles into flows | [Configure models, harnesses and roles](guides/configuration.md) |
-| Agent definitions | Versioned agents that extend the packaged ones | [Agent definitions](guides/agents.md) |
+| Agent definitions | Versioned agents that extend the packaged ones | [Agent definitions](harness/agent-definitions.md) |
 | Sessions and flows | Records, resume, handoff, background runs, verification | [Sessions and flows](guides/sessions-and-flows.md) |
 | Workspaces and permissions | Local, sandbox, Docker or remote execution; permission modes | [Safety and workspaces](guides/safety-and-workspaces.md) |
 | Web dashboard | Sessions, flows, approvals, usage and setup diagnostics in a browser | [Web dashboard](guides/web-dashboard.md) |

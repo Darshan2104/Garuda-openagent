@@ -136,7 +136,7 @@ step in Claude's `default` or Codex's `read-only`. Under `permissions: smart`
 a Codex coder would run in `workspace-write` and be refused the test runs it
 asks for. Section 5 shows how to switch.
 
-The no-edits roles use a small [agent definition](../guides/agents.md). Save it
+The no-edits roles use a small [agent definition](../harness/agent-definitions.md). Save it
 as `read-only.yaml` in the `agents/` folder next to your `garuda.yaml`:
 
 ```yaml
