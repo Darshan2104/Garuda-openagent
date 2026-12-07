@@ -157,6 +157,26 @@ tools:
   be explicitly omitted; the accepted JSON value and authoritative identities
   are never clipped and described as complete.
 - Only the MCP servers you name in `tools.mcp` start.
+- `browser` uses your real, signed-in browser through a local bridge. It exists
+  only when the global settings file has a `browser` entry **and** the agent's
+  tools name it (`add: [browser]`); `preset: all` does not include it. Its
+  `action` argument picks a read action (`navigate`, `read_page`, `snapshot`,
+  `find`, `wait`, `screenshot`, `list_tabs`, `scroll`) or an act action
+  (`click`, `fill`, `send_keys`, `evaluate`, `upload`, `cdp`, `network`).
+  Permissions treat them differently; see
+  [the browser tool](safety-and-workspaces.md#the-browser-tool-drives-your-real-browser)
+  and [the `browser` setting](../reference/configuration.md#browser-in-settingsyaml).
+  A browsing agent needs no `bash`:
+
+  ```yaml
+  version: 1
+  tools:
+    preset: none
+    add: [browser, read_file, write_file, task_complete]
+  permissions:
+    rules:
+      tools: {"browser:click": allow}   # optional: click without asking
+  ```
 
 ## What goes into the prompt
 

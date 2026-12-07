@@ -773,6 +773,10 @@ the same place means the harness failed without a numbered error.
 | `mcp.config_invalid` | `garuda mcp list` or `garuda mcp trust` could not read an MCP config file; the message gives the same refusal `garuda run` would (exit 2). | Fix the config file named in the message; `garuda mcp list --no-connect` shows which files were found. |
 | `agent.untrusted_project_code` | A project MCP server is not trusted for this repository. An optional server is skipped with this warning; a run whose agent requires the server (or whose entry is marked required) is refused. | Review the server, then run `garuda mcp trust --workspace W NAME`. |
 | `agent.untrusted_project_language_server` | The project's `settings.yaml` sets `language_servers`, which Garuda reads only from the global settings file, so the entry was ignored. A warning. | Move the `language_servers` entry to `~/.agent/settings.yaml` if you want it. |
+| `agent.untrusted_project_browser` | The project's `settings.yaml` sets `browser`, which Garuda reads only from the global settings file, so the entry was ignored. A warning. | Move the `browser` entry to `~/.agent/settings.yaml` if you want the browser tool. |
+| `browser.non_loopback_url` | The global `browser.url` is not a loopback address; the run of an agent that lists `browser` is refused. | Use `http://127.0.0.1:<port>` (or `::1`, `localhost`). |
+| `browser.daemon_unreachable` | A `browser` tool call found no bridge daemon at `browser.url`. | Start the bridge daemon on this machine, then retry. |
+| `browser.extension_disconnected` | The bridge daemon runs but its browser extension is not connected. | Open the browser with the bridge extension enabled. |
 
 ### Harnesses and runtimes
 
@@ -966,6 +970,7 @@ These refusals come before a flow's first step. The CLI prints `Error: CODE: mes
 | `flow.session_unresolved` | The flow reference could not be looked up: usually a prefix that matches more than one session, or a session store Garuda cannot read. Exit 2. | Pass a longer prefix or the full flow ID. If the store is unreadable, check the permissions of `~/.agent/sessions`. |
 | `flow.not_a_flow` | The ID names a session that is not a flow, for example one flow step's session. | Pass the parent flow's ID from `garuda flow run` output or `garuda sessions`. |
 | `flow.export_unavailable` | `garuda flow export` could not read the flow's trajectory records. Exit 2, nothing written. | Check `garuda flow show FLOW`; if its records are unreadable, collect `garuda runtime support --session FLOW` and report it. |
+| `flow.list_unavailable` | `garuda flow show` without an ID could not list this project's flow sessions: the session store or the project's identity could not be read. Exit 2. | Check that `--workspace` names the project directory, then run `garuda doctor`; `garuda sessions` lists every session. |
 | `flow.export_failed` | `garuda flow export --out FILE` could not write the file, for example a missing directory, no permission, or a symlink at that path (it is never followed). Exit 2. | Choose a writable path that is not a symlink, or use `--out -` for standard output. |
 | `flow.not_resolved` | The dashboard Flows page could not resolve this flow's roles, so it cannot be previewed or started. | Run `garuda config show` and `garuda init` to define the roles, then reload the page. |
 | `flow.project_source` | Dashboard notice: this flow comes from the project's `garuda.yaml`, not your own configuration, and may not be trusted. | Review the flow's steps before starting it; trust the file with `garuda config trust` if you accept it. |
@@ -1066,9 +1071,9 @@ These come from the dashboard's owned flow gateway (start, preview or Resume but
 | `flow.resume_authority_changed` | The dashboard's permission ceiling or a role's admitted authority changed since the flow started. | Restart the dashboard with the ceiling it started under, or start a new run. |
 | `flow.resume_completed` | The flow already completed; there is nothing to resume. | Run it again from the Flows page if you need another run. |
 | `flow.resume_quota_wait` | The flow is paused on a usage limit whose reset (plus Garuda's margin) has not passed yet. | Resume it after the reset time shown. |
-| `workspace.busy` | Reason on a dashboard flow operation that was refused before launch: another session holds the workspace lease. | Wait for that session to finish, then start again. |
+| `workspace.busy` | Reason on a dashboard flow operation that was refused before launch: another session holds the workspace lease. A background run's worker records it the same way: the operation and its session read `refused`, and the session's error carries the lease's message. | Wait for that session to finish, then start again. When the message says the holder's owner is dead, run the `garuda runtime recover --session S` it names first. |
 | `flow.stopped` | Reason on a dashboard flow operation that stopped before its flow session existed, when the stop's own code could not be recorded. | Read the server log for the stop, fix it, and start again. |
-| `flow.failed` | Reason on a dashboard flow operation that failed with an unexpected error before its flow session existed. | Read the dashboard's log for the error; start again, and report it if it repeats. |
+| `flow.failed` | Reason on a dashboard flow operation that failed with an unexpected error before its flow session existed. For a background run it is also the session's error code, with the error's type and message on one redacted line. | Read the dashboard's log (for a background run, the session's `worker.log`) for the error; start again, and report it if it repeats. |
 
 ### Checks and verification
 
@@ -1227,6 +1232,7 @@ The first eight codes are the `reason` of a dashboard start, resume or **Queue i
 | `publication.uncertain` | Garuda could not durably record how an operation ended (the session store refused a write, or the flow's records and the operation disagree), so its status is `uncertain`. It is never retried automatically. | Open the session to see what actually ran (`garuda flow show FLOW`), and make sure the session store is writable. |
 | `server.shutdown` | The dashboard shut down while the operation ran. One not yet launched reads `abandoned`; one that launched settles from its flow's state, or `uncertain`. | Start the dashboard again. If the flow's session page offers **Resume**, use it. |
 | `background.admission_changed` | A queued `--bg` run's worker found that its runtime binding or configuration no longer matches what was frozen when it was queued (for example `garuda.yaml` changed), so it refused. `garuda sessions show SESSION --json` shows `status: refused` with this `background_refusal`. | Queue the run again with the current configuration. |
+| `background.refused` | A dashboard background run's worker refused before running anything: its queue binding, admitted sources, configuration or authority changed while it waited. The operation reads `terminal` (`stopped`, or `interrupted` when it was still queued) with this reason, and the session's error says which check refused. | Preview and start it again. |
 | `background.fallback_unbound` | `garuda run --bg` refused a role with a `fallback` chain: a background run needs its runtime fixed before it is queued. | Run it in the foreground, or use a role without `fallback`. |
 
 ### Consults

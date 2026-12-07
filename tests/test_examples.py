@@ -152,7 +152,7 @@ def test_example_flow_runs_end_to_end_on_the_fake_harness(
         assert f"[garuda] {step['id']} (attempt 1): done" in out, out
     if any("review" in step for step in doc["flows"][flow]["steps"]):
         assert "review_approved after 1 round(s)" in out, out
-    assert json.loads(out.strip().splitlines()[-1])["state"] == "completed"
+    assert json.loads([line for line in out.splitlines() if line.startswith("{")][-1])["state"] == "completed"
 
 
 def test_single_agent_example_runs_its_default_role_on_the_fake_harness(tmp_path, monkeypatch, capsys):

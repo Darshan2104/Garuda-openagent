@@ -211,6 +211,8 @@ def _refuse(source: Path | None, message: str) -> None:
 
 def _validate_security_fields(data: dict, source: Path | None) -> None:
     """Refuse an ambiguous permission policy instead of guessing what it meant."""
+    from garuda.core.permissions import browser_rule_problem
+
     mode = data.get("permission_mode")
     if mode is not None and mode not in _PERMISSION_MODES:
         _refuse(source, f"permission_mode must be one of {', '.join(_PERMISSION_MODES)}; got {mode!r}")
@@ -221,6 +223,8 @@ def _validate_security_fields(data: dict, source: Path | None) -> None:
         for tool, value in tool_rules.items():
             if value not in _TOOL_RULE_VALUES:
                 _refuse(source, f"tool_rules.{tool} must be allow, deny or ask; got {value!r}")
+            if problem := browser_rule_problem(tool):
+                _refuse(source, f"tool_rules: {problem}")
     for field_name, keys in _RULE_KEYS.items():
         rules = data.get(field_name)
         if rules is None:

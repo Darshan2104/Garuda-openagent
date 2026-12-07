@@ -177,6 +177,36 @@ READONLY_DENIED_TOOLS = {
 }
 
 
+# The built-in ``browser`` tool (#979) drives the user's real, signed-in browser
+# through a local bridge. One tool, one ``action`` argument; the action decides
+# the risk. Read actions observe pages (``scroll`` is a fixed Garuda-owned
+# snippet, not caller JavaScript); act actions can change a website's state or
+# run arbitrary page code. Anything else is refused.
+BROWSER_TOOL = "browser"
+BROWSER_READ_ACTIONS = frozenset({
+    "navigate", "read_page", "snapshot", "find", "wait", "screenshot", "list_tabs", "scroll",
+})
+BROWSER_ACT_ACTIONS = frozenset({
+    "click", "fill", "send_keys", "evaluate", "upload", "cdp", "network",
+})
+BROWSER_ACTIONS = BROWSER_READ_ACTIONS | BROWSER_ACT_ACTIONS
+
+
+def browser_rule_problem(key: object) -> str | None:
+    """Why a ``tool_rules`` key naming one browser action is invalid, else None.
+
+    ``browser`` covers every action; ``browser:<action>`` covers one and wins
+    over ``browser``. A misspelt action would silently never match, so refuse it.
+    """
+    if not isinstance(key, str) or not key.startswith(f"{BROWSER_TOOL}:"):
+        return None
+    action = key.split(":", 1)[1]
+    if action in BROWSER_ACTIONS:
+        return None
+    return (f"{key!r} names no browser action; use one of "
+            f"{', '.join(sorted(BROWSER_ACTIONS))}")
+
+
 def command_path_tokens(command: str) -> list[str]:
     """Best-effort extraction of path-like operands from a shell command.
 
@@ -453,6 +483,8 @@ class PermissionEngine:
         :meth:`evaluate_tool_call` so a delegated engine can combine several
         policies into one decision and ask at most once.
         """
+        if tool_name == BROWSER_TOOL:
+            return self._decide_browser(arguments)
         if tool_name in {"debug_launch", "debug_control", "debug_variables"} and self._mode == "readonly":
             return PermissionDecision.DENY, f"Permission denied for {tool_name}: runs code"
         tool_decision = self.check_tool(tool_name)
@@ -498,6 +530,44 @@ class PermissionEngine:
         decision = _strictest(tool_decision, detail_decision)
         if decision == PermissionDecision.DENY:
             return decision, f"Permission denied for {tool_name}"
+        return decision, None
+
+    def _decide_browser(self, arguments: dict) -> tuple[PermissionDecision, str | None]:
+        """The browser tool's read/act split, inside this engine (#979).
+
+        - An unknown action is denied in every mode.
+        - ``readonly`` is a ceiling: act actions are denied even when a tool rule
+          allows them, as a ``write_file: allow`` rule cannot write in readonly.
+        - ``tool_rules`` ``browser:<action>`` (or else ``browser``) decides next,
+          in any mode, so a rule can allow ``click`` under ``smart`` or deny
+          ``evaluate`` under ``yolo``.
+        - Otherwise read actions are allowed; act actions ask, except under
+          ``auto``/``yolo`` where they are allowed like every other tool. An ask
+          with nobody to answer is a refusal, as for every other tool.
+        - ``upload`` files are also screened by ``path_rules`` as reads.
+        """
+        action = arguments.get("action")
+        if action not in BROWSER_ACTIONS:
+            _policy_decision(PermissionDecision.DENY, "browser-action", self._mode)
+            return PermissionDecision.DENY, f"Permission denied for browser: unknown action {action!r}"
+        act = action in BROWSER_ACT_ACTIONS
+        if act and self._mode == "readonly":
+            _policy_decision(PermissionDecision.DENY, "mode", self._mode)
+            return PermissionDecision.DENY, (
+                f"Permission denied for browser action {action}: readonly allows read actions only")
+        rule = self._tool_rules.get(f"{BROWSER_TOOL}:{action}", self._tool_rules.get(BROWSER_TOOL))
+        if rule is not None:
+            decision = _policy_decision(PermissionDecision(rule), "tool-rule", self._mode)
+        elif act and self._mode not in ("auto", "yolo"):
+            decision = _policy_decision(PermissionDecision.ASK, "browser-act", self._mode)
+        else:
+            decision = _policy_decision(PermissionDecision.ALLOW, "mode", self._mode)
+        if action == "upload":
+            files = arguments.get("files")
+            paths = [str(f) for f in files] if isinstance(files, list) else []
+            decision = _strictest(decision, self._check_paths(paths, "read"))
+        if decision == PermissionDecision.DENY:
+            return decision, f"Permission denied for browser action {action}"
         return decision, None
 
     async def evaluate_tool_call(self, tool_name: str, arguments: dict) -> tuple[bool, str | None]:

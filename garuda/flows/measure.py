@@ -230,6 +230,11 @@ def line(receipt: dict) -> str | None:
         return None
     prompt = measure.get("prompt") or {}
     parts = [f"prompt ~{prompt.get('est_tokens')} tok ({prompt.get('chars')} chars)"]
+    step_prompt = step_prompt_part(prompt)
+    if step_prompt is not None:
+        # The step's configured instructions (#980): their size and a short digest.
+        parts[0] += (f", step prompt {step_prompt.get('chars')} chars "
+                     f"{str(step_prompt.get('digest'))[:19]}")
     counts = []
     for key in _COUNTS:
         value = _count(receipt[key]) if key in receipt else measure.get(key, "absent")
@@ -258,6 +263,13 @@ def line(receipt: dict) -> str | None:
     return "; ".join(parts)
 
 
+def step_prompt_part(prompt: dict) -> dict | None:
+    """The ``step_prompt`` part of a measured prompt (#980), or None without one."""
+    parts = prompt.get("parts") if isinstance(prompt, dict) else None
+    return next((p for p in parts or [] if isinstance(p, dict)
+                 and p.get("part") == "step_prompt"), None)
+
+
 def total_line(total: dict) -> str:
     cost = total.get("reported_cost_usd")
     costs = ("cost not reported" if cost is None
@@ -269,4 +281,4 @@ def total_line(total: dict) -> str:
 
 
 __all__ = ["ESTIMATE", "VERSION", "activity", "attempt", "combine", "flow_total", "line",
-           "prompt_record", "total_line"]
+           "prompt_record", "step_prompt_part", "total_line"]

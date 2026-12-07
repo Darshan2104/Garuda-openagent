@@ -104,7 +104,7 @@ def test_attempts_report_the_model_that_ran_and_the_adapter_version(
     code, out = _main(monkeypatch, capsys, "flow", "run", "two", "-t", "say hi",
                       "--workspace", str(repo))
     assert code == 0, out
-    flow_id = json.loads(out.strip().splitlines()[-1])["flow_session"]
+    flow_id = json.loads([line for line in out.splitlines() if line.startswith("{")][-1])["flow_session"]
     store = SessionStore()
 
     shown = json.loads(_show(monkeypatch, capsys, repo, "flow", "show", flow_id, "--json"))
