@@ -949,7 +949,12 @@ fastest way to learn the system.
 6. **Context** — `context/manager.py` holds the conversation; `shaper.py` caps
    output, `condenser.py` compacts when the window fills, `summarizer.py` produces
    the summaries. Compacted history is archived to session buffers
-   (`core/buffer.py`), not destroyed.
+   (`core/buffer.py`), not destroyed. The window comes from the agent definition
+   or, unset, from the model's metadata (`window.py`); the prune and summarize
+   thresholds are fractions of it. `prepare_run` leaves out built-in tools the
+   posture cannot use (`contract` without the acceptance contract, the
+   `buffer_*` readers without a buffer), so their schemas are not sent on every
+   call; subagents still delegate from the full set.
    New buffer captures become discoverable only after a complete UTF-8 write
    and atomic replacement; interrupted staging files stay out of discovery.
    Publication validates and holds no-follow descriptors for the selected session,

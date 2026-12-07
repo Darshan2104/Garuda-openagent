@@ -27,8 +27,9 @@ class AgentProfile:
     # costs a model call, and a gate demanding workspace evidence is meaningless
     # for an agent whose output is a report rather than a change.
     enable_acceptance_contract: bool = True
-    max_context_tokens: int = 128_000
-    proactive_summarize_threshold: int = 8000
+    # None: derived from the model and the resulting window (see AgentConfig).
+    max_context_tokens: int | None = None
+    proactive_summarize_threshold: int | None = None
     max_output_bytes: int = 30_720
     # Context-budget knobs. Authorable per profile for the same reason
     # max_output_bytes is: a read-only explore agent and a long build agent want

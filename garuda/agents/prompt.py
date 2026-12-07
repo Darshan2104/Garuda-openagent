@@ -40,6 +40,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from garuda.config_sources import read_source_fd, record_source
+from garuda.context.window import DEFAULT_CONTEXT_TOKENS
 from garuda.model.config import ConfigError
 
 logger = logging.getLogger(__name__)
@@ -260,7 +261,10 @@ def build_plan(profile, workspace_root=None, *, base: str, skills_block: str = "
         sections += _safely(lambda: _context_pack(profile, root, found), strict, found)
     sections = _fit(sections, profile.memory_max_total_chars, "memory.max_total_chars", found,
                     strict, "agent.instructions_too_large")
-    budget = (profile.max_context_tokens - (profile.max_tokens or profile.reserved_output_tokens)
+    # The model is not known while the prompt is planned, so an unset window is
+    # checked against the 128k fallback; the run itself budgets the real one.
+    window = profile.max_context_tokens or DEFAULT_CONTEXT_TOKENS
+    budget = (window - (profile.max_tokens or profile.reserved_output_tokens)
               - profile.context_safety_margin_tokens)
     sections = _fit(sections, max(0, budget) * TOKEN_ESTIMATE, "the model's token budget",
                     found, strict, "agent.prompt_over_budget")

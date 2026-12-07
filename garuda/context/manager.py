@@ -21,6 +21,11 @@ from garuda.context.shaper import (
     shape_observation,
     shape_observation_evidence,
 )
+from garuda.context.window import (
+    derived_reserve,
+    resolve_context_window,
+    summarize_free_threshold,
+)
 from garuda.model.protocol import Model, count_request_tokens, estimate_tools_tokens
 from garuda.types import Message, Role
 
@@ -275,8 +280,8 @@ class ContextManager:
         self,
         model: Model,
         max_output_bytes: int = DEFAULT_MAX_OUTPUT_BYTES,
-        proactive_threshold: int = 8000,
-        max_context_tokens: int = 128_000,
+        proactive_threshold: int | None = 8000,
+        max_context_tokens: int | None = 128_000,
         enable_three_step_summary: bool = True,
         task: str = "",
         keep_recent_turns: int = 12,
@@ -290,8 +295,13 @@ class ContextManager:
     ):
         self._model = model
         self._max_output_bytes = max_output_bytes
+        # None derives each from what the run actually has: the window from the
+        # model's metadata (context/window.py), the summarize threshold as a share
+        # of the resulting capacity. An int is an explicit choice and is used as is.
         self._proactive_threshold = proactive_threshold
-        self._max_context_tokens = max_context_tokens
+        window = resolve_context_window(max_context_tokens, getattr(model, "model_name", None))
+        self._max_context_tokens = window.tokens
+        self._window_source = window.source
         self._enable_three_step_summary = enable_three_step_summary
         self._task = task
         self._keep_recent_turns = keep_recent_turns
@@ -303,8 +313,9 @@ class ContextManager:
         # window puts the run at "90% full" exactly when a long answer overflows it.
         # Both default to 0 so a bare ContextManager behaves as it always has —
         # callers that know the run's shape (prepare_run) pass real figures.
-        self._reserved_output_tokens = max(0, reserved_output_tokens)
         self._safety_margin_tokens = max(0, safety_margin_tokens)
+        self._reserved_output_tokens = derived_reserve(
+            window, max(0, reserved_output_tokens), self._safety_margin_tokens)
         self._tools_schema = tools_schema
         self._tool_tokens: int | None = None
         self._adaptive_output = adaptive_output
@@ -570,6 +581,8 @@ class ContextManager:
             adaptive_output=self._adaptive_output,
             min_output_bytes=self._min_output_bytes,
         )
+        # The window was resolved once, here; the child reports the same origin.
+        forked._window_source = self._window_source
         if mode == FORK_FULL:
             forked._messages = deepcopy(self._messages)
         elif mode == FORK_BRIEF:
@@ -705,6 +718,19 @@ class ContextManager:
             - self._safety_margin_tokens,
         )
 
+    @property
+    def context_window(self) -> int:
+        return self._max_context_tokens
+
+    @property
+    def context_window_source(self) -> str:
+        """``config``, ``model`` or ``default``: where the window came from."""
+        return self._window_source
+
+    def summarize_threshold(self) -> int:
+        """Free prompt tokens below which the condenser may summarize."""
+        return summarize_free_threshold(self._proactive_threshold, self.capacity())
+
     def usage_fraction(self) -> float:
         if self._max_context_tokens <= 0:
             return 0.0
@@ -720,6 +746,8 @@ class ContextManager:
             "reserved_output_tokens": self._reserved_output_tokens,
             "safety_margin_tokens": self._safety_margin_tokens,
             "max_context_tokens": self._max_context_tokens,
+            "context_window_source": self._window_source,
+            "summarize_free_below_tokens": self.summarize_threshold(),
             "capacity_tokens": capacity,
             "fraction": round(used / capacity, 4),
             "provider_anchored": self._anchor_from_provider,
@@ -736,7 +764,7 @@ class ContextManager:
             # Usable capacity, not the raw window: a condenser deciding "how much
             # room is left" must not count room reserved for the response.
             max_context_tokens=self.capacity(),
-            proactive_threshold=self._proactive_threshold,
+            proactive_threshold=self.summarize_threshold(),
             keep_recent_turns=self._keep_recent_turns,
             enable_three_step_summary=self._enable_three_step_summary,
             buffer=self._buffer,
@@ -804,7 +832,7 @@ class ContextManager:
             # Beyond every trigger fraction and below every free-token threshold.
             used_tokens=self.capacity() * 2,
             max_context_tokens=self.capacity(),
-            proactive_threshold=self._proactive_threshold,
+            proactive_threshold=self.summarize_threshold(),
             keep_recent_turns=self._keep_recent_turns,
             enable_three_step_summary=self._enable_three_step_summary,
             buffer=self._buffer,

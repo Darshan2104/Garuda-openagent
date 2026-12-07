@@ -16,7 +16,8 @@ Field                                     Owner
 ``model.max_output_tokens``               ``AgentConfig.max_tokens``
 ``context.*``                             ``AgentConfig.max_context_tokens``,
                                           ``condenser``, ``proactive_summarize_
-                                          threshold``, ``max_output_bytes``,
+                                          threshold`` (either spelling),
+                                          ``max_output_bytes``,
                                           reserves and margins
 ``limits.max_turns/deadline_sec``         ``AgentConfig.max_turns/deadline_sec``
 ``completion.mode/verifier/...``          ``apply_mode_preset`` (declared fields
@@ -58,7 +59,11 @@ def check(agent) -> None:
     def get(path, default):
         return leaves.get(path, default)
 
-    context = get("context.max_tokens", AgentConfig.max_context_tokens)
+    # An unset window is derived from the model at run time (context/window.py),
+    # which is not known here; check it against the 128k fallback, as before.
+    from garuda.context.window import DEFAULT_CONTEXT_TOKENS
+
+    context = get("context.max_tokens", None) or DEFAULT_CONTEXT_TOKENS
     output = get("model.max_output_tokens", None)
     reserve = get("context.reserved_output_tokens", AgentConfig.reserved_output_tokens)
     margin = get("context.safety_margin_tokens", AgentConfig.context_safety_margin_tokens)
@@ -66,9 +71,11 @@ def check(agent) -> None:
         path = "model.max_output_tokens" if output else "context.reserved_output_tokens"
         raise _budget(path, f"the output reserve ({output or reserve}) plus the safety margin "
                             f"({margin}) must stay below context.max_tokens ({context})", source)
-    summarize = get("context.summarize_after_tokens", AgentConfig.proactive_summarize_threshold)
-    if summarize >= context:
-        raise _budget("context.summarize_after_tokens",
+    # Either spelling of the summarize threshold; the merge keeps at most one.
+    summarize_path = next((p for p in spec.SUMMARIZE_PATHS if p in leaves), None)
+    summarize = leaves.get(summarize_path) if summarize_path else None
+    if summarize is not None and summarize >= context:
+        raise _budget(summarize_path,
                       f"{summarize} must be below context.max_tokens ({context})", source)
     low = get("context.min_tool_output_bytes", AgentConfig.min_output_bytes)
     high = get("context.max_tool_output_bytes", AgentConfig.max_output_bytes)

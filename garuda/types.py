@@ -65,7 +65,11 @@ class AgentConfig:
     mode: str = "interactive"
     permission_mode: str = "smart"
     max_output_bytes: int = 30_720
-    proactive_summarize_threshold: int = 8000
+    # Summarize when FREE prompt tokens fall below this (authored as
+    # context.summarize_when_free_below_tokens, or the older and misleading
+    # context.summarize_after_tokens). None scales it with the window: 7% of the
+    # prompt capacity, at least 2k (garuda/context/window.py).
+    proactive_summarize_threshold: int | None = None
     # The structural completion gate: task_complete must carry evidence. Cheap —
     # no model call — so it is on in every posture, and off only as an ablation.
     enable_verifier: bool = True
@@ -254,7 +258,10 @@ class AgentConfig:
     # (local env only; opt-in). Off by default to keep bash fully isolated per call.
     persistent_shell: bool = False
     allowed_tools: list[str] | None = None
-    max_context_tokens: int = 128_000
+    # The context window to budget against. None takes the model's own
+    # max_input_tokens from litellm (clamped to 8k..200k), or 128k when the model
+    # is unknown; an int is an explicit choice and always wins.
+    max_context_tokens: int | None = None
     skills: list[str] | None = None
     skills_dirs: list[str] | None = None
     # Things the user should know about how the prompt was built (for example a
