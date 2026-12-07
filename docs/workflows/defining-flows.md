@@ -1,3 +1,312 @@
 # Defining a flow
 
-Steps, inputs and outputs, parallel groups, retries and review loops.
+A **flow** is a named list of steps under `flows:` in `garuda.yaml`. Each step
+is run by a role (or a parallel group of roles) as its own session, takes
+typed artifacts from earlier steps and produces its own. Steps run in order,
+in one workspace that nothing else can edit while the flow runs.
+
+Write your own flow when the three packaged flows (`plan-only`, `pair`,
+`plan-build-review`) do not fit: you want a different sequence, extra
+reviewers, a step's own instructions, retries, limits or a worktree.
+
+## Quick example
+
+```yaml
+flows:
+  build-and-review:
+    description: Build, then an independent review.
+    steps:
+      - {id: build, role: coder, outputs: [patch], review: {by: reviewer, max_rounds: 2}}
+      - {id: review, role: reviewer, inputs: [patch], outputs: [review]}
+```
+
+```bash
+garuda config check
+garuda flow list
+garuda flow run build-and-review -t "Make the retry delay configurable"
+```
+
+## A complete annotated flow
+
+```yaml
+# ~/.agent/garuda.yaml (roles scout, planner, coder, security, tests and reviewer defined above)
+flows:
+  feature:
+    description: Scout, plan, build, audit in parallel, then review.  # shown by `garuda flow list`
+    isolation: worktree               # run in the flow's own Git worktree (default: shared)
+    limits: {silence_min: 30}         # default for every step: stop an ACP step silent for 30 min
+    steps:
+      - id: scout                     # ids name steps in inputs, receipts and resume
+        role: scout
+        write_policy: no-edits        # read-only step: Garuda checks nothing changed
+        outputs: [notes]
+        prompt: List the modules the task touches and how they are tested.
+      - id: plan
+        role: planner
+        write_policy: no-edits
+        inputs: [notes]               # the latest earlier notes
+        outputs: [plan]
+        retries: 1                    # one more attempt if the step fails or gives no plan
+      - id: build
+        role: coder
+        inputs: [plan]
+        outputs: [patch]
+        limits: {deadline_min: 240}   # this step's wall-clock budget, in minutes
+      - id: audit                     # a parallel group: read-only reviewers of one snapshot
+        parallel: [security, tests]
+        inputs: [patch]
+        outputs: [findings]
+      - id: fix
+        role: coder
+        inputs: [patch, findings]     # every member's findings
+        outputs: [patch]
+        review: {by: reviewer, max_rounds: 2}   # the last step reviews this one
+      - id: review                    # the terminal reviewer: last step, outputs review
+        role: reviewer
+        write_policy: no-edits
+        inputs: [plan, {type: patch, from: fix}]
+        outputs: [review]
+        prompt: Check every requirement in the plan against the code, not the summary.
+```
+
+This flow is valid as written (the external `security` and `tests` roles must
+be `permissions: readonly`; see [Parallel groups](#parallel-groups)). It cannot
+run as a [checked flow](checked-flows.md), because it has a parallel group and
+`retries`.
+
+## Steps
+
+| Step key | Meaning |
+|---|---|
+| `id` | The step's name, unique in the flow. Default `<role>-<N>` (`group-<N>` for a group), N being the 1-based position |
+| `role` or `parallel` | Exactly one: a role name, or a list of 1 to 16 roles ([Parallel groups](#parallel-groups)) |
+| `inputs` | Artifacts from earlier steps ([Artifacts](#artifacts-inputs-and-outputs)) |
+| `outputs` | Artifacts this step must end its answer with |
+| `write_policy` | `no-edits` makes the step read-only ([Read-only steps](#read-only-steps)) |
+| `prompt` | The step's own instructions, up to 4,000 characters ([Prompting](prompting.md#the-step-prompt-key)) |
+| `review` | Have the last step review this one ([Review loops](#review-loops)) |
+| `retries` | 0 to 10 extra attempts on failure ([Retries](#retries)) |
+| `limits`, `long_run` | Deadlines, silence watchdog and a multi-turn loop ([Long-running steps](long-running-steps.md)) |
+
+A flow has 1 to 32 steps and may also set `description`, `isolation`, and
+`limits` and `long_run` as defaults for its steps (a step's own keys override
+them key by key). A step cannot be a flow: nested flows are refused. Every
+role a step names must exist; a flow that needs an undefined role refuses and
+lists the roles it needs, and `garuda flow list` shows them as
+`undefined roles: …`.
+
+## Artifacts: inputs and outputs
+
+Steps hand each other typed **artifacts** and nothing else. The types are
+`plan`, `patch`, `review`, `findings`, `notes` and `summary`. A step's output
+becomes an artifact only in this envelope at the end of its answer; Garuda's
+prompt asks for it:
+
+```text
+<garuda-artifact type="plan">
+1. ...
+</garuda-artifact>
+```
+
+- Only top-level blocks count, and the last block of a type wins. A stray
+  closing tag or an unclosed block stops the step with
+  `flow.artifact_malformed`; a block over 64,000 characters with
+  `flow.artifact_too_large`; a missing one with `flow.output_missing`. An
+  external step first gets one [repair turn](long-running-steps.md#the-repair-turn).
+- Secrets in an artifact are replaced with `[REDACTED:<kind>]` before it is
+  stored. Garuda stores each artifact once with its digest and checks it again
+  before the next step reads it.
+- A `patch` is a short summary of the change, not a diff. A step that takes a
+  `patch` also gets Garuda's own diff of the step that made it
+  ([Prompting](prompting.md#garudas-diff-of-a-patch)).
+- `patch`, `review` and `findings` describe the workspace. Once the workspace
+  changes, a later step reading one is refused with `flow.input_stale`, with
+  one exception: a step that may edit, or that writes a `plan`, may still read
+  an older `patch`, with a note that the workspace has moved on.
+
+Every input must be an output of an earlier step; otherwise the flow is
+refused when it loads, with the path of the entry. A plain type takes the
+latest earlier artifact of that type; after a parallel group, every member's.
+
+### Name the producer of an input
+
+When two earlier steps output the same type, name the one you want:
+
+```yaml
+steps:
+  - {id: scout-api, role: scout, write_policy: no-edits, outputs: [notes]}
+  - {id: scout-web, role: scout, write_policy: no-edits, outputs: [notes]}
+  - {id: reviews, parallel: [r1, r2], outputs: [review]}
+  - id: plan
+    role: planner
+    inputs: [{type: notes, from: scout-api}, {type: notes, from: scout-web},
+             {type: review, from: "reviews:r2"}]
+    outputs: [plan]
+```
+
+`from` is an earlier step id that declares that output. A group's id delivers
+every member's artifact; `GROUP:ROLE` (quoted in flow-style YAML) delivers one
+member's. When the named step ran more than once, its latest attempt counts. A
+step asks for a type either plainly or by producer, never both, and names each
+producer once. A terminal reviewer may only name steps that run before or are
+the reviewed step.
+
+## Read-only steps
+
+`write_policy: no-edits` on a step or its role, or a role with
+`permissions: readonly`, makes a step read-only:
+
+- Its prompt gives your task as the overall task, says the step is read-only
+  and what its job is (notes, a plan or a review), and asks it not to change
+  files.
+- Its requests to change files or run changing commands are refused. On an
+  external harness it runs in [Docker confinement](roles.md#read-only-roles-run-in-docker);
+  on the native loop, with read-only permissions.
+- Afterwards Garuda compares the workspace with a manifest taken before (every
+  file, ignored ones included, and the repository's refs, `HEAD`, hooks, config
+  and index). If anything differs, the flow stops with `flow.no_edits_changed`,
+  the step's output is withheld and the changes are left for you to inspect.
+  This is a guardrail, not confinement.
+
+An agent that still tries to edit and ends its turn when denied fails the step
+with `flow.step_failed`, and the message says it tried to change files in a
+read-only step.
+
+## Review loops
+
+```yaml
+steps:
+  - {id: build, role: coder, outputs: [patch], review: {by: reviewer, max_rounds: 2}}
+  - {id: review, role: reviewer, inputs: [patch], outputs: [review]}
+```
+
+`review` is written on the reviewed step and done by the flow's **last** step.
+
+| Key | Meaning |
+|---|---|
+| `by` | Required. The role of the last step, which must output `review`. A step cannot review itself |
+| `max_rounds` | 0 to 10, default 1: how many times the reviewed step may run again with the findings. `2` allows three rounds |
+| `gate` | `strict` (default) derives severity from what a finding says; `labels` trusts the reviewer's labels |
+| `independent` | `true` (default) refuses a reviewer on the same harness and model as the reviewed role, one of its fallbacks or a role it may consult (`flow.review_not_independent`). `false` waives the check and the flow is labelled so |
+
+The reviewer answers with a `review` block of plain lines: the verdict, one
+line per requirement of the task (`met`, `unmet` or `unverified`, with
+evidence), then the findings:
+
+```text
+verdict: changes
+requirements:
+- R1 met: status is observable; test_status covers it
+- R2 unmet: retry delay is not configurable; config.py still hard-codes 2s
+findings:
+- [major] the retry loop never ends
+- [nit] typo in the help text
+```
+
+A `blocker` or `major` finding requests changes; only the reviewed step runs
+again, with the findings, then the reviewer looks again. Under `gate: strict`,
+an `unmet` requirement, or a minor finding that states a check fails or a
+requirement is not met, also requests changes. To approve, the reviewer writes
+`verdict: approve` and `findings:` with nothing after it. A review that does
+not parse stops the flow with `flow.review_invalid`. The flow ends
+`review_approved` or, after the last round, stops with
+`flow.review_changes_requested`. Garuda freezes a
+[review packet](prompting.md#review-packets) for each review. A review is not
+verification: add [checks](checked-flows.md).
+
+## Parallel groups
+
+```yaml
+steps:
+  - {id: build, role: coder, outputs: [patch]}
+  - {id: audit, parallel: [security, tests], inputs: [patch], outputs: [findings]}
+  - {id: merge, role: lead, inputs: [patch, findings], outputs: [summary]}
+```
+
+A parallel group runs 1 to 16 roles at the same time as **read-only reviewers
+of one snapshot** of the workspace. A native member runs read-only; an
+external member must be a `permissions: readonly` role, which runs in Docker
+confinement (`flow.parallel_reviewer_not_readonly` otherwise). A later step
+receives every member's artifact, each labelled with its member
+(`from="audit:security"`). A group cannot be reviewed, retried, `no-edits`,
+`long_run` or given a `prompt`. A checked flow refuses a group
+(`flow.parallel_verification_unavailable`), and so does a dashboard start.
+
+## Retries
+
+`retries: N` (0 to 10) runs a plain step again, up to N more times, when it
+failed (`flow.step_failed`), gave no required artifact
+(`flow.output_missing`), or gave one that was too large or malformed. Each
+attempt has its own number and receipt, and a retried attempt's prompt says an
+earlier attempt failed and its edits may already be in the workspace.
+Refusals, `flow.no_edits_changed`, interruptions, `flow.quota_wait` and
+limit stops are never retried.
+
+`retries` is refused on a parallel group, a reviewed step (use
+`review.max_rounds`) and the terminal reviewer of a reviewed flow. A checked
+flow, or one under automatic quota recovery, refuses a flow that sets it
+(`flow.retries_unsupported`). A `flow resume` after the retries ran out runs
+the step once more.
+
+## Isolation: shared or worktree
+
+```yaml
+flows:
+  overnight:
+    isolation: worktree        # or shared (the default)
+    steps:
+      - {id: build, role: coder}
+```
+
+`shared` runs the flow in your checkout. `worktree` gives it its own linked
+Git worktree on a `garuda/<flow>` branch from your current `HEAD`; your
+checkout, index and `HEAD` stay as they are until you merge the work.
+`garuda flow run NAME --isolation worktree` (or `shared`) overrides the key for
+one run; `auto` is not offered for flows. Uncommitted changes in your checkout
+are not carried over, and the repository needs at least one commit and no
+submodules. Each step attempt is checkpointed and can be rolled back; see
+[Worktree isolation and checkpoints](long-running-steps.md#worktree-isolation-and-checkpoints).
+The dashboard cannot start a worktree flow (`flow.isolation_unsupported`).
+
+## Change a packaged flow
+
+Print a packaged flow, copy it under `flows:` in your `garuda.yaml` and edit
+it. A flow with the same name in your file replaces the packaged one whole; a
+project file's flow replaces yours.
+
+```bash
+garuda config show --flow plan-build-review
+```
+
+## With the native harness
+
+A step whose role is `harness: native` runs on Garuda's own loop, and every
+key on this page applies with these differences. Its output is the final
+summary the agent gives when it completes, so its artifact blocks must be
+inside that summary, or the step stops with `flow.output_missing`. A read-only
+native step can be held back by the native completion checker, which asks for
+evidence a read-only step cannot produce; the workaround is in
+[Level 5](../use-cases/teams.md#run-a-plan-build-review-flow). Native steps get
+no repair turn and cannot be `long_run`. See
+[The Garuda harness](../harness/index.md).
+
+## Limits and gotchas
+
+- Changing a flow's definition changes its digest. A checked flow refuses to
+  resume after its definition changed.
+- A flow is sequential apart from read-only parallel groups. There is no
+  parallel editing inside a flow.
+- An unattended step answers no approvals: choose
+  [harness modes](roles.md#a-roles-harness-mode) and
+  [allowed commands](roles.md#commands-a-flow-step-may-run-without-you)
+  so it can do its job.
+
+## See also
+
+- [`flows`](../reference/configuration.md#flows) in the Configuration
+  reference, and [Configuration](configuration.md).
+- [Prompting](prompting.md), [Checked flows](checked-flows.md),
+  [Long-running steps](long-running-steps.md).
+- [CLI reference](../reference/cli.md#garuda-flow-run).
+- [Write your own flow](../use-cases/teams.md#write-your-own-flow) and
+  [Examples](examples.md).

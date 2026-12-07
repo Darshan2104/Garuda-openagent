@@ -1,3 +1,303 @@
 # Roles
 
-Name who does the work: a harness, a model and its options.
+A **role** is a named job in `garuda.yaml`: which harness runs it, the exact
+model, the reasoning effort and the most it may do. Flows are written in terms
+of roles (`planner`, `coder`, `reviewer`, or any name you choose), and
+`garuda run --role NAME` runs one task as a role.
+
+Define roles when you use more than one model or harness and want each job to
+go to the right one, or when you want a flow step to run with fixed,
+reviewable settings rather than command-line flags.
+
+## Quick example
+
+```yaml
+# ~/.agent/garuda.yaml
+version: 1
+defaults: {role: coder}
+roles:
+  planner:
+    harness: claude
+    model_id: opus
+    effort: high
+    permissions: smart
+    harness_mode: default        # Claude Code asks before every change
+  coder:
+    harness: codex
+    model_id: gpt-6.2-sol
+    effort: high
+    permissions: auto
+    fallback: [{harness: claude, model_id: sonnet}]
+    approvals:
+      allow: ["python -m pytest*"]
+  reviewer:
+    harness: claude
+    model_id: sonnet
+    permissions: smart
+    harness_mode: default
+```
+
+```bash
+garuda config check --probe
+garuda run --role coder -t "Add input validation to the signup form"
+```
+
+## Set up roles with garuda init
+
+`garuda init` looks up which harnesses are on your `PATH` (it runs nothing),
+proposes the four standard roles `scout`, `planner`, `coder` and `reviewer`,
+shows the file and writes `~/.agent/garuda.yaml` only after you agree:
+
+```bash
+garuda init
+garuda init --model claude=opus --model codex=gpt-6.2-sol
+garuda doctor
+```
+
+- All four roles go on Claude Code when it is installed; otherwise they are
+  spread over the harnesses it finds, and it says so.
+- `--model HARNESS=ID` (repeatable) fills in an exact model id for a harness.
+  For the native loop, use `garuda init --model native=YOUR_PROVIDER_MODEL`.
+- Without a confinement image, the scout, planner and reviewer are read-only
+  by a guardrail, not by Docker: `permissions: smart`, `harness_mode: default`
+  and a narrow `approvals.allow` list, so every edit asks and is denied inside
+  a flow. With `harnesses.claude.confinement.image` set, rerun `garuda init`
+  for confined `no-edits` roles.
+- `--yes` confirms without asking. `--project` proposes a *project* file with
+  checks from marker files instead; see
+  [Project checks and trust](checked-flows.md#project-checks-and-trust).
+- `garuda doctor` then checks that each harness your roles use is installed
+  and logged in, and prints a fix for every problem.
+
+## Role keys
+
+| Key | What it sets |
+|---|---|
+| `harness` | Required. The runtime: `claude`, `codex`, `opencode`, `cursor`, `pi`, `goose`, `omp`, `native`, or a `runtimes:` id from your settings |
+| `model_id` | The exact model id, used as written and never matched loosely. Claude Code takes aliases (`opus`, `sonnet`, `haiku`, `fable`) or full ids; Codex takes ids such as `gpt-6.2-sol`; OpenCode, Cursor, Pi, Goose and omp take none (`role.options_unproven`) |
+| `effort` | `minimal`, `low`, `medium` or `high`. Claude Code and Codex offer `low`, `medium` and `high` |
+| `permissions` | The ceiling: `readonly`, `smart`, `auto` or `yolo` (most to least restrictive). The stricter of this and the run's own mode applies |
+| `write_policy` | `edits` (default) or `no-edits`: the role must not change the workspace, and Garuda checks afterwards |
+| `harness_mode` | The harness's own permission mode, such as `default`, `acceptEdits` or `auto` on Claude Code ([below](#a-roles-harness-mode)) |
+| `agent` | An [agent definition](../harness/agent-definitions.md) the role runs under (`profile` is the older spelling) |
+| `fallback` | Harnesses to try, in order, when the role's own cannot start ([below](#fallbacks)) |
+| `approvals.allow` | Shell commands an unattended flow step may run without you ([below](#commands-a-flow-step-may-run-without-you)) |
+| `consult` | Roles this role may ask one question each ([below](#consults)) |
+| `description` | Free text for people |
+
+Types, defaults and ranges are in [`roles`](../reference/configuration.md#roles).
+The file is strict: an unknown key or a bad value is refused with its full
+path, such as `roles.coder.effort`, before anything starts.
+
+For an external harness, Garuda sets the model, effort and mode in the
+harness (`session/set_config_option`) before the first prompt, and only on an
+adapter version where that was proven: Claude Code adapters 0.110.1 and
+0.85.0, Codex adapters 2.9.0 and 2.1.1. The harness must offer the exact id in
+that session; otherwise the run refuses with `role.model_unavailable` and
+lists the models it does offer. A role that sets none of the three can run on
+other adapter versions.
+
+## A role's harness mode
+
+An external harness has its own permission modes. `harness_mode` picks one,
+and `garuda run --role NAME --harness-mode MODE` overrides it for one run.
+Each mode needs a minimum `permissions` level; a mode above the role's
+permissions is refused before launch (`role.mode_exceeds_permissions`).
+
+| Needs | Claude Code (`claude`) | Codex (`codex`) |
+|---|---|---|
+| `readonly` (cannot write) | `default` (asks before every change), `plan` | `read-only` (asks before edits) |
+| `smart` (edits the workspace, asks for anything else) | `acceptEdits` | `workspace-write` |
+| `auto` (the agent judges what to ask) | `auto` | `agent` |
+| `yolo` (approves everything) | `bypassPermissions` | `agent-full-access` |
+
+A role that names no mode gets one from what its step may do:
+
+| The step may | Claude Code | Codex |
+|---|---|---|
+| Not edit (`no-edits`, or `permissions: readonly`) | `default` | `read-only` |
+| Edit with `permissions: smart` | `acceptEdits` | `workspace-write` |
+| Edit with `permissions: auto` or `yolo` | `auto` | `agent` |
+
+A flow step answers no approval requests, so whatever a mode asks about is
+denied: every edit in `default` or `read-only`, and in Codex `workspace-write`
+any command that needs more than its sandbox, such as a test run. That is why
+the examples give a coder `permissions: auto` and a planner or reviewer
+`harness_mode: default`. Claude Code's `plan` mode stays in plan mode: Garuda
+answers its "Approve Plan" request with "keep planning" and returns the plan.
+
+Before the first prompt, the mode the agent reports must need no more than the
+run allows, whether Garuda set it or not; otherwise the run refuses with
+`role.mode_unenforced`. OpenCode's modes need `auto`, so an OpenCode role needs
+`permissions: auto` or `yolo`. Cursor, Goose, oh-my-pi and Pi modes are not
+classified, so those roles run only under `permissions: yolo`.
+
+## Commands a flow step may run without you
+
+`approvals.allow` lists shell commands the role's harness may run in an
+unattended flow step, so a coder can run its own tests:
+
+```yaml
+roles:
+  coder:
+    harness: claude
+    model_id: sonnet
+    permissions: auto
+    approvals:
+      allow: ["python -m pytest*", "npm test", "npm run lint*"]
+```
+
+Garuda allows a request without a person only when all of these hold:
+
+- It is a shell command (ACP tool kind `execute`) whose working directory is
+  inside the step's workspace. Edits, deletes, moves, fetches and reads are
+  never allowed this way.
+- The command holds none of `;` `&` `|` `` ` `` `$` `>` `<` `\` or a line
+  break, so `python -m pytest; rm -rf ~` is denied.
+- The whole command, trimmed and with whitespace collapsed, matches one
+  pattern with shell-glob rules. `npm test` allows exactly `npm test`;
+  `python -m pytest*` also allows `python -m pytest -q tests/`.
+
+Anything else is denied, as usual for a flow step. The list holds at most 32
+distinct patterns of at most 200 characters, each starting with a literal
+program name; `allow: []` allows nothing. Only editing flow steps of ACP roles
+use it: never a no-edits step, a read-only role, a parallel group,
+`garuda run --role` or the SDK. A project file may only narrow your list
+(`config.project_widening` otherwise). Each command allowed this way is
+recorded with `decided_by: allow_list` and the pattern that matched.
+
+An allowed test runner runs code from the workspace, which the agent may have
+written during the step. Keep patterns narrow and prefer
+[`isolation: worktree`](defining-flows.md#isolation-shared-or-worktree) for
+long unattended flows.
+
+## Read-only roles run in Docker
+
+On an external harness, a role with `permissions: readonly` or
+`write_policy: no-edits` (and any no-edits step) runs only inside a Docker
+container that Garuda first proves is confined: your workspace mounted
+read-only, a small writable scratch directory, a non-root user with no
+capabilities, and no Docker socket, home directory or credentials. Install and
+log in to the harness inside an image you build, then name it in your user
+file:
+
+```yaml
+harnesses:
+  claude:
+    confinement:
+      image: my-claude-acp:latest
+      command: [claude-agent-acp]   # optional
+      mounts: [/opt/tools]          # optional; absolute paths, mounted read-only
+```
+
+Without an image, without Docker, or if the proof fails, the step refuses with
+`workspace.readonly_unenforced`; it never falls back to running on the host.
+Garuda never pulls the image. Inside the container it approves `execute`,
+`read`, `search` and `fetch` requests and denies every other kind. The
+container runs as your uid and can read every workspace file you can, so keep
+secrets out of a workspace you review this way. Without an image, use the
+guardrail shape `garuda init` proposes (`permissions: smart`,
+`harness_mode: default`).
+
+## A role's agent
+
+`agent: careful-coder` runs the role under an
+[agent definition](../harness/agent-definitions.md). On a native role it runs
+exactly as `garuda run --agent careful-coder` would. An external harness has
+its own prompt, skills and memory, so it receives only the definition's
+`model.effort`, its `permissions.mode` (combined as the stricter) and its
+appended `instructions`, as a labelled block before your first task message.
+Any other field refuses by name (`agent.field_unsupported`). The definition's
+digest is part of the role's identity on every session.
+
+## Fallbacks
+
+A role's `fallback` list is tried once, before the run starts. Garuda moves on
+from the role's harness, or an entry, only when its CLI is not installed
+(`harness.cli_missing`), you are logged out (`harness.logged_out`), its quota
+is proved exhausted (`harness.limit_reached`), or it no longer offers the
+entry's model (`role.model_unavailable`). An entry keeps the role's effort,
+permissions, write policy and agent. Once a prompt is sent there is no
+fallback. The session records which harness was planned, which ran and why.
+`fallback` is user-only: a project file may only remove entries.
+
+## Consults
+
+`consult: [planner]` lets a native role ask another role one read-only
+question mid-task through a `consult` tool. Consults work from
+`garuda run --role NAME`; flow steps do not offer the tool yet, and an ACP
+step whose role has consult targets says so once per attempt
+(`consult not offered: consult.transport_unsupported`). See
+[Let one role ask another a question](../guides/harness-and-workflows.md#4-let-one-role-ask-another-a-question)
+and the [`consults`](../reference/configuration.md#consults) limits.
+
+## Run a single task as a role
+
+```bash
+garuda run --role reviewer --no-edits -t "Review the last commit"
+garuda run --role coder --harness-mode acceptEdits -t "Fix the failing date test"
+```
+
+The role sets the runtime, model, effort and permission ceiling, as the
+matching flags would; a `--permission-mode` you pass combines with the ceiling
+and the stricter wins. With `defaults: {role: coder}`, every `garuda run` uses
+that role unless you pass `--runtime`, `--model` or `--resume … --as`. A role
+on an external harness needs the `local` workspace kind
+(`role.workspace_unsupported` otherwise). An attended run in a terminal asks
+you about each approval request; a headless one denies it. More in
+[Run a single task as a role](../guides/harness-and-workflows.md#2-run-a-single-task-as-a-role).
+
+## Check roles before a run
+
+```bash
+garuda config show
+garuda config check
+garuda config check --probe
+```
+
+- `config show` prints the effective configuration and where each value came
+  from; `--flow NAME` prints one flow, `--json` everything.
+- `config check` checks every role and fallback entry without running
+  anything: that each model, effort and mode can be set on a proven adapter.
+- `--probe` starts each external harness once, without a prompt, in an empty
+  scratch folder, sets the model, effort and mode as a launch would, and
+  reports what the installed adapter refuses. Read-only roles are not probed,
+  because they run in their Docker image. It exits `1` on any error.
+
+```text
+[ok] coder: claude haiku — claude 0.85.0 offers mode=acceptEdits, model=haiku
+[error] fast-coder: claude haiku — claude 0.85.0: role.option_missing: the agent offers no 'effort' option for model 'haiku' this session
+```
+
+## With the native harness
+
+`harness: native` runs the role on Garuda's own loop. `model_id` is a provider
+model string (for example `openrouter/deepseek/deepseek-v4-flash-0731`) and
+needs that provider's API key; a project file may set one only after
+`garuda config trust`. `effort`, `permissions` and `agent` apply exactly as the
+matching `garuda run` flags; `harness_mode` and `approvals` do not apply, and a
+read-only native role uses Garuda's read-only tool guardrail, not Docker. See
+[The Garuda harness](../harness/index.md).
+
+## Limits and gotchas
+
+- Model ids are exact. `role.model_unavailable` means the harness does not
+  offer that id on your plan; pick one from the list in the message.
+- An effort or mode the model does not offer refuses
+  (`role.option_not_applied`) rather than falling back.
+- A logged-out harness with no usable fallback refuses before anything starts
+  (`harness.logged_out`, exit 2) with the harness's login hint.
+- A reviewer must differ from the reviewed role in harness or model, and must
+  not be one of its fallbacks or consult targets
+  ([Review loops](defining-flows.md#review-loops)).
+
+## See also
+
+- [Connecting harnesses over ACP](../guides/external-harnesses.md): install and
+  log in to each harness.
+- [Configuration](configuration.md) and the
+  [Configuration reference](../reference/configuration.md#roles).
+- [CLI reference](../reference/cli.md#garuda-init): `garuda init` and
+  `garuda config`.
+- [Level 5 · Build a team of roles](../use-cases/teams.md#set-up-your-roles).
+- [Defining a flow](defining-flows.md).

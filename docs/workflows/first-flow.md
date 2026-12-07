@@ -83,7 +83,7 @@ Garuda also ships a flow called `plan-build-review` that uses the same roles,
 with the planner and reviewer as `write_policy: no-edits`. On an external
 harness that needs a Docker confinement image, which is why this example
 defines its own flow. Print any flow with `garuda config show --flow NAME`.
-The file is explained in [Roles and flows: garuda.yaml](../guides/configuration.md#roles-and-flows-garudayaml),
+Roles are explained in [Roles](roles.md) and flows in [Defining a flow](defining-flows.md),
 and every key of [`roles`](../reference/configuration.md#roles) and [`flows`](../reference/configuration.md#flows) is in the
 [Configuration reference](../reference/configuration.md).
 
@@ -185,7 +185,7 @@ says what happened. The common cases:
 | The reviewer still wants changes after the last round (`flow.review_changes_requested`) | Start a new flow, perhaps with a higher `max_rounds` |
 
 The full table, including crashes and dashboard-started flows, is in
-[Resume after an interruption or usage limit](../guides/sessions-and-flows.md#resume-after-an-interruption-or-usage-limit).
+[Recovery](recovery.md#what-to-do-when-a-flow-stops).
 
 ## Next steps
 
@@ -204,8 +204,14 @@ with a `garuda.yaml`, the exact commands and the output to expect:
 | `python-sdk` | Driving a harness from Python |
 | `dashboard-flow` | Starting and following a flow from `garuda web` |
 
-- To learn the flow model in depth, read [Sessions and flows](../guides/sessions-and-flows.md).
-- To tune roles, harness modes and approvals, see
-  [Configuration](../guides/configuration.md#roles-and-flows-garudayaml).
+- To learn the flow model in depth, read [Defining a flow](defining-flows.md)
+  and [Prompting](prompting.md).
+- To tune roles, harness modes and approvals, see [Roles](roles.md).
+- To make your tests decide, see [Checked flows](checked-flows.md); for steps
+  that run for hours, [Long-running steps](long-running-steps.md).
+- To follow, resume and recover a flow, see
+  [Run, watch and resume](run-watch-resume.md) and [Recovery](recovery.md).
+- Every workflow key is in [Configuration](configuration.md); more runnable
+  projects are in [Examples](examples.md).
 - To pick and set up other harnesses (Codex, OpenCode), see
   [External harnesses](../guides/external-harnesses.md).

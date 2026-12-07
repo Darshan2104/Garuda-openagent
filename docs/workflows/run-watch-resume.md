@@ -1,3 +1,233 @@
 # Run, watch and resume
 
-Start a flow, follow it live, and continue it after a stop.
+`garuda flow run NAME` starts a flow in your checkout and runs it in the
+foreground. `garuda flow show` follows it from any shell, `garuda flow export`
+writes its whole record, and `garuda flow resume` continues it after it
+stopped. This page covers those commands, approvals, the dashboard and how to
+stop a flow.
+
+## Quick example
+
+```bash
+garuda flow list
+garuda flow run plan-build-review -t "Add a --version flag"
+garuda flow show                      # in another shell: recent flows and their state
+garuda flow show latest
+garuda flow resume latest             # only if it stopped
+```
+
+## Run a flow
+
+```bash
+garuda flow run plan-build-review -t "Add bounded retry handling"
+garuda flow run plan-build-review -f task.md --isolation worktree --check "python -m pytest -q"
+```
+
+| Flag | Use |
+|---|---|
+| `NAME` | A flow `garuda flow list` shows: packaged, user or project |
+| `-t, --task TEXT` | The task every step receives. An empty task refuses (`task.missing`) |
+| `-f, --file PATH` | Read the task from a file |
+| `--workspace DIR` | The project (default `.`): a Git checkout with at least one commit |
+| `--check COMMAND` | An acceptance check (repeatable; Linux only). Makes the flow [checked](checked-flows.md) |
+| `--isolation MODE` | `shared` (your checkout) or `worktree` (the flow's own worktree). Default: the flow's `isolation`, else `shared` |
+
+Before its first step starts, `flow run` writes the flow's id to **stderr**:
+
+```text
+[garuda] flow 5d4e57e4-… started (watch: garuda flow show 5d4e57e4-…)
+```
+
+On stdout it prints a line per step attempt, the review result and the
+verification, then one JSON line:
+
+```text
+[garuda] plan (attempt 1): done
+[garuda] build (attempt 1): done
+[garuda] review (attempt 1): done
+[garuda] review_approved after 1 round(s) (a review, not verification)
+[garuda] verification: unavailable
+{"flow_session": "5d4e57e4-…", "state": "completed"}
+```
+
+A stopped flow prints `[garuda] flow stopped: CODE: MESSAGE` and ends with
+`"state": "stopped"` and its `code`.
+
+| Exit | Meaning |
+|---|---|
+| `0` | The flow completed |
+| `2` | Refused before the first step: unknown flow, missing role, invalid `garuda.yaml`, missing workspace |
+| `3` | The flow stopped |
+| `143` | Terminated by SIGTERM (`flow.interrupted`) |
+
+A worktree flow also prints the worktree and the `garuda sessions merge`
+command to integrate it.
+
+## Find and watch a running flow
+
+`flow show`, `flow export`, `flow resume` and `flow rollback` take the flow id,
+a unique prefix of it, the flow's name, or `latest` (the newest flow in this
+project). Lost the id? `garuda flow show` with no id lists this project's
+recent flows, newest first, with their state (`working` while the flow's
+process runs):
+
+```bash
+garuda flow show
+garuda flow show --limit 5 --json
+```
+
+While a step runs, `garuda flow show FLOW_ID` adds a `live:` line with the
+step, turn, last activity and silence state; see
+[Live status](long-running-steps.md#live-status). It takes no lease, so you
+can run it as often as you like.
+
+## Read a flow with flow show
+
+```text
+flow plan-build-review: completed
+  review of build: approved; packet coverage: complete
+  plan (attempt 1): done; outputs: plan; claude/MODEL_ID; 41.7s
+    prompt ~67 tok (265 chars); sessions 1, turns 1, tool calls 4; peak context 21000/200000 (3 reports); USD 0.0310 reported; stop end_turn
+```
+
+`flow show` prints the state, the verification and each check, the review,
+and one line per step attempt (status, outputs, harness and model, duration)
+with a measure line under each. For a stopped flow it prints
+`stopped at step STEP: CODE: MESSAGE`; when a step failed it adds the step
+session's own `cause:` (for example a harness's `harness.limit_reached`).
+`garuda sessions` lists one session per step attempt, and
+`garuda sessions show ID` prints a step's full record.
+
+### Study a flow run
+
+`garuda flow show FLOW_ID --json` prints the whole trajectory: state, stop,
+review rounds, journal, and every attempt in launch order with its role
+identity (harness, model and where it came from, effort, adapter version,
+fallback), timings, input and output artifact digests, its step session's
+outcome, approval counts and usage, plus `verification` and `checkpoints`.
+
+Each attempt's `measure` says what it cost and how much context it used:
+`prompt` (chars, estimated tokens and parts), `sessions`, `turns`,
+`tool_calls`, `usage` (the harness's own reports: peak context, `cost_usd`
+where the harness reports one; Claude does, Codex does not), `stop_reason`,
+`approval_denied` and `liveness`. Usage keeps Garuda's metered total and the
+harness's own report apart; they are never added.
+
+### Export a trajectory
+
+```bash
+garuda flow export latest --out flow.jsonl
+garuda flow export latest --out -
+```
+
+`flow export` writes the same as owner-only JSONL: one `flow` record, the
+`journal` records, each `attempt` followed by its step session's ACP `event`
+records, one `check` record per flow check and a closing `summary`. Events are
+exactly what the step session kept at your trace detail level; free text is
+redacted again on the way out.
+
+## Resume a stopped flow
+
+```bash
+garuda flow resume latest
+```
+
+`flow resume` continues a stopped flow in the workspace (or worktree) it ran
+in. It never runs a finished step again: the step that stopped runs again as a
+new attempt, from the workspace as that attempt left it, and the flow goes on.
+A checked flow resumes under its original checks. It prints the same lines as
+`flow run`, marking earlier attempts `(earlier run)`, and exits the same way.
+
+Resume refuses when it cannot continue safely: a step interrupted mid-way in a
+flow without checks (`flow.quarantined`), a flow whose own process still runs
+(`flow.resume_in_progress`), a flow started from the dashboard
+(`flow.operation_managed`), or a reviewer that still requested changes. Which
+stop allows what is in [Recovery](recovery.md).
+
+## Approvals
+
+A flow step has no one at a terminal to answer a harness's approval request:
+
+- In a flow started with `garuda flow run`, a step's requests are **denied**
+  at once, except shell commands its role's
+  [`approvals.allow`](roles.md#commands-a-flow-step-may-run-without-you)
+  list covers.
+- A step started from the dashboard in the foreground asks the dashboard; the
+  request waits there for up to 5 minutes, and no answer is a denial.
+- A background run's requests are **parked** in the session's inbox for
+  `approvals.park_timeout_sec` (default 300 seconds, 30 to 86,400; a project
+  file may only lower it), then time out as denials.
+
+Answer a parked request from any terminal or from the dashboard's Approvals
+page:
+
+```bash
+garuda approvals list SESSION_ID
+garuda approvals answer SESSION_ID APPROVAL_ID --allow
+garuda approvals answer SESSION_ID APPROVAL_ID --deny --digest DIGEST
+```
+
+The first answer wins and is recorded once. An answer is bound to that exact
+request (`--digest` refuses unless the pending request still has that digest):
+a replayed, edited, expired or late answer counts as a denial, and so does a
+change in the permission ceiling after the request.
+
+## Watch in the dashboard
+
+```bash
+garuda web --allow-workspace . --max-permission auto
+```
+
+The dashboard's Flows page lists your flows, starts one (on Linux), follows
+each step live, shows approvals and resumes a stopped dashboard flow. A flow
+started from the dashboard is resumed only from the dashboard. Flows with a
+parallel group or `isolation: worktree`, and checked flows with `retries`,
+cannot start there; the page offers the `garuda flow run` command instead. See
+[Web dashboard → Flows](../guides/web-dashboard.md#flows).
+
+## Stop a flow
+
+Press ++ctrl+c++ in the terminal running `garuda flow run`, or send it SIGTERM.
+
+- A **checked** flow cancels the step, proves its worker tree closed, records
+  a settled `flow.interrupted` stop and exits 143 on SIGTERM.
+  `garuda flow resume` reruns that step.
+- A flow **without checks** cannot prove the step's harness is gone, so the
+  interrupted step is quarantined and the flow cannot be resumed; inspect the
+  workspace and start a new flow. An interruption between two steps leaves
+  nothing quarantined.
+- A flow started from the dashboard stops when the dashboard stops; resume
+  it from its session page.
+
+`garuda sessions cancel FLOW_ID` (or `garuda recovery cancel FLOW_ID`) revokes
+a pending quota-recovery continuation of a stopped flow.
+
+## With the native harness
+
+Native steps run, show, export and resume like external ones. Their measure
+counts model calls as `turns`, and a native step's transcript (messages and tool output) is never exported; it
+contributes its record and usage only. Native permission rules decide what a
+native step may do; `approvals.allow` does not apply. See
+[The Garuda harness](../harness/index.md).
+
+## Limits and gotchas
+
+- There is no detach option: keep the terminal open, or run inside tmux
+  ([Run it under tmux](long-running-steps.md#run-it-under-tmux)).
+- A flow holds the workspace lease while it runs; another editing run in the
+  same checkout is refused. Use `isolation: worktree` to keep your checkout
+  free.
+- `flow show` reads a flow's records without their lock and repairs nothing;
+  it never changes a flow.
+
+## See also
+
+- [CLI reference](../reference/cli.md#garuda-flow-run): `flow run`,
+  [`flow show`](../reference/cli.md#garuda-flow-show),
+  [`flow export`](../reference/cli.md#garuda-flow-export),
+  [`flow resume`](../reference/cli.md#garuda-flow-resume) and
+  [`approvals`](../reference/cli.md#garuda-approvals-list).
+- [`approvals`](../reference/configuration.md#approvals) in the Configuration
+  reference.
+- [Answer an approval from another terminal or the browser](../use-cases/parallel.md#answer-an-approval-from-another-terminal-or-the-browser).
+- [Recovery](recovery.md) and [Troubleshooting](../reference/troubleshooting.md#flow-resume-and-recovery).
