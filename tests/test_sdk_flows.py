@@ -239,7 +239,8 @@ async def test_a_dropped_flow_run_keeps_running(repo, unchecked):  # noqa: F811
     flow_id = (await Flows(repo).start("pb", "ship it")).flow_id  # the FlowRun is dropped
     gc.collect()
     for _ in range(500):
-        if SessionStore().load_meta(flow_id).get("flow_state") == "completed":
+        if (SessionStore().load_meta(flow_id).get("flow_state") == "completed"
+                and not sdk_flows._RUNNING):
             break
         await asyncio.sleep(0.02)
         gc.collect()
