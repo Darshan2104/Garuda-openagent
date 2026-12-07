@@ -1,3 +1,198 @@
 # Checked flows
 
-Have Garuda verify the result with your checks before it counts as done.
+A **checked flow** ends with acceptance checks that you chose, such as your
+test suite. Garuda runs them once, after every step and review has settled,
+against the final workspace, and records a receipt for each. Only those
+checks can make a flow's result **verified**; a passing review cannot.
+
+Use a checked flow when the result must meet a bar you stand behind, when a
+flow runs unattended, or when you want a crashed or interrupted step to be
+resumable (checked flows run each step in a supervised worker).
+
+## Quick example
+
+```bash
+garuda flow run plan-build-review -t "Add a --version flag" --check "python -m pytest -q"
+```
+
+```text
+[garuda] plan (attempt 1): done
+[garuda] build (attempt 1): done
+[garuda] review (attempt 1): done
+[garuda] review_approved after 1 round(s) (a review, not verification)
+[garuda] verification: passed (user-request)
+{"flow_session": "5d4e57e4-…", "state": "completed"}
+```
+
+## Make a flow checked
+
+A flow is checked when either holds:
+
+- you pass `--check COMMAND` (repeatable) to `garuda flow run`; or
+- your `garuda.yaml`, or a project `garuda.yaml` you trusted, lists
+  `checks:`. Configured checks apply to **every** `garuda flow run` and
+  `garuda run` from then on.
+
+Checks from all sources join; an identical check runs once. A flow without any
+check has verification `unavailable`. The dashboard's `build-review` starter
+selects your authorized configured checks itself; planning starters do not.
+
+Checked flows need **Linux**. On other hosts `flow run` refuses with
+`flow.verification_unavailable` before any step starts; run the flow without
+checks and run your tests yourself.
+
+## Check entries
+
+`checks` is a list. Each entry is a shell string or a mapping:
+
+```yaml
+checks:
+  - "python -m pytest -q"
+  - {run: [npm, test], cwd: web, env: {CI: "1"}}
+  - {run: "python -m pytest -q -p no:cacheprovider", mode: docker, image: my-checks:latest}
+```
+
+| Key | Meaning |
+|---|---|
+| `run` | A shell string, or an argument list run without a shell |
+| `cwd` | A relative path inside the repository (default `.`) |
+| `env` | Variable names to strings; quote numbers (`"8080"`) |
+| `mode` | `host` (default) or `docker` |
+| `image` | For `mode: docker` only; default `python:3.12-slim`, never pulled |
+
+A `docker` check runs in a container with the workspace mounted read-only at
+`/workspace`, no network, as your user (never root), with only the check's
+`env`. Without Docker or the image, `flow run` and `flow resume` refuse before
+any step starts, so no quota is spent. Checks recognise composed launchers
+such as `uv run python -m pytest` and `poetry run python -m pytest`.
+
+## Project checks and trust
+
+To require checks for every run in a repository, put them in a project
+`garuda.yaml` at its root (or let `garuda init --project` propose them from
+marker files such as `pyproject.toml` and `package.json`), then trust it:
+
+```bash
+garuda init --project
+garuda config trust
+```
+
+Until you trust the file, runs ignore its checks and say so
+(`config.project_untrusted`). Trust covers the exact bytes; any edit needs
+trust again, and trusting needs a terminal.
+
+## Check time limits
+
+A check command may run for 900 seconds and a flow's whole check phase for
+3,600 seconds by default:
+
+```yaml
+check_limits: {timeout_sec: 7200, phase_timeout_sec: 21600}
+```
+
+`timeout_sec` (up to 4 hours) bounds one command; `phase_timeout_sec` (up to
+12 hours) bounds all checks of a checked flow together. Your file may raise
+them; a project file may only lower them. A command that runs out fails as
+timed out; a phase that runs out stops verification with
+`verification.phase_timeout`. The limits are frozen into the flow's check
+request, so `flow resume` keeps them.
+
+## What "checked" guarantees
+
+- **Who owns verification.** A check counts only when it comes from you:
+  `--check` (`user-request`), your user file (`user-config`) or a project file
+  you trusted (`trusted-project`). The verdict names that authority, for
+  example `verification: passed (user-request)`.
+- **What it ran against.** Each receipt records the exact command, the
+  candidate (the code it ran against), the exit code, timing and result. The
+  flow keeps its workspace lease until the receipts and verdict are recorded,
+  so nothing else edits the workspace in between.
+- **When it runs.** Once, after every step and review has settled. A check
+  that changes the code it checks, or depends on test setup a step changed
+  (for example pytest configuration), cannot pass.
+- **What it does not prove.** A passing check proves that command passed on
+  that candidate, not that every requirement is met.
+
+Each step of a checked flow runs in its own supervised worker under a Linux
+subreaper. That is what lets Garuda prove a step's processes are gone after a
+Ctrl-C or a crash, and resume it safely ([Recovery](recovery.md)).
+
+## Review approval is bound to the candidate
+
+A reviewer's approval is bound to the build attempt it reviewed, that
+attempt's workspace version and the reviewer's receipt. A later build is
+never treated as approved by an earlier approval, and a review that ends after
+the workspace changed is refused (`flow.review_stale_candidate`). A reviewed
+step that finished without such an approval refuses resume with
+`flow.review_unresolved`. The approval is still only a review; the checks
+decide verification.
+
+## Read the verdict
+
+```bash
+garuda flow show latest
+garuda flow show latest --json
+```
+
+```text
+flow plan-only: completed
+  verification: failed (user-request)
+    check 1: failed, host, exit 1, 0.6s: python -m pytest -q tests
+```
+
+`--json` adds `verification`: the verdict (`status`, `authority`, `code`), the
+candidate the checks ran against, and per check its `command`, `mode`,
+`status`, `exit_code`, `duration_s` and `receipt`. `coverage` says how far the
+records were proved (`committed`, `uncommitted`, `not_started`, `none` or
+`unreadable`).
+
+## What a checked flow refuses
+
+| Refusal | Why |
+|---|---|
+| `flow.verification_unavailable` | Not Linux |
+| `flow.parallel_verification_unavailable` | The flow has a parallel group |
+| `flow.retries_unsupported` | A step sets `retries`; the checked flow accounts for every attempt itself |
+| `flow.step_backstop` (quarantine) | A step ran past one hour without `limits.deadline_min` ([Step limits](long-running-steps.md#step-limits)) |
+
+## Merge a checked worktree flow
+
+A checked flow with `isolation: worktree` runs its checks against the
+worktree. When it ends, `flow run` prints the merge command:
+
+```bash
+garuda sessions merge FLOW_ID --check "python -m pytest -q"
+```
+
+It runs the checks again in Docker against the merged tree and publishes the
+integration commit without touching your checkout. A checked flow merges only
+after its own checks passed (`integration.flow_unverified` otherwise). See
+[Worktree isolation and checkpoints](long-running-steps.md#worktree-isolation-and-checkpoints).
+
+## With the native harness
+
+Flow checks run the same way whatever harness runs the steps. The native
+loop's own completion checks are separate: they judge whether a native agent
+may finish its step, while flow checks decide whether the flow's result is
+verified. See
+[Budgets and acceptance checks](../harness/budgets-and-checks.md).
+
+## Limits and gotchas
+
+- Configured `checks:` make every `garuda flow run` checked, including flows
+  with parallel groups or retries, which then refuse. Remove the key or move
+  the checks to `--check` on the runs that need them.
+- A checked step that may run longer than one hour must set
+  `limits.deadline_min`.
+- Quota recovery never runs checked flows; a checked flow waits out a Claude
+  usage limit itself ([Recovery](recovery.md#usage-limits-in-checked-flows)).
+
+## See also
+
+- [`checks`](../reference/configuration.md#checks) and
+  [`check_limits`](../reference/configuration.md#check_limits) in the
+  Configuration reference.
+- [CLI reference](../reference/cli.md#garuda-flow-run).
+- [Require checks for every run in this project](../use-cases/teams.md#require-checks-for-every-run-in-this-project).
+- [How checked flows prove the result](../how-it-works/checked-flows.md).
+- [Troubleshooting: checks and verification](../reference/troubleshooting.md#checks-and-verification).

@@ -8,6 +8,15 @@ roles or flows on a harness they already pay for: how to install and log in,
 how to name the harness and model in a role, what Garuda does and does not
 enforce on a harness, and how sessions move between runtimes.
 
+In the Workflows section this page answers one question: how to connect a
+harness so you can use it **as a workflow role** (`harness: claude` in a role
+of `garuda.yaml`), or **on its own** for a single task with
+`garuda run --runtime ID`. Either way you install and log in with the
+vendor's CLI first ([Vendor setup](#vendor-setup)), then name the harness and
+model in a role ([Name the harness and model in garuda.yaml](#name-the-harness-and-model-in-garudayaml)).
+Garuda's own loop can be a role too
+([Use the native harness as a role](#use-the-native-harness-as-a-role)).
+
 !!! abstract "At a glance"
     - You install and log in to each vendor CLI yourself. Garuda launches it but
       never reads, copies, stores, or proxies your vendor OAuth credentials.
@@ -226,8 +235,37 @@ roles:
   `garuda init --model claude=opus` proposes roles with that model.
 
 Every key and default is in the [Configuration reference](../reference/configuration.md)
-(explained in [Roles and flows: garuda.yaml](configuration.md#roles-and-flows-garudayaml));
-harness modes are in [A role's harness mode](configuration.md#a-roles-harness-mode).
+(explained in [Roles and flows: garuda.yaml](../workflows/configuration.md));
+harness modes are in [A role's harness mode](../workflows/roles.md#a-roles-harness-mode).
+
+### Use the native harness as a role
+
+A role does not have to use an external harness. `harness: native` runs that
+role's steps on Garuda's own agent loop, with its tools, permission rules,
+skills and MCP servers, next to roles on subscription harnesses:
+
+```yaml
+# ~/.agent/garuda.yaml
+version: 1
+roles:
+  scout:  {harness: native, model_id: openrouter/deepseek/deepseek-v4-flash-0731,
+           permissions: readonly, write_policy: no-edits}
+  coder:  {harness: claude, model_id: sonnet, permissions: auto}
+```
+
+- A native role calls the model provider directly, so it needs that
+  provider's API key (or a local model endpoint); the other roles keep using
+  their own logins. `model_id` is a provider model string, used exactly as
+  written.
+- A read-only native role uses Garuda's read-only tool guardrail; it needs no
+  Docker image.
+- `harness_mode`, `approvals.allow`, the silence limits and `long_run` apply
+  to external harnesses only. A native step's artifact blocks must be in its
+  final summary.
+
+See [Roles](../workflows/roles.md#with-the-native-harness),
+[Defining a flow](../workflows/defining-flows.md#with-the-native-harness) and
+[The Garuda harness](../harness/index.md).
 
 ## Run a task directly on ACP
 
@@ -242,7 +280,7 @@ which runs tools by your own OpenCode permission rules, so it needs
 `--permission-mode auto` (or a role with `permissions: auto`); a plain
 `smart` run refuses. Garuda does not classify Cursor, Goose, oh-my-pi or Pi
 modes yet, so those run only with `--permission-mode yolo`. See
-[A role's harness mode](configuration.md#a-roles-harness-mode).
+[A role's harness mode](../workflows/roles.md#a-roles-harness-mode).
 
 `--check`, `--no-edits`, `--name`, `--bg`, `--deadline-sec`, `--json`,
 `--trajectory` and `--isolation worktree` (its own Git worktree, as for a
@@ -286,7 +324,7 @@ code in `garuda sessions show`. For runs without a role,
 if an installed harness fails to start and the workspace is unchanged, Garuda
 moves the session once to `fallback_runtime` (native by default) and records
 the reason. Role runs use their [configured pre-start fallback
-chain](configuration.md#fallbacks). A startup failure in the chosen harness
+chain](../workflows/roles.md#fallbacks). A startup failure in the chosen harness
 ends the role run with the startup error.
 
 ### Read-only ACP runs
@@ -308,7 +346,7 @@ command even if its own sandbox cannot start inside Docker. Other kinds are
 denied. The decision, kind and reason appear in `garuda sessions show` and
 the trace.
 
-[Read-only external harnesses run in Docker](safety-and-workspaces.md#read-only-external-harnesses-run-in-docker).
+[Read-only external harnesses run in Docker](../workflows/roles.md#read-only-roles-run-in-docker).
 
 ## Route the initial runtime
 
@@ -480,7 +518,7 @@ export never launch a harness or query its login/quota state.
 
 ## Consult transport
 
-[Consults](sessions-and-flows.md#consults) work today for native askers, and
+[Consults](../workflows/roles.md#consults) work today for native askers, and
 an external harness can be a consult **target** (inside the Docker read-only
 confinement). For an external harness to *ask*, Garuda gives it one MCP tool
 through `session/new.mcpServers`. That is enabled only when all three of these
@@ -553,7 +591,7 @@ check it.
 A checked flow (`--check`) stops with `flow.quota_wait` too, and its own
 `garuda flow run` process waits for the reported reset and continues the flow
 under its original checks
-([Usage limits in checked flows](sessions-and-flows.md#usage-limits-in-checked-flows)).
+([Usage limits in checked flows](../workflows/recovery.md#usage-limits-in-checked-flows)).
 `garuda flow show`, `--json` and the dashboard present a quota stop as a pause,
 not a failure: the read model's `pause` is `{"kind": "quota", "reset_at",
 "rate_limit_type", "resume", "action"}` (the reset and window only when the
@@ -578,7 +616,7 @@ settles.
 peak and last `context_used`, the last `context_size`, the last reported
 `cost_usd` (cumulative, as the harness reports it) and model. Never the reports
 themselves, and at most 16 segments. A flow step attempt's `measure.usage`
-reads it (see [Study a flow run](sessions-and-flows.md#study-a-flow-run)). Claude Code
+reads it (see [Study a flow run](../workflows/run-watch-resume.md#study-a-flow-run)). Claude Code
 reports context occupancy and cost; Codex reports context occupancy only.
 
 Codex's `getAuthStatus` app-server method can return an auth token when asked.
@@ -656,7 +694,7 @@ and worked; **declared** means it is advertised but not proven here;
 Both adapters also advertise permission modes that bypass approval (Claude
 `bypassPermissions`, Codex `agent-full-access`). Garuda never selects these
 on its own; a role may name one only under `permissions: yolo`. See
-[A role's harness mode](configuration.md#a-roles-harness-mode) for every mode,
+[A role's harness mode](../workflows/roles.md#a-roles-harness-mode) for every mode,
 what it needs and the defaults.
 
 The captures are kept as redacted fixtures under `tests/fixtures/acp/`. To
@@ -767,7 +805,7 @@ opted-in check. CI doesn't set this variable or consume a subscription.
 
 - [Your first flow](../workflows/first-flow.md): run a plan → build → review flow on
   Claude Code.
-- [Configuration](configuration.md#roles-and-flows-garudayaml): roles, harness
+- [Configuration](../workflows/configuration.md): roles, harness
   modes, approvals and fallbacks in `garuda.yaml`.
 - [Level 7 · Advanced](../use-cases/advanced.md): quick recipes for installing
   harnesses and handing off sessions.

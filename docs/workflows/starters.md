@@ -1,3 +1,158 @@
 # Starters and ready-made workflows
 
-Packaged flows you can preview and run without writing YAML.
+You do not have to write a flow to use one. Garuda ships three **packaged
+flows** that run on the roles you define, and five **starters**: guided
+journeys (plan a change, build and review, ask a specialist…) that take
+structured fields, show a preview with readiness and the equivalent command,
+and run a packaged flow or a single role run for you.
+
+Use them to get a real result before you design your own flow, or to give
+people a fixed, previewable way to start common work.
+
+## Quick example
+
+```bash
+garuda starter example reconnect ~/garuda-reconnect
+cd ~/garuda-reconnect
+garuda init
+garuda starter list
+garuda starter run plan-change --goal "Add reconnect status" --source client.py --preview
+garuda starter run plan-change --goal "Add reconnect status" --source client.py
+```
+
+## Packaged flows
+
+| Flow | Steps | Changes the workspace? |
+|---|---|---|
+| `plan-only` | scout → planner | No |
+| `pair` | coder, reviewed by reviewer (up to three rounds) | Yes (the coder) |
+| `plan-build-review` | planner → coder, reviewed by reviewer, who gets the plan and the patch | Yes (the coder) |
+
+```bash
+garuda flow list
+garuda flow run plan-build-review -t "Add a --version flag"
+garuda config show --flow plan-build-review
+```
+
+They use the roles `scout`, `planner`, `coder` and `reviewer`, which you
+define (`garuda init` proposes them). Their scout, planner and reviewer steps
+are `write_policy: no-edits`, so on an external harness they need a
+[confinement image](roles.md#read-only-roles-run-in-docker); without one, copy
+the flow into your `garuda.yaml` and adjust it, as
+[Your first flow](first-flow.md) does. A flow of the same name in your file
+replaces the packaged one.
+
+## The starters
+
+| Starter | Runs | Changes files? |
+|---|---|---|
+| `ask-role` | One no-edits role run (default role: `reviewer`) | No |
+| `plan-change` | The `plan-only` flow: scout → planner | No |
+| `plan-feedback` | The `plan-only` flow, from feedback | No |
+| `build-review` | `plan-build-review` (or `pair` with a selected plan) | Yes |
+| `run-with-role` | One role run (default role: `coder`), optionally checked | Yes |
+
+A sixth starter, `run-flow`, runs any flow `garuda flow list` shows. It is not
+listed by `garuda starter list`; you reach it by its id.
+
+## Use a starter
+
+```bash
+garuda starter list
+garuda starter show build-review
+garuda starter run build-review --goal "Add reconnect status" --requirements "Cover all status transitions" --exclude "Transport rewrite" --constraints "Preserve retry behavior" --source client.py --preview
+garuda starter result FLOW_ID --json
+```
+
+- `starter list` shows each starter and whether your configuration is ready
+  for it. `starter show ID` lists the fields it takes.
+- `starter run ID --preview` shows the effective roles and permissions,
+  readiness and remedies, source digests, review policy and the exact
+  equivalent `garuda flow run` or `garuda run` command, and starts nothing.
+  Run it again without `--preview` to start.
+- `starter result ID` reads the result: for a flow, the validated artifacts;
+  for a run, its stored summary. Missing evidence stays unknown.
+
+| Field | Used by |
+|---|---|
+| `--goal` | `build-review`, `plan-change`, `run-with-role` (required) |
+| `--requirements`, `--exclude`, `--constraints` | Most starters |
+| `--feedback`, `--current`, `--desired` | `plan-feedback` |
+| `--question` | `ask-role` (required) |
+| `--source PATH` | Files or `session:NAME` sources, hashed into the request |
+| `--role` | `ask-role`, `run-with-role` |
+| `--variant pair --plan-artifact FLOW:STEP:ATTEMPT` | `build-review` from an earlier validated plan |
+| `--flow` | `run-flow` |
+| `--name`, `--bg`, `--isolation`, `--check` | Run-kind starters only |
+
+The flow starters (`plan-change`, `plan-feedback`, `build-review`) take no
+execution options: `--check`, `--name`, `--bg` and `--isolation` refuse with
+`starter.input_invalid`. For checks or a worktree, run the equivalent command
+yourself, for example
+`garuda flow run plan-build-review --isolation worktree --check "python -m pytest" --task "Add reconnect status"`.
+If trusted checks are configured, `build-review` selects them itself.
+
+## From a plan to a build
+
+A plan never starts an implementation by itself. To build from a validated
+plan, name it by its `FLOW:STEP:ATTEMPT` reference:
+
+```bash
+garuda starter run build-review --variant pair --plan-artifact FLOW_ID:plan:1
+```
+
+The full plan, with its recorded goal, requirements, exclusions and
+constraints, reaches the coder. Missing, changed or ambiguous evidence
+refuses; a brief never stands in for the plan.
+
+## Run your own flow as a starter
+
+```bash
+garuda starter run run-flow --flow plan-only --goal "Add reconnect status" --source client.py --preview
+```
+
+`--flow` takes any flow `garuda flow list` shows, including one defined by a
+project's `garuda.yaml`. The preview names the defining file and whether it
+is trusted (`flow.project_source`), and `--preview --json` adds a `pipeline`
+with each step's roles, inputs, outputs, review, limits and `long_run`.
+Repeated `--check` options join the effective checks.
+
+## In the dashboard
+
+```bash
+garuda web --read-only --allow-workspace .
+```
+
+Choose **Starters**, fill the fields, then **Preview command** and **Copy
+command**. On Linux, a write-mode dashboard
+(`garuda web --allow-workspace . --max-permission smart`) also shows **Start
+flow** when the flow is ready and fits the permission ceiling. The dashboard
+refuses flows it cannot own: a `worktree` isolation, parallel groups, and a
+`long_run` step on a native role. See
+[Web dashboard → Starters](../guides/web-dashboard.md#starters).
+
+## With the native harness
+
+Starters use whatever roles you configured, so a role with `harness: native`
+works in any of them. For native-only roles, choose the model during set-up
+with `garuda init --model native=YOUR_PROVIDER_MODEL`; no example model is
+hard-coded. See [The Garuda harness](../harness/index.md).
+
+## Limits and gotchas
+
+- `build-review` and `pair` need an independent coder and reviewer. With one
+  harness and one model, readiness reports `needs-setup` and offers remedies:
+  connect a second harness, use `run-with-role` with a check (no review), or
+  copy the flow and set `review: {independent: false}` yourself.
+- `ask-role` runs on the live workspace, not a snapshot: use an idle checkout.
+- Supplied source paths are hashed references, not proof that the agent read
+  them.
+
+## See also
+
+- [Ready-to-use workflows](../use-cases/workflows.md): the full tutorial with
+  the reconnect example.
+- [Worked example: Codex and Claude](../use-cases/codex-and-claude.md): every
+  starter on subscription logins.
+- [CLI reference](../reference/cli.md#garuda-starter-run): `garuda starter`.
+- [Defining a flow](defining-flows.md#change-a-packaged-flow).
