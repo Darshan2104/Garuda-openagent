@@ -374,10 +374,13 @@ async def test_no_summary_when_only_the_fixed_prompt_fills_the_window(strategy):
     from garuda.context.condenser import make_condenser
 
     # 98% used, past the critical fraction, but everything is the system prompt,
-    # the task and the recent turns: a summary would free nothing, so it does not
-    # run, on this turn or any later one, until older history exists.
+    # the task and the recent turns: a summary would free nothing. Microcompact
+    # may summarize once (its first); after that it waits for droppable history.
     condenser = make_condenser(strategy)
-    assert await condenser.condense(_fixed_heavy_context(recent_turns=6)) is None
+    cx = _fixed_heavy_context(recent_turns=6)
+    if strategy == "microcompact":
+        condenser._last_summary_len = len(cx.messages)
+    assert await condenser.condense(cx) is None
 
 
 @pytest.mark.parametrize("strategy", ["microcompact", "summarizing"])

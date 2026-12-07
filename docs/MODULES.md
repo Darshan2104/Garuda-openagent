@@ -415,9 +415,10 @@ more than half of a derived window and scales the summarize threshold with the
 prompt capacity when none is set; an explicit threshold above half the capacity
 is clamped there. `ContextManager` reports the window and its source on every
 `budget` event, and `output_ceiling` clamps the requested `max_tokens` to the
-reserve so prompt plus output never exceed the window. The condensers skip a
-summary when less than about 2k tokens of history lie outside the system
-prompt, task and recent turns, since it would free nothing.
+reserve so prompt plus output never exceed the window. A critical re-summary
+right after a summary needs about 2k tokens of droppable history (outside the
+system prompt, task and recent turns), so a small window whose fixed prompt
+sits past the critical mark does not summarize on every turn.
 Current inputs retain their summary header even for an empty model response.
 Archive pointers attach to untagged summaries (or after the task) and identify
 inherited message counts and source sessions.

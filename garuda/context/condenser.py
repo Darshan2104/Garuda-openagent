@@ -458,9 +458,9 @@ _CRITICAL_FRACTION = 0.92
 # A summary rebuild keeps the system prompt, the task and the recent turns, and
 # adds a summary of its own (often 500-1,500 tokens). On a small window the fixed
 # prompt alone can sit past the critical fraction, which bypasses the growth
-# guard; there a summary is only worth a model call when it drops at least this
-# much history (or a twentieth of the capacity, on a tiny one). With nothing
-# droppable at all, no summary runs at any usage.
+# guard; there a re-summary is only worth a model call when it drops at least
+# this much history (or a twentieth of the capacity, on a tiny one). The
+# summarizing strategy, which has no growth guard, needs some droppable history.
 _MIN_SUMMARIZE_GAIN_TOKENS = 2_000
 _SUMMARY_HEADER = "Conversation summary (context compacted):"
 
@@ -548,7 +548,8 @@ class MicrocompactCondenser:
         # Re-summarizing soon after a summary, only because usage is critical, has
         # to drop a real amount: otherwise a small window whose fixed prompt sits
         # past the critical fraction pays a summary call on every turn.
-        if not worth_summarizing(cx, critical=not grown and self._last_summary_len > 0):
+        if (not grown and self._last_summary_len > 0
+                and not worth_summarizing(cx, critical=True)):
             return None
         summary, inherited = await self._summarize(cx)
         rebuilt = _rebuild_with_summary(cx.messages, summary, cx.keep_recent_turns, inherited)

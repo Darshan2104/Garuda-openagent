@@ -133,11 +133,15 @@ the effective value of each.
   window at run time and clamped to half the prompt capacity, with a warning:
   `8000` on a 16k model would otherwise equal the whole 8k capacity and
   summarize on every turn.
-- A summary is skipped when less than about 2,000 tokens of history lie outside
-  the system prompt, the task and the recent turns it keeps; it would free
-  nothing. On a small window the fixed prompt can fill most of the capacity on
-  its own (the `build` agent's system prompt and tool schemas are about 6.6k
-  tokens), and a warning says so once when it passes 75%.
+- On a small window the fixed prompt can fill most of the capacity on its own
+  (the `build` agent's system prompt and tool schemas are about 6.6k tokens),
+  so usage sits past the 92% critical mark that normally lets `microcompact`
+  summarize again right away. After its first summary it then summarizes again
+  only when about 2,000 tokens of history (or a twentieth of the capacity) lie
+  outside the system prompt, the task and the recent turns, or after the usual
+  growth of eight messages; `summarizing` skips a summary that would drop no
+  history. A warning says once when the fixed prompt passes 75% of the
+  capacity.
 - Old tool output is pruned at 75% of the prompt capacity, before any
   summary. Both thresholds are fractions of the window, so they scale with it.
   Summarizing is a late guard on purpose: cache reads make a long context cheap
