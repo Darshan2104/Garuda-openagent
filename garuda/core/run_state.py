@@ -1018,6 +1018,7 @@ async def prepare_run(
             max_turns=config.max_turns,
             started_at=started_at,
             deadline_at=deadline_at,
+            no_tool_stop_after=max(0, int(config.no_tool_stop_after)),
         ),
         memo=memo,
         ledger=ledger,
@@ -1036,6 +1037,7 @@ async def prepare_run(
         # which only exist once the run is assembled — and passing a callable keeps
         # garuda/context from having to import garuda/core to read them.
         context.set_state_provider(run_state.render_state_card)
+    _bind_repeat_guard(run_state, config, events, memo)
     if hooks.reminders.rules:
         from garuda.plugins.reminders import bind_reminders
 
@@ -1048,3 +1050,27 @@ async def prepare_run(
     if consult_context is not None:
         run_state_ref.append(run_state)  # the quiesce check and the source turn read it
     return run_state
+
+
+def _bind_repeat_guard(run_state, config, events, memo) -> None:
+    """Share one repeat guard between the runner (block) and steering (steer, stop)."""
+    from garuda.core.repeat_guard import RepeatFailureGuard
+
+    steer = max(0, int(config.repeat_failure_steer_after))
+    block = max(0, int(config.repeat_failure_block_after))
+    stop = max(0, int(config.repeat_failure_stop_after))
+    if not (steer or block):
+        return
+    guard = RepeatFailureGuard(
+        steer_after=steer,
+        block_after=block,
+        # Nothing to count toward a stop when nothing is ever blocked.
+        stop_after=stop if block else 0,
+        queue=run_state.steering.queue,
+        emit=lambda payload: events.append(EventType.REPEATED_FAILURE, payload),
+        volatile=lambda: memo.filesystem_is_volatile,
+        # The completion gate owns rejected submissions; never block one.
+        exempt=frozenset({"task_complete", getattr(run_state.terminal, "tool_name", "task_complete")}),
+    )
+    run_state.runner.repeat_guard = guard
+    run_state.steering.repeat_guard = guard
