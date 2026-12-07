@@ -1005,6 +1005,22 @@ also reads as no findings. `verdict: changes` still needs at least one real
 finding, and a "none" line beside findings is refused. A review that does not
 parse stops the flow with `flow.review_invalid`.
 
+The reviewer also lists the task's requirements before its findings, one
+`- R1 met|unmet|unverified: requirement; evidence` line each, under
+`requirements:` (`- R1: met - ...` or a status given last also read, and a
+`- none` line is skipped). `verdict: changes` with an `unmet` requirement needs
+no other finding. With `review.gate: strict` (the default) severity is derived
+from explicit signals, not taken from the label: an `unmet` requirement, or a
+`minor`/`nit` finding that cites one or itself states that a check fails ("the
+speed test fails at 1632x") or that a stated requirement is not met, turns the
+review into changes. A finding that only mentions tests, failure paths or the
+spec, or suggests a test, is left alone, and so is a structured finding's
+`verification`. An `unverified` requirement does not block: the acceptance
+checks still run after review. The coder receives each blocking item as a
+`major` finding that says what blocked it. The history records the reviewer's
+own verdict, what the gate raised, and the gated severity of structured
+findings. `gate: labels` trusts the labels as before.
+
 A `blocker` or `major` finding means changes are requested, and only the
 reviewed step runs again, with the findings, before the reviewer looks
 again. `max_rounds: 2` means at most three coder/reviewer rounds. The flow

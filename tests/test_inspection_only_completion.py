@@ -55,7 +55,8 @@ async def _verify(commands, latest=None, mode="interactive", env=None):
 
 # --- the verifier rule -------------------------------------------------------
 
-FAILED_COMPILE = {"command": "tbx 'coqc /workspace/plus_comm.v'", "failed": True}
+FAILED_COMPILE = {"command": "tbx 'coqc /workspace/plus_comm.v'", "failed": True,
+                                       "edited_after": False}
 
 
 async def test_inspection_only_evidence_after_a_failed_execution_is_rejected():
@@ -130,9 +131,11 @@ def test_latest_execution_is_the_newest_discriminating_bash_command():
     _bash(events, "2", "which coqc", True)                 # inspection: ignored
     _bash(events, "3", "ls /usr/bin/coqc*", True)          # inspection: ignored
     _bash(events, "4", "rm -rf /", True, permission_denied=True)  # never ran: ignored
-    assert latest_execution(events) == {"command": "tbx 'coqc /workspace/plus_comm.v'", "failed": True}
+    assert latest_execution(events) == {"command": "tbx 'coqc /workspace/plus_comm.v'", "failed": True,
+                                       "edited_after": False}
     _bash(events, "5", "tbx 'coqc /workspace/plus_comm.v'", False)
-    assert latest_execution(events) == {"command": "tbx 'coqc /workspace/plus_comm.v'", "failed": False}
+    assert latest_execution(events) == {"command": "tbx 'coqc /workspace/plus_comm.v'", "failed": False,
+                                       "edited_after": False}
 
 
 # --- end to end through the native loop -----------------------------------------

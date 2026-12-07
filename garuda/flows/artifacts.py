@@ -95,6 +95,21 @@ PATCH_SUMMARY = ("The patch block is a short summary of your change, not a diff:
                  "changed and why, the files you touched, and anything the next step should "
                  "know. Do not paste a diff; Garuda attaches the real diff it computes from "
                  "the workspace.")
+#: What a ``plan`` block holds (#988): the task's requirements as a numbered
+#: ledger, facts kept apart from estimates, justified scope cuts, open questions.
+PLAN_RULES = ("Start the plan with `requirements:`, one line per requirement the task (and "
+              "any file it names) states, numbered R1, R2, ... in the task's own words. Mark "
+              "what you checked as verified and every other value, cause or expected result "
+              "as an estimate for later steps to re-derive. A scope cut (\"do not change X\") "
+              "quotes the task text that allows it. End with `uncertainties:`: open questions, "
+              "judgement calls and conflicting evidence that later steps must resolve.")
+#: What a ``patch`` block also reports (#988): every requirement's status from a
+#: check run after the last edit, and what became of the plan's uncertainties.
+PATCH_REPORT = ("Also list each requirement (the plan's R1, R2, ... or your own from the task) "
+                "as met, unmet or unverified with the check that shows it, run after your last "
+                "edit, and say how you resolved each uncertainty and where you departed from "
+                "the plan. When answering review findings, fix each one's cause wherever it "
+                "occurs, then re-run every check, not only the one named.")
 #: An opening (group 1: its attributes) or closing envelope tag.
 _TAG = re.compile(r"<garuda-artifact(\s[^<>]*)?>|</garuda-artifact\s*>")
 _TYPE = re.compile(r'\btype\s*=\s*"([a-z]+)"')
@@ -178,8 +193,10 @@ def instructions(outputs: list[str]) -> str:
     lines += [f'<garuda-artifact type="{t}">\n...your {t}{what.get(t, "")}...\n</garuda-artifact>'
               for t in outputs]
     lines.append("Only these blocks are passed on; any text outside them is not.")
+    if "plan" in outputs:
+        lines.append(PLAN_RULES)
     if "patch" in outputs:
-        lines.append(PATCH_SUMMARY)
+        lines += [PATCH_SUMMARY, PATCH_REPORT]
     if "review" in outputs:
         from garuda.flows.review import FORMAT
 
