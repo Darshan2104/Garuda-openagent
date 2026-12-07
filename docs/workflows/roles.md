@@ -162,7 +162,7 @@ Anything else is denied, as usual for a flow step. The list holds at most 32
 distinct patterns of at most 200 characters, each starting with a literal
 program name; `allow: []` allows nothing. Only editing flow steps of ACP roles
 use it: never a no-edits step, a read-only role, a parallel group,
-`garuda run --role` or the SDK. A project file may only narrow your list
+`garuda run --role NAME` or the SDK. A project file may only narrow your list
 (`config.project_widening` otherwise). Each command allowed this way is
 recorded with `decided_by: allow_list` and the pattern that matched.
 
