@@ -21,6 +21,7 @@ from garuda.context.manager import ContextManager
 from garuda.context.shaper import DEFAULT_MAX_OUTPUT_BYTES, shape_observation_evidence
 from garuda.context.state_card import WorkingState
 from garuda.core.action_memo import ActionMemo
+from garuda.core.buffer import DEFAULT_THRESHOLD_BYTES, stub_saves_space
 from garuda.core.events import EventStore, EventType
 from garuda.core.evidence import is_discriminating
 from garuda.core.metrics import RunMetrics, stopwatch
@@ -78,7 +79,12 @@ def _explicit_read_window(call: ToolCall) -> bool:
     if call.name != "read_file":
         return False
     args = call.arguments or {}
-    return any(args.get(key) not in (None, False) for key in ("offset", "limit", "tail"))
+    # Identity, not `in (None, False)`: 0 == False, so `offset=0` -- an explicit
+    # "from the top" -- would otherwise read as no window at all.
+    return any(
+        args.get(key) is not None and args.get(key) is not False
+        for key in ("offset", "limit", "tail")
+    )
 
 
 def _missing_required_arguments(tool, arguments) -> str | None:
@@ -588,13 +594,16 @@ class ToolRunner:
             # stub or a paging footer told it to. Spilling it again would make it
             # page a page, so an explicit window may sit inline at up to
             # READ_WINDOW_CEILING_FACTOR x the usual ceiling, still adaptive.
+            # A buffer_threshold_bytes lowered below its default is the user's
+            # hard ceiling on inline output and caps the window too.
             base = min(buffer.threshold_bytes, self.context.output_budget(is_error)) \
                 if buffer is not None else self.context.output_budget(is_error)
             ceiling = getattr(self.context, "max_output_bytes", DEFAULT_MAX_OUTPUT_BYTES)
             base_ceiling = min(buffer.threshold_bytes, ceiling) if buffer is not None else ceiling
-            budget = max(base, self.context.output_budget(
-                is_error, ceiling=base_ceiling * READ_WINDOW_CEILING_FACTOR,
-            ))
+            window_ceiling = base_ceiling * READ_WINDOW_CEILING_FACTOR
+            if buffer is not None and buffer.threshold_bytes < DEFAULT_THRESHOLD_BYTES:
+                window_ceiling = min(window_ceiling, buffer.threshold_bytes)
+            budget = max(base, self.context.output_budget(is_error, ceiling=window_ceiling))
         else:
             budget = self.context.output_budget(is_error)
         from garuda.core.artifact_read_model import (
@@ -690,12 +699,16 @@ class ToolRunner:
         threshold = budget if window else (
             min(buffer.threshold_bytes, budget) if buffer is not None else budget
         )
+        # Short, provider-agnostic id (some providers' tool_call ids are ~1KB).
+        buffer_id = "buf_" + hashlib.sha1(call.id.encode("utf-8")).hexdigest()[:10]
         if buffer is not None and content and buffer.exceeds(content, threshold):
+            if not stub_saves_space(content, buffer_id, tool_name=call.name, is_error=is_error):
+                # A pressure-shrunk threshold can sit below the stub's own size;
+                # the whole body then costs less inline than its pointer would.
+                return exact_inline()
             try:
                 from garuda.core.buffer import format_buffer_stub
 
-                # Short, provider-agnostic id (some providers' tool_call ids are ~1KB).
-                buffer_id = "buf_" + hashlib.sha1(call.id.encode("utf-8")).hexdigest()[:10]
                 ref = buffer.store(
                     buffer_id, content, tool_name=call.name, is_error=is_error,
                     capture=source, producer_session_id=self.ctx.session_id,

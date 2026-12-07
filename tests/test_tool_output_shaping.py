@@ -124,7 +124,7 @@ def test_inline_ceiling_defaults_agree():
     assert AgentProfile.max_output_bytes == DEFAULT_MAX_OUTPUT_BYTES
 
 
-async def _read(tmp_path: Path, arguments: dict) -> str:
+async def _read(tmp_path: Path, arguments: dict, **config) -> str:
     result = await DefaultAgent().run(
         task="read",
         model=ScriptModel(responses=[
@@ -134,7 +134,7 @@ async def _read(tmp_path: Path, arguments: dict) -> str:
                 ToolCall(id="done", name="task_complete", arguments={"summary": "Read it."})]),
         ]),
         env=LocalEnvironment(workspace_root=tmp_path), tools=default_tools(),
-        config=AgentConfig(max_turns=4, enable_verifier=False),
+        config=AgentConfig(max_turns=4, enable_verifier=False, **config),
     )
     return next(m for m in result.messages if m.role == Role.TOOL and m.name == "read_file").content
 
@@ -310,3 +310,122 @@ async def test_repeat_read_in_a_run_returns_the_pointer(tmp_path: Path):
     reads = [m for m in result.messages if m.role == Role.TOOL and m.name == "read_file"]
     assert "print('hello')" in reads[0].content
     assert reads[1].content.startswith("[unchanged]") and "print('hello')" not in reads[1].content
+
+
+# --- 5. review follow-ups ---------------------------------------------------------
+
+
+def test_clipped_preview_reports_every_omitted_char_and_its_range():
+    wide = "\n".join(f"{i:02d}" + "x" * 10_000 for i in range(40))
+    preview = make_preview(wide, buffer_id="buf_w")
+    marker = next(line for line in preview.splitlines() if "omitted" in line)
+    start = int(marker.split("start_char=")[1].split(",")[0])
+    end = int(marker.split("end_char=")[1].split(")")[0])
+    assert f"{end - start} of {len(wide)} chars omitted" in marker
+    assert end - start > 0.9 * len(wide)  # the truth: nearly everything is missing
+    assert "of 40)" in marker
+    head, _, tail = preview.partition(f"\n{marker}\n")
+    assert head + wide[start:end] + tail == wide  # the named range is exactly the gap
+
+
+def test_spill_is_skipped_when_the_stub_would_outgrow_the_output(tmp_path: Path):
+    from garuda.core.buffer import stub_saves_space
+
+    # A pressure-shrunk threshold (2 KB) below a 32-line, ~2.5 KB output.
+    small = "\n".join(f"line {i:02d} " + "z" * 70 for i in range(32))
+    assert 2048 < len(small) < PREVIEW_MAX_CHARS
+    stub = format_buffer_stub(ToolOutputBuffer("s", root=tmp_path / "b").store("buf_s", small))
+    assert len(stub) > len(small)  # what the old path put in context
+    assert not stub_saves_space(small, "buf_s")
+    assert stub_saves_space(_numbered(2000), "buf_s")
+
+
+async def test_small_output_over_a_tiny_threshold_stays_inline(tmp_path: Path):
+    (tmp_path / "small.py").write_text("\n".join(f"# {i:02d} " + "z" * 70 for i in range(30)) + "\n")
+    content = await _read(tmp_path, {"path": "small.py"}, buffer_threshold_bytes=2048)
+    assert len(content.encode()) > 2048
+    assert not content.startswith("[buffer:") and "# 29 " in content
+
+
+async def test_lowered_buffer_threshold_caps_explicit_read_windows(tmp_path: Path):
+    _source_file(tmp_path, 1500)
+    content = await _read(tmp_path, {"path": "mod.py", "limit": 100}, buffer_threshold_bytes=4096)
+    assert content.startswith("[buffer:")  # ~6.4 KB window, over the user's 4 KB
+
+
+def test_offset_zero_is_an_explicit_read_window():
+    from garuda.core.tool_runner import _explicit_read_window
+
+    assert _explicit_read_window(ToolCall(id="a", name="read_file", arguments={"path": "x", "offset": 0}))
+    assert not _explicit_read_window(ToolCall(id="b", name="read_file", arguments={"path": "x"}))
+    assert not _explicit_read_window(
+        ToolCall(id="c", name="read_file", arguments={"path": "x", "tail": False, "offset": None}))
+
+
+def _transcript_with_pointer(content: str) -> tuple[ContextManager, str]:
+    context = _transcript_with_first_read(content)
+    memo = ActionMemo()
+    signature, _ = memo.observe(_read_call("first"))
+    memo.record(_read_call("first"), signature, content, False)
+    signature, _ = memo.observe(_read_call("again"))
+    hit = memo.lookup_result(_read_call("again"), signature, in_context=context.holds_tool_result)
+    context.append(Message(role=Role.ASSISTANT, content="", tool_calls=[_read_call("again")]))
+    context.append(Message(role=Role.TOOL, content=hit.content, name="read_file", tool_call_id="again"))
+    return context, hit.content
+
+
+def _later_turns(context: ContextManager, n: int = 2) -> None:
+    for i in range(n):
+        call = ToolCall(id=f"t{i}", name="think", arguments={})
+        context.append(Message(role=Role.ASSISTANT, content="", tool_calls=[call]))
+        context.append(Message(role=Role.TOOL, content="ok", name="think", tool_call_id=f"t{i}"))
+
+
+def _pointer(messages: list[Message]) -> Message:
+    return next(m for m in messages if m.role == Role.TOOL and m.tool_call_id == "again")
+
+
+def test_pointer_is_retired_when_microcompact_prunes_its_target():
+    context, live = _transcript_with_pointer("1\tprint('hello')\n" * 300)
+    assert "still in the conversation above" in live
+    _later_turns(context)
+    # Default-sized threshold: the ~200-char pointer is itself never pruned.
+    assert microcompact_messages(context._messages, keep_recent_turns=1, prune_min_chars=500) >= 1
+    pointer = _pointer(context._messages).content
+    assert pointer.startswith("[unchanged] Identical ")  # prefix other code keys on
+    assert "still in the conversation above" not in pointer
+    assert "no longer above" in pointer and "Re-run" in pointer
+
+
+def test_pointer_is_kept_while_its_target_survives_a_prune():
+    content = "1\tprint('hello')\n" * 300
+    context = ContextManager(model=None)
+    context.seed([Message(role=Role.SYSTEM, content="sys"), Message(role=Role.USER, content="task")])
+    bulky = ToolCall(id="old", name="bash", arguments={"command": "make"})
+    context.append(Message(role=Role.ASSISTANT, content="", tool_calls=[bulky]))
+    context.append(Message(role=Role.TOOL, content="log\n" * 500, name="bash", tool_call_id="old"))
+    context.append(Message(role=Role.ASSISTANT, content="", tool_calls=[_read_call("first")]))
+    context.append(Message(role=Role.TOOL, content=content, name="read_file", tool_call_id="first"))
+    memo = ActionMemo()
+    signature, _ = memo.observe(_read_call("first"))
+    memo.record(_read_call("first"), signature, content, False)
+    signature, _ = memo.observe(_read_call("again"))
+    live = memo.lookup_result(_read_call("again"), signature, in_context=context.holds_tool_result).content
+    context.append(Message(role=Role.ASSISTANT, content="", tool_calls=[_read_call("again")]))
+    context.append(Message(role=Role.TOOL, content=live, name="read_file", tool_call_id="again"))
+    _later_turns(context)
+    # Only the old build log falls outside the window; the read itself is recent.
+    assert microcompact_messages(context._messages, keep_recent_turns=4, prune_min_chars=10) == 1
+    assert context.holds_tool_result("first", content)
+    assert _pointer(context._messages).content == live
+
+
+def test_pointer_is_retired_when_summarization_drops_its_target():
+    from garuda.context.condenser import _rebuild_with_summary
+
+    context, _ = _transcript_with_pointer("1\tprint('hello')\n" * 300)
+    # Keep the pointer's own turn, drop the first read into the summary.
+    rebuilt = _rebuild_with_summary(context._messages, "summary", keep_recent_turns=1)
+    pointer = _pointer(rebuilt).content
+    assert all(m.tool_call_id != "first" for m in rebuilt)
+    assert pointer.startswith("[unchanged] Identical ") and "no longer above" in pointer
