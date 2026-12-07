@@ -276,10 +276,11 @@ async def test_lazy_target_records_memo_ledger_and_events(tmp_path):
     runner = _runner(tmp_path, [ReadFileTool(), WriteFileTool()])
     await _dispatch(runner, "read_file", {"path": "a.txt"}, "first")
     repeated = await _dispatch(runner, "read_file", {"path": "a.txt"}, "repeat")
-    assert "[cached]" in repeated.content
+    # The first result is still live above, so the hit is a pointer to it.
+    assert "[unchanged]" in repeated.content and "initial" not in repeated.content
     await _dispatch(runner, "write_file", {"path": "a.txt", "content": "changed"}, "write")
     fresh = await _dispatch(runner, "read_file", {"path": "a.txt"}, "fresh")
-    assert "changed" in fresh.content and "[cached]" not in fresh.content
+    assert "changed" in fresh.content and "[unchanged]" not in fresh.content
     assert runner.ledger.files_written == {"a.txt"}
     calls = [event["payload"]["name"] for event in runner.events.get_all()
              if event["type"] == EventType.TOOL_CALL.value]

@@ -7,9 +7,20 @@ happens when there is no buffer, or when storing to it failed.
 
 from dataclasses import dataclass
 
-# Ceiling on one tool result in the context window. 30 KiB, shared by every caller
-# that used to redeclare the literal, so the cap can be reasoned about in one place.
-DEFAULT_MAX_OUTPUT_BYTES = 30_720
+# Ceiling on one tool result in the context window, shared by every caller that
+# used to redeclare the literal, so the cap can be reasoned about in one place.
+#
+# 16 KiB (was 30 KiB). Measured over 3,516 tool results in 443 agent steps: p50
+# 659 chars, p90 5,950, p99 23,423. Only ~2.4% of results exceed 16k, but the top
+# 5% hold 41% of all result chars, and the largest are whole-file reads (`cat` of
+# whole files is 26% of all chars and 40% of the top-5% chars). Every result
+# stays in the window and is re-sent on each later call, so those few dominate.
+# Above the ceiling the full body is spilled to the session buffer (lossless) with
+# a head+tail preview, so lowering it costs a ranged read-back at worst. Below
+# ~8k the measured read-back rate eats most of the saving; 16k keeps an ordinary
+# ~300-line source window inline. Explicit read_file windows get twice this (see
+# ToolRunner._shape_or_buffer).
+DEFAULT_MAX_OUTPUT_BYTES = 16_384
 
 # Errors are truncated tail-heavy on purpose: a traceback's exception line, a
 # compiler's error summary, and pytest's failure block are all at the *end* of the

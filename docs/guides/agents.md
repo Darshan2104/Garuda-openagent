@@ -100,7 +100,7 @@ the effective value of each.
 | Permissions | `permissions.mode` | `readonly`, `smart`, `auto` or `yolo` |
 | | `permissions.rules.tools`, `.paths`, `.bash` | Allow, ask and deny rules |
 | Context | `context.max_tokens`, `context.summarize_after_tokens`, `context.reserved_output_tokens`, `context.safety_margin_tokens` | The context budget |
-| | `context.max_tool_output_bytes`, `context.min_tool_output_bytes` | Tool output size |
+| | `context.max_tool_output_bytes`, `context.min_tool_output_bytes` | Tool output size (defaults 16384 and 2048 bytes; larger output is spilled to the session buffer) |
 | | `context.condenser` | `microcompact`, `recent_window` or `summarizing` |
 | | `context.request_preflight`, `context.adaptive_output`, `context.working_state_card`, `context.three_step_summary` | Context management switches |
 | Limits | `limits.max_turns`, `limits.deadline_sec` | Turn and wall-clock budgets |

@@ -42,6 +42,13 @@ logger = logging.getLogger(__name__)
 # longer steering, and repeating it just spends the turn budget.
 CONTRACT_REJECT_LIMIT = 3
 
+# Ceiling on rejection feedback put into the conversation. A failed verification
+# command's feedback carries its whole stdout/stderr, and it comes back on every
+# rejected attempt. Above this the full text goes to the session buffer and the
+# message carries the buffer stub: a few head lines (which command failed) and a
+# long tail (the failure summary), with a pointer to page the rest.
+REJECTION_FEEDBACK_MAX_BYTES = 6_144
+
 #: Tools whose successful call edits workspace files: an edit after the run's latest
 #: execution-class check leaves that check describing an older workspace (#988).
 EDIT_TOOLS = frozenset(WRITE_TOOLS) | {"python_codemod"}
@@ -366,16 +373,46 @@ class CompletionGate:
         return True
 
     def _reject(self, call: ToolCall, feedback: str) -> None:
+        content, metadata = self._bounded_feedback(call, feedback)
         self.context.append(
             Message(
                 role=Role.TOOL,
-                content=feedback,
+                content=content,
                 name="task_complete",
                 tool_call_id=call.id,
+                metadata=metadata,
             )
         )
         # The call is answered, so the queued notes now have a valid position.
         self._flush_deferred()
+
+    def _bounded_feedback(self, call: ToolCall, feedback: str) -> tuple[str, dict]:
+        """Cap rejection feedback, keeping the full text retrievable in the buffer."""
+        size = len(feedback.encode("utf-8"))
+        if size <= REJECTION_FEEDBACK_MAX_BYTES:
+            return feedback, {}
+        budget = getattr(self.context, "output_budget", None)
+        limit = min(REJECTION_FEEDBACK_MAX_BYTES, budget(is_error=True)) if budget else \
+            REJECTION_FEEDBACK_MAX_BYTES
+        buffer = getattr(self.context, "buffer", None)
+        if buffer is not None:
+            import hashlib
+
+            from garuda.core.buffer import format_buffer_stub
+
+            seed = f"task_complete:{call.id}:{self.gate.rejections}"
+            buffer_id = "buf_" + hashlib.sha1(seed.encode("utf-8")).hexdigest()[:10]
+            try:
+                ref = buffer.store(
+                    buffer_id, feedback, tool_name="task_complete", is_error=True,
+                    producer_session_id=buffer.session_id,
+                )
+                return format_buffer_stub(ref), {"artifact_capture": ref.artifact}
+            except Exception:
+                logger.warning("Buffer store failed for rejection feedback", exc_info=True)
+        from garuda.context.shaper import shape_observation
+
+        return shape_observation(feedback, limit, is_error=True), {}
 
     def flush_notes(self) -> None:
         """Append any queued notes once the caller has closed the transcript.
