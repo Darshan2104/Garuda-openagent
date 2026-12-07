@@ -13,6 +13,7 @@ from garuda.tools.edit import EditTool
 from garuda.tools.files import WriteFileTool
 from garuda.tools.multi_edit import MultiEditTool
 from garuda.tools.protocol import ToolContext
+from garuda.types import ExecResult
 from garuda.workspace.docker import DockerEnvironment
 from garuda.workspace.local import LocalEnvironment
 from garuda.workspace.remote import RemoteEnvironment
@@ -215,6 +216,9 @@ async def test_container_upload_cleans_host_staging_file(tmp_path, monkeypatch, 
 
     launch = AsyncMock(side_effect=launch_copy)
     monkeypatch.setattr("asyncio.create_subprocess_exec", launch)
+    # The parent directory is created in the container first (docker cp does not).
+    made = AsyncMock(return_value=ExecResult(stdout="", stderr="", exit_code=0, duration_ms=0))
+    monkeypatch.setattr(env, "_exec_argv", made)
     if failure == "success":
         await env.write_file("keep.txt", "payload\n")
     else:
@@ -223,5 +227,6 @@ async def test_container_upload_cleans_host_staging_file(tmp_path, monkeypatch, 
         with pytest.raises(error):
             await env.write_file("keep.txt", "\ud800" if failure == "encoding" else "payload\n")
     assert list(tmp_path.iterdir()) == []
+    made.assert_awaited_once_with(["mkdir", "-p", "--", "/workspace"])
     if failure == "encoding":
         launch.assert_not_awaited()

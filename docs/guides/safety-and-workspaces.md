@@ -200,6 +200,24 @@ garuda run --workspace /srv/project --workspace-kind remote --docker-host ssh://
 - A Docker daemon is a privileged control surface. Use only a daemon and an
   SSH or TLS setup you trust.
 
+## Attached container workspace
+
+The `container` kind runs every native tool inside a container that is
+already running, and never creates, stops or removes it:
+
+```bash
+garuda run --workspace-kind container --container my-dev --container-workdir /app -t "Run the tests"
+```
+
+- It is not a sandbox: the agent gets the container's own mounts, network and
+  user. `--no-network` and the Docker limits do not apply.
+- The host `--workspace` only anchors the session; no session diff is
+  attributed, and host acceptance checks are refused.
+- After a hard kill, the lease stays held until the container is stopped or
+  restarted, or you check `docker top` for leftover commands and remove the
+  executor record the refusal names. Garuda never suggests removing the
+  container. See [the use case](../use-cases/change-code.md#work-inside-a-container-that-is-already-running).
+
 ## Git worktrees: a separate checkout, not confinement
 
 `--workspace-kind` chooses where commands run. `--isolation` chooses which

@@ -257,7 +257,10 @@ def _unsupported_backend(env: Environment) -> str | None:
     backend = getattr(env, "backend", None)
     if backend == "bwrap":
         return BWRAP_UNSUPPORTED
-    return None
+    # An environment that knows it cannot host one says why (an attached
+    # container without python3, which the launcher and reaper need).
+    reason = getattr(env, "background_unsupported", None)
+    return reason if isinstance(reason, str) and reason else None
 
 
 def _kill_process_group(pid: str, signal_name: str) -> str:
