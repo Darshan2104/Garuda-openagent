@@ -9,7 +9,9 @@ Two mechanisms, deliberately separated by safety:
 
 * **Memo** — for tools that cannot change the workspace, return the earlier
   observation instead of executing again. Any mutating call invalidates the
-  whole memo, so a cached read can never outlive the state it described.
+  whole memo, so a cached read can never outlive the state it described. While
+  the earlier result is still intact in the live window, the hit is a short
+  "unchanged, see above" pointer rather than a second copy of the same bytes.
 * **Repetition counter** — for *every* tool, count how often each exact
   signature has been issued across the session and steer the model once a call
   keeps coming back. Mutating calls are never served from cache; re-running them
@@ -33,6 +35,7 @@ has already invalidated, and the cost of being wrong is not symmetric.
 
 import json
 import logging
+from collections.abc import Callable
 from copy import deepcopy
 from dataclasses import dataclass, field
 
@@ -110,6 +113,19 @@ CACHE_HIT_SUFFIX = (
 )
 
 
+# A memo hit whose first result is still in the live window, unchanged, gets this
+# pointer instead of a second copy: serving the cache saves the execution, and
+# this saves the tokens. When the earlier result was pruned, summarized or
+# rewritten the full content is served again, since "above" would point at nothing.
+UNCHANGED_STUB = (
+    "[unchanged] Identical {tool} call already made at step {first}{ref}; the workspace "
+    "has not been modified since, and that full result is still in the conversation "
+    "above. Use it instead of re-reading."
+)
+# Provider tool-call ids can run to ~1 KB; only short ones are worth quoting.
+_MAX_QUOTED_CALL_ID = 64
+
+
 def call_signature(call: ToolCall) -> str:
     try:
         args = json.dumps(call.arguments, sort_keys=True, default=str)
@@ -138,6 +154,10 @@ class _Entry:
     is_error: bool
     first_step: int
     artifact_capture: dict | None = None
+    # The call whose TOOL message carries this result, and the exact text it
+    # carries, so a later hit can check that message is still live and intact.
+    tool_call_id: str = ""
+    delivered: str | None = None
 
 
 @dataclass
@@ -178,8 +198,18 @@ class ActionMemo:
         result = self.lookup_result(call, signature)
         return (result.content, result.is_error) if result is not None else None
 
-    def lookup_result(self, call: ToolCall, signature: str) -> ToolResult | None:
-        """Return cached content with its bounded capture evidence, if eligible."""
+    def lookup_result(
+        self,
+        call: ToolCall,
+        signature: str,
+        in_context: Callable[[str, str], bool] | None = None,
+    ) -> ToolResult | None:
+        """Return cached content with its bounded capture evidence, if eligible.
+
+        ``in_context(tool_call_id, content)`` reports whether the earlier result
+        is still present, in full, in the live window. When it is, the hit is a
+        short pointer to it instead of a second copy of the same bytes.
+        """
         if call.name not in CACHEABLE_TOOLS:
             return None
         if call.name == "read_file" and (call.arguments or {}).get("outline", False) is not False:
@@ -198,12 +228,31 @@ class ActionMemo:
         if entry is None:
             return None
         self.hits += 1
+        metadata = ({"artifact_capture": deepcopy(entry.artifact_capture)}
+                    if entry.artifact_capture is not None else {})
+        delivered = entry.content if entry.delivered is None else entry.delivered
+        if in_context is not None and entry.tool_call_id:
+            try:
+                live = in_context(entry.tool_call_id, delivered)
+            except Exception:
+                logger.debug("Memo context probe failed", exc_info=True)
+                live = False
+            if live:
+                ref = (f" (call {entry.tool_call_id})"
+                       if len(entry.tool_call_id) <= _MAX_QUOTED_CALL_ID else "")
+                return ToolResult(
+                    tool_call_id=call.id,
+                    content=UNCHANGED_STUB.format(tool=call.name, first=entry.first_step, ref=ref),
+                    is_error=entry.is_error,
+                    metadata=metadata,
+                )
+        content = entry.content + CACHE_HIT_SUFFIX.format(first=entry.first_step)
+        if in_context is not None:
+            # This copy becomes the live one: a later repeat can point back at it.
+            entry.tool_call_id = call.id
+            entry.delivered = content
         return ToolResult(
-            tool_call_id=call.id,
-            content=entry.content + CACHE_HIT_SUFFIX.format(first=entry.first_step),
-            is_error=entry.is_error,
-            metadata={"artifact_capture": deepcopy(entry.artifact_capture)}
-                if entry.artifact_capture is not None else {},
+            tool_call_id=call.id, content=content, is_error=entry.is_error, metadata=metadata,
         )
 
     def record(
@@ -227,7 +276,8 @@ class ActionMemo:
             # which point the stale entry would become servable again.
             if not self.filesystem_is_volatile:
                 self._entries.setdefault(
-                    signature, _Entry(content=content, is_error=is_error, first_step=self.step, artifact_capture=capture)
+                    signature, _Entry(content=content, is_error=is_error, first_step=self.step,
+                                      artifact_capture=capture, tool_call_id=call.id or "")
                 )
             return
         if call.name in BUFFER_READ_TOOLS:
@@ -237,7 +287,8 @@ class ActionMemo:
             ):
                 return
             self._entries.setdefault(
-                signature, _Entry(content=content, is_error=is_error, first_step=self.step, artifact_capture=capture)
+                signature, _Entry(content=content, is_error=is_error, first_step=self.step,
+                                  artifact_capture=capture, tool_call_id=call.id or "")
             )
             return
         if call.name not in NON_MUTATING_TOOLS:

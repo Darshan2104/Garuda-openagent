@@ -147,6 +147,10 @@ FIELDS: dict[str, Field] = {
     # limits
     "limits.max_turns": _f("int", "max_turns"),
     "limits.deadline_sec": _f("number", "deadline_sec", nullable=True),
+    "limits.repeat_failure_steer_after": _f("int", "repeat_failure_steer_after"),
+    "limits.repeat_failure_block_after": _f("int", "repeat_failure_block_after"),
+    "limits.repeat_failure_stop_after": _f("int", "repeat_failure_stop_after"),
+    "limits.no_tool_stop_after": _f("int", "no_tool_stop_after"),
     # completion
     "completion.mode": _f("str", "mode"),
     "completion.acceptance_contract": _f("bool", "enable_acceptance_contract", nullable=True),

@@ -64,7 +64,8 @@ class AgentConfig:
     max_turns: int = 200
     mode: str = "interactive"
     permission_mode: str = "smart"
-    max_output_bytes: int = 30_720
+    # Same as garuda.context.shaper.DEFAULT_MAX_OUTPUT_BYTES (the why is there).
+    max_output_bytes: int = 16_384
     # Summarize when FREE prompt tokens fall below this (authored as
     # context.summarize_when_free_below_tokens, or the older and misleading
     # context.summarize_after_tokens). None scales it with the window: 7% of the
@@ -129,6 +130,21 @@ class AgentConfig:
     # `docker exec`, so a response with twenty of them would open twenty
     # containers' worth of work at once and contend with itself.
     max_parallel_reads: int = 8
+    # Escalation for a tool call that keeps failing with the identical result
+    # (core/repeat_guard.py): steer with a specific note after this many identical
+    # failures, refuse to execute it again once it has failed identically
+    # ``block_after`` times, and wind the run down after ``stop_after`` blocked
+    # attempts. A changed call, a changed result or a success resets the count;
+    # a successful workspace change lets the next identical attempt run again.
+    # 0 disables a step.
+    repeat_failure_steer_after: int = 3
+    repeat_failure_block_after: int = 4
+    repeat_failure_stop_after: int = 5
+    # Consecutive model responses without a tool call (empty, or text only) before
+    # the run winds down with reason ``no_tool_calls``; a specific note is queued
+    # at 3. Only applies where a tool-free response does not already end the run
+    # (the completion verifier is on). 0 disables the stop.
+    no_tool_stop_after: int = 5
     # Run contiguous runs of side-effect-free verification commands concurrently
     # at the completion gate. Cannot change a verdict — the allowlist in
     # core/evidence.py admits only non-mutating readers, and evidence stays in the
@@ -176,7 +192,7 @@ class AgentConfig:
     editing_worker_fanout: bool = False
     stream_subagent_deltas: bool = False
     buffer_tool_output: bool = True
-    buffer_threshold_bytes: int = 30_720
+    buffer_threshold_bytes: int = 16_384
     # Context window held back for the model's own response. The window is shared
     # between prompt and completion, so budgeting the prompt against the whole of it
     # declares "10% free" at the exact moment a long answer will not fit.
@@ -204,7 +220,7 @@ class AgentConfig:
     # so without this the measured prompt is never the prompt that gets sent.
     enable_request_preflight: bool = True
     # Scale the per-tool-result byte budget to how much window is left, instead of
-    # spending a flat 30 KiB whether the run is 10% or 95% full. Under pressure this
+    # spending a flat 16 KiB whether the run is 10% or 95% full. Under pressure this
     # mostly moves output into the buffer (lossless, still greppable) rather than
     # truncating it. False restores the flat max_output_bytes.
     enable_adaptive_output: bool = True

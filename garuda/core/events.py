@@ -44,6 +44,9 @@ class EventType(str, Enum):
     MODEL_FALLBACK = "model_fallback"
     ADVISOR = "advisor"
     REMINDER = "reminder"
+    # The repeat guard steered, blocked or stopped an identical repeated failure
+    # (core/repeat_guard.py). ``action`` says which.
+    REPEATED_FAILURE = "repeated_failure"
 
 
 class EventStore:
