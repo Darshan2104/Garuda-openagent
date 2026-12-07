@@ -48,8 +48,8 @@ NONLOCAL_KINDS = frozenset({"remote", "container"})
 
 #: Why a non-local session has no diff, recorded next to its baseline state.
 NONLOCAL_NOTE = ("workspace kind {kind!r} changes files outside the host workspace path, "
-                 "so no session diff is attributed; the verifier and checks still run "
-                 "inside the workspace")
+                 "so no session diff is attributed; the verifier's verification commands "
+                 "still run inside the workspace")
 
 #: Session meta key holding the capture taken when a session finished: the
 #: evidence a resume uses to prove nothing changed between sessions.
