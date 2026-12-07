@@ -159,7 +159,7 @@ garuda run --resume latest --as claude -t "Finish the remaining TODOs"
 
 ## Read next
 
-- How to use it: [External harnesses](../guides/external-harnesses.md) and [Workflows](../workflows/index.md).
+- How to use it: [External harnesses](../guides/external-harnesses.md), [Workflows](../workflows/index.md) and [Routing and handoff](../features/routing-and-handoff.md).
 - [How a tool call gets screened](permissions.md): the permission engine behind the broker.
 - [How a flow runs, step by step](flow-engine.md): how flow steps launch ACP runtimes.
 - [How quota recovery works](quota-recovery.md): what happens after `harness.limit_reached`.

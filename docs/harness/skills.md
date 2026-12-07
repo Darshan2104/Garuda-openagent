@@ -115,6 +115,7 @@ with `agent.field_unsupported`). See [Workflows](../workflows/index.md).
 
 ## See also
 
+- How it works: [How tools, skills and MCP servers are loaded](../how-it-works/tools-skills-mcp.md).
 - [CLI reference: `garuda agent check`](../reference/cli.md#garuda-agent-check),
   [Configuration reference](../reference/configuration.md)
 - Tutorial: [Add a skill](../use-cases/customize.md#add-a-skill)

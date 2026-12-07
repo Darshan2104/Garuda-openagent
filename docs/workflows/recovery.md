@@ -187,10 +187,10 @@ Claude-only, so a native step whose provider refuses for quota stops with
 
 ## See also
 
+- How it works: [How quota recovery works](../how-it-works/quota-recovery.md).
 - [Run, watch and resume](run-watch-resume.md#resume-a-stopped-flow).
 - [Scheduled recovery](../features/scheduled-recovery.md) and
   [Continue quota-stopped Codex and Claude flows](../use-cases/automate.md#continue-quota-stopped-codex-and-claude-flows).
 - [CLI reference](../reference/cli.md#garuda-flow-resume) and
   [`garuda runtime recover`](../reference/cli.md#garuda-runtime-recover).
 - [Troubleshooting: flow resume and recovery](../reference/troubleshooting.md#flow-resume-and-recovery).
-- [How quota recovery works](../how-it-works/quota-recovery.md).

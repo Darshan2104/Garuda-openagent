@@ -246,6 +246,7 @@ native step may do; `approvals.allow` does not apply. See
 
 ## See also
 
+- How it works: [How a flow runs, step by step](../how-it-works/flow-engine.md).
 - [CLI reference](../reference/cli.md#garuda-flow-run): `flow run`,
   [`flow show`](../reference/cli.md#garuda-flow-show),
   [`flow export`](../reference/cli.md#garuda-flow-export),

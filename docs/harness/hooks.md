@@ -171,6 +171,7 @@ neither. See [Workflows](../workflows/index.md).
 
 ## See also
 
+- How it works: [How a tool call gets screened](../how-it-works/permissions.md).
 - [Configuration reference](../reference/configuration.md#keys-that-belong-in-settingsyaml),
   [CLI reference](../reference/cli.md#garuda-run)
 - Tutorials: [Block or log tool calls with a hook](../use-cases/customize.md#block-or-log-tool-calls-with-a-hook),

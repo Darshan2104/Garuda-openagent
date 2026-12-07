@@ -188,7 +188,8 @@ agent a second opinion at checkpoints (`advisor:` in an agent definition). See
 
 ## See also
 
+- How it works: [How Garuda drives another harness over ACP](../how-it-works/acp.md).
 - [Connecting harnesses over ACP](../guides/external-harnesses.md).
-- [Sessions](../harness/sessions.md) and [Recovery after a stop](../workflows/recovery.md).
+- [Sessions](../harness/sessions.md#resume-a-conversation) and [Recovery after a stop](../workflows/recovery.md).
 - [CLI reference: runtimes](../reference/cli.md#runtimes).
 - [Tutorial: Level 7 · Advanced](../use-cases/advanced.md).

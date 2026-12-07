@@ -803,6 +803,7 @@ opted-in check. CI doesn't set this variable or consume a subscription.
 
 ## Next steps
 
+- How it works: [How Garuda drives another harness over ACP](../how-it-works/acp.md).
 - [Your first flow](../workflows/first-flow.md): run a plan → build → review flow on
   Claude Code.
 - [Configuration](../workflows/configuration.md): roles, harness

@@ -146,7 +146,8 @@ check the recorded tick times.
 
 ## See also
 
-- [Recovery after a stop](../workflows/recovery.md): resuming flows by hand.
+- How it works: [How quota recovery works](../how-it-works/quota-recovery.md).
+- [Recovery after a stop](../workflows/recovery.md#automatic-quota-recovery): resuming flows by hand.
 - [Run, watch and resume flows](../workflows/run-watch-resume.md).
 - [CLI reference: quota recovery](../reference/cli.md#quota-recovery).
 - [Tutorial: continue quota-stopped flows](../use-cases/automate.md#continue-quota-stopped-codex-and-claude-flows).

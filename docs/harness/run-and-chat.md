@@ -131,6 +131,7 @@ step. See [Workflows](../workflows/index.md) and
 
 ## See also
 
+- How it works: [How the native harness runs a task](../how-it-works/native-harness-loop.md).
 - [CLI reference: `garuda run` and `garuda chat`](../reference/cli.md#garuda-run)
 - [Configuration reference](../reference/configuration.md)
 - Tutorials: [Explore safely](../use-cases/explore.md),

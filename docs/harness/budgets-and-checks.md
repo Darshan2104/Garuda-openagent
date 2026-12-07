@@ -168,4 +168,4 @@ runs out (`run.deadline_exceeded`), while `--max-turns`, `--max-run-tokens` and
   [Verify the result with your own check](../use-cases/change-code.md#verify-the-result-with-your-own-check),
   [Stop a run repeating the same failing call](../use-cases/change-code.md#stop-a-run-repeating-the-same-failing-call)
 - [Modes](modes.md), [Sessions](sessions.md),
-  [Usage, cost and limits](../features/usage-and-limits.md)
+  [Usage, cost and limits](../features/usage-and-limits.md#spend-caps-on-a-native-run)

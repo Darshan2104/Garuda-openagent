@@ -142,7 +142,7 @@ The spend gate (`garuda/core/spend.py`) is different. It is created once at the 
 
 ## Read next
 
-- How-to: [the native harness](../harness/index.md)
+- How-to: [the native harness](../harness/index.md), [Run and chat](../harness/run-and-chat.md)
 - [How a tool call gets screened](permissions.md)
 - [How the harness manages context](context.md)
 - [How tools, skills and MCP servers are loaded](tools-skills-mcp.md)

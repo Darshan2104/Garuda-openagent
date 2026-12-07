@@ -109,6 +109,7 @@ workflow step can run on this harness. See
 
 ## See also
 
+- How it works: [How the native harness runs a task](../how-it-works/native-harness-loop.md).
 - [CLI reference](../reference/cli.md) and
   [Configuration reference](../reference/configuration.md)
 - Tutorials: [Explore safely](../use-cases/explore.md),

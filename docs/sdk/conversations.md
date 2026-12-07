@@ -158,6 +158,6 @@ async def carry_on(session_id: str):
 ## See also
 
 - [Run the harness](harness.md), [Run an external harness](external-harness.md).
-- [Sessions](../harness/sessions.md) and [Permissions](../harness/permissions.md).
+- [Sessions](../harness/sessions.md#resume-a-conversation) and [Permissions](../harness/permissions.md#who-answers-ask).
 - [Routing and handoff](../features/routing-and-handoff.md).
 - [Examples](examples.md).

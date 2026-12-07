@@ -107,6 +107,7 @@ shows the same run.
 
 ## See also
 
+- How it works: [How the SDK maps onto the runtime](../how-it-works/sdk.md).
 - [The Garuda harness](../harness/index.md) and [Multi-agent workflows](../workflows/index.md).
 - [Tutorial: call Garuda from Python](../use-cases/automate.md#call-garuda-from-python).
 - [CLI reference](../reference/cli.md).

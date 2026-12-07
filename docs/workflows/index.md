@@ -129,6 +129,7 @@ steps mix freely in one flow. See [The Garuda harness](../harness/index.md) and
 
 ## See also
 
+- How it works: [How a flow runs, step by step](../how-it-works/flow-engine.md).
 - [CLI reference](../reference/cli.md#garuda-flow-run): every `garuda flow`
   command and flag.
 - [Configuration reference](../reference/configuration.md): every

@@ -238,6 +238,7 @@ this page.
 
 ## See also
 
+- How it works: [How workspaces isolate commands](../how-it-works/workspaces.md).
 - [CLI reference: `garuda run`](../reference/cli.md#garuda-run),
   [`garuda sessions merge`](../reference/cli.md#garuda-sessions-merge)
 - Tutorials: [Run untrusted code in Docker](../use-cases/change-code.md#run-untrusted-code-in-docker),

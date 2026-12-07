@@ -133,6 +133,7 @@ transcripts. An external harness manages its own context. See
 
 ## See also
 
+- How it works: [How the harness manages context](../how-it-works/context.md).
 - [Configuration reference](../reference/configuration.md),
   [CLI reference](../reference/cli.md#garuda-run)
 - Tutorial: [Search large trees without flooding the context](../use-cases/explore.md#search-large-trees-without-flooding-the-context)

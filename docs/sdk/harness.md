@@ -148,6 +148,6 @@ the CLI.
 ## See also
 
 - [Conversations](conversations.md), [Events, streaming and errors](events-and-errors.md).
-- [Models](../harness/models.md), [Modes](../harness/modes.md), [Workspaces](../harness/workspaces.md).
+- [Models](../harness/models.md), [Modes](../harness/modes.md#run-modes), [Workspaces](../harness/workspaces.md).
 - [CLI reference: `garuda run`](../reference/cli.md#garuda-run).
 - [Examples](examples.md).

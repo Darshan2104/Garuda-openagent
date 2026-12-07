@@ -196,9 +196,9 @@ native run. See [The Garuda harness](../harness/index.md).
 
 ## See also
 
+- How it works: [How agents hand work to each other](../how-it-works/handoff.md).
 - [Defining a flow](defining-flows.md#artifacts-inputs-and-outputs) and
   [Review loops](defining-flows.md#review-loops).
 - [`flows`](../reference/configuration.md#flows) in the Configuration
   reference.
 - [CLI reference](../reference/cli.md#garuda-flow-show).
-- [How agents hand work to each other](../how-it-works/handoff.md).

@@ -188,6 +188,7 @@ apply inside it. See [Workflows](../workflows/index.md).
 
 ## See also
 
+- How it works: [How a tool call gets screened](../how-it-works/permissions.md).
 - [CLI reference: `garuda run`](../reference/cli.md#garuda-run),
   [Configuration reference](../reference/configuration.md)
 - Tutorial: [Create your own agent](../use-cases/customize.md#create-your-own-agent)

@@ -303,6 +303,7 @@ no repair turn and cannot be `long_run`. See
 
 ## See also
 
+- How it works: [How a flow runs, step by step](../how-it-works/flow-engine.md) and [How agents hand work to each other](../how-it-works/handoff.md).
 - [`flows`](../reference/configuration.md#flows) in the Configuration
   reference, and [Configuration](configuration.md).
 - [Prompting](prompting.md), [Checked flows](checked-flows.md),

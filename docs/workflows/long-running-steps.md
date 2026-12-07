@@ -228,10 +228,10 @@ its own multi-turn loop within one attempt; see
 
 ## See also
 
+- How it works: [How one step runs for hours](../how-it-works/long-steps.md).
 - [`flows`](../reference/configuration.md#flows) in the Configuration
   reference.
 - [Recovery](recovery.md) and [Run, watch and resume](run-watch-resume.md).
 - [Let one step work for hours](../use-cases/teams.md#let-one-step-work-for-hours)
   and [Run a flow in its own worktree](../use-cases/parallel.md#run-a-flow-in-its-own-worktree).
-- [How one step runs for hours](../how-it-works/long-steps.md).
 - [CLI reference](../reference/cli.md#garuda-flow-rollback).

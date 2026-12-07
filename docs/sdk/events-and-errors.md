@@ -180,5 +180,5 @@ A model provider error during the run is also reported this way, not raised.
 ## See also
 
 - [Run the harness](harness.md), [Conversations](conversations.md).
-- [Usage, cost and limits](../features/usage-and-limits.md).
+- [Usage, cost and limits](../features/usage-and-limits.md#failed-call-usage).
 - [Troubleshooting](../reference/troubleshooting.md): every error and stop code.

@@ -163,6 +163,7 @@ it; `--mcp-config` is refused on an external runtime. See
 
 ## See also
 
+- How it works: [How tools, skills and MCP servers are loaded](../how-it-works/tools-skills-mcp.md).
 - [CLI reference: `garuda mcp list`](../reference/cli.md#garuda-mcp-list),
   [`garuda mcp trust`](../reference/cli.md#garuda-mcp-trust)
 - Tutorials: [Connect MCP tools](../use-cases/customize.md#connect-mcp-tools),

@@ -189,10 +189,10 @@ verified. See
 
 ## See also
 
+- How it works: [How checked flows prove the result](../how-it-works/checked-flows.md).
 - [`checks`](../reference/configuration.md#checks) and
   [`check_limits`](../reference/configuration.md#check_limits) in the
   Configuration reference.
 - [CLI reference](../reference/cli.md#garuda-flow-run).
 - [Require checks for every run in this project](../use-cases/teams.md#require-checks-for-every-run-in-this-project).
-- [How checked flows prove the result](../how-it-works/checked-flows.md).
 - [Troubleshooting: checks and verification](../reference/troubleshooting.md#checks-and-verification).

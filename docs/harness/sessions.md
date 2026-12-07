@@ -196,6 +196,7 @@ transcript, and resumes from a brief. See [Workflows](../workflows/index.md).
 
 ## See also
 
+- How it works: [How sessions are recorded and resumed](../how-it-works/sessions.md).
 - [CLI reference: sessions](../reference/cli.md#garuda-sessions),
   [approvals](../reference/cli.md#garuda-approvals-answer)
 - Tutorials: [Name a session and build on it](../use-cases/change-code.md#name-a-session-and-build-on-it),

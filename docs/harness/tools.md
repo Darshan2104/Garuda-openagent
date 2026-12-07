@@ -154,6 +154,7 @@ Codex) uses its own tools; Garuda cannot add or remove them. See
 
 ## See also
 
+- How it works: [How tools, skills and MCP servers are loaded](../how-it-works/tools-skills-mcp.md).
 - [Configuration reference](../reference/configuration.md),
   [CLI reference](../reference/cli.md#garuda-run)
 - Tutorials: [Explore safely](../use-cases/explore.md),
