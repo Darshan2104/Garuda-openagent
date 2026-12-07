@@ -358,6 +358,18 @@ def test_native_models_reports_readiness_for_default_and_aliases(monkeypatch):
     assert native_models(default_model="local")["default"]["model"] == LOCAL_MODEL
 
 
+def test_readiness_rows_do_not_import_litellm():
+    """`/api/config` serves these on every dashboard load; importing LiteLLM there took
+    seconds and delayed the first page render (the Starters browser check caught it)."""
+    import subprocess
+    import sys
+
+    code = ("import sys; from garuda.interfaces.web.providers import native_models; "
+            "native_models(); print('litellm' in sys.modules)")
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
+    assert out.stdout.strip() == "False"
+
+
 # --- the CLI -------------------------------------------------------------------------------------
 
 

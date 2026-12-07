@@ -22,6 +22,7 @@ Providers pages show the same :func:`credential_status` per configured model.
 from __future__ import annotations
 
 import os
+import sys
 from collections.abc import Mapping
 from dataclasses import dataclass
 from urllib.parse import urlsplit
@@ -112,7 +113,12 @@ def endpoint_label(api_base: str | None) -> str | None:
 
 
 def provider_of(model: str) -> str | None:
-    """The LiteLLM provider a model name routes to, read without calling LiteLLM."""
+    """The LiteLLM provider a model name routes to, read without calling LiteLLM.
+
+    A ``provider/model`` name answers from its prefix. Only a bare name (``gpt-4o``)
+    imports LiteLLM to read its pricing table, which is slow to import: the dashboard's
+    readiness rows must not pay for that on every page load.
+    """
     head = model.split("/", 1)[0] if "/" in model else None
     if head:
         return head
@@ -127,9 +133,12 @@ def provider_of(model: str) -> str | None:
 
 
 def _litellm_key_set(provider: str) -> bool:
-    try:
-        import litellm
-    except Exception:
+    """A key an SDK caller set on LiteLLM's module (``litellm.api_key``).
+
+    Read only when LiteLLM is already imported: a caller who set one imported it, and
+    importing it here would slow every readiness read by seconds."""
+    litellm = sys.modules.get("litellm")
+    if litellm is None:
         return False
     return bool(getattr(litellm, "api_key", None) or getattr(litellm, f"{provider}_key", None))
 
