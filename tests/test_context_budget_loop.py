@@ -210,8 +210,7 @@ async def test_a_repeated_mixed_response_is_detected_as_repetition(tmp_path: Pat
 
     state.metrics.open_turn(REPEAT_THRESHOLD)
     await agent._run_calls(state, mixed.tool_calls, REPEAT_THRESHOLD)
-    # note_repetition zeroes its counter when it fires, so the queued nudge is the
-    # observable, not the count.
+    # The queued nudge is the observable, not the count.
     assert any("[repetition]" in n for n in state.steering.pending_notes)
 
 

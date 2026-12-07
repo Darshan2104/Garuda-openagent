@@ -21,6 +21,7 @@ from dataclasses import dataclass, field
 
 from garuda.context.manager import ContextManager
 from garuda.core.events import EventStore, EventType
+from garuda.core.repeat_guard import REPEATED_FAILURE_FINAL_NUDGE, RepeatFailureGuard
 from garuda.plugins.reminders import ReminderRun
 from garuda.types import Message, Role, ToolCall
 
@@ -40,6 +41,16 @@ REPEAT_NUDGE = (
 
 REPEAT_THRESHOLD = 3
 
+# Sent at every further multiple of REPEAT_THRESHOLD once REPEAT_NUDGE went
+# unheeded. The counters used to reset after each nudge, so a model that ignored
+# the first got the identical text again three calls later, for ever.
+REPEAT_ESCALATED_NUDGE = (
+    "[repetition] You have now made the exact same tool call {count} times in a row, and "
+    "the earlier note to stop did not change it. Its result will not change either: do NOT "
+    "issue it again. Use the result you already have, change the arguments or the tool, or, "
+    "if you are blocked, say so and call task_complete with an honest summary."
+)
+
 # After this many consecutive failing tool steps (all errors, any arguments),
 # steer the model toward a different approach.
 FAILURE_STREAK_THRESHOLD = 3
@@ -48,6 +59,37 @@ FAILURE_STEER_NUDGE = (
     "The last {count} tool calls all failed. Stop repeating the same approach: re-check your "
     "assumptions, try a different tool or path (for example fall back to `bash` with an explicit "
     "path if a structured tool keeps failing), or inspect the environment to find out why."
+)
+
+FAILURE_STEER_ESCALATED_NUDGE = (
+    "[failure streak] The last {count} tool calls have all failed, and the earlier note did "
+    "not change the approach. The most recent failures:\n{failures}\n"
+    "Stop and read these errors: each one says what is wrong (a missing path, a wrong name, "
+    "a missing dependency). Check the assumption behind them first, for example with `pwd`, "
+    "`ls` of the parent directory, or `--help`, then try a different approach."
+)
+
+# How many distinct recent failures FAILURE_STEER_ESCALATED_NUDGE lists.
+FAILURE_STREAK_RECENT = 4
+
+# Consecutive model responses with no tool call (empty, or text only) before the
+# plain CONTINUE_NUDGE is replaced by a specific note. A run used to be able to
+# spend every remaining turn this way: each is a full-context model call.
+NO_TOOL_NOTE_AFTER = 3
+
+NO_TOOL_NOTE = (
+    "[no tool call] Your last {count} responses called no tool{empty}. Nothing happens in this task "
+    "unless you call a tool. Call one now: continue the work with the available tools, or, "
+    "if the task is finished or you cannot go further, call task_complete with an honest "
+    "summary.{stop}"
+)
+
+NO_TOOL_STOP_WARNING = " The run ends after {remaining} more response(s) without a tool call."
+
+NO_TOOL_FINAL_NUDGE = (
+    "[no tool call] The run is ending: {count} responses in a row called no tool. This is "
+    "your FINAL turn. Call task_complete now with the best answer you have, and state "
+    "honestly what is verified and what is not."
 )
 
 TASK_COMPLETE_STUCK_NUDGE = (
@@ -175,6 +217,19 @@ class Steering:
     final_turn_forced: bool = False
     final_turn_at: int = 0
     reminders: ReminderRun | None = None
+    # Escalation for identical repeated failures (core/repeat_guard.py). The tool
+    # runner shares it; a stop it requests is carried out in ``open_turn``.
+    repeat_guard: RepeatFailureGuard | None = None
+    # Why the run is being wound down early, when it is not the budget.
+    stop_reason: str | None = None
+    # A wind-down requested mid-turn: (reason, final-turn note), carried out at the
+    # top of the next turn by ``open_turn``.
+    pending_stop: tuple[str, str] | None = None
+    # Recent failures in the current failure streak, for the escalated steer.
+    failure_recent: list[str] = field(default_factory=list)
+    # Consecutive responses without a tool call, and how many end the run (0: never).
+    no_tool_streak: int = 0
+    no_tool_stop_after: int = 0
 
     # -- notes ----------------------------------------------------------------
 
@@ -235,6 +290,26 @@ class Steering:
                 )
             )
 
+        # The model kept issuing calls the repeat guard had already blocked, or kept
+        # answering without calling a tool. Wind down through the same final-turn
+        # path as an exhausted budget: one turn to commit an answer, then the forced
+        # final submission.
+        guard = self.repeat_guard
+        if guard is not None:
+            guard.turn = turn
+            if guard.stop_requested and self.stop_reason is None and self.pending_stop is None:
+                self.pending_stop = ("repeated_failure", REPEATED_FAILURE_FINAL_NUDGE)
+        if self.pending_stop is not None and not self.final_turn_forced:
+            reason, note = self.pending_stop
+            self.pending_stop = None
+            self.final_turn_forced = True
+            self.final_turn_at = turn
+            self.stop_reason = reason
+            events.append(
+                EventType.BUDGET, {"stage": "final_turn", "turn": turn, "reason": reason}
+            )
+            context.append(Message(role=Role.USER, content=note))
+
         # Reserve the last turn for committing an answer. Without this the run
         # can end mid-investigation having produced nothing, which is strictly
         # worse than an honest partial result.
@@ -264,40 +339,100 @@ class Steering:
     # -- stuck-pattern detection ---------------------------------------------
 
     def note_repetition(self, signature: str) -> None:
-        """Track consecutive identical steps and queue a nudge at the threshold."""
+        """Track consecutive identical steps and queue a nudge at each threshold.
+
+        The count keeps running after a nudge: the first at ``REPEAT_THRESHOLD`` is
+        the plain ``REPEAT_NUDGE``, and every further multiple sends the escalated
+        note, so an ignored nudge is never simply repeated word for word. Repeated
+        calls are never refused here — identical successful reads stay allowed; the
+        repeat guard (core/repeat_guard.py) is what refuses identical *failures*.
+        """
         if signature == self.last_signature:
             self.repeat_count += 1
         else:
             self.last_signature = signature
             self.repeat_count = 1
-        if self.repeat_count >= REPEAT_THRESHOLD:
-            self.queue(REPEAT_NUDGE.format(count=self.repeat_count))
-            self.repeat_count = 0
-            self.last_signature = None
+        count = self.repeat_count
+        if count == REPEAT_THRESHOLD:
+            self.queue(REPEAT_NUDGE.format(count=count))
+        elif count > REPEAT_THRESHOLD and count % REPEAT_THRESHOLD == 0:
+            self.queue(REPEAT_ESCALATED_NUDGE.format(count=count))
 
     def record_failure_streak(
-        self, had_error: bool, had_success: bool, events: EventStore, turn: int
+        self, had_error: bool, had_success: bool, events: EventStore, turn: int,
+        *, failure: str | None = None,
     ) -> bool:
         """Update the consecutive-failure streak for a tool step and steer if stuck.
 
         A step with any success resets the streak; an all-error step increments it.
         At the threshold a steering nudge is queued (delivered at the next turn's top,
-        so it never splits a tool_calls/tool-result pair) and the streak resets.
+        so it never splits a tool_calls/tool-result pair). The streak keeps counting:
+        every further multiple of the threshold queues the escalated nudge, which
+        names the most recent failures (``failure``, a one-line "call: error").
         """
         if had_success:
             self.failure_streak = 0
+            self.failure_recent.clear()
             return False
-        if had_error:
-            self.failure_streak += 1
-        if self.failure_streak >= FAILURE_STREAK_THRESHOLD:
-            self.queue(FAILURE_STEER_NUDGE.format(count=self.failure_streak))
+        if not had_error:
+            return False
+        self.failure_streak += 1
+        if failure:
+            if failure in self.failure_recent:
+                self.failure_recent.remove(failure)
+            self.failure_recent = [*self.failure_recent, failure][-FAILURE_STREAK_RECENT:]
+        count = self.failure_streak
+        if count == FAILURE_STREAK_THRESHOLD:
+            level = 1
+            self.queue(FAILURE_STEER_NUDGE.format(count=count))
+        elif count > FAILURE_STREAK_THRESHOLD and count % FAILURE_STREAK_THRESHOLD == 0:
+            level = 2
+            failures = "\n".join(f"  - {line}" for line in self.failure_recent) or "  (none recorded)"
+            self.queue(FAILURE_STEER_ESCALATED_NUDGE.format(count=count, failures=failures))
+        else:
+            return False
+        events.append(
+            EventType.TOOL_RESULT,
+            {"failure_streak": count, "steered": True, "level": level, "turn": turn},
+        )
+        return True
+
+    def note_tool_response(self) -> None:
+        """The model called a tool; the no-tool streak is over."""
+        self.no_tool_streak = 0
+
+    def note_no_tool_response(self, empty: bool, events: EventStore, turn: int) -> str:
+        """Count a response without a tool call; return the note to answer it with.
+
+        Below ``NO_TOOL_NOTE_AFTER`` that is the plain ``CONTINUE_NUDGE``. From there
+        on it is a specific note that counts the responses and says when the run
+        will end; at ``no_tool_stop_after`` a wind-down is requested (the reserved
+        final turn, then the forced final submission), with reason ``no_tool_calls``.
+        """
+        self.no_tool_streak += 1
+        count = self.no_tool_streak
+        stop_after = self.no_tool_stop_after
+        if stop_after > 0 and count >= stop_after:
+            if self.pending_stop is None and self.stop_reason is None:
+                self.pending_stop = ("no_tool_calls", NO_TOOL_FINAL_NUDGE.format(count=count))
+                events.append(
+                    EventType.REPEATED_FAILURE,
+                    {"kind": "no_tool_response", "action": "stop", "count": count,
+                     "empty": empty, "turn": turn},
+                )
+        if count < NO_TOOL_NOTE_AFTER:
+            return CONTINUE_NUDGE
+        if count == NO_TOOL_NOTE_AFTER:
             events.append(
-                EventType.TOOL_RESULT,
-                {"failure_streak": self.failure_streak, "steered": True, "turn": turn},
+                EventType.REPEATED_FAILURE,
+                {"kind": "no_tool_response", "action": "steer", "count": count,
+                 "empty": empty, "turn": turn},
             )
-            self.failure_streak = 0
-            return True
-        return False
+        stop = ""
+        if stop_after > 0 and count < stop_after:
+            stop = NO_TOOL_STOP_WARNING.format(remaining=stop_after - count)
+        return NO_TOOL_NOTE.format(
+            count=count, empty=" (the latest was empty)" if empty else "", stop=stop)
 
     def note_progress(self) -> None:
         """A tool step did something; the completion-retry counter no longer applies."""

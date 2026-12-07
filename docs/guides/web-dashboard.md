@@ -313,9 +313,12 @@ flow gateway, as one durable operation under the same guarantees as its start.
   checkpoint (a resumable checked stop before its checks began) under its
   original checks; a flow without checks from a settled resumable stop
   (`flow.interrupted`, `flow.step_failed`, the step limits and long-step pauses,
-  or `flow.quota_wait` once the reported reset has passed) or an interruption
-  between steps; or a flow whose dashboard was killed hard mid-step, on proof
-  (below). Running, completed, quarantined and unsettled flows refuse;
+  or `flow.quota_wait` once the reported reset has passed), a settled refusal
+  (the stopped step's receipt records the refusal: the role's own code such as
+  `role.model_unavailable`, or `flow.workspace_changed` / `flow.authority_changed`;
+  the step runs again only after the workspace and authority checks pass), or an
+  interruption between steps; or a flow whose dashboard was killed hard mid-step,
+  on proof (below). Running, completed, quarantined and unsettled flows refuse;
 - no other resume of the flow is unfinished.
 
 Stopping the dashboard while a step runs settles that attempt as a resumable

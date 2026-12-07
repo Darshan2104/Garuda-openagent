@@ -19,6 +19,13 @@ narrative explanation of roles and flows, see
 [Roles and flows: garuda.yaml](../guides/configuration.md#roles-and-flows-garudayaml)
 and [Sessions and flows](../guides/sessions-and-flows.md#flows).
 
+A native agent's own budgets (`limits.max_turns`, `limits.deadline_sec`, and
+the stuck-run limits `limits.repeat_failure_steer_after`,
+`limits.repeat_failure_block_after`, `limits.repeat_failure_stop_after` and
+`limits.no_tool_stop_after`) are not `garuda.yaml` keys: they live in the
+[agent definition](../guides/agents.md) a role names with
+`roles.<name>.agent`.
+
 ## Rules for the whole file
 
 - **Strict parsing.** The file is safe YAML (no tags). Duplicate keys, unknown
