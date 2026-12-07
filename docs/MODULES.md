@@ -174,9 +174,10 @@ cleanup uncertainty into the existing session quarantine path across entry point
 `protocol.py` is the `Environment` interface every tool talks to, including
 `read_bytes` for image/document reads under the backend's file-path policy. Implementations:
 `local.py`, `docker.py`, `remote.py`, `tmux.py` (persistent panes with marker
-polling), and `attached.py` (kind `container`: `docker exec`/`docker cp` into a
+polling), and `attached.py` (kind `container`: `docker exec` into a
 running container Garuda does not own, rooted at its working directory, `bash`
-or `sh` as the image has), selected by `factory.py`. Managed tmux panes use Bash without startup
+or `sh` as the image has, non-login; writes stream to the exec user's redirect
+so files keep owner and mode), selected by `factory.py`. Managed tmux panes use Bash without startup
 files, disable history expansion and avoid user history files. Safely quoted
 `eval` framing keeps completion markers outside user comments, so only raw-key
 requests (`marker_polling: false`) need smart-mode history approval in

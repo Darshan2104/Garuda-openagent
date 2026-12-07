@@ -2,8 +2,9 @@
 
 When the real environment is a dev container, a CI service container or a task
 container someone else started, the agent's tools must act *inside* it: bash,
-read_file, write_file, edit, grep and ls all go through `docker exec` / `docker
-cp` against that container, rooted at a working directory inside it (default:
+read_file, write_file, edit, grep and ls all go through `docker exec` against
+that container (as its exec user, in a non-login shell, so files keep their
+owner and mode and commands see the image's environment), rooted at a working directory inside it (default:
 the image's ``WORKDIR``). Wrapping `docker exec ... bash -lc '<cmd>'` in a host
 shell instead leaves file tools on the host and every command one quoting
 layer deep.
@@ -43,12 +44,28 @@ class AttachedContainerEnvironment(RemoteEnvironment):
 
     def __init__(self, docker_base: list[str], container_id: str, *, container_name: str,
                  workspace_root: str, host_workspace_root: str | Path | None, shell: str,
-                 container_timeout: bool):
+                 container_timeout: bool, has_python3: bool = True):
         # Exec by id, so a container replaced under the same name is never entered.
+        # A non-login shell: commands see the environment `docker exec` gives.
         super().__init__(docker_base, container_id, workspace_root=workspace_root,
                          host_workspace_root=host_workspace_root, shell=shell,
-                         container_timeout=container_timeout)
+                         container_timeout=container_timeout, login_shell=False)
         self._display_name = container_name
+        # Read by `garuda.tools.background`: its launcher and reaper need python3.
+        self.background_unsupported = None if has_python3 else (
+            "Background tasks are unavailable in this container: it has no `python3`, which "
+            "bash_background needs to launch and track a task. Run the command in the "
+            "foreground with `bash` and a timeout instead.")
+
+    async def _put_text(self, target: str, content: str) -> None:
+        # Written by the container's exec user through a shell redirect, never
+        # `docker cp` of a host file: an existing file keeps its inode, owner,
+        # group and mode (an edited 0755 script stays executable), and a new
+        # file gets that user's ownership and umask, as if it had created it.
+        result = await self._exec_argv(["sh", "-c", 'cat > "$1"', "write", target],
+                                       stdin=content.encode("utf-8"))
+        if result.exit_code != 0:
+            raise OSError(result.stderr.strip() or f"Cannot write {target}")
 
     @property
     def container_name(self) -> str:
@@ -80,7 +97,8 @@ _PROBE = (
     'cd "$1" 2>/dev/null || { echo "no such directory: $1" >&2; exit 3; }; '
     'if command -v bash >/dev/null 2>&1; then echo shell=bash; else echo shell=sh; fi; '
     'if timeout --kill-after=1s 5s true >/dev/null 2>&1; then echo timeout=yes; '
-    'else echo timeout=no; fi'
+    'else echo timeout=no; fi; '
+    'if command -v python3 >/dev/null 2>&1; then echo python3=yes; else echo python3=no; fi'
 )
 
 
@@ -158,15 +176,16 @@ class AttachedContainerWorkspace:
         facts = dict(line.split("=", 1) for line in out.splitlines() if "=" in line)
         shell = "bash" if facts.get("shell") == "bash" else "sh"
         container_timeout = facts.get("timeout") == "yes"
+        has_python3 = facts.get("python3") == "yes"
         self._info = {"container_id": info["id"], "workdir": workdir, "shell": shell,
-                      "container_timeout": container_timeout}
+                      "container_timeout": container_timeout, "python3": has_python3}
         self._environment = AttachedContainerEnvironment(
             self._docker_base(), info["id"], container_name=self._container,
             workspace_root=workdir,
             # The session's host anchor (project identity, notes), not a mirror
             # of the container's files.
             host_workspace_root=self._workspace_host,
-            shell=shell, container_timeout=container_timeout)
+            shell=shell, container_timeout=container_timeout, has_python3=has_python3)
 
     async def stop(self) -> None:
         """Detach. The container keeps running: Garuda does not own it."""

@@ -68,6 +68,10 @@ The bytes become `b"alpha\r\nBETA\r\ngamma\r\n"`. Bare CR and mixed endings
 also survive outside the replacement. `multi_edit` uses the same local read/write
 path, and versioned edits hash the original endings, including across paged reads.
 
+`edit` and `multi_edit` refuse a file that is not valid UTF-8 on every
+workspace kind, rather than writing back text whose undecodable bytes were
+replaced. Change such a file with `bash`, using a tool that keeps its encoding.
+
 Local writes validate UTF-8, write and fsync a sibling staging file, then replace
 the destination. An unencodable string (such as a lone JSON surrogate) returns a
 tool error and keeps the destination unchanged. When staging is available, a
@@ -319,8 +323,16 @@ garuda run --workspace-kind container --container my-dev --container-workdir /ap
   in the session). `--docker-host` reaches a container on another daemon;
   `--docker-image`, `--docker-memory`, `--docker-cpus` and `--no-network` do
   not apply.
-- Commands run under `bash` when the image has it, else `sh`, and are bounded
-  inside the container by coreutils `timeout` when it is there.
+- Commands run under `bash` when the image has it, else `sh`, as a non-login
+  shell, so they see the same environment as `docker exec` (the image's
+  `ENV PATH` is kept). A timeout stops the whole command inside the container,
+  with coreutils `timeout` when the image has it, else by killing the command's
+  process group (busybox images).
+- Writes and edits run as the container's exec user: an edited file keeps its
+  owner, group and mode, and a new file gets that user's ownership and default
+  mode.
+- `bash_background` needs `python3` in the container. Without it, the tool
+  says background tasks are unavailable there.
 - The `--workspace` directory on the host only anchors the session (leases,
   records). The container's files are not on the host, so no session diff is
   attributed: the session records `baseline_state: unsupported_nonlocal` with a
