@@ -97,6 +97,9 @@ def _recorded_worktree(meta: dict) -> tuple[dict | None, dict | None]:
 class FlowExecutionService:
     def __init__(self, store: SessionStore | None = None):
         self.store = store if store is not None else SessionStore()
+        #: Passed to each flow runner this service starts (``FlowRunner.on_started``):
+        #: called with the flow session id before the flow's first step (#981).
+        self.on_started = None
 
     async def run(self, name: str, task: str, workspace: str, *,
                   starter_record: dict | None = None,
@@ -750,6 +753,7 @@ class FlowExecutionService:
             # A checked flow continued after its in-process quota wait: its prompts
             # carry the quota note or brief, as a quota recovery continuation's do.
             runner.quota_continued = quota_continued
+            runner.on_started = self.on_started
             if recovery is not None:
                 runner.quota_recovery = recovery
             elif not resumed:

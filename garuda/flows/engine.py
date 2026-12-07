@@ -31,6 +31,7 @@ from __future__ import annotations
 import asyncio
 import datetime as _dt
 import json
+import logging
 import os
 import time
 import uuid
@@ -787,6 +788,10 @@ class FlowRunner:
                                       else tuple(configuration_sources))
         self.operation_binding = dict(operation_binding) if operation_binding is not None else None
         self.on_admitted = on_admitted
+        #: Called with the flow session id once the flow is admitted (its session
+        #: published, its lease held) and before its first step starts, so a CLI can
+        #: say which flow to watch while it runs (#981). Never called for a refusal.
+        self.on_started = None
         self.approval_handler = approval_handler
         self.launch_kind = launch_kind
         self.session_name = session_name
@@ -1908,6 +1913,12 @@ class FlowRunner:
                     await self._publish(self.flow_session, {"flow_evidence_baseline": baseline})
                     if confinement_stop is not None:
                         raise confinement_stop
+            if self.on_started is not None:
+                try:
+                    self.on_started(self.flow_session)
+                except Exception:  # noqa: BLE001 - reporting is best-effort (e.g. a closed stderr)
+                    logging.getLogger(__name__).debug(
+                        "flow %s: on_started callback failed", self.flow_session, exc_info=False)
             if not checked_resume and not crash_resume:
                 existing = receipts(self.store, self.flow_session)
             done = [r for r in existing if r.get("status") == "done"]

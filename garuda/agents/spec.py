@@ -243,6 +243,10 @@ def _check_rules(path: str, value: Any, source: str) -> None:
             if rule not in TOOL_RULES:
                 raise AgentSpecError("agent.invalid_value", f"{path}.{tool}",
                                      "must be allow, deny or ask", source=source)
+            from garuda.core.permissions import browser_rule_problem
+
+            if problem := browser_rule_problem(tool):
+                raise AgentSpecError("agent.invalid_value", f"{path}.{tool}", problem, source=source)
         return
     keys = ("deny", "ask") if path.endswith(".paths") else ("deny", "ask", "allow_prefixes")
     for key, rules in value.items():
