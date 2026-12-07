@@ -862,6 +862,44 @@ turn outcome, including failure or cancellation. The held conversation owns
 one session event span, so a multi-turn chat can pass recovery audit and resume
 through `SoftwareAgent.run(..., resume=SESSION_ID)`.
 
+## Wait on a background job
+
+An agent that starts a server or a long build with `bash_background` can wait
+for it in one call instead of a sleep-and-poll loop, where every poll is a full
+model turn:
+
+```python
+import asyncio
+from garuda.tools.background import BashBackgroundTool, TaskOutputTool
+from garuda.tools.protocol import ToolContext
+from garuda.workspace.local import LocalEnvironment
+
+async def wait_for_server():
+    env, ctx = LocalEnvironment("."), ToolContext(session_id="wait-demo")
+    started = await BashBackgroundTool().execute(
+        {"command": "python -m http.server 8765"}, env, ctx)
+    task_id = started.content.split("task ")[1].split(" ")[0]
+    ready = await TaskOutputTool().execute(
+        {"task_id": task_id, "wait_seconds": 30, "until": "Serving HTTP"}, env, ctx)
+    print(ready.content, ready.metadata["wait"])
+
+asyncio.run(wait_for_server())
+```
+
+`task_output` with `wait_seconds` returns as soon as the task exits, as soon as
+output written since the last read matches the optional `until` regex, or when
+the wait runs out. The first line after the status says which (`exited`,
+`matched` or `timeout`, also in `metadata["wait"]["reason"]`), and the body is
+only the output new since the previous read, cut to `tail_bytes`. One wait
+lasts at most 300 seconds and at most `command_budget_fraction` (default half)
+of the run's remaining wall-clock time, so it never outlasts the run; cancelling
+the run interrupts it. Without `wait_seconds` the tool returns the ordinary
+output tail at once, as before.
+
+A foreground `bash` call that is only `sleep N`, or `sleep N` followed by one
+simple check such as `cat log`, with N of 10 seconds or more, gets a short
+`[hint]` pointing at this pattern. It is advice; the command still runs.
+
 ## Next steps
 
 - [Level 7 · Advanced](advanced.md): external harnesses, handoffs and routing.

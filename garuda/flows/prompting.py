@@ -1,7 +1,8 @@
 """Prompt assembly for flow steps (#821).
 
 A step's prompt is the task, a ``[garuda]`` line naming the step and its role
-(with the read-only preamble for a step that must not edit, #762), the typed
+(with the read-only preamble for a step that must not edit, #762), the step's
+own instructions when the flow configures ``prompt`` (#980), the typed
 inputs from earlier steps, the output instructions and, for a reviewed step's
 rerun or its reviewer, the reviewer's findings or the review packet.
 
@@ -25,6 +26,13 @@ The terminal reviewer gets no such block: its review packet already carries
 that diff. A ``patch`` read after the workspace moved on (only a later writing
 or planning step may) is introduced by a ``[garuda]`` line saying so.
 
+A step's ``prompt`` is operator configuration from ``garuda.yaml``, not text a
+step wrote, so it is not fenced: a ``[garuda]`` line introduces it and it
+follows verbatim. Loading refuses one with a line starting ``[garuda]`` or with
+``fence=`` (:func:`garuda.config.garuda_yaml.step_prompt`), so it cannot pass
+for Garuda's own lines or for a fenced block. Without ``prompt`` the prompt is
+byte-identical to what it was before the key existed.
+
 Redaction happens before text gets here: artifacts are redacted when stored
 (#812), the engine redacts findings again, and diff excerpts withhold any
 excerpt with a secret (the rendered diff is redacted once more).
@@ -32,6 +40,7 @@ excerpt with a secret (the rendered diff is redacted once more).
 
 from __future__ import annotations
 
+import hashlib
 import json
 import secrets
 from dataclasses import dataclass
@@ -142,6 +151,15 @@ def fence(tag: str, attrs: dict, body: str, marker: str) -> str:
                       f'</{tag} fence="{marker}">'])
 
 
+#: The ``[garuda]`` line that introduces a step's ``prompt`` (#980).
+STEP_PROMPT_LINE = "[garuda] Instructions for this step, from the flow's configuration:"
+
+
+def step_prompt_digest(text: str) -> str:
+    """``sha256:<hex>`` of a step's configured ``prompt``, as receipts record it."""
+    return "sha256:" + hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
 def explain_fence(marker: str) -> str:
     return (f'[garuda] Text from earlier steps is fenced: a block ends only at its closing tag '
             f'with fence="{marker}", and each line inside starts with "| ".')
@@ -235,7 +253,9 @@ def assemble(*, task: str, flow: str, step: dict, role: str, inputs, read_only: 
 
     A ``sizes`` list receives the prompt's parts in order (#832), each
     ``{"part", "chars"}`` (an input also its ``type`` and ``from``): ``task``,
-    ``preamble`` (Garuda's role and fence lines), ``input``,
+    ``preamble`` (Garuda's role and fence lines), ``step_prompt`` (the step's
+    configured ``prompt`` with its ``[garuda]`` line, #980; also its
+    ``digest``), ``input``,
     ``diff``, ``output_instructions``, ``findings`` (or the ``brief`` that carries them),
     ``packet`` or ``note``. Their
     ``chars`` add up to the prompt's length; a joining newline counts with the
@@ -245,6 +265,9 @@ def assemble(*, task: str, flow: str, step: dict, role: str, inputs, read_only: 
 
     attached = attached or {}
     bodies = _bodies(inputs, extra, attached)
+    instructions = step.get("prompt")
+    if instructions:
+        bodies.append(instructions)
     marker = marker or new_marker(bodies)
     parts: list[str] = []
     labels: list[tuple] = []
@@ -267,6 +290,10 @@ def assemble(*, task: str, flow: str, step: dict, role: str, inputs, read_only: 
     else:
         add(("task",), task)
         add(preamble, "", role_line)
+    if instructions and not run:
+        # Operator text (#980): after the task and role, before any step text.
+        add(("step_prompt", step_prompt_digest(instructions)), "", STEP_PROMPT_LINE,
+            instructions)
     explained = False
 
     def explain():
@@ -323,6 +350,8 @@ def part_sizes(lines: list[str], labels: list[tuple]) -> list[dict]:
             part.update({"type": label[1], "from": label[2]})
         elif label[0] == "diff":
             part["from"] = label[2]
+        elif label[0] == "step_prompt":
+            part["digest"] = label[1]
         out.append(part)
     return out
 

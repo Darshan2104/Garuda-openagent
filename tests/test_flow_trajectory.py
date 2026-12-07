@@ -94,7 +94,7 @@ def test_flow_show_json_and_export_cover_every_step_session(repo, tmp_path, monk
     code, out = _main(monkeypatch, capsys, "flow", "run", "pb", "-t", "add a feature",
                       "--workspace", str(repo))
     assert code == 0, out
-    flow_id = json.loads(out.strip().splitlines()[-1])["flow_session"]
+    flow_id = json.loads([line for line in out.splitlines() if line.startswith("{")][-1])["flow_session"]
     store = SessionStore()
     steps = {m["flow_step"]["step"]: m["session_id"]
              for m in store.list_sessions() if m.get("flow_step")}
@@ -178,7 +178,7 @@ def test_flow_trajectory_carries_each_step_sessions_usage(repo, tmp_path, monkey
     code, out = _main(monkeypatch, capsys, "flow", "run", "pb", "-t", "add a feature",
                       "--workspace", str(repo))
     assert code == 0, out
-    flow_id = json.loads(out.strip().splitlines()[-1])["flow_session"]
+    flow_id = json.loads([line for line in out.splitlines() if line.startswith("{")][-1])["flow_session"]
 
     code, out = _main(monkeypatch, capsys, "flow", "show", flow_id, "--json")
     assert code == 0, out

@@ -540,6 +540,10 @@ garuda flow run plan-build-review -f task.md --isolation worktree
 | `--check COMMAND` | Acceptance check run under the flow's retained workspace owner (repeatable; Linux only) |
 | `--isolation MODE` | `shared`: run in your checkout; `worktree`: run in the flow's own Git worktree from `HEAD`, checkpointing each step attempt. Default: the flow's `isolation`, else `shared` |
 
+As soon as the flow is admitted, before its first step starts, `flow run` writes
+`[garuda] flow FLOW_ID started (watch: garuda flow show FLOW_ID)` to stderr, so
+the flow can be watched from another shell while it runs; stdout is unchanged.
+
 Exit: `0` completed; `3` stopped (stderr names the stop code and the last
 stdout line is `{"flow_session": …, "state": "stopped", "code": …}`); `2`
 refused before the first step; `143` terminated (`flow.interrupted`). A Claude
@@ -553,16 +557,23 @@ with one line per check; a stopped flow's stop code, step and message, with a
 failed step's cause. A worktree flow also lists its worktree and numbered
 checkpoints.
 
+Without `FLOW`, it lists this project's recent flow sessions, newest first:
+the full id, flow name, state (as `garuda sessions` reports it: `working` while
+its process runs) and last update, so a running flow's id can be found.
+
 ```bash
 garuda flow show latest
 garuda flow show latest --json
+garuda flow show
+garuda flow show --json --limit 5
 ```
 
 | Flag | Use |
 |---|---|
-| `FLOW` | Flow session id, unique prefix, name or `latest`; an unknown one refuses with `flow.session_not_found`, a non-flow session with `flow.not_a_flow` |
-| `--workspace DIR` | Project whose sessions a prefix, name or `latest` is looked up in |
-| `--json` | The whole trajectory: journal, then every attempt with role, runtime, model and `model_source`, `adapter_version`, effort, fallback, timings, artifact digests, outcome, error code, approval counts and usage, plus `verification` and `checkpoints`. See [Study a flow run](../guides/sessions-and-flows.md#study-a-flow-run) |
+| `FLOW` | Flow session id, unique prefix, name or `latest`; an unknown one refuses with `flow.session_not_found`, a non-flow session with `flow.not_a_flow`. Omit it to list recent flow sessions |
+| `--workspace DIR` | Project whose sessions a prefix, name or `latest` is looked up in, or whose flows are listed |
+| `--limit N` | Without `FLOW`: most recent flow sessions to list (default 20) |
+| `--json` | Without `FLOW`: `{"flows": [...]}`, each with `flow_session`, `flow`, `state`, `flow_state`, `updated_at`, `task`. With it, the whole trajectory: journal, then every attempt with role, runtime, model and `model_source`, `adapter_version`, effort, fallback, timings, artifact digests, outcome, error code, approval counts and usage, plus `verification` and `checkpoints`. See [Study a flow run](../guides/sessions-and-flows.md#study-a-flow-run) |
 
 ### `garuda flow export`
 
@@ -591,6 +602,9 @@ Interrupted steps with no settled outcome (`flow.quarantined`) and started
 checks are never replayed. A flow whose own process still runs refuses with
 `flow.resume_in_progress` and is left untouched. A dashboard-started flow refuses with
 `flow.operation_managed`: only the dashboard's owned resume continues it.
+
+Like `flow run`, it writes `[garuda] flow FLOW_ID started (watch: garuda flow
+show FLOW_ID)` to stderr before its next step starts.
 
 ```bash
 garuda flow resume latest

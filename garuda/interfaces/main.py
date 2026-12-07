@@ -814,8 +814,14 @@ def build_parser():
         "--isolation", choices=("shared", "worktree"), default=None,
         help="Run in your checkout (shared) or in the flow's own Git worktree from HEAD; "
              "default: the flow's `isolation`, else shared")
-    flow_show = flow_sub.add_parser("show", help="A flow session's steps and receipts")
-    flow_show.add_argument("flow_session", help="Flow session id, unique prefix, name or 'latest'")
+    flow_show = flow_sub.add_parser(
+        "show", help="A flow session's steps and receipts; without an id, this project's "
+                     "recent flow sessions and their state, newest first")
+    flow_show.add_argument("flow_session", nargs="?", default=None,
+                           help="Flow session id, unique prefix, name or 'latest'; omit it to "
+                                "list recent flow sessions (find a running flow's id)")
+    flow_show.add_argument("--limit", type=session_limit_arg, default=20,
+                           help="Without an id: most recent flow sessions to list (default 20)")
     flow_show.add_argument("--workspace", default=".",
                            help="Project whose sessions a prefix, name or 'latest' is looked up in")
     flow_show.add_argument(
@@ -2117,6 +2123,50 @@ def _list_flows(args) -> int:
     return 0
 
 
+def _list_flow_sessions(store, args) -> int:
+    """`garuda flow show` without an id: this project's recent flow sessions (#981).
+
+    Newest first, with each flow's state as `garuda sessions` reports it (a flow
+    whose process died reads as such, not as running), so a running flow's id can
+    be found without it.
+    """
+    import json
+    import sys
+
+    from garuda.core.project_identity import ProjectIdentityError
+    from garuda.runtime.session_state import effective_state, summary_label
+
+    unreadable: list[str] = []
+    try:
+        identity = store._resolution_identity(os.path.realpath(args.workspace))
+        flows = [meta for meta in store.list_sessions(limit=None, unreadable=unreadable)
+                 if meta.get("kind") == "flow"
+                 and store._in_project(meta, identity.project_id, identity.path)]
+    except (ProjectIdentityError, OSError, ValueError) as exc:
+        print(f"Error: flow.list_unavailable: {exc}", file=sys.stderr)
+        return 2
+    rows = []
+    for meta in flows[:args.limit]:
+        flow = meta.get("flow") if isinstance(meta.get("flow"), dict) else {}
+        rows.append({"flow_session": meta.get("session_id"), "flow": flow.get("name"),
+                     "state": summary_label(effective_state(meta)),
+                     "flow_state": meta.get("flow_state"),
+                     "updated_at": meta.get("updated_at"), "task": meta.get("task")})
+    if getattr(args, "json", False):
+        print(json.dumps({"flows": rows}, indent=2, default=str))
+        return 0
+    if not rows:
+        print("No flow sessions in this project.")
+        return 0
+    print(f"{'ID':<36}  {'FLOW':<16} {'STATE':<10} {'UPDATED':<32} TASK")
+    for row in rows:
+        task = _visible(" ".join(str(row.get("task") or "").split()))
+        task = task[:57] + "..." if len(task) > 60 else task
+        print(f"{row['flow_session'] or '':<36}  {_visible(str(row['flow'] or '-'))[:16]:<16} "
+              f"{row['state']:<10} {row.get('updated_at') or '':<32} {task}")
+    return 0
+
+
 def _flow_worktree_lines(store, flow_session: str, meta: dict) -> list[str]:
     """A worktree flow's worktree and checkpoints for `flow show`; none for shared flows."""
     from garuda.flows import engine
@@ -2223,6 +2273,8 @@ def run_flow(args) -> int:
             print(f"Error: {refusal}", file=sys.stderr)
             return 2
     store = SessionStore()
+    if args.flow_command == "show" and args.flow_session is None:
+        return _list_flow_sessions(store, args)
     if args.flow_command in ("show", "resume", "export", "rollback"):
         flow_session, meta = _resolve_flow_session(
             store, args.flow_session, getattr(args, "workspace", "."),
@@ -2343,8 +2395,19 @@ def run_flow(args) -> int:
                        for r in engine.receipts(store, args.flow_session)}
         except (OSError, ValueError):
             earlier = set()
+    announced: list[str] = []
+
+    def flow_started(flow_session: str) -> None:
+        # The id as soon as the flow is admitted, before its first step, so it can be
+        # watched while it runs (#981). stderr: stdout's last line stays the JSON.
+        if flow_session not in announced:  # once, not again after a quota wait
+            announced.append(flow_session)
+            print(f"[garuda] flow {flow_session} started (watch: garuda flow show "
+                  f"{flow_session})", file=sys.stderr, flush=True)
+
     try:
         service = FlowExecutionService(store)
+        service.on_started = flow_started
         if args.flow_command == "resume":
             outcome = asyncio.run(_terminable(lambda: service.resume(args.flow_session, **waits),
                                               terminated))

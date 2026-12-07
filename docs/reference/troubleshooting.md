@@ -773,6 +773,10 @@ the same place means the harness failed without a numbered error.
 | `mcp.config_invalid` | `garuda mcp list` or `garuda mcp trust` could not read an MCP config file; the message gives the same refusal `garuda run` would (exit 2). | Fix the config file named in the message; `garuda mcp list --no-connect` shows which files were found. |
 | `agent.untrusted_project_code` | A project MCP server is not trusted for this repository. An optional server is skipped with this warning; a run whose agent requires the server (or whose entry is marked required) is refused. | Review the server, then run `garuda mcp trust --workspace W NAME`. |
 | `agent.untrusted_project_language_server` | The project's `settings.yaml` sets `language_servers`, which Garuda reads only from the global settings file, so the entry was ignored. A warning. | Move the `language_servers` entry to `~/.agent/settings.yaml` if you want it. |
+| `agent.untrusted_project_browser` | The project's `settings.yaml` sets `browser`, which Garuda reads only from the global settings file, so the entry was ignored. A warning. | Move the `browser` entry to `~/.agent/settings.yaml` if you want the browser tool. |
+| `browser.non_loopback_url` | The global `browser.url` is not a loopback address; the run of an agent that lists `browser` is refused. | Use `http://127.0.0.1:<port>` (or `::1`, `localhost`). |
+| `browser.daemon_unreachable` | A `browser` tool call found no bridge daemon at `browser.url`. | Start the bridge daemon on this machine, then retry. |
+| `browser.extension_disconnected` | The bridge daemon runs but its browser extension is not connected. | Open the browser with the bridge extension enabled. |
 
 ### Harnesses and runtimes
 
@@ -966,6 +970,7 @@ These refusals come before a flow's first step. The CLI prints `Error: CODE: mes
 | `flow.session_unresolved` | The flow reference could not be looked up: usually a prefix that matches more than one session, or a session store Garuda cannot read. Exit 2. | Pass a longer prefix or the full flow ID. If the store is unreadable, check the permissions of `~/.agent/sessions`. |
 | `flow.not_a_flow` | The ID names a session that is not a flow, for example one flow step's session. | Pass the parent flow's ID from `garuda flow run` output or `garuda sessions`. |
 | `flow.export_unavailable` | `garuda flow export` could not read the flow's trajectory records. Exit 2, nothing written. | Check `garuda flow show FLOW`; if its records are unreadable, collect `garuda runtime support --session FLOW` and report it. |
+| `flow.list_unavailable` | `garuda flow show` without an ID could not list this project's flow sessions: the session store or the project's identity could not be read. Exit 2. | Check that `--workspace` names the project directory, then run `garuda doctor`; `garuda sessions` lists every session. |
 | `flow.export_failed` | `garuda flow export --out FILE` could not write the file, for example a missing directory, no permission, or a symlink at that path (it is never followed). Exit 2. | Choose a writable path that is not a symlink, or use `--out -` for standard output. |
 | `flow.not_resolved` | The dashboard Flows page could not resolve this flow's roles, so it cannot be previewed or started. | Run `garuda config show` and `garuda init` to define the roles, then reload the page. |
 | `flow.project_source` | Dashboard notice: this flow comes from the project's `garuda.yaml`, not your own configuration, and may not be trusted. | Review the flow's steps before starting it; trust the file with `garuda config trust` if you accept it. |

@@ -13,6 +13,30 @@ from garuda.workspace.sandbox_policy import DockerLimits
 from garuda.workspace.text_reads import TextPage
 from garuda.workspace.uploads import upload_text
 
+# Seconds allowed to finish reading a pipe after the exec has ended or been
+# killed. Both pipes are normally at EOF by then; the bound only stops a stray
+# holder of the pipe from hanging the turn.
+_PIPE_DRAIN_TIMEOUT = 5.0
+# Extra seconds the local `docker exec` client waits beyond the in-container
+# `timeout` (which itself allows 5s of --kill-after grace) before killing it.
+_CLIENT_BACKSTOP_SEC = 15.0
+
+
+async def _read_into(stream: asyncio.StreamReader, sink: bytearray) -> None:
+    while chunk := await stream.read(65536):
+        sink.extend(chunk)
+
+
+async def _drain(task: "asyncio.Task[None]", sink: bytearray) -> bytes:
+    """Finish a pipe reader and return what it collected, even if it must be cut off."""
+    try:
+        await asyncio.wait_for(task, timeout=_PIPE_DRAIN_TIMEOUT)
+    except (TimeoutError, asyncio.TimeoutError):
+        pass
+    except Exception:
+        pass
+    return bytes(sink)
+
 
 class DockerWorkspace:
     def __init__(
@@ -140,7 +164,7 @@ class DockerEnvironment:
             # *no limit*, so a sub-second budget silently became unbounded.
             budget = max(1, math.ceil(timeout))
             shell = f"timeout --kill-after=5s {budget}s bash -lc {shlex.quote(inner)}"
-            client_timeout: float | None = timeout + 15
+            client_timeout: float | None = timeout + _CLIENT_BACKSTOP_SEC
         else:
             shell = inner
             client_timeout = None
@@ -155,30 +179,50 @@ class DockerEnvironment:
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
         )
+        # Drain each pipe in its own task rather than via communicate(): a
+        # wait_for around communicate() cancels it on the backstop timeout and
+        # loses everything the command had already printed. A command that used
+        # its whole budget is exactly the one whose partial output matters.
+        stdout_sink, stderr_sink = bytearray(), bytearray()
+        stdout_task = asyncio.create_task(_read_into(process.stdout, stdout_sink))
+        stderr_task = asyncio.create_task(_read_into(process.stderr, stderr_sink))
+        client_killed = False
         try:
-            stdout_bytes, stderr_bytes = await asyncio.wait_for(
-                process.communicate(),
-                timeout=client_timeout,
-            )
+            await asyncio.wait_for(process.wait(), timeout=client_timeout)
         except (TimeoutError, asyncio.TimeoutError):
-            process.kill()
-            try:
+            client_killed = True
+            with contextlib.suppress(ProcessLookupError):
+                process.kill()
+            with contextlib.suppress(ProcessLookupError):
                 await process.wait()
-            except ProcessLookupError:
-                pass
-            return ExecResult(
-                stdout="",
-                stderr=f"Command timed out after {timeout}s and was killed.",
-                exit_code=124,
-                duration_ms=int((time.monotonic() - start) * 1000),
-                truncated=True,
-            )
+        except asyncio.CancelledError:
+            with contextlib.suppress(ProcessLookupError):
+                process.kill()
+            for reader in (stdout_task, stderr_task):
+                reader.cancel()
+            raise
+        stdout_bytes = await _drain(stdout_task, stdout_sink)
+        stderr_bytes = await _drain(stderr_task, stderr_sink)
         duration_ms = int((time.monotonic() - start) * 1000)
+        exit_code = 124 if client_killed else (process.returncode or 0)
+        # The in-container `timeout` exits 124 (or 137 once --kill-after fires).
+        # A command can exit 124 on its own, so only call it a timeout when the
+        # command also ran for its whole budget.
+        timed_out = client_killed or (
+            timeout is not None
+            and exit_code in (124, 137)
+            and duration_ms / 1000 >= max(1, math.ceil(timeout)) - 0.5
+        )
+        stderr = stderr_bytes.decode(errors="replace")
+        if timed_out:
+            notice = f"Command timed out after {timeout}s and was killed."
+            stderr = f"{stderr}\n{notice}" if stderr else notice
         return ExecResult(
             stdout=stdout_bytes.decode(errors="replace"),
-            stderr=stderr_bytes.decode(errors="replace"),
-            exit_code=process.returncode or 0,
+            stderr=stderr,
+            exit_code=124 if timed_out else exit_code,
             duration_ms=duration_ms,
+            truncated=timed_out,
         )
 
     async def _exec_argv(self, argv: list[str], timeout: float = 60.0) -> ExecResult:
