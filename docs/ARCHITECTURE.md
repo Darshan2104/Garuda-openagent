@@ -603,7 +603,8 @@ fastest way to learn the system.
    `resume(flow_session)` orchestration. It
    resolves the effective flow and missing-role preflight, then delegates to
    `FlowRunner`; the CLI renders the returned outcome and recorded review/state
-   evidence. Lease ownership, typed artifacts and recovery stay in the engine.
+   evidence, and `sdk/flows.py::Flows` returns it as typed results. Both resolve,
+   list and show flow sessions through `flows/lookup.py`. Lease ownership, typed artifacts and recovery stay in the engine.
    Quota recovery is an opt-in operator service around this same flow owner,
    never a second execution engine. `flows/quota_recovery.py` captures
    configuration/source facts at admission, checkpoints receipts, review-loop

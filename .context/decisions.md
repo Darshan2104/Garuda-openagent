@@ -6803,6 +6803,20 @@ for "no model chosen" (`SoftwareAgent`, `Conversation`, `ServerConfig.model`,
 (`safe_model_identity(session.model)`, as `garuda run` and `garuda chat` do), not
 the request, so the chat API, chat list and session meta name the model called.
 
+## 2026-12-07: `garuda.sdk.Flows` is the public Python flow API (#996)
+
+Python programs ran flows by shelling out to `garuda flow run/show/resume`.
+`Flows` now starts, follows, reads and resumes flows in-process through the
+CLI's own owners: `FlowExecutionService` (with `wait_for_quota=True`, as the
+CLI) and `flows/lookup.py` (flow resolution, listing and the `flow show --json`
+document, moved out of `interfaces/main.py` unchanged). It adds no flow logic
+and no side effects: step events are read from the flow journal, results from
+the recorded receipts and metadata. Refusals keep the CLI's codes as typed
+`FlowRefused` subclasses. One deliberate difference: `Flows.resume` of a
+completed flow raises `FlowNotResumable` (`flow.already_completed`), where
+`garuda flow resume` reports it completed and runs nothing. The engine's
+classes stay internal.
+
 ## 2026-12-07: delegate steps run unconfined under a kind-policy guardrail
 
 A flow step kind `delegate` (a lead writes a task list, one worker session runs

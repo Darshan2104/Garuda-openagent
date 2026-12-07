@@ -29,9 +29,13 @@ that harness installed and logged in, and no API key.
 ## The public surface
 
 ```python
-from garuda.sdk import AgentSpec, Conversation, SoftwareAgent
+from garuda.sdk import AgentSpec, Conversation, Flows, SoftwareAgent
 from garuda.sdk import (
     AgentNotFound,
+    FlowConfigInvalid,
+    FlowNotFound,
+    FlowNotResumable,
+    FlowRefused,
     OptionsUnsupportedOnRuntime,
     ToolsUnsupportedOnRuntime,
     UnknownRuntime,
@@ -46,6 +50,7 @@ from garuda.sdk import (
 | `SoftwareAgent` | Runs one task per `await agent.run(task)` and returns an `AgentResult` |
 | `Conversation` | Several turns in one session; also from `agent.conversation()` |
 | `AgentSpec` | A resolved agent definition you can load, inspect and narrow |
+| `Flows` | Starts, follows, reads and resumes `garuda.yaml` flows; see [Run workflows from Python](workflows.md) |
 | Typed errors | Refusals raised before anything starts; see [Events, streaming and errors](events-and-errors.md) |
 
 `from garuda import AgentSpec, Conversation, SoftwareAgent` works too. The SDK
@@ -90,8 +95,8 @@ shows the same run.
 | Turn and time limits | Yes, native only | `AgentSpec.narrow(limits=...)` |
 | Token and dollar spend caps | No | `garuda run --max-run-tokens N --max-run-cost-usd X` |
 | Run a `garuda.yaml` role (exact model per harness) | No | `garuda run --role NAME` |
-| Run, watch or resume a flow | No | The CLI from Python; see [Run workflows from Python](workflows.md) |
-| Acceptance checks (`--check`) and the no-edits guard | No | `garuda run --check COMMAND`, `garuda run --no-edits` |
+| Run, watch or resume a flow | Yes | `await Flows(".").start(name, task)`; see [Run workflows from Python](workflows.md) |
+| Acceptance checks (`--check`) and the no-edits guard on a single run | No | `garuda run --check COMMAND`, `garuda run --no-edits`; a flow takes `checks=` |
 | Queue background runs | No | `garuda run --bg` |
 
 ## Pages in this section
@@ -102,7 +107,7 @@ shows the same run.
 | [Conversations](conversations.md) | Multi-turn sessions, approvals, `switch_runtime`, `close` |
 | [AgentSpec and custom tools](agentspec-and-tools.md) | Load and narrow agent definitions; write a tool |
 | [Run an external harness](external-harness.md) | `runtime=` and which options it refuses |
-| [Run workflows from Python](workflows.md) | Flows through the CLI, and chaining runs yourself |
+| [Run workflows from Python](workflows.md) | `Flows`: start, follow, read and resume flows; chaining runs yourself |
 | [Events, streaming and errors](events-and-errors.md) | Event store, live deltas, typed errors |
 | [Examples](examples.md) | Complete programs |
 
