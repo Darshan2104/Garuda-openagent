@@ -130,7 +130,7 @@ def test_flow_show_json_and_export_carry_the_measure(repo, tmp_path, monkeypatch
     code, out = _main(monkeypatch, capsys, "flow", "run", "pb", "-t", "add a feature",
                       "--workspace", str(repo))
     assert code == 0, out
-    flow_id = json.loads(out.strip().splitlines()[-1])["flow_session"]
+    flow_id = json.loads([line for line in out.splitlines() if line.startswith("{")][-1])["flow_session"]
     store = SessionStore()
 
     receipts = engine.receipts(store, flow_id)
