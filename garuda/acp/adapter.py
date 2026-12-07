@@ -1239,15 +1239,18 @@ class AcpRuntime:
             logger.warning("Allow-list check failed for %s; asking as usual", approval_id,
                            exc_info=True)
             return False
-        if not decision:
+        final_denial = decision is not None and not decision \
+            and getattr(decision, "final", False) is True
+        if not decision and not final_denial:
             return False
         self._emit(RuntimeEventKind.LIFECYCLE, {
             "state": "approval_settled", "approval_id": approval_id,
-            "tool_kind": getattr(decision, "tool_kind", "execute"), "outcome": "allow",
+            "tool_kind": getattr(decision, "tool_kind", "execute"),
+            "outcome": "deny" if final_denial else "allow",
             "reason": getattr(decision, "reason", "allow-list"),
         })
         try:
-            await self.permission_response(approval_id=approval_id, allow=True)
+            await self.permission_response(approval_id=approval_id, allow=not final_denial)
         except (RuntimeProtocolError, RuntimeStartError, AcpError):
             return True  # already answered, cancelled, or the process is gone
         try:

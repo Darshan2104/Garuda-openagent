@@ -906,9 +906,12 @@ async def run_acp_task(
 
     ``approvals_allow_kinds`` (flows only: a delegate worker's ``("fetch",)``) is
     the ACP tool kinds approved without a person when the ask offers an
-    allow-once option, recorded with ``decided_by: delegate_policy``
-    (:meth:`garuda.acp.broker.ApprovalBroker.allow_kinds`). With an allow-list
-    too, the allow-list is asked first. A read-only run never uses it; without
+    allow-once option and the ask passes the delegate fetch policy
+    (:func:`garuda.acp.fetch_policy.public_fetch`: public http(s) URLs, or no
+    URL), recorded with ``decided_by: delegate_policy``
+    (:meth:`garuda.acp.broker.ApprovalBroker.allow_kinds`); a refused ask is
+    recorded as a denial with its reason. With an allow-list too, the
+    allow-list is asked first. A read-only run never uses it; without
     it (the default) nothing changes.
 
     ``permission`` is the run's own permission when it has no role (the CLI's
@@ -1129,8 +1132,11 @@ async def run_acp_task(
             allow_list = broker.allow_list(approvals_allow, workspace, session_id=session_id,
                                            runtime_id=manifest.runtime_id)
         if approvals_allow_kinds and not readonly and confinement is None:
+            from garuda.acp.fetch_policy import public_fetch
+
             allow_list = _first_allowed(allow_list, broker.allow_kinds(
-                approvals_allow_kinds, session_id=session_id, runtime_id=manifest.runtime_id))
+                approvals_allow_kinds, session_id=session_id, runtime_id=manifest.runtime_id,
+                check=public_fetch))
 
         def make_runtime():
             runtime = build_runtime()
@@ -1472,7 +1478,7 @@ def _first_allowed(*decides):
     def decide(action, tool_call):
         for one in decides:
             decision = one(action, tool_call)
-            if decision:
+            if decision or getattr(decision, "final", False):
                 return decision
         return None
 

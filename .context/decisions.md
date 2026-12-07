@@ -6825,11 +6825,14 @@ Docker confinement cannot serve without network and which the read-only
 `parallel:` path never allowed. Its sessions therefore launch with
 `no_edits=False` and no lease capability, each in an empty scratch directory
 under the flow directory, with the harness's ask-before-change mode forced
-(`default` on Claude, `read-only` on Codex) and the role's `approvals.allow`
-removed. The lead's permission asks are all denied; a worker's are denied except
-ACP tool kind `fetch` with an allow-once option, approved and recorded by
-`ApprovalBroker.allow_kinds` (`decided_by: delegate_policy`). Only `claude` and
-`codex` roles with `permissions: smart` qualify: `readonly`/`no-edits` roles
+(`default` on Claude) and the role's `approvals.allow` removed. The lead's permission asks are all denied; a worker's are denied except
+ACP tool kind `fetch` with an allow-once option and either no URL (a search) or a
+public http(s) URL (`garuda.acp.fetch_policy`: no userinfo, no non-global IP
+literal in any form, no local or single-label name; names are not resolved),
+approved and recorded by `ApprovalBroker.allow_kinds` (`decided_by:
+delegate_policy`; a refusal is recorded with its reason). Only `claude` roles with
+`permissions: smart` qualify. Codex is refused: its read-only mode runs read-only
+commands in its own sandbox without asking. `readonly`/`no-edits` roles
 promise confinement this step does not give, and `auto`/`yolo` modes may approve
 before Garuda's policy sees an ask. The workspace is compared before and after
 the step and each scratch directory must stay empty. This is a guardrail, not a

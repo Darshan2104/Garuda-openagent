@@ -245,8 +245,8 @@ may not be shorter than the flow's `silence_min`).
 | `flows.<name>.steps[].parallel` | list of names | none | 1 to 16 distinct role names | Roles that run side by side on one snapshot, usually reviewers. A parallel group cannot be reviewed, retried, given `long_run` or set `no-edits`. |
 | `flows.<name>.steps[].delegate` | mapping | none | `lead`, `worker`, `max_workers`, `max_rounds` | A lead role writes a task list; Garuda runs one worker session per task in parallel, then the lead starts another round or writes the summary. Its `outputs` default to `[notes, summary]` and may only drop `notes`; `inputs`, `prompt` and `limits` (applied to each session) are allowed; `write_policy`, `review`, `retries` and `long_run` are refused, and so is `from: STEP:MEMBER` naming it. Checked and dashboard-started flows refuse it (`flow.delegate_verification_unavailable`). Its sessions run on the host under a guardrail, not in confinement: see below the table. |
 | `flows.<name>.steps[].delegate.lead` | name | required | a role name | The role that plans, delegates and writes the summary. Every permission request it makes is denied. |
-| `flows.<name>.steps[].delegate.worker` | name | required | a role name | The role each task runs as. Only ACP tool kind `fetch` (web search and fetch) is approved, when an allow-once option is offered; everything else is denied. Both roles must run on `claude` or `codex` with `permissions: smart` (`flow.delegate_role_unsupported`). |
-| `flows.<name>.steps[].delegate.max_workers` | integer | 4 | 1 to 16 | Tasks per round; more is an invalid task list, never cut. At most `harnesses.<id>.max_parallel` workers run at once; the rest wait. |
+| `flows.<name>.steps[].delegate.worker` | name | required | a role name | The role each task runs as. Only ACP tool kind `fetch` is approved, when an allow-once option is offered, and only for a web search or a public `http`/`https` URL (no userinfo, no IP literal that is not globally routable in any form, not `localhost`, a single-label name or a name ending in `.local`, `.localhost`, `.internal`, `.lan` or `.home.arpa`); everything else is denied and recorded with its reason. Both roles must run on `claude` with `permissions: smart` (`flow.delegate_role_unsupported`; Codex is refused because its read-only mode runs read-only commands in its own sandbox without asking). |
+| `flows.<name>.steps[].delegate.max_workers` | integer | 4 | 1 to 16 | Tasks per round; more is an invalid task list, never cut. At most `harnesses.<id>.max_parallel` workers run at once; the rest wait. A session refused because the harness has no free capacity (held by runs outside this flow) gives its slot back and tries again every 5 seconds; a round (or a lead turn) waits at most 10 minutes in all, or the step's `limits.deadline_min` when shorter, and a worker still without capacity then fails with "no harness capacity became free". |
 | `flows.<name>.steps[].delegate.max_rounds` | integer | 2 | 1 to 5, and `max_workers` x `max_rounds` at most 30 | Worker rounds; the lead takes up to `max_rounds + 1` turns. |
 | `flows.<name>.steps[].write_policy` | string | `edits` | `edits`, `no-edits` | The step is no-edits when either the step or its role says `no-edits`. Refused as `no-edits` on a parallel group. |
 | `flows.<name>.steps[].inputs` | list | none | artifact types or `{type, from}` mappings | What the step receives. Each input must be an output of an earlier step; a type is asked for plainly or by producer, never both, and the same producer at most once. |
@@ -319,16 +319,26 @@ See [What passes between steps](../workflows/defining-flows.md#artifacts-inputs-
 [Reviews](../workflows/defining-flows.md#review-loops) and
 [Worktree flows and checkpoints](../workflows/long-running-steps.md#worktree-isolation-and-checkpoints).
 
-A delegate step's sessions are a guardrail, not a sandbox. Each runs in its own
-empty scratch directory under the flow's session directory, in the harness's
-ask-before-change mode (`default` on Claude, `read-only` on Codex) whatever its
-role names, without its role's `approvals.allow`. Garuda checks that your
-workspace and every scratch directory are unchanged afterwards
-(`flow.no_edits_changed` withholds the outputs; a worker that wrote to its scratch
-directory counts as failed). A harness process could still write elsewhere on
-the host, and a web page a worker reads can try to steer it; it has no approved
-way to read host files, run commands or edit. A worker's notes are at most 8,000
-characters.
+A delegate step's sessions are a guardrail, not confinement. Each runs on the
+host in its own empty scratch directory under the flow's session directory, in
+Claude's ask-before-change mode (`default`) whatever its role names, without its
+role's `approvals.allow`. Garuda checks that your workspace and every scratch
+directory are unchanged afterwards (`flow.no_edits_changed` withholds the
+outputs; a worker that wrote to its scratch directory counts as failed), and
+refuses to start when it cannot take that baseline (`flow.workspace_uncheckable`).
+A worker's notes are at most 8,000 characters. What remains possible:
+
+- Garuda sees only the requests the harness asks about. Tools the harness runs
+  without asking (such as reading files under its empty working directory) are
+  not seen by Garuda.
+- Allow rules in your own harness settings (for example Claude Code's
+  `settings.json`) apply to these sessions and can approve what Garuda would deny.
+- A harness process could still write elsewhere on the host; the workspace check
+  covers only the workspace.
+- A web page can steer a worker into fetching public URLs of the page's choosing,
+  and those requests can carry whatever the worker knows: its task and its notes.
+- Host names are not resolved, so a public name that resolves to a private
+  address is not detected.
 
 ## checks
 

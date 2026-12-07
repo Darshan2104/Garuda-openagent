@@ -175,7 +175,20 @@ async def test_every_session_runs_unconfined_in_its_own_scratch_directory_in_ask
         assert oct(os.stat(launch.workspace).st_mode)[-3:] == "700"
     assert lead.approve_kinds == () and lead.turns is None
     assert worker.approve_kinds == ("fetch",)
-    assert worker.turns["outputs"] == ["notes"] and worker.turns["long_run"] is None
+    # The worker's turn spec gives it the one repair turn for a missing notes block.
+    from garuda.flows.long_step import StepTurns
+    from garuda.runtime.turn_hook import TurnReport
+
+    hook = StepTurns(worker.turns, step_prompt=worker.prompt, store=SessionStore(),
+                     workspace=worker.workspace, session_id="s")
+    first = await hook(TurnReport(turn=1, session_turn=1, harness_sessions=1,
+                                  native_session_id=None, reply="no block",
+                                  stop_reason="end_turn", approval_denied=False))
+    assert first.action == "next" and '<garuda-artifact type="notes">' in first.prompt
+    second = await hook(TurnReport(turn=2, session_turn=2, harness_sessions=1,
+                                   native_session_id=None, reply=_notes("r1-eu"),
+                                   stop_reason="end_turn", approval_denied=False))
+    assert second.action == "finish" and "notes of r1-eu" in hook.output
     receipt = _receipt(result)
     assert receipt["role_plan"]["harness_mode"] == "default"
 
@@ -426,6 +439,8 @@ async def test_a_failed_lead_turn_is_run_again_on_resume(repo):
     ("worker", {"harness": "claude", "permissions": "auto"}, "permissions: auto"),
     ("lead", {"harness": "claude", "permissions": "yolo"}, "permissions: yolo"),
     ("worker", {"harness": "native"}, "runs on native"),
+    ("lead", {"harness": "codex", "permissions": "smart"}, "runs on codex, whose read-only mode"),
+    ("worker", {"harness": "codex", "permissions": "smart"}, "own sandbox without asking"),
 ])
 async def test_an_unsupported_role_is_refused_before_anything_launches(repo, key, role, words):
     script = Script({})
@@ -475,4 +490,233 @@ async def test_flow_show_json_and_the_trajectory_carry_the_rounds(repo):
     assert [m["role"] for m in attempt["members"]] == ["lead-1", "r1-eu", "lead-2"]
     assert attempt["measure"]["sessions"] == 3  # every session of the attempt is measured
     assert delegate.round_lines(_receipt(result)) == [
-        "round 1: 1 workers, 1 done, 0 failed", "lead: summary on turn 2"]
+        "round 1: 1 worker, 1 done, 0 failed", "lead: summary on turn 2"]
+
+
+# --- review regressions (#1002) -------------------------------------------------------------
+
+
+def test_a_deeply_nested_or_oversized_tasks_block_is_invalid_and_never_raises():
+    nested = "[" * 30_000 + "]" * 30_000  # within the 16-task bound: the parser recurses
+    assert delegate.validate_tasks(nested, 16) == (None, "the tasks block is not valid JSON")
+    tasks, why = delegate.validate_tasks("[" * 100_000 + "]" * 100_000, 4)
+    assert tasks is None and "characters; at most" in why
+    big = json.dumps([_task("a", objective="x" * 1_000_000)])
+    assert "characters; at most" in delegate.validate_tasks(big, 3)[1]
+    assert delegate.tasks_block_limit(16) <= delegate.art.MAX_ARTIFACT_CHARS
+
+
+@pytest.mark.parametrize("block", ["[" * 50_000 + "]" * 50_000, "[" * 30_000 + "]" * 30_000])
+async def test_a_hostile_tasks_block_settles_the_attempt(repo, block):
+    script = Script({"research:lead-1": _block("tasks", block),
+                     "research:lead-1-repair": _block("tasks", block)})
+    result = await _runner(repo, script, _config(max_workers=16, max_rounds=1,
+                                                 cite=False)).run()
+    assert result.stopped.code == "flow.tasks_invalid"
+    assert _receipt(result)["status"] == "stopped"
+    assert engine.unsettled_attempts(SessionStore(), result.flow_session) == []
+
+
+async def test_an_unexpected_error_reading_a_reply_never_unsettles_the_attempt(repo, monkeypatch):
+    def broken(*_a, **_k):
+        raise RuntimeError("parser bug")
+
+    monkeypatch.setattr(delegate, "validate_tasks", broken)
+    script = Script({"research:lead-1": _tasks("a"), "research:lead-1-repair": _tasks("a")})
+    result = await _runner(repo, script, _config(cite=False)).run()
+    assert result.stopped.code == "flow.tasks_invalid"
+    assert "could not be read" in script.launch("research:lead-1-repair").prompt
+    assert engine.unsettled_attempts(SessionStore(), result.flow_session) == []
+
+
+async def test_a_worker_reply_that_cannot_be_stored_is_a_failed_worker(repo, monkeypatch):
+    real = delegate.art.store
+
+    def store(flow_dir, **kwargs):
+        if kwargs.get("step") == "research-r1-a":
+            raise OSError("disk full")
+        return real(flow_dir, **kwargs)
+
+    monkeypatch.setattr(delegate.art, "store", store)
+    script = Script({"research:lead-1": _tasks("a", "b"),
+                     "research:lead-2": _block("summary", "from b")})
+    result = await _runner(repo, script, _config(cite=False)).run()
+    assert result.completed, result.stopped
+    reasons = {w["label"]: w["reason"] for w in _receipt(result)["rounds"][0]["workers"]}
+    assert reasons == {"r1-a": "its reply could not be read", "r1-b": None}
+
+
+async def _limited(launch):
+    return StepResult(str(uuid.uuid4()), False, "", error="usage limit",
+                      error_code="harness.limit_reached")
+
+
+async def test_resume_never_reuses_turns_that_followed_a_rerun_turn(repo):
+    """r3: attempt 2 re-runs lead turn 1 (other settings); attempt 3 must not pick up
+    attempt 1's turn 2, which was decided on notes that no longer exist."""
+    s1 = Script({"research:lead-1": _tasks("a", "b", "c"),
+                 "research:lead-2": _block("tasks", json.dumps([_task("x")])),
+                 "research:r2-x": _limited})
+    r1 = await _runner(repo, s1, _config(cite=False, max_workers=3, max_rounds=3)).run()
+    assert r1.stopped.code == "flow.quota_wait"
+    s2 = Script({"research:lead-1": _tasks("p"), "research:r1-p": _limited})
+    r2 = await _runner(repo, s2, _config(cite=False, max_workers=2, max_rounds=3),
+                       flow_session=r1.flow_session).run(resume=True)
+    assert r2.stopped.code == "flow.quota_wait"
+    assert s2.ids() == ["research:lead-1", "research:r1-p"]  # other settings: nothing reused
+    s3 = Script({"research:lead-2": _block("summary", "final")})
+    r3 = await _runner(repo, s3, _config(cite=False, max_workers=2, max_rounds=3),
+                       flow_session=r1.flow_session).run(resume=True)
+    assert r3.completed, r3.stopped
+    assert s3.ids() == ["research:r1-p", "research:lead-2"]
+    prompt = s3.launch("research:lead-2").prompt
+    assert "| notes of r1-p" in prompt and "notes of r1-a" not in prompt
+    rounds = _receipt(r3)["rounds"]
+    assert [(r["round"], [w["task"] for w in r["workers"]]) for r in rounds] == [(1, ["p"])]
+
+
+async def test_resume_reuses_nothing_when_the_step_prompt_changed(repo):
+    first = Script({"research:lead-1": _tasks("a", "b"), "research:r1-b": _limited})
+    result = await _runner(repo, first, _config(cite=False)).run()
+    changed = _config(cite=False)
+    changed["flows"]["research"]["steps"][0]["prompt"] = "Focus on 2026."
+    again = Script({"research:lead-1": _tasks("a"), "research:lead-2": _block("summary", "s")})
+    resumed = await _runner(repo, again, changed, flow_session=result.flow_session).run(
+        resume=True)
+    assert resumed.completed, resumed.stopped
+    assert again.ids() == ["research:lead-1", "research:r1-a", "research:lead-2"]
+
+
+async def test_a_torn_last_progress_line_is_skipped_on_resume(repo):
+    first = Script({"research:lead-1": _tasks("a", "b"), "research:r1-b": _limited})
+    result = await _runner(repo, first, _config(cite=False)).run()
+    progress = engine.flow_dir(SessionStore(), result.flow_session) / _receipt(result)["progress"]
+    with progress.open("a") as handle:
+        handle.write('{"event": "worker", "round": 1, "task": "b", "sta')
+    again = Script({"research:lead-2": _block("summary", "s")})
+    resumed = await _runner(repo, again, _config(cite=False),
+                            flow_session=result.flow_session).run(resume=True)
+    assert resumed.completed, resumed.stopped
+    assert again.ids() == ["research:r1-b", "research:lead-2"]
+    copies = [json.loads(line) for line in (progress.parent / "research-2.delegate.jsonl")
+              .read_text().splitlines()]
+    reused = [row for row in copies if row.get("reused_from") == 1]
+    assert reused and all(row["settled_at"] and row["at"] >= row["settled_at"]
+                          for row in reused)
+
+
+async def test_no_workspace_baseline_refuses_before_any_session(repo, monkeypatch):
+    from garuda.workspace import no_edits
+
+    def incomplete(_workspace):
+        raise no_edits.ManifestIncomplete("an unreadable path")
+
+    monkeypatch.setattr(no_edits, "manifest", incomplete)
+    script = Script({})
+    result = await _runner(repo, script, _config(cite=False)).run()
+    assert result.stopped.code == "flow.workspace_uncheckable"
+    assert "an unreadable path" in str(result.stopped)
+    assert script.launches == [] and result.receipts == []
+    assert engine.journal(SessionStore(), result.flow_session) == []
+
+
+async def test_lead_deadline_and_usage_limit_stop_the_step_with_a_plain_steps_codes(repo):
+    async def late(launch):
+        return StepResult(str(uuid.uuid4()), False, "", error="deadline", liveness="deadline")
+
+    config = _config(cite=False)
+    config["flows"]["research"]["steps"][0]["limits"] = {"deadline_min": 5}
+    result = await _runner(repo, Script({"research:lead-1": late}), config).run()
+    assert result.stopped.code == "flow.step_deadline"
+    limited = await _runner(repo, Script({"research:lead-1": _tasks("a"),
+                                          "research:lead-2": _limited}),
+                            _config(cite=False)).run()
+    assert limited.stopped.code == "flow.quota_wait"
+
+
+async def test_a_worker_past_its_deadline_is_a_failed_worker(repo):
+    async def late(launch):
+        return StepResult(str(uuid.uuid4()), False, "", error="deadline", liveness="deadline")
+
+    config = _config(cite=False)
+    config["flows"]["research"]["steps"][0]["limits"] = {"deadline_min": 5}
+    script = Script({"research:lead-1": _tasks("a", "b"), "research:r1-a": late,
+                     "research:lead-2": _block("summary", "s")})
+    result = await _runner(repo, script, config).run()
+    assert result.completed, result.stopped
+    reasons = {w["label"]: w["reason"] for w in _receipt(result)["rounds"][0]["workers"]}
+    assert reasons["r1-a"] == "ran past its deadline"
+
+
+async def test_a_worker_waiting_for_capacity_does_not_hold_its_slot(repo, monkeypatch):
+    from garuda.runtime.capacity import CapacityUnavailable
+
+    monkeypatch.setattr(delegate, "CAPACITY_POLL_SEC", 0.01)
+    finished = []
+
+    async def waits_for_b(launch):
+        if "r1-b" not in finished:
+            raise CapacityUnavailable("held elsewhere")
+        return _ok(_notes("r1-a"))
+
+    async def b(launch):
+        await asyncio.sleep(0.05)
+        finished.append("r1-b")
+        return _ok(_notes("r1-b"))
+
+    script = Script({"research:lead-1": _tasks("a", "b"), "research:r1-a": waits_for_b,
+                     "research:r1-b": b, "research:lead-2": _block("summary", "s")})
+    result = await asyncio.wait_for(
+        _runner(repo, script, _config(max_parallel=1, cite=False)).run(), 30)
+    assert result.completed, result.stopped
+    assert all(w["status"] == "done" for w in _receipt(result)["rounds"][0]["workers"])
+
+
+async def test_a_round_shares_one_capacity_deadline(repo, monkeypatch):
+    import time
+
+    from garuda.runtime.capacity import CapacityUnavailable
+
+    monkeypatch.setattr(delegate, "CAPACITY_WAIT_SEC", 0.5)
+    monkeypatch.setattr(delegate, "CAPACITY_POLL_SEC", 0.05)
+
+    async def busy(launch):
+        raise CapacityUnavailable("held elsewhere")
+
+    script = Script({"research:lead-1": _tasks("a", "b", "c"),
+                     **{f"research:r1-{x}": busy for x in "abc"}})
+    started = time.monotonic()
+    result = await _runner(repo, script, _config(max_parallel=1, cite=False)).run()
+    assert time.monotonic() - started < 1.4  # one 0.5 s wait for the round, not 0.5 s each
+    assert result.stopped.code == "flow.step_failed"
+    assert {w["reason"] for w in _receipt(result)["rounds"][0]["workers"]} == {
+        "no harness capacity became free"}
+
+
+def test_the_pipeline_shows_delegate_sessions_as_they_run():
+    """r4: the projection shows the forced mode, no allow-list and the guardrail."""
+    config = _config()
+    config["roles"]["researcher"]["harness_mode"] = "acceptEdits"
+    config["roles"]["researcher"]["approvals"] = {"allow": ["git *"]}
+    from garuda.scenarios import pipeline
+
+    flow = gy.parse(config)["flows"]["research"]
+    projected = pipeline.project_static("research", flow, gy.USER,
+                                        gy.resolve(gy.parse(config), None))
+    lead, worker = projected["steps"][0]["members"]
+    for row, part in ((lead, "lead"), (worker, "worker")):
+        assert row["write_policy"]["effective"] == "guardrail"
+        assert row["delegate"]["part"] == part and row["delegate"]["approvals_allow"] == []
+    assert worker["delegate"]["approved_kinds"] == ["fetch"] and lead["delegate"][
+        "approved_kinds"] == []
+
+
+@pytest.mark.skipif(os.uname().sysname != "Linux", reason="checked flows run on Linux")
+async def test_flow_run_check_refuses_a_delegate_flow_before_anything_starts(repo):
+    from garuda.flows.service import FlowExecutionService
+
+    gy.user_path().write_text(gy.dump(gy.parse(_config())))
+    with pytest.raises(FlowStopped) as stopped:
+        await FlowExecutionService().run("research", "go", str(repo), checks=("true",))
+    assert stopped.value.code == "flow.delegate_verification_unavailable"
+    assert SessionStore().list_sessions() == []

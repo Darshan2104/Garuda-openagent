@@ -16,8 +16,9 @@ depends on a session's own context.
   ``flow.tasks_invalid`` (bad tasks) or ``flow.output_missing`` (no summary).
 * A ``tasks`` reply starts round ``k``: one worker session per task, at most
   ``min(max_workers, harnesses.<worker harness>.max_parallel)`` at once (the
-  rest wait for a slot, and a launch refused for harness capacity waits
-  :data:`CAPACITY_WAIT_SEC` for one). A worker returns one ``notes`` block
+  rest wait for a slot; a launch refused for harness capacity gives its slot
+  back and tries again until the round's shared capacity deadline,
+  :meth:`_Delegate.capacity_deadline`). A worker returns one ``notes`` block
   (at most :data:`~garuda.flows.prompting.DELEGATE_NOTES_MAX` characters,
   with the existing one-turn repair for a missing or malformed block). A
   worker that fails is reported to the lead by task id with Garuda's one-line
@@ -33,20 +34,28 @@ depends on a session's own context.
 under the flow directory, with the harness's ask-before-change mode forced
 (:data:`FORCED_MODES`) whatever the role names, and without the role's
 ``approvals.allow``. The lead's permission requests are all denied; a
-worker's are denied except ACP tool kind ``fetch`` (web search and fetch)
-when an allow-once option is offered, approved and recorded by
+worker's are denied except ACP tool kind ``fetch`` when an allow-once option is
+offered and the ask is a search or a public http(s) URL
+(:func:`garuda.acp.fetch_policy.public_fetch`), approved and recorded by
 :meth:`garuda.acp.broker.ApprovalBroker.allow_kinds`. The user's workspace is
 compared before and after the whole step (``flow.no_edits_changed`` withholds
-the outputs), and each scratch directory must still be empty afterwards. A
-harness process could still write elsewhere on the host; this is stated as a
-guardrail, never a sandbox. Only ``claude`` and ``codex`` roles with
-``permissions: smart`` may lead or work (``flow.delegate_role_unsupported``).
+the outputs; no baseline refuses before any session,
+``flow.workspace_uncheckable``), and each scratch directory must still be empty
+afterwards. Tools the harness runs without asking, allow rules in the user's own
+harness settings, writes elsewhere on the host and a web page steering a worker
+remain possible: this is a guardrail, never a sandbox. Only ``claude`` roles
+with ``permissions: smart`` may lead or work (``flow.delegate_role_unsupported``).
+No reply a model writes can leave the attempt unsettled: unreadable replies are
+invalid replies or failed workers.
 
 **Records.** One journal ``intent`` and one ``receipt`` per attempt. A
 progress file ``progress/<step>-<attempt>.delegate.jsonl`` (appended and
 fsynced like the journal) holds one record per settled lead turn and per
-settled worker. A new attempt (``flow resume`` after a stopped attempt) reads
-the earlier attempts' progress: settled lead turns and workers are reused, so
+settled worker, after a ``start`` record naming the attempt's context (the
+delegate settings, step prompt, task and input digests). A new attempt
+(``flow resume`` after a stopped attempt) reads the latest earlier attempt's
+progress, which holds its whole chain, and only when its context is the same:
+settled lead turns and workers are reused, so
 it continues from the first unsettled lead turn or runs only the workers of
 the open round that have no record. A round whose recorded workers all failed
 runs again in full. An attempt whose workspace check failed is withdrawn and
@@ -75,8 +84,12 @@ from garuda.flows import measure, prompting
 ROLE_STOP = "flow.delegate_role_unsupported"
 TASKS_STOP = "flow.tasks_invalid"
 OUTPUT_STOP = "flow.output_missing"
-#: The harness's ask-before-change permission mode a delegate session runs in.
-FORCED_MODES = {"claude": "default", "codex": "read-only"}
+#: The harness's ask-before-change permission mode a delegate session runs in. Only
+#: Claude in this version: Codex's read-only mode runs read-only commands in its own
+#: sandbox without asking, so Garuda's guardrail cannot be shown to hold there.
+FORCED_MODES = {"claude": "default"}
+#: The stop when the workspace cannot be compared before and after the step.
+UNCHECKABLE_STOP = "flow.workspace_uncheckable"
 #: ACP tool kinds a worker may use without a person (web search and fetch).
 WORKER_KINDS = ("fetch",)
 TASK_ID = re.compile(r"[a-z0-9][a-z0-9-]{0,31}")
@@ -86,6 +99,9 @@ FIELD_MAX = 1_000
 CAPACITY_WAIT_SEC = 600.0
 CAPACITY_POLL_SEC = 5.0
 CAPACITY_CODE = "delegate.capacity_unavailable"
+#: The longest raw tasks block read at all, per allowed task (every field at its bound,
+#: JSON-escaped), and never more than an artifact may be.
+TASK_BLOCK_CHARS_PER_TASK = 2 * (32 + OBJECTIVE_MAX + 3 * FIELD_MAX + 200)
 PROGRESS_SUFFIX = ".delegate.jsonl"
 MAX_PROGRESS_BYTES = 4 * 1024 * 1024
 
@@ -99,9 +115,13 @@ def _stopped(code: str, message: str, step: str, cause: dict | None = None):
 def _unsupported(plan, spec: dict) -> str | None:
     """Why a role cannot lead or work in a delegate step, or None."""
     runtime = getattr(plan, "runtime_id", None)
+    if plan is not None and plan.kind == "acp" and runtime == "codex":
+        return ("runs on codex, whose read-only mode runs read-only commands in its own sandbox "
+                "without asking Garuda, so the delegate guardrail cannot be shown to hold; a "
+                "delegate step runs only claude roles in this version")
     if plan is None or plan.kind != "acp" or runtime not in FORCED_MODES:
-        return (f"runs on {runtime or 'the native loop'}; a delegate step runs only claude or "
-                "codex roles in this version")
+        return (f"runs on {runtime or 'the native loop'}; a delegate step runs only claude "
+                "roles in this version")
     if (plan.write_policy == "no-edits" or spec.get("write_policy") == "no-edits"
             or plan.permissions == "readonly"):
         return ("is read-only (permissions: readonly or write_policy: no-edits), which promises "
@@ -137,11 +157,26 @@ def session_plans(runner, step: dict):
     return plans[0], plans[1]
 
 
+def tasks_block_limit(max_workers: int) -> int:
+    """The longest raw ``tasks`` block :func:`validate_tasks` reads."""
+    return min(art.MAX_ARTIFACT_CHARS, max_workers * TASK_BLOCK_CHARS_PER_TASK)
+
+
 def validate_tasks(text: str, max_workers: int) -> tuple[list[dict] | None, str | None]:
-    """A ``tasks`` block as redacted tasks, or why it is invalid (Garuda's words only)."""
+    """A ``tasks`` block as redacted tasks, or why it is invalid (Garuda's words only).
+
+    Never raises on what the lead wrote: a block longer than
+    :func:`tasks_block_limit` is refused before parsing, and any parse failure
+    (deep nesting included) is an invalid block.
+    """
+    if not isinstance(text, str):
+        return None, "the tasks block cannot be read"
+    if len(text) > tasks_block_limit(max_workers):
+        return None, (f"the tasks block is {len(text)} characters; at most "
+                      f"{tasks_block_limit(max_workers)} for {max_workers} tasks")
     try:
         data = json.loads(text)
-    except ValueError:
+    except (ValueError, RecursionError, MemoryError):
         return None, "the tasks block is not valid JSON"
     if not isinstance(data, list) or not data:
         return None, "the tasks block must be a non-empty JSON list of task objects"
@@ -262,12 +297,29 @@ class _Delegate:
 
     # -- records -----------------------------------------------------------------------
 
+    def context_digest(self) -> str:
+        """What a reusable record depends on beyond its own turn: the delegate
+        settings, the step's prompt, the task and the inputs (by digest)."""
+        return "sha256:" + hashlib.sha256(json.dumps({
+            "delegate": self.settings, "prompt": self.step.get("prompt"),
+            "task": self.runner.task,
+            "inputs": [[ref.type, ref.digest] for ref, _ in self.inputs]},
+            sort_keys=True).encode("utf-8")).hexdigest()
+
     def load_earlier(self) -> None:
-        for earlier in range(1, self.attempt):
+        """Reusable records: only the latest earlier attempt's, which hold its whole
+        chain (it copied every record it reused), and only when it ran with the same
+        context and its workspace check did not withdraw it."""
+        rows: list[dict] = []
+        for earlier in range(self.attempt - 1, 0, -1):
             rows = read_progress(progress_path(self.runner.dir, self.step["id"], earlier))
-            if any(row.get("event") == "withdrawn" for row in rows):
-                continue
-            for row in rows:
+            if rows:
+                break
+        start = next((row for row in rows if row.get("event") == "start"), None)
+        if (start is None or start.get("context") != self.context_digest()
+                or any(row.get("event") == "withdrawn" for row in rows)):
+            return
+        for row in rows:
                 if row.get("event") == "lead" and row.get("status") == "settled" \
                         and type(row.get("turn")) is int:
                     self.reuse_leads[row["turn"]] = row
@@ -279,7 +331,14 @@ class _Delegate:
         from garuda.flows.engine import _append, _now
 
         self.progress.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        _append(self.progress, {"at": _now(), **entry})
+        _append(self.progress, {**entry, "at": _now()})
+
+    @staticmethod
+    def _copy(row: dict) -> dict:
+        """An earlier attempt's record as this attempt reuses it: a fresh ``at``, the
+        original's kept as ``settled_at``."""
+        return {**row, "reused_from": row.get("attempt"),
+                "settled_at": row.get("settled_at", row.get("at"))}
 
     async def _record(self, entry: dict) -> None:
         from garuda.flows.engine import _settled_sync
@@ -299,24 +358,37 @@ class _Delegate:
         path.mkdir(mode=0o700)
         return path
 
-    async def _launch(self, launch):
-        """The launcher's result; a launch refused for harness capacity waits for a slot."""
+    def capacity_deadline(self) -> float:
+        """When a lead turn or a round stops waiting for harness capacity: after
+        :data:`CAPACITY_WAIT_SEC`, or the step's own ``deadline_min`` when shorter."""
+        budget = CAPACITY_WAIT_SEC
+        if self.limits is not None and self.limits.deadline_sec:
+            budget = min(budget, self.limits.deadline_sec)
+        return time.monotonic() + budget
+
+    async def _launch(self, launch, *, deadline: float, slots=None):
+        """The launcher's result. A launch refused for harness capacity gives its
+        round slot back and tries again until ``deadline`` (shared by a round's
+        workers), then fails with Garuda's reason; the wait is cancellable."""
         from garuda.flows.engine import StepResult
         from garuda.runtime.capacity import CapacityUnavailable
 
-        waited = 0.0
         while True:
             try:
-                return await self.runner.launcher(launch)
+                if slots is None:
+                    return await self.runner.launcher(launch)
+                async with slots:
+                    return await self.runner.launcher(launch)
             except CapacityUnavailable:
-                if waited >= CAPACITY_WAIT_SEC:
+                left = deadline - time.monotonic()
+                if left <= 0:
                     return StepResult("", False, "", error=(
-                        f"no {launch.role_plan.runtime_id} capacity became free in "
-                        f"{CAPACITY_WAIT_SEC:g}s"), error_code=CAPACITY_CODE)
-            await asyncio.sleep(CAPACITY_POLL_SEC)
-            waited += CAPACITY_POLL_SEC
+                        f"no {launch.role_plan.runtime_id} capacity became free before the "
+                        "wait for capacity ended"), error_code=CAPACITY_CODE)
+            await asyncio.sleep(min(CAPACITY_POLL_SEC, max(left, 0.0)))
 
-    async def session(self, label: str, plan, prompt: str, *, approve: tuple, turns=None):
+    async def session(self, label: str, plan, prompt: str, *, approve: tuple, turns=None,
+                      deadline: float | None = None, slots=None):
         """Run one session in its own empty scratch directory: ``(outcome, wrote)``."""
         from garuda.flows.engine import StepCleanupUnproved, StepLaunch, _settled_sync
         from garuda.runtime.roles import RoleRefused
@@ -329,7 +401,9 @@ class _Delegate:
             limits=self.limits, turns=turns, approve_kinds=approve,
             harness_mode=plan.harness_mode)
         try:
-            outcome = await self._launch(launch)
+            outcome = await self._launch(
+                launch, deadline=self.capacity_deadline() if deadline is None else deadline,
+                slots=slots)
         except (RoleRefused, StepCleanupUnproved) as exc:
             raise _Quarantine(exc, plan.role) from exc
         self.outcomes.append(outcome)
@@ -395,7 +469,8 @@ class _Delegate:
                 return None, (TASKS_STOP, why)
             decision.update(decision="tasks", tasks=valid)
         else:
-            size = len(redact_text(summary)[0])
+            size = len(summary) if len(summary) > 4 * art.MAX_ARTIFACT_CHARS \
+                else len(redact_text(summary)[0])
             if size > art.MAX_ARTIFACT_CHARS:
                 return None, ("flow.artifact_too_large", f"its summary block is {size} "
                               f"characters (at most {art.MAX_ARTIFACT_CHARS})")
@@ -409,7 +484,7 @@ class _Delegate:
         step_id = self.step["id"]
         reused = self.reuse_leads.get(turn) if self.reusing else None
         if reused is not None and self._reusable_lead(reused):
-            reused = {**reused, "reused_from": reused.get("attempt")}
+            reused = self._copy(reused)
             await self._record(reused)
             self._member(f"lead-{turn}", self.lead_plan, None, status="settled",
                          reused=reused.get("attempt"),
@@ -455,7 +530,11 @@ class _Delegate:
                                     "status": "failed", "session_ids": sessions,
                                     "reason": stop.code})
                 return None, stop
-            decision, problem = self.parse_lead(outcome.output, turn)
+            try:
+                decision, problem = self.parse_lead(outcome.output, turn)
+            except Exception:  # noqa: BLE001 - the lead's reply never escapes the step
+                decision, problem = None, (OUTPUT_STOP if turn == self.max_turns
+                                           else TASKS_STOP, "it could not be read")
             if problem is None:
                 member = self._member(label, self.lead_plan, outcome, status="settled")
                 break
@@ -511,13 +590,17 @@ class _Delegate:
                 out["summary"] = ref.to_dict()
         except art.ArtifactError as exc:
             return _stopped(exc.code, str(exc), self.step["id"])
+        except Exception as exc:  # noqa: BLE001 - settled as a failed step, never unsettled
+            return _stopped("flow.step_failed", f"the lead's output could not be stored "
+                            f"({type(exc).__name__})", self.step["id"])
         return out
 
     # -- the workers -------------------------------------------------------------------
 
-    async def worker(self, turn: int, task: dict, digest: str) -> dict:
+    async def worker(self, turn: int, task: dict, digest: str, *, deadline: float,
+                     slots=None) -> dict:
         from garuda.flows import long_step
-        from garuda.flows.engine import LIMIT_CAUSE_CODES, _settled_sync
+        from garuda.flows.engine import LIMIT_CAUSE_CODES
 
         label = f"r{turn}-{task['id']}"
         prompt = prompting.assemble_worker(task=self.runner.task, flow=self.runner.name,
@@ -526,7 +609,8 @@ class _Delegate:
         spec = long_step.turn_spec(step=label, attempt=self.attempt, outputs=["notes"],
                                    run=None, progress_path=None, baseline_session=None)
         outcome, wrote = await self.session(label, self.worker_plan, prompt,
-                                            approve=WORKER_KINDS, turns=spec)
+                                            approve=WORKER_KINDS, turns=spec,
+                                            deadline=deadline, slots=slots)
         status, reason, ref, cause = "failed", None, None, None
         if not outcome.success:
             cause = await self._cause(outcome)
@@ -545,25 +629,10 @@ class _Delegate:
             reason = "it wrote to its scratch directory, so its notes are withheld"
         else:
             try:
-                notes = art.extract(outcome.output).get("notes")
-            except art.ArtifactError:
-                notes, reason = None, "its notes block was malformed"
-            if notes is None and reason is None:
-                reason = "it gave no notes block"
-            elif notes is not None:
-                size = len(redact_text(notes)[0])
-                if size > prompting.DELEGATE_NOTES_MAX:
-                    reason = (f"its notes were {size} characters (at most "
-                              f"{prompting.DELEGATE_NOTES_MAX})")
-                else:
-                    try:
-                        ref = (await _settled_sync(
-                            art.store, self.runner.dir, type="notes", content=notes,
-                            step=f"{self.step['id']}-{label}", session_id=outcome.session_id,
-                            attempt=self.attempt, workspace_version=self.version)).to_dict()
-                        status = "done"
-                    except art.ArtifactError as exc:
-                        reason = f"its notes could not be stored ({exc.code})"
+                ref, reason = await self._notes(outcome, label)
+            except Exception:  # noqa: BLE001 - a worker's reply never escapes the step
+                ref, reason = None, "its reply could not be read"
+            status = "done" if ref is not None else "failed"
         record = {"event": "worker", "round": turn, "task": task["id"], "label": label,
                   "digest": digest, "attempt": self.attempt,
                   "session_id": outcome.session_id or None, "status": status,
@@ -574,6 +643,32 @@ class _Delegate:
                      outputs=[ref] if ref else [])
         await self._record(record)
         return record
+
+    async def _notes(self, outcome, label: str) -> tuple[dict | None, str | None]:
+        """The stored notes ref of a worker's reply, or why there is none."""
+        from garuda.flows.engine import _settled_sync
+
+        try:
+            notes = art.extract(outcome.output).get("notes")
+        except art.ArtifactError:
+            return None, "its notes block was malformed"
+        if notes is None:
+            return None, "it gave no notes block"
+        if len(notes) > art.MAX_ARTIFACT_CHARS:
+            return None, (f"its notes were {len(notes)} characters (at most "
+                          f"{prompting.DELEGATE_NOTES_MAX})")
+        size = len(redact_text(notes)[0])
+        if size > prompting.DELEGATE_NOTES_MAX:
+            return None, (f"its notes were {size} characters (at most "
+                          f"{prompting.DELEGATE_NOTES_MAX})")
+        try:
+            ref = await _settled_sync(
+                art.store, self.runner.dir, type="notes", content=notes,
+                step=f"{self.step['id']}-{label}", session_id=outcome.session_id,
+                attempt=self.attempt, workspace_version=self.version)
+        except art.ArtifactError as exc:
+            return None, f"its notes could not be stored ({exc.code})"
+        return ref.to_dict(), None
 
     async def run_round(self, turn: int, lead: dict) -> Any:
         """Run round ``turn``'s workers (those without a reusable record); a stop or None."""
@@ -588,19 +683,20 @@ class _Delegate:
             if not (complete and all(v["status"] == "failed" for v in recorded.values())):
                 reusable = recorded  # a round that wholly failed runs again in full
         slots = asyncio.Semaphore(self.slots)
+        deadline = self.capacity_deadline()
 
         async def one(task):
             row = reusable.get(task["id"])
             if row is not None:
-                row = {**row, "reused_from": row.get("attempt")}
+                row = self._copy(row)
                 await self._record(row)
                 self._member(row["label"], self.worker_plan, None, status=row["status"],
                              reason=row.get("reason"), reused=row.get("attempt"),
                              session_id=row.get("session_id"),
                              outputs=[row["output"]] if row.get("output") else [])
                 return row
-            async with slots:
-                return await self.worker(turn, task, digests.get(task["id"]) or task_digest(task))
+            return await self.worker(turn, task, digests.get(task["id"]) or task_digest(task),
+                                     deadline=deadline, slots=slots)
 
         before = len(self.members)
         results = await asyncio.gather(*(one(task) for task in tasks), return_exceptions=True)
@@ -693,12 +789,17 @@ async def run_delegate(runner, step: dict, done: list[dict], lease, *, attempt: 
     run.inputs = await runner._inputs(step, done)
     run.attached = await runner._attachments(run.inputs, done)
     run.version = version_before = await runner._version_for_flow()
+    guard = await _settled_sync(NoEditsGuard, runner.workspace)
+    if guard.before is None:
+        # Nothing could show afterwards that the sessions left the workspace alone.
+        raise _stopped(UNCHECKABLE_STOP, "the workspace cannot be compared before and after "
+                       f"the delegate step ({guard.error}); no session was started", step["id"])
     await _settled_sync(run.load_earlier)
     await _settled_sync(_append, runner.dir / JOURNAL,
                         {"event": "intent", "index": step["index"], "step": step["id"],
                          "attempt": attempt, "at": _now()})
     started = (_stamp(), time.monotonic())
-    guard = await _settled_sync(NoEditsGuard, runner.workspace)
+    await run._record({"event": "start", "attempt": attempt, "context": run.context_digest()})
     try:
         stop = await run.run()
     except _Quarantine as exc:
@@ -766,8 +867,8 @@ def round_lines(receipt: dict) -> list[str]:
         done = sum(1 for w in workers if w.get("status") == "done")
         failed = [w for w in workers if w.get("status") == "failed"]
         other = len(workers) - done - len(failed)
-        text = (f"round {row.get('round')}: {len(workers)} workers, {done} done, "
-                f"{len(failed)} failed")
+        text = (f"round {row.get('round')}: {len(workers)} worker"
+                f"{'' if len(workers) == 1 else 's'}, {done} done, {len(failed)} failed")
         if other:
             text += f", {other} stopped on a usage limit"
         if failed:

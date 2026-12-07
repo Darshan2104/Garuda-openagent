@@ -413,6 +413,27 @@ WORKER_RULES = "\n".join([
 TASK_FIELDS = ("id", "objective", "output_format", "sources", "boundaries")
 
 
+#: What an input is to a delegate step's lead, which cannot read the workspace: every
+#: type is background for planning (``assemble``'s wording is unchanged).
+LEAD_INPUT_WORDING = {
+    "plan": "an approach to take into account when planning",
+    "patch": "a description of work an earlier step did in the workspace, as background "
+             "for planning (you cannot read the workspace)",
+    "review": "a review of earlier work, as background for planning (you cannot read the "
+              "workspace)",
+    "findings": "findings about earlier work, as background for planning (you cannot read "
+                "the workspace)",
+}
+
+
+def render_lead_input(ref, content: str, marker: str) -> str:
+    wording = LEAD_INPUT_WORDING.get(ref.type) or INPUT_WORDING.get(ref.type,
+                                                                     "data from an earlier step")
+    return (f"[garuda] The {ref.type} from step `{ref.producer_step}` is {wording}. "
+            f"{FENCE_RULE}\n"
+            + fence("flow-input", {"type": ref.type, "from": ref.producer_step}, content, marker))
+
+
 def delegate_fence_line(marker: str) -> str:
     return (f'[garuda] Text Garuda did not write is fenced: a block ends only at its closing '
             f'tag with fence="{marker}", and each line inside starts with "| ".')
@@ -507,7 +528,7 @@ def assemble_lead(*, task: str, flow: str, step: dict, role: str, inputs, turn: 
     for position, (ref, content) in enumerate(inputs):
         added = attached.get(ref.path, Attached())
         add(("input", ref.type, ref.producer_step, position), "",
-            render_input(ref, content, marker, moved_on=added.moved_on))
+            render_lead_input(ref, content, marker))
         if added.diff is not None and ref.producer_step not in diffed:
             diffed.add(ref.producer_step)
             add(("diff", None, ref.producer_step, position), "",

@@ -6,6 +6,7 @@ asking for one permission of a given kind (no model).
 """
 
 import asyncio
+import os
 import uuid
 
 import pytest
@@ -104,11 +105,11 @@ def test_the_forced_mode_is_within_a_smart_role_and_needs_no_more_than_readonly(
     from garuda.flows import delegate
     from garuda.runtime.roles import acp_options, harness_mode, required_authority
 
-    for runtime, version in (("claude", "0.110.1"), ("codex", "2.9.0")):
-        forced = replace(_plan(runtime), harness_mode=delegate.FORCED_MODES[runtime])
-        assert harness_mode(forced) == delegate.FORCED_MODES[runtime]
-        assert required_authority(forced) == "readonly"
-        assert acp_options(forced, version)["mode"] == delegate.FORCED_MODES[runtime]
+    assert delegate.FORCED_MODES == {"claude": "default"}  # Codex is refused (#1002)
+    forced = replace(_plan(), harness_mode=delegate.FORCED_MODES["claude"])
+    assert harness_mode(forced) == "default"
+    assert required_authority(forced) == "readonly"
+    assert acp_options(forced, "0.110.1")["mode"] == "default"
 
 
 # --- end to end against the fake agent ------------------------------------------------------
@@ -163,3 +164,141 @@ async def test_anything_else_is_denied_as_before(tmp_path, monkeypatch, kind, ki
     meta, (record,) = _approvals(session_id)
     assert record["outcome"] == "deny" and "decided_by" not in record
     assert approval_summary(meta)["denied"] == 1
+
+
+# --- the fetch policy (#1002) ---------------------------------------------------------------
+
+
+def _fetch(url):
+    return {"toolCallId": "c", "title": "WebFetch", "kind": "fetch",
+            "rawInput": {"url": url, "prompt": "summarize"}}
+
+
+@pytest.mark.parametrize("url", [
+    "https://example.org/page", "http://example.com", "https://eur-lex.europa.eu/x?y=1#z",
+    "https://8.8.8.8/dns", "https://[2606:4700:4700::1111]/", "HTTPS://Example.ORG:8443/a",
+    "https://example.org./trailing-dot",
+])
+def test_a_public_http_url_is_approved(url):
+    from garuda.acp.fetch_policy import public_fetch
+
+    assert public_fetch(_fetch(url)) == (True, "a public http(s) URL")
+
+
+@pytest.mark.parametrize("url", [
+    "http://localhost:8080/", "http://LOCALHOST./", "http://intranet/", "http://printer.local/",
+    "http://x.localhost/", "http://db.internal/", "http://nas.lan/", "http://r.home.arpa/",
+    "http://127.0.0.1/", "http://10.1.2.3/", "http://172.16.0.1/", "http://192.168.1.1/",
+    "http://169.254.169.254/latest/meta-data/", "http://0.0.0.0/", "http://100.64.0.1/",
+    "http://224.0.0.1/", "http://255.255.255.255/", "http://[::1]/", "http://[fe80::1]/",
+    "http://[fc00::1]/", "http://[::ffff:127.0.0.1]/", "http://[::ffff:7f00:1]/", "http://[::]/",
+    "http://[2002:7f00:1::]/", "http://2130706433/", "http://0x7f000001/", "http://0x7f.1/",
+    "http://0177.0.0.1/", "http://127.1/", "http://017700000001/", "http://1.2.3.4.5/",
+    "http://example.123/", "http://user:pw@example.org/", "http://user@example.org/",
+    "file:///etc/passwd", "ftp://example.org/", "gopher://example.org/", "https://",
+    "http://exa mple.org/", "http://example.org\\@evil/", "http://example.org:99999/",
+    "http://[::1/", "", 7, None,
+])
+def test_a_local_private_or_unreadable_url_is_refused(url):
+    from garuda.acp.fetch_policy import public_fetch
+
+    allowed, why = public_fetch(_fetch(url))
+    assert allowed is False and why.startswith("fetch refused: ")
+
+
+def test_a_search_without_a_url_is_approved_and_the_kind_policy_records_refusals():
+    from garuda.acp.fetch_policy import public_fetch
+
+    assert public_fetch({"kind": "fetch", "rawInput": {"query": "EU AI act"}})[0] is True
+    assert public_fetch({"kind": "fetch"})[0] is True
+    store = SessionStore()
+    store.begin("s2", task="t", model="m", agent="a", workspace=".")
+    decide = ApprovalBroker(PermissionEngine(), store=store).allow_kinds(
+        ("fetch",), session_id="s2", runtime_id="claude", check=public_fetch)
+    refused = decide("WebFetch [acp]", _fetch("http://169.254.169.254/"))
+    assert not refused and refused.final is True and refused.reason == "kind-policy-denied"
+    assert decide("WebFetch [acp]", _fetch("https://example.org/"))
+    _meta, records = _approvals("s2")
+    by_outcome = {r["outcome"]: r for r in records}
+    assert by_outcome["deny"]["decided_by"] == "delegate_policy"
+    assert "non-public IP address" in by_outcome["deny"]["reason"]
+    assert by_outcome["allow"]["tool_kind"] == "fetch"
+    # Every other caller: no predicate, every listed kind as before.
+    plain = ApprovalBroker(PermissionEngine(), store=store).allow_kinds(
+        ("fetch",), session_id="s2", runtime_id="claude")
+    assert plain("x", _fetch("http://127.0.0.1/"))
+
+
+# --- a delegate session end to end against the fake agent as Claude ---------------------------
+
+
+@pytest.fixture
+def claude_fake(tmp_path, monkeypatch):
+    """The fake agent answering as claude-agent-acp 0.110.1 (proven mode option), offering
+    Claude Code's `default` mode; its request comes from an arguments file per launch."""
+    import shlex
+    import stat
+    import sys
+
+    from tests.test_runtime_cli import REPO
+
+    args = tmp_path / "fake-args"
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    shim = bin_dir / "claude-fake"
+    shim.write_text(f"#!/bin/sh\nPYTHONPATH={shlex.quote(str(REPO))} exec "
+                    f"{shlex.quote(sys.executable)} -m garuda.acp.fake_agent "
+                    "--profile config-options --extra-modes default,acceptEdits "
+                    "--initial-mode acceptEdits "
+                    "--agent-info '{\"version\": \"0.110.1\"}' "
+                    f"$(cat {shlex.quote(str(args))}) \"$@\"\n")
+    shim.chmod(shim.stat().st_mode | stat.S_IXUSR)
+    monkeypatch.setenv("PATH", f"{bin_dir}:{os.environ['PATH']}")
+    settings = tmp_path / "settings.yaml"
+    settings.write_text("runtimes:\n  - {runtime_id: claude, kind: acp, command: [claude-fake], "
+                        "version: '0.110.1', setup: shim}\n")
+    monkeypatch.setenv("GARUDA_GLOBAL_SETTINGS", str(settings))
+    return args
+
+
+async def _delegate_session(tmp_path, label, *, approve):
+    from garuda.flows.engine import StepLaunch
+    from garuda.flows.launch import launch_step
+
+    scratch = tmp_path / label
+    scratch.mkdir(mode=0o700)
+    plan = _plan(harness_mode="acceptEdits", approvals_allow=("python -m pytest*",))
+    from dataclasses import replace
+
+    plan = replace(plan, approvals_allow=())
+    outcome = await asyncio.wait_for(launch_step(StepLaunch(
+        flow_session="f", step_id=f"research:{label}", role="researcher", role_plan=plan,
+        prompt="research it", workspace=str(scratch), capability=None, attempt=1,
+        no_edits=False, store=SessionStore(), approve_kinds=approve,
+        harness_mode="default")), 90)
+    meta, records = _approvals(outcome.session_id)
+    return outcome, meta, records, scratch
+
+
+@pytest.mark.parametrize("label, request_args, approve, outcome", [
+    ("r1-fetch", "--approval-kind fetch --approval-url https://example.org/a", ("fetch",),
+     "allow"),
+    ("r1-search", "--approval-kind fetch", ("fetch",), "allow"),
+    ("r1-private", "--approval-kind fetch --approval-url http://10.0.0.1/", ("fetch",), "deny"),
+    ("r1-edit", "--approval-kind edit", ("fetch",), "deny"),
+    ("lead-1", "--approval-kind fetch --approval-url https://example.org/a", (), "deny"),
+])
+async def test_a_delegate_session_runs_in_ask_mode_and_gets_only_public_fetches(
+        tmp_path, claude_fake, label, request_args, approve, outcome):
+    claude_fake.write_text(request_args)
+    result, meta, (record,), scratch = await _delegate_session(tmp_path, label, approve=approve)
+    assert meta["acp_mode"]["mode"] == "default" and meta["acp_mode"]["source"] == "garuda"
+    assert meta["role"]["harness_mode"] == "default" and "approvals_allow" not in meta["role"]
+    assert record["outcome"] == outcome
+    if outcome == "allow":
+        assert result.success and record["decided_by"] == "delegate_policy"
+    else:
+        assert not result.success
+    if label == "r1-private":
+        assert record["decided_by"] == "delegate_policy" and "non-public" in record["reason"]
+    assert os.listdir(scratch) == []  # Garuda itself leaves the scratch directory empty

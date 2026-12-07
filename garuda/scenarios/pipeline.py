@@ -31,6 +31,10 @@ reason; nothing is guessed. Shape (``version`` 1)::
             "write_policy": "edits" | "no-edits" | null,   # as the step configures it
             "members": [MEMBER, ...],        # one for a role step; each group member;
                                              # a delegate step's lead, then its worker
+                                             # (harness_mode forced, write_policy
+                                             # effective "guardrail", plus "delegate":
+                                             # {part, harness_mode, approvals_allow,
+                                             #  approved_kinds, fetch, workspace})
             "inputs": [{"type": ARTIFACT, "from": STEP_ID | "GROUP:ROLE" | null,
                         "producer": STEP_ID | null}],     # producer: static resolution
             "outputs": [ARTIFACT, ...],
@@ -142,6 +146,9 @@ def _step(flow, step, roles, role_plans, fallback_plans, context, unknown, path)
                else list(step.get("parallel") or [step.get("role")]))
     rows = [_member(step, role, roles, role_plans, fallback_plans, context, unknown,
                     f"{path}.members[{j}]") for j, role in enumerate(members)]
+    if delegate:
+        for part, row in zip(("lead", "worker"), rows, strict=True):
+            _delegate_member(part, row)
     review = step.get("review")
     limits, effective = _limits(flow, step, unknown, path)
     long_run = _long_run(flow, step, rows, unknown, path)
@@ -206,6 +213,21 @@ def _member(step, role, roles, role_plans, fallback_plans, context, unknown, pat
             "permission": _candidate_permission(candidate, no_edits, unknown,
                                                 f"{path}.fallbacks[{k}].permission")})
     return row
+
+
+def _delegate_member(part: str, row: dict) -> None:
+    """A delegate session as it runs, not as its role is configured: the harness's
+    ask-before-change mode, no ``approvals.allow``, read-only by guardrail (not
+    confinement), and only public web fetches approved for a worker."""
+    from garuda.flows.delegate import FORCED_MODES
+
+    row["harness_mode"] = FORCED_MODES.get(row.get("runtime_id"))
+    row["write_policy"] = {**row["write_policy"], "effective": "guardrail"}
+    row["delegate"] = {
+        "part": part, "harness_mode": row["harness_mode"], "approvals_allow": [],
+        "approved_kinds": ["fetch"] if part == "worker" else [],
+        "fetch": "public http(s) URLs or a search" if part == "worker" else None,
+        "workspace": "read-only by guardrail (an empty scratch directory), not confinement"}
 
 
 def _permission(context, role, plan, no_edits, unknown, path):

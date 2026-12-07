@@ -128,17 +128,21 @@ class Decision:
     :meth:`acknowledge` once the runtime has it (B.8 delivery record).
 
     ``tool_kind`` and ``reason`` are what an adapter reports for a decision made
-    without a person; they default to the allow-list's (#861)."""
+    without a person; they default to the allow-list's (#861). ``final`` marks a
+    recorded denial the adapter answers at once instead of asking the usual
+    handler (a delegate worker's refused fetch); it defaults to ``False``."""
 
-    __slots__ = ("allowed", "approval_id", "_ack", "tool_kind", "reason")
+    __slots__ = ("allowed", "approval_id", "_ack", "tool_kind", "reason", "final")
 
     def __init__(self, allowed: bool, approval_id: str, ack: Callable[[], None] | None = None,
-                 *, tool_kind: str = "execute", reason: str = "allow-list"):
+                 *, tool_kind: str = "execute", reason: str = "allow-list",
+                 final: bool = False):
         self.allowed = bool(allowed)
         self.approval_id = approval_id
         self._ack = ack
         self.tool_kind = tool_kind
         self.reason = reason
+        self.final = bool(final)
 
     def __bool__(self) -> bool:
         return self.allowed
@@ -424,7 +428,7 @@ class ApprovalBroker:
 
         return decide
 
-    def allow_kinds(self, kinds, *, session_id: str, runtime_id: str):
+    def allow_kinds(self, kinds, *, session_id: str, runtime_id: str, check=None):
         """``decide(action, tool_call)`` approving ACP asks of the given tool ``kinds``.
 
         A delegate worker's policy (:mod:`garuda.flows.delegate`): an ask whose
@@ -434,6 +438,12 @@ class ApprovalBroker:
         ``None`` and takes the usual path (an unattended flow denies it). Nothing
         is allowed that cannot be recorded, nor after the session's asks were
         cancelled. The adapter calls it only when an allow-once option is offered.
+
+        ``check(tool_call) -> (allowed, reason)`` (optional; the delegate worker's
+        :func:`garuda.acp.fetch_policy.public_fetch`) narrows an ask of a listed
+        kind: a refusal is recorded as a ``deny`` with its reason and returned as a
+        final :class:`Decision`, so the adapter denies it at once. Without
+        ``check`` every listed kind is allowed, as before.
         """
         from garuda.acp.normalize import normalize_tool_kind
 
@@ -446,6 +456,19 @@ class ApprovalBroker:
                     or self._store is None or not session_id):
                 return None
             approval_id = self._next_id()
+            if check is not None:
+                try:
+                    allowed, why = check(tool_call)
+                except Exception:  # noqa: BLE001 - an unreadable ask is refused
+                    allowed, why = False, "the request could not be checked"
+                if not allowed:
+                    error = self._audit(
+                        session_id, approval_id, ApprovalOutcome.DENY, action, "approval",
+                        runtime_id, via="kind_policy", reason=str(why)[:300], tool_kind=kind,
+                        decided_by="delegate_policy")
+                    return None if error is not None else Decision(
+                        False, approval_id, tool_kind=kind, reason="kind-policy-denied",
+                        final=True)
             error = self._audit(
                 session_id, approval_id, ApprovalOutcome.ALLOW, action, "approval", runtime_id,
                 via="kind_policy", reason=f"tool kind {kind} is allowed by the delegate policy",
