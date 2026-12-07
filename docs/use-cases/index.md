@@ -1,8 +1,11 @@
-# Use cases
+# Tutorials
 
 Short, copyable recipes for everyone who runs Garuda, ordered from **easy to
-hard**. Each one says when to use it, gives a command, explains what happens,
-and lists what to watch for.
+hard** in seven levels. Each recipe says when to use it, gives a command,
+explains what happens, and lists what to watch for. Each level below also
+links to the feature pages that explain the same features in full, in the
+[Harness](../harness/index.md), [Workflows](../workflows/index.md),
+[More features](../features/index.md) and [SDK](../sdk/index.md) sections.
 
 New to Garuda? Do the [Quickstart](../overview/quickstart.md) first (full
 install detail is in [Install and first run](../guides/getting-started.md)).
@@ -93,6 +96,7 @@ subscription logins. For custom native-loop prompt sequences, use
 ## Level 1 · Explore safely
 
 Read-only recipes. [Open Level 1 →](explore.md)
+Feature pages: [Permissions](../harness/permissions.md), [Modes](../harness/modes.md), [Tools](../harness/tools.md), [Subagents](../harness/subagents.md), [Sessions](../harness/sessions.md).
 
 | I want to… | Run |
 |---|---|
@@ -107,6 +111,7 @@ Read-only recipes. [Open Level 1 →](explore.md)
 ## Level 2 · Change code
 
 Garuda edits files and runs commands. [Open Level 2 →](change-code.md)
+Feature pages: [Run and chat](../harness/run-and-chat.md), [Budgets and checks](../harness/budgets-and-checks.md), [Workspaces and sandboxes](../harness/workspaces.md), [Models](../harness/models.md), [Sessions](../harness/sessions.md).
 
 | I want to… | Run |
 |---|---|
@@ -125,6 +130,7 @@ Garuda edits files and runs commands. [Open Level 2 →](change-code.md)
 ## Level 3 · Teach it your project
 
 Project files that shape every run. [Open Level 3 →](customize.md)
+Feature pages: [Project instructions](../harness/project-instructions.md), [Agent definitions](../harness/agent-definitions.md), [Memory](../harness/memory.md), [Skills](../harness/skills.md), [MCP](../harness/mcp.md), [Hooks](../harness/hooks.md), [Python tools](../harness/python-tools.md).
 
 | I want to… | Add |
 |---|---|
@@ -142,6 +148,7 @@ Project files that shape every run. [Open Level 3 →](customize.md)
 
 Background runs, separate worktrees, and checked merges.
 [Open Level 4 →](parallel.md)
+Feature pages: [Sessions](../harness/sessions.md), [Git worktrees](../harness/workspaces.md#git-worktrees), [Usage and limits](../features/usage-and-limits.md), [Web dashboard](../guides/web-dashboard.md).
 
 | I want to… | Run |
 |---|---|
@@ -158,6 +165,7 @@ Background runs, separate worktrees, and checked merges.
 
 Roles, flows, reviews, consults, and project checks.
 [Open Level 5 →](teams.md)
+Feature pages: [Roles](../workflows/roles.md), [Defining flows](../workflows/defining-flows.md), [Checked flows](../workflows/checked-flows.md), [Long-running steps](../workflows/long-running-steps.md), [Recovery](../workflows/recovery.md).
 
 | I want to… | Run |
 |---|---|
@@ -175,6 +183,7 @@ Roles, flows, reviews, consults, and project checks.
 ## Level 6 · Automate
 
 Run Garuda from files, scripts, and programs. [Open Level 6 →](automate.md)
+Feature pages: [Recipes](../features/recipes.md), [CI and scripts](../features/ci-and-scripts.md), [SDK](../sdk/index.md), [HTTP and ACP server](../features/http-and-acp-server.md), [Scheduled recovery](../features/scheduled-recovery.md).
 
 | I want to… | Use |
 |---|---|
@@ -189,6 +198,7 @@ Run Garuda from files, scripts, and programs. [Open Level 6 →](automate.md)
 
 External harnesses, handoffs, routing, and a second model.
 [Open Level 7 →](advanced.md)
+Feature pages: [External harnesses](../guides/external-harnesses.md), [Routing and handoff](../features/routing-and-handoff.md), [Subagents](../harness/subagents.md#a-cheaper-model-for-investigation), [Evaluation](../evaluation/index.md).
 
 | I want to… | Run |
 |---|---|

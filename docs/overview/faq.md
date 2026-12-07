@@ -11,7 +11,16 @@ has the full story.
    key, run one task, then a plan → build → review flow.
 2. Read [Your first flow](../workflows/first-flow.md) to understand roles, steps,
    reviews and verification.
-3. Pick recipes from the [Use cases](../use-cases/index.md), easy to hard.
+3. Pick recipes from the [Tutorials](../use-cases/index.md), easy to hard.
+
+### What are the harness and workflows?
+
+Garuda's two parts. The **harness** runs one agent on one task: its model,
+tools, permissions, workspace and session (`garuda run`, `garuda chat`).
+**Workflows** name roles on Claude Code, Codex or the native harness in
+`garuda.yaml` and chain them into flows (`garuda flow run`). See
+[Harness and workflows](../guides/harness-and-workflows.md), then the
+[Harness](../harness/index.md) and [Workflows](../workflows/index.md) sections.
 
 ### Do I need an API key?
 
@@ -87,15 +96,18 @@ flows](../use-cases/automate.md#continue-quota-stopped-codex-and-claude-flows).
 ### It edited files without asking. Is that safe?
 
 It did what its permission mode allowed. `smart` lets the agent edit files in
-the workspace and asks before riskier actions; with nobody to answer (a
-headless run or a flow step) the ask is denied and recorded. `auto` and `yolo`
+the workspace and asks before riskier actions. In a headless run nobody can
+answer, so the ask is denied and recorded. A background flow step started
+from the dashboard parks it instead, until you answer it or it times out
+([Who answers "ask"](../harness/permissions.md#who-answers-ask)). `auto` and `yolo`
 allow everything. Run in a Git repository so `git diff` shows every change,
 use `--mode readonly` or `--no-edits` to inspect without editing, and use a
 Docker workspace for anything untrusted.
 
 !!! warning "Guardrails are not a sandbox"
-    Permission rules and the `sandbox` workspace kind reduce risk but do not
-    stop the agent from reading host files. Docker (local or remote) is the
+    Permission rules and the `sandbox` workspace kind reduce risk. Neither is
+    a full boundary: permission rules are guardrails, and on macOS the sandbox
+    does not stop the agent from reading host files. Docker (local or remote) is the
     documented boundary for untrusted code. See
     [Workspaces and sandboxes](../harness/workspaces.md).
 
@@ -111,8 +123,10 @@ it.
 
 Under `~/.agent/sessions/<id>/`, or wherever `GARUDA_SESSIONS_DIR` points.
 `garuda sessions` lists them and `garuda sessions show latest` prints one.
-Your configuration lives in `~/.agent/garuda.yaml` (user) and the project's
-`.agent/` directory.
+See [Sessions](../harness/sessions.md).
+Your configuration lives in `~/.agent/settings.yaml` and `~/.agent/garuda.yaml`
+(user) and the project's `.agent/` directory
+([Where settings live](../harness/index.md#where-settings-live)).
 
 ## Help
 

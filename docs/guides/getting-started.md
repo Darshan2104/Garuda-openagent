@@ -3,9 +3,10 @@
 This is the full walkthrough for a new user: install Garuda, choose how
 models run, connect a harness or an API key, run a first task, and find and
 continue the saved session. If you only want the five-minute version, see the
-[Quickstart](../overview/quickstart.md). When you are done here,
-[Your first flow](../workflows/first-flow.md) takes you on to a team of agents that plan,
-build and review.
+[Quickstart](../overview/quickstart.md). This page uses the **harness**: one
+agent on one task ([Harness](../harness/index.md)). When you are done here,
+[Your first flow](../workflows/first-flow.md) takes you on to **workflows**: a
+team of roles that plan, build and review ([Workflows](../workflows/index.md)).
 
 <p class="gd-facts">Before you start: Python 3.12+, Git, macOS or Linux · and either a
 Claude Code, Codex or OpenCode login, or a model provider API key</p>
@@ -284,15 +285,23 @@ Work down this list; each step narrows the problem:
     Copy-paste configs: review loops, parallel reviewers, long runs, mixed
     harnesses, the SDK and the dashboard.
 
-    [:octicons-arrow-right-24: Examples](https://github.com/Darshan2104/Garuda-openagent/tree/main/examples)
+    [:octicons-arrow-right-24: Examples](../workflows/examples.md)
 
--   :material-stairs: **Use cases**
+-   :material-tools: **The harness, page by page**
 
     ---
 
-    Short recipes ordered from easy to hard.
+    Models, tools, permissions, workspaces, checks and sessions for one run.
 
-    [:octicons-arrow-right-24: Use cases](../use-cases/index.md)
+    [:octicons-arrow-right-24: Harness](../harness/index.md)
+
+-   :material-stairs: **Tutorials**
+
+    ---
+
+    Short recipes in seven levels, easy to hard.
+
+    [:octicons-arrow-right-24: Tutorials](../use-cases/index.md)
 
 -   :material-lightbulb-on-outline: **How Garuda works**
 

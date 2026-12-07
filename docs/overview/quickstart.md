@@ -1,8 +1,12 @@
 # Quick start
 
 Get from nothing to a planner, coder and reviewer working on a real task in
-about ten minutes. This page is the short path; [Install and first
-run](../guides/getting-started.md) explains each step in full.
+about ten minutes. Garuda has two parts, and this page touches both: the
+**harness** runs one agent on one task, and **workflows** chain roles on
+Claude Code, Codex or the native loop into flows
+([Harness and workflows](../guides/harness-and-workflows.md)). This page is
+the short path; [Install and first run](../guides/getting-started.md) explains
+each step in full.
 
 !!! info "Before you start"
     Python 3.12+, Git, and macOS or Linux (on Windows, use WSL 2). Plus one of:
@@ -62,7 +66,7 @@ garuda --help
     OpenRouter; pick another with `--model provider/model` or `GARUDA_MODEL`
     ([providers](../guides/getting-started.md#3-connect-a-model)).
 
-## 3. Run one task
+## 3. Run one task (the harness or a single role)
 
 ```bash
 garuda starter example reconnect ~/garuda-reconnect
@@ -72,9 +76,12 @@ garuda sessions show latest
 ```
 
 The run prints the role and model, the agent's tool calls and its answer, and
-saves a session. With the API key path, add `--mode readonly` to the run.
+saves a session. With a Claude Code or Codex login, the task runs as your
+default role on that harness; with the API key path it runs on Garuda's native
+harness, and you add `--mode readonly` to the run. See
+[Harness](../harness/index.md) and [Sessions](../harness/sessions.md).
 
-## 4. Run a plan → build → review flow
+## 4. Run a plan → build → review flow (workflows)
 
 Swap in the three-role example (Claude Code; back up your own file first if
 you have one), then run it on the practice repository:
@@ -90,6 +97,8 @@ garuda flow show latest
 
 You will see each step finish (`plan`, `build`, `review`), the reviewer's
 verdict, and `verification: passed` when your tests pass.
+See [Run, watch and resume](../workflows/run-watch-resume.md) and
+[Checked flows](../workflows/checked-flows.md).
 
 !!! note "Linux for flow checks"
     `--check` on a flow needs Linux. On macOS, leave it out and run your tests
@@ -101,14 +110,21 @@ verdict, and `verification: passed` when your tests pass.
 garuda web --allow-workspace .
 ```
 
-The dashboard shows sessions, flows, approvals, usage and setup diagnostics.
+The dashboard shows sessions, flows, approvals, usage and setup diagnostics
+([Web dashboard](../guides/web-dashboard.md)).
 
 ## Next steps
 
 - [Your first flow](../workflows/first-flow.md): the flow above, line by line,
   and how to resume and verify it.
-- [Workflow configuration](../workflows/configuration.md): put
-  your own models in your roles.
-- [Use cases](../use-cases/index.md): recipes from easy to hard.
+- [Workflows](../workflows/index.md): roles, flows, checks, long steps and
+  recovery.
+- [Harness](../harness/index.md): models, tools, permissions, workspaces and
+  sessions for a single agent.
+- [Workflow configuration](../workflows/configuration.md): put your own models
+  in your roles.
+- [More features](../features/index.md): routing, usage and limits, the HTTP
+  server, CI and diagnostics.
+- [Tutorials](../use-cases/index.md): seven levels, easy to hard.
 - [FAQs](faq.md) and [Troubleshooting](../reference/troubleshooting.md) if
   something goes wrong.

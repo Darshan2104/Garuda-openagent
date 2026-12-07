@@ -103,4 +103,4 @@ The builder only produces `garuda run` commands. For everything else:
 - [How Garuda works](how-garuda-works.md): what runtimes, profiles, modes and
   workspace kinds mean.
 - [Your first flow](../workflows/first-flow.md): go from one command to a team of roles.
-- [Use cases](../use-cases/index.md): short recipes ordered from easy to hard.
+- [Tutorials](../use-cases/index.md): short recipes ordered from easy to hard.

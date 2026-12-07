@@ -6,6 +6,21 @@ counts as done, and it records everything in a session. This page is the
 one-page mental model for anyone starting out: read it before the task guides,
 or come back to it when a term in another page is unclear.
 
+## Two parts: the harness and workflows
+
+Garuda has two parts that you can use alone or together:
+
+- The **harness** runs one agent on one task: the model, its tools, what it
+  may do, where its commands run, when its work counts as done, and the
+  session that records it. `garuda run` and `garuda chat` use it. See the
+  [Harness](../harness/index.md) section.
+- **Workflows** name roles in `garuda.yaml` (a harness such as Claude Code,
+  Codex or the native harness, plus an exact model) and chain them into flows:
+  plan, build, review, with checks and recovery. `garuda flow run` uses them.
+  See the [Workflows](../workflows/index.md) section.
+
+[Harness and workflows together](harness-and-workflows.md) shows how they
+combine. The rest of this page follows one run from task to session record.
 Click a step to jump to its explanation.
 
 ```mermaid
@@ -77,9 +92,10 @@ Every tool call passes through the **permission mode**:
 
 In a plain `garuda run`, nobody is there to answer an "ask", so it is denied
 and recorded. `garuda chat` and the dashboard show you the prompt instead.
-Background flow steps, the ACP server and role workers with external
-approvals **park** the ask instead: it waits until someone answers it
-(`garuda approvals answer`, the dashboard) or until it times out and is denied
+Background flow steps started from the dashboard, the ACP server and role
+workers with external approvals **park** the ask instead: it waits until
+someone answers it ([the dashboard's Approvals page](web-dashboard.md#approvals))
+or until it times out and is denied
 (default 300 seconds, set by `approvals.park_timeout_sec`).
 
 A subagent started with `invoke_subagent` can never do more than its parent:
@@ -282,5 +298,8 @@ Worktree session
 
 - [Install and first run](getting-started.md): put the model into practice.
 - [Your first flow](../workflows/first-flow.md): roles and a plan → build → review flow.
-- [Workspaces and sandboxes](../harness/workspaces.md): what each permission mode
-  and workspace kind does and does not protect.
+- [Harness](../harness/index.md): every part of a single run, page by page.
+- [Workflows](../workflows/index.md): roles, flows, checks and recovery.
+- [Permissions](../harness/permissions.md) and
+  [Workspaces and sandboxes](../harness/workspaces.md): what each permission
+  mode and workspace kind does and does not protect.

@@ -53,8 +53,12 @@ not confine host file reads.
 
 | Section | Pages |
 |---|---|
-| **Overview** | [Introduction](docs/index.md) · [Quick start](docs/overview/quickstart.md) · [Key features](docs/overview/key-features.md) · [FAQs](docs/overview/faq.md) |
-| **Usage** | [Install and first run](docs/guides/getting-started.md) · [How Garuda works](docs/guides/how-garuda-works.md) · [Your first flow](docs/workflows/first-flow.md) · [Workflow configuration](docs/workflows/configuration.md) · [External harnesses](docs/guides/external-harnesses.md) · [Agent definitions](docs/harness/agent-definitions.md) · [Workflows](docs/workflows/index.md) · [Workspaces and sandboxes](docs/harness/workspaces.md) · [Web dashboard](docs/guides/web-dashboard.md) · [Use cases](docs/use-cases/index.md) |
+| **Get started** | [Introduction](docs/index.md) · [Quick start](docs/overview/quickstart.md) · [Key features](docs/overview/key-features.md) · [Install and first run](docs/guides/getting-started.md) · [How Garuda works](docs/guides/how-garuda-works.md) · [Harness and workflows together](docs/guides/harness-and-workflows.md) · [Tutorials](docs/use-cases/index.md) · [FAQs](docs/overview/faq.md) |
+| **Harness** | [Overview](docs/harness/index.md) · [Models](docs/harness/models.md) · [Tools](docs/harness/tools.md) · [Permissions](docs/harness/permissions.md) · [Workspaces and sandboxes](docs/harness/workspaces.md) · [Sessions](docs/harness/sessions.md) · [Agent definitions](docs/harness/agent-definitions.md) |
+| **Workflows** | [Overview](docs/workflows/index.md) · [Your first flow](docs/workflows/first-flow.md) · [Roles](docs/workflows/roles.md) · [Defining flows](docs/workflows/defining-flows.md) · [Checked flows](docs/workflows/checked-flows.md) · [Recovery](docs/workflows/recovery.md) · [Configuration](docs/workflows/configuration.md) |
+| **More features** | [Overview](docs/features/index.md) · [External harnesses](docs/guides/external-harnesses.md) · [Routing and handoff](docs/features/routing-and-handoff.md) · [Usage and limits](docs/features/usage-and-limits.md) · [Web dashboard](docs/guides/web-dashboard.md) · [CI and scripts](docs/features/ci-and-scripts.md) |
+| **SDK** | [Overview](docs/sdk/index.md) · [Run the harness](docs/sdk/harness.md) · [Conversations](docs/sdk/conversations.md) · [Workflows from Python](docs/sdk/workflows.md) |
+| **Blog** | [How it works](docs/how-it-works/index.md) |
 | **Reference** | [CLI](docs/reference/cli.md) · [Configuration](docs/reference/configuration.md) · [Cheat sheet](docs/reference/cheat-sheet.md) · [Feature index](docs/reference/features.md) · [Troubleshooting](docs/reference/troubleshooting.md) |
 | **Evaluation** | [Overview](docs/evaluation/index.md) · [Terminal-Bench](docs/evaluation/terminal-bench.md) |
 | **Contributing** | [AGENTS.md](AGENTS.md) · [Architecture](docs/ARCHITECTURE.md) · [Module map](docs/MODULES.md) · [Development](docs/development/development.md) · [Backlog](docs/BACKLOG.md) |
