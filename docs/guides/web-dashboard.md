@@ -68,7 +68,7 @@ the page you were on.
 | `--allow-workspace DIR` | current directory | A directory conversations and starter previews may use; repeatable, also in read-only mode |
 | `--max-permission` | `smart` | Loosest posture a browser request may ask for, including any subagents it starts and every step of a flow started here (a role with `permissions: auto`, such as an OpenCode role, needs `auto`) |
 | `--allow-agent NAME` | any you define | An agent a request may select by name; repeatable |
-| `--web-model` | your bindings | Default model for conversations |
+| `--web-model` | your bindings | Default model for conversations; a model named here is used exactly, the built-in default's own string included |
 | `--web-agent` | `build` | Default agent for conversations |
 | `--web-workspace-kind` | `local` | Least confined workspace kind a conversation runs in. A request may ask for this kind or a more confined one: `sandbox` or `docker` from `local` or `tmux`, `docker` from `sandbox`. `remote` is accepted only when it is this kind. Anything else is refused (400) |
 | `--agents-dir DIR` | project directories | Read agents from another directory |
@@ -917,15 +917,24 @@ alias names an `api_base` (a local OpenAI-compatible server; see
 [Local OpenAI-compatible models](../harness/models.md#use-a-local-model)).
 Picking a model that is not ready names the missing variable and disables
 **Start chat**; **Other model** takes any `provider/model` or alias name. A
+model you name (**Other model**, `--web-model`, or `model` in `POST /api/chat`)
+is used exactly, even when it is the built-in default's own string; only
+**Default**, which names no model, goes through your bindings. A
 start whose model has no credential is refused before any session, workspace
 lease or request (`400 model_credential_missing`), and the page shows the
 message with the ways out instead of opening a chat whose first turn would fail
-with a provider error. If the previous chat is
+with a provider error. The model a chat shows, in the chat API, the chat list,
+its session record and the Sessions pages, is the one its turns call: for
+**Default**, what the bindings resolved to, not the built-in. If the previous chat is
 no longer open on the server (ended, reclaimed after sitting unwatched, or the
 dashboard restarted), the page says so instead of opening a new one; its
 transcript stays in Runs.
 
 - A typed message is kept per chat while you visit other pages.
+- A model reply with no text, such as one that only calls tools (a local model
+  often sends a blank line there), draws no **AGENT** row; its thinking and tool
+  rows stay. Backticked spans in the agent's answer, such as `` `calc.py` ``,
+  show as code; everything else in the answer is shown as plain text.
 - **End chat** asks first when a turn is running or an approval is waiting.
 - If the dashboard stops answering, the page says so, retries with backoff (up
   to 30 seconds between tries) and recovers by itself.

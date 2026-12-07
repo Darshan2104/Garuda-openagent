@@ -17,7 +17,6 @@ from garuda.core.events import EventStore
 from garuda.core.sessions import SessionStore
 from garuda.interfaces.jobs import Job, JobManager
 from garuda.interfaces.runner import run_agent_task
-from garuda.model.protocol import DEFAULT_MODEL
 
 logger = logging.getLogger(__name__)
 
@@ -76,10 +75,9 @@ HEADER_READ_TIMEOUT = 5.0
 class ServerConfig:
     host: str = "127.0.0.1"
     port: int = 8765
-    # Default reasoning model name. A value equal to the built-in is treated as
-    # "unspecified" during resolution so env, profile, project, and global
-    # bindings below it are never masked; anything else is an explicit override.
-    model: str | None = DEFAULT_MODEL
+    # Default reasoning model name. None is "unspecified": env, profile, project and
+    # global bindings resolve, then the built-in. Any name is an explicit override.
+    model: str | None = None
     reasoning_model: str | None = None
     collection_model: str | None = None
     no_collection: bool = False

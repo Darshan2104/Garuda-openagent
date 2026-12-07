@@ -47,7 +47,6 @@ from garuda.interfaces.session_service import ConversationRecord
 from garuda.interfaces.web import grounding
 from garuda.interfaces.web.approvals import ApprovalBroker
 from garuda.model.config import ConfigError
-from garuda.model.protocol import DEFAULT_MODEL
 from garuda.model.streaming import CHILD_CALL_END, PARENT_CLEARS_CHILDREN
 from garuda.runtime.strict_store import StorageError
 
@@ -185,7 +184,9 @@ class LiveRuns:
     workspaces: tuple[Path, ...] = ()
     #: W2: the loosest posture a request may ask for.
     max_permission: str = DEFAULT_MAX_PERMISSION
-    default_model: str = DEFAULT_MODEL
+    #: `--web-model`: the model a chat that names none runs. None (the default) leaves
+    #: the choice to the model bindings and then the built-in, as `garuda run` does.
+    default_model: str | None = None
     default_agent: str = "build"
     #: H.8: the agent names a request may select (None: any the operator defines). A
     #: request names an agent; it never supplies a definition.
@@ -311,7 +312,9 @@ class LiveRuns:
         permission_mode = self.clamp_permission(spec.permission_mode)
         workspace_kind = self.clamp_workspace_kind(spec.workspace_kind)
         chat_id = uuid.uuid4().hex
-        model = spec.model or self.default_model
+        # A named model is honored exactly, the built-in default's string included;
+        # None resolves through the bindings. What is recorded is what resolution chose.
+        requested = spec.model or self.default_model
         agent = spec.agent or self.default_agent
         if self.allowed_agents is not None:
             from garuda.agents.selection import check_named
@@ -332,7 +335,7 @@ class LiveRuns:
         try:
             session = await AgentSession.create(
                 agent_name=agent,
-                model=model,
+                model=requested,
                 workspace=str(workspace),
                 agents_dir=self.agents_dir,
                 mode=spec.mode,
@@ -349,6 +352,12 @@ class LiveRuns:
             # lease or environment exists, as a 400 rather than a 500.
             raise SpecError(str(exc)) from exc
         holder["events"] = session.events
+        # The model the chat calls, as `garuda run` and `garuda chat` record it: the
+        # request resolved through the bindings and aliases, not the request itself.
+        # Recording the request said `openrouter/...` for a chat a local model answered.
+        from garuda.model.factory import safe_model_identity
+
+        model = safe_model_identity(session.model)
         # One session lifecycle with `garuda run`, `garuda chat` and the SDK
         # (B.6), held for the chat's whole life: capacity and the workspace
         # lease, then the session record, the baseline, the approval broker
@@ -773,7 +782,10 @@ class LiveChat:
         # Any newly recorded event invalidates the previous call's preview.
         # The anchor also lets a polling browser reject a stale snapshot if the
         # persisted tail advanced between its two HTTP requests.
-        if not self.busy or not self._preview_text or self._preview_cursor != events.count():
+        # Whitespace alone is no text yet: a local model streams "\n\n" after its
+        # thinking and before its tool calls, which drew an empty "writing…" bubble.
+        if (not self.busy or not self._preview_text.strip()
+                or self._preview_cursor != events.count()):
             return None
         previous = events.get_since(self._preview_cursor - 1)
         return {"text": self._preview_text, "after": previous[-1]["timestamp"] if previous else None}

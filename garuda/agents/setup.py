@@ -24,7 +24,6 @@ from garuda.model.config import (
     with_compat_reasoning_settings,
 )
 from garuda.model.factory import ModelFactory, ResolvedModels, safe_model_identity
-from garuda.model.protocol import DEFAULT_MODEL
 from garuda.runtime.router import (
     RoutingCandidate,
     RoutingDecision,
@@ -1169,14 +1168,10 @@ def plan_agent_run(
     explicit_reasoning = _explicit_string(merged_reasoning)
     explicit_collection = _explicit_string(collection_model)
 
-    # A bare SDK/CLI default equal to the built-in is "unspecified", not
-    # explicit: otherwise the default would mask env, profile, project, and
-    # global bindings below it. An explicit identical value resolves the same.
-    if explicit_reasoning == DEFAULT_MODEL:
-        explicit_reasoning = None
-    if explicit_collection == DEFAULT_MODEL:
-        explicit_collection = None
-
+    # A named model is explicit whatever it names, the built-in default's string
+    # included. Every entry point (CLI flags, SDK, JSON-RPC server, dashboard) passes
+    # None for "unspecified", so no value has to stand in for it; treating the
+    # built-in's string as unset silently replaced a requested model with a binding.
     bindings, provenance = resolve_model_bindings(
         explicit_reasoning=explicit_reasoning,
         explicit_collection=explicit_collection,

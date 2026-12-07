@@ -6787,3 +6787,18 @@ role `model_id` or dashboard chat now resolves through the trusted global
 so an alias's `api_base` applies everywhere; aliases that send one model string
 to different endpoints refuse rather than guess. Only global settings can set
 `api_base`, so a project still cannot redirect content.
+
+## 2026-12-07: "unspecified" is None at every entry point; a named model is honored exactly
+
+Shared setup used to treat a requested model equal to the built-in default
+(`DEFAULT_MODEL`) as "unspecified", because the SDK classes, `ServerConfig` and
+the dashboard used that string as their default. An explicit choice of the
+built-in was then silently replaced by `GARUDA_MODEL` or a binding: with a local
+default binding and no OpenRouter key, a dashboard chat that named the built-in
+was accepted and answered by the local model. Now every entry point passes None
+for "no model chosen" (`SoftwareAgent`, `Conversation`, `ServerConfig.model`,
+`LiveRuns.default_model`, and the CLI flags, which already did), and
+`plan_agent_run` treats any named model as explicit. The precedence is unchanged
+(explicit > env > bindings > built-in). The dashboard records the resolved model
+(`safe_model_identity(session.model)`, as `garuda run` and `garuda chat` do), not
+the request, so the chat API, chat list and session meta name the model called.

@@ -9,7 +9,6 @@ from garuda.agents.spec_api import AgentSpec, coerce
 from garuda.core.events import EventStore
 from garuda.interfaces.runner import run_agent_task
 from garuda.interfaces.runtime_cli import RUNTIME_API_VERSION
-from garuda.model.protocol import DEFAULT_MODEL
 from garuda.tools.protocol import Tool
 from garuda.types import AgentResult
 
@@ -26,7 +25,7 @@ class SoftwareAgent:
     def __init__(
         self,
         workspace: str | Path = ".",
-        model: str | object = DEFAULT_MODEL,
+        model: str | object | None = None,
         agent: "str | AgentSpec | dict" = "build",
         agents_dir: str | Path | None = None,
         mcp_config: str | None = None,
@@ -44,10 +43,10 @@ class SoftwareAgent:
         model_binding: str | None = None,
     ):
         self.workspace = str(workspace)
-        # `model` stays the legacy reasoning alias. A bare default equal to the
-        # built-in resolves as "unspecified" in shared setup, so environment and
-        # configured bindings are honored; strings name models, live `Model`
-        # objects are kept by identity for this instance's runs.
+        # `model` stays the legacy reasoning alias. None (the default) is
+        # "unspecified": environment and configured bindings are honored, then the
+        # built-in. Any string names a model and is honored exactly, the built-in's
+        # own included; live `Model` objects are kept by identity for this instance.
         self.model_name = model
         # A mapping or a spec is resolved now and frozen: this instance (and any
         # conversation it opens) runs one definition, whatever happens to files later.

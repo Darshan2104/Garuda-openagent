@@ -399,3 +399,195 @@ def test_garuda_run_refuses_a_keyless_model_before_calling(tmp_path, capsys, no_
     err = capsys.readouterr().err
     assert "model.credential_missing" in err and "OPENROUTER_API_KEY" in err
     assert no_litellm_calls == []
+
+
+# --- the model recorded is the model called; a named model is honored exactly --------------------
+#
+# Seen live: with a local default binding and no OpenRouter key, a chat started with the
+# built-in default's string returned 201 and was answered by the local server, while the chat,
+# the chat list and the session meta all said `openrouter/...`. Shared setup treated a request
+# equal to the built-in as "unspecified", and the dashboard recorded the request, not the model.
+
+
+def _dashboard(live, store, workspace):
+    from garuda.interfaces.web.routes import DashboardContext
+
+    return DashboardContext(port=8787, token="t", store=store, allow_run=True, loop=live.loop,
+                            live=live, workspaces=(workspace,), workspace=workspace)
+
+
+def _call(ctx, method, path, payload=None):
+    from urllib.parse import parse_qs
+
+    from garuda.interfaces.web.routes import dispatch
+    from garuda.interfaces.web.security import TOKEN_HEADER
+    from garuda.interfaces.web.wire import Request
+
+    request = Request(method=method, path=path, query=parse_qs(""),
+                      headers={"host": "127.0.0.1:8787", TOKEN_HEADER: "t",
+                               "origin": "http://127.0.0.1:8787"},
+                      body=json.dumps(payload).encode() if payload is not None else b"")
+    return dispatch(request, ctx)
+
+
+async def test_dashboard_default_chat_records_the_model_its_binding_calls(tmp_path, store):
+    """"Default" resolves through the bindings, and what the chat, the chat list and the
+    session meta say is the model the turn actually called."""
+    from garuda.interfaces.web.live import LiveRuns
+
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    with FakeOpenAI() as server:
+        write_settings(server.base, default_binding=True)
+        live = LiveRuns(loop=asyncio.get_running_loop(), store=store, workspaces=(workspace,))
+        ctx = _dashboard(live, store, workspace)
+        try:
+            response = await asyncio.to_thread(_call, ctx, "POST", "/api/chat", {})
+            assert response.status == 201, response.body
+            opened = json.loads(response.body)
+            turn = await live.chat_turn(opened["chat_id"], "say hello")
+            await asyncio.wait_for(live.jobs.get(turn["job_id"])._task, 60)
+            listed = json.loads((await asyncio.to_thread(_call, ctx, "GET", "/api/chat")).body)
+            detail = json.loads((await asyncio.to_thread(
+                _call, ctx, "GET", f"/api/chat/{opened['chat_id']}")).body)
+        finally:
+            await live.aclose()
+    assert server.requests and {r["model"] for r in server.requests} == {"qwen3.5-4b-mlx-4bit"}
+    assert opened["model"] == LOCAL_MODEL
+    assert detail["model"] == LOCAL_MODEL
+    assert [chat["model"] for chat in listed["chats"]] == [LOCAL_MODEL]
+    assert store.load_meta(opened["session_id"])["model"] == LOCAL_MODEL
+    assert [meta["model"] for meta in store.list_sessions(unreadable=[])] == [LOCAL_MODEL]
+
+
+async def test_dashboard_chat_honours_an_explicit_builtin_model(tmp_path, store, no_litellm_calls):
+    """The built-in default's string, named, is that model: with no OpenRouter key it is
+    refused before any session or request, even though a local binding is the default."""
+    from garuda.interfaces.web.live import LiveRuns
+
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    with FakeOpenAI() as server:
+        write_settings(server.base, default_binding=True)
+        live = LiveRuns(loop=asyncio.get_running_loop(), store=store, workspaces=(workspace,))
+        try:
+            response = await asyncio.to_thread(
+                _call, _dashboard(live, store, workspace), "POST", "/api/chat",
+                {"model": DEFAULT_MODEL})
+            assert live.chats == {}
+        finally:
+            await live.aclose()
+    assert response.status == 400, response.body
+    err = json.loads(response.body)["error"]
+    assert err["code"] == "model_credential_missing" and "OPENROUTER_API_KEY" in err["message"]
+    assert server.requests == [] and no_litellm_calls == []
+    assert store.list_sessions(unreadable=[]) == []
+
+
+async def test_web_model_naming_the_builtin_is_honoured(tmp_path, store, no_litellm_calls):
+    """`garuda web --web-model <built-in>` is an explicit choice too: a chat that names no
+    model runs it (and is refused without its key), not the local binding."""
+    from garuda.interfaces.web.live import ChatSpec, LiveRuns, ModelCredentialMissing
+    from garuda.interfaces.web.providers import native_models
+
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    write_settings("http://127.0.0.1:9/v1", default_binding=True)
+    live = LiveRuns(loop=asyncio.get_running_loop(), store=store, workspaces=(workspace,),
+                    default_model=DEFAULT_MODEL)
+    try:
+        with pytest.raises(ModelCredentialMissing):
+            await live.start_chat(ChatSpec())
+    finally:
+        await live.aclose()
+    assert no_litellm_calls == [] and store.list_sessions(unreadable=[]) == []
+    # The Chat picker's "Default" row says the same thing the start does.
+    named = native_models(default_model=DEFAULT_MODEL)["default"]
+    assert named["model"] == DEFAULT_MODEL and named["source"] == "explicit"
+    unset = native_models()["default"]
+    assert unset["model"] == LOCAL_MODEL and unset["source"] == "global"
+
+
+def test_an_explicit_builtin_model_beats_env_and_bindings(tmp_path, monkeypatch):
+    """`--model <built-in>` (and the SDK/server equivalents) is explicit, so it outranks
+    GARUDA_MODEL and the bindings, as the documented precedence says."""
+    from garuda.agents.setup import plan_agent_run
+    from garuda.model.config import Provenance
+
+    write_settings("http://127.0.0.1:8080/v1", default_binding=True)
+    plan = plan_agent_run("build", workspace=str(tmp_path), model=DEFAULT_MODEL)
+    assert plan.bindings.reasoning.model == DEFAULT_MODEL
+    assert plan.bindings.reasoning.api_base is None
+    assert plan.provenance["reasoning"].provenance is Provenance.EXPLICIT
+    monkeypatch.setenv("GARUDA_MODEL", "local")
+    plan = plan_agent_run("build", workspace=str(tmp_path), reasoning_model=DEFAULT_MODEL,
+                          collection_model=DEFAULT_MODEL)
+    assert plan.bindings.reasoning.model == DEFAULT_MODEL
+    assert plan.bindings.collection is not None and plan.bindings.collection.model == DEFAULT_MODEL
+    # Unset still means "not chosen": the env, then the bindings.
+    assert plan_agent_run("build", workspace=str(tmp_path)).bindings.reasoning.model == LOCAL_MODEL
+    monkeypatch.delenv("GARUDA_MODEL")
+    unset = plan_agent_run("build", workspace=str(tmp_path))
+    assert unset.bindings.reasoning.model == LOCAL_MODEL
+    assert unset.provenance["reasoning"].provenance is Provenance.GLOBAL
+
+
+@pytest.mark.parametrize("how", ["flag", "env"])
+def test_garuda_run_honours_the_builtin_model_over_a_local_binding(tmp_path, capsys, monkeypatch,
+                                                                   no_litellm_calls, how):
+    """`garuda run --model <built-in>` / `GARUDA_MODEL=<built-in>` with a local default binding:
+    the named model is used, so with no key the run is refused before any request."""
+    import garuda.interfaces.main as main
+
+    write_settings("http://127.0.0.1:9/v1", default_binding=True)
+    command = ["run", "-t", "x", "--workspace", str(tmp_path)]
+    if how == "flag":
+        command += ["--model", DEFAULT_MODEL]
+    else:
+        monkeypatch.setenv("GARUDA_MODEL", DEFAULT_MODEL)
+    assert main._run_with_runtime_gate(main.build_parser().parse_args(command)) == 2
+    err = capsys.readouterr().err
+    assert "model.credential_missing" in err and "OPENROUTER_API_KEY" in err
+    assert no_litellm_calls == []
+
+
+async def test_sdk_and_server_name_no_model_by_default(tmp_path, no_litellm_calls):
+    """The SDK and the JSON-RPC server default to None ("unspecified"), so an explicit
+    built-in is distinguishable and honored."""
+    from garuda.interfaces.server import ServerConfig
+    from garuda.interfaces.session import AgentSession
+    from garuda.interfaces.web.live import LiveRuns
+    from garuda.model.credentials import MissingCredentialError
+    from garuda.sdk.conversation import Conversation
+    from garuda.sdk.software_agent import SoftwareAgent
+
+    assert ServerConfig().model is None
+    assert LiveRuns.__dataclass_fields__["default_model"].default is None
+    assert SoftwareAgent(workspace=str(tmp_path)).model_name is None
+    assert Conversation(workspace=str(tmp_path))._model_name is None
+    write_settings("http://127.0.0.1:9/v1", default_binding=True)
+    session = await AgentSession.create(agent_name="build", workspace=str(tmp_path))
+    try:
+        assert session.bindings.reasoning.model == LOCAL_MODEL
+    finally:
+        await session.close()
+    with pytest.raises(MissingCredentialError):
+        await AgentSession.create(agent_name="build", workspace=str(tmp_path), model=DEFAULT_MODEL)
+    assert no_litellm_calls == []
+
+
+def test_chat_preview_ignores_whitespace_only_text(tmp_path):
+    """A stream of "\\n\\n" before a tool call is no text: no "writing…" bubble for it."""
+    from types import SimpleNamespace
+
+    from garuda.core.events import EventStore
+    from garuda.interfaces.web.live import LiveChat
+    from garuda.model.streaming import LiveDelta
+
+    chat = LiveChat(chat_id="c", session=SimpleNamespace(events=EventStore()), env=object(),
+                    env_handle=None, workspace=tmp_path, permission_mode="smart", model="m",
+                    agent="build", busy=True)
+    chat.on_model_delta(LiveDelta("text", "\n\n"))
+    assert chat.preview() is None
+    chat.on_model_delta(LiveDelta("text", "Hello"))
+    assert chat.preview()["text"] == "\n\nHello"

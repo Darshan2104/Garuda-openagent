@@ -27,7 +27,6 @@ from garuda.interfaces.web.live import DEFAULT_MAX_PERMISSION, LiveRuns
 from garuda.interfaces.web.routes import DashboardContext
 from garuda.interfaces.web.security import DEFAULT_PORT, generate_token
 from garuda.interfaces.web.session_index import CachedSessionStore
-from garuda.model.protocol import DEFAULT_MODEL
 
 logger = logging.getLogger(__name__)
 
@@ -107,7 +106,7 @@ def build_context(
             store=store,
             workspaces=workspaces,
             max_permission=config.max_permission,
-            default_model=config.model or DEFAULT_MODEL,
+            default_model=config.model or None,
             default_agent=config.agent,
             allowed_agents=config.allowed_agents,
             agents_dir=ctx.agents_dir,
