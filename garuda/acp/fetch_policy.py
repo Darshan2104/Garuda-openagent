@@ -33,7 +33,9 @@ import re
 from urllib.parse import urlsplit
 
 #: Name suffixes that are never public.
-PRIVATE_SUFFIXES = (".local", ".localhost", ".internal", ".lan", ".home.arpa")
+PRIVATE_SUFFIXES = (".local", ".localhost", ".localdomain", ".internal", ".lan", ".home.arpa")
+#: A host as written, before any mapping: ASCII letters, digits, hyphens and dots.
+_ASCII_HOST = re.compile(r"[a-z0-9.-]+")
 #: The rawInput keys checked as URLs whatever they hold.
 URL_KEYS = ("url", "uri")
 MAX_URL_CHARS = 4096
@@ -101,6 +103,12 @@ def url_refusal(url) -> str | None:
         return "a URL with userinfo is not allowed"
     if not host:
         return "the URL has no host"
+    bracketed = parts.netloc.rpartition("@")[2].startswith("[")
+    if not bracketed and not _ASCII_HOST.fullmatch(host.lower()):
+        # A harness's URL parser maps Unicode hosts (IDNA/UTS46: full-width digits,
+        # ideographic dots, circled letters) to hosts this check never saw; an
+        # internationalized name is fetched by its ASCII (xn--) form instead.
+        return "the host is not plain ASCII (use the xn-- form of an internationalized name)"
     host = host.rstrip(".").lower()
     if not host:
         return "the URL has no host"
@@ -124,8 +132,11 @@ def url_refusal(url) -> str | None:
     return None
 
 
-#: A URL written anywhere in a request: ``scheme://...``, or ``file:`` in any form.
-_URL_IN_TEXT = re.compile(r"(?:\b[a-z][a-z0-9+.-]{0,30}://|\bfile:)[^\s\"'<>`]*", re.I)
+#: A URL written anywhere in a request (best effort): ``scheme://``, ``scheme:/`` and
+#: ``scheme:\\`` with any letters before them, or ``file:`` in any form. A schemeless
+#: ``host:port/path`` in free text is not found (a stated limit).
+_URL_IN_TEXT = re.compile(r"(?:[a-z][a-z0-9+.-]{0,30}:(?://|/|\\\\|\\)|file:)[^\s\"'<>`]*",
+                          re.I)
 #: Bounds of what is searched for URLs; a request past them is refused.
 MAX_DEPTH = 8
 MAX_STRINGS = 500

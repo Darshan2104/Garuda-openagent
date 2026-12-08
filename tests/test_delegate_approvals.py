@@ -345,3 +345,34 @@ def test_a_request_too_large_or_deep_to_search_is_refused():
     for raw in (deep, {"q": "x" * (MAX_TEXT_CHARS + 1)}, {"q": ["a"] * 10_000}):
         allowed, why = public_fetch({"title": "t", "kind": "fetch", "rawInput": raw})
         assert allowed is False and "too large or too deep" in why
+
+
+@pytest.mark.parametrize("url", [
+    "http://１２７.０.０.１/", "http://127.0.0。1/", "http://169.254.169。254/latest/meta-data/",
+    "http://10.0.0.1．/", "http://127.0.0.1。/", "http://metadata.google.internal。/",
+    "http://foo.localhost。/", "http://a.localhost｡/", "http://ⓛⓞⓒⓐⓛⓗⓞⓢⓣ.ⓘⓝⓣⓔⓡⓝⓐⓛ/",
+    "http://bücher.de/", "http://127.0.0.1　/",
+])
+def test_a_host_that_is_not_plain_ascii_is_refused(url):
+    """A harness maps these (IDNA/UTS46) to loopback, private or metadata hosts."""
+    from garuda.acp.fetch_policy import url_refusal
+
+    assert url_refusal(url) is not None
+
+
+def test_an_internationalized_name_is_fetched_by_its_ascii_form_and_localdomain_is_private():
+    from garuda.acp.fetch_policy import url_refusal
+
+    assert url_refusal("http://xn--bcher-kva.de/") is None
+    assert "not plain ASCII" in url_refusal("http://bücher.de/")
+    assert url_refusal("http://printer.localdomain/") == "a private host name"
+
+
+@pytest.mark.parametrize("text", [
+    "_http://127.0.0.1/", "1http://127.0.0.1/", "see http:\\\\127.0.0.1\\x", "http:/127.0.0.1/",
+])
+def test_free_text_url_forms_are_checked_not_passed_as_a_search(text):
+    from garuda.acp.fetch_policy import public_fetch
+
+    allowed, why = public_fetch({"title": "Search", "kind": "fetch", "rawInput": {"q": text}})
+    assert allowed is False, why

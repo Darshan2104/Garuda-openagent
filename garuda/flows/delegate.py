@@ -17,8 +17,8 @@ depends on a session's own context.
 * A ``tasks`` reply starts round ``k``: one worker session per task, at most
   ``min(max_workers, harnesses.<worker harness>.max_parallel)`` at once (the
   rest wait for a slot; a launch refused for harness capacity gives its slot
-  back and tries again until the round's shared capacity deadline,
-  :meth:`_Delegate.capacity_deadline`). A worker returns one ``notes`` block
+  back and tries again while the round's one capacity budget lasts, which
+  starts at the round's first capacity refusal, :class:`_CapacityWait`). A worker returns one ``notes`` block
   (at most :data:`~garuda.flows.prompting.DELEGATE_NOTES_MAX` characters,
   with the existing one-turn repair for a missing or malformed block). A
   worker that fails is reported to the lead by task id with Garuda's one-line
@@ -45,8 +45,11 @@ afterwards. Tools the harness runs without asking, allow rules in the user's own
 harness settings, writes elsewhere on the host and a web page steering a worker
 remain possible: this is a guardrail, never a sandbox. Only ``claude`` roles
 with ``permissions: smart`` may lead or work (``flow.delegate_role_unsupported``).
-No reply a model writes can leave the attempt unsettled: unreadable replies are
-invalid replies or failed workers.
+No reply a model writes can leave the attempt unsettled: from receiving a reply to
+appending its progress record, any exception (never a cancellation) ends in an
+invalid reply, a failed worker or a settled ``flow.step_failed``; text that is not
+valid Unicode is refused like any invalid block. Only the launcher's own failure
+keeps the engine's usual handling (an intent without a receipt).
 
 **Records.** One journal ``intent`` and one ``receipt`` per attempt. A
 progress file ``progress/<step>-<attempt>.delegate.jsonl`` (appended and
@@ -104,6 +107,59 @@ CAPACITY_CODE = "delegate.capacity_unavailable"
 TASK_BLOCK_CHARS_PER_TASK = 2 * (32 + OBJECTIVE_MAX + 3 * FIELD_MAX + 200)
 PROGRESS_SUFFIX = ".delegate.jsonl"
 MAX_PROGRESS_BYTES = 4 * 1024 * 1024
+
+
+#: The clock and sleep the capacity wait uses (tests replace them).
+_clock = time.monotonic
+_sleep = asyncio.sleep
+
+
+def _encodable(text) -> bool:
+    """Whether ``text`` is a string that encodes as UTF-8 (no lone surrogates)."""
+    if not isinstance(text, str):
+        return False
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
+def _reraise_cancellation() -> None:
+    """Re-raise a cancellation an ``except Exception`` handler must not absorb.
+
+    ``_settled_sync`` waits for its thread even when cancelled and then surfaces
+    the thread's own exception; the task still counts the cancel request.
+    """
+    task = asyncio.current_task()
+    if task is not None and task.cancelling():
+        raise asyncio.CancelledError
+
+
+class _LaunchError(Exception):
+    """The launcher itself raised (not a capacity refusal): the attempt keeps the
+    engine's usual handling, an intent without a receipt, as for any step."""
+
+    def __init__(self, exc: BaseException):
+        super().__init__(str(exc))
+        self.exc = exc
+
+
+class _CapacityWait:
+    """One capacity wait budget, shared by a round's workers (or one lead session).
+
+    The budget (:data:`CAPACITY_WAIT_SEC`, or the step's ``deadline_min`` when
+    shorter) starts when the round first meets a capacity refusal, not when the
+    round starts, so a worker that reaches its slot late still gets the wait."""
+
+    def __init__(self, budget: float):
+        self.budget = budget
+        self.deadline: float | None = None
+
+    def left(self) -> float:
+        if self.deadline is None:
+            self.deadline = _clock() + self.budget
+        return self.deadline - _clock()
 
 
 def _stopped(code: str, message: str, step: str, cause: dict | None = None):
@@ -192,6 +248,8 @@ def validate_tasks(text: str, max_workers: int) -> tuple[list[dict] | None, str 
                           f"{', '.join(prompting.TASK_FIELDS)}")
         if any(not isinstance(item[key], str) or not item[key].strip() for key in keys):
             return None, f"task {number} has an empty or non-string value"
+        if not all(_encodable(item[key]) for key in keys):
+            return None, f"task {number} has text that is not valid Unicode (a lone surrogate)"
         if not TASK_ID.fullmatch(item["id"]):
             return None, (f"task {number} has an invalid id (lower-case letters, digits and "
                           "hyphens, starting with a letter or digit, at most 32 characters)")
@@ -302,6 +360,8 @@ class _Delegate:
         settings, the step's prompt, the task and the inputs (by digest)."""
         return "sha256:" + hashlib.sha256(json.dumps({
             "delegate": self.settings, "prompt": self.step.get("prompt"),
+            "roles": [[plan.role, plan.runtime_id, plan.model_id, plan.effort]
+                      for plan in (self.lead_plan, self.worker_plan)],
             "task": self.runner.task,
             "inputs": [[ref.type, ref.digest] for ref, _ in self.inputs]},
             sort_keys=True).encode("utf-8")).hexdigest()
@@ -345,6 +405,15 @@ class _Delegate:
 
         await _settled_sync(self.record, entry)
 
+    async def _record_settled(self, entry: dict) -> None:
+        """A progress record written on the way to a settled outcome: a failure to
+        write it is not raised (the receipt still settles the attempt; a later
+        attempt then reuses less)."""
+        try:
+            await self._record(entry)
+        except Exception:  # noqa: BLE001
+            _reraise_cancellation()
+
     def _load(self, ref: dict) -> str:
         return art.load(self.runner.dir, art.ArtifactRef.from_dict(ref),
                         workspace_version=self.version)
@@ -358,20 +427,22 @@ class _Delegate:
         path.mkdir(mode=0o700)
         return path
 
-    def capacity_deadline(self) -> float:
-        """When a lead turn or a round stops waiting for harness capacity: after
-        :data:`CAPACITY_WAIT_SEC`, or the step's own ``deadline_min`` when shorter."""
+    def capacity_wait(self) -> _CapacityWait:
+        """A lead session's or a round's capacity wait: :data:`CAPACITY_WAIT_SEC`, or
+        the step's own ``deadline_min`` when shorter, from the first refusal."""
         budget = CAPACITY_WAIT_SEC
         if self.limits is not None and self.limits.deadline_sec:
             budget = min(budget, self.limits.deadline_sec)
-        return time.monotonic() + budget
+        return _CapacityWait(budget)
 
-    async def _launch(self, launch, *, deadline: float, slots=None):
+    async def _launch(self, launch, *, wait: _CapacityWait, slots=None):
         """The launcher's result. A launch refused for harness capacity gives its
-        round slot back and tries again until ``deadline`` (shared by a round's
-        workers), then fails with Garuda's reason; the wait is cancellable."""
-        from garuda.flows.engine import StepResult
+        round slot back and tries again while ``wait`` (shared by a round's workers)
+        has time left, then fails with Garuda's reason; the wait is cancellable.
+        Anything else the launcher raises is a :class:`_LaunchError`."""
+        from garuda.flows.engine import StepCleanupUnproved, StepResult
         from garuda.runtime.capacity import CapacityUnavailable
+        from garuda.runtime.roles import RoleRefused
 
         while True:
             try:
@@ -380,18 +451,21 @@ class _Delegate:
                 async with slots:
                     return await self.runner.launcher(launch)
             except CapacityUnavailable:
-                left = deadline - time.monotonic()
+                left = wait.left()
                 if left <= 0:
                     return StepResult("", False, "", error=(
                         f"no {launch.role_plan.runtime_id} capacity became free before the "
                         "wait for capacity ended"), error_code=CAPACITY_CODE)
-            await asyncio.sleep(min(CAPACITY_POLL_SEC, max(left, 0.0)))
+            except (RoleRefused, StepCleanupUnproved) as exc:
+                raise _Quarantine(exc, launch.role_plan.role) from exc
+            except Exception as exc:
+                raise _LaunchError(exc) from exc
+            await _sleep(min(CAPACITY_POLL_SEC, max(left, 0.0)))
 
     async def session(self, label: str, plan, prompt: str, *, approve: tuple, turns=None,
-                      deadline: float | None = None, slots=None):
+                      wait: _CapacityWait | None = None, slots=None):
         """Run one session in its own empty scratch directory: ``(outcome, wrote)``."""
-        from garuda.flows.engine import StepCleanupUnproved, StepLaunch, _settled_sync
-        from garuda.runtime.roles import RoleRefused
+        from garuda.flows.engine import StepLaunch, _settled_sync
 
         scratch = await _settled_sync(self._scratch, label)
         launch = StepLaunch(
@@ -400,12 +474,7 @@ class _Delegate:
             capability=None, attempt=self.attempt, no_edits=False, store=self.runner.store,
             limits=self.limits, turns=turns, approve_kinds=approve,
             harness_mode=plan.harness_mode)
-        try:
-            outcome = await self._launch(
-                launch, deadline=self.capacity_deadline() if deadline is None else deadline,
-                slots=slots)
-        except (RoleRefused, StepCleanupUnproved) as exc:
-            raise _Quarantine(exc, plan.role) from exc
+        outcome = await self._launch(launch, wait=wait or self.capacity_wait(), slots=slots)
         self.outcomes.append(outcome)
         return outcome, await _settled_sync(_scratch_written, scratch)
 
@@ -451,6 +520,11 @@ class _Delegate:
                           "<garuda-artifact> tag)")
         tasks, summary = found.get("tasks"), found.get("summary")
         expected = OUTPUT_STOP if last else TASKS_STOP
+        for kind in ("plan", "tasks", "summary"):
+            if found.get(kind) is not None and not _encodable(found[kind]):
+                return None, (TASKS_STOP if kind == "tasks" else expected,
+                              f"its {kind} block has text that is not valid Unicode "
+                              "(a lone surrogate)")
         if tasks is not None and summary is not None:
             return None, (expected, "it has both a tasks block and a summary block; give "
                           "exactly one")
@@ -479,13 +553,11 @@ class _Delegate:
 
     async def lead_turn(self, turn: int):
         """Run (or reuse) lead turn ``turn``: its progress record, or a stop."""
-        from garuda.flows.engine import _failed, _liveness_stop
-
         step_id = self.step["id"]
         reused = self.reuse_leads.get(turn) if self.reusing else None
         if reused is not None and self._reusable_lead(reused):
             reused = self._copy(reused)
-            await self._record(reused)
+            await self._record_settled(reused)
             self._member(f"lead-{turn}", self.lead_plan, None, status="settled",
                          reused=reused.get("attempt"),
                          session_id=(reused.get("session_ids") or [None])[-1],
@@ -493,7 +565,7 @@ class _Delegate:
                                   if ref])
             return reused, None
         self.reusing = False
-        note, sessions, repaired = None, [], False
+        note, sessions = None, []
         for tries in (0, 1):
             label = f"lead-{turn}" + ("-repair" if tries else "")
             sizes: list[dict] = []
@@ -501,67 +573,95 @@ class _Delegate:
                 prompt = self.lead_prompt(turn, note, sizes)
             except art.ArtifactError as exc:
                 return None, _stopped(exc.code, str(exc), step_id)
+            except Exception as exc:  # noqa: BLE001 - recorded text never unsettles the step
+                _reraise_cancellation()
+                return None, _stopped("flow.step_failed", f"the prompt for lead turn {turn} "
+                                      f"could not be built ({type(exc).__name__})", step_id)
             if self.first_prompt is None:
                 self.first_prompt = (prompt, sizes)
             outcome, wrote = await self.session(label, self.lead_plan, prompt, approve=())
             sessions.append(outcome.session_id)
-            what = f"lead turn {turn} of step {step_id}"
-            stop = None
-            if not outcome.success:
-                cause = await self._cause(outcome)
-                if outcome.refusal is not None:
-                    stop = _stopped(outcome.refusal["code"], outcome.refusal["message"], step_id)
-                    stop.settled_refusal = True
-                elif outcome.quota_wait or self.runner._limit_pause(self.lead_plan, cause):
-                    stop = _stopped("flow.quota_wait", _failed(what, outcome, cause), step_id,
-                                    cause)
-                else:
-                    stop = _liveness_stop(what, outcome, self.limits, step_id, cause,
-                                          self.runner._resume_hint()) \
-                        or _stopped("flow.step_failed", _failed(what, outcome, cause), step_id,
-                                    cause)
-            elif wrote:
-                stop = _stopped("flow.step_failed", f"{what} wrote to its scratch directory; "
-                                "its reply is withheld", step_id)
-            if stop is not None:
-                self._member(label, self.lead_plan, outcome, status="failed",
-                             reason=stop.code)
-                await self._record({"event": "lead", "turn": turn, "attempt": self.attempt,
-                                    "status": "failed", "session_ids": sessions,
-                                    "reason": stop.code})
-                return None, stop
             try:
-                decision, problem = self.parse_lead(outcome.output, turn)
-            except Exception:  # noqa: BLE001 - the lead's reply never escapes the step
-                decision, problem = None, (OUTPUT_STOP if turn == self.max_turns
-                                           else TASKS_STOP, "it could not be read")
-            if problem is None:
-                member = self._member(label, self.lead_plan, outcome, status="settled")
-                break
-            self._member(label, self.lead_plan, outcome, status="invalid", reason=problem[0])
+                handled = await self._lead_reply(turn, tries, label, outcome, wrote, sessions)
+            except Exception as exc:  # noqa: BLE001 - a lead's reply never unsettles the step
+                _reraise_cancellation()
+                await self._record_settled({"event": "lead", "turn": turn,
+                                            "attempt": self.attempt, "status": "failed",
+                                            "session_ids": sessions,
+                                            "reason": "flow.step_failed"})
+                return None, _stopped("flow.step_failed", f"Garuda could not handle the reply "
+                                      f"of lead turn {turn} ({type(exc).__name__})", step_id)
+            if handled[0] == "done":
+                return handled[1], handled[2]
+            note = handled[1]
+        raise AssertionError("the repair session always settles the turn")
+
+    async def _lead_reply(self, turn: int, tries: int, label: str, outcome, wrote: bool,
+                          sessions: list):
+        """One lead session's reply: ``("done", record, stop)`` or ``("repair", note)``."""
+        from garuda.flows.engine import _failed, _liveness_stop
+
+        step_id = self.step["id"]
+        repaired = bool(tries)
+        what = f"lead turn {turn} of step {step_id}"
+        stop = None
+        if not outcome.success:
+            cause = await self._cause(outcome)
+            if outcome.refusal is not None:
+                stop = _stopped(outcome.refusal["code"], outcome.refusal["message"], step_id)
+                stop.settled_refusal = True
+            elif outcome.quota_wait or self.runner._limit_pause(self.lead_plan, cause):
+                stop = _stopped("flow.quota_wait", _failed(what, outcome, cause), step_id,
+                                cause)
+            else:
+                stop = _liveness_stop(what, outcome, self.limits, step_id, cause,
+                                      self.runner._resume_hint()) \
+                    or _stopped("flow.step_failed", _failed(what, outcome, cause), step_id,
+                                cause)
+        elif wrote:
+            stop = _stopped("flow.step_failed", f"{what} wrote to its scratch directory; "
+                            "its reply is withheld", step_id)
+        if stop is not None:
+            self._member(label, self.lead_plan, outcome, status="failed",
+                         reason=stop.code)
+            await self._record_settled({"event": "lead", "turn": turn,
+                                        "attempt": self.attempt, "status": "failed",
+                                        "session_ids": sessions, "reason": stop.code})
+            return "done", None, stop
+        try:
+            decision, problem = self.parse_lead(outcome.output, turn)
+        except Exception:  # noqa: BLE001 - the lead's reply never escapes the step
+            _reraise_cancellation()
+            decision, problem = None, (OUTPUT_STOP if turn == self.max_turns
+                                       else TASKS_STOP, "it could not be read")
+        if problem is None:
+            member = self._member(label, self.lead_plan, outcome, status="settled")
+        else:
+            self._member(label, self.lead_plan, outcome, status="invalid",
+                         reason=problem[0])
             if tries:
-                await self._record({"event": "lead", "turn": turn, "attempt": self.attempt,
-                                    "status": "invalid", "session_ids": sessions,
-                                    "reason": problem[0]})
-                return None, _stopped(problem[0], f"the lead's reply on turn {turn} could not "
-                                      f"be used after one repair: {problem[1]}", step_id)
-            repaired = True
-            note = (f"[garuda] Your last reply could not be used: {problem[1]}. Reply again in "
-                    "full, ending with the blocks described above.")
+                await self._record_settled({"event": "lead", "turn": turn,
+                                            "attempt": self.attempt, "status": "invalid",
+                                            "session_ids": sessions, "reason": problem[0]})
+                return "done", None, _stopped(
+                    problem[0], f"the lead's reply on turn {turn} could not be used after "
+                    f"one repair: {problem[1]}", step_id)
+            return "repair", (f"[garuda] Your last reply could not be used: {problem[1]}. "
+                              "Reply again in full, ending with the blocks described above.")
         record: dict[str, Any] = {"event": "lead", "turn": turn, "attempt": self.attempt,
                                   "status": "settled", "session_ids": sessions,
                                   "decision": decision["decision"], "repaired": repaired,
                                   "plan": None, "summary": None}
         stored = await self._store_lead(decision, turn, sessions[-1])
         if isinstance(stored, BaseException):
-            return None, stored
+            return "done", None, stored
         record.update(stored)
         member["outputs"] = [ref for ref in (record["plan"], record["summary"]) if ref]
         if decision["decision"] == "tasks":
             record["tasks"] = decision["tasks"]
             record["task_digests"] = {t["id"]: task_digest(t) for t in decision["tasks"]}
-        await self._record(record)
-        return record, None
+        await self._record_settled(record)
+        return "done", record, None
 
     def _reusable_lead(self, row: dict) -> bool:
         if row.get("decision") == "summary":
@@ -591,26 +691,56 @@ class _Delegate:
         except art.ArtifactError as exc:
             return _stopped(exc.code, str(exc), self.step["id"])
         except Exception as exc:  # noqa: BLE001 - settled as a failed step, never unsettled
+            _reraise_cancellation()
             return _stopped("flow.step_failed", f"the lead's output could not be stored "
                             f"({type(exc).__name__})", self.step["id"])
         return out
 
     # -- the workers -------------------------------------------------------------------
 
-    async def worker(self, turn: int, task: dict, digest: str, *, deadline: float,
+    async def worker(self, turn: int, task: dict, digest: str, *, wait: _CapacityWait,
                      slots=None) -> dict:
+        """One worker: its settled record whatever its reply holds (only a launcher
+        failure, a quarantine or a cancellation leaves without one)."""
         from garuda.flows import long_step
-        from garuda.flows.engine import LIMIT_CAUSE_CODES
 
         label = f"r{turn}-{task['id']}"
-        prompt = prompting.assemble_worker(task=self.runner.task, flow=self.runner.name,
-                                           step=self.step, role=self.worker_plan.role,
-                                           label=label, brief=task)
-        spec = long_step.turn_spec(step=label, attempt=self.attempt, outputs=["notes"],
-                                   run=None, progress_path=None, baseline_session=None)
+        try:
+            prompt = prompting.assemble_worker(task=self.runner.task, flow=self.runner.name,
+                                               step=self.step, role=self.worker_plan.role,
+                                               label=label, brief=task)
+            spec = long_step.turn_spec(step=label, attempt=self.attempt, outputs=["notes"],
+                                       run=None, progress_path=None, baseline_session=None)
+        except Exception:  # noqa: BLE001 - the lead's task text never unsettles the step
+            _reraise_cancellation()
+            return await self._worker_record(turn, task, digest, label, None, "failed",
+                                             "its assignment could not be prepared")
         outcome, wrote = await self.session(label, self.worker_plan, prompt,
                                             approve=WORKER_KINDS, turns=spec,
-                                            deadline=deadline, slots=slots)
+                                            wait=wait, slots=slots)
+        try:
+            return await self._worker_reply(turn, task, digest, label, outcome, wrote)
+        except Exception:  # noqa: BLE001 - a worker's reply never unsettles the step
+            _reraise_cancellation()
+            return await self._worker_record(turn, task, digest, label, outcome, "failed",
+                                             "its reply could not be read")
+
+    async def _worker_record(self, turn, task, digest, label, outcome, status, reason, *,
+                             ref=None, cause=None) -> dict:
+        record = {"event": "worker", "round": turn, "task": task["id"], "label": label,
+                  "digest": digest, "attempt": self.attempt,
+                  "session_id": (outcome.session_id or None) if outcome is not None else None,
+                  "status": status, "reason": reason, "output": ref}
+        if status == "quota" and cause:
+            record["cause"] = cause
+        self._member(label, self.worker_plan, outcome, status=status, reason=reason,
+                     outputs=[ref] if ref else [])
+        await self._record_settled(record)
+        return record
+
+    async def _worker_reply(self, turn, task, digest, label, outcome, wrote) -> dict:
+        from garuda.flows.engine import LIMIT_CAUSE_CODES
+
         status, reason, ref, cause = "failed", None, None, None
         if not outcome.success:
             cause = await self._cause(outcome)
@@ -628,21 +758,10 @@ class _Delegate:
         elif wrote:
             reason = "it wrote to its scratch directory, so its notes are withheld"
         else:
-            try:
-                ref, reason = await self._notes(outcome, label)
-            except Exception:  # noqa: BLE001 - a worker's reply never escapes the step
-                ref, reason = None, "its reply could not be read"
+            ref, reason = await self._notes(outcome, label)
             status = "done" if ref is not None else "failed"
-        record = {"event": "worker", "round": turn, "task": task["id"], "label": label,
-                  "digest": digest, "attempt": self.attempt,
-                  "session_id": outcome.session_id or None, "status": status,
-                  "reason": reason, "output": ref}
-        if status == "quota" and cause:
-            record["cause"] = cause
-        self._member(label, self.worker_plan, outcome, status=status, reason=reason,
-                     outputs=[ref] if ref else [])
-        await self._record(record)
-        return record
+        return await self._worker_record(turn, task, digest, label, outcome, status, reason,
+                                         ref=ref, cause=cause)
 
     async def _notes(self, outcome, label: str) -> tuple[dict | None, str | None]:
         """The stored notes ref of a worker's reply, or why there is none."""
@@ -654,6 +773,8 @@ class _Delegate:
             return None, "its notes block was malformed"
         if notes is None:
             return None, "it gave no notes block"
+        if not _encodable(notes):
+            return None, "its notes have text that is not valid Unicode (a lone surrogate)"
         if len(notes) > art.MAX_ARTIFACT_CHARS:
             return None, (f"its notes were {len(notes)} characters (at most "
                           f"{prompting.DELEGATE_NOTES_MAX})")
@@ -683,20 +804,20 @@ class _Delegate:
             if not (complete and all(v["status"] == "failed" for v in recorded.values())):
                 reusable = recorded  # a round that wholly failed runs again in full
         slots = asyncio.Semaphore(self.slots)
-        deadline = self.capacity_deadline()
+        wait = self.capacity_wait()  # one budget for the round, from its first refusal
 
         async def one(task):
             row = reusable.get(task["id"])
             if row is not None:
                 row = self._copy(row)
-                await self._record(row)
+                await self._record_settled(row)
                 self._member(row["label"], self.worker_plan, None, status=row["status"],
                              reason=row.get("reason"), reused=row.get("attempt"),
                              session_id=row.get("session_id"),
                              outputs=[row["output"]] if row.get("output") else [])
                 return row
             return await self.worker(turn, task, digests.get(task["id"]) or task_digest(task),
-                                     deadline=deadline, slots=slots)
+                                     wait=wait, slots=slots)
 
         before = len(self.members)
         results = await asyncio.gather(*(one(task) for task in tasks), return_exceptions=True)
@@ -801,7 +922,18 @@ async def run_delegate(runner, step: dict, done: list[dict], lease, *, attempt: 
     started = (_stamp(), time.monotonic())
     await run._record({"event": "start", "attempt": attempt, "context": run.context_digest()})
     try:
-        stop = await run.run()
+        try:
+            stop = await run.run()
+        except (_Quarantine, _LaunchError):
+            raise
+        except Exception as exc:  # noqa: BLE001 - nothing a session wrote unsettles the step
+            _reraise_cancellation()
+            stop = _stopped("flow.step_failed", "Garuda could not complete the delegate step "
+                            f"({type(exc).__name__}); its records so far are kept", step["id"])
+    except _LaunchError as exc:
+        # The launcher itself failed: as for any step, the attempt keeps its intent
+        # without a receipt and a resume quarantines it.
+        raise exc.exc from exc.exc.__cause__
     except _Quarantine as exc:
         from garuda.flows.engine import StepCleanupUnproved
 
