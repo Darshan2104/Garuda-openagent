@@ -50,14 +50,16 @@ PINS = {
         # and the claude manifest's login instructions now say `claude auth login`;
         # each moves only plan.provenance.configuration_digest; every preview,
         # command and refusal is otherwise byte-identical.
-        "ask-role": "7954ae309570ee8ae0758af7810188196e0aefa1990085a26ef210fac13ea1b9",
-        "build-review": "443534aea3183469ea2f25ea5940e968210f2723c070c9e1163a18125f0f0efd",
-        "plan-change": "2bbfd88f229ad10615970c2475524e52713e03d1591cd705291085d72cc2e79f",
-        "plan-feedback": "50b4591dd9824b4e17677d9246fa20f0c472bd036ee8003a87223639d04bb23a",
+        # Then the packaged research flow (#1003) adds one row to each preview's
+        # configuration.flows listing; with that row removed every pin is unchanged.
+        "ask-role": "cfd41caba199fa2a6aaf31c5350e1495335190ad8830fb409d8e7533a962156b",
+        "build-review": "cb1556ffad45b1c1bb82f12ef67603e29c914a982d9fb53b095b0081f468e63b",
+        "plan-change": "d3bdb671a403617e88e349aa11235ec89f397248c8423a68d8d681c719579235",
+        "plan-feedback": "634031f8e9d2de631fd003d5a8b55d73cce2d3add5fac4df763b66d655f69e4a",
         "refusals": "299630589b6938fd618ec74c8ba70e8e2b156acb96fc706180223486b150be5e",
         # Moved on purpose: the session is named after the user's task (#886),
         # then the configuration_digest moves above.
-        "run-with-role": "bf061a9b0873468e8213a0dd1e7c333dddf51b1a4c8e6d1ce61f2f0ab5235e32",
+        "run-with-role": "544b4ab80c317d3e05560d97ea50c9aa4ace8c2e92798ac82d080a92485bc049",
     },
     "checked": {
         # Moved on purpose (#651/#654, then #932, then the Claude login hint): the
@@ -65,14 +67,16 @@ PINS = {
         # and the claude manifest's login instructions now say `claude auth login`;
         # each moves only plan.provenance.configuration_digest; every preview,
         # command and refusal is otherwise byte-identical.
-        "ask-role": "cdb0b822fbcfab21910b0c733c8fd73ee3816d1818690106a42e717005648420",
-        "build-review": "5a43334ce074999412294dd3e96f26646e85ecbfd9019445cc8d9743b67a04e1",
-        "plan-change": "6a5e04f0081f80d9639462605d72ecf0e94757e3c79afab7e4a11add780353f3",
-        "plan-feedback": "584fbbbdef78b123be6e13545ddd17719a62ed9f70ec5a247fde2aad583b2327",
+        # Then the packaged research flow (#1003) adds one row to each preview's
+        # configuration.flows listing; with that row removed every pin is unchanged.
+        "ask-role": "5e254481cead5f0fd5d64282e7f1f2f8229e845a1908c5d2b05b6663c06d4eb1",
+        "build-review": "eb9a3f14a20eecc745ca31caa62f4b3fc4a82eb368d3d207ee38417d648c0160",
+        "plan-change": "4f960c00205082c75b67cbab58f18d481014b7adbc93917013ac75ad6fb7e225",
+        "plan-feedback": "81bfed0775f244ced7ee13a4d7a708b82b9c876ebc01c4d8b6154163331d32b4",
         "refusals": "299630589b6938fd618ec74c8ba70e8e2b156acb96fc706180223486b150be5e",
         # Moved on purpose: the session is named after the user's task (#886),
         # then the configuration_digest moves above.
-        "run-with-role": "e8fa4df9f9f1bf3be6af9a090df62bc5f38d9796b678b1da697f0a3d2c484c10",
+        "run-with-role": "728323971729e881194d6da5512266a2799616234400083832fe0c42d53ecd99",
     },
 }
 

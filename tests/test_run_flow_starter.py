@@ -687,9 +687,10 @@ async def test_a_delegate_flow_start_is_refused_with_its_typed_reason_before_any
     preview names the typed refusal, and a Start sent anyway is refused with it, before any
     launch intent, session or step."""
     ctx = write_context
-    roles = {role: {"harness": "native", "agent": "owned-flow"} for role in ROLES}
-    roles.update({name: {"harness": "claude", "permissions": "smart"}
-                  for name in ("lead", "researcher", "citer")})
+    # Native roles keep readiness clean on a host without Claude, so the delegate refusal
+    # is the one that stands (the role check itself runs only when the flow runs).
+    roles = {role: {"harness": "native", "agent": "owned-flow"}
+             for role in (*ROLES, "lead", "researcher", "citer")}
     _write_config(roles=roles, flows={"mine": TWO_STEP, "delegated": {"steps": [
         {"id": "dig", "delegate": {"lead": "lead", "worker": "researcher"}}]}})
     started = []
