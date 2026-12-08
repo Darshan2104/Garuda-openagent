@@ -63,13 +63,32 @@ function flowMemberText(member) {
   return member.role + " → " + who;
 }
 
-/* One line per step: role → harness/model, review loops and parallel groups visible. */
+/* A delegate step's member as the part it plays: "lead" or "worker" (its row says which). */
+function flowDelegatePart(member) {
+  return (member && member.delegate && member.delegate.part) || null;
+}
+
+/* What a delegate step is in one phrase: its lead and worker roles and its bounds. */
+function flowDelegateText(step) {
+  var d = step.delegate || {};
+  var lead = (step.members || []).filter(function (m) { return flowDelegatePart(m) === "lead"; })[0];
+  var worker = (step.members || []).filter(function (m) { return flowDelegatePart(m) === "worker"; })[0];
+  return "delegate: lead " + (lead ? flowMemberText(lead) : (d.lead || "unknown")) + "; workers " +
+    (worker ? flowMemberText(worker) : (d.worker || "unknown")) +
+    (typeof d.max_workers === "number" ? ", up to " + d.max_workers + " a round" : "") +
+    (typeof d.max_rounds === "number" ? ", " + d.max_rounds + " round" + (d.max_rounds === 1 ? "" : "s") : "");
+}
+
+var FLOW_STEP_KIND = { parallel: "parallel group", delegate: "delegate step", role: "role step" };
+
+/* One line per step: role → harness/model, review loops, parallel groups and delegate steps visible. */
 function compactPipelineHtml(pipeline) {
   var steps = (pipeline && pipeline.steps) || [];
   if (!steps.length) return '<p class="stat-sub">No steps could be read.</p>';
   return '<ol class="flow-compact">' + steps.map(function (step) {
     var members = (step.members || []).map(flowMemberText);
-    var line = step.kind === "parallel" ? "parallel: " + members.join(" & ") : members.join("");
+    var line = step.kind === "parallel" ? "parallel: " + members.join(" & ") :
+      (step.kind === "delegate" ? flowDelegateText(step) : members.join(""));
     var review = step.review ? '<span class="flow-compact-review">↻ reviewed by ' + esc(step.review.by) +
       ", up to " + esc(step.review.max_rounds + 1) + " round" + (step.review.max_rounds ? "s" : "") + "</span>" : "";
     return '<li data-step="' + esc(step.id) + '"><strong>' + esc(step.id) + "</strong> " + esc(line) + " " + review + "</li>";
@@ -84,6 +103,8 @@ var FLOW_HOST_REASONS = ["dashboard.read_only", "starter.ownership_unavailable",
  * authority); this list only words the reason. Step `retries` start here; only a checked
  * flow refuses them (FLOW_CHECKED_RETRIES). */
 var FLOW_CLI_ONLY = ["starter.parallel_ownership_unavailable"];
+/* A delegate step runs only from a terminal, without checks (a dashboard start refuses it). */
+var FLOW_DELEGATE_CLI_ONLY = "flow.delegate_verification_unavailable";
 var FLOW_CHECKED_RETRIES = "flow.retries_unsupported";
 
 function shellWord(text) {
@@ -97,8 +118,9 @@ function flowCliCommand(name, workspace, task) {
     (workspace ? " --workspace " + shellWord(workspace) : "");
 }
 
-function flowCliOnlyHtml(command) {
-  return 'Parallel groups run only from the CLI: <code class="flow-cli-command">' + esc(command) + "</code>";
+function flowCliOnlyHtml(command, code) {
+  return (code === FLOW_DELEGATE_CLI_ONLY ? "Delegate steps run only from the CLI, without checks: " : "Parallel groups run only from the CLI: ") +
+    '<code class="flow-cli-command">' + esc(command) + "</code>";
 }
 
 /* A checked flow's retries: the CLI with checks refuses them too, so say what works. */
@@ -111,7 +133,7 @@ function flowCheckedRetriesHtml(command) {
  * arguments (shlex-quoted words): `garuda flow run` without checks runs the retries.
  * Configured checks are not on the command line; the reason says to remove them. */
 function flowCommandWithoutChecks(command, code) {
-  if (code !== FLOW_CHECKED_RETRIES || !command) return command;
+  if ((code !== FLOW_CHECKED_RETRIES && code !== FLOW_DELEGATE_CLI_ONLY) || !command) return command;
   return String(command).replace(/\s--check\s+(?:'[^']*'(?:"'"'[^']*')*|\S+)/g, "");
 }
 
@@ -119,6 +141,7 @@ function flowCommandWithoutChecks(command, code) {
 function flowReasonFixHtml(reason, command) {
   if (reason.code === FLOW_CHECKED_RETRIES) return flowCheckedRetriesHtml(command);
   if (FLOW_CLI_ONLY.indexOf(reason.code) !== -1 && command) return flowCliOnlyHtml(command);
+  if (reason.code === FLOW_DELEGATE_CLI_ONLY && command) return flowCliOnlyHtml(flowCommandWithoutChecks(command, reason.code), reason.code);
   return codeText(reason.fix);
 }
 
@@ -217,7 +240,9 @@ function flowMembersHtml(members) {
     "<th>Effort</th><th>Permission: configured → effective</th><th>Writes</th><th>Fallbacks</th></tr></thead><tbody>" +
     (members || []).map(function (m) {
       var perm = m.permission || {};
-      return '<tr data-role="' + esc(m.role) + '">' + cell("Role", esc(m.role)) +
+      var part = flowDelegatePart(m);
+      return '<tr data-role="' + esc(m.role) + '"' + (part ? ' data-part="' + esc(part) + '"' : "") + ">" +
+        cell("Role", esc(m.role) + (part ? ' <span class="stat-sub">(' + esc(part) + ")</span>" : "")) +
         cell("Runtime / model", esc(m.runtime_id || "unknown") + " / " + esc(m.model_id || "harness default") +
           (m.harness_mode ? " · mode " + esc(m.harness_mode) : "")) +
         cell("Effort", esc(m.effort || "default")) +
@@ -238,10 +263,12 @@ function flowPipelineHtml(pipeline) {
     '<ol class="pipeline steps">' + (pipeline.steps || []).map(function (step, index) {
       var passes = edges.filter(function (e) { return e.from === step.id && e.kind !== "sequence"; });
       return '<li class="pipe-step pipe-pending" data-step="' + esc(step.id) + '"><div class="pipe-head"><span class="pipe-no">' + (index + 1) +
-        "</span><strong>" + esc(step.id) + '</strong> <span class="pill unknown">' + esc(step.kind === "parallel" ? "parallel group" : "role step") +
+        "</span><strong>" + esc(step.id) + '</strong> <span class="pill unknown">' + esc(FLOW_STEP_KIND[step.kind] || "role step") +
         "</span>" + (step.write_policy ? " " + chip("write policy", step.write_policy) : "") + "</div>" +
         flowMembersHtml(step.members) +
         '<dl class="pipe-detail">' +
+        (step.kind === "delegate" ? "<dt>Delegate</dt><dd>" + esc(flowDelegateText(step)) +
+          " · runs on the host under a guardrail, not confinement: the lead's requests are denied, a worker's public web fetches are approved</dd>" : "") +
         "<dt>Inputs</dt><dd>" + ((step.inputs || []).length ? step.inputs.map(function (i) { return esc(flowInputText(i)); }).join(", ") : "none") + "</dd>" +
         "<dt>Outputs</dt><dd>" + ((step.outputs || []).length ? step.outputs.map(esc).join(", ") : "none") + "</dd>" +
         (step.review ? "<dt>Review</dt><dd>by " + esc(step.review.by) + ", up to " + esc(step.review.max_rounds) + " more round" +
@@ -495,6 +522,10 @@ function flowCopyOnlyReason(data) {
   }
   if (first && FLOW_CLI_ONLY.indexOf(first.code) !== -1) {
     return "parallel groups run only from the CLI: " + data.plan.equivalent_command;
+  }
+  if (first && first.code === FLOW_DELEGATE_CLI_ONLY) {
+    return first.code + ": delegate steps run only from the CLI, without checks: " +
+      flowCommandWithoutChecks(data.plan.equivalent_command, first.code);
   }
   return first ? first.code + ": " + first.fix : "this preview cannot start here.";
 }

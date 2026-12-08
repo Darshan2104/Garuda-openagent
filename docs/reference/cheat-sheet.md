@@ -178,6 +178,7 @@ garuda init --project
 garuda run --role coder -t "Add input validation to the signup form"
 garuda flow run plan-only -t "Plan how to add pagination"
 garuda flow run plan-build-review -t "Add a --version flag"
+garuda flow run research -t "Compare the EU and US rules for general-purpose AI models"
 garuda flow show FLOW_ID
 garuda flow show FLOW_ID --json
 garuda flow show

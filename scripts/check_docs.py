@@ -68,6 +68,7 @@ ALLOWED_NESTED_READMES: tuple[str, ...] = (
     "examples/parallel-review/README.md",
     "examples/plan-build-review/README.md",
     "examples/python-sdk/README.md",
+    "examples/research-flow/README.md",
     "examples/review-loop/README.md",
     "examples/single-agent-claude/README.md",
 )

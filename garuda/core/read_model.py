@@ -169,9 +169,30 @@ def _attempt(receipt: dict) -> dict:
         # receipt written before it.
         "measure": receipt.get("measure") if isinstance(receipt.get("measure"), dict) else None,
         # A delegate step's attempt: its rounds (lead decision, tasks, workers) and final turn.
-        **({"kind": "delegate", "rounds": receipt.get("rounds") or [],
-            "final": receipt.get("final")} if receipt.get("kind") == "delegate" else {}),
+        **(_delegate_attempt(receipt) if receipt.get("kind") == "delegate" else {}),
     }
+
+
+def _delegate_attempt(receipt: dict) -> dict:
+    """A delegate attempt's own fields: its settings (lead and worker roles, bounds), the
+    worker role, its rounds and final lead turn as recorded, and its lead sessions (every
+    ``lead-<turn>`` member, a repair session included, with its status and Garuda's stop
+    code when it did not settle)."""
+    settings = receipt.get("delegate") if isinstance(receipt.get("delegate"), dict) else {}
+    worker = receipt.get("worker_role_plan")
+    leads = [{"label": m.get("role"), "session_id": m.get("session_id"),
+              "status": m.get("status"), "reason": m.get("reason"),
+              "reused_from": m.get("reused_from")}
+             for m in receipt.get("members") or []
+             if isinstance(m, dict) and str(m.get("role") or "").startswith("lead-")]
+    return {"kind": "delegate",
+            "delegate": {k: settings.get(k) for k in ("lead", "worker", "max_workers",
+                                                       "max_rounds")},
+            "worker_role": (worker.get("name") if isinstance(worker, dict) else None)
+            or settings.get("worker"),
+            "rounds": [r for r in receipt.get("rounds") or [] if isinstance(r, dict)],
+            "final": receipt.get("final") if isinstance(receipt.get("final"), dict) else None,
+            "leads": leads}
 
 
 #: The stop code a usage-limit pause records (``flows.quota_recovery`` and the engine raise

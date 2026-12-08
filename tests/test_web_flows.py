@@ -184,7 +184,8 @@ def test_a_broken_configuration_still_lists_the_packaged_flows(context):
     gy.user_path().write_text("version: 1\nflows:\n  bad:\n    steps: []\n")
     data = _body(_get(context, "/api/flows"))
     assert data["config_error"]["code"].startswith("config.")
-    assert {row["name"] for row in data["flows"]} == {"plan-only", "pair", "plan-build-review"}
+    assert {row["name"] for row in data["flows"]} == {"plan-only", "pair", "plan-build-review",
+                                                     "research"}
     assert all(row["error"] for row in data["flows"])  # no roles without a configuration
 
 
@@ -378,3 +379,141 @@ async def test_an_ask_only_the_dashboard_holds_counts_on_its_flows_row_and_detai
 
 def test_a_read_only_inbox_lists_no_dashboard_asks(context):
     assert _body(_get(context, "/api/inbox"))["live"] == []
+
+
+# -- delegate steps (the packaged research flow) on the Flows page and the session page --------
+
+RESEARCH_ROLES = {"lead": {"harness": "claude", "model_id": "opus", "permissions": "smart"},
+                  "researcher": {"harness": "claude", "model_id": "sonnet", "permissions": "smart"},
+                  "citer": {"harness": "claude", "model_id": "sonnet", "permissions": "smart",
+                            "harness_mode": "default"}}
+
+
+def _render(script: str, data: dict) -> dict:
+    """Run the shipped Flows and session renderers in Node on the given data."""
+    import shutil
+
+    from garuda.interfaces.web.http import STATIC_DIR
+
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node is required to execute the shipped renderers")
+    prelude = r"""
+const fs = require("fs"), vm = require("vm");
+const context = vm.createContext({sessionStorage: {getItem: () => ""}, location: {hash: ""},
+                                  document: {addEventListener: () => {}}});
+for (const name of ["core.js", "views_sessions.js", "views_flows.js"]) {
+  vm.runInContext(fs.readFileSync(process.argv[1] + "/" + name, "utf8"), context);
+}
+const data = JSON.parse(fs.readFileSync(0, "utf8"));
+"""
+    result = subprocess.run([node, "-e", prelude + script, str(STATIC_DIR)], capture_output=True,
+                            text=True, timeout=20, input=json.dumps(data))
+    assert result.returncode == 0, result.stderr
+    return json.loads(result.stdout)
+
+
+def test_the_research_flow_reads_as_a_delegate_step_and_stays_cli_only(context, monkeypatch):
+    gy.user_path().write_text(gy.dump({"version": 1, "roles": {**_roles(), **RESEARCH_ROLES}}))
+    with monkeypatch.context() as patch:
+        _forbid_execution(patch)  # the read starts nothing (Node runs below, after it)
+        row = _body(_get(context, "/api/flows/research"))["flow"]
+    assert row["source"] == "packaged" and row["missing_roles"] == []
+    research, cite = row["pipeline"]["steps"]
+    assert research["kind"] == "delegate" and cite["kind"] == "role"
+    assert research["delegate"] == {"lead": "lead", "worker": "researcher", "max_workers": 4,
+                                    "max_rounds": 2}
+    assert [(m["role"], m["delegate"]["part"]) for m in research["members"]] == [
+        ("lead", "lead"), ("researcher", "worker")]
+    assert all(m["write_policy"]["effective"] == "guardrail" and m["harness_mode"] == "default"
+               for m in research["members"])
+    assert [m["role"] for m in cite["members"]] == ["citer"]
+    # A shape the owned engine refuses is named even in read-only mode, with its typed code.
+    assert "flow.delegate_verification_unavailable" in {
+        r["code"] for r in row["start"]["reasons"]}
+    out = _render(r"""
+const row = data.row;
+const reason = row.start.reasons.filter(r => r.code === "flow.delegate_verification_unavailable")[0];
+console.log(JSON.stringify({
+  compact: context.compactPipelineHtml(row.pipeline),
+  pipeline: context.flowPipelineHtml(row.pipeline),
+  card: context.flowCardHtml(row, "0", {workspace: "/w", start_available: true}),
+  start: context.flowStartLineHtml({supported: false, reasons: [reason]}, {start_available: true},
+                                   "garuda flow run research --task go --check true"),
+  copyOnly: (function () {
+    context.STATE.health = {capabilities: {starter_start: true}};
+    return context.flowCopyOnlyReason({authority: {diagnostics: [reason]}, readiness: {diagnostics: []},
+      plan: {equivalent_command: "garuda flow run research --task go --check 'pytest -q'"}});
+  })()}));
+""", {"row": row})
+    assert "delegate: lead lead → claude/opus; workers researcher → claude/sonnet, up to 4 a round, 2 rounds" \
+        in out["compact"]
+    assert "undefined" not in out["compact"] + out["pipeline"] + out["card"]
+    assert '<span class="pill unknown">delegate step</span>' in out["pipeline"]
+    assert '<span class="pill unknown">role step</span>' in out["pipeline"]  # cite
+    assert 'data-role="lead" data-part="lead"' in out["pipeline"]
+    assert 'data-role="researcher" data-part="worker"' in out["pipeline"]
+    assert "runs on the host under a guardrail, not confinement" in out["pipeline"]
+    assert 'data-reason="flow.delegate_verification_unavailable"' in out["start"]
+    assert "Delegate steps run only from the CLI, without checks" in out["start"]
+    assert "--check" not in out["start"]
+    assert out["copyOnly"] == ("flow.delegate_verification_unavailable: delegate steps run only "
+                               "from the CLI, without checks: garuda flow run research --task go")
+
+
+async def test_a_delegate_attempt_renders_its_rounds_workers_and_lead_sessions(tmp_path):
+    """A real delegate attempt (the engine with a scripted launcher, no model), read through
+    the read model and drawn by the session page: the lead and worker roles, each round's
+    workers with task, status and Garuda's reason, and the lead's sessions; no "reviewers"
+    line, nothing undefined, and recorded text escaped."""
+    from garuda.core import read_model
+    from garuda.flows.engine import FlowRunner, StepResult
+    from tests.test_flow_delegate import _block, _git, _notes, _tasks
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git(repo, "init", "-q")
+    _git(repo, "commit", "-q", "--allow-empty", "-m", "base")
+    flow = {"steps": [{"id": "research", "delegate": {"lead": "lead", "worker": "researcher",
+                                                      "max_workers": 2, "max_rounds": 1}}]}
+    resolved = gy.resolve(gy.parse({"version": 1, "roles": RESEARCH_ROLES,
+                                    "flows": {"research": flow}}), None)
+    replies = {"research:lead-1": _tasks("eu", "us"),
+               "research:lead-2": _block("summary", "EU <b>first</b>.")}
+
+    async def launcher(launch):
+        if launch.step_id == "research:r1-us":
+            return StepResult("s-us", False, "", error="boom")
+        label = launch.step_id.partition(":")[2]
+        return StepResult(f"s-{label}", True, replies.get(launch.step_id) or _notes(label))
+
+    store = SessionStore()
+    result = await FlowRunner(store, repo, "research", resolved.config["flows"]["research"],
+                              resolved, task="Compare", launcher=launcher).run()
+    assert result.completed, result.stopped
+    view = read_model.flow(store, result.flow_session)
+    (attempt,) = view["steps"][0]["attempts"]
+    assert attempt["kind"] == "delegate" and attempt["role"] == "lead"
+    assert attempt["delegate"] == {"lead": "lead", "worker": "researcher", "max_workers": 2,
+                                   "max_rounds": 1}
+    assert attempt["worker_role"] == "researcher"
+    assert [(w["label"], w["status"], w["reason"]) for w in attempt["rounds"][0]["workers"]] == [
+        ("r1-eu", "done", None), ("r1-us", "failed", "its session failed")]
+    assert [(lead["label"], lead["session_id"], lead["status"]) for lead in attempt["leads"]] == [
+        ("lead-1", "s-lead-1", "settled"), ("lead-2", "s-lead-2", "settled")]
+    assert attempt["final"]["turn"] == 2
+    # Recorded text is data: a reason with markup is escaped, never drawn.
+    attempt["rounds"][0]["workers"][1]["reason"] = '<img src=x onerror="window.__pwned=1">'
+    out = _render(r"""console.log(JSON.stringify({html: context.flowHtml(data.flow, null, {})}));""",
+                  {"flow": view})
+    html = out["html"]
+    assert "delegate step · lead <strong>lead</strong> · workers <strong>researcher</strong>" in html
+    assert "up to 2 tasks a round, 1 round at most" in html
+    assert 'data-round="1">round 1: 2 workers' in html
+    assert 'data-task="eu" data-status="done"><code>r1-eu</code>' in html
+    assert 'data-task="us" data-status="failed"><code>r1-us</code>' in html
+    assert "&lt;img src=x onerror=&quot;window.__pwned=1&quot;&gt;" in html and "<img" not in html
+    assert 'href="#/sessions/s-r1-eu"' in html and 'href="#/sessions/s-lead-1"' in html
+    assert 'data-lead="lead-2"><code>lead-2</code> settled' in html
+    assert "lead: summary on turn 2" in html
+    assert "reviewers:" not in html and "undefined" not in html

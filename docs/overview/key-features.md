@@ -14,8 +14,9 @@ fallbacks) in `garuda.yaml`. A **flow** chains roles into steps, passes named
 outputs (`plan`, `patch`, `review`) between them, and sends the coder back when
 the reviewer requests changes, up to `max_rounds`.
 
-- Three packaged flows (`plan-build-review`, `pair`, `plan-only`), plus any
-  you define yourself in `garuda.yaml`.
+- Four packaged flows (`plan-build-review`, `pair`, `plan-only`, and
+  `research`, where a lead delegates web research to parallel subagents), plus
+  any you define yourself in `garuda.yaml`.
 - Mix vendors in one flow: Codex builds, Claude Code reviews.
 - Parallel reviewers, consults (one role asks another), and per-step prompts.
 - **Checked flows**: the result counts only when your own checks pass.

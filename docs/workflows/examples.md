@@ -42,6 +42,7 @@ garuda flow show latest
 | [mixed-harnesses](#mixed-harnesses) | A different harness per step | Claude Code and OpenCode (or Codex) |
 | [long-run-worktree](#long-run-worktree) | One step for hours in its own worktree | Claude Code; Docker to merge |
 | [dashboard-flow](#dashboard-flow) | Start and drive a flow from the browser | Claude Code; Linux to start flows |
+| [research-flow](#research-flow) | A lead delegates web research to parallel subagents, then citations | Claude Code with web search and fetch |
 
 ## single-agent-claude
 
@@ -141,6 +142,23 @@ The reviewer's approval requests appear on the page; answer within 5 minutes.
 A flow started there is resumed only there (`flow.operation_managed` from the
 CLI). See [Watch in the dashboard](run-watch-resume.md#watch-in-the-dashboard).
 
+## research-flow
+
+[Folder](https://github.com/Darshan2104/Garuda-openagent/tree/main/examples/research-flow).
+Roles for the packaged [`research` flow](research-flows.md): an Opus `lead`,
+Sonnet `researcher` and `citer`, all `permissions: smart`, the citer in
+`harness_mode: default`, and `harnesses.claude.max_parallel: 4` so a round's
+four workers run together. It defines no flow of its own. It does not use the
+practice repository: run it in any small Git directory, from a terminal and
+without `--check`.
+
+```bash
+garuda flow run research -t "How do the EU AI Act's obligations for general-purpose AI models differ from the US approach as of 2026?"
+```
+
+A research run starts many sessions and costs many times a single run; see
+[Cost](research-flows.md#cost).
+
 ## With the native harness
 
 None of the examples needs an API key. To try a step on Garuda's own loop,
@@ -155,7 +173,7 @@ harnesses only, and do not use it for the `long_run` step. See
   the outputs in the READMEs come from those runs or from real runs where
   stated. Model names depend on your plan.
 - A configured `checks:` key in your `garuda.yaml` makes every flow checked,
-  which breaks `parallel-review`.
+  which breaks `parallel-review` and `research-flow`.
 
 ## See also
 

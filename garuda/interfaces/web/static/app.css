@@ -602,6 +602,10 @@ svg { display: block; width: 100%; height: auto; overflow: visible; }
 .attempt[data-status="done"] { border-left-color: color-mix(in srgb, var(--st-done-dot) 60%, var(--border)); }
 .attempt[data-pause] { border-left-color: var(--st-pause-dot); }
 .attempt-head { line-height: 1.9; }
+/* A delegate step's attempt: its rounds, each with its workers, then the lead's sessions. */
+.delegate-rounds, .delegate-workers { margin: var(--s1) 0 0; padding-left: var(--s3); }
+.delegate-worker .chip { margin-left: var(--s2); }
+.delegate-reason { color: var(--muted); }
 .attempt-stop {
   display: inline-block; margin-top: 6px; padding: 5px 10px; border-radius: var(--radius);
   background: var(--surface); color: var(--st-fail); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--st-fail-dot) 40%, transparent);

@@ -1,12 +1,13 @@
 # Defining a flow
 
 A **flow** is a named list of steps under `flows:` in `garuda.yaml`. Each step
-is run by a role (or a parallel group of roles) as its own session, takes
-typed artifacts from earlier steps and produces its own. Steps run in order,
+is run by a role (or a parallel group of roles, or a lead role and its
+workers) as its own session, takes typed artifacts from earlier steps and
+produces its own. Steps run in order,
 in one workspace that nothing else can edit while the flow runs.
 
-Write your own flow when the three packaged flows (`plan-only`, `pair`,
-`plan-build-review`) do not fit: you want a different sequence, extra
+Write your own flow when the four packaged flows (`plan-only`, `pair`,
+`plan-build-review`, `research`) do not fit: you want a different sequence, extra
 reviewers, a step's own instructions, retries, limits or a worktree.
 
 ## Quick example
@@ -78,8 +79,8 @@ run as a [checked flow](checked-flows.md), because it has a parallel group and
 
 | Step key | Meaning |
 |---|---|
-| `id` | The step's name, unique in the flow. Default `<role>-<N>` (`group-<N>` for a group), N being the 1-based position |
-| `role` or `parallel` | Exactly one: a role name, or a list of 1 to 16 roles ([Parallel groups](#parallel-groups)) |
+| `id` | The step's name, unique in the flow. Default `<role>-<N>` (`group-<N>` for a group, `delegate-<N>` for a delegate step), N being the 1-based position |
+| `role`, `parallel` or `delegate` | Exactly one: a role name, a list of 1 to 16 roles ([Parallel groups](#parallel-groups)), or a lead and a worker role ([Delegate steps](#delegate-steps)) |
 | `inputs` | Artifacts from earlier steps ([Artifacts](#artifacts-inputs-and-outputs)) |
 | `outputs` | Artifacts this step must end its answer with |
 | `write_policy` | `no-edits` makes the step read-only ([Read-only steps](#read-only-steps)) |
@@ -232,6 +233,40 @@ receives every member's artifact, each labelled with its member
 `long_run` or given a `prompt`. A checked flow refuses a group
 (`flow.parallel_verification_unavailable`), and so does a dashboard start.
 
+## Delegate steps
+
+```yaml
+steps:
+  - id: research
+    delegate: {lead: lead, worker: researcher, max_workers: 4, max_rounds: 2}
+    outputs: [notes, summary]
+  - {id: cite, role: citer, inputs: [notes, summary], outputs: [summary]}
+```
+
+A delegate step is for web research. Its **lead** role writes a list of 1 to
+`max_workers` tasks; Garuda runs one **worker** session per task in parallel,
+each returning `notes`; the lead then starts another round or writes the
+`summary`, for at most `max_rounds` worker rounds. A later step that takes
+`notes` receives every worker's notes. The packaged `research` flow is this
+shape.
+
+`max_workers` is 1 to 16 (default 4), `max_rounds` 1 to 5 (default 2), and
+their product at most 30. `outputs` is `[notes, summary]` (the default) or
+`[summary]`. `inputs` and `prompt` go to the lead on every turn; `limits` apply
+to each session. A delegate step cannot set `write_policy`, `review`, `retries`
+or `long_run`, and a later step cannot name one of its sessions with
+`from: "STEP:MEMBER"`.
+
+Its sessions run on the host, not in Docker, each in an empty scratch
+directory under a guardrail: the lead's requests are denied, a worker may
+only search the web and fetch public pages, and your workspace must be
+unchanged afterwards. Both roles must be `claude` roles with
+`permissions: smart` (`flow.delegate_role_unsupported`). A checked flow and a
+dashboard start refuse a delegate step
+(`flow.delegate_verification_unavailable`). How a round works, what each
+session is told, the guardrail's limits and the cost are in
+[Research flows](research-flows.md).
+
 ## Retries
 
 `retries: N` (0 to 10) runs a plain step again, up to N more times, when it
@@ -294,8 +329,11 @@ no repair turn and cannot be `long_run`. See
 
 - Changing a flow's definition changes its digest. A checked flow refuses to
   resume after its definition changed.
-- A flow is sequential apart from read-only parallel groups. There is no
-  parallel editing inside a flow.
+- A flow is sequential apart from read-only parallel groups and a delegate
+  step's workers. There is no parallel editing inside a flow.
+- A delegate step runs only from a terminal without checks, only on `claude`
+  roles with `permissions: smart`, and starts many sessions; see
+  [Research flows](research-flows.md#limits-and-refusals).
 - An unattended step answers no approvals: choose
   [harness modes](roles.md#a-roles-harness-mode) and
   [allowed commands](roles.md#commands-a-flow-step-may-run-without-you)
@@ -307,7 +345,7 @@ no repair turn and cannot be `long_run`. See
 - [`flows`](../reference/configuration.md#flows) in the Configuration
   reference, and [Configuration](configuration.md).
 - [Prompting](prompting.md), [Checked flows](checked-flows.md),
-  [Long-running steps](long-running-steps.md).
+  [Long-running steps](long-running-steps.md), [Research flows](research-flows.md).
 - [CLI reference](../reference/cli.md#garuda-flow-run).
 - [Write your own flow](../use-cases/teams.md#write-your-own-flow) and
   [Examples](examples.md).

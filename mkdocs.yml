@@ -147,6 +147,7 @@ nav:
       - Long-running steps: workflows/long-running-steps.md
       - Run, watch and resume: workflows/run-watch-resume.md
       - Recovery: workflows/recovery.md
+      - Research flows: workflows/research-flows.md
       - Starters and ready-made workflows: workflows/starters.md
       - Examples: workflows/examples.md
   - More features:

@@ -680,6 +680,40 @@ async def test_start_revalidates_and_refuses_before_any_intent(write_context, ch
     assert ctx.store.list_sessions() == []
 
 
+@pytest.mark.parametrize("flow", ["research", "delegated"])
+async def test_a_delegate_flow_start_is_refused_with_its_typed_reason_before_any_intent(
+        write_context, monkeypatch, flow):
+    """The packaged research flow (and any flow with a delegate step) stays CLI-only: the
+    preview names the typed refusal, and a Start sent anyway is refused with it, before any
+    launch intent, session or step."""
+    ctx = write_context
+    roles = {role: {"harness": "native", "agent": "owned-flow"} for role in ROLES}
+    roles.update({name: {"harness": "claude", "permissions": "smart"}
+                  for name in ("lead", "researcher", "citer")})
+    _write_config(roles=roles, flows={"mine": TWO_STEP, "delegated": {"steps": [
+        {"id": "dig", "delegate": {"lead": "lead", "worker": "researcher"}}]}})
+    started = []
+
+    async def never(*_args, **_kwargs):  # pragma: no cover - must not be reached
+        started.append(True)
+
+    monkeypatch.setattr(FlowExecutionService, "run_prepared", never)
+    inputs = {"flow": flow, "goal": "Compare EU and US AI rules"}
+    preview = await _preview(ctx, inputs)
+    assert preview["authority"]["can_start"] is False
+    (refusal,) = [d for d in preview["authority"]["diagnostics"]
+                  if d["code"] == "flow.delegate_verification_unavailable"]
+    assert "is a delegate step" in refusal["message"]
+    assert f"garuda flow run {flow}" in refusal["fix"]
+    assert preview["pipeline"]["steps"][0]["kind"] == "delegate"
+    response = await _call(ctx, "/api/scenarios/start", method="POST", body=_start_body(
+        preview, str(uuid.uuid4()), starter="run-flow", inputs=inputs))
+    assert response.status == 409, _body(response)
+    assert _body(response)["error"]["code"] == "flow.delegate_verification_unavailable"
+    assert not (ctx.store.root / "launch-intents").exists()
+    assert started == [] and ctx.store.list_sessions() == []
+
+
 async def test_an_edited_project_flow_is_refused_at_start_before_any_intent(
         write_context, monkeypatch):
     ctx = write_context

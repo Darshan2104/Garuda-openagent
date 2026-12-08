@@ -525,7 +525,9 @@ Run a flow by name. Each step runs as its role; step `limits`
 goes silent, and a `long_run` step (`max_hours`, `max_turns`, …) continues over
 several harness sessions.
 With `--check`, the checks run under the flow's retained workspace owner
-before the workspace is released (Linux only).
+before the workspace is released (Linux only). A flow with a
+[delegate step](../workflows/research-flows.md), such as the packaged
+`research`, refuses `--check` before any step (`flow.delegate_verification_unavailable`).
 
 ```bash
 garuda flow run plan-build-review -t "Add bounded retry handling" --check "pytest -q"
@@ -556,7 +558,9 @@ step that hits its usage limit parks as `flow.quota_wait`; see
 A flow's steps, attempts, receipts and outputs; a checked flow's verification
 with one line per check; a stopped flow's stop code, step and message, with a
 failed step's cause. A worktree flow also lists its worktree and numbered
-checkpoints.
+checkpoints. Under a delegate step's attempt it prints one line per worker
+round (`round 1: 3 workers, 2 done, 1 failed (r1-us: ran past its deadline)`)
+and the lead's final decision (`lead: summary on turn 3`).
 
 Without `FLOW`, it lists this project's recent flow sessions, newest first:
 the full id, flow name, state (as `garuda sessions` reports it: `working` while
@@ -639,8 +643,8 @@ garuda flow rollback latest --to 2
 
 `garuda recovery` continues eligible sequential CLI flows after a Codex or
 Claude Code usage limit resets, even when the original process has exited. It
-enrolls only flows started after it was enabled; dashboard, checked and
-parallel flows report an explicit `unsupported` state. Every subcommand
+enrolls only flows started after it was enabled; dashboard, checked,
+parallel, delegate and retrying flows report an explicit `unsupported` state. Every subcommand
 accepts `--root PATH`, which selects the private store for that invocation
 only. To move the store for enrollment too, export `GARUDA_RECOVERY_ROOT`
 before enabling recovery and before starting flows. `status`, `tick` and
