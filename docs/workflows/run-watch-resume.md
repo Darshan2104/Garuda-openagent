@@ -186,9 +186,11 @@ A checked flow resumes under its original checks. It prints the same lines as
 `flow run`, marking earlier attempts `(earlier run)`, and exits the same way.
 
 A delegate step resumes from its records: the new attempt reuses the lead
-turns, workers and citation pass the latest earlier attempt settled, when the
-step, task, inputs and roles are unchanged, and runs only what is missing (after
-a failed citation pass, only the citation pass)
+turns and workers the latest earlier attempt settled, when the step, task,
+inputs and the lead and worker roles are unchanged, and runs only what is
+missing. A citation pass is reused only for the same citer and the same summary
+and notes; after a failed citation pass, or a citer that was added or changed,
+only the citation pass runs again
 ([Failures and resume](research-flows.md#failures-and-resume)).
 
 Resume refuses when it cannot continue safely: a step interrupted mid-way in a

@@ -1051,21 +1051,42 @@ async def test_resume_after_a_citer_failure_runs_only_the_citation_pass(repo):
     assert receipt["citation"]["status"] == "settled" and "reused_from" not in receipt["citation"]
 
 
-async def test_a_settled_citation_pass_is_reused(repo):
-    """A citation pass the latest earlier attempt settled is reused with its records (the
-    record is written here as an attempt would have left it before its receipt)."""
+def _settled_citer_row(flow, *, content=CITED, model=None, summary_digest=None):
+    """A settled citer record as an attempt leaves it before its receipt: the cited
+    summary, the citer it ran as and the inputs it was given (from attempt 1's records)."""
+    import hashlib
+
     from garuda.flows import artifacts as art
 
+    rows = delegate.read_progress(delegate.progress_path(flow, "research", 1))
+    lead = next(r for r in rows if r.get("event") == "lead" and r.get("summary"))
+    notes = sorted([r["label"], r["output"]["digest"]] for r in rows
+                   if r.get("event") == "worker" and r.get("status") == "done")
+    ref = art.store(flow, type="summary", content=content, step="research-citer",
+                    session_id="s-citer", attempt=1, workspace_version=None).to_dict()
+    context = "sha256:" + hashlib.sha256(json.dumps(
+        ["citer", "claude", model, None]).encode("utf-8")).hexdigest()
+    return ref, {"event": "citer", "attempt": 1, "status": "settled",
+                 "session_ids": ["s-citer"], "repaired": False, "reason": None,
+                 "summary": ref, "citer_context": context,
+                 "inputs": {"summary": summary_digest or lead["summary"]["digest"],
+                            "notes": notes}}
+
+
+def _append_row(flow, row):
+    with delegate.progress_path(flow, "research", 1).open("a") as handle:
+        handle.write(json.dumps(row) + "\n")
+
+
+async def test_a_settled_citation_pass_is_reused(repo):
+    """A citation pass the latest earlier attempt settled is reused with its records when
+    the citer and its inputs are the same (the record is written here as an attempt would
+    have left it before its receipt)."""
     first = Script(_one_round(**{"research:citer": _limited}))
     result = await _runner(repo, first, _cited_config()).run()
     flow = engine.flow_dir(SessionStore(), result.flow_session)
-    ref = art.store(flow, type="summary", content=CITED, step="research-citer",
-                    session_id="s-citer", attempt=1, workspace_version=None).to_dict()
-    progress = delegate.progress_path(flow, "research", 1)
-    with progress.open("a") as handle:
-        handle.write(json.dumps({"event": "citer", "attempt": 1, "status": "settled",
-                                 "session_ids": ["s-citer"], "repaired": False,
-                                 "reason": None, "summary": ref}) + "\n")
+    ref, row = _settled_citer_row(flow)
+    _append_row(flow, row)
     again = Script({})
     resumed = await _runner(repo, again, _cited_config(),
                             flow_session=result.flow_session).run(resume=True)
@@ -1076,16 +1097,123 @@ async def test_a_settled_citation_pass_is_reused(repo):
     assert [o for o in receipt["outputs"] if o["type"] == "summary"] == [ref]
 
 
-async def test_resume_reuses_nothing_when_the_citer_model_changed(repo):
+async def test_a_cited_summary_of_another_summary_is_never_reused(repo):
+    """The earlier citer worked from a different summary: it runs again."""
     first = Script(_one_round(**{"research:citer": _limited}))
     result = await _runner(repo, first, _cited_config()).run()
+    flow = engine.flow_dir(SessionStore(), result.flow_session)
+    stale, row = _settled_citer_row(flow, content="STALE", summary_digest="0" * 64)
+    _append_row(flow, row)
+    again = Script(_one_round())
+    resumed = await _runner(repo, again, _cited_config(),
+                            flow_session=result.flow_session).run(resume=True)
+    assert resumed.completed, resumed.stopped
+    assert again.ids() == ["research:citer"]
+    receipt = _receipt(resumed)
+    assert "reused_from" not in receipt["citation"] and stale not in receipt["outputs"]
+
+
+async def test_a_stale_citer_record_is_not_reused_when_the_lead_runs_again(repo):
+    """Review repro (#1004): the earlier attempt has a settled citer record, but its last
+    lead turn's record is missing, so the lead turn runs again and so does the citer."""
+    from garuda.flows import artifacts as art
+
+    first = Script(_one_round(**{"research:citer": _limited}))
+    result = await _runner(repo, first, _cited_config()).run()
+    flow = engine.flow_dir(SessionStore(), result.flow_session)
+    ref = art.store(flow, type="summary", content="STALE", step="research-citer",
+                    session_id="s", attempt=1, workspace_version=None).to_dict()
+    path = delegate.progress_path(flow, "research", 1)
+    rows = [json.loads(line) for line in path.read_text().splitlines()]
+    rows = [r for r in rows if not (r.get("event") == "lead" and r.get("turn") == 2)]
+    rows.append({"event": "citer", "attempt": 1, "status": "settled", "session_ids": ["s"],
+                 "repaired": False, "reason": None, "summary": ref})
+    path.write_text("".join(json.dumps(r) + "\n" for r in rows))
+    again = Script(_one_round())
+    resumed = await _runner(repo, again, _cited_config(),
+                            flow_session=result.flow_session).run(resume=True)
+    assert resumed.completed, resumed.stopped
+    assert again.ids() == ["research:lead-2", "research:citer"]
+    receipt = _receipt(resumed)
+    assert receipt["citation"]["summary"]["digest"] != ref["digest"]
+    assert ref not in receipt["outputs"]
+
+
+async def test_a_citer_model_change_runs_only_the_citer_again(repo):
+    first = Script(_one_round(**{"research:citer": _limited}))
+    result = await _runner(repo, first, _cited_config()).run()
+    flow = engine.flow_dir(SessionStore(), result.flow_session)
+    stale, row = _settled_citer_row(flow)  # settled by the citer as first configured
+    _append_row(flow, row)
     changed = _cited_config(citer={"harness": "claude", "permissions": "smart",
                                    "model_id": "claude-other"})
     again = Script(_one_round())
     resumed = await _runner(repo, again, changed, flow_session=result.flow_session).run(
         resume=True)
     assert resumed.completed, resumed.stopped
-    assert again.ids()[0] == "research:lead-1"
+    assert again.ids() == ["research:citer"]  # lead turns and workers reused
+    receipt = _receipt(resumed)
+    assert receipt["final"]["reused_from"] == 1 and stale not in receipt["outputs"]
+    assert "reused_from" not in receipt["citation"]
+
+
+async def test_adding_a_citer_between_attempts_reuses_the_research(repo):
+    first = Script({"research:lead-1": _tasks("eu", "us"), "research:lead-2": _limited})
+    result = await _runner(repo, first, _config(cite=False)).run()
+    assert result.stopped.code == "flow.quota_wait"
+    again = Script(_one_round())
+    resumed = await _runner(repo, again, _cited_config(),
+                            flow_session=result.flow_session).run(resume=True)
+    assert resumed.completed, resumed.stopped
+    assert again.ids() == ["research:lead-2", "research:citer"]
+    receipt = _receipt(resumed)
+    assert receipt["rounds"][0]["lead"]["reused_from"] == 1
+    assert [o["producer_step"] for o in receipt["outputs"] if o["type"] == "summary"] == [
+        "research-citer"]
+
+
+async def test_removing_the_citer_between_attempts_reuses_the_research(repo):
+    first = Script(_one_round(**{"research:citer": _limited}))
+    result = await _runner(repo, first, _cited_config()).run()
+    assert result.stopped.code == "flow.quota_wait"
+    flow = engine.flow_dir(SessionStore(), result.flow_session)
+    _, row = _settled_citer_row(flow)  # even a settled cited summary is not carried over
+    _append_row(flow, row)
+    again = Script({})
+    resumed = await _runner(repo, again, _config(cite=False),
+                            flow_session=result.flow_session).run(resume=True)
+    assert resumed.completed, resumed.stopped
+    assert again.ids() == []
+    receipt = _receipt(resumed)
+    summaries = [o for o in receipt["outputs"] if o["type"] == "summary"]
+    assert [o["producer_step"] for o in summaries] == ["research"]
+    assert all(o["producer_step"] != "research-citer" for o in receipt["outputs"])
+    assert "citation" not in receipt
+    assert all(not m["role"].startswith("citer") for m in receipt["members"])
+
+
+async def test_a_citation_pass_that_fails_outside_its_reply_is_recorded(repo, monkeypatch):
+    """Review repro (#1004): the citer's scratch directory cannot be made. The step stops
+    and the receipt, the progress file and flow show name the failed citation pass."""
+    real = delegate._Delegate._scratch
+
+    def scratch(self, label):
+        if label.startswith("citer"):
+            raise OSError("no space")
+        return real(self, label)
+
+    monkeypatch.setattr(delegate._Delegate, "_scratch", scratch)
+    result = await _runner(repo, Script(_one_round()), _cited_config()).run()
+    assert result.stopped.code == "flow.step_failed"
+    assert "citation pass" in str(result.stopped)
+    receipt = _receipt(result)
+    assert receipt["status"] == "stopped" and receipt["outputs"] == []
+    assert receipt["citation"]["status"] == "failed"
+    assert receipt["citation"]["reason"] == "flow.step_failed"
+    assert delegate.round_lines(receipt)[-1] == "citations: failed (flow.step_failed)"
+    rows = delegate.read_progress(engine.flow_dir(SessionStore(), result.flow_session)
+                                  / receipt["progress"])
+    assert [r["status"] for r in rows if r.get("event") == "citer"] == ["failed"]
 
 
 async def test_a_step_without_a_citer_has_no_citation_records(repo):

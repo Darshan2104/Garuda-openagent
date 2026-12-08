@@ -66,9 +66,12 @@ settled worker, after a ``start`` record naming the attempt's context (the
 delegate settings, step prompt, task and input digests). A new attempt
 (``flow resume`` after a stopped attempt) reads the latest earlier attempt's
 progress, which holds its whole chain, and only when its context is the same:
-settled lead turns, workers and a settled citation pass are reused, so
+settled lead turns and workers are reused, so
 it continues from the first unsettled lead turn, runs only the workers of
-the open round that have no record, or runs only the citation pass. A round whose recorded workers all failed
+the open round that have no record, or runs only the citation pass. The
+context leaves the citer out; a settled citation pass is reused only for the
+same citer role and the same summary and notes, by digest
+(:meth:`_Delegate.citer_context`, :meth:`_Delegate.citer_inputs`). A round whose recorded workers all failed
 runs again in full. An attempt whose workspace check failed is withdrawn and
 never reused. The ``tasks`` block is not an artifact type
 (:func:`garuda.flows.artifacts.store` refuses it): tasks live, redacted, in
@@ -369,16 +372,35 @@ class _Delegate:
     # -- records -----------------------------------------------------------------------
 
     def context_digest(self) -> str:
-        """What a reusable record depends on beyond its own turn: the delegate
-        settings, the step's prompt, the task and the inputs (by digest)."""
+        """What a reusable lead turn or worker depends on beyond its own turn: the
+        delegate settings, the step's prompt, the lead and worker roles, the task and
+        the inputs (by digest). The citer is left out (its pass has its own digest,
+        :meth:`citer_context`), so adding, removing or changing it keeps the research
+        reusable and a definition without one keeps its earlier digest."""
         return "sha256:" + hashlib.sha256(json.dumps({
-            "delegate": self.settings, "prompt": self.step.get("prompt"),
+            "delegate": {k: v for k, v in self.settings.items() if k != "citer"},
+            "prompt": self.step.get("prompt"),
             "roles": [[plan.role, plan.runtime_id, plan.model_id, plan.effort]
-                      for plan in (self.lead_plan, self.worker_plan, self.citer_plan)
-                      if plan is not None],
+                      for plan in (self.lead_plan, self.worker_plan)],
             "task": self.runner.task,
             "inputs": [[ref.type, ref.digest] for ref, _ in self.inputs]},
             sort_keys=True).encode("utf-8")).hexdigest()
+
+    def citer_context(self) -> str | None:
+        """What a settled citation pass depends on besides its inputs: the citer role
+        (name, harness, model, effort). ``None`` without a citer."""
+        plan = self.citer_plan
+        if plan is None:
+            return None
+        return "sha256:" + hashlib.sha256(json.dumps(
+            [plan.role, plan.runtime_id, plan.model_id, plan.effort]).encode("utf-8")).hexdigest()
+
+    def citer_inputs(self, uncited: dict) -> dict:
+        """What the citer works from, by digest: the uncited summary and every finished
+        worker's notes (by label, sorted, so the order workers finished in never matters)."""
+        return {"summary": (uncited or {}).get("digest"),
+                "notes": sorted([w["label"], (w.get("output") or {}).get("digest")]
+                                for w in self.workers if w["status"] == "done")}
 
     def load_earlier(self) -> None:
         """Reusable records: only the latest earlier attempt's, which hold its whole
@@ -924,7 +946,12 @@ class _Delegate:
         success the cited summary replaces the lead's as the step's summary output."""
         step_id = self.step["id"]
         uncited = self.summary_ref
-        reused = self.reuse_citer if self.reusing else None
+        reused = self.reuse_citer
+        # A cited summary is reused only for the same citer and the same summary and
+        # notes; a record that does not name them (or names others) never is.
+        if reused is not None and (reused.get("citer_context") != self.citer_context()
+                                   or reused.get("inputs") != self.citer_inputs(uncited)):
+            reused = None
         if reused is not None:
             reused = self._copy(reused)
             await self._record_settled(reused)
@@ -937,7 +964,21 @@ class _Delegate:
             self.summary_ref = reused["summary"]
             return None
         self.reusing = False
-        note, sessions = None, []
+        sessions: list = []
+        try:
+            return await self._cite_sessions(uncited, sessions)
+        except (_Quarantine, _LaunchError):
+            raise
+        except Exception as exc:  # noqa: BLE001 - every stop of the pass is a recorded failure
+            _reraise_cancellation()
+            await self._citer_settled("failed", sessions, uncited, reason="flow.step_failed")
+            return _stopped("flow.step_failed", "Garuda could not complete the citation pass "
+                            f"of step {step_id} ({type(exc).__name__})", step_id)
+
+    async def _cite_sessions(self, uncited: dict, sessions: list):
+        """The citer session and its one repair: a stop or None."""
+        step_id = self.step["id"]
+        note = None
         for tries in (0, 1):
             label = "citer" + ("-repair" if tries else "")
             try:
@@ -973,7 +1014,9 @@ class _Delegate:
                        summary=summary)
         await self._record_settled({"event": "citer", "attempt": self.attempt,
                                     "status": status, "session_ids": list(sessions),
-                                    "repaired": repaired, "reason": reason, "summary": summary})
+                                    "repaired": repaired, "reason": reason, "summary": summary,
+                                    "citer_context": self.citer_context(),
+                                    "inputs": self.citer_inputs(uncited)})
 
     async def _citer_reply(self, tries: int, label: str, outcome, wrote: bool, sessions: list,
                            uncited: dict):

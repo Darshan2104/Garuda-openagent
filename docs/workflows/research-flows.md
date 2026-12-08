@@ -267,10 +267,14 @@ that finished or failed, and a citation pass that settled. It continues from
 the first lead turn that did not settle, runs only the workers of the open
 round that have no record, or, when the summary was settled, runs only the
 citation pass. A round whose recorded workers all failed runs again in full.
-Nothing is reused when the step's settings (a citer added or removed
-included), `prompt`, inputs, the task, or the lead's, worker's or citer's
-role name, harness, model or effort changed since, or when that attempt
-changed the workspace.
+Lead turns and workers are not reused when the step's settings, `prompt`,
+inputs, the task, or the lead's or worker's role name, harness, model or
+effort changed since, or when that attempt changed the workspace. Adding,
+removing or changing the citer does not affect them: only the citation pass
+runs again (or, with the citer removed, the lead's summary is the step's
+`summary`). A settled citation pass is reused only for the same citer role
+(name, harness, model and effort) and the same summary and notes, by digest;
+a cited summary is never carried over to another citer or other inputs.
 
 ## The guardrail
 
