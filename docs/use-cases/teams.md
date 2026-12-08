@@ -45,7 +45,8 @@ garuda config check --probe
   the scout, planner and reviewer are read-only by a guardrail, not Docker:
   `permissions: smart`, `harness_mode: default` and a read-only
   `approvals.allow` list, so every edit asks and is denied inside a flow; the
-  packaged flows are copied into the file without their `no-edits` steps. With
+  packaged flows with `no-edits` steps are copied into the file without them
+  (the `research` flow has none and is not copied). With
   `harnesses.claude.confinement.image` set, rerun `garuda init` for confined
   `no-edits` roles. It shows the file and writes it only after you say yes.
   Pass `--model HARNESS=ID` to fill in exact model IDs.

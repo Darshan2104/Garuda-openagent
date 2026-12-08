@@ -53,7 +53,7 @@ findings or review packet.
 | Resume | A resume reads the flow from `garuda.yaml` as it is then; a checked flow refuses a resume whose flow definition changed |
 
 A step without `prompt` gets exactly the prompt it got before the key existed;
-no packaged flow sets one. `garuda config show --flow NAME` prints each step's
+of the packaged flows, only `research` sets one, on its `cite` step. `garuda config show --flow NAME` prints each step's
 prompt.
 
 The terminal reviewer does not see the reviewed step's `prompt`, and its own

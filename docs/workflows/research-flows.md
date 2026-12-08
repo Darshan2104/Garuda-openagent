@@ -330,8 +330,8 @@ Also:
 
 - Automatic quota recovery does not cover a flow with a delegate step; it
   reports `unsupported`. Resume it yourself with `garuda flow resume`.
-- Workers cannot read your workspace: this version is for web research, not
-  codebase research.
+- Workers run in empty scratch directories and are not given your workspace:
+  this version is for web research, not codebase research.
 - The lead does not steer running workers; it sees their notes only when the
   round ends.
 - A delegate step is never retried; `flow resume` continues it.
