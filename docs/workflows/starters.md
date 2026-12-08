@@ -27,7 +27,7 @@ garuda starter run plan-change --goal "Add reconnect status" --source client.py
 | `plan-only` | scout → planner | No |
 | `pair` | coder, reviewed by reviewer (up to three rounds) | Yes (the coder) |
 | `plan-build-review` | planner → coder, reviewed by reviewer, who gets the plan and the patch | Yes (the coder) |
-| `research` | a `lead` delegates web research to parallel `researcher` sessions and summarizes their notes → `citer` adds citations | No, by a guardrail (see below) |
+| `research` | one delegate step: a `lead` delegates web research to parallel `researcher` sessions and summarizes their notes; a `citer` adds citations | No, by a guardrail, not confinement (see below) |
 
 ```bash
 garuda flow list
@@ -44,13 +44,13 @@ the flow into your `garuda.yaml` and adjust it, as
 replaces the packaged one.
 
 `research` uses the roles `lead`, `researcher` and `citer`, which `garuda init`
-does not propose: define them as `claude` roles with `permissions: smart`, and
-give the citer `harness_mode: default`
+does not propose: define them as `claude` roles with `permissions: smart`
 ([research-flow example](examples.md#research-flow)). It needs no confinement
-image: its delegate step runs on the host under a guardrail, and its `cite`
-step is an ordinary step kept from editing by the citer's mode. Run it from a
-terminal with `garuda flow run research`, without `--check`; a dashboard start
-refuses it. See [Research flows](research-flows.md).
+image: its one delegate step runs every session on the host, in an empty scratch
+directory under a guardrail (requests denied except a researcher's public web
+fetches, and your workspace checked afterwards). That is a guardrail, not
+confinement. Run it from a terminal with `garuda flow run research`, without
+`--check`; a dashboard start refuses it. See [Research flows](research-flows.md).
 
 ## The starters
 

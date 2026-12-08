@@ -64,7 +64,7 @@ version: 1
 roles:
   lead: {harness: claude, model_id: opus, permissions: smart}
   researcher: {harness: claude, model_id: sonnet, permissions: smart}
-  citer: {harness: claude, model_id: sonnet, permissions: smart, harness_mode: default}
+  citer: {harness: claude, model_id: sonnet, permissions: smart}
 """
 
 
@@ -96,19 +96,14 @@ def test_the_earlier_packaged_flows_and_previous_definitions_are_unchanged():
     assert set(packaged.PREVIOUS) == {"plan-build-review"}
 
 
-def test_the_research_flow_is_a_delegate_step_then_an_ordinary_cite_step():
+def test_the_research_flow_is_one_delegate_step_with_a_citation_pass():
     flow = packaged.FLOWS["research"]
-    research, cite = flow["steps"]
+    # One step: the citation pass runs inside the delegate step, under its guardrail, not
+    # as an ordinary step in the workspace.
+    (research,) = flow["steps"]
     assert research == {"id": "research", "outputs": ["notes", "summary"],
-                        "delegate": {"lead": "lead", "worker": "researcher", "max_workers": 4,
-                                     "max_rounds": 2}}
-    # cite is an ordinary role step, deliberately not no-edits (that needs Docker): the
-    # citer role's harness mode is what keeps it asking before any edit.
-    assert {k: cite[k] for k in ("id", "role", "inputs", "outputs")} == {
-        "id": "cite", "role": "citer", "inputs": ["notes", "summary"], "outputs": ["summary"]}
-    assert "write_policy" not in cite and "review" not in cite and "retries" not in cite
-    assert cite["prompt"].startswith("Add a citation after every claim in the summary")
-    assert "never invent a source. Change nothing else." in cite["prompt"]
+                        "delegate": {"lead": "lead", "worker": "researcher", "citer": "citer",
+                                     "max_workers": 4, "max_rounds": 2}}
     assert packaged.required_roles(flow) == ["lead", "researcher", "citer"]
     assert packaged.PREVIOUS.get("research") is None
 
@@ -123,7 +118,7 @@ def test_flow_list_shows_research_and_its_undefined_roles(repo, monkeypatch, cap
     rows = {row["name"]: row for row in packaged.listing(gy.load_effective(repo))}
     assert rows["research"]["roles"] == ["lead", "researcher", "citer"]
     assert rows["research"]["missing_roles"] == ["researcher", "citer"]
-    assert rows["research"]["steps"] == 2
+    assert rows["research"]["steps"] == 1
     assert rows["research"]["description"] == (
         "A lead researcher delegates to parallel subagents, then a citation pass.")
 

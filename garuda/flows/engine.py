@@ -1027,7 +1027,7 @@ class FlowRunner:
                 self._check_confinement_image(step, plan, no_edits=no_edits)
 
     def _check_delegate_roles(self) -> None:
-        """Refuse a delegate step's lead or worker role before anything launches."""
+        """Refuse a delegate step's lead, worker or citer role before anything launches."""
         from garuda.flows import delegate
 
         for step in self.steps:

@@ -261,20 +261,19 @@ async def test_packaged_flow_prompts_keep_task_role_inputs_and_rules(repo, name)
 
 
 async def test_packaged_research_prompts_keep_task_assignment_inputs_and_rules(repo):  # noqa: F811
-    """The packaged research flow (a delegate step, then cite): the lead and the workers get
-    their own prompts with the task, and the cite step gets its own instructions, every
-    worker's notes and the summary as fenced inputs, and its output instructions."""
+    """The packaged research flow (one delegate step with a citation pass): the lead, the
+    workers and the citer get their own prompts with the task; the citer gets the summary
+    and every worker's notes fenced, its rules and the summary output instructions."""
     from tests.test_flow_delegate import _notes, _tasks
 
-    roles = {"lead": {"harness": "claude", "permissions": "smart"},
-             "researcher": {"harness": "claude", "permissions": "smart"},
-             "citer": {"harness": "claude", "permissions": "smart", "harness_mode": "default"}}
+    roles = {name: {"harness": "claude", "permissions": "smart"}
+             for name in ("lead", "researcher", "citer")}
     replies = {"research:lead-1": _tasks("eu", "us"),
                "research:lead-2": _block("tasks", json.dumps([{
                    "id": "uk", "objective": "find uk", "output_format": "bullets",
                    "sources": "primary sources", "boundaries": "nothing else"}])),
                "research:lead-3": _block("summary", "EU and US differ < a && b >."),
-               "cite": _block("summary", "EU and US differ [1].")}
+               "research:citer": _block("summary", "EU and US differ [1].")}
     launches = []
 
     async def launcher(launch):
@@ -290,7 +289,8 @@ async def test_packaged_research_prompts_keep_task_assignment_inputs_and_rules(r
     assert result.completed, result.stopped
     by_id = {launch.step_id: launch.prompt for launch in launches}
     assert set(by_id) == {"research:lead-1", "research:r1-eu", "research:r1-us",
-                          "research:lead-2", "research:r2-uk", "research:lead-3", "cite"}
+                          "research:lead-2", "research:r2-uk", "research:lead-3",
+                          "research:citer"}
     lead = by_id["research:lead-1"]
     assert lead.startswith("add a greeting <b>\n")
     assert "[garuda] You are the lead lead of delegate step `research` of flow `research`" in lead
@@ -298,14 +298,29 @@ async def test_packaged_research_prompts_keep_task_assignment_inputs_and_rules(r
     worker = by_id["research:r1-eu"]
     assert "add a greeting <b>" in worker and prompting.WORKER_RULES in worker
     assert any(tag == "delegate-task" for tag, _, _ in fenced_blocks(worker))
-    cite = by_id["cite"]
-    assert "[garuda] You are the citer step `cite` of flow `research`." in cite
-    assert prompting.STEP_PROMPT_LINE in cite and flow["steps"][1]["prompt"] in cite
-    assert art.instructions(["summary"]) in cite
-    delivered = [lines for tag, _, lines in fenced_blocks(cite) if tag == "flow-input"]
+    citer = by_id["research:citer"]
+    assert "add a greeting <b>" in citer
+    assert "[garuda] You are the citer citer of delegate step `research` of flow `research`." \
+        in citer
+    assert prompting.CITER_RULES in citer and art.instructions(["summary"]) in citer
+    blocks = [(tag, lines) for tag, _, lines in fenced_blocks(citer)]
+    assert ("delegate-summary", ["EU and US differ < a && b >."]) in blocks
     for label in ("r1-eu", "r1-us", "r2-uk"):
-        assert any(f"notes of {label}" in lines[0] for lines in delivered), label
-    assert ["EU and US differ < a && b >."] in delivered
+        assert any(tag == "delegate-notes" and lines[0] == f"notes of {label}"
+                   for tag, lines in blocks), label
+
+
+def test_the_delegate_rules_are_in_garudas_own_words():
+    """The rules keep their meaning in wording of our own (#1003 review)."""
+    assert ("Begin with a few brief, general searches to see what is available before "
+            "narrowing.") in prompting.WORKER_RULES
+    assert "giving each subagent its own part of the question, with no overlap" \
+        in prompting.LEAD_RULES
+    assert ("Each task states what to find out, the form the answer should take, where to "
+            "look, and what is out of scope.") in prompting.LEAD_RULES
+    for phrase in ("short, broad queries", "clearly divided responsibilities",
+                   "specific objective, an output format"):
+        assert phrase not in prompting.LEAD_RULES + prompting.WORKER_RULES
 
 
 # -- #820: a patch is a summary; Garuda attaches the real diff ---------------------------

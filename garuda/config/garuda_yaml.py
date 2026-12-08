@@ -17,8 +17,8 @@ and enforces the v1 bounds: 32 steps per flow, 16 parallel reviewers, 10 coder
 retries, 100 consults per root task. A flow step cannot be a flow.
 ``write_policy: no-edits`` is its own field, never a permission mode, and a
 parallel group cannot be ``no-edits``. A step is a ``role``, a ``parallel``
-group or a ``delegate`` step (lead and worker roles, 1-16 tasks per round, 1-5
-rounds, at most 30 worker sessions in all).
+group or a ``delegate`` step (lead and worker roles, an optional citer role,
+1-16 tasks per round, 1-5 rounds, at most 30 worker sessions in all).
 
 **Layering** (:func:`resolve`) — package default < user < trusted project <
 CLI request:
@@ -398,8 +398,10 @@ def _step(value, path) -> dict:
 def _delegate_step(data: dict, out: dict, path: str) -> dict:
     """A ``delegate`` step: a lead role writes tasks, one worker session runs per task.
 
-    ``delegate`` is ``{lead, worker, max_workers, max_rounds}`` (both counts are
-    filled with their defaults, so the normalized step always carries them).
+    ``delegate`` is ``{lead, worker, citer, max_workers, max_rounds}`` (both counts
+    are filled with their defaults, so the normalized step always carries them;
+    the optional ``citer`` role is carried only when set, so a definition without
+    one keeps its digest).
     ``outputs`` defaults to ``[notes, summary]`` and may only drop ``notes``;
     ``inputs``, ``prompt`` and ``limits`` are allowed; ``write_policy``,
     ``review``, ``retries`` and ``long_run`` are refused.
@@ -408,7 +410,7 @@ def _delegate_step(data: dict, out: dict, path: str) -> dict:
         if key in data:
             _fail(f"{path}.{key}", f"a delegate step cannot set {key}")
     spec = _mapping(data["delegate"], f"{path}.delegate",
-                    ("lead", "worker", "max_workers", "max_rounds"))
+                    ("lead", "worker", "citer", "max_workers", "max_rounds"))
     for key in ("lead", "worker"):
         if key not in spec:
             _fail(f"{path}.delegate.{key}", "is required (a role name)")
@@ -422,6 +424,8 @@ def _delegate_step(data: dict, out: dict, path: str) -> dict:
         _fail(f"{path}.delegate", f"max_workers x max_rounds must be at most "
               f"{DELEGATE_MAX_SESSIONS} (this one is "
               f"{settings['max_workers'] * settings['max_rounds']})")
+    if "citer" in spec:
+        settings["citer"] = _name(spec.get("citer"), f"{path}.delegate.citer")
     out["delegate"] = settings
     if "inputs" in data:
         out["inputs"] = _inputs(data["inputs"], f"{path}.inputs")
@@ -440,9 +444,9 @@ def _delegate_step(data: dict, out: dict, path: str) -> dict:
 
 def step_roles(step: dict) -> list[str]:
     """Every role a step names: its role, its parallel members, a delegate step's
-    lead and worker, and its reviewer; in that order, without repeats."""
+    lead, worker and citer, and its reviewer; in that order, without repeats."""
     names = [step.get("role"), *step.get("parallel", []),
-             *((step.get("delegate") or {}).get(key) for key in ("lead", "worker")),
+             *((step.get("delegate") or {}).get(key) for key in ("lead", "worker", "citer")),
              (step.get("review") or {}).get("by")]
     out: list[str] = []
     for name in names:

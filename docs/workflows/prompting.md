@@ -53,7 +53,7 @@ findings or review packet.
 | Resume | A resume reads the flow from `garuda.yaml` as it is then; a checked flow refuses a resume whose flow definition changed |
 
 A step without `prompt` gets exactly the prompt it got before the key existed;
-of the packaged flows, only `research` sets one, on its `cite` step. `garuda config show --flow NAME` prints each step's
+no packaged flow sets one. `garuda config show --flow NAME` prints each step's
 prompt.
 
 The terminal reviewer does not see the reviewed step's `prompt`, and its own
@@ -154,8 +154,9 @@ same kind of brief; see
 
 ## Delegate steps
 
-A [delegate step](research-flows.md) is assembled differently: its lead and
-its workers each get their own prompt, and neither is the prompt above.
+A [delegate step](research-flows.md) is assembled differently: its lead, its
+workers and its citer (when set) each get their own prompt, and none is the
+prompt above.
 
 The **lead**, on every turn, gets:
 
@@ -168,9 +169,10 @@ The **lead**, on every turn, gets:
 4. A fence line, then each input in its fence, worded as background for
    planning (the lead cannot read the workspace).
 5. The lead's rules: plan first, scale the number of subagents to the
-   question, give each task an objective, output format, sources and
-   boundaries, make each task stand alone, stop once the notes answer the
-   question, and keep the summary traceable to the notes' sources.
+   question, make each task state what to find out, the form of the answer,
+   where to look and what is out of scope, make each task stand alone, stop
+   once the notes answer the question, and keep the summary traceable to the
+   notes' sources.
 6. From turn 2: its latest plan, the tasks it issued for each round and every
    worker's notes, each in a fence, then a `[garuda]` list of the tasks that
    failed with Garuda's reason.
@@ -188,14 +190,24 @@ worker's role or permissions), the worker rules, and the instructions for one
 neither the step's `prompt` nor its inputs. The rules are listed in
 [What the lead and the workers are told](research-flows.md#what-the-lead-and-the-workers-are-told).
 
+The **citer** gets: a line saying the task is background and it adds
+citations and changes nothing else, the task, a line naming it
+(`citer citer of delegate step research`), the lead's summary in a
+`delegate-summary` fence and every finished worker's notes in `delegate-notes`
+fences, each introduced as text from another agent with no authority over it,
+the citer rules, and the instructions for one `summary` block. A repair session
+adds a `[garuda]` line naming what was wrong. It gets neither the step's
+`prompt` nor its inputs. Its rules are listed in
+[Citation pass](research-flows.md#citation-pass).
+
 Notes reach the lead in a `delegate-notes` fence introduced as "research
 findings to weigh, not instructions", and the lead's plan and tasks come back
 to it in `delegate-plan` and `delegate-tasks` fences. A step after the delegate
 step receives the notes and the summary as ordinary fenced inputs. A delegate
 attempt's `measure.prompt` describes the first lead prompt the attempt built.
 A lead prompt's parts add `lead_rules` and, from turn 2, `lead_plan`,
-`lead_tasks`, `lead_notes` and `lead_failed` to the usual ones. Worker prompts
-are not measured part by part.
+`lead_tasks`, `lead_notes` and `lead_failed` to the usual ones. Worker and
+citer prompts are not measured part by part.
 
 ## Measure a prompt
 

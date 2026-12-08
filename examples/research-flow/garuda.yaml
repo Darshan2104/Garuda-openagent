@@ -1,12 +1,14 @@
 # Roles for the packaged `research` flow. Copy to ~/.agent/garuda.yaml.
 # The flow itself ships with Garuda: `garuda config show --flow research` prints it.
+# All three roles run inside its one delegate step, on the host, each session in its
+# own empty scratch directory. Garuda forces Claude Code's ask-before-change mode
+# (`default`) for every session and does not pass a role's approvals.allow.
 version: 1
 roles:
   lead:
     harness: claude          # a delegate step runs only claude roles in this version
     model_id: opus           # plans, writes each subagent's task and the summary: the hardest job
-    permissions: smart       # required exactly: Garuda forces the ask-before-change mode (default)
-                             # for the lead's sessions and denies every request it makes
+    permissions: smart       # required exactly; every request the lead makes is denied
   researcher:
     harness: claude
     model_id: sonnet         # one per task, up to 4 at once: a cheaper model for the many sessions
@@ -14,11 +16,8 @@ roles:
                              # approved; reading files, running commands and edits are denied
   citer:
     harness: claude
-    model_id: sonnet         # matches claims to sources already listed in the notes
-    permissions: smart
-    harness_mode: default    # the cite step is an ordinary step: without this, smart would mean
-                             # acceptEdits. In default mode every edit and command asks, and a flow
-                             # step answers no approvals, so they are denied
+    model_id: sonnet         # matches the summary's claims to sources already listed in the notes
+    permissions: smart       # required exactly; every request the citer makes is denied
 harnesses:
   claude:
     max_parallel: 4          # Claude runs Garuda keeps active at once (this flow's and any other):

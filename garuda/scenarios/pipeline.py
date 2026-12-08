@@ -27,10 +27,12 @@ reason; nothing is guessed. Shape (``version`` 1)::
 
     STEP = {"id": str,                       # the engine's effective id (role-N when unset)
             "index": int, "kind": "role" | "parallel" | "delegate",
-            "delegate": {"lead", "worker", "max_workers", "max_rounds"},  # delegate only
+            "delegate": {"lead", "worker", "max_workers", "max_rounds",
+                         "citer"?},                               # delegate only
             "write_policy": "edits" | "no-edits" | null,   # as the step configures it
             "members": [MEMBER, ...],        # one for a role step; each group member;
-                                             # a delegate step's lead, then its worker
+                                             # a delegate step's lead, then its worker,
+                                             # then its citer when set
                                              # (harness_mode forced, write_policy
                                              # effective "guardrail", plus "delegate":
                                              # {part, harness_mode, approvals_allow,
@@ -142,12 +144,14 @@ def _effective_steps(flow: dict, unknown: list) -> list[dict]:
 
 def _step(flow, step, roles, role_plans, fallback_plans, context, unknown, path) -> dict:
     delegate = step.get("delegate")
-    members = ([delegate["lead"], delegate["worker"]] if delegate
+    parts = (("lead", "worker") + (("citer",) if delegate.get("citer") else ())
+             if delegate else ())
+    members = ([delegate[part] for part in parts] if delegate
                else list(step.get("parallel") or [step.get("role")]))
     rows = [_member(step, role, roles, role_plans, fallback_plans, context, unknown,
                     f"{path}.members[{j}]") for j, role in enumerate(members)]
     if delegate:
-        for part, row in zip(("lead", "worker"), rows, strict=True):
+        for part, row in zip(parts, rows, strict=True):
             _delegate_member(part, row)
     review = step.get("review")
     limits, effective = _limits(flow, step, unknown, path)

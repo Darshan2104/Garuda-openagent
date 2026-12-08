@@ -689,6 +689,11 @@ function attemptHtml(attempt, flowPause, link, replacedBy, ranAs) {
  * task ids are validated and reasons are Garuda's words, but the records are data. */
 var DELEGATE_STATUS_CLASS = { done: "chip-on", settled: "chip-on", quota: "chip-pause" };
 
+/* The chip class of a recorded status; only the table's own keys count. */
+function delegateStatusClass(status) {
+  return Object.prototype.hasOwnProperty.call(DELEGATE_STATUS_CLASS, status) ? DELEGATE_STATUS_CLASS[status] : "chip-bad";
+}
+
 function delegateSessionLink(id) {
   return id ? ' <a href="#/sessions/' + encodeURIComponent(id) + '">session</a>' : "";
 }
@@ -706,6 +711,7 @@ function delegateAttemptHtml(attempt) {
   if (typeof settings.max_rounds === "number") bounds.push(settings.max_rounds + " round" + (settings.max_rounds === 1 ? "" : "s") + " at most");
   var head = '<div class="stat-sub delegate-roles">delegate step · lead <strong>' + esc(settings.lead || attempt.role || "unknown") +
     "</strong> · workers <strong>" + esc(attempt.worker_role || settings.worker || "unknown") + "</strong>" +
+    (settings.citer ? " · citer <strong>" + esc(settings.citer) + "</strong>" : "") +
     (bounds.length ? " · " + esc(bounds.join(", ")) : "") + "</div>";
   var roundsHtml = rounds.length ? '<ol class="delegate-rounds">' + rounds.map(function (round) {
     round = round || {};
@@ -714,7 +720,7 @@ function delegateAttemptHtml(attempt) {
       ": " + workers.length + " worker" + (workers.length === 1 ? "" : "s") +
       '<ul class="delegate-workers">' + workers.map(function (w) {
         return '<li class="delegate-worker" data-task="' + esc(w.task) + '" data-status="' + esc(w.status) + '"><code>' +
-          esc(w.label || w.task || "unknown") + "</code> " + chip("status", w.status, DELEGATE_STATUS_CLASS[w.status] || "chip-bad") +
+          esc(w.label || w.task || "unknown") + "</code> " + chip("status", w.status, delegateStatusClass(w.status)) +
           (w.reason ? ' <span class="delegate-reason">' + esc(w.reason) + "</span>" : "") +
           delegateReusedHtml(w.reused_from) + delegateSessionLink(w.session_id) + "</li>";
       }).join("") + "</ul></li>";
@@ -728,7 +734,17 @@ function delegateAttemptHtml(attempt) {
   var final = attempt.final;
   var finalHtml = final && typeof final === "object" ? '<div class="stat-sub delegate-final">lead: summary on turn ' + esc(final.turn) +
     (final.repaired ? " (after a repair)" : "") + "</div>" : "";
-  return '<div class="delegate-attempt">' + head + roundsHtml + leadsHtml + finalHtml + "</div>";
+  var citation = attempt.citation && typeof attempt.citation === "object" ? attempt.citation : null;
+  var citationHtml = citation ? '<div class="stat-sub delegate-citation" data-status="' + esc(citation.status) + '">citations: ' +
+    chip("status", citation.status === "settled" ? "done" : citation.status, delegateStatusClass(citation.status)) +
+    (citation.repaired ? " (after a repair)" : "") + (citation.reason ? ' <span class="delegate-reason">' + esc(citation.reason) + "</span>" : "") +
+    delegateReusedHtml(citation.reused_from) +
+    (Array.isArray(citation.sessions) ? citation.sessions.map(function (c) {
+      c = c || {};
+      return ' <span class="delegate-citer" data-citer="' + esc(c.label) + '"><code>' + esc(c.label || "unknown") + "</code> " +
+        esc(c.status || "unknown") + delegateSessionLink(c.session_id) + "</span>";
+    }).join("") : "") + "</div>" : "";
+  return '<div class="delegate-attempt">' + head + roundsHtml + leadsHtml + finalHtml + citationHtml + "</div>";
 }
 
 function stepStatus(step, current, paused, stopped) {

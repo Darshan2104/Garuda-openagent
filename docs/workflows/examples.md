@@ -42,7 +42,7 @@ garuda flow show latest
 | [mixed-harnesses](#mixed-harnesses) | A different harness per step | Claude Code and OpenCode (or Codex) |
 | [long-run-worktree](#long-run-worktree) | One step for hours in its own worktree | Claude Code; Docker to merge |
 | [dashboard-flow](#dashboard-flow) | Start and drive a flow from the browser | Claude Code; Linux to start flows |
-| [research-flow](#research-flow) | A lead delegates web research to parallel subagents, then citations | Claude Code with web search and fetch |
+| [research-flow](#research-flow) | A lead delegates web research to parallel subagents, then a citation pass | Claude Code with web search and fetch |
 
 ## single-agent-claude
 
@@ -146,10 +146,10 @@ CLI). See [Watch in the dashboard](run-watch-resume.md#watch-in-the-dashboard).
 
 [Folder](https://github.com/Darshan2104/Garuda-openagent/tree/main/examples/research-flow).
 Roles for the packaged [`research` flow](research-flows.md): an Opus `lead`,
-Sonnet `researcher` and `citer`, all `permissions: smart`, the citer in
-`harness_mode: default`, and `harnesses.claude.max_parallel: 4` so a round's
-four workers run together. It defines no flow of its own. It does not use the
-practice repository: run it in any small Git directory, from a terminal and
+Sonnet `researcher` and `citer`, all `permissions: smart`, and
+`harnesses.claude.max_parallel: 4` so a round's four workers run together. It
+defines no flow of its own and does not use the practice repository: run it in
+any small directory (a Git repository is not needed), from a terminal and
 without `--check`.
 
 ```bash

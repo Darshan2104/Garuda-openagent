@@ -385,8 +385,7 @@ def test_a_read_only_inbox_lists_no_dashboard_asks(context):
 
 RESEARCH_ROLES = {"lead": {"harness": "claude", "model_id": "opus", "permissions": "smart"},
                   "researcher": {"harness": "claude", "model_id": "sonnet", "permissions": "smart"},
-                  "citer": {"harness": "claude", "model_id": "sonnet", "permissions": "smart",
-                            "harness_mode": "default"}}
+                  "citer": {"harness": "claude", "model_id": "sonnet", "permissions": "smart"}}
 
 
 def _render(script: str, data: dict) -> dict:
@@ -419,15 +418,16 @@ def test_the_research_flow_reads_as_a_delegate_step_and_stays_cli_only(context, 
         _forbid_execution(patch)  # the read starts nothing (Node runs below, after it)
         row = _body(_get(context, "/api/flows/research"))["flow"]
     assert row["source"] == "packaged" and row["missing_roles"] == []
-    research, cite = row["pipeline"]["steps"]
-    assert research["kind"] == "delegate" and cite["kind"] == "role"
-    assert research["delegate"] == {"lead": "lead", "worker": "researcher", "max_workers": 4,
-                                    "max_rounds": 2}
+    (research,) = row["pipeline"]["steps"]
+    assert research["kind"] == "delegate"
+    assert research["delegate"] == {"lead": "lead", "worker": "researcher", "citer": "citer",
+                                    "max_workers": 4, "max_rounds": 2}
     assert [(m["role"], m["delegate"]["part"]) for m in research["members"]] == [
-        ("lead", "lead"), ("researcher", "worker")]
+        ("lead", "lead"), ("researcher", "worker"), ("citer", "citer")]
     assert all(m["write_policy"]["effective"] == "guardrail" and m["harness_mode"] == "default"
                for m in research["members"])
-    assert [m["role"] for m in cite["members"]] == ["citer"]
+    citer = research["members"][2]["delegate"]
+    assert citer["approved_kinds"] == [] and citer["approvals_allow"] == [] and citer["fetch"] is None
     # A shape the owned engine refuses is named even in read-only mode, with its typed code.
     assert "flow.delegate_verification_unavailable" in {
         r["code"] for r in row["start"]["reasons"]}
@@ -446,14 +446,16 @@ console.log(JSON.stringify({
       plan: {equivalent_command: "garuda flow run research --task go --check 'pytest -q'"}});
   })()}));
 """, {"row": row})
-    assert "delegate: lead lead → claude/opus; workers researcher → claude/sonnet, up to 4 a round, 2 rounds" \
-        in out["compact"]
+    assert ("delegate: lead lead → claude/opus; workers researcher → claude/sonnet, up to 4 a round, "
+            "2 rounds; citer citer → claude/sonnet") in out["compact"]
     assert "undefined" not in out["compact"] + out["pipeline"] + out["card"]
     assert '<span class="pill unknown">delegate step</span>' in out["pipeline"]
-    assert '<span class="pill unknown">role step</span>' in out["pipeline"]  # cite
+    assert '<span class="pill unknown">role step</span>' not in out["pipeline"]
     assert 'data-role="lead" data-part="lead"' in out["pipeline"]
     assert 'data-role="researcher" data-part="worker"' in out["pipeline"]
-    assert "runs on the host under a guardrail, not confinement" in out["pipeline"]
+    assert 'data-role="citer" data-part="citer"' in out["pipeline"]
+    assert ("runs on the host under a guardrail, not confinement: the lead's and the citer's "
+            "requests are denied") in out["pipeline"]
     assert 'data-reason="flow.delegate_verification_unavailable"' in out["start"]
     assert "Delegate steps run only from the CLI, without checks" in out["start"]
     assert "--check" not in out["start"]
@@ -475,11 +477,14 @@ async def test_a_delegate_attempt_renders_its_rounds_workers_and_lead_sessions(t
     _git(repo, "init", "-q")
     _git(repo, "commit", "-q", "--allow-empty", "-m", "base")
     flow = {"steps": [{"id": "research", "delegate": {"lead": "lead", "worker": "researcher",
-                                                      "max_workers": 2, "max_rounds": 1}}]}
+                                                      "citer": "citer", "max_workers": 2,
+                                                      "max_rounds": 1}}]}
     resolved = gy.resolve(gy.parse({"version": 1, "roles": RESEARCH_ROLES,
                                     "flows": {"research": flow}}), None)
     replies = {"research:lead-1": _tasks("eu", "us"),
-               "research:lead-2": _block("summary", "EU <b>first</b>.")}
+               "research:lead-2": _block("summary", "EU <b>first</b>."),
+               "research:citer": "no block",
+               "research:citer-repair": _block("summary", "EU <b>first</b> [1].")}
 
     async def launcher(launch):
         if launch.step_id == "research:r1-us":
@@ -494,8 +499,15 @@ async def test_a_delegate_attempt_renders_its_rounds_workers_and_lead_sessions(t
     view = read_model.flow(store, result.flow_session)
     (attempt,) = view["steps"][0]["attempts"]
     assert attempt["kind"] == "delegate" and attempt["role"] == "lead"
-    assert attempt["delegate"] == {"lead": "lead", "worker": "researcher", "max_workers": 2,
-                                   "max_rounds": 1}
+    assert attempt["delegate"] == {"lead": "lead", "worker": "researcher", "citer": "citer",
+                                   "max_workers": 2, "max_rounds": 1}
+    assert attempt["citation"] == {
+        "role": "citer", "status": "settled", "repaired": True, "reason": None,
+        "reused_from": None, "sessions": [
+            {"label": "citer", "session_id": "s-citer", "status": "invalid",
+             "reason": "flow.output_missing", "reused_from": None},
+            {"label": "citer-repair", "session_id": "s-citer-repair", "status": "settled",
+             "reason": None, "reused_from": None}]}
     assert attempt["worker_role"] == "researcher"
     assert [(w["label"], w["status"], w["reason"]) for w in attempt["rounds"][0]["workers"]] == [
         ("r1-eu", "done", None), ("r1-us", "failed", "its session failed")]
@@ -504,16 +516,36 @@ async def test_a_delegate_attempt_renders_its_rounds_workers_and_lead_sessions(t
     assert attempt["final"]["turn"] == 2
     # Recorded text is data: a reason with markup is escaped, never drawn.
     attempt["rounds"][0]["workers"][1]["reason"] = '<img src=x onerror="window.__pwned=1">'
+    attempt["rounds"][0]["workers"][0]["status"] = "toString"  # not an own key of the class table
+    attempt["citation"]["sessions"][0]["label"] = "<script>x</script>"
     out = _render(r"""console.log(JSON.stringify({html: context.flowHtml(data.flow, null, {})}));""",
                   {"flow": view})
     html = out["html"]
     assert "delegate step · lead <strong>lead</strong> · workers <strong>researcher</strong>" in html
     assert "up to 2 tasks a round, 1 round at most" in html
     assert 'data-round="1">round 1: 2 workers' in html
-    assert 'data-task="eu" data-status="done"><code>r1-eu</code>' in html
+    assert 'data-task="eu" data-status="toString"><code>r1-eu</code> <span class="chip chip-bad"' \
+        in html
     assert 'data-task="us" data-status="failed"><code>r1-us</code>' in html
     assert "&lt;img src=x onerror=&quot;window.__pwned=1&quot;&gt;" in html and "<img" not in html
     assert 'href="#/sessions/s-r1-eu"' in html and 'href="#/sessions/s-lead-1"' in html
     assert 'data-lead="lead-2"><code>lead-2</code> settled' in html
     assert "lead: summary on turn 2" in html
+    assert "delegate step · lead <strong>lead</strong> · workers <strong>researcher</strong> · " \
+        "citer <strong>citer</strong>" in html
+    assert 'citations: <span class="chip chip-on" data-chip="status"><span class="chip-k">status:' \
+        '</span> done</span> (after a repair)' in html
+    assert "&lt;script&gt;x&lt;/script&gt;" in html and "<script>" not in html
+    assert 'href="#/sessions/s-citer-repair"' in html
     assert "reviewers:" not in html and "undefined" not in html
+
+
+def test_the_read_model_tolerates_malformed_delegate_records():
+    from garuda.core import read_model
+
+    for rounds, members in ((None, None), ("x", 3), ({"a": 1}, {"b": 2}), ([1, "x"], [None, 7])):
+        attempt = read_model._delegate_attempt({"kind": "delegate", "rounds": rounds,
+                                                "members": members, "delegate": "nonsense",
+                                                "citation": "x"})
+        assert attempt["rounds"] == [] and attempt["leads"] == []
+        assert attempt["citation"] is None and attempt["delegate"]["citer"] is None

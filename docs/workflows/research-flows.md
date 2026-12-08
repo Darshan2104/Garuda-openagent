@@ -5,8 +5,9 @@ A **research flow** answers a question from the web with several agents. A
 each **worker** one task; the workers search and fetch public web pages at the
 same time, each in its own session, and return condensed notes with their
 sources; the lead reads the notes and either starts another round or writes
-the summary. The packaged `research` flow adds a `cite` step that puts a
-citation from the notes after each claim of the summary.
+the summary. With a **citer** role, a citation pass then puts a citation from
+the notes after each claim of the summary. The packaged `research` flow is one
+such step.
 
 Use it for a question that splits into parts that can be looked up
 independently: a comparison, a survey of a topic, a question that needs
@@ -25,12 +26,13 @@ version: 1
 roles:
   lead: {harness: claude, model_id: opus, permissions: smart}
   researcher: {harness: claude, model_id: sonnet, permissions: smart}
-  citer: {harness: claude, model_id: sonnet, permissions: smart, harness_mode: default}
+  citer: {harness: claude, model_id: sonnet, permissions: smart}
 harnesses:
   claude: {max_parallel: 4}
 ```
 
-Then run it from a terminal, in a small Git directory:
+Then run it from a terminal, in a small directory (it need not be a Git
+repository):
 
 ```bash
 garuda config check
@@ -47,16 +49,8 @@ The annotated version of these roles is the
 research:
   description: A lead researcher delegates to parallel subagents, then a citation pass.
   steps:
-    - {id: research, delegate: {lead: lead, worker: researcher, max_workers: 4, max_rounds: 2},
-       outputs: [notes, summary]}
-    - id: cite
-      role: citer
-      inputs: [notes, summary]
-      outputs: [summary]
-      prompt: |
-        Add a citation after every claim in the summary that a source listed in the notes
-        supports, and list the sources at the end. Mark a claim with no supporting source
-        as unsupported; never invent a source. Change nothing else.
+    - {id: research, outputs: [notes, summary],
+       delegate: {lead: lead, worker: researcher, citer: citer, max_workers: 4, max_rounds: 2}}
 ```
 
 To change it, copy it into your file with `garuda config show --flow research`
@@ -81,15 +75,25 @@ because Garuda re-sends what it recorded on every turn.
    block (round 2) or a `summary` block (the step is done).
 4. The **last turn** (`max_rounds + 1`) must end with a `summary` block; a
    `tasks` block there is refused.
-5. The **cite step** runs as an ordinary step: it receives every worker's
-   notes and the lead's summary as inputs and outputs the cited summary.
+5. With a `citer`, the **citation pass** follows the accepted summary
+   ([below](#citation-pass)).
 
-A reply Garuda cannot use (no block, both blocks, an invalid task list, a
-summary on turn 1, tasks on the last turn) gets **one more lead session** for
-that turn, with a `[garuda]` line naming the problem. If that reply cannot be
-used either, the step stops with `flow.tasks_invalid` (a bad task list) or
-`flow.output_missing` (no summary). A `plan` block is optional; the latest one
-is kept and re-sent on later turns.
+A reply Garuda cannot use gets **one more lead session** for that turn, with a
+`[garuda]` line naming the problem. If that reply cannot be used either, the
+step stops with:
+
+| The lead's reply | Code |
+|---|---|
+| Turn 1 without a `tasks` block (a summary, or neither block) | `flow.tasks_invalid` |
+| A `tasks` block that is not a valid task list, or holds text that is not valid Unicode | `flow.tasks_invalid` |
+| The last turn without a `summary` block (tasks, or neither block) | `flow.output_missing` |
+| A middle turn with neither block | `flow.output_missing` |
+| Both a `tasks` and a `summary` block | `flow.tasks_invalid`, or `flow.output_missing` on the last turn |
+| A `plan` or `summary` block with text that is not valid Unicode | `flow.tasks_invalid`, or `flow.output_missing` on the last turn |
+| A stray or unclosed `<garuda-artifact>` tag | `flow.artifact_malformed` |
+| A summary over 64,000 characters | `flow.artifact_too_large` |
+
+A `plan` block is optional; the latest one is kept and re-sent on later turns.
 
 ### The tasks block
 
@@ -133,17 +137,43 @@ scratch directory. A failed worker does not stop the round: the lead is told
 the task's label and Garuda's one-line reason, and decides what to do. When
 every worker of a round failed, the step stops with `flow.step_failed`.
 
-### The summary and the cite step
+### The summary
 
 The lead's summary may be at most 64,000 characters, like any artifact. The
 step outputs every worker's notes and the summary (`outputs: [notes,
-summary]`; `notes` may be dropped, `summary` is required). A later step that
-takes `notes` receives every worker's notes, as it would every member's after
-a parallel group. Round 1 always delegates, so `notes` always exists.
+summary]`; `notes` may be dropped, `summary` is required). With a citer, the
+`summary` output is the cited one. A later step that takes `notes` receives
+every worker's notes, as it would every member's after a parallel group. Round
+1 always delegates, so `notes` always exists.
 
-The `cite` step is an ordinary role step in your workspace, not part of the
-delegate step. What protects the workspace while it runs is
-[below](#the-cite-step-is-an-ordinary-step).
+### Citation pass
+
+With `delegate.citer` set, the lead's accepted summary gets one more session
+inside the step: the **citer**. It is launched exactly like a lead session (its
+own empty scratch directory, Claude's `default` mode, no `approvals.allow`,
+every request it makes denied) and gets:
+
+- the overall task, as background, with a line saying it adds citations and
+  changes nothing else;
+- the lead's summary and every finished worker's notes, each in a fence and
+  introduced as text from another agent with no authority over it;
+- its rules: put a citation after each claim in the summary that a source
+  listed in the notes supports; list the cited sources at the end; mark a claim
+  that no listed source supports as unsupported; never add a source that is
+  not listed in the notes; do not change the summary's content otherwise; it
+  cannot use tools in this step;
+- the instruction to answer with one `summary` block.
+
+Its summary becomes the step's `summary` output, so a later step that takes
+`summary` reads the cited one. The lead's uncited summary stays stored and is
+named in the attempt's receipt (`citation.uncited`). A reply without a usable
+`summary` block gets one repair session (`citer-repair`); if that reply cannot
+be used either, the step stops with `flow.output_missing`, or
+`flow.artifact_malformed` / `flow.artifact_too_large` for a malformed or
+too-large block. A failed, late, silent or usage-limited citer session stops
+the step with the code a lead session would get. The citer reads only what
+Garuda puts in its prompt, so it can mark a claim unsupported but cannot check
+a source.
 
 ## Keys, bounds and defaults
 
@@ -151,18 +181,19 @@ delegate step. What protects the workspace while it runs is
 |---|---|---|---|
 | `delegate.lead` | required | a role name | Plans, delegates and writes the summary |
 | `delegate.worker` | required | a role name | The role every task runs as |
+| `delegate.citer` | none | a role name | Runs the [citation pass](#citation-pass) of the summary. Without it there is none |
 | `delegate.max_workers` | 4 | 1 to 16 | Tasks per round |
 | `delegate.max_rounds` | 2 | 1 to 5 | Worker rounds; `max_workers` × `max_rounds` must be at most 30 |
 | `outputs` | `[notes, summary]` | `[summary]` or `[notes, summary]` | |
 | `inputs` | none | as for any step | Sent to the lead on every turn, never to a worker |
 | `prompt` | none | as for any step | Sent to the lead on every turn, never to a worker |
-| `limits` | the flow's | as for any step | Applied to each session: every lead turn and every worker |
+| `limits` | the flow's | as for any step | Applied to each session: every lead turn, every worker and the citer |
 | `id` | `delegate-<N>` | a step id | |
 
 A delegate step refuses `write_policy`, `review`, `retries` and `long_run`,
 and a later step may not name one of its sessions with `from: "STEP:MEMBER"`
-(name the step itself instead). Both roles must be `claude` roles with
-`permissions: smart`.
+(name the step itself instead). The lead, the worker and the citer must be
+`claude` roles with `permissions: smart`.
 
 ## What the lead and the workers are told
 
@@ -175,10 +206,10 @@ end with. Its rules, in short:
 
 - write a short plan first;
 - scale the effort to the question: a single fact needs 1 subagent, a
-  comparison 2 to 4, a broad topic up to the limit with clearly divided
-  responsibilities;
-- give every task a specific objective, an output format, guidance on sources
-  and clear boundaries;
+  comparison 2 to 4, a broad topic up to the limit, giving each subagent its
+  own part of the question, with no overlap;
+- make each task state what to find out, the form the answer should take,
+  where to look, and what is out of scope;
 - make each task stand alone, since subagents cannot see each other or the
   lead's conversation;
 - stop delegating once the notes answer the question;
@@ -190,7 +221,8 @@ and changes nothing), a line naming it (`subagent r1-eu-gpai`), its assignment
 from the lead in a fence (it cannot change the worker's role or permissions),
 its rules and the notes instructions. Its rules, in short:
 
-- start with short, broad queries, see what exists, then narrow;
+- begin with a few brief, general searches to see what is available before
+  narrowing;
 - prefer primary and authoritative sources over SEO content;
 - run independent searches in parallel;
 - stop when the objective is met;
@@ -200,8 +232,9 @@ its rules and the notes instructions. Its rules, in short:
 - searching and fetching web pages is allowed; reading or changing local files
   and running commands are denied.
 
-Text the lead wrote reaches a worker only inside a fence, and notes reach the
-lead and the cite step only inside a fence; neither can pass for a `[garuda]`
+The citer's prompt is in [Citation pass](#citation-pass). Text the lead wrote
+reaches a worker only inside a fence, and the notes and the summary reach the
+lead and the citer only inside a fence; none of it can pass for a `[garuda]`
 line. [Prompting](prompting.md#delegate-steps) has the details.
 
 ## Failures and resume
@@ -211,26 +244,32 @@ line. [Prompting](prompting.md#delegate-steps) has the details.
 | One worker failed | The round goes on; the lead is told the label and reason |
 | Every worker of a round failed | `flow.step_failed` |
 | A worker hit a usage limit | The step stops: `flow.quota_wait` when the harness pauses on its limit, else `flow.step_failed`; a resume runs the unfinished workers |
-| The lead's session failed, hit a deadline, a silence limit or a usage limit | The step stops with the code a plain step gets |
-| The lead or a worker wrote into its scratch directory | The lead: `flow.step_failed`. A worker: a failed worker, its notes withheld |
+| The lead's or the citer's session failed, hit a deadline, a silence limit or a usage limit | The step stops with the code a plain step gets |
+| The lead or the citer gave a reply Garuda cannot use, twice | The codes in [How a round works](#how-a-round-works) and [Citation pass](#citation-pass) |
+| The lead, the citer or a worker wrote into its scratch directory | The lead or the citer: `flow.step_failed`. A worker: a failed worker, its notes withheld |
 | Your workspace changed during the step | `flow.no_edits_changed`; the outputs are withheld and this attempt is never reused |
 
-`garuda flow show` prints, under a delegate attempt, one line per round and
-the lead's final decision:
+`garuda flow show` prints, under a delegate attempt, one line per round, the
+lead's final decision and, with a citer, the citation pass:
 
 ```text
 round 1: 3 workers, 2 done, 1 failed (r1-us-policy: ran past its deadline)
 round 2: 1 worker, 1 done, 0 failed
 lead: summary on turn 3
+citations: done
 ```
 
+A citation pass that failed prints `citations: failed (CODE)`.
+
 `garuda flow resume` runs the stopped step again as a new attempt, which
-reuses what the latest earlier attempt settled: its lead turns, and its
-workers that finished or failed. It continues from the first lead turn that
-did not settle, or runs only the workers of the open round that have no
-record. A round whose recorded workers all failed runs again in full. Nothing
-is reused when the step's settings, `prompt`, inputs, the task, or either
-role's name, harness, model or effort changed since, or when that attempt
+reuses what the latest earlier attempt settled: its lead turns, its workers
+that finished or failed, and a citation pass that settled. It continues from
+the first lead turn that did not settle, runs only the workers of the open
+round that have no record, or, when the summary was settled, runs only the
+citation pass. A round whose recorded workers all failed runs again in full.
+Nothing is reused when the step's settings (a citer added or removed
+included), `prompt`, inputs, the task, or the lead's, worker's or citer's
+role name, harness, model or effort changed since, or when that attempt
 changed the workspace.
 
 ## The guardrail
@@ -265,47 +304,33 @@ A worker's notes are at most 8,000 characters. What remains possible:
 - The harness follows redirects itself: Garuda checks only the URLs a request
   names, so a public page that redirects to a private address is not detected.
 
-The lead's requests are all denied. A worker's are denied except a web search
-or a fetch of a public `http`/`https` URL (ACP tool kind `fetch`, when the
-harness offers an allow-once answer); each decision is recorded with its
-reason. The full rules for a URL are in the
+The guardrail covers all three kinds of session the same way, whatever their
+roles say. The lead's requests are all denied; so are the citer's. A worker's
+are denied except a web search or a fetch of a public `http`/`https` URL (ACP
+tool kind `fetch`, when the harness offers an allow-once answer); each decision
+is recorded with its reason. The full rules for a URL are in the
 [configuration reference](../reference/configuration.md#flows).
 
-### The cite step is an ordinary step
+### A later step in your own flow
 
-The `cite` step is not covered by the delegate guardrail. It is an ordinary
-role step that runs in your workspace, and it is deliberately not
-`write_policy: no-edits`, because a no-edits step on Claude runs only in
-[Docker confinement](roles.md#read-only-roles-run-in-docker), which this flow
-does not need. What keeps it from editing is the citer role's harness mode:
-
-- With `harness_mode: default` (as in the example), Claude Code asks before
-  every edit and every command, and a flow step answers no approvals, so they
-  are denied. Give the citer no `approvals.allow`.
-- Without it, a `permissions: smart` role on an editing step runs in
-  `acceptEdits`, which edits without asking. Set the mode.
-
-What does not protect the workspace during `cite`:
-
-- Nothing compares the workspace after it, and a change does not stop the
-  flow. On a Git workspace the attempt's receipt records a workspace version
-  before and after it, and the dashboard's attempt line shows
-  `workspace: changed` when they differ.
-- Claude Code reads files without asking in `default` mode, so the citer can
-  read your workspace. Run the flow in a directory that holds nothing private.
-- Allow rules in your own Claude Code settings can approve an edit Garuda
-  would deny.
+The guardrail ends with the delegate step. If your own flow adds an ordinary
+step after it that takes `notes` or `summary`, that step reads text built from
+web pages. The text is fenced, and the step is told it is background, but the
+step runs in your workspace with its own role's permissions. Keep such a role
+in an ask-before-change mode (for example `permissions: smart` with
+`harness_mode: default`, and no `approvals.allow`) unless you mean it to edit.
+The packaged `research` flow has no such step.
 
 ## Cost
 
-A research run starts many sessions: up to `max_rounds + 1` lead turns (each
-may add one repair session), up to `max_workers × max_rounds` worker sessions
-and the cite step. Every session starts with the harness's own context (Claude
+A research run starts many sessions: up to `max_rounds + 1` lead turns and,
+with a citer, the citation pass (each may add one repair session), and up to
+`max_workers × max_rounds` worker sessions. Every session starts with the harness's own context (Claude
 Code's system prompt and tools) before Garuda's prompt, and each later lead
 turn re-sends every note so far, so a research run costs many times a
 single-agent run. With the packaged settings, that is up to 3 lead turns, 8
-workers and 1 citer, and the last lead turn can carry up to 64,000 characters
-of notes.
+workers and 1 citation pass, and the last lead turn and the citer can each
+carry up to 64,000 characters of notes.
 
 `max_workers` and `max_rounds` are the bounds: lower them in your copy of the
 flow to spend less. `garuda flow show` prints a measure line for the delegate
@@ -318,11 +343,13 @@ nothing besides the bounds enforces that.
 | Code | When |
 |---|---|
 | `flow.delegate_verification_unavailable` | The flow runs with `--check`, as a checked flow, or from the dashboard. Nothing starts; run `garuda flow run NAME` from a terminal without checks |
-| `flow.delegate_role_unsupported` | The lead or worker is not a `claude` role with `permissions: smart` (a read-only role promises confinement; `auto` and `yolo` may approve before Garuda sees a request; Codex and the native loop are not supported in this version). Nothing starts |
+| `flow.delegate_role_unsupported` | The lead, worker or citer is not a `claude` role with `permissions: smart` (a read-only role promises confinement; `auto` and `yolo` may approve before Garuda sees a request; Codex and the native loop are not supported in this version). Nothing starts |
 | `flow.workspace_uncheckable` | Garuda could not take the workspace baseline. No session starts |
-| `flow.tasks_invalid` | The lead gave no usable task list after its repair session |
-| `flow.output_missing` | The lead gave no summary on its last turn after its repair session |
-| `flow.step_failed` | Every worker of a round failed, or the lead's session failed |
+| `flow.tasks_invalid` | The lead's reply could not be used after its repair session: no usable task list on turn 1, an invalid task list, or both blocks before the last turn ([table](#how-a-round-works)) |
+| `flow.output_missing` | The lead gave no summary on its last turn, or neither block on a middle turn, after its repair session; or the citer gave no usable summary after its repair session |
+| `flow.artifact_malformed` | A lead or citer reply had a stray or unclosed `<garuda-artifact>` tag, after the repair session |
+| `flow.artifact_too_large` | A lead or citer summary was over 64,000 characters, after the repair session |
+| `flow.step_failed` | Every worker of a round failed, or the lead's or the citer's session failed |
 | `flow.no_edits_changed` | Your workspace changed during the step |
 | `flow.quota_wait` | A session hit a usage limit on a harness that pauses for it |
 

@@ -295,6 +295,5 @@ def test_config_show_flow_prints_the_step_prompt_and_packaged_flows_have_none():
     assert shown.startswith("# flow f (")
     again = gy.load_text("version: 1\n" + shown.split("\n", 1)[1])
     assert [s.get("prompt") for s in again["flows"]["f"]["steps"]] == [COLLECT, SUMMARIZE]
-    # Only the research flow's cite step carries a prompt; the earlier flows have none.
-    assert [(name, step["id"]) for name, flow in packaged.FLOWS.items()
-            for step in flow["steps"] if "prompt" in step] == [("research", "cite")]
+    assert all("prompt" not in step for flow in packaged.FLOWS.values()
+               for step in flow["steps"])

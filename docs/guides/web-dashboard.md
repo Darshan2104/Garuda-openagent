@@ -467,8 +467,9 @@ always work. A flow with parallel groups stays CLI-only: its reason says
 packaged `research` flow, stays CLI-only the same way: its reason says
 "Delegate steps run only from the CLI, without checks" with the command without
 its `--check` arguments. Its card and pipeline label the step a delegate step
-and name its lead and worker roles; a session page shows each delegate attempt's
-rounds, every worker's task, status and reason, and the lead's sessions. A flow whose steps set `retries` starts here
+and name its lead, worker and citer roles; a session page shows each delegate attempt's
+rounds, every worker's task, status and reason, the lead's sessions and the
+citation pass. A flow whose steps set `retries` starts here
 unless checks would run; then its reason says "A flow with checks cannot retry
 steps — remove the checks, or start it from the CLI without checks", with that
 command without its `--check` arguments.

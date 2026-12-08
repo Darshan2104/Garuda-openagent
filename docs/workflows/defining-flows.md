@@ -238,17 +238,17 @@ receives every member's artifact, each labelled with its member
 ```yaml
 steps:
   - id: research
-    delegate: {lead: lead, worker: researcher, max_workers: 4, max_rounds: 2}
+    delegate: {lead: lead, worker: researcher, citer: citer, max_workers: 4, max_rounds: 2}
     outputs: [notes, summary]
-  - {id: cite, role: citer, inputs: [notes, summary], outputs: [summary]}
 ```
 
 A delegate step is for web research. Its **lead** role writes a list of 1 to
 `max_workers` tasks; Garuda runs one **worker** session per task in parallel,
 each returning `notes`; the lead then starts another round or writes the
-`summary`, for at most `max_rounds` worker rounds. A later step that takes
-`notes` receives every worker's notes. The packaged `research` flow is this
-shape.
+`summary`, for at most `max_rounds` worker rounds. With the optional **citer**
+role, one more session adds citations from the notes to the summary, and the
+cited summary is the step's `summary`. A later step that takes `notes`
+receives every worker's notes. The packaged `research` flow is this step.
 
 `max_workers` is 1 to 16 (default 4), `max_rounds` 1 to 5 (default 2), and
 their product at most 30. `outputs` is `[notes, summary]` (the default) or
@@ -258,14 +258,20 @@ or `long_run`, and a later step cannot name one of its sessions with
 `from: "STEP:MEMBER"`.
 
 Its sessions run on the host, not in Docker, each in an empty scratch
-directory under a guardrail: the lead's requests are denied, a worker may
-only search the web and fetch public pages, and your workspace must be
-unchanged afterwards. Both roles must be `claude` roles with
-`permissions: smart` (`flow.delegate_role_unsupported`). A checked flow and a
+directory under a guardrail: the lead's and the citer's requests are denied,
+a worker may only search the web and fetch public pages, and your workspace
+must be unchanged afterwards. The lead, worker and citer must be `claude` roles
+with `permissions: smart` (`flow.delegate_role_unsupported`). A checked flow and a
 dashboard start refuse a delegate step
 (`flow.delegate_verification_unavailable`). How a round works, what each
 session is told, the guardrail's limits and the cost are in
 [Research flows](research-flows.md).
+
+A later ordinary step that takes `notes` or `summary` from a delegate step
+reads text built from web pages. It arrives fenced, but that step runs in your
+workspace with its own role's permissions, outside the guardrail: keep such a
+role in an ask-before-change mode (`permissions: smart` with
+`harness_mode: default`, no `approvals.allow`) unless you mean it to edit.
 
 ## Retries
 

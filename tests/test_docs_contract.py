@@ -403,16 +403,20 @@ def test_diagram_link_to_missing_page_fails(tmp_path):
 # --- research flows (#1001): the page states what the code does ------------------------------
 
 RESEARCH_PAGE = REPO_ROOT / "docs" / "workflows" / "research-flows.md"
+#: The distribution name in pyproject.toml.
+GARUDA_DISTRIBUTION = "garuda-openagent"
 
 
 def _needs_garuda():
-    """Skip in the dependency-free docs job (only pytest installed); the main test job,
-    which installs Garuda, runs these checks against the code."""
-    pytest.importorskip("yaml", reason="needs Garuda's dependencies; the test job runs it")
+    """Skip in the dependency-free docs job, where Garuda is not installed (only pytest
+    is); the main test job installs it and runs these checks against the code. An
+    ImportError from inside an installed Garuda is a failure, never a skip."""
+    from importlib import metadata
+
     try:
-        import garuda.flows.delegate  # noqa: F401
-    except ImportError as exc:  # pragma: no cover - the docs job only
-        pytest.skip(f"needs Garuda's dependencies ({exc}); the test job runs it")
+        metadata.distribution(GARUDA_DISTRIBUTION)
+    except metadata.PackageNotFoundError:
+        pytest.skip("Garuda is not installed here (the docs job); the test job runs it")
 
 
 def _between(text, start, end):
@@ -440,7 +444,8 @@ def test_research_page_shows_the_packaged_flow_exactly():
     shown = gy.load_text("version: 1\nflows:\n" + "\n".join(
         "  " + line if line else line for line in block.splitlines()))["flows"]["research"]
     assert shown == packaged.FLOWS["research"]
-    assert yaml.safe_load(block)["research"]["steps"][1]["role"] == "citer"
+    (step,) = yaml.safe_load(block)["research"]["steps"]
+    assert step["delegate"]["citer"] == "citer"
 
 
 def test_research_page_guardrail_matches_the_configuration_reference_word_for_word():
@@ -471,16 +476,29 @@ def test_research_page_numbers_and_codes_come_from_the_code():
     assert delegate.FORCED_MODES == {"claude": "default"} and delegate.WORKER_KINDS == ("fetch",)
     for code in (delegate.ROLE_STOP, delegate.TASKS_STOP, delegate.OUTPUT_STOP,
                  delegate.UNCHECKABLE_STOP, "flow.delegate_verification_unavailable",
-                 "flow.no_edits_changed", "flow.step_failed", "flow.quota_wait"):
+                 "flow.no_edits_changed", "flow.step_failed", "flow.quota_wait",
+                 "flow.artifact_too_large", "flow.artifact_malformed"):
         assert f"`{code}`" in text, code
     # The rules the page summarizes are the ones Garuda sends.
     for rule in ("a single fact needs 1 subagent", "a comparison 2 to 4",
+                 "its own part of the question, with no overlap",
+                 "what to find out, the form the answer should take, where to look, and what "
+                 "is out of scope",
                  "Stop delegating once the notes answer the question"):
         assert rule.lower() in prompting.LEAD_RULES.lower() and rule.lower() in flat.lower(), rule
-    for rule in ("short, broad queries", "primary and authoritative sources",
+    for rule in ("a few brief, general searches to see what is available before narrowing",
+                 "primary and authoritative sources",
                  "Run independent searches in parallel", "about 1,200 words",
                  "never invent a source"):
         assert rule.lower() in prompting.WORKER_RULES.lower() and rule.lower() in flat.lower(), rule
+    for rule in ("Put a citation after each claim in the summary that a source listed in the "
+                 "notes supports", "Mark a claim that no listed source supports as unsupported",
+                 "Never add a source that is not listed in the notes"):
+        assert rule.lower() in prompting.CITER_RULES.lower() and rule.lower() in flat.lower(), rule
+    # The plan's wording, close to the source post, is gone from the page.
+    for phrase in ("short, broad queries", "clearly divided responsibilities",
+                   "specific objective, an output format"):
+        assert phrase not in flat, phrase
 
 
 def test_research_page_credits_the_source_design_once():

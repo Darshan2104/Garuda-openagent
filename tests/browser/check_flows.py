@@ -247,6 +247,7 @@ def main() -> None:
         dig = page.locator('[data-flow="dig"]')
         check("a delegate step names its lead and workers",
               "delegate: lead scout → native/scout/model; workers reviewer → native/reviewer/model" in dig.inner_text()
+              and "citer planner → native/planner/model" in dig.inner_text()
               and "undefined" not in dig.inner_text(), dig.inner_text())
         check("a delegate flow is copy-only with its typed reason",
               dig.locator('[data-start="copy-only"] [data-reason="flow.delegate_verification_unavailable"]').count() == 1)
@@ -313,7 +314,8 @@ def main() -> None:
         step = page.locator('#flow-pipeline [data-step="research"]')
         check("a delegate step is labelled as one", "delegate step" in step.inner_text()
               and step.locator('tr[data-part="lead"]').count() == 1
-              and step.locator('tr[data-part="worker"]').count() == 1, step.inner_text())
+              and step.locator('tr[data-part="worker"]').count() == 1
+              and step.locator('tr[data-part="citer"]').count() == 1, step.inner_text())
         page.locator('[data-field="goal"]').fill(TASK)
         page.locator("#flow-preview-button").click()
         expect(page.locator("#flow-command")).to_be_visible(timeout=20_000)

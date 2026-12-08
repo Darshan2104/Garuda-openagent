@@ -214,27 +214,27 @@ def test_python_sdk_example_runs_on_the_fake_harness(tmp_path, monkeypatch):
 
 async def test_research_example_roles_run_the_packaged_research_flow(tmp_path):
     """The example's roles qualify for the packaged ``research`` flow's delegate step
-    (claude, ``permissions: smart``), run it end to end through the flow engine with a
-    scripted launcher (no harness, no model), and ``flow show``'s round lines are the
-    ones the README quotes. The citer's ordinary step runs in ``default`` mode."""
+    (claude, ``permissions: smart``, the citer included), run it end to end through the
+    flow engine with a scripted launcher (no harness, no model) in a plain directory that
+    is not a Git repository (as the README sets up), and ``flow show``'s lines are the
+    ones the README quotes."""
     from garuda.core.sessions import SessionStore
     from garuda.flows import delegate, packaged
     from garuda.flows.engine import FlowRunner, StepResult
-    from tests.test_flow_delegate import _block, _git, _notes, _task, _tasks
+    from tests.test_flow_delegate import _block, _notes, _task, _tasks
 
     folder = EXAMPLES / "research-flow"
     doc = gy.load_text((folder / "garuda.yaml").read_text(encoding="utf-8"))
     resolved = gy.resolve(doc)
     flow = packaged.FLOWS["research"]
     assert packaged.missing_roles(flow, resolved) == []
-    repo = tmp_path / "research"
-    repo.mkdir()
-    _git(repo, "init", "-q")
-    _git(repo, "commit", "-q", "--allow-empty", "-m", "start")
+    workspace = tmp_path / "research"
+    workspace.mkdir()  # no `git init`: the README needs none
     table = {"research:lead-1": _tasks("eu", "us"),
              "research:lead-2": _block("tasks", json.dumps([_task("uk")])),
              "research:lead-3": _block("summary", "EU and US differ; the UK follows the EU."),
-             "cite": _block("summary", "EU and US differ [1]. Sources: [1] https://example.org")}
+             "research:citer": _block("summary",
+                                      "EU and US differ [1]. Sources: [1] https://example.org")}
     launches = []
 
     async def launcher(launch):
@@ -244,24 +244,26 @@ async def test_research_example_roles_run_the_packaged_research_flow(tmp_path):
         assert reply is not None, launch.step_id
         return StepResult(f"s-{len(launches)}", True, reply)
 
-    runner = FlowRunner(SessionStore(), repo, "research", flow, resolved,
+    runner = FlowRunner(SessionStore(), workspace, "research", flow, resolved,
                         task="Compare EU and US AI rules", launcher=launcher)
     result = await runner.run()
     assert result.completed, result.stopped
     by_id = {launch.step_id: launch for launch in launches}
-    lead, worker, cite = by_id["research:lead-1"], by_id["research:r1-eu"], by_id["cite"]
-    assert (lead.role_plan.model_id, worker.role_plan.model_id) == ("opus", "sonnet")
-    assert lead.harness_mode == worker.harness_mode == "default"
-    assert worker.approve_kinds == ("fetch",) and lead.approve_kinds == ()
-    # The cite step is an ordinary step in the workspace; the role's mode keeps it asking.
-    assert cite.role_plan.harness_mode == "default" and cite.role_plan.approvals_allow == ()
-    assert cite.no_edits is False and Path(cite.workspace).resolve() == repo.resolve()
-    assert "| notes of r2-uk" in cite.prompt and "never invent a source" in cite.prompt
-    receipt = [r for r in result.receipts if r["step"] == "research"][-1]
+    lead, worker = by_id["research:lead-1"], by_id["research:r1-eu"]
+    citer = by_id["research:citer"]
+    assert (lead.role_plan.model_id, worker.role_plan.model_id, citer.role_plan.model_id) == (
+        "opus", "sonnet", "sonnet")
+    assert lead.harness_mode == worker.harness_mode == citer.harness_mode == "default"
+    assert worker.approve_kinds == ("fetch",) and lead.approve_kinds == citer.approve_kinds == ()
+    # Every session, the citer's included, runs in its own scratch directory, not the workspace.
+    assert all(Path(launch.workspace).parent.name == "research-1" for launch in launches)
+    assert os.listdir(workspace) == []
+    (receipt,) = result.receipts
     lines = delegate.round_lines(receipt)
     assert lines == ["round 1: 2 workers, 2 done, 0 failed", "round 2: 1 worker, 1 done, 0 failed",
-                     "lead: summary on turn 3"]
+                     "lead: summary on turn 3", "citations: done"]
     readme = (folder / "README.md").read_text(encoding="utf-8")
     assert "\n".join(lines) in readme
+    assert "git init" not in readme and "git commit" not in readme
     assert "max_parallel: 4" in (folder / "garuda.yaml").read_text(encoding="utf-8")
     assert resolved.config["harnesses"]["claude"]["max_parallel"] == 4

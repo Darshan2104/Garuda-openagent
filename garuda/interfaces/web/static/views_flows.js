@@ -73,10 +73,12 @@ function flowDelegateText(step) {
   var d = step.delegate || {};
   var lead = (step.members || []).filter(function (m) { return flowDelegatePart(m) === "lead"; })[0];
   var worker = (step.members || []).filter(function (m) { return flowDelegatePart(m) === "worker"; })[0];
+  var citer = (step.members || []).filter(function (m) { return flowDelegatePart(m) === "citer"; })[0];
   return "delegate: lead " + (lead ? flowMemberText(lead) : (d.lead || "unknown")) + "; workers " +
     (worker ? flowMemberText(worker) : (d.worker || "unknown")) +
     (typeof d.max_workers === "number" ? ", up to " + d.max_workers + " a round" : "") +
-    (typeof d.max_rounds === "number" ? ", " + d.max_rounds + " round" + (d.max_rounds === 1 ? "" : "s") : "");
+    (typeof d.max_rounds === "number" ? ", " + d.max_rounds + " round" + (d.max_rounds === 1 ? "" : "s") : "") +
+    (citer || d.citer ? "; citer " + (citer ? flowMemberText(citer) : d.citer) : "");
 }
 
 var FLOW_STEP_KIND = { parallel: "parallel group", delegate: "delegate step", role: "role step" };
@@ -268,7 +270,8 @@ function flowPipelineHtml(pipeline) {
         flowMembersHtml(step.members) +
         '<dl class="pipe-detail">' +
         (step.kind === "delegate" ? "<dt>Delegate</dt><dd>" + esc(flowDelegateText(step)) +
-          " · runs on the host under a guardrail, not confinement: the lead's requests are denied, a worker's public web fetches are approved</dd>" : "") +
+          " · runs on the host under a guardrail, not confinement: the lead's" + (step.delegate && step.delegate.citer ? " and the citer's" : "") +
+          " requests are denied, a worker's public web fetches are approved</dd>" : "") +
         "<dt>Inputs</dt><dd>" + ((step.inputs || []).length ? step.inputs.map(function (i) { return esc(flowInputText(i)); }).join(", ") : "none") + "</dd>" +
         "<dt>Outputs</dt><dd>" + ((step.outputs || []).length ? step.outputs.map(esc).join(", ") : "none") + "</dd>" +
         (step.review ? "<dt>Review</dt><dd>by " + esc(step.review.by) + ", up to " + esc(step.review.max_rounds) + " more round" +

@@ -24,10 +24,17 @@ depends on a session's own context.
   worker that fails is reported to the lead by task id with Garuda's one-line
   reason; when every worker of a round failed the step stops
   (``flow.step_failed``).
+* With a ``citer`` role, the lead's accepted summary then gets one **citation
+  pass**: a citer session, launched like a lead session (nothing approved),
+  reads the summary and every worker's notes (fenced) and returns the cited
+  ``summary``, which becomes the step's ``summary`` output; the lead's uncited
+  summary stays stored and named in the receipt's ``citation`` block. A reply
+  Garuda cannot use gets one repair session, then ``flow.output_missing`` (or
+  the artifact code of a malformed or too-large block).
 * A usage limit in any session stops the step with the code a plain step
   gets (``flow.quota_wait`` for a pausing harness, else ``flow.step_failed``);
-  a lead's deadline or silence stop is the step's; a worker's is a failed
-  worker.
+  a lead's or the citer's deadline or silence stop is the step's; a worker's
+  is a failed worker.
 
 **The guardrail, not confinement.** Every session launches with
 ``no_edits=False`` and no lease capability, in its own empty scratch directory
@@ -41,10 +48,11 @@ offered and the ask is a search or a public http(s) URL
 compared before and after the whole step (``flow.no_edits_changed`` withholds
 the outputs; no baseline refuses before any session,
 ``flow.workspace_uncheckable``), and each scratch directory must still be empty
-afterwards. Tools the harness runs without asking, allow rules in the user's own
-harness settings, writes elsewhere on the host and a web page steering a worker
-remain possible: this is a guardrail, never a sandbox. Only ``claude`` roles
-with ``permissions: smart`` may lead or work (``flow.delegate_role_unsupported``).
+afterwards. The citer's requests are all denied, as the lead's are. Tools the
+harness runs without asking, allow rules in the user's own harness settings,
+writes elsewhere on the host and a web page steering a worker remain possible:
+this is a guardrail, never a sandbox. Only ``claude`` roles with
+``permissions: smart`` may lead, work or cite (``flow.delegate_role_unsupported``).
 No reply a model writes can leave the attempt unsettled: from receiving a reply to
 appending its progress record, any exception (never a cancellation) ends in an
 invalid reply, a failed worker or a settled ``flow.step_failed``; text that is not
@@ -58,9 +66,9 @@ settled worker, after a ``start`` record naming the attempt's context (the
 delegate settings, step prompt, task and input digests). A new attempt
 (``flow resume`` after a stopped attempt) reads the latest earlier attempt's
 progress, which holds its whole chain, and only when its context is the same:
-settled lead turns and workers are reused, so
-it continues from the first unsettled lead turn or runs only the workers of
-the open round that have no record. A round whose recorded workers all failed
+settled lead turns, workers and a settled citation pass are reused, so
+it continues from the first unsettled lead turn, runs only the workers of
+the open round that have no record, or runs only the citation pass. A round whose recorded workers all failed
 runs again in full. An attempt whose workspace check failed is withdrawn and
 never reused. The ``tasks`` block is not an artifact type
 (:func:`garuda.flows.artifacts.store` refuses it): tasks live, redacted, in
@@ -191,13 +199,15 @@ def _unsupported(plan, spec: dict) -> str | None:
 
 
 def session_plans(runner, step: dict):
-    """The lead's and the worker's role plans as their sessions run: the harness's
-    ask-before-change mode forced and no ``approvals.allow``. Refuses a role a
-    delegate step cannot use (``flow.delegate_role_unsupported``)."""
+    """The lead's, the worker's and the citer's (``None`` without one) role plans as
+    their sessions run: the harness's ask-before-change mode forced and no
+    ``approvals.allow``. Refuses a role a delegate step cannot use
+    (``flow.delegate_role_unsupported``)."""
     from garuda.runtime.roles import RoleRefused, harness_mode
 
     plans = []
-    for key in ("lead", "worker"):
+    keys = ("lead", "worker") + (("citer",) if step["delegate"].get("citer") else ())
+    for key in keys:
         role = step["delegate"][key]
         plan = runner._role_plan(role, step=step["id"])
         spec = runner.resolved.config.get("roles", {}).get(role, {})
@@ -210,7 +220,7 @@ def session_plans(runner, step: dict):
         except RoleRefused as exc:
             raise _stopped(ROLE_STOP, f"the {key} role {role}: {exc}", step["id"]) from exc
         plans.append(forced)
-    return plans[0], plans[1]
+    return plans[0], plans[1], (plans[2] if len(plans) > 2 else None)
 
 
 def tasks_block_limit(max_workers: int) -> int:
@@ -325,7 +335,7 @@ class _Delegate:
         self.done = done
         self.attempt = attempt
         self.settings = dict(step["delegate"])
-        self.lead_plan, self.worker_plan = plans
+        self.lead_plan, self.worker_plan, self.citer_plan = plans
         self.max_turns = self.settings["max_rounds"] + 1
         self.limits = step_limits(runner.flow, step)
         self.progress = progress_path(runner.dir, step["id"], attempt)
@@ -348,9 +358,12 @@ class _Delegate:
         self.final: dict | None = None
         self.summary_ref: dict | None = None
         self.limit_cause: dict | None = None
+        #: The citation pass (a citer is set): its record for the receipt.
+        self.citation: dict | None = None
         # Earlier attempts' settled records, reused while this attempt follows them.
         self.reuse_leads: dict[int, dict] = {}
         self.reuse_workers: dict[tuple[int, str], dict] = {}
+        self.reuse_citer: dict | None = None
         self.reusing = True
 
     # -- records -----------------------------------------------------------------------
@@ -361,7 +374,8 @@ class _Delegate:
         return "sha256:" + hashlib.sha256(json.dumps({
             "delegate": self.settings, "prompt": self.step.get("prompt"),
             "roles": [[plan.role, plan.runtime_id, plan.model_id, plan.effort]
-                      for plan in (self.lead_plan, self.worker_plan)],
+                      for plan in (self.lead_plan, self.worker_plan, self.citer_plan)
+                      if plan is not None],
             "task": self.runner.task,
             "inputs": [[ref.type, ref.digest] for ref, _ in self.inputs]},
             sort_keys=True).encode("utf-8")).hexdigest()
@@ -386,6 +400,9 @@ class _Delegate:
                 elif row.get("event") == "worker" and row.get("status") in ("done", "failed") \
                         and type(row.get("round")) is int and isinstance(row.get("task"), str):
                     self.reuse_workers[(row["round"], row["task"])] = row
+                elif row.get("event") == "citer" and row.get("status") == "settled" \
+                        and isinstance(row.get("summary"), dict):
+                    self.reuse_citer = row
 
     def record(self, entry: dict) -> None:
         from garuda.flows.engine import _append, _now
@@ -863,6 +880,166 @@ class _Delegate:
                             {"code": "delegate.workers_failed", "detail": detail[:500]})
         return None
 
+    # -- the citation pass -------------------------------------------------------------
+
+    def citer_prompt(self, summary_ref: dict, note: str | None) -> str:
+        notes = [(w["label"], self._load(w["output"])) for w in self.workers
+                 if w["status"] == "done"]
+        return prompting.assemble_citer(
+            task=self.runner.task, flow=self.runner.name, step=self.step,
+            role=self.citer_plan.role, summary=self._load(summary_ref), notes=notes, note=note)
+
+    @staticmethod
+    def parse_citer(reply: str) -> tuple[str | None, tuple[str, str] | None]:
+        """The citer's summary, or ``(code, problem)`` in Garuda's words."""
+        try:
+            found = art.extract(reply)
+        except art.ArtifactError as exc:
+            return None, (exc.code, "its artifact blocks are malformed (a stray or unclosed "
+                          "<garuda-artifact> tag)")
+        summary = found.get("summary")
+        if summary is None:
+            return None, (OUTPUT_STOP, "it has no summary block")
+        if not _encodable(summary):
+            return None, (OUTPUT_STOP, "its summary block has text that is not valid Unicode "
+                          "(a lone surrogate)")
+        size = len(summary) if len(summary) > 4 * art.MAX_ARTIFACT_CHARS \
+            else len(redact_text(summary)[0])
+        if size > art.MAX_ARTIFACT_CHARS:
+            return None, ("flow.artifact_too_large", f"its summary block is {size} "
+                          f"characters (at most {art.MAX_ARTIFACT_CHARS})")
+        return summary, None
+
+    def _citation(self, uncited: dict, status: str, sessions: list, *, repaired: bool = False,
+                  reason: str | None = None, summary: dict | None = None,
+                  reused: int | None = None) -> dict:
+        self.citation = {"role": self.citer_plan.role, "session_ids": list(sessions),
+                         "status": status, "repaired": repaired, "reason": reason,
+                         "uncited": uncited, "summary": summary,
+                         **({"reused_from": reused} if reused is not None else {})}
+        return self.citation
+
+    async def cite(self):
+        """Run (or reuse) the citation pass of the accepted summary: a stop or None. On
+        success the cited summary replaces the lead's as the step's summary output."""
+        step_id = self.step["id"]
+        uncited = self.summary_ref
+        reused = self.reuse_citer if self.reusing else None
+        if reused is not None:
+            reused = self._copy(reused)
+            await self._record_settled(reused)
+            sessions = reused.get("session_ids") or []
+            self._member("citer", self.citer_plan, None, status="settled",
+                         reused=reused.get("attempt"), session_id=(sessions or [None])[-1],
+                         outputs=[reused["summary"]])
+            self._citation(uncited, "settled", sessions, repaired=bool(reused.get("repaired")),
+                           summary=reused["summary"], reused=reused.get("attempt"))
+            self.summary_ref = reused["summary"]
+            return None
+        self.reusing = False
+        note, sessions = None, []
+        for tries in (0, 1):
+            label = "citer" + ("-repair" if tries else "")
+            try:
+                prompt = self.citer_prompt(uncited, note)
+            except Exception as exc:  # noqa: BLE001 - recorded text never unsettles the step
+                _reraise_cancellation()
+                code = exc.code if isinstance(exc, art.ArtifactError) else "flow.step_failed"
+                await self._citer_settled("failed", sessions, uncited, reason=code,
+                                          repaired=bool(tries))
+                return _stopped(code, f"the prompt for the citation pass of step {step_id} "
+                                f"could not be built ({type(exc).__name__})", step_id)
+            outcome, wrote = await self.session(label, self.citer_plan, prompt, approve=())
+            sessions.append(outcome.session_id)
+            try:
+                handled = await self._citer_reply(tries, label, outcome, wrote, sessions,
+                                                  uncited)
+            except Exception as exc:  # noqa: BLE001 - a citer's reply never unsettles the step
+                _reraise_cancellation()
+                await self._citer_settled("failed", sessions, uncited,
+                                          reason="flow.step_failed", repaired=bool(tries))
+                return _stopped("flow.step_failed", "Garuda could not handle the reply of the "
+                                f"citation pass of step {step_id} ({type(exc).__name__})",
+                                step_id)
+            if handled[0] == "done":
+                return handled[1]
+            note = handled[1]
+        raise AssertionError("the repair session always settles the citation pass")
+
+    async def _citer_settled(self, status: str, sessions: list, uncited: dict, *,
+                             reason: str | None = None, repaired: bool = False,
+                             summary: dict | None = None) -> None:
+        self._citation(uncited, status, sessions, repaired=repaired, reason=reason,
+                       summary=summary)
+        await self._record_settled({"event": "citer", "attempt": self.attempt,
+                                    "status": status, "session_ids": list(sessions),
+                                    "repaired": repaired, "reason": reason, "summary": summary})
+
+    async def _citer_reply(self, tries: int, label: str, outcome, wrote: bool, sessions: list,
+                           uncited: dict):
+        """One citer session's reply: ``("done", stop_or_None)`` or ``("repair", note)``."""
+        from garuda.flows.engine import _failed, _liveness_stop, _settled_sync
+
+        step_id = self.step["id"]
+        repaired = bool(tries)
+        what = f"the citation pass of step {step_id}"
+        stop = None
+        if not outcome.success:
+            cause = await self._cause(outcome)
+            if outcome.refusal is not None:
+                stop = _stopped(outcome.refusal["code"], outcome.refusal["message"], step_id)
+                stop.settled_refusal = True
+            elif outcome.quota_wait or self.runner._limit_pause(self.citer_plan, cause):
+                stop = _stopped("flow.quota_wait", _failed(what, outcome, cause), step_id,
+                                cause)
+            else:
+                stop = _liveness_stop(what, outcome, self.limits, step_id, cause,
+                                      self.runner._resume_hint()) \
+                    or _stopped("flow.step_failed", _failed(what, outcome, cause), step_id,
+                                cause)
+        elif wrote:
+            stop = _stopped("flow.step_failed", f"{what} wrote to its scratch directory; "
+                            "its reply is withheld", step_id)
+        if stop is not None:
+            self._member(label, self.citer_plan, outcome, status="failed", reason=stop.code)
+            await self._citer_settled("failed", sessions, uncited, reason=stop.code,
+                                      repaired=repaired)
+            return "done", stop
+        try:
+            summary, problem = self.parse_citer(outcome.output)
+        except Exception:  # noqa: BLE001 - the citer's reply never escapes the step
+            _reraise_cancellation()
+            summary, problem = None, (OUTPUT_STOP, "it could not be read")
+        if problem is not None:
+            self._member(label, self.citer_plan, outcome, status="invalid", reason=problem[0])
+            if tries:
+                await self._citer_settled("invalid", sessions, uncited, reason=problem[0],
+                                          repaired=True)
+                return "done", _stopped(problem[0], f"the citation pass of step {step_id} could "
+                                        f"not be used after one repair: {problem[1]}", step_id)
+            return "repair", (f"[garuda] Your last reply could not be used: {problem[1]}. "
+                              "Reply again in full, ending with the summary block.")
+        member = self._member(label, self.citer_plan, outcome, status="settled")
+        try:
+            ref = (await _settled_sync(
+                art.store, self.runner.dir, type="summary", content=summary,
+                step=f"{step_id}-citer", session_id=outcome.session_id, attempt=self.attempt,
+                workspace_version=self.version)).to_dict()
+        except art.ArtifactError as exc:
+            await self._citer_settled("failed", sessions, uncited, reason=exc.code,
+                                      repaired=repaired)
+            return "done", _stopped(exc.code, str(exc), step_id)
+        except Exception as exc:  # noqa: BLE001 - settled as a failed step, never unsettled
+            _reraise_cancellation()
+            await self._citer_settled("failed", sessions, uncited, reason="flow.step_failed",
+                                      repaired=repaired)
+            return "done", _stopped("flow.step_failed", "the cited summary could not be stored "
+                                    f"({type(exc).__name__})", step_id)
+        member["outputs"] = [ref]
+        await self._citer_settled("settled", sessions, uncited, repaired=repaired, summary=ref)
+        self.summary_ref = ref
+        return "done", None
+
     # -- the attempt -------------------------------------------------------------------
 
     async def run(self):
@@ -880,6 +1057,8 @@ class _Delegate:
                               "repaired": bool(lead.get("repaired")),
                               **({"reused_from": lead["reused_from"]}
                                  if lead.get("reused_from") is not None else {})}
+                if self.citer_plan is not None:
+                    return await self.cite()
                 return None
             stop = await self.run_round(turn, lead)
             if stop is not None:
@@ -965,6 +1144,8 @@ async def run_delegate(runner, step: dict, done: list[dict], lease, *, attempt: 
         "success": stop is None, "inputs": [ref.to_dict() for ref, _ in run.inputs],
         "workspace_version_before": version_before, "recorded_at": _now(),
         "role_plan": lead_record, "worker_role_plan": run.worker_plan.record(),
+        **({"citer_role_plan": run.citer_plan.record(), "citation": run.citation}
+           if run.citer_plan is not None else {}),
         "rounds": run.rounds, "final": run.final, "members": run.members,
         "outputs": outputs, "no_edits": check.record(), "source_check": check.record(),
         "progress": f"progress/{run.progress.name}",
@@ -1012,4 +1193,11 @@ def round_lines(receipt: dict) -> list[str]:
                      + (" (after a repair)" if final.get("repaired") else ""))
     elif receipt.get("status") == "stopped":
         lines.append(f"lead: no summary ({(receipt.get('stop') or {}).get('code')})")
+    citation = receipt.get("citation")
+    if isinstance(citation, dict):
+        if citation.get("status") == "settled":
+            lines.append("citations: done" + (" (after a repair)" if citation.get("repaired")
+                                              else ""))
+        else:
+            lines.append(f"citations: failed ({citation.get('reason')})")
     return lines

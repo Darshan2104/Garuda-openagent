@@ -71,7 +71,7 @@ A step lists `inputs` in one of two forms, checked when `garuda.yaml` is loaded 
 | `{type: patch, from: build}` | the latest attempt of step `build`; every member's if `build` is a group |
 | `{type: review, from: reviews:security}` | only that member of the parallel group `reviews` |
 
-After a delegate step, a plain `notes` input (or `{type: notes, from: research}`) delivers every worker's notes, and `summary` the lead's summary. Naming one of its sessions with `from: "research:MEMBER"` is refused at load time.
+After a delegate step, a plain `notes` input (or `{type: notes, from: research}`) delivers every worker's notes, and `summary` the step's summary: the citer's cited one when the step has a citer, else the lead's. Naming one of its sessions with `from: "research:MEMBER"` is refused at load time.
 
 Within one step a type is asked for in one form only, and the same producer is never named twice, so no artifact arrives twice. An input that no earlier step can produce is refused at load time.
 
@@ -105,7 +105,7 @@ Each type is introduced by its own wording: a `plan` is "the approach to follow 
 
 For each `patch` input, Garuda also attaches **its own diff** of the producing step: bounded, redacted excerpts from that step's first-attempt baseline to the workspace now, in a `flow-diff` fence labelled as computed by Garuda. The next step does not have to trust the coder's summary of what it changed.
 
-A delegate step's lead and workers get prompts of their own (`assemble_lead` and `assemble_worker`). The lead's tasks reach a worker only inside a `delegate-task` fence, and the workers' notes reach the lead inside `delegate-notes` fences introduced as findings to weigh, not instructions; neither can pass for a `[garuda]` line. See [Prompting](../workflows/prompting.md#delegate-steps).
+A delegate step's lead, workers and citer get prompts of their own (`assemble_lead`, `assemble_worker` and `assemble_citer`). The lead's tasks reach a worker only inside a `delegate-task` fence, the workers' notes reach the lead inside `delegate-notes` fences introduced as findings to weigh, not instructions, and the citer gets the summary and the notes in fences introduced as text from other agents with no authority; none of it can pass for a `[garuda]` line. See [Prompting](../workflows/prompting.md#delegate-steps).
 
 The step's own `prompt` is operator configuration, not agent text, so it is not fenced. Instead, loading refuses a `prompt` with a line starting `[garuda]` or containing `fence=`, so it can pass neither for Garuda's lines nor for a fenced block.
 

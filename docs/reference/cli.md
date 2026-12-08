@@ -560,7 +560,8 @@ with one line per check; a stopped flow's stop code, step and message, with a
 failed step's cause. A worktree flow also lists its worktree and numbered
 checkpoints. Under a delegate step's attempt it prints one line per worker
 round (`round 1: 3 workers, 2 done, 1 failed (r1-us: ran past its deadline)`)
-and the lead's final decision (`lead: summary on turn 3`).
+and the lead's final decision (`lead: summary on turn 3`), and with a citer the
+citation pass (`citations: done`, or `citations: failed (CODE)`).
 
 Without `FLOW`, it lists this project's recent flow sessions, newest first:
 the full id, flow name, state (as `garuda sessions` reports it: `working` while

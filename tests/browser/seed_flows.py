@@ -42,7 +42,8 @@ def main(root: Path) -> None:
             # A delegate step (#1001): listed and previewed, never started here.
             "dig": {"description": "A lead and its workers", "steps": [
                 {"id": "research", "delegate": {"lead": "scout", "worker": "reviewer",
-                                                "max_workers": 2, "max_rounds": 1}}]},
+                                                "citer": "planner", "max_workers": 2,
+                                                "max_rounds": 1}}]},
             # Step retries start from the dashboard (#894) unless checks would run.
             "retry-step": {"description": "Plan, again if it fails", "steps": [
                 {"id": "make", "role": "planner", "outputs": ["plan"], "retries": 2}]},

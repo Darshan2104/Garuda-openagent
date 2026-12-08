@@ -189,7 +189,7 @@ Four flows ship with Garuda:
 | `plan-only` | scout → planner | No |
 | `pair` | coder, reviewed by reviewer (up to three rounds) | Yes (the coder) |
 | `plan-build-review` | planner → coder, reviewed by reviewer (who gets the plan and the patch) | Yes (the coder) |
-| `research` | a lead delegates web research to parallel researchers → citer ([Research flows](../workflows/research-flows.md)) | No, by a guardrail |
+| `research` | one delegate step: a lead delegates web research to parallel researchers, then a citer adds citations ([Research flows](../workflows/research-flows.md)) | No, by a guardrail, not confinement |
 
 ```mermaid
 sequenceDiagram
