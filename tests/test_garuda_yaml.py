@@ -589,3 +589,74 @@ def test_an_automatic_step_id_of_a_long_role_is_a_step_id_inputs_can_name(length
     assert all(len(sid) <= 48 for sid in ids)
     if length == 46:
         assert first == f"{role}-1"
+
+
+# --- delegate steps ---------------------------------------------------------------------
+
+
+_DELEGATE_ROLES = {"lead": {"harness": "claude", "permissions": "smart"},
+                   "researcher": {"harness": "claude", "permissions": "smart"},
+                   "citer": {"harness": "claude", "permissions": "smart"}}
+
+
+def _delegate_flow(step=None, *rest):
+    step = {"delegate": {"lead": "lead", "worker": "researcher"}, **(step or {})}
+    return {"version": 1, "roles": _DELEGATE_ROLES, "flows": {"r": {"steps": [step, *rest]}}}
+
+
+def test_a_delegate_step_parses_with_its_defaults():
+    parsed = gy.parse(_delegate_flow(None, {"role": "citer", "inputs": ["notes", "summary"],
+                                            "outputs": ["summary"]}))
+    step = parsed["flows"]["r"]["steps"][0]
+    assert step == {"delegate": {"lead": "lead", "worker": "researcher", "max_workers": 4,
+                                 "max_rounds": 2}, "outputs": ["notes", "summary"]}
+    assert gy.effective_flow_steps(parsed["flows"]["r"])[0]["id"] == "delegate-1"
+    assert gy.step_roles(step) == ["lead", "researcher"]
+    assert gy.parse(gy.load_text(gy.dump(parsed))) == parsed  # round-trips
+    gy.resolve(parsed, None)
+    kept = gy.parse(_delegate_flow({"id": "research", "outputs": ["summary"],
+                                    "inputs": [], "prompt": "Answer briefly.",
+                                    "limits": {"deadline_min": 30},
+                                    "delegate": {"lead": "lead", "worker": "researcher",
+                                                 "max_workers": 16, "max_rounds": 1}}))
+    assert kept["flows"]["r"]["steps"][0]["outputs"] == ["summary"]
+
+
+@pytest.mark.parametrize("step, path, words", [
+    ({"role": "citer"}, "flows.r.steps[0]", "exactly one of role, parallel or delegate"),
+    ({"write_policy": "no-edits"}, "flows.r.steps[0].write_policy", "cannot set write_policy"),
+    ({"retries": 1}, "flows.r.steps[0].retries", "cannot set retries"),
+    ({"long_run": {}}, "flows.r.steps[0].long_run", "cannot set long_run"),
+    ({"review": {"by": "citer"}}, "flows.r.steps[0].review", "cannot set review"),
+    ({"delegate": {"lead": "lead"}}, "flows.r.steps[0].delegate.worker", "is required"),
+    ({"delegate": {"lead": "lead", "worker": "researcher", "max_workers": 0}},
+     "flows.r.steps[0].delegate.max_workers", "1"),
+    ({"delegate": {"lead": "lead", "worker": "researcher", "max_workers": 17}},
+     "flows.r.steps[0].delegate.max_workers", "16"),
+    ({"delegate": {"lead": "lead", "worker": "researcher", "max_rounds": 6}},
+     "flows.r.steps[0].delegate.max_rounds", "5"),
+    ({"delegate": {"lead": "lead", "worker": "researcher", "max_workers": 16,
+                   "max_rounds": 2}}, "flows.r.steps[0].delegate", "at most 30"),
+    ({"delegate": {"lead": "lead", "worker": "researcher", "model": "x"}},
+     "flows.r.steps[0].delegate.model", "unknown key"),
+    ({"outputs": ["notes"]}, "flows.r.steps[0].outputs", "summary and, optionally, notes"),
+    ({"outputs": ["summary", "plan"]}, "flows.r.steps[0].outputs", "optionally, notes"),
+])
+def test_a_delegate_step_refuses_what_it_cannot_run(step, path, words):
+    with pytest.raises(GarudaConfigError) as caught:
+        gy.parse(_delegate_flow(step))
+    assert caught.value.path == path and words in str(caught.value)
+
+
+def test_a_delegate_step_names_defined_roles_and_is_never_a_member_source_or_reviewer():
+    with pytest.raises(GarudaConfigError, match="names no role 'ghost'"):
+        gy.resolve(gy.parse(_delegate_flow({"delegate": {"lead": "ghost",
+                                                         "worker": "researcher"}})), None)
+    with pytest.raises(GarudaConfigError, match="is not a parallel group"):
+        gy.parse(_delegate_flow({"id": "research"}, {
+            "role": "citer", "inputs": [{"type": "notes", "from": "research:r1-a"}],
+            "outputs": ["summary"]}))
+    with pytest.raises(GarudaConfigError, match="terminal reviewer"):
+        gy.parse({"version": 1, "roles": _DELEGATE_ROLES, "flows": {"r": {"steps": [
+            {"role": "citer", "outputs": ["patch"], "review": {"by": "lead"}},
+            {"delegate": {"lead": "lead", "worker": "researcher"}, "outputs": ["summary"]}]}}})

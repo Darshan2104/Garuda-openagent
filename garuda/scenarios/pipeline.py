@@ -26,9 +26,15 @@ reason; nothing is guessed. Shape (``version`` 1)::
      "unknown": [{"path": "steps[1].members[0].model_id", "reason": str}, ...]}
 
     STEP = {"id": str,                       # the engine's effective id (role-N when unset)
-            "index": int, "kind": "role" | "parallel",
+            "index": int, "kind": "role" | "parallel" | "delegate",
+            "delegate": {"lead", "worker", "max_workers", "max_rounds"},  # delegate only
             "write_policy": "edits" | "no-edits" | null,   # as the step configures it
-            "members": [MEMBER, ...],        # one for a role step; each group member
+            "members": [MEMBER, ...],        # one for a role step; each group member;
+                                             # a delegate step's lead, then its worker
+                                             # (harness_mode forced, write_policy
+                                             # effective "guardrail", plus "delegate":
+                                             # {part, harness_mode, approvals_allow,
+                                             #  approved_kinds, fetch, workspace})
             "inputs": [{"type": ARTIFACT, "from": STEP_ID | "GROUP:ROLE" | null,
                         "producer": STEP_ID | null}],     # producer: static resolution
             "outputs": [ARTIFACT, ...],
@@ -112,9 +118,8 @@ def _project(name, flow, source, resolved, role_plans, fallback_plans, *, contex
                        f"steps[{i}]") for i, step in enumerate(steps)]
     required = []
     for step in steps:
-        for role in [step.get("role"), *step.get("parallel", []),
-                     (step.get("review") or {}).get("by")]:
-            if role and role not in required:
+        for role in gy.step_roles(step):
+            if role not in required:
                 required.append(role)
     return {"version": VERSION, "flow": name, "source": _SOURCES.get(source, source),
             "source_file": origin.get("file"), "trusted": origin.get("trusted"),
@@ -136,16 +141,23 @@ def _effective_steps(flow: dict, unknown: list) -> list[dict]:
 
 
 def _step(flow, step, roles, role_plans, fallback_plans, context, unknown, path) -> dict:
-    members = list(step.get("parallel") or [step.get("role")])
+    delegate = step.get("delegate")
+    members = ([delegate["lead"], delegate["worker"]] if delegate
+               else list(step.get("parallel") or [step.get("role")]))
     rows = [_member(step, role, roles, role_plans, fallback_plans, context, unknown,
                     f"{path}.members[{j}]") for j, role in enumerate(members)]
+    if delegate:
+        for part, row in zip(("lead", "worker"), rows, strict=True):
+            _delegate_member(part, row)
     review = step.get("review")
     limits, effective = _limits(flow, step, unknown, path)
     long_run = _long_run(flow, step, rows, unknown, path)
     if long_run is not None and long_run["applies"]:
         effective = _with_long_run(effective, long_run)
     return {"id": step.get("id"), "index": step.get("index"),
-            "kind": "parallel" if "parallel" in step else "role",
+            "kind": ("parallel" if "parallel" in step
+                     else "delegate" if delegate else "role"),
+            **({"delegate": dict(delegate)} if delegate else {}),
             "write_policy": step.get("write_policy"),
             "members": rows,
             "inputs": [_input(entry, step, flow) for entry in step.get("inputs", [])],
@@ -201,6 +213,21 @@ def _member(step, role, roles, role_plans, fallback_plans, context, unknown, pat
             "permission": _candidate_permission(candidate, no_edits, unknown,
                                                 f"{path}.fallbacks[{k}].permission")})
     return row
+
+
+def _delegate_member(part: str, row: dict) -> None:
+    """A delegate session as it runs, not as its role is configured: the harness's
+    ask-before-change mode, no ``approvals.allow``, read-only by guardrail (not
+    confinement), and only public web fetches approved for a worker."""
+    from garuda.flows.delegate import FORCED_MODES
+
+    row["harness_mode"] = FORCED_MODES.get(row.get("runtime_id"))
+    row["write_policy"] = {**row["write_policy"], "effective": "guardrail"}
+    row["delegate"] = {
+        "part": part, "harness_mode": row["harness_mode"], "approvals_allow": [],
+        "approved_kinds": ["fetch"] if part == "worker" else [],
+        "fetch": "public http(s) URLs or a search" if part == "worker" else None,
+        "workspace": "read-only by guardrail (an empty scratch directory), not confinement"}
 
 
 def _permission(context, role, plan, no_edits, unknown, path):
@@ -313,7 +340,8 @@ def _long_run(flow, step, members, unknown, path) -> dict | None:
                         "reason": f"only the configured keys are shown: {exc}"})
     # The engine runs a step's turn loop on an ACP role only; a parallel group never.
     kind = members[0]["kind"] if members else None
-    applies = False if "parallel" in step else None if kind is None else kind == "acp"
+    applies = (False if "parallel" in step or "delegate" in step
+               else None if kind is None else kind == "acp")
     if applies is None:
         unknown.append({"path": f"{path}.long_run.applies",
                         "reason": "the role's harness is not resolved; only ACP steps run long"})

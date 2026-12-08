@@ -81,7 +81,8 @@ class ApprovalRecord:
     ceiling_source: str | None = None
     presented_at: float | None = None
     tool_kind: str | None = None
-    #: Who decided without a person: ``"allow_list"`` (#861), with its pattern.
+    #: Who decided without a person: ``"allow_list"`` (#861), with its pattern, or
+    #: ``"delegate_policy"`` (a delegate worker's approved tool kinds), with none.
     decided_by: str | None = None
     pattern: str | None = None
     command: str | None = None
@@ -124,14 +125,24 @@ class ApprovalRecord:
 
 class Decision:
     """A handler's answer: truthy when allowed. An ACP adapter calls
-    :meth:`acknowledge` once the runtime has it (B.8 delivery record)."""
+    :meth:`acknowledge` once the runtime has it (B.8 delivery record).
 
-    __slots__ = ("allowed", "approval_id", "_ack")
+    ``tool_kind`` and ``reason`` are what an adapter reports for a decision made
+    without a person; they default to the allow-list's (#861). ``final`` marks a
+    recorded denial the adapter answers at once instead of asking the usual
+    handler (a delegate worker's refused fetch); it defaults to ``False``."""
 
-    def __init__(self, allowed: bool, approval_id: str, ack: Callable[[], None] | None = None):
+    __slots__ = ("allowed", "approval_id", "_ack", "tool_kind", "reason", "final")
+
+    def __init__(self, allowed: bool, approval_id: str, ack: Callable[[], None] | None = None,
+                 *, tool_kind: str = "execute", reason: str = "allow-list",
+                 final: bool = False):
         self.allowed = bool(allowed)
         self.approval_id = approval_id
         self._ack = ack
+        self.tool_kind = tool_kind
+        self.reason = reason
+        self.final = bool(final)
 
     def __bool__(self) -> bool:
         return self.allowed
@@ -414,6 +425,56 @@ class ApprovalBroker:
                 tool_kind="execute", decided_by="allow_list", pattern=found.pattern,
                 command=redact_text(found.command)[0])
             return None if error is not None else Decision(True, approval_id)
+
+        return decide
+
+    def allow_kinds(self, kinds, *, session_id: str, runtime_id: str, check=None):
+        """``decide(action, tool_call)`` approving ACP asks of the given tool ``kinds``.
+
+        A delegate worker's policy (:mod:`garuda.flows.delegate`): an ask whose
+        normalized tool kind is in ``kinds`` is allowed and recorded as an
+        ``approval:*`` record with ``via: kind_policy``, ``decided_by:
+        delegate_policy`` and its real ``tool_kind``; anything else returns
+        ``None`` and takes the usual path (an unattended flow denies it). Nothing
+        is allowed that cannot be recorded, nor after the session's asks were
+        cancelled. The adapter calls it only when an allow-once option is offered.
+
+        ``check(tool_call) -> (allowed, reason)`` (optional; the delegate worker's
+        :func:`garuda.acp.fetch_policy.public_fetch`) narrows an ask of a listed
+        kind: a refusal is recorded as a ``deny`` with its reason and returned as a
+        final :class:`Decision`, so the adapter denies it at once. Without
+        ``check`` every listed kind is allowed, as before.
+        """
+        from garuda.acp.normalize import normalize_tool_kind
+
+        kinds = frozenset(kinds)
+
+        def decide(action: str, tool_call: dict) -> Decision | None:
+            kind = normalize_tool_kind(tool_call.get("kind") if isinstance(tool_call, dict)
+                                       else None)
+            if (kind not in kinds or self._cancelled_reason is not None
+                    or self._store is None or not session_id):
+                return None
+            approval_id = self._next_id()
+            if check is not None:
+                try:
+                    allowed, why = check(tool_call)
+                except Exception:  # noqa: BLE001 - an unreadable ask is refused
+                    allowed, why = False, "the request could not be checked"
+                if not allowed:
+                    error = self._audit(
+                        session_id, approval_id, ApprovalOutcome.DENY, action, "approval",
+                        runtime_id, via="kind_policy", reason=str(why)[:300], tool_kind=kind,
+                        decided_by="delegate_policy")
+                    return None if error is not None else Decision(
+                        False, approval_id, tool_kind=kind, reason="kind-policy-denied",
+                        final=True)
+            error = self._audit(
+                session_id, approval_id, ApprovalOutcome.ALLOW, action, "approval", runtime_id,
+                via="kind_policy", reason=f"tool kind {kind} is allowed by the delegate policy",
+                tool_kind=kind, decided_by="delegate_policy")
+            return None if error is not None else Decision(True, approval_id, tool_kind=kind,
+                                                           reason="kind-policy")
 
         return decide
 

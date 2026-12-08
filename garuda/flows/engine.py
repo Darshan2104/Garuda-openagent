@@ -75,6 +75,17 @@ PARALLEL_OWNED_REASON = ("a parallel group runs its members concurrently in-proc
                          "outside the owned worker supervision, closure proof and dashboard "
                          "approval broker that every owned step attempt needs")
 
+#: A checked or dashboard-owned flow never runs a delegate step: its sessions run
+#: in-process, concurrently and unconfined, outside the owned worker supervision,
+#: closure proof and approval broker every owned step attempt needs. Refused before
+#: the flow session, its lease or any step exists.
+DELEGATE_OWNED_STOP = "flow.delegate_verification_unavailable"
+DELEGATE_OWNED_REASON = ("a delegate step runs its lead and worker sessions in-process and "
+                         "concurrently, outside the owned worker supervision, closure proof and "
+                         "dashboard approval broker that every checked or dashboard-owned step "
+                         "attempt needs")
+
+
 def retries_refused(*, verification: bool, owned_parent: bool = False,
                     quota_recovery: bool = False) -> bool:
     """Whether a flow run in this mode refuses step ``retries`` (#810)."""
@@ -346,6 +357,13 @@ class StepLaunch:
     #: An ACP step's status file (:mod:`garuda.flows.live_status`, #856), absolute: set
     #: when the step asked for liveness limits or ``long_run``; ``None`` writes none.
     status_path: str | None = None
+    #: ACP tool kinds approved without a person when an allow-once option is offered
+    #: (:meth:`garuda.acp.broker.ApprovalBroker.allow_kinds`); a delegate worker's
+    #: ``("fetch",)``. Empty for every other launch: nothing changes.
+    approve_kinds: tuple = ()
+    #: The harness permission mode this session runs in, whatever its role names
+    #: (a delegate session's ask-before-change mode); ``None`` keeps the role's.
+    harness_mode: str | None = None
 
 
 @dataclass
@@ -931,8 +949,11 @@ class FlowRunner:
         a per-role check (quota recovery admission) names the first step of that role.
         """
         if step is None:
+            from garuda.config.garuda_yaml import step_roles
+
             step = next((s["id"] for s in self.steps
-                         if role == s.get("role") or role in (s.get("parallel") or ())), None)
+                         if role in step_roles(s) and role != (s.get("review") or {}).get("by")),
+                        None)
         if self.prepared_roles is not None:
             if role not in self.prepared_roles:
                 raise FlowStopped("flow.role_unprepared",
@@ -998,10 +1019,20 @@ class FlowRunner:
         for step in self.steps:
             if self.require_owned and "parallel" in step:
                 continue  # owned execution cannot launch parallel groups
+            if "delegate" in step:
+                continue  # never confined: its roles are checked by _check_delegate_roles
             for role in step.get("parallel") or (step["role"],):
                 no_edits = self._no_edits(step, role)
                 plan = self._role_plan(role, step=step["id"], acp_only=True)
                 self._check_confinement_image(step, plan, no_edits=no_edits)
+
+    def _check_delegate_roles(self) -> None:
+        """Refuse a delegate step's lead or worker role before anything launches."""
+        from garuda.flows import delegate
+
+        for step in self.steps:
+            if "delegate" in step:
+                delegate.session_plans(self, step)
 
     def _review_plans(self, step: dict, terminal: dict):
         """Resolve the reviewed and reviewer plans, refusing a configured collision.
@@ -1652,7 +1683,10 @@ class FlowRunner:
                     and all(self._no_edits(s, s.get("role", "")) for s in self.steps)):
                 return "read-only"
             return "mutating"
-        if all(self._no_edits(s, s.get("role", "")) for s in self.steps if "role" in s):
+        # A delegate step is not a no-edits step (its sessions are only guarded), so a
+        # flow with one holds the workspace exclusively.
+        if all("role" in s and self._no_edits(s, s["role"])
+               for s in self.steps if "parallel" not in s):
             return "read-only"
         return "mutating"
 
@@ -1698,6 +1732,11 @@ class FlowRunner:
             # dashboard-owned flow without checks retries as `garuda flow run`
             # does: every attempt is its own proved-closed owned worker.
             raise FlowStopped(RETRIES_UNSUPPORTED, RETRIES_UNSUPPORTED_MESSAGE)
+        if self.require_owned and any("delegate" in step for step in self.steps):
+            first = next(step for step in self.steps if "delegate" in step)
+            raise FlowStopped(DELEGATE_OWNED_STOP,
+                              DELEGATE_OWNED_REASON + f"; run `garuda flow run {self.name}` "
+                              "from a terminal without --check", step=first["id"])
         lease = WorkspaceLeaseGuard(self.workspace, self.flow_session, mode=self._lease_mode(),
                                     ttl_sec=self.lease_ttl,
                                     capacity_key=(self.background_admission.harness
@@ -1804,6 +1843,7 @@ class FlowRunner:
                 # No step, slot, recovery admission or evidence baseline for a
                 # flow whose review could never be independent (#753).
                 await _settled_sync(self._check_review_independence)
+                await _settled_sync(self._check_delegate_roles)
             if checked_resume:
                 prior, baseline_digest, candidate, coverage, existing = await _settled_sync(
                     self._resume_inputs, checked_checkpoint)
@@ -1983,6 +2023,12 @@ class FlowRunner:
                 if "parallel" in step:
                     attempt = tried.get(step["id"], 0) + 1
                     done.append(await self._run_group(step, done, attempt=attempt))
+                    continue
+                if "delegate" in step:
+                    from garuda.flows.delegate import run_delegate
+
+                    attempt = tried.get(step["id"], 0) + 1
+                    done.append(await run_delegate(self, step, done, lease, attempt=attempt))
                     continue
                 if step.get("review"):
                     await self._review_loop(step, steps[-1], done, lease, tried)

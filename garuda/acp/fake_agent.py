@@ -254,12 +254,19 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--approval-command",
                         help="The request's title and `rawInput.command` (#861), like "
                              "claude-agent-acp's Bash asks; without it no rawInput is sent.")
+    parser.add_argument("--approval-url",
+                        help="The request's `rawInput.url` (claude-agent-acp's WebFetch asks).")
+    parser.add_argument("--extra-modes", default="",
+                        help="Comma-separated extra `mode` values the `config-options` "
+                             "profile offers (e.g. Claude Code's `default`).")
     parser.add_argument("--initial-mode", default=None,
                         help="Report this session mode at session/new and session/load "
                              "(the `config-options` profile's mode before any set); `ask` by "
                              "default, and `none` reports no mode.")
     args = parser.parse_args(argv)
     profile = args.profile
+    global _EXTRA_MODES
+    _EXTRA_MODES = tuple(m for m in args.extra_modes.split(",") if m)
     if profile not in PROFILES:
         parser.error(f"unknown profile {profile!r}; choices: {sorted(PROFILES)}")
     capabilities = CAPABILITY_PROFILES.get(
@@ -379,6 +386,13 @@ def main(argv: list[str] | None = None) -> int:
                         continue
                 if profile == "config-options":
                     text = _prompt_text(params.get("prompt"))
+                    if args.approval_kind is not None:
+                        allowed = _request_permission(
+                            params.get("sessionId", ""), "fake request", args.approval_kind,
+                            cwd=None, command=args.approval_command, url=args.approval_url)
+                        if not allowed:
+                            _result(call_id, {"stopReason": "cancelled"})
+                            continue
                     _update(params.get("sessionId", ""), {
                         "sessionUpdate": "agent_message_chunk",
                         "content": _text(f"done: {text} (model={config['model']}, "
@@ -396,7 +410,7 @@ def main(argv: list[str] | None = None) -> int:
                                         or profile in ("write-anyway", "probe-writes")) else None,
                     state_file=args.state_file, artifact_padding=args.artifact_padding,
                     approval_kind=args.approval_kind, report_usage=args.report_usage,
-                    approval_command=args.approval_command,
+                    approval_command=args.approval_command, approval_url=args.approval_url,
                     tool_seconds=args.tool_seconds,
                 )
             elif method == "session/cancel":
@@ -414,7 +428,7 @@ def _options(config: dict) -> list[dict]:
         {"id": "effort", "category": "thought_level", "currentValue": config["effort"],
          "options": [{"value": v, "name": v} for v in ("low", "medium", "high")]},
         {"id": "mode", "category": "mode", "currentValue": config["mode"],
-         "options": [{"value": v, "name": v} for v in MODES]},
+         "options": [{"value": v, "name": v} for v in MODES + _EXTRA_MODES]},
     ]
     if config["model"] == "fake-mini":
         del options[1]  # effort depends on the model
@@ -423,6 +437,8 @@ def _options(config: dict) -> list[dict]:
 
 #: The `config-options` modes, narrowest first (tests map them to Garuda permissions).
 MODES = ("ask", "edit", "judge", "everything")
+#: Modes ``--extra-modes`` adds to what the `config-options` profile offers.
+_EXTRA_MODES: tuple[str, ...] = ()
 #: The phrase `edits-unless-read-only` takes as "do not edit" (Garuda's read-only step prompt).
 READ_ONLY_PHRASE = "This step is read-only."
 #: What each fake mode stands for, for tests that run the fake under a runtime id
@@ -432,13 +448,15 @@ MODE_AUTHORITY = {"ask": "readonly", "edit": "smart", "judge": "auto", "everythi
 
 def _request_permission(
     session_id: str, title: str, kind: str | None, *, cwd: str | None,
-    command: str | None = None,
+    command: str | None = None, url: str | None = None,
 ) -> bool | None:
     tool_call = {"toolCallId": "c-apr", "title": title}
     if kind is not None:
         tool_call["kind"] = kind
     if command is not None:
         tool_call["rawInput"] = {"command": command, "description": "fake"}
+    if url is not None:
+        tool_call["rawInput"] = {"url": url, "prompt": "fake"}
     _update(session_id, {"sessionUpdate": "tool_call", **tool_call,
                          "kind": "execute" if kind is None else kind, "status": "pending"})
     _send({
@@ -668,6 +686,7 @@ def _handle_prompt(
     state_file: str | None = None, artifact_padding: int = 0,
     approval_kind: str | None = None, report_usage: bool = False,
     tool_seconds: float = 2.0, approval_command: str | None = None,
+    approval_url: str | None = None,
 ) -> None:
     session_id = params.get("sessionId", "")
     text = _prompt_text(params.get("prompt"))
@@ -678,7 +697,7 @@ def _handle_prompt(
     if profile == "approval" or approval_kind is not None:
         title = approval_command or (text if profile == "approval" else "pwd")
         allowed = _request_permission(session_id, title, approval_kind, cwd=cwd,
-                                      command=approval_command)
+                                      command=approval_command, url=approval_url)
         # Like Codex refusing a sandbox escalation, a denial can end the turn.
         if allowed is None or (not allowed and (profile != "approval" or text.startswith("abort"))):
             _result(call_id, {"stopReason": "cancelled"})

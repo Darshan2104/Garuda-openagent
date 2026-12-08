@@ -2325,6 +2325,11 @@ def run_flow(args) -> int:
                                  if last else "") + ")")
             print(f"  {receipt['step']} (attempt {receipt['attempt']}): {receipt['status']}; "
                   f"outputs: {outs}{extra}")
+            if receipt.get("kind") == "delegate":
+                from garuda.flows.delegate import round_lines
+
+                for line in round_lines(receipt):
+                    print(f"    {line}")
             if (measured := measure.line(receipt)) is not None:
                 print(f"    {measured}")
             for line in consult_view.step_exposure_lines(store, receipt):

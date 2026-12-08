@@ -343,6 +343,8 @@ def test_cli_starts_hand_the_flow_service_the_equivalent_request(ws, monkeypatch
     ({"steps": [{"id": "g", "parallel": ["scout", "reviewer"], "outputs": ["notes"]},
                 {"id": "b", "role": "coder", "inputs": ["notes"], "outputs": ["plan"]}]},
      "starter.parallel_ownership_unavailable"),
+    ({"steps": [{"id": "d", "delegate": {"lead": "scout", "worker": "reviewer"}}]},
+     "flow.delegate_verification_unavailable"),
 ])
 def test_owned_flow_shapes_refuse_in_the_preview_authority(ws, shape, code):
     _write_config(flows={"shaped": shape})

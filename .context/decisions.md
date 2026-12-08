@@ -6816,3 +6816,29 @@ the recorded receipts and metadata. Refusals keep the CLI's codes as typed
 completed flow raises `FlowNotResumable` (`flow.already_completed`), where
 `garuda flow resume` reports it completed and runs nothing. The engine's
 classes stay internal.
+
+## 2026-12-07: delegate steps run unconfined under a kind-policy guardrail
+
+A flow step kind `delegate` (a lead writes a task list, one worker session runs
+per task in parallel, the lead loops or summarizes) is for web research, which
+Docker confinement cannot serve without network and which the read-only
+`parallel:` path never allowed. Its sessions therefore launch with
+`no_edits=False` and no lease capability, each in an empty scratch directory
+under the flow directory, with the harness's ask-before-change mode forced
+(`default` on Claude) and the role's `approvals.allow` removed. The lead's permission asks are all denied; a worker's are denied except
+ACP tool kind `fetch` with an allow-once option and either no URL (a search) or a
+public http(s) URL (`garuda.acp.fetch_policy`: no userinfo, no non-global IP
+literal in any form, no local or single-label name; names are not resolved),
+approved and recorded by `ApprovalBroker.allow_kinds` (`decided_by:
+delegate_policy`; a refusal is recorded with its reason). Only `claude` roles with
+`permissions: smart` qualify. Codex is refused: its read-only mode runs read-only
+commands in its own sandbox without asking. `readonly`/`no-edits` roles
+promise confinement this step does not give, and `auto`/`yolo` modes may approve
+before Garuda's policy sees an ask. The workspace is compared before and after
+the step and each scratch directory must stay empty. This is a guardrail, not a
+sandbox: a harness process could still write elsewhere on the host, and the
+harness's own user-level permission settings (for example a Claude Code
+`settings.json` allow rule) are outside Garuda's view. `parallel:` groups,
+no-edits steps and read-only roles keep requiring Docker confinement; checked
+and dashboard-owned flows refuse a delegate step
+(`flow.delegate_verification_unavailable`).
