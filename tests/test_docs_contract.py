@@ -405,6 +405,16 @@ def test_diagram_link_to_missing_page_fails(tmp_path):
 RESEARCH_PAGE = REPO_ROOT / "docs" / "workflows" / "research-flows.md"
 
 
+def _needs_garuda():
+    """Skip in the dependency-free docs job (only pytest installed); the main test job,
+    which installs Garuda, runs these checks against the code."""
+    pytest.importorskip("yaml", reason="needs Garuda's dependencies; the test job runs it")
+    try:
+        import garuda.flows.delegate  # noqa: F401
+    except ImportError as exc:  # pragma: no cover - the docs job only
+        pytest.skip(f"needs Garuda's dependencies ({exc}); the test job runs it")
+
+
 def _between(text, start, end):
     head = text.index(start)
     return text[head:text.index(end, head)]
@@ -419,6 +429,7 @@ def test_research_page_is_in_the_nav_and_linked_from_the_workflow_pages():
 
 
 def test_research_page_shows_the_packaged_flow_exactly():
+    _needs_garuda()
     import yaml
 
     from garuda.config import garuda_yaml as gy
@@ -440,6 +451,7 @@ def test_research_page_guardrail_matches_the_configuration_reference_word_for_wo
 
 
 def test_research_page_numbers_and_codes_come_from_the_code():
+    _needs_garuda()
     from garuda.config import garuda_yaml as gy
     from garuda.flows import artifacts, delegate, prompting
 
