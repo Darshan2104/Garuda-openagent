@@ -268,7 +268,7 @@ role run from **Starters** (**Run a task as a chosen role**) is named after its
 
 **Start flow** appears only in write mode on Linux, for a flow the owned engine
 runs (no step retries in a flow with checks, no `isolation` other than `shared`,
-no parallel group, no `long_run` on a non-ACP role), with every step within the
+no parallel group, no delegate step, no `long_run` on a non-ACP role), with every step within the
 ceiling and readiness without errors. Whether a flow can start is the server's
 answer (`start.supported` on **Flows**, the preview's authority); the page adds
 no rule of its own. It sends the `run-flow` starter's preview and authority digests
@@ -457,12 +457,19 @@ Everything else is copy-only, with its reason: a read-only dashboard
 (`dashboard.read_only`), a host without the Linux supervisor
 (`starter.ownership_unavailable`), an unsupported flow shape
 (`starter.isolation_unsupported`, `starter.parallel_ownership_unavailable`,
+`flow.delegate_verification_unavailable` for a delegate step,
 `flow.long_run_unsupported`, and `flow.retries_unsupported` for step retries in a
 checked flow), a step above the ceiling (`starter.permission_exceeds_ceiling`), a role the project
 file chose (`starter.project_role`), or another readiness error. Preview and Copy
 always work. A flow with parallel groups stays CLI-only: its reason says
 "Parallel groups run only from the CLI" with the exact `garuda flow run` command
-(with your task once previewed). A flow whose steps set `retries` starts here
+(with your task once previewed). A flow with a delegate step, such as the
+packaged `research` flow, stays CLI-only the same way: its reason says
+"Delegate steps run only from the CLI, without checks" with the command without
+its `--check` arguments. Its card and pipeline label the step a delegate step
+and name its lead, worker and citer roles; a session page shows each delegate attempt's
+rounds, every worker's task, status and reason, the lead's sessions and the
+citation pass. A flow whose steps set `retries` starts here
 unless checks would run; then its reason says "A flow with checks cannot retry
 steps — remove the checks, or start it from the CLI without checks", with that
 command without its `--check` arguments.

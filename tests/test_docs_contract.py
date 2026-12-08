@@ -398,3 +398,111 @@ def test_diagram_link_to_missing_page_fails(tmp_path):
     assert diagram_checker.find_broken_diagram_links(tmp_path) == [
         "index.html: diagram link 'missing/' has no page"
     ]
+
+
+# --- research flows (#1001): the page states what the code does ------------------------------
+
+RESEARCH_PAGE = REPO_ROOT / "docs" / "workflows" / "research-flows.md"
+#: The distribution name in pyproject.toml.
+GARUDA_DISTRIBUTION = "garuda-openagent"
+
+
+def _needs_garuda():
+    """Skip in the dependency-free docs job, where Garuda is not installed (only pytest
+    is); the main test job installs it and runs these checks against the code. An
+    ImportError from inside an installed Garuda is a failure, never a skip."""
+    from importlib import metadata
+
+    try:
+        metadata.distribution(GARUDA_DISTRIBUTION)
+    except metadata.PackageNotFoundError:
+        pytest.skip("Garuda is not installed here (the docs job); the test job runs it")
+
+
+def _between(text, start, end):
+    head = text.index(start)
+    return text[head:text.index(end, head)]
+
+
+def test_research_page_is_in_the_nav_and_linked_from_the_workflow_pages():
+    nav = (REPO_ROOT / "mkdocs.yml").read_text()
+    assert "Research flows: workflows/research-flows.md" in nav
+    for page in ("index.md", "defining-flows.md", "starters.md", "examples.md",
+                 "prompting.md", "run-watch-resume.md"):
+        assert "research-flows.md" in (REPO_ROOT / "docs" / "workflows" / page).read_text(), page
+
+
+def test_research_page_shows_the_packaged_flow_exactly():
+    _needs_garuda()
+    import yaml
+
+    from garuda.config import garuda_yaml as gy
+    from garuda.flows import packaged
+
+    text = RESEARCH_PAGE.read_text()
+    block = _between(text, "```yaml\nresearch:\n", "\n```\n").split("\n", 1)[1]
+    shown = gy.load_text("version: 1\nflows:\n" + "\n".join(
+        "  " + line if line else line for line in block.splitlines()))["flows"]["research"]
+    assert shown == packaged.FLOWS["research"]
+    (step,) = yaml.safe_load(block)["research"]["steps"]
+    assert step["delegate"]["citer"] == "citer"
+
+
+def test_research_page_guardrail_matches_the_configuration_reference_word_for_word():
+    reference = (REPO_ROOT / "docs" / "reference" / "configuration.md").read_text()
+    start, end = "A delegate step's sessions are a guardrail, not confinement.", "\n\n## checks"
+    guardrail = _between(reference, start, end).strip()
+    assert guardrail in RESEARCH_PAGE.read_text()
+
+
+def test_research_page_numbers_and_codes_come_from_the_code():
+    _needs_garuda()
+    from garuda.config import garuda_yaml as gy
+    from garuda.flows import artifacts, delegate, prompting
+
+    text = RESEARCH_PAGE.read_text()
+    flat = " ".join(text.split())
+    assert f"| `delegate.max_workers` | {gy.DELEGATE_DEFAULTS['max_workers']} | " \
+           f"{gy.DELEGATE_MAX_WORKERS[0]} to {gy.DELEGATE_MAX_WORKERS[1]} |" in text
+    assert f"| `delegate.max_rounds` | {gy.DELEGATE_DEFAULTS['max_rounds']} | " \
+           f"{gy.DELEGATE_MAX_ROUNDS[0]} to {gy.DELEGATE_MAX_ROUNDS[1]} |" in text
+    assert f"must be at most {gy.DELEGATE_MAX_SESSIONS}" in text
+    assert f"at most {prompting.DELEGATE_NOTES_MAX:,} characters" in flat
+    assert f"at most {delegate.OBJECTIVE_MAX:,} characters" in text
+    assert f"at most {delegate.FIELD_MAX:,} characters" in text
+    assert f"at most {artifacts.MAX_ARTIFACT_CHARS:,} characters" in flat
+    assert [f"`{key}`" in text for key in prompting.TASK_FIELDS] == [True] * 5
+    assert "`r<round>-<id>`" in text and "`default`" in text
+    assert delegate.FORCED_MODES == {"claude": "default"} and delegate.WORKER_KINDS == ("fetch",)
+    for code in (delegate.ROLE_STOP, delegate.TASKS_STOP, delegate.OUTPUT_STOP,
+                 delegate.UNCHECKABLE_STOP, "flow.delegate_verification_unavailable",
+                 "flow.no_edits_changed", "flow.step_failed", "flow.quota_wait",
+                 "flow.artifact_too_large", "flow.artifact_malformed"):
+        assert f"`{code}`" in text, code
+    # The rules the page summarizes are the ones Garuda sends.
+    for rule in ("a single fact needs 1 subagent", "a comparison 2 to 4",
+                 "its own part of the question, with no overlap",
+                 "what to find out, the form the answer should take, where to look, and what "
+                 "is out of scope",
+                 "Stop delegating once the notes answer the question"):
+        assert rule.lower() in prompting.LEAD_RULES.lower() and rule.lower() in flat.lower(), rule
+    for rule in ("a few brief, general searches to see what is available before narrowing",
+                 "primary and authoritative sources",
+                 "Run independent searches in parallel", "about 1,200 words",
+                 "never invent a source"):
+        assert rule.lower() in prompting.WORKER_RULES.lower() and rule.lower() in flat.lower(), rule
+    for rule in ("Put a citation after each claim in the summary that a source listed in the "
+                 "notes supports", "Mark a claim that no listed source supports as unsupported",
+                 "Never add a source that is not listed in the notes"):
+        assert rule.lower() in prompting.CITER_RULES.lower() and rule.lower() in flat.lower(), rule
+    # The plan's wording, close to the source post, is gone from the page.
+    for phrase in ("short, broad queries", "clearly divided responsibilities",
+                   "specific objective, an output format"):
+        assert phrase not in flat, phrase
+
+
+def test_research_page_credits_the_source_design_once():
+    text = RESEARCH_PAGE.read_text()
+    link = "(https://www.anthropic.com/research/multi-agent-research-system)"
+    assert text.count(link) == 1
+    assert "How we built our multi-agent research system" in text

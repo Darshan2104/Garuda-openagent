@@ -68,9 +68,11 @@ def _limits(flow: dict | None) -> dict:
     invocations, pairs = 0, 0
     for step in flow["steps"]:
         if "delegate" in step:
-            # Every lead turn may take a repair session; every round its full task list.
+            # Every lead turn may take a repair session; every round its full task list;
+            # a citation pass, one session and its repair.
             spec = step["delegate"]
             invocations += 2 * (spec["max_rounds"] + 1) + spec["max_workers"] * spec["max_rounds"]
+            invocations += 2 if spec.get("citer") else 0
             continue
         invocations += (len(step.get("parallel", [])) or 1) + step.get("retries", 0)
         if "review" in step:

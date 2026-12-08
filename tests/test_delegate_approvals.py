@@ -287,6 +287,9 @@ async def _delegate_session(tmp_path, label, *, approve):
     ("r1-private", "--approval-kind fetch --approval-url http://10.0.0.1/", ("fetch",), "deny"),
     ("r1-edit", "--approval-kind edit", ("fetch",), "deny"),
     ("lead-1", "--approval-kind fetch --approval-url https://example.org/a", (), "deny"),
+    # The citation pass launches like a lead session: nothing is approved, not even a fetch.
+    ("citer", "--approval-kind fetch --approval-url https://example.org/a", (), "deny"),
+    ("citer-repair", "--approval-kind fetch", (), "deny"),
 ])
 async def test_a_delegate_session_runs_in_ask_mode_and_gets_only_public_fetches(
         tmp_path, claude_fake, label, request_args, approve, outcome):

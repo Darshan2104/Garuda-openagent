@@ -59,14 +59,93 @@ def _main(monkeypatch, capsys, *argv):
     return main(monkeypatch, capsys, *argv)
 
 
+RESEARCH_ROLES = """\
+version: 1
+roles:
+  lead: {harness: claude, model_id: opus, permissions: smart}
+  researcher: {harness: claude, model_id: sonnet, permissions: smart}
+  citer: {harness: claude, model_id: sonnet, permissions: smart}
+"""
+
+
 def test_the_packaged_flows_validate_and_keep_readers_read_only():
-    assert set(packaged.FLOWS) == {"plan-only", "pair", "plan-build-review"}
+    assert set(packaged.FLOWS) == {"plan-only", "pair", "plan-build-review", "research"}
     roles = gy.parse(gy.load_text(ROLES))
+    research_roles = gy.parse(gy.load_text(RESEARCH_ROLES))
     for name, flow in packaged.FLOWS.items():
-        gy.resolve(gy.parse({**roles, "flows": {name: flow}}), None)  # references resolve
+        defined = research_roles if name == "research" else roles
+        gy.resolve(gy.parse({**defined, "flows": {name: flow}}), None)  # references resolve
         for step in flow["steps"]:
-            if step["role"] in ("scout", "planner", "reviewer"):
+            if step.get("role") in ("scout", "planner", "reviewer"):
                 assert step["write_policy"] == "no-edits", (name, step["id"])
+
+
+#: The digests of the three earlier packaged flows: adding ``research`` changes none
+#: of them (a checked flow binds its definition's digest, #818).
+EARLIER_DIGESTS = {
+    "plan-only": "648334a53094acafb55b6c686a1b47353a143c70723d2853acd75958a883c1a2",
+    "pair": "c73516802af5b9f460ee47511f8ecd0d2aef2b882b84b41a5cddcdd2a5cd834c",
+    "plan-build-review": "6c25ce295e591c1be41db2adcc30b2aafff56c45fdf0fff9c543454d9ccec24b",
+}
+
+
+def test_the_earlier_packaged_flows_and_previous_definitions_are_unchanged():
+    from garuda.core.acceptance_records import digest
+
+    assert {name: digest(packaged.FLOWS[name]) for name in EARLIER_DIGESTS} == EARLIER_DIGESTS
+    assert set(packaged.PREVIOUS) == {"plan-build-review"}
+
+
+def test_the_research_flow_is_one_delegate_step_with_a_citation_pass():
+    flow = packaged.FLOWS["research"]
+    # One step: the citation pass runs inside the delegate step, under its guardrail, not
+    # as an ordinary step in the workspace.
+    (research,) = flow["steps"]
+    assert research == {"id": "research", "outputs": ["notes", "summary"],
+                        "delegate": {"lead": "lead", "worker": "researcher", "citer": "citer",
+                                     "max_workers": 4, "max_rounds": 2}}
+    assert packaged.required_roles(flow) == ["lead", "researcher", "citer"]
+    assert packaged.PREVIOUS.get("research") is None
+
+
+def test_flow_list_shows_research_and_its_undefined_roles(repo, monkeypatch, capsys):
+    gy.user_path().parent.mkdir(parents=True, exist_ok=True)
+    gy.user_path().write_text("version: 1\nroles: {lead: {harness: claude, permissions: smart}}\n")
+    code, out = _main(monkeypatch, capsys, "flow", "list", "--workspace", str(repo))
+    assert code == 0, out
+    (line,) = [row for row in out.splitlines() if row.split()[:1] == ["research"]]
+    assert "packaged" in line and "undefined roles: researcher, citer" in line
+    rows = {row["name"]: row for row in packaged.listing(gy.load_effective(repo))}
+    assert rows["research"]["roles"] == ["lead", "researcher", "citer"]
+    assert rows["research"]["missing_roles"] == ["researcher", "citer"]
+    assert rows["research"]["steps"] == 1
+    assert rows["research"]["description"] == (
+        "A lead researcher delegates to parallel subagents, then a citation pass.")
+
+
+def test_running_research_without_its_roles_refuses_before_anything_starts(
+        repo, monkeypatch, capsys):
+    gy.user_path().parent.mkdir(parents=True, exist_ok=True)
+    gy.user_path().write_text("version: 1\nroles: {coder: {harness: native}}\n")
+    code, out = _main(monkeypatch, capsys, "flow", "run", "research", "-t", "x",
+                      "--workspace", str(repo))
+    assert code == 2 and "flow.missing_roles" in out, out
+    assert "needs the roles lead, researcher, citer" in out
+    assert SessionStore().list_sessions() == []
+
+
+def test_config_show_and_check_accept_the_research_flow(repo, monkeypatch, capsys):
+    gy.user_path().parent.mkdir(parents=True, exist_ok=True)
+    gy.user_path().write_text(RESEARCH_ROLES)
+    code, out = _main(monkeypatch, capsys, "config", "show", "--flow", "research",
+                      "--workspace", str(repo))
+    assert code == 0, out
+    assert "# flow research (package-default); roles it needs: lead, researcher, citer" in out
+    copied = gy.load_text("version: 1\n" + out.split("\n", 1)[1])
+    assert copied["flows"]["research"] == packaged.FLOWS["research"]
+    code, out = _main(monkeypatch, capsys, "config", "check", "--workspace", str(repo))
+    assert code == 0, out
+    assert "Traceback" not in out
 
 
 @pytest.mark.parametrize("name, steps", [

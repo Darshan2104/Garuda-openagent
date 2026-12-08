@@ -244,6 +244,16 @@ def main() -> None:
         check("a parallel group is visible", "parallel: scout → native/scout/model & reviewer" in fan.inner_text(), fan.inner_text())
         check("a parallel flow is copy-only with its reason",
               fan.locator('[data-start="copy-only"] [data-reason="starter.parallel_ownership_unavailable"]').count() == 1)
+        dig = page.locator('[data-flow="dig"]')
+        check("a delegate step names its lead and workers",
+              "delegate: lead scout → native/scout/model; workers reviewer → native/reviewer/model" in dig.inner_text()
+              and "citer planner → native/planner/model" in dig.inner_text()
+              and "undefined" not in dig.inner_text(), dig.inner_text())
+        check("a delegate flow is copy-only with its typed reason",
+              dig.locator('[data-start="copy-only"] [data-reason="flow.delegate_verification_unavailable"]').count() == 1)
+        research = page.locator('[data-flow="research"]')
+        check("the packaged research flow lists the roles it needs",
+              "lead" in research.locator(".flow-missing").inner_text(), research.inner_text())
         team = page.locator('[data-flow="team-flow"]')
         check("a project flow carries its untrusted-project warning",
               team.locator('[data-flow-project="untrusted"]').count() == 1, team.inner_text())
@@ -297,6 +307,21 @@ def main() -> None:
         check("an unsupported shape is copy-only with its blocker",
               page.locator("#flow-start").count() == 0
               and page.locator('#flow-authority [data-diagnostic="starter.parallel_ownership_unavailable"]').count() == 1)
+
+        # A delegate flow: its step is labelled, its roles named, and Start is never offered.
+        page.goto(BASE + "#/flows/dig")
+        expect(page.locator("#flow-pipeline .pipe-step")).to_have_count(1, timeout=20_000)
+        step = page.locator('#flow-pipeline [data-step="research"]')
+        check("a delegate step is labelled as one", "delegate step" in step.inner_text()
+              and step.locator('tr[data-part="lead"]').count() == 1
+              and step.locator('tr[data-part="worker"]').count() == 1
+              and step.locator('tr[data-part="citer"]').count() == 1, step.inner_text())
+        page.locator('[data-field="goal"]').fill(TASK)
+        page.locator("#flow-preview-button").click()
+        expect(page.locator("#flow-command")).to_be_visible(timeout=20_000)
+        check("a delegate flow previews but never offers Start",
+              page.locator("#flow-start").count() == 0
+              and page.locator('#flow-authority [data-diagnostic="flow.delegate_verification_unavailable"]').count() == 1)
 
         # --- step retries: Start as the server says; a checked flow says why not -----------
         retry_flow(page, linux)

@@ -1,6 +1,6 @@
 # Starters and ready-made workflows
 
-You do not have to write a flow to use one. Garuda ships three **packaged
+You do not have to write a flow to use one. Garuda ships four **packaged
 flows** that run on the roles you define, and five **starters**: guided
 journeys (plan a change, build and review, ask a specialist…) that take
 structured fields, show a preview with readiness and the equivalent command,
@@ -27,6 +27,7 @@ garuda starter run plan-change --goal "Add reconnect status" --source client.py
 | `plan-only` | scout → planner | No |
 | `pair` | coder, reviewed by reviewer (up to three rounds) | Yes (the coder) |
 | `plan-build-review` | planner → coder, reviewed by reviewer, who gets the plan and the patch | Yes (the coder) |
+| `research` | one delegate step: a `lead` delegates web research to parallel `researcher` sessions and summarizes their notes; a `citer` adds citations | No, by a guardrail, not confinement (see below) |
 
 ```bash
 garuda flow list
@@ -41,6 +42,15 @@ are `write_policy: no-edits`, so on an external harness they need a
 the flow into your `garuda.yaml` and adjust it, as
 [Your first flow](first-flow.md) does. A flow of the same name in your file
 replaces the packaged one.
+
+`research` uses the roles `lead`, `researcher` and `citer`, which `garuda init`
+does not propose: define them as `claude` roles with `permissions: smart`
+([research-flow example](examples.md#research-flow)). It needs no confinement
+image: its one delegate step runs every session on the host, in an empty scratch
+directory under a guardrail (requests denied except a researcher's public web
+fetches, and your workspace checked afterwards). That is a guardrail, not
+confinement. Run it from a terminal with `garuda flow run research`, without
+`--check`; a dashboard start refuses it. See [Research flows](research-flows.md).
 
 ## The starters
 

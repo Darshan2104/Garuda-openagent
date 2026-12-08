@@ -97,6 +97,7 @@ plan → build → review example line by line.
 | [Long-running steps](long-running-steps.md) | Let one step work for hours with deadlines, watchdogs, fresh sessions and checkpoints |
 | [Run, watch and resume](run-watch-resume.md) | Start a flow, follow it, read its record, answer approvals and resume it |
 | [Recovery](recovery.md) | Know what to do after an interruption, a crash or a usage limit |
+| [Research flows](research-flows.md) | Answer a question from the web with a lead that delegates to parallel subagents, then cite the sources |
 | [Starters and ready-made workflows](starters.md) | Run packaged flows and starters without writing a flow |
 | [Examples](examples.md) | Copy a runnable example for a common workflow shape |
 
@@ -115,7 +116,8 @@ steps mix freely in one flow. See [The Garuda harness](../harness/index.md) and
 ## Limits and gotchas
 
 - A flow is sequential. A parallel group runs read-only reviewers side by
-  side; there is no parallel editing inside one flow. To have several agents
+  side, and a delegate step runs web-research workers side by side; there is
+  no parallel editing inside one flow. To have several agents
   edit at once, run separate sessions in their own worktrees
   (`garuda run --bg --isolation worktree`).
 - A review is not verification. Only checks you choose make a result

@@ -98,6 +98,29 @@ session's own `cause:` (for example a harness's `harness.limit_reached`).
 `garuda sessions` lists one session per step attempt, and
 `garuda sessions show ID` prints a step's full record.
 
+### Delegate steps in flow show
+
+Under a [delegate step](research-flows.md)'s attempt, `flow show` prints one
+line per worker round, the lead's final decision and, with a citer, the
+citation pass, before the measure line:
+
+```text
+  research (attempt 1): done; outputs: notes, notes, notes, summary; claude/opus; 312.4s
+    round 1: 2 workers, 2 done, 0 failed
+    round 2: 2 workers, 1 done, 1 failed (r2-uk: ran past its deadline)
+    lead: summary on turn 3
+    citations: done
+```
+
+A round that hit a usage limit adds `N stopped on a usage limit`; a stopped
+attempt ends with `lead: no summary (CODE)`, or `citations: failed (CODE)`
+when the citation pass stopped it. The measure line counts every
+session of the attempt. `--json` carries each delegate attempt's `delegate`
+settings, `worker_role`, `rounds` (per round the lead's sessions and each
+worker's task, label, session, status and reason), `final`, `leads` (every
+lead session with its status) and `citation` (the citation pass's status,
+reason and sessions, or `null` without a citer).
+
 ### Study a flow run
 
 `garuda flow show FLOW_ID --json` prints the whole trajectory: state, stop,
@@ -162,6 +185,14 @@ new attempt, from the workspace as that attempt left it, and the flow goes on.
 A checked flow resumes under its original checks. It prints the same lines as
 `flow run`, marking earlier attempts `(earlier run)`, and exits the same way.
 
+A delegate step resumes from its records: the new attempt reuses the lead
+turns and workers the latest earlier attempt settled, when the step, task,
+inputs and the lead and worker roles are unchanged, and runs only what is
+missing. A citation pass is reused only for the same citer and the same summary
+and notes; after a failed citation pass, or a citer that was added or changed,
+only the citation pass runs again
+([Failures and resume](research-flows.md#failures-and-resume)).
+
 Resume refuses when it cannot continue safely: a step interrupted mid-way in a
 flow without checks (`flow.quarantined`), a flow whose own process still runs
 (`flow.resume_in_progress`), a flow started from the dashboard
@@ -205,8 +236,11 @@ garuda web --allow-workspace . --max-permission auto
 The dashboard's Flows page lists your flows, starts one (on Linux), follows
 each step live, shows approvals and resumes a stopped dashboard flow. A flow
 started from the dashboard is resumed only from the dashboard. Flows with a
-parallel group or `isolation: worktree`, and checked flows with `retries`,
-cannot start there; the page offers the `garuda flow run` command instead. See
+parallel group, a delegate step or `isolation: worktree`, and checked flows
+with `retries`, cannot start there; the page offers the `garuda flow run`
+command instead. A session page shows a delegate attempt's lead, worker and
+citer roles, each round's workers with their status and reason, the lead's
+sessions and the citation pass. See
 [Web dashboard → Flows](../guides/web-dashboard.md#flows).
 
 ## Stop a flow

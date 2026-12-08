@@ -16,7 +16,7 @@ The engine lives in `garuda/flows/engine.py` (the `FlowRunner` class). The CLI a
 
 A flow is a list of steps under `flows.<name>.steps` in `garuda.yaml`. Garuda reads two optional files: the user file (normally `~/.agent/garuda.yaml`) and the project file `garuda.yaml` at the repository root. They are layered by `garuda/config/garuda_yaml.py`: package defaults, then the user file, then the trusted project file, then the CLI request. A named flow in a later layer replaces the whole definition below it. Values in the project file that need trust (commands, models, prompts) are withheld until those exact bytes are trusted.
 
-Three flows ship with Garuda in `garuda/flows/packaged.py`: `plan-only`, `pair` and `plan-build-review`. A flow of the same name in your `garuda.yaml` replaces the packaged one. This is the packaged `plan-build-review`:
+Four flows ship with Garuda in `garuda/flows/packaged.py`: `plan-only`, `pair`, `plan-build-review` and `research`. A flow of the same name in your `garuda.yaml` replaces the packaged one. This is the packaged `plan-build-review`:
 
 ```yaml
 plan-build-review:
@@ -28,7 +28,7 @@ plan-build-review:
     - {id: review, role: reviewer, write_policy: no-edits, inputs: [plan, patch], outputs: [review]}
 ```
 
-Parsing is strict. A step has exactly one of `role` or `parallel`. A flow has at most 32 steps, a parallel group at most 16 members, and `retries` is at most 10. A step without an `id` gets one (`ROLE-N`, or `group-N` for a parallel group). Three checks then run over the whole step list:
+Parsing is strict. A step has exactly one of `role`, `parallel` or `delegate`. A flow has at most 32 steps, a parallel group at most 16 members, a delegate step at most 16 tasks a round, 5 rounds and 30 worker sessions, and `retries` is at most 10. A step without an `id` gets one (`ROLE-N`, `group-N` for a parallel group, or `delegate-N` for a delegate step). Three checks then run over the whole step list:
 
 - **Inputs** (`validate_flow_inputs`): every input must be an output of an earlier step. An input no earlier step can produce is a load error, not a mid-run failure.
 - **Reviews** (`validate_flow_reviews`): a reviewed step must name the role of the flow's last step as its reviewer, and that last step must output a `review`.
@@ -123,7 +123,19 @@ A step with `parallel: [role-a, role-b]` is a review group (`_run_group`). The e
 
 Afterwards both the source workspace and the snapshot must be unchanged, or the flow stops with `flow.parallel_changed`. Each member's outputs are stored under its own name (`<step>-<role>`), and the group writes one receipt with a `members` list. A dashboard-owned or checked flow refuses parallel groups (`flow.parallel_verification_unavailable`), because members run in-process, outside the owned worker supervision those flows need.
 
-## 5. Retries
+## 5. Delegate steps
+
+A step with `delegate: {lead, worker, citer, max_workers, max_rounds}` (`citer` optional) runs in `run_delegate` (`garuda/flows/delegate.py`). Before any session it refuses a dashboard-owned or checked flow (`flow.delegate_verification_unavailable`), a lead, worker or citer that is not a `claude` role with `permissions: smart` (`flow.delegate_role_unsupported`) and a workspace whose manifest cannot be taken (`flow.workspace_uncheckable`). It then writes one journal intent for the attempt and loops:
+
+1. A **lead turn** is a fresh session. Its prompt (`prompting.assemble_lead`) re-sends what Garuda recorded: the lead's latest plan, the tasks issued, every finished worker's notes and the failed tasks. Its reply must end with a `tasks` block (required on turn 1) or a `summary` block (required on the last turn, `max_rounds + 1`). An unusable reply gets one more session for the turn, then stops the step (`flow.tasks_invalid` or `flow.output_missing`).
+2. A `tasks` block (strict JSON, validated by `validate_tasks`) starts a **round**: one worker session per task, at most `min(max_workers, harnesses.<id>.max_parallel)` at once, each with its own one-turn repair for a missing or malformed `notes` block. A failed worker is recorded with Garuda's reason and reported to the lead; a round in which every worker failed stops the step.
+3. With a `citer`, the accepted summary gets a **citation pass** (`_Delegate.cite`): one session, launched like a lead session, whose prompt (`prompting.assemble_citer`) fences the summary and every worker's notes. Its `summary` becomes the step's `summary` output; the lead's uncited summary stays stored and is named in the receipt's `citation` block. An unusable reply gets one repair session, then stops the step (`flow.output_missing`, or the artifact code).
+
+Every session launches with `no_edits=False` and no lease capability, in its own empty scratch directory under `<flow dir>/delegate/<step>-<attempt>/`, in Claude's `default` mode, without the role's `approvals.allow`. The lead's and the citer's permission requests are all denied; a worker's `fetch` requests for a search or a public `http`/`https` URL are approved (`garuda/acp/fetch_policy.py`) and recorded. Afterwards the workspace must be unchanged (`flow.no_edits_changed`) and every scratch directory empty. This is a guardrail, not confinement; its limits are listed in [Research flows](../workflows/research-flows.md#the-guardrail).
+
+Each settled lead turn, worker and citation pass is appended to a progress file, `progress/<step>-<attempt>.delegate.jsonl`, after a `start` record holding a digest of the attempt's context (settings, step prompt, roles, task, inputs). The attempt ends with one receipt with `kind: delegate`, its `rounds`, its `final` lead turn, its `citation` block (with a citer) and a `members` list (every lead turn as `lead-<k>`, every worker as `r<k>-<id>`, the citer as `citer` and `citer-repair`), so a later step's plain `notes` input receives every worker's notes. On resume, a new attempt reuses the latest earlier attempt's settled lead turns and workers when its context digest (which leaves the citer out) is the same and its workspace check passed; it reuses a settled citation pass only when the citer role and the digests of the summary and notes it was given are the same.
+
+## 6. Retries
 
 A plain step with `retries: N` may run again after a retryable stop. Only these stops count: `flow.step_failed`, `flow.output_missing`, `flow.artifact_too_large` and `flow.artifact_malformed`. Refusals, no-edits violations, interruptions, liveness stops and quota waits are never retried. An attempt that never launched (an input error, for example) is not retried either.
 
@@ -135,11 +147,11 @@ Attempt numbers come from the receipts on disk, so a retry gets the next free nu
 
 `retries` is refused for checked flows, run parents and quota-recovered flows (`flow.retries_unsupported`): their evidence and checkpoints assume a stopped attempt ends the run.
 
-## 6. Review loops
+## 7. Review loops
 
 A step with `review: {by: reviewer, max_rounds: N}` runs in `_review_loop` together with the flow's last step. The reviewed step runs, then the reviewer gets a frozen review packet of the candidate. If the reviewer asks for changes, only the reviewed step runs again, with the findings, and then the reviewer. `max_rounds: 2` means at most three coder/reviewer pairs. The flow ends approved or stops with `flow.review_changes_requested`. How the packet, findings and round briefs are built is in [How agents hand work to each other](handoff.md); how an approval is bound to the exact candidate is in [How checked flows prove the result](checked-flows.md).
 
-## 7. Stops
+## 8. Stops
 
 Anything that ends the flow early raises `FlowStopped`, which carries a stable code such as `flow.step_failed`, `flow.input_stale` or `flow.no_edits_changed`. The engine then publishes the flow session's state:
 
@@ -152,7 +164,7 @@ Anything that ends the flow early raises `FlowStopped`, which carries a stable c
 
 Two kinds of stop come from the step's own limits. With `limits` set, a step that runs past `deadline_min` stops with `flow.step_deadline`, and one whose harness sends nothing for `silence_min` stops with `flow.step_silent`. While a tool call is running, `tool_silence_min` applies instead; if you set only `silence_min`, it defaults to the larger of that and 120 minutes. A Claude usage limit stops the step with `flow.quota_wait` instead of `flow.step_failed`; see [How quota recovery works](quota-recovery.md).
 
-## 8. Resume
+## 9. Resume
 
 `garuda flow resume <flow-session>` runs the same `FlowRunner.run()` with `resume=True`. Before it decides anything, it makes sure the flow is not still running:
 

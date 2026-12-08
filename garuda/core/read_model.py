@@ -169,9 +169,41 @@ def _attempt(receipt: dict) -> dict:
         # receipt written before it.
         "measure": receipt.get("measure") if isinstance(receipt.get("measure"), dict) else None,
         # A delegate step's attempt: its rounds (lead decision, tasks, workers) and final turn.
-        **({"kind": "delegate", "rounds": receipt.get("rounds") or [],
-            "final": receipt.get("final")} if receipt.get("kind") == "delegate" else {}),
+        **(_delegate_attempt(receipt) if receipt.get("kind") == "delegate" else {}),
     }
+
+
+def _delegate_attempt(receipt: dict) -> dict:
+    """A delegate attempt's own fields: its settings (lead and worker roles, bounds), the
+    worker role, its rounds and final lead turn as recorded, and its lead sessions (every
+    ``lead-<turn>`` member, a repair session included, with its status and Garuda's stop
+    code when it did not settle)."""
+    settings = receipt.get("delegate") if isinstance(receipt.get("delegate"), dict) else {}
+    worker = receipt.get("worker_role_plan")
+    members = receipt.get("members") if isinstance(receipt.get("members"), list) else []
+    rounds = receipt.get("rounds") if isinstance(receipt.get("rounds"), list) else []
+
+    def sessions(prefix: str) -> list[dict]:
+        return [{"label": m.get("role"), "session_id": m.get("session_id"),
+                 "status": m.get("status"), "reason": m.get("reason"),
+                 "reused_from": m.get("reused_from")}
+                for m in members
+                if isinstance(m, dict) and str(m.get("role") or "").startswith(prefix)]
+
+    citation = receipt.get("citation")
+    return {"kind": "delegate",
+            "delegate": {k: settings.get(k) for k in ("lead", "worker", "citer", "max_workers",
+                                                       "max_rounds")},
+            "worker_role": (worker.get("name") if isinstance(worker, dict) else None)
+            or settings.get("worker"),
+            "rounds": [r for r in rounds if isinstance(r, dict)],
+            "final": receipt.get("final") if isinstance(receipt.get("final"), dict) else None,
+            "leads": sessions("lead-"),
+            # The citation pass (a citer is set): its outcome and sessions.
+            "citation": ({k: citation.get(k) for k in ("role", "status", "repaired", "reason",
+                                                       "reused_from")}
+                         | {"sessions": sessions("citer")}
+                         if isinstance(citation, dict) else None)}
 
 
 #: The stop code a usage-limit pause records (``flows.quota_recovery`` and the engine raise

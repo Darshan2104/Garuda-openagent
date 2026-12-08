@@ -360,11 +360,14 @@ _NO_EDITS_ROLES = ("scout", "planner", "reviewer")
 
 
 def _guardrail_flows() -> dict:
-    """The packaged flows without ``write_policy: no-edits`` on their steps.
+    """The packaged flows that have ``write_policy: no-edits`` steps, without it.
 
     A no-edits step on an external harness runs only in Docker confinement, so
-    without an image no packaged flow could start; these copies run the
-    read-only roles under the ask-first guardrail instead.
+    without an image those packaged flows could not start; these copies run the
+    read-only roles under the ask-first guardrail instead. A packaged flow with
+    no no-edits step (``research``, whose roles init does not propose) is not
+    copied: it needs no copy, and a copy naming undefined roles would make the
+    proposed file invalid.
     """
     from garuda.flows.packaged import FLOWS
 
@@ -372,7 +375,8 @@ def _guardrail_flows() -> dict:
                                      for step in flow["steps"]],
                    "description": f"{flow['description']} Read-only steps are a guardrail here, "
                                   "not Docker confinement."}
-            for name, flow in FLOWS.items()}
+            for name, flow in FLOWS.items()
+            if any(step.get("write_policy") == "no-edits" for step in flow["steps"])}
 
 
 def init_proposal(catalog, *, models: dict[str, str] | None = None,
@@ -441,8 +445,8 @@ def init_proposal(catalog, *, models: dict[str, str] | None = None,
             f"note: {', '.join(_NO_EDITS_ROLES)} are read-only by a guardrail, NOT by Docker "
             "confinement: they run in Claude Code's default mode, which asks before every edit "
             "and every command outside approvals.allow, and nobody answers inside a flow, so "
-            "those asks are denied. The packaged flows are copied here without "
-            "`write_policy: no-edits`, which needs confinement. For enforced read-only roles, "
+            "those asks are denied. The packaged flows with no-edits steps are copied here "
+            "without `write_policy: no-edits`, which needs confinement. For enforced read-only roles, "
             "build an image with Claude Code installed and logged in, set "
             "harnesses.claude.confinement.image in this file, and run `garuda init` again "
             f"(see {CONFINEMENT_DOCS})")

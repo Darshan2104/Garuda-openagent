@@ -1,13 +1,18 @@
 """Packaged flows (plan task C.6b, #158).
 
-Three flows ship with Garuda and run by name. Their scout, planner and
-reviewer steps are ``no-edits`` and require Docker confinement when run by an
-external harness:
+Four flows ship with Garuda and run by name. The first three's scout, planner
+and reviewer steps are ``no-edits`` and require Docker confinement when run by
+an external harness:
 
 - ``plan-only`` — scout, then planner: a plan, no changes;
 - ``pair`` — coder, reviewed by reviewer (up to three rounds);
 - ``plan-build-review`` — planner, then coder reviewed by reviewer; the
-  reviewer receives the plan and the patch.
+  reviewer receives the plan and the patch;
+- ``research`` — one ``delegate`` step: a ``lead`` plans and delegates web research
+  to parallel ``researcher`` sessions and summarizes their notes, then a ``citer``
+  session adds citations from the notes to the summary. Every session runs on the
+  host under the delegate step's guardrail (:mod:`garuda.flows.delegate`), never in
+  Docker.
 
 A flow of the same name in your ``garuda.yaml`` replaces a packaged one.
 ``garuda flow list`` lists them all; ``garuda config show --flow NAME`` prints one
@@ -39,6 +44,11 @@ flows:
       - {id: build, role: coder, inputs: [plan], outputs: [patch],
          review: {by: reviewer, max_rounds: 2}}
       - {id: review, role: reviewer, write_policy: no-edits, inputs: [plan, patch], outputs: [review]}
+  research:
+    description: A lead researcher delegates to parallel subagents, then a citation pass.
+    steps:
+      - {id: research, outputs: [notes, summary],
+         delegate: {lead: lead, worker: researcher, citer: citer, max_workers: 4, max_rounds: 2}}
 """
 
 FLOWS: dict[str, dict] = gy.load_text(TEXT)["flows"]
