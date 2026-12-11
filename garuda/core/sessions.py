@@ -45,7 +45,7 @@ logger = logging.getLogger(__name__)
 # JSON-RPC param is client-controlled), and every on-disk path is derived by
 # joining the ref onto the store root — so an unvalidated `../../x` would read
 # arbitrary `messages.json` files straight into the model context.
-_SESSION_REF_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+_SESSION_REF_RE = re.compile(r"\A[A-Za-z0-9._-]+\Z")
 
 
 def validate_session_ref(session_ref: str) -> str:

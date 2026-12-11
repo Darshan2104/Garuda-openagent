@@ -115,7 +115,7 @@ def route(method: str, pattern: str):
     """Register a handler. Patterns are anchored so a prefix cannot match by accident."""
 
     def register(func: Handler) -> Handler:
-        _ROUTES.append((method, re.compile(f"^{pattern}$"), func))
+        _ROUTES.append((method, re.compile(rf"\A{pattern}\Z"), func))
         return func
 
     return register
@@ -526,8 +526,8 @@ def _overview(request: Request, ctx: DashboardContext, _match) -> Response:
                "unreadable_sessions": unreadable_report(unreadable)})
 
 
-_APPROVAL_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
-_DIGEST = re.compile(r"^[0-9a-f]{64}$")
+_APPROVAL_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}\Z")
+_DIGEST = re.compile(r"^[0-9a-f]{64}\Z")
 
 
 @route("POST", r"/api/sessions/(?P<sid>[^/]+)/approvals/(?P<aid>[^/]+)")

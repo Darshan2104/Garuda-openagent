@@ -34,7 +34,7 @@ from typing import Callable
 from garuda.context.brief import Brief, Rendered, build_brief, render
 
 _TOKEN = re.compile(r"^@([a-z0-9][a-z0-9-]{0,47})[,.;:!?)\]]*$")
-_FULL_ID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+_FULL_ID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\Z")
 
 
 class TagError(Exception):
