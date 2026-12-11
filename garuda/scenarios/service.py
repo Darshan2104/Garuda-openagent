@@ -112,7 +112,7 @@ def readiness(context: LaunchContext, *, starter_id: str, owned: bool = False) -
                                            f"Run `garuda doctor --runtime {plan.runtime_id}` for an explicit check.", level="info"))
         evidence[name] = row
 
-    for step in (context.flow or {}).get("steps", []):
+    for step in gy.effective_flow_steps(context.flow or {"steps": []}):  # ids are optional
         plan = context.role_plans.get(step.get("role"))
         if plan is None or plan.kind != "acp" or step.get("write_policy") != "no-edits":
             continue
