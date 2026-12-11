@@ -184,6 +184,8 @@ apply inside it. See [Workflows](../workflows/index.md).
 - In `garuda run`, an "ask" is a denial. A rule set that asks for everything
   makes a headless run unable to work.
 - `auto` and `yolo` skip path rules entirely; only tool rules remain.
+- A malformed argument (a non-string `command`, `cwd` or file `path`, or a NUL
+  byte in one) is refused as a tool error in every mode, including `yolo`.
 - A misspelled browser action in a tool rule (`browser:clik`) refuses the
   definition.
 

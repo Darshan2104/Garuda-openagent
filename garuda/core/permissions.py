@@ -69,6 +69,35 @@ def _policy_decision(decision: PermissionDecision, source: str, mode: str) -> Pe
     return decision
 
 
+def _malformed_argument(tool_name: str, arguments: dict) -> str | None:
+    """Why a screened argument cannot be screened, or None when all are usable.
+
+    The screen runs before a tool validates its own arguments, so a model's
+    wrong type must become a refusal here rather than an exception that ends
+    the run (#1013). ``command``/``cwd`` of ``None`` keep meaning "absent";
+    a read/write ``path`` must be a string when the key is present.
+    """
+    checks: list[tuple[str, object, bool]] = []
+    if tool_name in COMMAND_TOOLS:
+        name = COMMAND_TOOLS[tool_name]
+        checks += [(name, arguments.get(name), True), ("cwd", arguments.get("cwd"), True)]
+    elif tool_name in WRITE_TOOLS | READ_TOOLS:
+        if "path" in arguments:
+            checks.append(("path", arguments["path"], False))
+    elif tool_name in SEARCH_TOOLS:
+        # Non-strings here are str()-cast by the screen; only a NUL is unusable.
+        checks += [(arg, value, True) for arg in SEARCH_TOOLS[tool_name]
+                   if isinstance(value := arguments.get(arg), str)]
+    for name, value, none_is_absent in checks:
+        if value is None and none_is_absent:
+            continue
+        if not isinstance(value, str):
+            return f"`{name}` must be a string"
+        if "\x00" in value:
+            return f"`{name}` must not contain a NUL byte"
+    return None
+
+
 async def _evaluate_tool(engine, tool_name: str, arguments: dict) -> tuple[bool, str | None]:
     trace = _PolicySource()
     token = _policy_source.set(trace)
@@ -529,6 +558,10 @@ class PermissionEngine:
         tool_decision = self.check_tool(tool_name)
         if tool_decision == PermissionDecision.DENY:
             return PermissionDecision.DENY, f"Permission denied for tool: {tool_name}"
+        malformed = _malformed_argument(tool_name, arguments)
+        if malformed:
+            _policy_decision(PermissionDecision.DENY, "malformed-argument", self._mode)
+            return PermissionDecision.DENY, f"Permission denied for {tool_name}: {malformed}"
 
         # A tool-level rule (e.g. tool_rules={"bash": "ask"}) and the command/path
         # screen are combined with the STRICTER winning — the command screen must
@@ -614,14 +647,18 @@ class PermissionEngine:
 
     def decide_acceptance(self, arguments: dict) -> tuple[PermissionDecision, str | None]:
         """Explicit check ceilings retain deny/ask rules even in auto tool mode."""
+        malformed = _malformed_argument("bash", arguments)
+        if malformed:
+            _policy_decision(PermissionDecision.DENY, "malformed-argument", self._mode)
+            return PermissionDecision.DENY, f"Permission denied for bash: {malformed}"
         decision, reason = self.decide("bash", arguments)
-        command = arguments.get("command", "")
+        command = arguments.get("command") or ""
         declared = PermissionDecision.ALLOW
         if any(rule.search(command) for rule in self._deny_bash):
             declared = PermissionDecision.DENY
         elif any(rule.search(command) for rule in self._ask_bash):
             declared = PermissionDecision.ASK
-        cwd = arguments.get("cwd", "")
+        cwd = arguments.get("cwd") or ""
         decision = _strictest(decision, declared, self.check_path(cwd, "write"))
         decision = _strictest(decision, self._match_path_rules(cwd) or PermissionDecision.ALLOW)
         for path in command_path_tokens(command):
