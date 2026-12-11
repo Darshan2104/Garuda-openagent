@@ -171,3 +171,26 @@ async def test_mcp_list_and_trust_refuse_an_unparseable_config(tmp_path: Path, m
     args = SimpleNamespace(workspace=str(tmp_path / "empty"), mcp_config=None, names=[])
     assert run_mcp_trust(args, ask=lambda _prompt: "n") == 2
     assert capsys.readouterr().err.startswith("Error: mcp.config_invalid:")
+
+
+@pytest.mark.parametrize("kind", ["missing", "latin1"])
+async def test_mcp_list_and_trust_refuse_an_unreadable_explicit_config(
+    tmp_path: Path, monkeypatch, capsys, kind
+):
+    """#1103: a missing or non-UTF-8 --mcp-config is exit 2, not a traceback."""
+    from garuda.interfaces.main import run_mcp_trust
+
+    monkeypatch.delenv("GARUDA_MCP_MERGE", raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("GARUDA_GLOBAL_SETTINGS", str(tmp_path / "global" / "settings.yaml"))
+    config = tmp_path / "mcp.json"
+    if kind == "latin1":
+        config.write_bytes(b'{"mcpServers": {"a": {"command": "caf\xe9"}}}')
+    ws = str(tmp_path / "ws")
+    args = SimpleNamespace(workspace=ws, mcp_config=str(config), no_connect=True)
+    assert await run_mcp_list(args) == 2
+    err = capsys.readouterr().err
+    assert err.startswith("Error: mcp.config_invalid: Cannot read MCP config")
+    args = SimpleNamespace(workspace=ws, mcp_config=str(config), names=[], yes=True)
+    assert run_mcp_trust(args, ask=lambda _prompt: "n") == 2
+    assert capsys.readouterr().err.startswith("Error: mcp.config_invalid: Cannot read MCP config")
