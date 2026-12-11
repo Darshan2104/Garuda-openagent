@@ -50,7 +50,7 @@ MAX_DEPTH = 16
 #: The most values a parsed definition may expand to once its aliases are
 #: followed: a few aliases nested in each other multiply (a "billion laughs").
 MAX_VALUES = 100_000
-_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
+_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}\Z")
 NAMESPACES = ("garuda", "user", "project")
 PACKAGED, USER, PROJECT, INLINE = "packaged", "user", "project", "inline"
 _ALIASES = {"model_bindings": "model_binding"}

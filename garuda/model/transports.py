@@ -77,7 +77,7 @@ def _repo_root() -> pathlib.Path:
     return pathlib.Path(__file__).resolve().parents[2]
 
 
-_NODEID_RE = re.compile(r"^(?!/)[\w./-]+\.py(?:::[A-Za-z_]\w*)?$")
+_NODEID_RE = re.compile(r"^(?!/)[\w./-]+\.py(?:::[A-Za-z_]\w*)?\Z")
 
 
 def _assert_integration_test_well_formed(record: TransportRecord) -> None:
