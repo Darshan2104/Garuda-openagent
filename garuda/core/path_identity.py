@@ -9,11 +9,19 @@ def fold_path(value: str) -> str:
     return unicodedata.normalize("NFC", value).casefold()
 
 
+def _realpath(path: str) -> str:
+    """``realpath``, or the lexical absolute path when it cannot resolve (an embedded NUL)."""
+    try:
+        return os.path.realpath(path)
+    except ValueError:
+        return os.path.abspath(path)
+
+
 def path_forms(path: str, root: str, cwd: str | None = None) -> tuple[set[str], set[str]]:
     """Compute lexical and physical forms once per operand, before matching."""
     absolute = os.path.normpath(os.path.join(root, cwd or "", path))
-    real_root = os.path.realpath(root)
-    physical = os.path.realpath(absolute)
+    real_root = _realpath(root)
+    physical = _realpath(absolute)
     path, absolute, root, real_root, physical = (
         fold_path(value) for value in (path, absolute, root, real_root, physical)
     )

@@ -632,3 +632,89 @@ def test_review_path_screening_resolves_operands_once(tmp_path, monkeypatch):
     monkeypatch.setattr(permissions.os.path, "realpath", observe)
     assert engine.check_path("public.txt", "read") == PermissionDecision.ALLOW
     assert len(calls) <= 3
+
+
+# --- #1013: a malformed screened argument is a refusal, never a crash ---------
+
+_DENY_ENV = {"deny": ["**/.env"]}
+_MALFORMED_CALLS = [
+    ({}, "bash", {"command": ["ls", "-la"]}, "`command` must be a string"),
+    ({}, "bash", {"command": 5}, "`command` must be a string"),
+    ({}, "bash", {"command": "ls", "cwd": 5}, "`cwd` must be a string"),
+    ({}, "tmux_exec", {"command": {"k": "v"}}, "`command` must be a string"),
+    ({"path_rules": _DENY_ENV}, "read_file", {"path": None}, "`path` must be a string"),
+    ({"path_rules": _DENY_ENV}, "read_file", {"path": 5}, "`path` must be a string"),
+    ({"path_rules": _DENY_ENV}, "write_file", {"path": ["a"], "content": "x"}, "`path` must be a string"),
+    ({"path_rules": _DENY_ENV}, "read_file", {"path": "a\x00b"}, "`path` must not contain a NUL byte"),
+    ({"path_rules": _DENY_ENV}, "bash", {"command": "cat a\x00b"}, "`command` must not contain a NUL byte"),
+    ({"path_rules": _DENY_ENV}, "bash", {"command": "ls", "cwd": "a\x00"}, "`cwd` must not contain a NUL byte"),
+    ({"path_rules": _DENY_ENV}, "grep", {"pattern": "x", "path": "a\x00b"}, "`path` must not contain a NUL byte"),
+]
+
+
+@pytest.mark.parametrize("mode", ["smart", "readonly", "auto", "yolo"])
+@pytest.mark.parametrize("kwargs,tool,arguments,why", _MALFORMED_CALLS)
+def test_malformed_screened_argument_is_denied_with_a_reason(tmp_path, mode, kwargs, tool, arguments, why):
+    engine = PermissionEngine(mode=mode, workspace_root=tmp_path, **kwargs)
+    decision, reason = engine.decide(tool, arguments)
+    assert decision == PermissionDecision.DENY
+    # readonly refuses write_file/tmux_exec as tools before any argument is read.
+    assert reason in {f"Permission denied for {tool}: {why}", f"Permission denied for tool: {tool}"}
+    if not (mode == "readonly" and tool in permissions.READONLY_DENIED_TOOLS):
+        assert reason == f"Permission denied for {tool}: {why}"
+
+
+@pytest.mark.parametrize("mode", ["smart", "readonly", "auto"])
+@pytest.mark.parametrize("arguments", [{"command": ["ls"]}, {"command": "ls a\x00"},
+                                       {"command": "ls", "cwd": 5}])
+def test_malformed_acceptance_check_is_denied(tmp_path, mode, arguments):
+    engine = PermissionEngine(mode=mode, workspace_root=tmp_path, path_rules=_DENY_ENV,
+                              bash_rules={"deny": ["curl"]})
+    decision, reason = engine.decide_acceptance(arguments)
+    assert decision == PermissionDecision.DENY
+    assert reason.startswith("Permission denied for bash: ")
+
+
+def test_absent_or_null_command_and_cwd_keep_their_meaning(tmp_path):
+    engine = PermissionEngine(mode="smart", workspace_root=tmp_path, path_rules=_DENY_ENV)
+    assert engine.decide("bash", {}) == (PermissionDecision.ALLOW, None)
+    assert engine.decide("bash", {"command": None, "cwd": None}) == (PermissionDecision.ALLOW, None)
+    assert engine.decide("bash", {"command": "ls"}) == (PermissionDecision.ALLOW, None)
+    assert engine.decide("read_file", {}) == (PermissionDecision.ALLOW, None)
+    assert engine.decide("read_file", {"path": "a.txt"}) == (PermissionDecision.ALLOW, None)
+    assert engine.decide("read_file", {"path": ".env"}) == (PermissionDecision.DENY, "Permission denied for read_file")
+    assert engine.decide("grep", {"pattern": "x", "path": 5})[0] == PermissionDecision.ALLOW
+    assert engine.decide_acceptance({"command": "ls", "cwd": None})[0] == PermissionDecision.ALLOW
+
+
+def test_path_forms_is_total_for_an_embedded_nul(tmp_path):
+    from garuda.core.path_identity import path_forms
+
+    relative, every = path_forms("a\x00b", str(tmp_path))
+    assert "a\x00b" in relative
+    engine = PermissionEngine(mode="smart", workspace_root=tmp_path, path_rules={"deny": ["**/x\x00.env"]})
+    # The browser upload screen reaches path_forms without the argument check.
+    decision, _ = engine.decide("browser", {"action": "upload", "files": ["x\x00.env"]})
+    assert decision == PermissionDecision.DENY
+
+
+@pytest.mark.parametrize("kwargs,tool,arguments,why", _MALFORMED_CALLS)
+async def test_malformed_tool_argument_does_not_end_the_run(tmp_path, kwargs, tool, arguments, why):
+    from garuda.core.loop import DefaultAgent
+    from garuda.model.protocol import ModelResponse
+    from garuda.model.script_model import ScriptModel
+    from garuda.tools import default_tools
+    from garuda.types import ToolCall
+
+    def call(name, cid, **args):
+        return ModelResponse(content=None, tool_calls=[ToolCall(id=cid, name=name, arguments=args)])
+
+    done = [call("task_complete", cid, summary="A fully detailed completion summary of the work done.")
+            for cid in ("d1", "d2")]
+    result = await DefaultAgent().run(
+        task="t", model=ScriptModel([call(tool, "c1", **arguments), *done]),
+        env=LocalEnvironment(workspace_root=tmp_path), tools=default_tools(),
+        config=AgentConfig(max_turns=6, enable_verifier=False),
+        permissions=PermissionEngine(mode="smart", workspace_root=tmp_path, **kwargs))
+    tool_results = [m.content for m in result.messages if m.role.value == "tool"]
+    assert tool_results and f"Permission denied for {tool}: {why}" in tool_results[0]

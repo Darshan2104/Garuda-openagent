@@ -74,6 +74,8 @@ flowchart TD
     - Shell tools (`bash`, `bash_background`, `tmux_exec`): the command screen below, plus the path screen on every path-like word in the command, plus the `cwd` argument.
     - Search tools (`grep`, `glob`, `ls`, `lsp`): their path and pattern arguments, as reads.
     - File tools: the `path` argument, as a read or a write.
+
+    Before any of these screens, in every mode, a shell tool's `command` or `cwd` or a file tool's `path` that is not a string, and any screened argument containing a NUL byte, is denied with a reason that names it (`Permission denied for bash: `command` must be a string`). The model gets that as the tool result and the run continues. A `null` `command` or `cwd` still counts as absent.
 3. **Combine.** The result is the strictest of the tool decision and the argument decision. So a command screen can never quietly downgrade a configured `bash: ask` to allow.
 
 The `browser` tool has its own split: read actions such as `read_page` are allowed, act actions such as `click` or `evaluate` ask (or are allowed under `auto` and `yolo`), and `readonly` denies act actions even when a rule allows them.
