@@ -87,6 +87,8 @@ run as a [checked flow](checked-flows.md), because it has a parallel group and
 | `prompt` | The step's own instructions, up to 4,000 characters ([Prompting](prompting.md#the-step-prompt-key)) |
 | `review` | Have the last step review this one ([Review loops](#review-loops)) |
 | `retries` | 0 to 10 extra attempts on failure ([Retries](#retries)) |
+| `on_result` | The step to run next for a result Garuda measured ([Branch on a step result](#branch-on-a-step-result)) |
+| `max_hops` | 1 to 10: how many times this step's routes may be taken ([Branch on a step result](#branch-on-a-step-result)) |
 | `limits`, `long_run` | Deadlines, silence watchdog and a multi-turn loop ([Long-running steps](long-running-steps.md)) |
 
 A flow has 1 to 32 steps and may also set `description`, `isolation`, and
@@ -335,6 +337,100 @@ flow, or one under automatic quota recovery, refuses a flow that sets it
 (`flow.retries_unsupported`). A `flow resume` after the retries ran out runs
 the step once more.
 
+## Branch on a step result
+
+A step can send the flow to another step when its attempt fails, so "check
+fails, fix, check again" does not fail the whole flow. Branching is off by
+default: turn it on in your user-level `settings.yaml` (never a project file):
+
+```yaml
+# ~/.agent/settings.yaml
+flows:
+  branching: true
+```
+
+```yaml
+# ~/.agent/garuda.yaml
+flows:
+  fix-until-green:
+    steps:
+      - {id: build, role: coder, outputs: [patch]}
+      - id: check
+        role: tester                       # a no-edits role
+        inputs: [patch]
+        outputs: [notes]
+        on_result: {flow.step_failed: fix} # the check step failed: run fix
+        max_hops: 2                        # at most two fix rounds
+      - id: fix
+        role: coder
+        outputs: [patch]
+        on_result: {done: check}           # then check again
+```
+
+```bash
+garuda flow run fix-until-green --task "make the tests pass"
+garuda flow show                           # path: build#1 -done-> check#1 -flow.step_failed-> fix#1 ...
+```
+
+**Results.** A route is keyed by a result Garuda records itself, never by
+anything the agent says: `done` (the attempt settled with a done receipt), or
+one of the stops `retries` would retry: `flow.step_failed`,
+`flow.output_missing`, `flow.artifact_malformed`, `flow.artifact_too_large`.
+A stop routes only from an attempt that launched and settled with a receipt.
+Refusals, `flow.no_edits_changed`, interruptions, quota waits and limit stops
+never route; they stop the flow as before. `flow.step_failed` means the step's
+session itself did not complete (for example the harness exited with an
+error); an agent that ends its turn normally is `done` even when it writes
+that the tests failed, and `flow.output_missing` means it did not end with a
+declared output block after its repair turn. Routing on the exit status of a
+test command Garuda runs itself is not in this first version (see below).
+
+**Order.** Steps run in list order, except that a *branch step* (the target
+of a route other than `done`, here `fix`) runs only when routed to, and the
+terminal reviewer of a reviewed flow runs only inside its review loop. A
+`done` result without a `done` route goes to the next step in list order that
+is not a branch step; after the last one the flow ends.
+
+**Loops.** `max_hops: N` limits how many times the step's routes are taken in
+one flow. Every loop must pass through a step that declares it. When a route
+would be taken once more, the flow stops with `flow.max_hops_reached`. The
+hop counts are kept in the flow record, so `garuda flow resume` runs the
+stopped step again as a new attempt with the same counts: if it fails again
+it stops again; if it passes the flow goes on. A route on `done` that ran out
+continues on resume once you raise `max_hops`.
+
+**Attempts and review.** Every visit to a step is a new attempt, with its own
+number, receipt and the usual intent and receipt journal entries. A step that a
+failure route sent the flow to gets a one-line note at the end of its prompt
+naming the step, attempt and stop code that sent it there (Garuda's record,
+never agent text). A route
+back into a reviewed step (`fix: {on_result: {done: build}}`) runs its whole
+review loop again, so the approval names the new build attempt and its
+workspace version, never the earlier one. `garuda flow show` prints the path
+taken and the hop counts; `--json` adds a `branch` field.
+
+**Checked at load.** `garuda config check` refuses (`config.invalid`): an
+unknown result or target, a step that routes to itself or to the terminal
+reviewer, `max_hops` without `on_result`, a loop with no `max_hops` on it, a
+step no path reaches, a flow whose `done` results loop without reaching the
+end, a branch step as the first step, and an input whose only producer is a
+step that may not have finished (`done`) on every path to the reader, such as
+a branch step that runs only when a check fails. The checked-flow digest covers
+`on_result` and `max_hops`, which are stored only when written, so other
+flows keep their digest.
+
+**Not yet supported** (refused): `on_result` on a reviewed step or the
+terminal reviewer, routing on a review verdict, parallel groups or delegate
+steps in a flow that uses `on_result`, `on_result` with `retries` on the same
+step, a reviewed step as a branch step, and running a branching flow checked
+(`--check` or `checks:` in `garuda.yaml`), from the dashboard or under quota
+recovery (`flow.branching_unsupported`). With the setting off, a flow that
+uses `on_result` is refused before it starts (`flow.branching_disabled`).
+Deferred to a later version: routing on the exit status of a test command
+Garuda runs itself (a check result), routing on a review verdict, branching in
+checked and dashboard flows, and showing routes and the path on the dashboard
+(its flow pipeline still draws the steps in list order).
+
 ## Isolation: shared or worktree
 
 ```yaml
@@ -382,7 +478,9 @@ no repair turn and cannot be `long_run`. See
 - Changing a flow's definition changes its digest. A checked flow refuses to
   resume after its definition changed.
 - A flow is sequential apart from read-only parallel groups and a delegate
-  step's workers. There is no parallel editing inside a flow.
+  step's workers. There is no parallel editing inside a flow. With
+  `flows.branching` on, a step may route to another step on its result
+  ([Branch on a step result](#branch-on-a-step-result)).
 - A delegate step runs only from a terminal without checks, only on `claude`
   roles with `permissions: smart`, and starts many sessions; see
   [Research flows](research-flows.md#limits-and-refusals).

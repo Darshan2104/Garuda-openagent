@@ -920,6 +920,15 @@ counts on a presentation snapshot, leaving parked requests unchanged.
 
 ## `flows/` — sequential role steps (C.6a)
 
+`branching.py` (#1054) holds `on_result` routing: the global `flows.branching`
+setting (a plain read like `notify`, off and warned when invalid), the
+routable results (`done` and the retryable stop codes), the main-line and
+branch-step rules shared by load-time validation (`validate`, called from
+`garuda_yaml.validate_flow_branches`) and `FlowRunner._run_branching`, and the
+versioned `flow_branch` record (cursor, hop counts, path) with `flow show`'s
+path line. The engine keeps its list-order loop for every flow without
+`on_result`.
+
 `notify.py` (#1048) sends flow notifications. It reads only the global
 `notify` setting (a plain read, outside the configuration source capture, so
 checked flows record the same sources with it off), maps each published flow

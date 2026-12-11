@@ -77,7 +77,8 @@ def recent(store, workspace, limit: int | None = 20) -> list[dict]:
 
 def shown(store, flow_session: str, meta: dict | None = None) -> dict:
     """The document ``garuda flow show FLOW --json`` prints: the whole trajectory,
-    the running (or paused) step's live status, and a worktree flow's checkpoints."""
+    the running (or paused) step's live status, a worktree flow's checkpoints and
+    a branching flow's ``branch`` record."""
     from garuda.core.read_model import flow_in_flight
     from garuda.flows import engine
     from garuda.flows.checkpoints import listing
@@ -90,4 +91,7 @@ def shown(store, flow_session: str, meta: dict | None = None) -> dict:
     document = {**document, "live": flow_in_flight(store, flow_session, meta)}
     if meta.get("isolation") == "worktree":
         document = {**document, "checkpoints": listing(engine.flow_dir(store, flow_session))}
+    if isinstance(meta.get("flow_branch"), dict):
+        # A branching flow's cursor, hop counts and path taken (#1054); only when present.
+        document = {**document, "branch": meta["flow_branch"]}
     return document

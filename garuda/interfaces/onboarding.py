@@ -108,6 +108,9 @@ def _global_settings_diagnostics() -> list[Diagnostic]:
     from garuda.flows.notify import parse_notify_settings
 
     check("notify", lambda: parse_notify_settings(settings.get("notify")))
+    from garuda.flows.branching import parse_flows_settings
+
+    check("flows", lambda: parse_flows_settings(settings.get("flows")))
     # These loaders only construct rules and hook callbacks; they never fire
     # commands. Omit the workspace so project hooks/reminders are not loaded.
     check("reminders", lambda: load_reminders(strict=True))
