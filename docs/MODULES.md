@@ -995,6 +995,16 @@ evidence boundary, typed limit with a future reset) qualifies; the wait records
 continues through the checked resume path. `FlowExecutionService.run`/`resume` take
 `wait_for_quota` (the CLI passes it); a live waiter makes `resume` refuse.
 
+`infra_wait.py` (#1051, a flow's `infra_wait: true`) classifies a failed step's recorded
+cause as an infrastructure failure (`transient_cause`: `AcpExitError`, or `AcpRemoteError`
+whose detail matches `long_step.transient_text`) and plans the bounded wait from the
+step's trailing `flow.infra_wait` receipts (`plan`: backoff, cap, `capped`). The engine
+(`FlowRunner._infra_stop`) raises `flow.infra_wait` for a plain or review step, a group
+whose failed members all failed so, and a delegate lead, citer or wholly failed round;
+such attempts do not count against `retries` (`_infra_waits`). `pending`/`wait` mirror
+`checked_quota` for checked and unchecked CLI flows (record `flow_infra_wait`), and
+`FlowExecutionService._quota_waits` waits on either stop.
+
 `service.py::FlowExecutionService` is the shared in-process run/resume facade.
 It resolves effective packaged/configured flows, refuses unknown flows and
 missing roles before engine admission, and returns the engine outcome together

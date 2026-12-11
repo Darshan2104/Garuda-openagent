@@ -393,13 +393,19 @@ def test_a_usage_limit_pause_reports_when_it_resets(ctx, store):
 
 
 def test_the_pause_kinds_come_from_the_engines_constants():
-    from garuda.flows.engine import INTERRUPTED_STOP, LIVENESS_STOPS, RESUMABLE_CHECKED_STOPS
+    from garuda.flows.engine import (
+        INFRA_WAIT_STOP,
+        INTERRUPTED_STOP,
+        LIVENESS_STOPS,
+        RESUMABLE_CHECKED_STOPS,
+    )
     from garuda.flows.long_step import LOOP_STOPS
     from garuda.interfaces.web.overview import _pause_kinds
 
     kinds = _pause_kinds()
-    assert set(kinds) == ({*LIVENESS_STOPS.values(), *LOOP_STOPS, INTERRUPTED_STOP}
-                          & RESUMABLE_CHECKED_STOPS)
+    assert set(kinds) == ({*LIVENESS_STOPS.values(), *LOOP_STOPS, INTERRUPTED_STOP,
+                           INFRA_WAIT_STOP} & RESUMABLE_CHECKED_STOPS)
+    assert kinds[INFRA_WAIT_STOP] == "infra"
     assert kinds[INTERRUPTED_STOP] == "interrupted"
     assert "flow.step_failed" not in kinds  # resumable, but a failure rather than a pause
 

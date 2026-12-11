@@ -553,6 +553,9 @@ def test_flow_definition_digests_without_the_mapping_form_are_unchanged():
     for text in texts:
         raw = yaml.safe_load(text)["flows"]
         for name, flow in gy.load_text(text)["flows"].items():
+            if any(isinstance(entry, dict) for step in raw[name]["steps"]
+                   for entry in step.get("inputs", [])):
+                continue  # uses the mapping form (packaged team-build, #1135)
             assert digest(flow) == digest(_pre_817_inputs(raw[name], flow)), name
             checked += 1
     assert checked >= 4

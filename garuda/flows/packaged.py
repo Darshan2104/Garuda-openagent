@@ -1,8 +1,9 @@
-"""Packaged flows (plan task C.6b, #158).
+"""Packaged flows (plan task C.6b, #158; #1135).
 
-Four flows ship with Garuda and run by name. The first three's scout, planner
-and reviewer steps are ``no-edits`` and require Docker confinement when run by
-an external harness:
+Eight flows ship with Garuda and run by name. Outside ``research``, their scout,
+planner, reviewer and lead steps are ``no-edits`` and require Docker confinement
+when run by an external harness, as do the external members of a parallel group,
+which must be ``permissions: readonly`` roles:
 
 - ``plan-only`` — scout, then planner: a plan, no changes;
 - ``pair`` — coder, reviewed by reviewer (up to three rounds);
@@ -12,7 +13,21 @@ an external harness:
   to parallel ``researcher`` sessions and summarizes their notes, then a ``citer``
   session adds citations from the notes to the summary. Every session runs on the
   host under the delegate step's guardrail (:mod:`garuda.flows.delegate`), never in
-  Docker.
+  Docker;
+- ``scout-plan-build-review`` — scout, planner, then coder reviewed by reviewer;
+  the reviewer receives the plan and the patch;
+- ``reviewed-plan`` — scout, then planner reviewed by reviewer (up to three
+  rounds); changes nothing;
+- ``dual-review`` — ``reviewer`` and ``second-reviewer`` in parallel on one
+  snapshot of the workspace, then ``lead`` merges their findings; changes nothing;
+- ``team-build`` — planner, coder, ``qa`` and ``second-reviewer`` in parallel,
+  then the coder fixes their findings, reviewed by reviewer once
+  (``max_rounds: 0``): a second fix would read findings about an earlier
+  workspace, which inputs refuse (``flow.input_stale``).
+
+``dual-review`` and ``team-build`` contain a parallel group, so they cannot run
+checked or from the dashboard. ``garuda init`` proposes none of ``lead``,
+``second-reviewer`` and ``qa``.
 
 A flow of the same name in your ``garuda.yaml`` replaces a packaged one.
 ``garuda flow list`` lists them all; ``garuda config show --flow NAME`` prints one
@@ -49,6 +64,36 @@ flows:
     steps:
       - {id: research, outputs: [notes, summary],
          delegate: {lead: lead, worker: researcher, citer: citer, max_workers: 4, max_rounds: 2}}
+  scout-plan-build-review:
+    description: A read-only look, a plan, an implementation, and an independent review.
+    steps:
+      - {id: scout, role: scout, write_policy: no-edits, outputs: [notes]}
+      - {id: plan, role: planner, write_policy: no-edits, inputs: [notes], outputs: [plan]}
+      - {id: build, role: coder, inputs: [plan], outputs: [patch],
+         review: {by: reviewer, max_rounds: 2}}
+      - {id: review, role: reviewer, write_policy: no-edits, inputs: [plan, patch], outputs: [review]}
+  reviewed-plan:
+    description: A read-only look, then a plan that an independent reviewer checks. Changes nothing.
+    steps:
+      - {id: scout, role: scout, write_policy: no-edits, outputs: [notes]}
+      - {id: plan, role: planner, write_policy: no-edits, inputs: [notes], outputs: [plan],
+         review: {by: reviewer, max_rounds: 2}}
+      - {id: review, role: reviewer, write_policy: no-edits, inputs: [notes, plan], outputs: [review]}
+  dual-review:
+    description: Two independent reviewers read the workspace at once; a lead merges their findings. Changes nothing.
+    steps:
+      - {id: reviews, parallel: [reviewer, second-reviewer], outputs: [findings]}
+      - {id: merge, role: lead, write_policy: no-edits, inputs: [findings], outputs: [summary]}
+  team-build:
+    description: A plan, an implementation, a parallel QA and second review, fixes, and a final independent review.
+    steps:
+      - {id: plan, role: planner, write_policy: no-edits, outputs: [plan]}
+      - {id: build, role: coder, inputs: [plan], outputs: [patch]}
+      - {id: audit, parallel: [qa, second-reviewer], inputs: [plan, patch], outputs: [findings]}
+      - {id: fix, role: coder, inputs: [plan, patch, findings], outputs: [patch],
+         review: {by: reviewer, max_rounds: 0}}
+      - {id: review, role: reviewer, write_policy: no-edits,
+         inputs: [plan, {type: patch, from: fix}], outputs: [review]}
 """
 
 FLOWS: dict[str, dict] = gy.load_text(TEXT)["flows"]

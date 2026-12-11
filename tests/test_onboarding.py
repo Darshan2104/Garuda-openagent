@@ -375,11 +375,14 @@ def test_init_puts_every_role_on_claude_with_the_unconfined_guardrail(claude_and
                         "approvals": {"allow": list(onboarding.GUARDRAIL_ALLOW)}}, name
     assert "harnesses" not in doc
     # The packaged flows, minus the no-edits steps that need confinement. The research
-    # flow has none and names roles init does not propose, so it is not copied.
+    # flow has none and names roles init does not propose, so it is not copied; nor are
+    # dual-review and team-build, which name roles init does not propose (#1135).
     from garuda.flows.packaged import FLOWS
 
-    assert set(doc["flows"]) == {"plan-only", "pair", "plan-build-review"}
-    assert "research" in FLOWS and "lead" not in doc["roles"]
+    assert set(doc["flows"]) == {"plan-only", "pair", "plan-build-review",
+                                 "scout-plan-build-review", "reviewed-plan"}
+    assert {"research", "dual-review", "team-build"} <= set(FLOWS)
+    assert not {"lead", "qa", "second-reviewer"} & set(doc["roles"])
     for name, flow in doc["flows"].items():
         assert [s["role"] for s in flow["steps"]] == [s["role"] for s in FLOWS[name]["steps"]]
         assert not any("write_policy" in step for step in flow["steps"])

@@ -686,7 +686,7 @@ class _Delegate:
     async def _lead_reply(self, turn: int, tries: int, label: str, outcome, wrote: bool,
                           sessions: list):
         """One lead session's reply: ``("done", record, stop)`` or ``("repair", note)``."""
-        from garuda.flows.engine import _failed, _liveness_stop
+        from garuda.flows.engine import _failed, _liveness_stop, _settled_sync
 
         step_id = self.step["id"]
         repaired = bool(tries)
@@ -703,6 +703,8 @@ class _Delegate:
             else:
                 stop = _liveness_stop(what, outcome, self.limits, step_id, cause,
                                       self.runner._resume_hint()) \
+                    or await _settled_sync(self.runner._infra_stop, step_id,
+                                           _failed(what, outcome, cause), cause) \
                     or _stopped("flow.step_failed", _failed(what, outcome, cause), step_id,
                                 cause)
         elif wrote:
@@ -813,22 +815,26 @@ class _Delegate:
                                              "its reply could not be read")
 
     async def _worker_record(self, turn, task, digest, label, outcome, status, reason, *,
-                             ref=None, cause=None) -> dict:
+                             ref=None, cause=None, infra=False) -> dict:
         record = {"event": "worker", "round": turn, "task": task["id"], "label": label,
                   "digest": digest, "attempt": self.attempt,
                   "session_id": (outcome.session_id or None) if outcome is not None else None,
                   "status": status, "reason": reason, "output": ref}
         if status == "quota" and cause:
             record["cause"] = cause
+        if infra:
+            # A network, provider or harness-crash failure (#1051; only with infra_wait on).
+            record["infra"], record["cause"] = True, cause
         self._member(label, self.worker_plan, outcome, status=status, reason=reason,
                      outputs=[ref] if ref else [])
         await self._record_settled(record)
         return record
 
     async def _worker_reply(self, turn, task, digest, label, outcome, wrote) -> dict:
+        from garuda.flows import infra_wait
         from garuda.flows.engine import LIMIT_CAUSE_CODES
 
-        status, reason, ref, cause = "failed", None, None, None
+        status, reason, ref, cause, infra = "failed", None, None, None, False
         if not outcome.success:
             cause = await self._cause(outcome)
             if outcome.quota_wait or (cause or {}).get("code") in LIMIT_CAUSE_CODES:
@@ -842,13 +848,15 @@ class _Delegate:
                 reason = "no harness capacity became free"
             else:
                 reason = "its session failed"
+                infra = (infra_wait.enabled(self.runner.flow)
+                         and infra_wait.transient_cause(cause))
         elif wrote:
             reason = "it wrote to its scratch directory, so its notes are withheld"
         else:
             ref, reason = await self._notes(outcome, label)
             status = "done" if ref is not None else "failed"
         return await self._worker_record(turn, task, digest, label, outcome, status, reason,
-                                         ref=ref, cause=cause)
+                                         ref=ref, cause=cause, infra=infra)
 
     async def _notes(self, outcome, label: str) -> tuple[dict | None, str | None]:
         """The stored notes ref of a worker's reply, or why there is none."""
@@ -945,6 +953,16 @@ class _Delegate:
                             step_id, cause)
         if all(r["status"] == "failed" for r in results):
             detail = "; ".join(f"{r['label']}: {r['reason']}" for r in results)
+            if all(r.get("infra") for r in results):
+                # One shared cause (#1051): one infrastructure wait, not N worker failures.
+                from garuda.flows.engine import _settled_sync
+
+                stop = await _settled_sync(
+                    self.runner._infra_stop, step_id,
+                    f"every worker of round {turn} of step {step_id} failed ({detail})",
+                    next((r.get("cause") for r in results if r.get("cause")), None))
+                if stop is not None:
+                    return stop
             return _stopped("flow.step_failed", f"every worker of round {turn} of step "
                             f"{step_id} failed ({detail})", step_id,
                             {"code": "delegate.workers_failed", "detail": detail[:500]})
@@ -1086,6 +1104,8 @@ class _Delegate:
             else:
                 stop = _liveness_stop(what, outcome, self.limits, step_id, cause,
                                       self.runner._resume_hint()) \
+                    or await _settled_sync(self.runner._infra_stop, step_id,
+                                           _failed(what, outcome, cause), cause) \
                     or _stopped("flow.step_failed", _failed(what, outcome, cause), step_id,
                                 cause)
         elif wrote:
