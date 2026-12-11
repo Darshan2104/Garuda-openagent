@@ -410,6 +410,35 @@ def test_download_without_interpreter_stays_allowed(command):
     assert engine.decide("bash", {"command": command})[0] == PermissionDecision.ALLOW
 
 
+@pytest.mark.parametrize("command", [
+    "mkfs -t ext4 /dev/sda", "/sbin/mkfs /dev/sda1", "/sbin/mkfs -t ext4 /dev/sda1",
+    "mkfs.ext4 /dev/sda", "MKFS.EXT4 /dev/sda", "sudo mkfs /dev/sda",
+    "true && mkfs /dev/sda", "mkfs.vfat;", "mke2fs /dev/sda1", "/usr/sbin/mke2fs -t ext4 /dev/sdb",
+    "bash -c 'mkfs /dev/sda'",
+    # Denied on main by the old `mkfs\.` match; must stay denied.
+    "FS=mkfs.ext4; $FS /dev/sda", "{mkfs.ext4,} /dev/sda", "FS=mkfs; $FS -t ext4 /dev/sda",
+    "{mkfs,} /dev/sda", "\\mkfs /dev/sda",
+])
+def test_format_disk_is_denied_in_any_spelling(command):
+    # The front end `mkfs -t`, a path, and `mke2fs` format a disk just as `mkfs.ext4` does (#1086).
+    engine = PermissionEngine(mode="smart")
+    assert engine.decide("bash", {"command": command})[0] == PermissionDecision.DENY
+
+
+@pytest.mark.parametrize("command", [
+    "mkswap /dev/sda2", "wipefs -a /dev/sda", "/sbin/wipefs -a /dev/sdb", "W=wipefs; $W -a /dev/sda",
+])
+def test_related_disk_formatters_ask(command):
+    engine = PermissionEngine(mode="smart")
+    assert engine.decide("bash", {"command": command})[0] == PermissionDecision.ASK
+
+
+@pytest.mark.parametrize("command", ["echo mkfsdocs", "echo mymkfs", "ls mkfs_notes", "cat mkfs-docs.md"])
+def test_mkfs_substrings_stay_allowed(command):
+    engine = PermissionEngine(mode="smart")
+    assert engine.decide("bash", {"command": command})[0] == PermissionDecision.ALLOW
+
+
 def test_recursive_rm_flag_after_operand_keeps_rule_precedence():
     assert PermissionEngine(mode="smart").decide(
         "bash", {"command": "rm / -rf"})[0] == PermissionDecision.DENY

@@ -789,6 +789,11 @@ def recover(store, flow_session: str) -> list[str]:
         quarantined.append(entry["step"])
     if quarantined:
         store.update_meta(flow_session, advanced({"flow_state": "quarantined"}))
+        from garuda.flows.notify import QUARANTINED, emit, latest_attempt
+
+        emit(store, flow_session, QUARANTINED, step=quarantined[0],
+             attempt=latest_attempt(store, flow_session, quarantined[0]),
+             flow_state="quarantined")
     return quarantined
 
 
@@ -932,8 +937,21 @@ class FlowRunner:
         # Every publication is a state change, so it advances `updated_at` (#763);
         # the store merge only defaults it, and `begin` already set it once.
         updates = {"updated_at": _dt.datetime.now(_dt.timezone.utc).isoformat(), **updates}
-        return await _settled_sync(self.store.update_meta, session_id, updates,
-                                   complete_on_cancel=terminal)
+        if (session_id != self.flow_session or self.launch_kind != "flow"
+                or updates.get("flow_state") in {None, "running", "queued"}):
+            return await _settled_sync(self.store.update_meta, session_id, updates,
+                                       complete_on_cancel=terminal)
+
+        def publish_and_notify():
+            # Notify (#1048) in the same settled call, so a cancelled publication
+            # still reports its state; the hook never raises and never waits.
+            from garuda.flows.notify import notify_flow_state
+
+            value = self.store.update_meta(session_id, updates)
+            notify_flow_state(self.store, session_id, updates)
+            return value
+
+        return await _settled_sync(publish_and_notify, complete_on_cancel=terminal)
 
     async def _admit_harnesses(self) -> None:
         """Record the managed harness copies a new flow runs on and hold them (#1056).

@@ -61,18 +61,35 @@ class ModelSpec:
 
     def validate(self, *, source: str = "") -> None:
         prefix = f"{source}: " if source else ""
-        if self.transport not in SUPPORTED_TRANSPORTS:
+        if not isinstance(self.transport, str) or self.transport not in SUPPORTED_TRANSPORTS:
             raise ConfigError(f"{prefix}unsupported transport {self.transport!r}")
         if not self.model or not isinstance(self.model, str):
             raise ConfigError(f"{prefix}model must be a non-empty string")
+        # A bool is an int in Python, so it is refused before the int test: a
+        # stray ``true`` must not become a one-token limit (#1095).
         for label, value in (
             ("thinking_budget_tokens", self.thinking_budget_tokens),
             ("max_tokens", self.max_tokens),
-            ("timeout_sec", self.timeout_sec),
             ("max_attempts", self.max_attempts),
         ):
-            if value is not None and (not isinstance(value, (int, float)) or value <= 0):
-                raise ConfigError(f"{prefix}{label} must be a positive number")
+            if value is not None and (
+                isinstance(value, bool) or not isinstance(value, int) or value <= 0
+            ):
+                raise ConfigError(f"{prefix}{label} must be a positive integer")
+        timeout = self.timeout_sec
+        if timeout is not None and (
+            isinstance(timeout, bool)
+            or not isinstance(timeout, (int, float))
+            or not math.isfinite(timeout)
+            or timeout <= 0
+        ):
+            raise ConfigError(f"{prefix}timeout_sec must be a positive finite number")
+        if self.api_base is not None and (
+            not isinstance(self.api_base, str) or not self.api_base.strip()
+        ):
+            raise ConfigError(f"{prefix}api_base must be a non-empty string")
+        if self.reasoning_effort is not None and not isinstance(self.reasoning_effort, str):
+            raise ConfigError(f"{prefix}reasoning_effort must be a string")
 
 
 @dataclass(frozen=True)
@@ -214,8 +231,13 @@ def narrow_collection_policy(
     for key, value in raw_budget.items():
         if key not in known_budget_fields:
             raise ConfigError(f"{source}: collection.budget.{key} is not a known budget field")
+        if value is None:
+            continue
+        # Type-check before comparing, so a quoted ``"5"`` is a ConfigError,
+        # not a raw TypeError from ``"5" > 8`` (#1095).
+        _check_budget_value(key, value, source=source)
         ceiling = getattr(global_budget, key, None)
-        if value is not None and ceiling is not None and value > ceiling:
+        if ceiling is not None and value > ceiling:
             raise ConfigError(
                 f"{source}: collection.budget.{key}={value} exceeds global ceiling {ceiling}"
             )
@@ -393,6 +415,33 @@ def check_project_trust(
                 )
 
 
+_OPTIONAL_BUDGET_FIELDS = frozenset({"max_total_tokens_per_run", "max_cost_usd_per_run"})
+
+
+def _check_budget_value(key: str, value: object, *, source: str) -> None:
+    """Fail closed unless ``value`` is a well-typed ``collection.budget.<key>``."""
+    if key in ("max_cost_usd_per_run", "deadline_fraction"):
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, (int, float))
+            or not math.isfinite(value)
+        ):
+            ok = False
+        elif key == "deadline_fraction":
+            ok = 0 < value <= 1
+        else:
+            ok = value > 0
+        if not ok:
+            detail = (
+                "must be in (0, 1]" if key == "deadline_fraction"
+                else "must be a positive finite number"
+            )
+            raise ConfigError(f"{source}: collection.budget.{key} {detail}")
+        return
+    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+        raise ConfigError(f"{source}: collection.budget.{key} must be positive")
+
+
 def parse_collection_policy(data: object, *, source: str) -> CollectionPolicy:
     """Parse a collection policy block; unknown modes/values fail closed."""
     if data is None:
@@ -411,60 +460,35 @@ def parse_collection_policy(data: object, *, source: str) -> CollectionPolicy:
         budget = CollectionBudget(**{k: v for k, v in budget_data.items() if k in CollectionBudget.__dataclass_fields__})
     except TypeError as exc:
         raise ConfigError(f"{source}: invalid collection.budget: {exc}") from exc
-    for fname in (
-        "max_jobs_per_run", "max_parallel_jobs", "max_turns_per_job", "max_tokens_per_job",
-    ):
+    for fname in CollectionBudget.__dataclass_fields__:
         value = getattr(budget, fname)
-        if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
-            raise ConfigError(f"{source}: collection.budget.{fname} must be positive")
-    if (
-        budget.max_total_tokens_per_run is not None
-        and (
-            isinstance(budget.max_total_tokens_per_run, bool)
-            or not isinstance(budget.max_total_tokens_per_run, int)
-            or budget.max_total_tokens_per_run <= 0
-        )
-    ):
-        raise ConfigError(
-            f"{source}: collection.budget.max_total_tokens_per_run must be positive"
-        )
-    if (
-        budget.max_cost_usd_per_run is not None
-        and (
-            isinstance(budget.max_cost_usd_per_run, bool)
-            or not isinstance(budget.max_cost_usd_per_run, (int, float))
-            or not math.isfinite(budget.max_cost_usd_per_run)
-            or budget.max_cost_usd_per_run <= 0
-        )
-    ):
-        raise ConfigError(
-            f"{source}: collection.budget.max_cost_usd_per_run must be a positive finite number"
-        )
-    if (
-        isinstance(budget.deadline_fraction, bool)
-        or not isinstance(budget.deadline_fraction, (int, float))
-        or not math.isfinite(budget.deadline_fraction)
-        or not 0 < budget.deadline_fraction <= 1
-    ):
-        raise ConfigError(
-            f"{source}: collection.budget.deadline_fraction must be in (0, 1]"
-        )
+        if value is None and fname in _OPTIONAL_BUDGET_FIELDS:
+            continue
+        _check_budget_value(fname, value, source=source)
     fallback_data = data.get("fallback", {}) or {}
     if not isinstance(fallback_data, dict):
         raise ConfigError(f"{source}: collection.fallback must be a mapping")
     for mode, value in fallback_data.items():
-        if value not in SUPPORTED_FALLBACKS:
+        if not isinstance(value, str) or value not in SUPPORTED_FALLBACKS:
             raise ConfigError(f"{source}: collection.fallback.{mode} must be one of {sorted(SUPPORTED_FALLBACKS)}")
     fallback = CollectionFallback(**{k: v for k, v in fallback_data.items() if k in CollectionFallback.__dataclass_fields__})
     handoff = data.get("handoff", "brief")
-    if handoff not in SUPPORTED_HANDOFFS:
+    if not isinstance(handoff, str) or handoff not in SUPPORTED_HANDOFFS:
         raise ConfigError(f"{source}: collection.handoff must be one of {sorted(SUPPORTED_HANDOFFS)}")
     unknown = set(data) - {"enabled", "profile", "handoff", "budget", "fallback"}
     if unknown:
         raise ConfigError(f"{source}: unknown collection fields: {sorted(unknown)}")
+    # No ``bool()``/``str()`` coercion: a quoted ``"false"`` would turn
+    # collection on, the opposite of what the file says (#1095).
+    enabled = data.get("enabled", False)
+    if not isinstance(enabled, bool):
+        raise ConfigError(f"{source}: collection.enabled must be true or false")
+    profile = data.get("profile", "explore")
+    if not isinstance(profile, str) or not profile.strip():
+        raise ConfigError(f"{source}: collection.profile must be a non-empty string")
     return CollectionPolicy(
-        enabled=bool(data.get("enabled", False)),
-        profile=str(data.get("profile", "explore")),
+        enabled=enabled,
+        profile=profile,
         handoff=handoff,
         budget=budget,
         fallback=fallback,

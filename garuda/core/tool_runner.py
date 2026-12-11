@@ -721,6 +721,11 @@ class ToolRunner:
         # Short, provider-agnostic id (some providers' tool_call ids are ~1KB).
         buffer_id = "buf_" + hashlib.sha1(call.id.encode("utf-8")).hexdigest()[:10]
         if buffer is not None and content and buffer.exceeds(content, threshold):
+            from garuda.core.buffer import buffer_id_for
+
+            # Call ids can repeat across turns; never reuse an id that already
+            # holds an earlier stub's output.
+            buffer_id = buffer_id_for(call.id, buffer)
             if not stub_saves_space(content, buffer_id, tool_name=call.name, is_error=is_error):
                 # A pressure-shrunk threshold can sit below the stub's own size;
                 # the whole body then costs less inline than its pointer would.

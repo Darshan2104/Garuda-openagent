@@ -10,6 +10,9 @@ conversation after a matching tool result.
 - A rule is easier to write as a script than as a
   [permission pattern](permissions.md): a hook can block the call.
 - You want your own log of every tool call, or a notification when a run ends.
+  (To be told when a *flow* finishes, stops or waits, use the separate
+  [`notify`](../workflows/run-watch-resume.md#get-told-when-a-flow-stops-or-waits)
+  setting.)
 - You want to nudge the agent at the right moment ("after reading a YAML file,
   check which settings actually apply") without putting it in every prompt.
 

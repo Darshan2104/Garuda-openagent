@@ -150,6 +150,24 @@ def make_preview(content: str, *, is_error: bool = False, buffer_id: str = "") -
     return f"{head_text}\n{marker}\n{tail_text}"
 
 
+def buffer_id_for(seed: str, buffer: object | None = None) -> str:
+    """Short, provider-agnostic buffer id for ``seed`` (usually a tool-call id).
+
+    The first use keeps ``buf_<sha1(seed)[:10]>``. Tool-call ids are not unique
+    across turns for every provider (some number calls per response; replayed
+    scripts reuse them), and ``store`` replaces an existing id, so when ``buffer``
+    already holds that id this probes ``seed:1``, ``seed:2``, ... until one is
+    free. An earlier stub therefore keeps resolving to its own output.
+    """
+    buffer_id = "buf_" + hashlib.sha1(seed.encode("utf-8")).hexdigest()[:10]
+    holds = getattr(buffer, "holds", None)
+    suffix = 0
+    while holds is not None and holds(buffer_id):
+        suffix += 1
+        buffer_id = "buf_" + hashlib.sha1(f"{seed}:{suffix}".encode("utf-8")).hexdigest()[:10]
+    return buffer_id
+
+
 def format_buffer_stub(ref: BufferRef) -> str:
     """The compact message that enters the context in place of the full output."""
     flag = " exit=error" if ref.is_error else ""
@@ -242,6 +260,18 @@ class ToolOutputBuffer:
 
     def _record_path(self, buffer_id: str) -> Path:
         return self._records_root / (self._path(buffer_id).stem + ".json")
+
+    def holds(self, buffer_id: str) -> bool:
+        """Whether ``buffer_id`` already names stored output in this session.
+
+        Callers that mint ids use this to avoid reusing one: ``store`` replaces
+        an existing id, and an earlier stub must keep resolving to its own body.
+        """
+        if buffer_id in self._refs:
+            return True
+        return os.path.lexists(self._path(buffer_id)) or os.path.lexists(
+            self._record_path(buffer_id)
+        )
 
     @contextlib.contextmanager
     def _publication_directories(self, *, create_payload: bool):

@@ -63,6 +63,14 @@ async def _rpc(server, method, params=None, **extra):
     ({"task": "x", "workspace_kind": None}, "params.invalid"),
     ({"task": "x", "agent": "../x"}, "agent.invalid_name"),
     ({"task": "x", "agent": "a/b"}, "agent.invalid_name"),
+    # #1091: wrong-typed launch fields are refused here, not after queueing.
+    ({"task": "x", "mcp_config": 5}, "params.invalid"),
+    ({"task": "x", "mcp_config": ""}, "params.invalid"),
+    ({"task": "x", "docker_image": 7}, "params.invalid"),
+    ({"task": "x", "docker_image": None}, "params.invalid"),
+    ({"task": "x", "docker_host": []}, "params.invalid"),
+    ({"task": "x", "agents_dir": 5}, "params.invalid"),
+    ({"task": "x", "agents_dir": ""}, "params.invalid"),
 ])
 async def test_submit_refuses_invalid_params_before_queueing(server, params, code):
     response = await _rpc(server, "submit", params)
@@ -125,6 +133,50 @@ async def test_run_refuses_the_same_inputs(server, monkeypatch):
     response = await _rpc(plain, "run", {"task": "x", "mode": "bogus"})
     assert response["error"]["code"] == INVALID_PARAMS_CODE
     assert response["error"]["data"] == {"code": "mode.invalid"}
+
+
+@pytest.mark.parametrize("field,value", [("mcp_config", 5), ("docker_image", 7),
+                                         ("docker_host", []), ("agents_dir", 5)])
+async def test_run_refuses_wrong_typed_launch_fields(server, monkeypatch, field, value):
+    """#1091: `run` vets launch-field types too, with a typed message."""
+    import garuda.interfaces.server as server_module
+
+    async def prepare(*args, **kwargs):
+        raise AssertionError("activation reached")
+
+    monkeypatch.setattr(server_module, "prepare_agent_run", prepare)
+    plain = JsonRpcServer(ServerConfig(token=None, workspace=server._config.workspace))
+    response = await _rpc(plain, "run", {"task": "x", field: value})
+    error = response["error"]
+    assert error["code"] == INVALID_PARAMS_CODE
+    assert error["data"] == {"code": "params.invalid"}
+    assert error["message"].startswith(f"params.invalid: params.{field} must be")
+    assert "PathLike" not in error["message"]
+
+
+async def test_launch_fields_set_to_null_are_still_accepted(server):
+    params = {"task": "x", "mcp_config": None, "docker_host": None, "agents_dir": None,
+              "docker_image": "ubuntu:22.04"}
+    assert server._vet(params)["task"] == "x"
+
+
+async def test_sessions_skips_a_malformed_record_and_reports_it(server, tmp_path):
+    """#1091: one damaged meta.json never fails the whole `sessions` call."""
+    from garuda.core.sessions import SessionStore
+
+    store = SessionStore()
+    clean = await _rpc(server, "sessions")
+    assert clean["result"]["unreadable_sessions"] == {"count": 0, "ids": []}
+    store.begin(session_id="good1", task="t", model="script/test", agent="build",
+                workspace=str(tmp_path))
+    bad = tmp_path / "sessions" / "bad1"
+    bad.mkdir(parents=True)
+    (bad / "meta.json").write_text("[]")
+    response = await _rpc(server, "sessions")
+    assert "error" not in response
+    result = response["result"]
+    assert [row["session_id"] for row in result["sessions"]] == ["good1"]
+    assert result["unreadable_sessions"] == {"count": 1, "ids": ["bad1"]}
 
 
 async def test_valid_submit_is_still_queued(server):

@@ -31,7 +31,7 @@ from pathlib import Path
 
 PROJECT_ID_PREFIX = "p1_"
 _DOMAIN = b"garuda/project-id/v1\0"
-_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,47}$")
+_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,47}\Z")
 MAX_NAME_SUFFIX = 999
 
 

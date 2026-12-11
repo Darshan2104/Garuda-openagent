@@ -357,9 +357,14 @@ def check(target: str, workspace) -> list[Diagnostic]:
 
 
 def new(name: str, workspace, *, from_agent: str = "garuda/build", project: bool = False) -> Path:
-    """Write a minimal definition; refuses to overwrite."""
+    """Write a minimal definition; refuses to overwrite.
+
+    The base must resolve the way ``agent check`` resolves it: an unknown
+    ``from_agent`` raises :class:`resolve.AgentNotFound` before any file is written.
+    """
     resolve._split(name)
     resolve._split(from_agent)
+    resolve.resolve_agent(from_agent, _dirs(workspace))
     directory = (Path(workspace) / ".agent" / "agents") if project else resolve.user_agents_dir()
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / f"{name}.yaml"

@@ -718,7 +718,8 @@ def build_parser():
     config_show.add_argument("--flow", metavar="NAME",
                              help="Print one flow (packaged or yours) to copy into garuda.yaml")
     config_show.add_argument("--json", action="store_true",
-                             help="Print the effective config, provenance and withheld keys as JSON")
+                             help="Print the effective config, provenance and withheld keys as JSON "
+                             "(with --flow: that flow's name, source, roles and definition)")
     config_trust = config_sub.add_parser(
         "trust",
         help="Trust this project's garuda.yaml checks and native models (exact bytes; "
@@ -866,6 +867,11 @@ def build_parser():
                 help="Scheduler backend (launchd is opt-in and requires macOS)")
         if command == "cancel":
             command_parser.add_argument("flow_session")
+
+    notify_parser = subparsers.add_parser(
+        "notify", help="Flow notifications set by `notify` in your settings.yaml")
+    notify_sub = notify_parser.add_subparsers(dest="notify_command")
+    notify_sub.add_parser("test", help="Send a notify.test event to every configured sink")
 
     approvals_parser = subparsers.add_parser(
         "approvals", help="List or answer a running session's parked approvals"
@@ -1442,7 +1448,14 @@ def run_config(args) -> int:
                 from garuda.flows import packaged
 
                 try:
-                    print(packaged.show(args.flow, load_effective(args.workspace)))
+                    resolved = load_effective(args.workspace)
+                    if getattr(args, "json", False):
+                        import json
+
+                        print(json.dumps(packaged.shown(args.flow, resolved), indent=2,
+                                         default=str))
+                    else:
+                        print(packaged.show(args.flow, resolved))
                 except KeyError:
                     print(f"Error: flow.unknown: no flow named {args.flow!r}", file=sys.stderr)
                     return 2
@@ -1754,7 +1767,7 @@ def run_agent(args) -> int:
     import json
     import sys
 
-    from garuda.agents import inspect, migrate
+    from garuda.agents import inspect, migrate, resolve
     from garuda.model.config import ConfigError
 
     command = args.agent_command
@@ -1811,6 +1824,9 @@ def run_agent(args) -> int:
             return 0
     except FileExistsError as exc:
         print(f"Error: {exc.filename} already exists; not overwritten", file=sys.stderr)
+        return 2
+    except resolve.AgentNotFound as exc:
+        print(f"Error: {exc.code}: {exc}", file=sys.stderr)
         return 2
     except (ConfigError, OSError, ValueError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
@@ -3557,7 +3573,7 @@ async def run_recipe_command(args) -> int:
         params = _parse_params(args.param)
     except ValueError as exc:
         print(f"Error: {exc}", file=sys.stderr)
-        return 1
+        return 2
 
     agents_dir = resolve_agents_dirs(args.workspace, args.agents_dir)
     # The whole recipe is checked before a workspace is prepared or any step runs.
@@ -3912,6 +3928,32 @@ async def run_task_guarded(args) -> int:
         return 2
 
 
+def run_notify_test(args) -> int:
+    """``garuda notify test``: 0 all sinks ok, 1 a sink failed, 2 not configured or invalid."""
+    import sys
+    import uuid
+
+    from garuda.flows import notify
+
+    try:
+        settings = notify.load_settings(strict=True)
+    except Exception as exc:
+        print(f"Error: notify setting is invalid: {notify._bounded(exc, None)}", file=sys.stderr)
+        return 2
+    if settings is None:
+        print("notify is not configured; add `notify` to your global settings.yaml",
+              file=sys.stderr)
+        return 2
+    body = notify.payload(notify.TEST, f"test-{uuid.uuid4()}", flow_name="notify-test",
+                          flow_state="test")
+    failed = False
+    for result in notify.deliver(settings, body):
+        failed = failed or not result["ok"]
+        print(f"{result['sink']}: ok" if result["ok"]
+              else f"{result['sink']}: failed: {result['error']}")
+    return 1 if failed else 0
+
+
 def main() -> None:
     import asyncio
     import sys
@@ -3967,6 +4009,8 @@ def main() -> None:
         raise SystemExit(run_recovery(args))
     if args.command == "approvals":
         raise SystemExit(run_approvals(args))
+    if args.command == "notify" and args.notify_command == "test":
+        raise SystemExit(run_notify_test(args))
     if args.command == "eval" and args.dual_model_command == "report":
         raise SystemExit(run_dual_model_report(args))
     if args.command == "mcp" and args.mcp_command == "list":
