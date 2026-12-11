@@ -478,6 +478,23 @@ def _write_once(path: Path, record: dict) -> None:
     _fsync_dir(path.parent)
 
 
+def _tree_cleanup_record(store, session_id: str) -> dict | None:
+    """What ``runtime.tree_cleanup`` found when the step's agent closed (#1055).
+
+    Only written when the setting is on and something was found, so a receipt
+    without it is unchanged. Informational: closure proof never reads it.
+    """
+    from garuda.runtime import tree_cleanup
+
+    if not tree_cleanup.enabled():
+        return None
+    try:
+        value = store.load_meta(session_id).get("tree_cleanup")
+    except Exception:
+        return None
+    return value if isinstance(value, dict) else None
+
+
 async def _settled_sync(call, *args, complete_on_cancel: bool = False, **kwargs):
     """Keep bounded blocking work off the loop and await its actual settlement.
 
@@ -3419,6 +3436,9 @@ class FlowRunner:
             **({"closure": closure} if closure is not None else {}),
             **({"evidence_boundary": boundary} if boundary is not None else {}),
         }
+        cleanup = await _settled_sync(_tree_cleanup_record, self.store, outcome.session_id)
+        if cleanup is not None:
+            receipt["tree_cleanup"] = cleanup
         stop: FlowStopped | None = None
         if interrupted is not None:
             if self.operation_binding is None:

@@ -115,13 +115,13 @@ class AcpServer:
     async def _reply(self, call_id: Any, result: Any) -> None:
         await self._send(encode_frame({"jsonrpc": "2.0", "id": call_id, "result": result}))
 
-    async def _fail(self, call_id: Any, message: str) -> None:
+    async def _fail(self, call_id: Any, message: str, *, code: int = -32000) -> None:
         await self._send(
             encode_frame(
                 {
                     "jsonrpc": "2.0",
                     "id": call_id,
-                    "error": {"code": -32000, "message": message},
+                    "error": {"code": code, "message": message},
                 }
             )
         )
@@ -149,7 +149,11 @@ class AcpServer:
             self._permission_requests.pop(binding, None)
 
     async def handle(self, message: dict[str, Any]) -> None:
-        """Dispatch one decoded frame. Unknown methods fail closed, never hang."""
+        """Dispatch one decoded frame. Unknown methods fail closed, never hang.
+
+        A non-string ``method`` is refused as JSON-RPC Invalid Request (-32600)
+        before the dispatch lookup, so an unhashable value cannot crash the server.
+        """
         if not isinstance(message, dict):
             raise AcpProtocolError("message must be an object")
         if "method" not in message and "id" in message:
@@ -169,6 +173,12 @@ class AcpServer:
         params = message.get("params", {})
         if not isinstance(params, dict):
             params = {}
+        if not isinstance(method, str):
+            if call_id is not None:
+                await self._fail(
+                    call_id, "invalid request: method must be a string", code=-32600
+                )
+            return
         handler = {
             "initialize": self._on_initialize,
             "session/new": self._on_session_new,

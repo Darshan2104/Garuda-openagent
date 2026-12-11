@@ -494,6 +494,11 @@ class CollectionBufferView:
     def exceeds(self, content: str, threshold: int | None = None) -> bool:
         return self._parent.exceeds(content, threshold)
 
+    def holds(self, buffer_id: str) -> bool:
+        # Ask the parent, not ``_allowed_ids``: a sibling's buffer must not be
+        # overwritten either.
+        return self._parent.holds(buffer_id)
+
     def store(self, buffer_id: str, content: str, **kwargs):
         ref = self._parent.store(buffer_id, content, **kwargs)
         self._allowed_ids.add(buffer_id)

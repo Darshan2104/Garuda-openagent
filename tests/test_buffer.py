@@ -414,6 +414,57 @@ async def test_large_tool_output_is_buffered_not_truncated(tmp_path: Path):
     assert any("GARUDA_LINE_250" in m for m in matches)
 
 
+async def test_reused_tool_call_id_does_not_overwrite_earlier_buffer(tmp_path: Path):
+    """Providers that number calls per response reuse ids such as ``call_0``.
+
+    Each large output must get its own buffer id, so the first stub keeps
+    resolving to the first command's output instead of the later one.
+    """
+    responses = [
+        ModelResponse(content=None, tool_calls=[ToolCall(
+            id="call_0", name="bash",
+            arguments={"command": "for i in $(seq 1 200); do echo FIRST_LINE_$i; done"},
+        )]),
+        ModelResponse(content=None, tool_calls=[ToolCall(
+            id="call_0", name="bash",
+            arguments={"command": "for i in $(seq 1 200); do echo SECOND_LINE_$i; done"},
+        )]),
+        ModelResponse(
+            content=None,
+            tool_calls=[ToolCall(id="done", name="task_complete", arguments={"summary": "Ran both."})],
+        ),
+    ]
+    result = await DefaultAgent().run(
+        task="two big outputs",
+        model=ScriptModel(responses=responses),
+        env=LocalEnvironment(workspace_root=tmp_path),
+        tools=default_tools(),
+        config=AgentConfig(max_turns=5, buffer_threshold_bytes=500, enable_verifier=False),
+    )
+    assert result.success
+    stubs = [m.content for m in result.messages if m.role == Role.TOOL and m.name == "bash"]
+    assert len(stubs) == 2 and all(s.startswith("[buffer:") for s in stubs)
+    first_id, second_id = (s.split("[buffer:", 1)[1].split(" ", 1)[0].strip() for s in stubs)
+    assert first_id != second_id
+    assert first_id.startswith("buf_") and second_id.startswith("buf_")
+
+    buffer = ToolOutputBuffer(session_id=result.metadata["session_id"], threshold_bytes=500)
+    assert buffer.grep(first_id, "FIRST_LINE_100")
+    assert not buffer.grep(first_id, "SECOND_LINE_100")
+    assert buffer.grep(second_id, "SECOND_LINE_100")
+    assert not buffer.grep(second_id, "FIRST_LINE_100")
+
+
+def test_holds_reports_stored_ids(tmp_path: Path):
+    buf = _buffer(tmp_path)
+    assert not buf.holds("buf_x")
+    buf.store("buf_x", "x" * 500, tool_name="bash")
+    assert buf.holds("buf_x")
+    # A fresh instance over the same directory (a resumed session) still sees it.
+    again = ToolOutputBuffer(session_id="s1", threshold_bytes=100, root=tmp_path / "buffers")
+    assert again.holds("buf_x")
+
+
 async def test_small_output_stays_inline(tmp_path: Path):
     responses = [
         ModelResponse(content=None, tool_calls=[ToolCall(id="s1", name="bash", arguments={"command": "echo hi"})]),
