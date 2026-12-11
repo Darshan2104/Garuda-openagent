@@ -240,6 +240,10 @@ class FlowRun:
     The flow runs as a task on the caller's event loop: cancelling :meth:`wait`
     (or calling :meth:`cancel`) cancels the flow, which the engine records as
     interrupted, as SIGTERM does for ``garuda flow run``.
+
+    An async ``on_event`` callback is awaited one event at a time, in event
+    order; a flow that ends returns from :meth:`wait` only once its callback
+    has been given every event, ``finished`` included.
     """
 
     def __init__(self, store, on_event: FlowEventCallback | None = None, *,
@@ -255,6 +259,7 @@ class FlowRun:
         self._outcome: FlowResult | None = None
         self._announced = False
         self._callbacks: set[asyncio.Future] = set()
+        self._last_callback: asyncio.Future | None = None
         self.flow_id: str | None = None
 
     # -- launching ------------------------------------------------------------
@@ -306,6 +311,7 @@ class FlowRun:
             self._emit(FlowEvent("finished", self.flow_id,
                                  status="stopped" if outcome.flow.stopped else "completed",
                                  code=stop.code if stop is not None else None))
+            await self._delivered()
         finally:
             if not work.done():
                 work.cancel()
@@ -355,16 +361,30 @@ class FlowRun:
         try:
             produced = callback(event)
             if inspect.isawaitable(produced):
-                pending = asyncio.ensure_future(produced)
+                # Chained after the previous delivery, so events arrive in order.
+                pending = asyncio.ensure_future(self._deliver(self._last_callback, produced))
+                self._last_callback = pending
                 self._callbacks.add(pending)  # held until done: a bare task may be collected
-                pending.add_done_callback(self._callback_done)
+                pending.add_done_callback(self._callbacks.discard)
         except Exception:  # noqa: BLE001 - a consumer that raises is detached, never the flow
             self._detach()
 
-    def _callback_done(self, done: asyncio.Future) -> None:
-        self._callbacks.discard(done)
-        if not done.cancelled() and done.exception() is not None:
+    async def _deliver(self, previous: asyncio.Future | None, produced: Awaitable[Any]) -> None:
+        if previous is not None:
+            await asyncio.wait({previous})
+        if self._on_event is None:  # an earlier event's callback raised: detached
+            if inspect.iscoroutine(produced):
+                produced.close()
+            return
+        try:
+            await produced
+        except Exception:  # noqa: BLE001 - a consumer that raises is detached, never the flow
             self._detach()
+
+    async def _delivered(self) -> None:
+        """Wait until the async callback has been given every event emitted so far."""
+        while self._callbacks:
+            await asyncio.wait(set(self._callbacks))
 
     def _detach(self) -> None:
         _log.warning("flow %s: on_event callback raised; it is detached", self.flow_id,
@@ -453,8 +473,9 @@ class Flows:
 
         ``checks`` are acceptance checks (``garuda flow run --check``; Linux
         only), ``isolation`` is ``shared`` or ``worktree`` (default: the flow's
-        own). ``on_event`` receives each :class:`FlowEvent` (sync or async; a
-        callback that raises is detached). Refusals raise before anything runs:
+        own). ``on_event`` receives each :class:`FlowEvent` (sync or async; an
+        async one is awaited in event order, and the run returns only after
+        it got ``finished``; a callback that raises is detached). Refusals raise before anything runs:
         ``FlowConfigInvalid`` for an invalid ``garuda.yaml``, ``FlowRefused``
         (``flow.unknown``, ``flow.missing_roles``, ``task.missing``, a busy
         workspace, ...) and the workspace errors.
