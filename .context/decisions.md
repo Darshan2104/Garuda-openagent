@@ -6842,13 +6842,3 @@ harness's own user-level permission settings (for example a Claude Code
 no-edits steps and read-only roles keep requiring Docker confinement; checked
 and dashboard-owned flows refuse a delegate step
 (`flow.delegate_verification_unavailable`).
-
-## 2026-12-11: A project consult limit compares against the user's value or the default (#1011)
-
-`resolve` took the first `consults:` value from any layer, so a project file
-(which needs no trust for `consults`) could raise limits above the built-in
-defaults when the user set none. A project value is now kept only when it is
-below the user's value, else below `garuda.consult.limits.DEFAULTS`; a higher
-value is ignored rather than refused, as the configuration reference already
-promised and as `approvals.park_timeout_sec` does. The user file may still
-raise any limit up to the schema maximum.
