@@ -166,6 +166,14 @@ class FlowNotFound(FlowRefused):
 
 
 class FlowNotResumable(FlowRefused):
-    """The flow cannot be resumed: it completed, or its stop is not resumable."""
+    """The flow is never resumed; start a new flow.
 
-    CODES = frozenset({"flow.already_completed", "flow.stop_not_resumable"})
+    It completed, its stop is not resumable, or a launched step never settled
+    (``flow.quarantined``, ``flow.interrupted_unsettled``) and is never replayed.
+    Other resume refusals (``flow.resume_quota_wait``, ``flow.recovery_required``,
+    ``flow.operation_managed``, a busy workspace) stay plain ``FlowRefused``:
+    act or wait as the message says, then resume again.
+    """
+
+    CODES = frozenset({"flow.already_completed", "flow.stop_not_resumable",
+                       "flow.quarantined", "flow.interrupted_unsettled"})
