@@ -2038,6 +2038,45 @@ def _review_approval_lines(meta: dict) -> list[str]:
     return lines
 
 
+def _reported_model_lines(meta: dict) -> list[str]:
+    """The review's reported-model facts (#1049): mismatches, matches, unknowns."""
+    review = meta.get("review") if isinstance(meta.get("review"), dict) else {}
+    independence = review.get("independence") if isinstance(review.get("independence"), dict) else {}
+    reported = independence.get("reported")
+    if not isinstance(reported, dict):
+        return []
+
+    def clip(value) -> str:
+        return " ".join(str(value).split())[:80]
+
+    def models(side) -> str:
+        found = side.get("reported")
+        return ", ".join(clip(m) for m in found[:4]) if isinstance(found, list) else "unknown"
+
+    lines = []
+    sides = [("reviewer", reported.get("reviewer"))] + [
+        (f"reviewed attempt {clip(side.get('attempt'))}", side)
+        for side in (reported.get("reviewed") or []) if isinstance(side, dict)]
+    for label, side in sides:
+        if isinstance(side, dict) and side.get("model_mismatch"):
+            lines.append(f"  model_mismatch: {label} configured {clip(side.get('configured'))}, "
+                         f"harness reported {models(side)}")
+    effect = ("refused the review" if reported.get("verify")
+              else "recorded only; review.verify_reported_model is off")
+    for match in reported.get("matched") or []:
+        if isinstance(match, dict):
+            lines.append(f"  reported model match: reviewer {clip(match.get('reviewer_model'))} "
+                         f"and reviewed attempt {clip(match.get('attempt'))} "
+                         f"{clip(match.get('reviewed_model'))} on {clip(match.get('runtime'))} "
+                         f"({effect})")
+    if reported.get("check") == "not_possible":
+        unknown = [label for label, side in sides
+                   if isinstance(side, dict) and not isinstance(side.get("reported"), list)]
+        lines.append("  reported model check: not possible (reported: unknown for "
+                     + (", ".join(unknown) or "every session") + ")")
+    return lines
+
+
 def _flow_verification_lines(store, flow_session: str, meta: dict) -> list[str]:
     """A checked flow's verdict and each check's outcome, read only (#752)."""
     from garuda.flows.trajectory import verification
@@ -2309,6 +2348,8 @@ def run_flow(args) -> int:
         for line in _flow_verification_lines(store, args.flow_session, meta):
             print(line)
         for line in _review_approval_lines(meta):
+            print(line)
+        for line in _reported_model_lines(meta):
             print(line)
         from garuda.consult import view as consult_view
         from garuda.flows import measure
