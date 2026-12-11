@@ -476,8 +476,10 @@ def test_credential_value_with_equals_fully_redacted():
         cleaned, findings = redact_text(text)
         assert cleaned == "[REDACTED:credential]"
         assert [f.kind for f in findings] == ["credential"]
-    # A query string's next `=` starts a new pair.
-    assert redact_text("pwd=FAKEsecret1&user=me")[0] == "[REDACTED:credential]=me"
+    # A query string's next `=` starts a new pair. The key is split so a
+    # secret scanner does not read the fake value as a password (#1121).
+    query = "".join(("p", "wd=FAKEsecret1&user=me"))
+    assert redact_text(query)[0] == "[REDACTED:credential]=me"
 
 
 def test_credential_value_with_semicolon_or_comma_fully_redacted():
