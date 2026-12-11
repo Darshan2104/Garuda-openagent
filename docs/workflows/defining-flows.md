@@ -6,8 +6,7 @@ workers) as its own session, takes typed artifacts from earlier steps and
 produces its own. Steps run in order,
 in one workspace that nothing else can edit while the flow runs.
 
-Write your own flow when the four packaged flows (`plan-only`, `pair`,
-`plan-build-review`, `research`) do not fit: you want a different sequence, extra
+Write your own flow when the [packaged flows](starters.md#packaged-flows) do not fit: you want a different sequence, extra
 reviewers, a step's own instructions, retries, limits or a worktree.
 
 ## Quick example
@@ -420,7 +419,10 @@ failed (`flow.step_failed`), gave no required artifact
 attempt has its own number and receipt, and a retried attempt's prompt says an
 earlier attempt failed and its edits may already be in the workspace.
 Refusals, `flow.no_edits_changed`, interruptions, `flow.quota_wait` and
-limit stops are never retried.
+limit stops are never retried. With `infra_wait: true` on the flow, an attempt
+that stopped with `flow.infra_wait` (a network, provider or harness-crash
+failure, see [Infrastructure failures](recovery.md#infrastructure-failures-network-provider-harness-exit))
+does not count against `retries`.
 
 `retries` is refused on a parallel group, a reviewed step (use
 `review.max_rounds`) and the terminal reviewer of a reviewed flow. A checked
@@ -469,7 +471,10 @@ one of the stops `retries` would retry: `flow.step_failed`,
 `flow.output_missing`, `flow.artifact_malformed`, `flow.artifact_too_large`.
 A stop routes only from an attempt that launched and settled with a receipt.
 Refusals, `flow.no_edits_changed`, interruptions, quota waits and limit stops
-never route; they stop the flow as before. `flow.step_failed` means the step's
+never route; they stop the flow as before. So does `flow.infra_wait` in a flow
+with `infra_wait: true`: a step's network, provider or harness failure waits
+like any step's, takes no hop, and the wait or `garuda flow resume` runs the
+same step again as its next attempt. `flow.step_failed` means the step's
 session itself did not complete (for example the harness exited with an
 error); an agent that ends its turn normally is `done` even when it writes
 that the tests failed, and `flow.output_missing` means it did not end with a

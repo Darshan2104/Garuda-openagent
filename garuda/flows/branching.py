@@ -37,10 +37,6 @@ from pathlib import Path
 logger = logging.getLogger(__name__)
 
 SETTINGS_KEY = "flows"
-_FIELDS = ("branching",)
-#: Keys the global ``flows`` entry may hold; ``keep_awake`` is validated by
-#: :mod:`garuda.runtime.keep_awake` (#1050).
-_KNOWN_KEYS = (*_FIELDS, "keep_awake")
 #: The upper bound of a step's ``max_hops`` (as ``retries``).
 MAX_HOPS = 10
 DONE = "done"
@@ -65,14 +61,22 @@ STATE_VERSION = 1
 
 
 def parse_flows_settings(raw) -> dict:
-    """Validate the global ``flows`` entry; absent or null is ``{"branching": False}``."""
+    """Validate the global ``flows`` entry; absent or null is ``{"branching": False}``.
+
+    Only ``branching`` is checked here; other features' keys under the same entry
+    (:data:`~garuda.config.agent_home.FLOWS_SETTING_KEYS`) are left to them, and a
+    key no feature reads is reported.
+    """
+    from garuda.config.agent_home import FLOWS_SETTING_KEYS
+
     if raw is None:
         return {"branching": False}
     if not isinstance(raw, dict):
         raise ValueError("must be a mapping, for example {branching: true}")
-    unknown = sorted(str(k) for k in raw if k not in _KNOWN_KEYS)
+    unknown = sorted(str(k) for k in raw if k not in FLOWS_SETTING_KEYS)
     if unknown:
-        raise ValueError(f"unknown key(s) {', '.join(unknown)}; use {', '.join(_KNOWN_KEYS)}")
+        known = ", ".join(sorted(FLOWS_SETTING_KEYS))
+        raise ValueError(f"unknown key(s) {', '.join(unknown)}; known keys are {known}")
     value = raw.get("branching", False)
     if not isinstance(value, bool):
         raise ValueError("branching must be true or false")

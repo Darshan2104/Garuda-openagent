@@ -59,7 +59,9 @@ def test_flow_list_json_names_packaged_user_and_project_flows(tmp_path, monkeypa
     code, out = _main(monkeypatch, capsys, "flow", "list", "--workspace", str(ws), "--json")
     assert code == 0
     rows = {row["name"]: row for row in json.loads(out)}
-    assert set(rows) == {"plan-only", "pair", "plan-build-review", "research", "solo", "team"}
+    assert set(rows) == {"plan-only", "pair", "plan-build-review", "research",
+                         "scout-plan-build-review", "reviewed-plan", "dual-review", "team-build",
+                         "solo", "team"}
     assert rows["plan-only"]["source"] == "packaged"
     assert rows["plan-only"]["missing_roles"] == ["scout", "planner"]
     # a user flow of a packaged name replaces it

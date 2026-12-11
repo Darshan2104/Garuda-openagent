@@ -508,6 +508,37 @@ def test_branching_and_keep_awake_share_the_flows_setting():
     assert len(found) == 1 and "unknown key(s) sleepy" in found[0].message, found
 
 
+async def test_an_infrastructure_failure_in_a_routed_step_waits_and_never_routes(
+        repo, branching_on):
+    """With ``infra_wait: true`` (#1051) a routed step's network, provider or harness
+    failure stops with the resumable ``flow.infra_wait`` like any step: it is never a
+    route result, takes no hop, and a resume runs the same step as its next attempt."""
+    config = _config(BUILD, _check(max_hops=2), FIX)
+    config["flows"]["pbr"]["infra_wait"] = True
+
+    async def overloaded(launch):
+        return StepResult(str(uuid.uuid4()), False, "", error="agent error: 529 overloaded",
+                          error_code="AcpRemoteError")
+
+    fake = Fake(repo, {"build": _patch, "check": overloaded, "fix": _patch})
+    result = await _runner(repo, fake, config=config).run()
+    assert result.stopped.code == engine.INFRA_WAIT_STOP
+    assert result.stopped.step == "check"
+    assert _launched(fake) == [("build", 1), ("check", 1)]
+    state = _branch(result.flow_session)
+    assert state["hops"] == {}
+    assert state["path"][-1] == {"step": "check", "attempt": 1, "result": engine.INFRA_WAIT_STOP,
+                                 "to": None, "stop": engine.INFRA_WAIT_STOP}
+    assert state["next"] == {"step": "check", "attempt": 2}
+
+    fake = Fake(repo, {"check": _checks(True)})
+    resumed = await _runner(repo, fake, config=config,
+                            flow_session=result.flow_session).run(resume=True)
+    assert resumed.completed, resumed.stopped
+    assert _launched(fake) == [("check", 2)]
+    assert _branch(result.flow_session)["hops"] == {}
+
+
 def test_routable_results_are_the_retryable_stops():
     assert branching.ROUTABLE_STOPS == engine.RETRYABLE_STOPS
 

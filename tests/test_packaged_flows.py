@@ -69,19 +69,62 @@ roles:
 
 
 def test_the_packaged_flows_validate_and_keep_readers_read_only():
-    assert set(packaged.FLOWS) == {"plan-only", "pair", "plan-build-review", "research"}
-    roles = gy.parse(gy.load_text(ROLES))
+    assert set(packaged.FLOWS) == {"plan-only", "pair", "plan-build-review", "research",
+                                   "scout-plan-build-review", "reviewed-plan", "dual-review",
+                                   "team-build"}
+    roles = gy.parse(gy.load_text(TEAM_ROLES))
     research_roles = gy.parse(gy.load_text(RESEARCH_ROLES))
     for name, flow in packaged.FLOWS.items():
         defined = research_roles if name == "research" else roles
         gy.resolve(gy.parse({**defined, "flows": {name: flow}}), None)  # references resolve
         for step in flow["steps"]:
-            if step.get("role") in ("scout", "planner", "reviewer"):
+            if step.get("role") in ("scout", "planner", "reviewer", "lead"):
                 assert step["write_policy"] == "no-edits", (name, step["id"])
+            if "parallel" in step:  # members run read-only on a snapshot
+                assert set(step["parallel"]) <= {"reviewer", "second-reviewer", "qa"}
 
 
-#: The digests of the three earlier packaged flows: adding ``research`` changes none
-#: of them (a checked flow binds its definition's digest, #818).
+def test_the_added_packaged_flows_name_their_roles():
+    """#1135: the roles each added flow needs, in step order."""
+    assert {name: packaged.required_roles(packaged.FLOWS[name]) for name in TEAM_FLOWS} == {
+        "scout-plan-build-review": ["scout", "planner", "coder", "reviewer"],
+        "reviewed-plan": ["scout", "planner", "reviewer"],
+        "dual-review": ["reviewer", "second-reviewer", "lead"],
+        "team-build": ["planner", "coder", "qa", "second-reviewer", "reviewer"],
+    }
+    assert set(packaged.PREVIOUS) == {"plan-build-review"}
+
+
+def test_flow_list_shows_the_added_flows_and_their_undefined_roles(
+        repo, monkeypatch, capsys):
+    gy.user_path().parent.mkdir(parents=True, exist_ok=True)
+    gy.user_path().write_text(ROLES)
+    code, out = _main(monkeypatch, capsys, "flow", "list", "--workspace", str(repo))
+    assert code == 0, out
+    lines = {row.split()[0]: row for row in out.splitlines() if row.split()[:1]}
+    for name in ("scout-plan-build-review", "reviewed-plan"):
+        assert "packaged" in lines[name] and "undefined roles" not in lines[name]
+    assert "undefined roles: second-reviewer, lead" in lines["dual-review"]
+    assert "undefined roles: qa, second-reviewer" in lines["team-build"]
+
+
+@pytest.mark.parametrize("name, needs", [
+    ("dual-review", "reviewer, second-reviewer, lead"),
+    ("team-build", "planner, coder, qa, second-reviewer, reviewer"),
+])
+def test_running_an_added_flow_without_its_roles_refuses_before_anything_starts(
+        repo, monkeypatch, capsys, name, needs):
+    gy.user_path().parent.mkdir(parents=True, exist_ok=True)
+    gy.user_path().write_text(ROLES)
+    code, out = _main(monkeypatch, capsys, "flow", "run", name, "-t", "x",
+                      "--workspace", str(repo))
+    assert code == 2 and "flow.missing_roles" in out, out
+    assert f"needs the roles {needs}" in out
+    assert SessionStore().list_sessions() == []
+
+
+#: The digests of the three earlier packaged flows: adding ``research`` and the flows
+#: of #1135 changes none of them (a checked flow binds its definition's digest, #818).
 EARLIER_DIGESTS = {
     "plan-only": "648334a53094acafb55b6c686a1b47353a143c70723d2853acd75958a883c1a2",
     "pair": "c73516802af5b9f460ee47511f8ecd0d2aef2b882b84b41a5cddcdd2a5cd834c",
@@ -420,3 +463,240 @@ def test_a_denied_edit_that_ends_a_read_only_step_says_the_agent_tried_to_edit(
            "after Garuda denied: Edit files" in out
     assert "(the agent attempted to change files in a read-only step)" in out
     assert (repo / "a.txt").read_text() == "a\n"
+
+
+#: The roles the four flows added in #1135 need beyond ``ROLES``. A parallel
+#: group's external members must be ``permissions: readonly`` roles, so the
+#: reviewer that ``dual-review`` runs in parallel is one too.
+TEAM_ROLES = ROLES.replace(
+    "  reviewer: {harness: fakeb, write_policy: no-edits}\n",
+    "  reviewer: {harness: fakeb, permissions: readonly}\n"
+    "  second-reviewer: {harness: fakea, permissions: readonly}\n"
+    "  qa: {harness: fakeb, permissions: readonly}\n"
+    "  lead: {harness: fakea, write_policy: no-edits}\n")
+
+#: Each added flow's steps that run once, as ``flow run`` prints them, and its
+#: parallel groups.
+TEAM_FLOWS = {
+    "scout-plan-build-review": (["scout", "plan", "build", "review"], []),
+    "reviewed-plan": (["scout", "plan", "review"], []),
+    "dual-review": (["merge"], ["reviews"]),
+    "team-build": (["plan", "build", "fix", "review"], ["audit"]),
+}
+
+
+@pytest.mark.parametrize("name", sorted(TEAM_FLOWS))
+def test_each_added_packaged_flow_runs_against_fake_runtimes(
+        repo, harnesses, tmp_path, monkeypatch, capsys, fake_acp_confinement, name):
+    """#1135: every added flow runs to its end by name, its readers confined."""
+    from tests.test_runtime_cli import _hard_deadline, _install_shim
+
+    gy.user_path().write_text(TEAM_ROLES)
+    confined_shim = _install_shim(tmp_path / "confined-bin", profile="artifacts",
+                                  approval_kind="execute")
+    fake_acp_confinement("fakea", "fakeb", command=str(confined_shim))
+    with _hard_deadline(90):
+        code, out = _main(monkeypatch, capsys, "flow", "run", name, "-t", "add a greeting",
+                          "--workspace", str(repo))
+    assert code == 0, out
+    steps, groups = TEAM_FLOWS[name]
+    for step in steps:
+        assert f"[garuda] {step} (attempt 1): done" in out, out
+    reviewed = any(step.get("review") for step in packaged.FLOWS[name]["steps"])
+    if reviewed:
+        assert "review_approved after 1 round(s) (a review, not verification)" in out
+    store = SessionStore()
+    (flow,) = [meta for meta in store.list_sessions() if meta.get("flow")]
+    meta = store.load_meta(flow["session_id"])
+    assert meta["flow_state"] == "completed"
+    if reviewed:
+        assert meta["review"]["status"] == "review_approved"
+        assert meta["review"]["independence"]["decision"] == "independent"
+    rows = engine.receipts(store, flow["session_id"])
+    assert [r["step"] for r in rows] == [s["id"] for s in packaged.FLOWS[name]["steps"]]
+    assert all(r["status"] == "done" for r in rows)
+    writers = {s["id"] for s in packaged.FLOWS[name]["steps"] if s.get("role") == "coder"}
+    for receipt in rows:
+        if receipt["step"] in groups:
+            sessions = [m["session_id"] for m in receipt["members"]]
+            assert len(sessions) == 2 and len(receipt["outputs"]) == 2
+        else:
+            sessions = [receipt["session_id"]]
+        for session in sessions:
+            child = store.load_meta(session)
+            if receipt["step"] in writers:
+                assert "confinement" not in child
+            else:
+                assert child["confinement"]["kind"] == "docker", (receipt["step"], session)
+
+
+#: Native roles for the scripted runs of the added flows: every model differs, so
+#: each review is independent.
+SCRIPTED_ROLES = {
+    "scout": {"harness": "native", "model_id": "s/1", "write_policy": "no-edits"},
+    "planner": {"harness": "native", "model_id": "p/1", "write_policy": "no-edits"},
+    "coder": {"harness": "native", "model_id": "c/1"},
+    "reviewer": {"harness": "native", "model_id": "r/1", "write_policy": "no-edits"},
+    "second-reviewer": {"harness": "native", "model_id": "r/2"},
+    "qa": {"harness": "native", "model_id": "q/1"},
+    "lead": {"harness": "native", "model_id": "l/1", "write_policy": "no-edits"},
+}
+CHANGES = "verdict: changes\nfindings:\n- [major] the plan misses the error path"
+APPROVE = "verdict: approve\nfindings:\n- [nit] fine"
+
+
+class Scripted:
+    """A launcher that answers each step of an added flow; coders write a file."""
+
+    def __init__(self, reviews=()):
+        self.reviews = list(reviews)
+        self.sequence, self.prompts, self.workspaces = [], {}, {}
+
+    async def __call__(self, launch):
+        import uuid
+
+        from garuda.flows.engine import StepResult
+
+        key = (launch.step_id, launch.attempt)
+        self.sequence.append(key)
+        self.prompts[key] = launch.prompt
+        self.workspaces[key] = launch.workspace
+        step, _, member = launch.step_id.partition(":")
+        if step in ("build", "fix"):
+            (Path(launch.workspace) / "greet.py").write_text(f"# {step} {launch.attempt}\n")
+            kind, body = "patch", f"{step} patch {launch.attempt}"
+        elif step == "review":
+            kind, body = "review", self.reviews.pop(0)
+        else:
+            kind = {"scout": "notes", "plan": "plan", "reviews": "findings",
+                    "audit": "findings", "merge": "summary"}[step]
+            body = f"{member or step} {kind} {launch.attempt}"
+        return StepResult(str(uuid.uuid4()), True,
+                          f'done\n<garuda-artifact type="{kind}">\n{body}\n</garuda-artifact>')
+
+
+def _scripted_runner(repo, name, launcher):
+    from garuda.flows.engine import FlowRunner
+
+    resolved = gy.resolve(gy.parse({"version": 1, "roles": SCRIPTED_ROLES,
+                                    "flows": {name: packaged.FLOWS[name]}}), None)
+    return FlowRunner(SessionStore(), repo, name, resolved.config["flows"][name], resolved,
+                      task="add a greeting", launcher=launcher)
+
+
+def _input(prompt, kind, source):
+    """The body of the ``kind`` input from ``source`` in ``prompt``, or None."""
+    head = f'<flow-input type="{kind}" from="{source}" fence="'
+    if head not in prompt:
+        return None
+    marker = prompt.split(head, 1)[1][:16]
+    return prompt.split(head + marker + '">\n', 1)[1].split(f'</flow-input fence="{marker}">')[0]
+
+
+async def test_reviewed_plan_reruns_the_planner_until_the_reviewer_approves(repo):
+    """#1135: a review loop on a read-only plan step; the workspace never changes."""
+    script = Scripted([CHANGES, APPROVE])
+    result = await _scripted_runner(repo, "reviewed-plan", script).run()
+
+    assert result.completed, result.stopped
+    assert script.sequence == [("scout", 1), ("plan", 1), ("review", 1), ("plan", 2),
+                               ("review", 2)]
+    assert "the plan misses the error path" in script.prompts[("plan", 2)]
+    for attempt in (1, 2):
+        prompt = script.prompts[("review", attempt)]
+        assert _input(prompt, "notes", "scout") == "| scout notes 1\n"
+        assert _input(prompt, "plan", "plan") == f"| plan plan {attempt}\n"
+    meta = SessionStore().load_meta(result.flow_session)
+    assert meta["review"]["status"] == "review_approved" and meta["review"]["rounds"] == 2
+    assert meta["review"]["independence"]["decision"] == "independent"
+    assert meta["review_packet"]["candidate"]["step"] == "plan"
+    assert meta["review_packet"]["binding"]["enforced"] is True
+    assert (repo / "a.txt").read_text() == "a\n" and not (repo / "greet.py").exists()
+
+
+async def test_reviewed_plan_stops_when_the_reviewer_never_approves(repo):
+    script = Scripted([CHANGES] * 3)
+    result = await _scripted_runner(repo, "reviewed-plan", script).run()
+
+    assert result.stopped.code == "flow.review_changes_requested"
+    assert [key for key in script.sequence if key[0] == "plan"] == [
+        ("plan", 1), ("plan", 2), ("plan", 3)]
+
+
+async def test_dual_review_merges_both_reviewers_findings(repo):
+    """#1135: two members review one snapshot of the workspace; the lead gets both."""
+    (repo / "a.txt").write_text("a changed, not committed\n")
+    script = Scripted()
+    result = await _scripted_runner(repo, "dual-review", script).run()
+
+    assert result.completed, result.stopped
+    assert sorted(script.sequence) == [("merge", 1), ("reviews:reviewer", 1),
+                                       ("reviews:second-reviewer", 1)]
+    member_prompt = script.prompts[("reviews:reviewer", 1)]
+    assert member_prompt == script.prompts[("reviews:second-reviewer", 1)]
+    assert "add a greeting" in member_prompt and "This step is read-only" in member_prompt
+    assert "<flow-input" not in member_prompt and 'type="findings"' in member_prompt
+    snapshot = Path(script.workspaces[("reviews:reviewer", 1)])
+    assert snapshot != repo and (snapshot / "a.txt").read_text() == "a changed, not committed\n"
+    merge = script.prompts[("merge", 1)]
+    assert _input(merge, "findings", "reviews-reviewer") == "| reviewer findings 1\n"
+    assert _input(merge, "findings", "reviews-second-reviewer") == (
+        "| second-reviewer findings 1\n")
+    assert (repo / "a.txt").read_text() == "a changed, not committed\n"
+
+
+async def test_team_build_fixes_the_audit_findings_and_reviews_the_fix(repo):
+    """#1135: fix reads the plan, the patch and both findings; the reviewer gets fix's patch."""
+    script = Scripted([APPROVE])
+    result = await _scripted_runner(repo, "team-build", script).run()
+
+    assert result.completed, result.stopped
+    assert script.sequence[:2] == [("plan", 1), ("build", 1)]
+    assert sorted(script.sequence[2:4]) == [("audit:qa", 1), ("audit:second-reviewer", 1)]
+    assert script.sequence[4:] == [("fix", 1), ("review", 1)]
+    audit = script.prompts[("audit:qa", 1)]
+    assert audit == script.prompts[("audit:second-reviewer", 1)]
+    assert _input(audit, "plan", "plan") == "| plan plan 1\n"
+    assert _input(audit, "patch", "build") == "| build patch 1\n"
+    assert Path(script.workspaces[("audit:qa", 1)]) != repo
+    fix = script.prompts[("fix", 1)]
+    assert _input(fix, "plan", "plan") == "| plan plan 1\n"
+    assert _input(fix, "patch", "build") == "| build patch 1\n"
+    assert _input(fix, "findings", "audit-qa") == "| qa findings 1\n"
+    assert _input(fix, "findings", "audit-second-reviewer") == "| second-reviewer findings 1\n"
+    review = script.prompts[("review", 1)]
+    assert _input(review, "patch", "fix") == "| fix patch 1\n"
+    assert _input(review, "patch", "build") is None
+    assert _input(review, "plan", "plan") == "| plan plan 1\n"
+    meta = SessionStore().load_meta(result.flow_session)
+    assert meta["review"]["status"] == "review_approved" and meta["review"]["rounds"] == 1
+    assert meta["review"]["independence"]["decision"] == "independent"
+    assert meta["review_packet"]["candidate"]["step"] == "fix"
+    assert (repo / "greet.py").read_text() == "# fix 1\n"
+
+
+async def test_team_build_stops_when_the_final_reviewer_requests_changes(repo):
+    """The fix runs once: a second fix would read the audit findings after the first
+    fix moved the workspace on, which Garuda refuses (``flow.input_stale``, #820)."""
+    script = Scripted([CHANGES])
+    result = await _scripted_runner(repo, "team-build", script).run()
+
+    assert result.stopped.code == "flow.review_changes_requested"
+    assert script.sequence[4:] == [("fix", 1), ("review", 1)]
+    meta = SessionStore().load_meta(result.flow_session)
+    assert meta["review"]["status"] == "review_changes_requested"
+
+    # Why it is not reviewed for more rounds: the second fix is refused its findings.
+    flow = {**packaged.FLOWS["team-build"], "steps": [
+        {**step, "review": {**step["review"], "max_rounds": 2}} if "review" in step else step
+        for step in packaged.FLOWS["team-build"]["steps"]]}
+    patched = Scripted([CHANGES])
+    resolved = gy.resolve(gy.parse({"version": 1, "roles": SCRIPTED_ROLES,
+                                    "flows": {"rounds": flow}}), None)
+    from garuda.flows.engine import FlowRunner
+
+    result = await FlowRunner(SessionStore(), repo, "rounds", resolved.config["flows"]["rounds"],
+                              resolved, task="add a greeting", launcher=patched).run()
+    assert result.stopped.code == "flow.input_stale"
+    assert "findings from audit-qa" in str(result.stopped)
+    assert patched.sequence[4:] == [("fix", 1), ("review", 1)]

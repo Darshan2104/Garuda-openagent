@@ -134,24 +134,24 @@ def pending(store, flow_session: str, *, after: int | None = None,
     return pause
 
 
-def live_waiter(meta: dict) -> dict | None:
-    """The ``flow_quota_wait`` record of a process alive and waiting, else ``None``."""
+def live_waiter(meta: dict, key: str = WAIT_KEY) -> dict | None:
+    """The ``flow_quota_wait`` (or ``key``) record of a process alive and waiting, else ``None``."""
     from garuda.runtime.ownership import owner_liveness
 
-    record = meta.get(WAIT_KEY) if isinstance(meta, dict) else None
+    record = meta.get(key) if isinstance(meta, dict) else None
     owner = record.get("owner") if isinstance(record, dict) else None
     if not isinstance(owner, dict):
         return None
-    alive = owner_liveness({key: owner.get(key) for key in ("pid", "identity", "pgid")})
+    alive = owner_liveness({name: owner.get(name) for name in ("pid", "identity", "pgid")})
     return record if alive is True else None
 
 
-def _clear(store, flow_session: str, owner: dict) -> None:
+def _clear(store, flow_session: str, owner: dict, key: str = WAIT_KEY) -> None:
     """Remove this process's own wait record; another waiter's is left alone."""
     def mutate(meta):
-        record = meta.get(WAIT_KEY)
+        record = meta.get(key)
         mine = isinstance(record, dict) and (record.get("owner") or {}).get("epoch") == owner["epoch"]
-        return {WAIT_KEY: None} if mine else {}
+        return {key: None} if mine else {}
 
     try:
         store.mutate_meta(flow_session, mutate)
