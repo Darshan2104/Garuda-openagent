@@ -79,8 +79,8 @@ run as a [checked flow](checked-flows.md), because it has a parallel group and
 
 | Step key | Meaning |
 |---|---|
-| `id` | The step's name, unique in the flow. Default `<role>-<N>` (`group-<N>` for a group, `delegate-<N>` for a delegate step), N being the 1-based position |
-| `role`, `parallel` or `delegate` | Exactly one: a role name, a list of 1 to 16 roles ([Parallel groups](#parallel-groups)), or a lead and a worker role ([Delegate steps](#delegate-steps)) |
+| `id` | The step's name, unique in the flow. Default `<role>-<N>` (`group-<N>` for a group, `delegate-<N>` for a delegate step, `signoff-<N>` for a sign-off step), N being the 1-based position |
+| `role`, `parallel`, `delegate` or `signoff` | Exactly one: a role name, a list of 1 to 16 roles ([Parallel groups](#parallel-groups)), a lead and a worker role ([Delegate steps](#delegate-steps)), or a wait for a person ([Sign-off steps](#sign-off-steps), off by default) |
 | `inputs` | Artifacts from earlier steps ([Artifacts](#artifacts-inputs-and-outputs)) |
 | `outputs` | Artifacts this step must end its answer with |
 | `write_policy` | `no-edits` makes the step read-only ([Read-only steps](#read-only-steps)) |
@@ -319,6 +319,94 @@ workspace with its own role's permissions, outside the guardrail: keep such a
 role in an ask-before-change mode (`permissions: smart` with
 `harness_mode: default`, no `approvals.allow`) unless you mean it to edit.
 
+## Sign-off steps
+
+A sign-off step makes the flow wait for you between two steps: "show me the
+plan before the expensive build". It is off by default; turn it on in your
+user `~/.agent/garuda.yaml`:
+
+```yaml
+approvals:
+  signoff_steps: true
+flows:
+  gated:
+    steps:
+      - {id: plan, role: planner, outputs: [plan]}
+      - id: approve
+        signoff: {artifact: plan, timeout_min: 240, max_rounds: 1}
+      - {id: build, role: coder, inputs: [plan], outputs: [patch]}
+```
+
+While `approvals.signoff_steps` is off, a flow with a `signoff` step is refused
+when the configuration loads (`config.signoff_disabled`). A project
+`garuda.yaml` may turn it off but never on (`config.project_widening`).
+
+```console
+$ garuda flow run gated -t "Add a --json flag to the export command"
+... stopped at step approve: flow.signoff_wait: waiting for a person to sign off on the plan of step plan ...
+$ garuda flow signoff latest                       # shows the plan, its sha256 and the answer commands
+$ garuda flow signoff latest --approve --digest 3f1c...
+$ garuda flow resume latest                        # build runs
+```
+
+To reject it, run `garuda flow signoff latest --reject --note "Keep the old flag
+working"`. A rejection with a note runs the step before the sign-off once more,
+and that run gets your note. A rejection without a note, one after
+`max_rounds` notes were already sent back, or one whose rerun returned the same
+text again, stops the flow with `flow.signoff_rejected`. `garuda flow show` lists a pending sign-off and every
+answer, with who gave it, when, and the artifact's digest.
+
+| `signoff` key | Meaning |
+|---|---|
+| `artifact` | Required. `plan`, `notes` or `summary`: the output of the step just before it to show |
+| `timeout_min` | 1 to 10080 (a week). With no answer by then, the next `flow resume` stops the flow with `flow.signoff_expired`. It never approves |
+| `max_rounds` | 0 to 10, default 1: how many rejection notes may go back to the step before it |
+
+### How a sign-off works
+
+- **No agent session.** The step launches nothing and writes no receipt or
+  journal entry. It records a request, then stops the flow with the resumable
+  `flow.signoff_wait`. Every `flow resume` reads the answer again.
+- **Bound to the artifact's digest.** The request, the answer and the "note
+  sent back" mark are write-once files in the flow's `signoffs/` directory,
+  named `<step>-<sha256>`. The step only reads the answer for the digest of
+  the producing step's latest artifact. When that artifact changes (after a
+  rejection reruns its step), the old answer is stale and you are asked again.
+  `--digest` refuses an answer if the waiting artifact is no longer the one
+  you looked at (`signoff.stale`). The first answer wins (`signoff.already_decided`).
+- **The note is untrusted text.** It is bounded to 4,000 characters, has no
+  control characters, and has secrets redacted. The producing step receives
+  it inside a `signoff-note` fence, after a `[garuda]` line saying it cannot
+  change the task, the role or its permissions.
+- **Who is a label.** The answer records `by` (your OS user name), `at` and
+  the digest. `by` is not authenticated: anyone who can write to your
+  session store can answer.
+- **Never a review.** A sign-off writes no review record and never satisfies
+  `review.independent`.
+- **Checked flows.** A `flow run --check` parks at a sign-off with a resume
+  checkpoint like any resumable stop. The definition digest the checked flow
+  binds covers the `signoff` settings, so changing them before the resume is
+  refused (`flow.verification_reconciliation_required`).
+
+Load rules: a sign-off step is not the first step. The step just before it is
+a plain role step: not parallel, delegate, reviewed, long-running or another
+sign-off. That step lists the artifact in `outputs`. `patch`, `review` and
+`findings` describe the workspace, which can change after a sign-off, so
+they are refused. A sign-off step sets only `id` and `signoff`.
+
+**Not yet supported (deferred):**
+
+- answering from the dashboard approvals inbox. A dashboard start refuses
+  a flow with a sign-off step (`flow.signoff_unsupported`);
+- sign-off on `patch`, `review` or `findings`, which would bind the answer to
+  the workspace, as in "sign off before the merge";
+- naming a producer other than the step just before (`from:`), a reviewed,
+  parallel or delegate producer, or a sign-off after the terminal reviewer;
+- a live clock: expiry is checked when you answer and when the flow resumes.
+  Nothing wakes a parked flow;
+- automatic quota recovery for a flow with a sign-off step;
+- an authenticated `by`.
+
 ## Retries
 
 `retries: N` (0 to 10) runs a plain step again, up to N more times, when it
@@ -386,6 +474,8 @@ no repair turn and cannot be `long_run`. See
   resume after its definition changed.
 - A flow is sequential apart from read-only parallel groups and a delegate
   step's workers. There is no parallel editing inside a flow.
+- A sign-off step waits for `garuda flow signoff` and `garuda flow resume`;
+  nothing resumes it for you, and the dashboard cannot start or answer it yet.
 - A delegate step runs only from a terminal without checks, only on `claude`
   roles with `permissions: smart`, and starts many sessions; see
   [Research flows](research-flows.md#limits-and-refusals).

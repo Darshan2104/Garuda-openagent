@@ -31,6 +31,9 @@ says what happened.
 | Ctrl-C or SIGTERM during a step, checked flow | `flow.interrupted` | `garuda flow resume FLOW_ID` runs the step again |
 | Ctrl-C, SIGTERM or a kill during a step, flow without checks | `interrupted`, or still `running` after a kill | Resume refuses (`flow.quarantined`): make sure nothing from the step still runs, inspect the workspace, start a new flow |
 | The `garuda` process was killed outright (SIGKILL, out of memory, reboot), checked flow | still `running` | `garuda flow resume FLOW_ID` continues once Garuda proves the step's processes are gone ([Crash continuation](#crash-continuation-checked-flows)) |
+| The flow waits at a [sign-off step](defining-flows.md#sign-off-steps) | `flow.signoff_wait`, `sign-off pending at …` | `garuda flow signoff FLOW_ID` to see and answer it, then `garuda flow resume FLOW_ID` |
+| A sign-off was rejected with no note or no rounds left, or its `timeout_min` passed | `flow.signoff_rejected`, `flow.signoff_expired` | Resume stops again and never approves; start a new flow |
+| A sign-off flow was started while `approvals.signoff_steps` is off, or its sign-off records under the flow's `signoffs/` folder cannot be read | `flow.signoff_disabled`, `flow.signoff_unreadable` | Turn the setting on in your user config, or inspect the records; nothing was approved. Start a new flow if a record is damaged |
 | The reviewer still requested changes after the last round | `flow.review_changes_requested` | Resume refuses; start a new flow, perhaps with a higher `max_rounds` |
 | The flow was started from the dashboard | any stop | Resume it on the dashboard; `garuda flow resume` refuses with `flow.operation_managed` |
 
@@ -66,8 +69,8 @@ and `flow resume` reruns it.
 A checked CLI flow resumes after a settled step failure, a step's own deadline
 or silence limit, a `long_run` pause, a role refusal before the prompt (such as
 `role.start_failed` or `role.model_unavailable`), missing or unstorable output,
-an invalid review, a confinement refusal, `flow.interrupted` or
-`flow.quota_wait`. If a reviewer returned no usable review, the reviewer runs
+an invalid review, a confinement refusal, `flow.interrupted`,
+`flow.quota_wait` or `flow.signoff_wait`. If a reviewer returned no usable review, the reviewer runs
 again on the same candidate, and the invalid review never counts as a round.
 Any other stop before the checks began (for example
 `flow.review_changes_requested`) refuses with `flow.stop_not_resumable`.

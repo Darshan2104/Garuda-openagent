@@ -50,7 +50,7 @@ PAYLOAD_KEYS = ("version", "event", "flow_id", "flow_name", "step", "attempt", "
                 "flow_state", "at", "started_at", "show")
 #: Stop codes that mean "the flow is waiting for a person or a clock": each is sent
 #: as its own event instead of ``flow.stopped``. A later waiting stop is added here.
-WAITING_STOPS = frozenset({"flow.quota_wait", "flow.infra_wait"})
+WAITING_STOPS = frozenset({"flow.quota_wait", "flow.infra_wait", "flow.signoff_wait"})
 FINISHED, STOPPED, QUARANTINED = "flow.finished", "flow.stopped", "flow.quarantined"
 APPROVAL_PARKED, TEST = "flow.approval_parked", "notify.test"
 _ERROR_LIMIT = 300
