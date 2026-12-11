@@ -60,6 +60,49 @@ def test_line_number_prefix_only_when_exact_fails():
     assert out.note == ""
 
 
+def test_tsv_number_column_never_edits_a_different_row():
+    # #1088: no row "7\tfoo bar" exists. The leading "7\t" is TSV data, not a
+    # read_file prefix, so stripping it must not edit the unrelated "foo bar" row.
+    content = "k\tv\n3\tfoo\nfoo bar\n"
+    out = resolve_edit(content, "7\tfoo bar", "7\tbaz", "f.tsv", False)
+    assert not out.ok
+    assert out.updated is None
+    assert "old_string not found in f.tsv" in out.error
+
+
+def test_line_number_prefix_must_name_the_matched_line():
+    content = "def f():\n    return 1\n"
+    out = resolve_edit(content, "5\t    return 1", "5\t    return 2", "f.py", False)
+    assert out.updated is None and "old_string not found" in out.error
+
+
+def test_line_number_prefix_rejects_non_consecutive_or_partial_prefixes():
+    content = "a\nb\nc\n"
+    assert resolve_edit(content, "1\ta\n3\tb", "x", "f", False).updated is None
+    assert resolve_edit(content, "1\ta\nb", "x", "f", False).updated is None
+
+
+def test_line_number_prefix_rejects_mid_line_match():
+    content = "a\nxx foo\n"
+    out = resolve_edit(content, "2\tfoo", "2\tbar", "f", False)
+    assert out.updated is None
+
+
+def test_line_number_prefix_multi_line_padded_paste():
+    content = "".join(f"l{i}\n" for i in range(1, 9)) + "foo\nbar\nend\n"
+    out = resolve_edit(content, " 9\tfoo\n10\tbar\n", " 9\tFOO\n10\tBAR\n", "f", False)
+    assert out.ok
+    assert out.updated == content.replace("foo\nbar\n", "FOO\nBAR\n")
+    assert "line-number prefixes" in out.note
+
+
+def test_line_number_prefix_selects_the_named_occurrence():
+    content = "x = 1\nother\nx = 1\n"
+    out = resolve_edit(content, "3\tx = 1", "3\tx = 2", "f.py", False)
+    assert out.ok
+    assert out.updated == "x = 1\nother\nx = 2\n"
+
+
 # --- Layer 3: line-ending normalization --------------------------------------
 
 
@@ -118,6 +161,48 @@ def test_replace_all_flexible_matches_do_not_overlap():
     ambiguous = resolve_edit(content, "a\na", "X\nY\nZ", "f.txt", False)
     assert not ambiguous.ok
     assert "occurs 5 times" in ambiguous.error
+
+
+def test_flexible_match_keeps_mixed_line_endings_outside_the_edit():
+    # Issue #1087: neither the literal nor the EOL-normalized layer matches, so the
+    # indentation-flexible layer runs; it must not rewrite every ending in the file.
+    content = "x\ny\r\nfoo\nbar\nz\n"
+    out = resolve_edit(content, "foo\r\nbar", "FOO\r\nBAR", "f", False)
+    assert out.ok
+    assert "indentation" in out.note
+    assert out.updated.startswith("x\ny\r\n")
+    assert out.updated.endswith("z\n")
+    assert "FOO" in out.updated and "BAR" in out.updated
+    # The matched region was LF, so the replacement takes LF.
+    assert out.updated == "x\ny\r\nFOO\nBAR\nz\n"
+
+
+def test_flexible_match_does_not_convert_mostly_lf_file_to_crlf():
+    content = "a\r\ndef f():\n  return 1\n"
+    out = resolve_edit(content, "    return 1", "    return 2", "f.py", False)
+    assert out.ok
+    assert out.updated == "a\r\ndef f():\n  return 2\n"
+
+
+def test_flexible_match_crlf_only_file():
+    content = "def f():\r\n  return 1\r\n"
+    out = resolve_edit(content, "    return 1", "    return 2", "f.py", False)
+    assert out.ok
+    assert out.updated == "def f():\r\n  return 2\r\n"
+
+
+def test_flexible_match_crlf_region_in_lf_file_takes_region_ending():
+    content = "top\n  a\r\n  b\r\nend\n"
+    out = resolve_edit(content, "    a\n    b", "    A\n    B\n    C", "f.txt", False)
+    assert out.ok
+    assert out.updated == "top\n  A\r\n  B\r\n  C\r\nend\n"
+
+
+def test_flexible_match_on_last_line_without_newline():
+    content = "a\r\n  b"
+    out = resolve_edit(content, "    b", "    B\n    C", "f.txt", False)
+    assert out.ok
+    assert out.updated == "a\r\n  B\r\n  C"  # no trailing terminator added
 
 
 # --- end-to-end through EditTool + a real file -------------------------------

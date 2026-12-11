@@ -1134,10 +1134,15 @@ def run_init(args) -> int:
         doc, lines = project_proposal(args.workspace)
         target = gy.project_path(args.workspace)
     else:
+        from garuda.acp.catalog import RuntimeSettingsError
         from garuda.interfaces.onboarding import available_harnesses
+        from garuda.runtime.registry import RegistryError
 
         models = dict(m.split("=", 1) for m in args.model)
-        catalog = prepare_runtime_catalog(args.workspace)
+        try:  # an unreadable settings.yaml is a refusal, as for `garuda run`
+            catalog = prepare_runtime_catalog(args.workspace)
+        except (RegistryError, RuntimeSettingsError) as exc:
+            return _print_runtime_refusal(exc)
         found = available_harnesses(catalog)
         # With no harness found every role runs on the native loop, so
         # `--model native=...` is the one name that is used then.
@@ -1446,13 +1451,19 @@ def run_config(args) -> int:
             return 2
         return 0
 
+    from garuda.acp.catalog import RuntimeSettingsError, load_trusted_runtime_settings
     from garuda.config import garuda_yaml as gy
-    from garuda.config.agent_home import _load_global_settings
 
     target = gy.user_path()
     try:
+        # The strict loader: settings.yaml that cannot be read is a refusal,
+        # not an empty file to migrate from.
+        try:
+            settings = dict(load_trusted_runtime_settings())
+        except RuntimeSettingsError as exc:
+            raise gy.GarudaConfigError("config.invalid", "settings.yaml", str(exc)) from exc
         existing = gy.load_file(target)
-        proposed = gy.migrate(_load_global_settings(), existing)
+        proposed = gy.migrate(settings, existing)
     except gy.GarudaConfigError as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 2

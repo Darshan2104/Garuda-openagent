@@ -255,6 +255,55 @@ async def test_an_image_without_bash_or_coreutils_timeout_uses_sh(tmp_path, dock
     assert workspace.describe()["container_timeout"] is False
 
 
+async def test_a_relative_cwd_resolves_against_the_attach_workdir(tmp_path, docker):
+    # `docker exec` starts in the image WORKDIR (/app here), not the attach workdir,
+    # so a relative cwd must be joined to the workspace root before `cd`.
+    docker.probe = "shell=sh\ntimeout=no\n"
+    workspace = await create_workspace("container", tmp_path, container="dev",
+                                       container_workdir="/srv/app")
+    env = workspace.get_environment()
+    docker.calls.clear()
+    await env.execute("pwd", timeout=None, cwd="sub")
+    assert docker.calls[-1][5] == "cd /srv/app/sub && pwd"
+    await env.execute("pwd", timeout=None, cwd="/opt/x")
+    assert docker.calls[-1][5] == "cd /opt/x && pwd"
+    await env.execute("pwd", timeout=None)
+    assert docker.calls[-1][5] == "cd /srv/app && pwd"
+
+
+async def test_a_relative_cwd_resolves_against_the_image_workdir(tmp_path, docker):
+    # No --container-workdir: the root is the image WORKDIR (/app in the fake).
+    docker.probe = "shell=sh\ntimeout=no\n"
+    workspace = await create_workspace("container", tmp_path, container="dev")
+    env = workspace.get_environment()
+    docker.calls.clear()
+    await env.execute("pwd", timeout=None, cwd="sub")
+    assert docker.calls[-1][5] == "cd /app/sub && pwd"
+
+
+async def test_a_relative_cwd_under_the_image_workdir_root(tmp_path, docker):
+    docker.probe, docker.workdir = "shell=sh\ntimeout=no\n", ""
+    workspace = await create_workspace("container", tmp_path, container="dev")
+    env = workspace.get_environment()
+    docker.calls.clear()
+    await env.execute("pwd", timeout=None, cwd="sub")
+    assert docker.calls[-1][5] == "cd /sub && pwd"
+
+
+async def test_a_relative_cwd_is_quoted_and_dotdot_is_not_normalized(tmp_path, docker):
+    # Joined to the root, then shell-quoted as one word; `..` is left to `cd`,
+    # as the file tools of this environment leave it (no extra confinement).
+    docker.probe = "shell=sh\ntimeout=no\n"
+    workspace = await create_workspace("container", tmp_path, container="dev",
+                                       container_workdir="/srv/app")
+    env = workspace.get_environment()
+    docker.calls.clear()
+    await env.execute("pwd", timeout=None, cwd="my dir/it's")
+    assert docker.calls[-1][5] == "cd '/srv/app/my dir/it'\"'\"'s' && pwd"
+    await env.execute("pwd", timeout=None, cwd="../other")
+    assert docker.calls[-1][5] == "cd /srv/app/../other && pwd"
+
+
 @pytest.mark.parametrize("kill_code,message", [
     (0, "timed out after 0.2s and was killed."),
     (3, "could not confirm the command was killed"),
