@@ -80,6 +80,19 @@ def events_to_atif(
 
     current_agent_step: dict[str, Any] | None = None
 
+    def account(usage: dict[str, Any], call_model: Any, cost: float | None = None) -> float | None:
+        """Add one model call to the totals, priced at the model it ran on."""
+        nonlocal step_cost_total, priced_steps
+        if not usage and cost is None:
+            return None
+        merge_usage(usage_totals, usage)
+        if cost is None:
+            cost = estimate_cost(call_model or model_name, usage)
+        if cost is not None:
+            step_cost_total += cost
+            priced_steps += 1
+        return cost
+
     for event in events:
         event_type = event.get("type")
         payload = event.get("payload", {})
@@ -91,6 +104,33 @@ def events_to_atif(
                 steps.append(_user_step(step_id, content, timestamp))
                 step_id += 1
             current_agent_step = None
+            continue
+
+        if event_type == "model_response" and payload.get("accounting") == "auxiliary":
+            # A summarizer, verifier or other side call: it counts in the
+            # totals but is not a turn of the agent, so it gets no step and
+            # does not detach later tool results from the controller's step.
+            account(payload.get("usage") or {}, payload.get("model"))
+            continue
+
+        if event_type == "model_call_failed":
+            # Billed tokens of a failed attempt still belong in the totals.
+            account(payload.get("usage") or {}, payload.get("model"))
+            continue
+
+        if event_type == "collection" and isinstance(payload.get("attempt_metrics"), list):
+            for attempt in payload["attempt_metrics"]:
+                if not isinstance(attempt, dict):
+                    continue
+                reported = attempt.get("cost_usd")
+                known = (
+                    float(reported)
+                    if isinstance(reported, (int, float))
+                    and not isinstance(reported, bool)
+                    and reported >= 0
+                    else None
+                )
+                account(attempt.get("usage") or {}, attempt.get("model"), known)
             continue
 
         if event_type == "model_response":
@@ -106,7 +146,6 @@ def events_to_atif(
                 current_agent_step["tool_calls"] = tool_calls
             usage = payload.get("usage") or {}
             if usage:
-                merge_usage(usage_totals, usage)
                 # Only the fields the ATIF Metrics schema permits.
                 step_metrics: dict[str, Any] = {}
                 if usage.get("prompt_tokens"):
@@ -115,11 +154,9 @@ def events_to_atif(
                     step_metrics["completion_tokens"] = usage["completion_tokens"]
                 if usage.get("cache_read_tokens"):
                     step_metrics["cached_tokens"] = usage["cache_read_tokens"]
-                step_cost = estimate_cost(model_name, usage)
+                step_cost = account(usage, payload.get("model"))
                 if step_cost is not None:
                     step_metrics["cost_usd"] = step_cost
-                    step_cost_total += step_cost
-                    priced_steps += 1
                 if step_metrics:
                     current_agent_step["metrics"] = step_metrics
             steps.append(current_agent_step)
