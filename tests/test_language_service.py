@@ -9,7 +9,7 @@ import pytest
 import yaml
 
 from garuda.core.permissions import PermissionDecision, PermissionEngine
-from garuda.lsp.client import StdioLanguageServer
+from garuda.lsp.client import StdioLanguageServer, _locations, _range, _symbols
 from garuda.lsp.config import LanguageServerConfig, load_language_servers
 from garuda.lsp.positions import from_utf16, lsp_lines, path_to_uri, to_utf16, uri_to_path
 from garuda.lsp.protocol import LanguageServiceError, ServiceState
@@ -306,6 +306,41 @@ async def test_unversioned_diagnostics_have_unknown_currency(ws, lsp):
     result = await _call(tool, ws, action="diagnostics", path="main b#.py")
     assert result.metadata["freshness"] == "unversioned"
     assert "currency is unknown" in result.content
+
+
+@pytest.mark.parametrize("raw", [
+    {"start": [0, 0], "end": {"line": 0, "character": 1}},
+    {"start": "x", "end": 5},
+    {"start": {"line": 0, "character": 0}, "end": [0, 1]},
+])
+def test_range_with_non_object_ends_is_malformed(raw):
+    with pytest.raises(ValueError):
+        _range(raw)
+
+
+def test_malformed_locations_and_symbols_are_dropped():
+    good = {"start": {"line": 1, "character": 2}, "end": {"line": 1, "character": 3}}
+    bad = {"start": [0, 0], "end": {}}
+    assert _locations([{"uri": "file:///a", "range": bad}]) == []
+    assert _locations([{"targetUri": "file:///a", "targetRange": {"start": "x", "end": 5}}]) == []
+    assert _symbols([{"name": "x", "location": [1]}]) == []
+    assert _symbols([{"name": "x", "range": {"start": 1, "end": {}}}]) == []
+    kept = _locations([{"uri": "file:///a", "range": bad}, {"uri": "file:///b", "range": good}])
+    assert [loc.uri for loc in kept] == ["file:///b"]
+    kept = _symbols([{"name": "x", "location": [1]},
+                     {"name": "y", "location": {"uri": "file:///b", "range": good}}])
+    assert [sym.name for sym in kept] == ["y"]
+
+
+async def test_malformed_diagnostic_is_dropped_and_server_stays_ready(ws, lsp):
+    service, tool = lsp("bad-diag")
+    result = await _call(tool, ws, action="diagnostics", path="main b#.py")
+    assert not result.is_error, result.content
+    assert result.metadata["diagnostics"] == 1
+    assert "well formed" in result.content and "malformed" not in result.content
+    assert service.status().state is ServiceState.READY
+    symbols = await _call(tool, ws, action="symbols", path="main b#.py")
+    assert not symbols.is_error, symbols.content
 
 
 async def test_unsupported_methods_are_explicit(ws, lsp):
