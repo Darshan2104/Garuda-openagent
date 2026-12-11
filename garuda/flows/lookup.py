@@ -94,4 +94,8 @@ def shown(store, flow_session: str, meta: dict | None = None) -> dict:
     if isinstance(meta.get("flow_branch"), dict):
         # A branching flow's cursor, hop counts and path taken (#1054); only when present.
         document = {**document, "branch": meta["flow_branch"]}
+    if isinstance(meta.get("harness_admission"), dict):
+        # The harness copies the flow was admitted with (#1056); absent unless
+        # `harnesses.managed_versions` was on when it started.
+        document = {**document, "harness_admission": meta["harness_admission"]}
     return document

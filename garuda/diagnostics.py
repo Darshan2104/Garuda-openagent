@@ -28,6 +28,9 @@ REGISTRY: dict[str, str] = {
     "keep_awake.available": "Nothing to do; `flows.keep_awake` in settings.yaml turns it on or off.",
     "keep_awake.unavailable": "Install {tool} to keep the machine awake during flows, or leave "
                               "`flows.keep_awake` off.",
+    "harness.path_differs_from_pin": "Nothing to do for flows, which launch the pinned {version}; "
+                                      "remove or upgrade the PATH copy if other tools should agree.",
+    "harness.unpinned": "Optional: pin a version with `garuda runtime install {runtime} VERSION`.",
     "tree_cleanup.survivor": "Pid {pid} outlived `runtime.tree_cleanup` for session {session}; "
                              "check what it is (`ps -p {pid}`) and stop it if it is yours.",
     "tree_cleanup.unreadable": "Garuda could not identify pid {pid} (session {session}), so it "
