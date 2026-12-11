@@ -145,3 +145,50 @@ def test_narrow_policy_allows_partial_overlay_and_rejects_widening():
         )
     with pytest.raises(ConfigError, match="must be a mapping"):
         narrow_collection_policy("enabled", global_policy=glob, source="t")
+
+
+_CAPPED = CollectionPolicy(
+    budget=CollectionBudget(max_cost_usd_per_run=0.5, max_total_tokens_per_run=100000)
+)
+
+
+@pytest.mark.parametrize(
+    "overlay",
+    [
+        {"max_cost_usd_per_run": None, "max_total_tokens_per_run": None},
+        {"max_cost_usd_per_run": None},
+        {"max_total_tokens_per_run": None},
+    ],
+)
+def test_narrow_policy_null_cannot_remove_global_ceiling(overlay):
+    # #1009: a project/profile ``null`` must not lift a ceiling the user set globally.
+    narrowed = narrow_collection_policy(
+        {"budget": overlay}, global_policy=_CAPPED, source="project settings"
+    )
+    assert narrowed.budget.max_cost_usd_per_run == 0.5
+    assert narrowed.budget.max_total_tokens_per_run == 100000
+
+
+def test_narrow_policy_null_inherits_through_chained_overlays():
+    # Mirrors setup.py: the profile narrows first, then the project overlays that result.
+    profile = narrow_collection_policy(
+        {"budget": {"max_cost_usd_per_run": 0.25}}, global_policy=_CAPPED, source="profile"
+    )
+    assert profile.budget.max_cost_usd_per_run == 0.25
+    assert profile.budget.max_total_tokens_per_run == 100000
+    project = narrow_collection_policy(
+        {"budget": {"max_cost_usd_per_run": None, "max_total_tokens_per_run": None}},
+        global_policy=profile,
+        source="project settings",
+    )
+    assert project.budget.max_cost_usd_per_run == 0.25
+    assert project.budget.max_total_tokens_per_run == 100000
+
+
+def test_narrow_policy_null_over_unset_global_stays_unset():
+    narrowed = narrow_collection_policy(
+        {"budget": {"max_cost_usd_per_run": None}},
+        global_policy=CollectionPolicy(),
+        source="project settings",
+    )
+    assert narrowed.budget.max_cost_usd_per_run is None

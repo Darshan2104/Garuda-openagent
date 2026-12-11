@@ -191,8 +191,10 @@ def narrow_collection_policy(
     Toggles (``enabled``, ``profile``, ``handoff``, ``fallback``) may be
     restated per profile or project; numeric budgets may only narrow the global
     ceiling — only keys the overlay actually sets are compared, so a partial
-    overlay never trips on defaults it did not ask for. Anything wider, unknown,
-    or malformed fails closed with a source-qualified error.
+    overlay never trips on defaults it did not ask for. A ``null`` budget key
+    means "not set": it inherits the global value, so it can never remove a
+    ceiling the global policy sets. Anything wider, unknown, or malformed fails
+    closed with a source-qualified error.
     """
     if not isinstance(data, dict):
         raise ConfigError(f"{source}: collection must be a mapping")
@@ -217,9 +219,12 @@ def narrow_collection_policy(
             raise ConfigError(
                 f"{source}: collection.budget.{key}={value} exceeds global ceiling {ceiling}"
             )
-    merged_budget = {
-        key: raw_budget.get(key, getattr(global_budget, key)) for key in known_budget_fields
-    }
+    merged_budget = {}
+    for key in known_budget_fields:
+        value = raw_budget.get(key)
+        # An overlay ``null`` (or an absent key) inherits the global value, so a
+        # workspace file cannot lift a ceiling the user set globally (#1009).
+        merged_budget[key] = getattr(global_budget, key) if value is None else value
     merged = {
         "enabled": data.get("enabled", global_policy.enabled),
         "profile": data.get("profile", global_policy.profile),
