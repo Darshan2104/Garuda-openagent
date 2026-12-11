@@ -159,7 +159,9 @@ garuda config migrate --write
 `settings.yaml` already says (trusted runtimes as `harnesses`, `capacity` as
 `max_parallel`). `--write` applies it and keeps a backup of an existing file.
 It never removes anything from `settings.yaml`, and running it twice changes
-nothing.
+nothing. A `settings.yaml` it cannot read (invalid YAML, not a mapping, or
+`runtimes` that is not a list) is refused as `config.invalid` with exit 2, and
+nothing is written.
 
 ## Validate a file
 

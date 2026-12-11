@@ -122,6 +122,9 @@ collection:
   prefixes; evidence outside them is rejected.
 - If a job ends after gathering evidence without submitting, Garuda makes one
   last attempt with only `submit_collection` available.
+- `enabled` must be a YAML `true` or `false`. A quoted `"false"` or `"no"`
+  or a number is refused rather than read as on; quoted budget numbers are
+  refused too, with an error naming the file and field.
 - Other budget keys: `max_total_tokens_per_run`, `max_cost_usd_per_run`,
   `deadline_fraction` (share of the parent's deadline, default 0.5).
 - A profile or project `collection:` block can restate `enabled`, `profile`

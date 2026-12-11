@@ -156,6 +156,19 @@ def test_new_writes_a_definition_that_checks_and_loads(ws, monkeypatch, capsys):
     assert code == 2 and "not overwritten" in out
 
 
+@pytest.mark.parametrize("scope", [[], ["--project"]])
+def test_new_refuses_a_base_that_does_not_resolve(ws, monkeypatch, capsys, scope):
+    """#1092: `agent new x --from nope` wrote `extends: nope` and exited 0."""
+    from garuda.agents.resolve import user_agents_dir
+
+    code, out = _main(monkeypatch, capsys, "agent", "new", "x", "--from", "nope", *scope,
+                      "--workspace", str(ws))
+    assert code == 2, out
+    assert "agent.not_found" in out and "nope" in out
+    assert not (user_agents_dir() / "x.yaml").exists()
+    assert not (ws / ".agent" / "agents" / "x.yaml").exists()
+
+
 def test_list_marks_shadowing(ws):
     _write(ws, "build", "version: 1\nextends: garuda/build\nlimits: {max_turns: 3}\n")
     rows = {r["qualified"]: r for r in inspect.list_agents(ws)}

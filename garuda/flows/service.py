@@ -458,6 +458,7 @@ class FlowExecutionService:
         does not qualify (:func:`checked_quota.pending`) is returned as it is.
         """
         from garuda.flows import checked_quota, infra_wait
+        from garuda.runtime import keep_awake
 
         after = None
         while True:
@@ -467,7 +468,13 @@ class FlowExecutionService:
                 # wait on (#1051): wait out its backoff, then continue as a resume does.
                 # A capped or unsettled stop is returned as it is.
                 waiting = await asyncio.to_thread(infra_wait.pending, self.store, flow_session)
-                if waiting is None or not await infra_wait.wait(self.store, waiting, notify):
+                if waiting is None:
+                    return outcome
+                # Like the usage-limit wait below, the backoff timer needs the machine
+                # awake, so it holds the flows.keep_awake inhibitor too (#1050).
+                with keep_awake.hold():
+                    waited = await infra_wait.wait(self.store, waiting, notify)
+                if not waited:
                     return outcome
                 outcome = await self._resume(flow_session)
                 continue
@@ -488,7 +495,11 @@ class FlowExecutionService:
                 # Nothing to wait for (yet): resume now; a limit it hits is waited out.
                 outcome = await self._resume(flow_session)
                 continue
-            if not await checked_quota.wait(self.store, pause, notify):
+            # The auto-resume timer needs the machine awake, so the wait holds
+            # the flows.keep_awake inhibitor too.
+            with keep_awake.hold():
+                waited = await checked_quota.wait(self.store, pause, notify)
+            if not waited:
                 # Stopped while waiting, or continued elsewhere: the settled stop stays.
                 return outcome if outcome is not None else self._recorded(flow_session)
             after = pause.reset_at

@@ -344,6 +344,31 @@ def test_the_plain_table_shows_queue_position(world, monkeypatch, capsys):
     assert code == 0 and "QUEUE" in out and "#1" in out and "crashed" in out
 
 
+def test_the_cli_leaves_out_a_record_with_no_session_id(world, monkeypatch, capsys):
+    """#1092: a meta.json of `{}` was listed as a row with a blank ID and a made-up
+    `failed` state. It is now left out and counted like any damaged record."""
+    from tests.test_runtime_cli import _main
+
+    store, _queue, ids = world
+    empty = store.root / "empty-meta"
+    empty.mkdir()
+    (empty / "meta.json").write_text("{}")
+    code, out = _main(monkeypatch, capsys, "sessions", "--json")
+    assert code == 0, out
+    listed = json.loads(out)
+    assert all(row["session_id"] for row in listed["sessions"])
+    assert {row["session_id"] for row in listed["sessions"]} == set(ids.values())
+    assert listed["unreadable_sessions"] == {"count": 1, "ids": ["empty-meta"]}
+
+    monkeypatch.setattr(sys, "argv", ["garuda", "sessions"])
+    with pytest.raises(SystemExit) as exited:
+        main()
+    captured = capsys.readouterr()
+    assert exited.value.code == 0
+    assert "1 session(s) could not be read and are not listed: empty-meta" in captured.err
+    assert not any(line.startswith(" ") for line in captured.out.splitlines()[1:])
+
+
 def test_the_cli_lists_around_a_damaged_record(world, monkeypatch, capsys):
     """`garuda sessions` crashed with a traceback (`metadata must be a mapping`, exit 1)
     on one meta.json that is not an object, while the dashboard listed the rest. It now

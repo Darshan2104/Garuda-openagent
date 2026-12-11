@@ -73,7 +73,7 @@ CONTENT_TYPES = {
 
 #: No slash is expressible, so traversal cannot be spelled in the first place. The
 #: resolved-prefix check below then catches a symlink planted in the install tree.
-_SAFE_ASSET = re.compile(r"^[A-Za-z0-9._-]+$")
+_SAFE_ASSET = re.compile(r"\A[A-Za-z0-9._-]+\Z")
 
 
 def serve_static(name: str, static_dir: Path) -> Response:

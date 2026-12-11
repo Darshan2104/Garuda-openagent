@@ -564,3 +564,28 @@ notify:
 - An invalid entry is reported by `garuda doctor` as `settings.invalid`; a flow
   treats it as off (with a warning) and is never stopped by it.
 
+## flows.keep_awake (in settings.yaml)
+
+Keeps the machine from sleeping while a flow runs. It is off by default and is
+read only from the global settings file (`~/.agent/settings.yaml`, or
+`GARUDA_GLOBAL_SETTINGS`). This is not the `flows:` map of flow definitions in
+`garuda.yaml`; a `flows` key in a project's `settings.yaml` is not read.
+
+```yaml
+# ~/.agent/settings.yaml
+flows:
+  keep_awake: true
+```
+
+| Key | Meaning |
+|---|---|
+| `flows.keep_awake` | `true` or `false` (default `false`). When `true`, a flow holds a sleep inhibitor: `caffeinate -i -w PID` on macOS, `systemd-inhibit` on Linux. When the tool is missing, Garuda prints one info line and the flow runs normally. |
+
+- Any other key under `flows`, or a value that is not `true`/`false`, is
+  reported by `garuda doctor` as `settings.invalid`. A flow treats an invalid
+  value as off and never fails because of it.
+- `garuda doctor` reports `keep_awake.available` or `keep_awake.unavailable`
+  (both informational).
+- What holds the inhibitor and when it is released:
+  [Keep the machine awake](../workflows/run-watch-resume.md#keep-the-machine-awake).
+

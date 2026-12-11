@@ -759,7 +759,7 @@ Replace `JOB_ID` with the `job_id` returned by `submit`.
 | `health` | Returns `{"status": "ok", "version": …}` |
 | `submit` | Starts a job. Params: `task`, plus optional `agent`, `mode`, `workspace`, `workspace_kind`, `model`, `resume` |
 | `status` | Job `state`, `success`, `error`, turn count, and event count |
-| `events` | New events since `cursor`, for streaming progress |
+| `events` | New events since `cursor`, for streaming progress. `cursor` is an integer >= 0 (absent or `null` means 0); anything else is refused as invalid params (`-32602`). Pass the returned `cursor` to the next poll |
 | `result` | `state`, `success`, `error`, `final_message`, and `turns` once the job is done |
 | `cancel` | Stops a job |
 | `run` | Runs a task and waits; returns the result and all events |

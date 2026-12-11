@@ -1764,6 +1764,16 @@ class FlowRunner:
 
     async def run(self, *, resume: bool = False, checked_checkpoint: dict | None = None,
                   crash: dict | None = None) -> FlowResult:
+        """Run (or resume) the flow, holding the ``flows.keep_awake`` sleep inhibitor
+        (:mod:`garuda.runtime.keep_awake`) while it runs; see :meth:`_run`."""
+        from garuda.runtime import keep_awake
+
+        with keep_awake.hold():
+            return await self._run(resume=resume, checked_checkpoint=checked_checkpoint,
+                                   crash=crash)
+
+    async def _run(self, *, resume: bool = False, checked_checkpoint: dict | None = None,
+                   crash: dict | None = None) -> FlowResult:
         """Run (or resume) the flow.
 
         ``crash`` (:func:`garuda.flows.crash.prove`) continues a checked flow whose
@@ -2242,6 +2252,14 @@ class FlowRunner:
                               "proved; checks are never replayed past it") from exc
 
     async def rerun_checks(self) -> FlowResult:
+        """Run the check phase again, holding the ``flows.keep_awake`` sleep
+        inhibitor (:mod:`garuda.runtime.keep_awake`); see :meth:`_rerun_checks`."""
+        from garuda.runtime import keep_awake
+
+        with keep_awake.hold():
+            return await self._rerun_checks()
+
+    async def _rerun_checks(self) -> FlowResult:
         """Run the check phase of a flow interrupted during it again (#772).
 
         Steps never run again. The workspace must still be the exact candidate
@@ -2505,7 +2523,8 @@ class FlowRunner:
         except rv.IdentityUnresolved as exc:
             configured, identity_error = set(), str(exc)
         shared = mine in configured or mine in launched or mine in consulted
-        reported = self._reported_models(reviewer_receipt, attempts, spec)
+        # Called unbound by stub runners too, so it needs only the store (#1049).
+        reported = FlowRunner._reported_models(self.store, reviewer_receipt, attempts, spec)
         if reported["matched"] and reported["verify"]:
             shared = True
 
@@ -2523,7 +2542,8 @@ class FlowRunner:
                              "launched": ordered(launched), "consulted": ordered(consulted)},
                 "consults": len(consults), "reported": reported}
 
-    def _reported_models(self, reviewer_receipt: dict, attempts: list[dict], spec: dict) -> dict:
+    @staticmethod
+    def _reported_models(store, reviewer_receipt: dict, attempts: list[dict], spec: dict) -> dict:
         """What the harnesses reported running, compared across the review (#1049).
 
         Facts are always recorded; only ``review.verify_reported_model`` lets a
@@ -2533,7 +2553,7 @@ class FlowRunner:
 
         def side(receipt: dict) -> dict:
             plan = receipt.get("role_plan") or {}
-            models = rv.reported_models(self.store, receipt.get("session_id"))
+            models = rv.reported_models(store, receipt.get("session_id"))
             configured = plan.get("model_id")
             return {"session_id": receipt.get("session_id"), "runtime": plan.get("runtime_id"),
                     "configured": configured, "reported": models or "unknown",

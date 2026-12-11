@@ -81,7 +81,7 @@ flowchart TD
 
 **Prune first.** When usage reaches 75% of capacity, `MicrocompactCondenser` replaces the contents of old tool results longer than 500 characters with short stubs. "Old" means outside the most recent 12 assistant turns. It also prunes bulky arguments of old tool calls, such as a whole-file `write_file`. Message structure and tool-call ids stay intact. A pruned result that was buffered keeps its `buffer:<id>` pointer. Pruning costs no model call, and all eligible results are pruned at once so the prompt cache is invalidated as rarely as possible.
 
-**Summarise last.** If nothing is left to prune and free tokens are below the summarise threshold, the condenser summarises. The threshold is 7% of capacity by default (at least 2,000 tokens), or `context.summarize_when_free_below_tokens`. The summary is incremental: the model updates running notes from the messages being dropped, and is given the working-state card as established fact, so it only has to add findings, dead ends and reasons. The history is rebuilt as:
+**Summarise last.** If nothing is left to prune and free tokens are below the summarise threshold, the condenser summarises. The threshold is 7% of capacity by default (at least 2,000 tokens), or `context.summarize_when_free_below_tokens`. The summary is incremental: the model updates running notes from the messages being dropped, and is given the working-state card as established fact, so it only has to add findings, dead ends and reasons. If that model reply is cut off or empty, the condenser keeps any earlier notes and adds a compact transcript of the dropped messages, so the summary is never empty. The history is rebuilt as:
 
 1. the system prompt;
 2. the original task, verbatim;

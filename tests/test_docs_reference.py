@@ -262,6 +262,7 @@ NOT_CODES = frozenset(
         "session.success",
         "session.turns",
         "settings.capacity",
+        "settings.runtimes",
         "verification.approved",
         "workspace.kind",
     }

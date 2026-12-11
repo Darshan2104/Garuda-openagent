@@ -10,7 +10,8 @@ cancelled); ``crash`` (exits when asked for a definition); ``hang-init`` (never
 answers initialize); ``no-hover`` (declares no hover capability); ``stale``
 (publishes diagnostics only for the first version of a document);
 ``unversioned`` (publishes diagnostics without a version); ``utf8`` (claims
-UTF-8 positions). ``--log PATH`` appends every received message as JSON lines.
+UTF-8 positions); ``bad-diag`` (publishes one diagnostic whose ``range.start``
+is not an object, then one well-formed diagnostic). ``--log PATH`` appends every received message as JSON lines.
 """
 
 from __future__ import annotations
@@ -121,6 +122,10 @@ def publish(uri: str, version: int) -> None:
         if index >= 0:
             diags.append({"range": span(n, line, index, 5), "severity": 1,
                           "source": "fake", "code": "E1", "message": f"bad thing on line {n + 1}"})
+    if opts.mode == "bad-diag":
+        diags = [{"range": {"start": [0, 0], "end": {"line": 0, "character": 1}},
+                  "severity": 1, "message": "malformed"},
+                 {"range": span(0, "x", 0, 1), "severity": 2, "message": "well formed"}]
     params = {"uri": uri, "diagnostics": diags}
     if opts.mode != "unversioned":
         params["version"] = version

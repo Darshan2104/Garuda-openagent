@@ -59,9 +59,9 @@ name which servers start with `tools.mcp: [docs-files]` and a config file with
 
 | Key | Meaning |
 |---|---|
-| `command`, `args`, `env` | A local server started over stdio, in the workspace root |
+| `command`, `args`, `env` | A local server started over stdio, in the workspace root. `command` may be a list such as `["npx", "-y", "pkg"]`: the first item is the command and the rest go before `args` |
 | `url` | A remote server over HTTP (`transport: sse` for an SSE server) |
-| `headers` | HTTP headers; `auth` (or `token`, `bearer`) is shorthand for a bearer `Authorization` header |
+| `headers` | HTTP headers; `auth` (or `token`, `bearer`) is shorthand for a bearer `Authorization` header, used only when no `Authorization` header is given in any letter case |
 | `required` | `true`: the run refuses unless this server is ready |
 | `tool_effects` | Global file only: declare a tool read-only for collection workers |
 | `context_access` | Global file only: `["resources", "prompts"]` exposes the server's resources and prompts |
@@ -105,9 +105,14 @@ Server status:
 Error: required MCP server(s) not ready: issues (failed: ...). Fix the server, or mark it `required: false` to let runs continue without it.
 ```
 
-- A config file that does not parse (one trailing comma is enough) refuses the
-  run, and `garuda mcp list` exits 2 with `mcp.config_invalid`, rather than
-  loading no servers. An empty file means no servers.
+- A config file that does not parse (one trailing comma is enough), or that is
+  missing or not UTF-8, refuses the run, and `garuda mcp list` and
+  `garuda mcp trust` exit 2 with `mcp.config_invalid`, rather than loading no
+  servers. An empty file means no servers.
+- A server name must be a string: quote YAML keys such as `"on":` or `"123":`,
+  which YAML otherwise reads as a boolean or a number. A `null` value in `env`
+  or `headers` is ignored with a warning. A malformed entry is skipped with a
+  warning, or refuses the run when it is `required`.
 - A local server whose process exits is relaunched up to 3 times per run, with
   backoff. A call in flight when it exited fails and is never replayed. Remote
   servers are not reconnected.
