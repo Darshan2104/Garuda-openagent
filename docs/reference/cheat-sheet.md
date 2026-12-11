@@ -184,6 +184,8 @@ garuda flow show FLOW_ID --json
 garuda flow show
 garuda flow export FLOW_ID --out trace.jsonl
 garuda flow resume FLOW_ID
+garuda flow signoff FLOW_ID
+garuda flow signoff FLOW_ID --approve --digest SHA256
 garuda flow run plan-build-review -t "Add a --version flag" --check "python -m pytest -q"
 garuda flow run plan-build-review -t "Add a --version flag" --isolation worktree
 garuda flow rollback FLOW_ID --to 2

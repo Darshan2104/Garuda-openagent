@@ -227,6 +227,32 @@ request (`--digest` refuses unless the pending request still has that digest):
 a replayed, edited, expired or late answer counts as a denial, and so does a
 change in the permission ceiling after the request.
 
+### Sign off between steps
+
+A flow with a [sign-off step](defining-flows.md#sign-off-steps) (behind
+`approvals.signoff_steps: true` in your user `garuda.yaml`, off by default)
+stops with `flow.signoff_wait` and waits for you. This is a different kind of
+approval from the tool-call requests above: it approves an artifact (for
+example the plan), not a tool call.
+
+```bash
+garuda flow signoff latest                                   # the artifact, its sha256, the commands
+garuda flow signoff latest --approve --digest SHA256
+garuda flow signoff latest --reject --note "Keep the old flag working"
+garuda flow resume latest
+```
+
+`flow signoff` exits 0 when it recorded your answer, and 2 when it refused:
+`signoff.not_pending`, `signoff.stale` (the artifact changed since you looked),
+`signoff.expired` (past `timeout_min`), `signoff.already_decided` or
+`signoff.note_invalid`. Your answer takes effect at the next `flow resume`.
+An approval lets the flow go on. A rejection with a note runs the producing
+step again with your note fenced, and then asks you again for its new artifact.
+A rejection without a note, or with no rounds left, stops the flow with
+`flow.signoff_rejected`. `flow show` lists the pending sign-off and each
+answer with who, when and the digest. The dashboard cannot answer a sign-off
+yet.
+
 ## Get told when a flow stops or waits
 
 A long flow can finish, fail or sit on a usage-limit pause or a parked approval
@@ -258,6 +284,7 @@ is configured (`notify.configured` or `notify.off`), naming sinks only.
 | `flow.stopped` | The flow stopped or failed, or was interrupted (Ctrl-C, SIGTERM). | The stop code, for example `flow.step_failed` or `flow.interrupted` |
 | `flow.quarantined` | The flow was quarantined (a cleanup or evidence it could not prove). | The stop code, when one was recorded |
 | `flow.quota_wait` | A step hit its usage limit and the flow paused until the reset. | `flow.quota_wait` |
+| `flow.signoff_wait` | The flow waits for you to sign off on an artifact (`garuda flow signoff`). | `flow.signoff_wait` |
 | `flow.approval_parked` | A flow step parked an approval and waits for an answer. | none |
 
 Every payload is the same JSON, built from identifiers only. It never carries
@@ -284,8 +311,8 @@ How it behaves:
   same as without notify.
 - **Same everywhere.** `flow run`, `flow resume`, checked (`--check`) flows and
   dashboard-started flows all notify, because they share one flow engine.
-- **Waiting for a person.** Stop codes that mean the flow waits (today only
-  `flow.quota_wait`) are sent as their own event instead of `flow.stopped`; a
+- **Waiting for a person.** Stop codes that mean the flow waits
+  (`flow.quota_wait` and `flow.signoff_wait`) are sent as their own event instead of `flow.stopped`; a
   later waiting stop is added to that list (`WAITING_STOPS` in
   `garuda/flows/notify.py`) and nothing else changes.
 

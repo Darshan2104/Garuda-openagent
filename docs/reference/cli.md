@@ -623,6 +623,34 @@ garuda flow resume latest
 
 Exit codes as for `garuda flow run`.
 
+### `garuda flow signoff`
+
+Show or answer the artifact a flow waits on at a
+[sign-off step](../workflows/defining-flows.md#sign-off-steps)
+(`flow.signoff_wait`). Without `--approve` or `--reject` it prints the
+artifact, its sha256, when it was requested and when it expires. An answer is
+recorded once, bound to that sha256, and acts at the next `garuda flow resume`.
+
+```bash
+garuda flow signoff latest
+garuda flow signoff latest --approve --digest SHA256
+garuda flow signoff latest --reject --note "Keep the old flag working"
+```
+
+| Flag | Use |
+|---|---|
+| `FLOW` | Flow session id, unique prefix, name or `latest` |
+| `--approve` / `--reject` | Record an answer (one of them) |
+| `--note TEXT` | With `--reject`: up to 4,000 characters sent back, fenced, to the step that produced the artifact |
+| `--digest SHA256` | Refuse (`signoff.stale`) unless the waiting artifact still has this digest |
+| `--workspace DIR` | Project whose sessions a prefix, name or `latest` is looked up in |
+
+Exit 0 when it showed the artifact or recorded the answer. Exit 2 on a refusal:
+`signoff.not_pending` (also after an answer, until `garuda flow resume`),
+`signoff.stale`, `signoff.expired`, `signoff.already_decided`,
+`signoff.note_invalid`, or `signoff.invalid` (a damaged sign-off record or
+artifact, or a `--digest` that is not 64 lowercase hex characters).
+
 ### `garuda flow rollback`
 
 Restore a stopped worktree flow's files to checkpoint `N` after checkpointing

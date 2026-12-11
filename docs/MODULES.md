@@ -931,6 +931,16 @@ states inside the same settled write, `engine.recover` for its quarantine, and
 `ApprovalBroker._wait_outcome` for an approval parked by a session linked to a
 flow step. It never raises into those callers.
 
+`signoff.py` (#1053) owns sign-off steps: write-once request, decision and
+"note returned" records under `<flow>/flow/signoffs/`, each named by step and
+the sha256 of the artifact shown, so the engine's gate
+(`FlowRunner._signoff_gate`) reads only the answer for the producer's current
+artifact. `answer` (behind `garuda flow signoff`) refuses a stale digest, an
+expired wait, a second answer or a bad note, redacts the note and never writes
+`meta.json`. Nothing here is a receipt or a journal entry, so checked-flow
+evidence and resume checkpoints are unchanged; `flow.signoff_wait` is in
+`RESUMABLE_CHECKED_STOPS` and `notify.WAITING_STOPS`.
+
 `quota_recovery.py` owns private versioned continuation records for quota-stopped
 sequential CLI flows. This flow orchestration service may use the ACP quota
 reader; the generic runtime contract stays independent of ACP transports.
