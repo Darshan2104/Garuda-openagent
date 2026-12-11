@@ -41,6 +41,10 @@ _NOTES_SYSTEM = (
 )
 
 
+class SummaryUnusable(Exception):
+    """The summary call returned no usable state (``"truncated"`` or ``"empty"``)."""
+
+
 async def summarize_incremental(
     model: Model, prior_state: str, messages: list[Message], task: str, working_state: str = ""
 ) -> str:
@@ -53,6 +57,9 @@ async def summarize_incremental(
     With a ``working_state`` card the job narrows to analytical notes — the card
     carries the mechanical facts verbatim, which is both cheaper and more reliable
     than a paraphrase of them.
+
+    Raises ``SummaryUnusable`` when the reply was cut off or empty: neither is a
+    valid updated state, and the caller decides what to keep in its place.
     """
     transcript = _render_history(messages)
     prior = prior_state.strip() or "(no notes yet — create them)"
@@ -77,9 +84,12 @@ async def summarize_incremental(
         ]
     )
     if response.raw.get("finish_reason") == "length":
-        logging.getLogger(__name__).warning("Incremental summary truncated; keeping prior state")
-        return prior_state
-    return (response.content or "").strip() or prior_state
+        logging.getLogger(__name__).warning("Incremental summary truncated")
+        raise SummaryUnusable("truncated")
+    state = (response.content or "").strip()
+    if not state:
+        raise SummaryUnusable("empty")
+    return state
 
 
 def _render_history(messages: list[Message]) -> str:
