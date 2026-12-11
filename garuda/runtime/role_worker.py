@@ -81,6 +81,7 @@ async def _execute(payload, control):
                    if timed_out else {})}
     if request["kind"] == "acp":
         from garuda.interfaces.runtime_cli import run_acp_task
+        from garuda.runtime.managed_harnesses import launching
         from garuda.runtime.protocol import AgentRuntimeError, RuntimeStartError
         from garuda.runtime.roles import step_allow_list
         from garuda.workspace.no_edits import deny_all
@@ -96,27 +97,31 @@ async def _execute(payload, control):
                              workspace=request["workspace"], session_id=session_id,
                              can_rotate=request.get("owned_container") is None)
         try:
-            summary = await run_acp_task(
-                request["prompt"], runtime_id=request["manifest"]["runtime_id"],
-                workspace=request["workspace"], store=store,
-                catalog=catalog_from_document(request["manifest"]), role_plan=role,
-                lease_capability=control, session_id=session_id,
-                owned_container=request.get("owned_container"),
-                owned_docker=request.get("owned_docker"),
-                admitted_runtime=(role.fallback or {}).get("admitted_runtime"),
-                session_record={**workspace_record, "flow_step": request["flow"]},
-                external_approvals=request.get("external_approvals", False),
-                approval=deny_all if request["no_edits"] else control.answerer,
-                emit=lambda *_a: None, no_edits=request["no_edits"],
-                **({"deadline_sec": limits["deadline_sec"]} if limits.get("deadline_sec") else {}),
-                **({"silence_watchdog": watchdog} if any(watchdog.values()) else {}),
-                **({"after_turn": hook} if hook is not None else {}),
-                **_status_report(request.get("status_path")),
-                **({"approvals_allow": allow} if (allow := step_allow_list(
-                    role, no_edits=request["no_edits"])) else {}),
-                # The role's consult grant is inert here: recorded, never attached (#927).
-                **({"consult_unattached": grant} if (grant := tuple(
-                    getattr(role, "consult_targets", ()) or ())) else {}))
+            # The flow's admitted harness copies (#1056); the parent owns the flow's metadata.
+            flow = request.get("flow")
+            flow_session = flow.get("flow_session") if isinstance(flow, dict) else None
+            with launching(store, flow_session, record=False):
+                summary = await run_acp_task(
+                    request["prompt"], runtime_id=request["manifest"]["runtime_id"],
+                    workspace=request["workspace"], store=store,
+                    catalog=catalog_from_document(request["manifest"]), role_plan=role,
+                    lease_capability=control, session_id=session_id,
+                    owned_container=request.get("owned_container"),
+                    owned_docker=request.get("owned_docker"),
+                    admitted_runtime=(role.fallback or {}).get("admitted_runtime"),
+                    session_record={**workspace_record, "flow_step": request["flow"]},
+                    external_approvals=request.get("external_approvals", False),
+                    approval=deny_all if request["no_edits"] else control.answerer,
+                    emit=lambda *_a: None, no_edits=request["no_edits"],
+                    **({"deadline_sec": limits["deadline_sec"]} if limits.get("deadline_sec") else {}),
+                    **({"silence_watchdog": watchdog} if any(watchdog.values()) else {}),
+                    **({"after_turn": hook} if hook is not None else {}),
+                    **_status_report(request.get("status_path")),
+                    **({"approvals_allow": allow} if (allow := step_allow_list(
+                        role, no_edits=request["no_edits"])) else {}),
+                    # The role's consult grant is inert here: recorded, never attached (#927).
+                    **({"consult_unattached": grant} if (grant := tuple(
+                        getattr(role, "consult_targets", ()) or ())) else {}))
         except RuntimeStartError:
             raise  # a refusal before launch keeps its own code
         except AgentRuntimeError as exc:

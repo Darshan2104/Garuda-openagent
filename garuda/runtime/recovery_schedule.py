@@ -42,6 +42,19 @@ def _absolute(path: Path) -> Path:
 
 
 def _resolved_executable(name: str, *, required: bool) -> str | None:
+    if name == "codex":
+        from garuda.runtime.managed_harnesses import codex_cli_executable
+
+        # A pinned Codex CLI (`harnesses.managed_versions`, #1056) is recorded by
+        # its versioned path, so a global npm upgrade cannot change its version.
+        try:
+            managed = codex_cli_executable()
+        except (OSError, ValueError):
+            if required:
+                raise
+            managed = None  # disable keeps the prior recorded path, as today
+        if managed is not None:
+            return str(Path(managed).resolve())
     found = shutil.which(name)
     if found is None:
         if required:
