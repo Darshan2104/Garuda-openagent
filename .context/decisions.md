@@ -6842,16 +6842,3 @@ harness's own user-level permission settings (for example a Claude Code
 no-edits steps and read-only roles keep requiring Docker confinement; checked
 and dashboard-owned flows refuse a delegate step
 (`flow.delegate_verification_unavailable`).
-
-## 2026-12-11: A `null` collection budget in a profile or project overlay inherits the global value (#1009)
-
-`narrow_collection_policy` treats an overlay budget key set to `null` the same
-as an absent key: the value from the policy being narrowed stays. Before this,
-`null` skipped the ceiling comparison and replaced the global
-`max_cost_usd_per_run` or `max_total_tokens_per_run`, so a workspace
-`.agent/settings.yaml` could make a run's collection budget unlimited. We chose
-inherit over refusing with `ConfigError` because `null` reads as "not set" in
-YAML, and inheriting can only keep the user's ceiling, never widen it. A `null`
-where the global value is itself unset stays unset. The same rule covers the
-always-numeric budget fields, which used to be refused as "must be positive"
-and now inherit too.
