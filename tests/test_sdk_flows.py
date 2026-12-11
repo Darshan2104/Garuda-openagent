@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import uuid
 
 import pytest
 
@@ -149,6 +150,58 @@ async def test_an_async_callback_runs_and_a_raising_one_is_detached(repo, unchec
     assert result.completed and calls == ["started"]
 
 
+_COMPLETED = [
+    ("started", None, None, None),
+    ("step_started", "plan", 1, None), ("step_finished", "plan", 1, "done"),
+    ("step_started", "build", 1, None), ("step_finished", "build", 1, "done"),
+    ("finished", None, None, "completed")]
+
+
+async def test_an_async_callback_gets_every_event_in_order_before_run_returns(  # #1034
+        repo, unchecked):  # noqa: F811
+    received = []
+    delays = iter([0.06, 0.05, 0.04, 0.03, 0.02, 0.01])
+
+    async def slow(event):
+        # Each later event's work is shorter, so concurrent delivery would reorder them.
+        await asyncio.sleep(next(delays, 0.0))
+        received.append(event)
+
+    result = await Flows(repo).run("pb", "ship it", on_event=slow)
+    assert result.completed
+    assert _kinds(received) == _COMPLETED  # all delivered, in order, when run() returns
+
+
+def test_an_async_callback_gets_finished_under_asyncio_run(repo, unchecked):  # noqa: F811, #1034
+    received, cancelled = [], []
+
+    async def forward(event):
+        try:
+            await asyncio.sleep(0.05)
+        except asyncio.CancelledError:
+            cancelled.append(event.kind)
+            raise
+        received.append(event)
+
+    async def main():
+        return await Flows(repo).run("pb", "ship it", on_event=forward)
+
+    assert asyncio.run(main()).completed
+    assert _kinds(received) == _COMPLETED and cancelled == []
+
+
+async def test_a_raising_async_callback_is_detached_after_it_awaited(repo, unchecked):  # noqa: F811
+    calls = []
+
+    async def broken(event):
+        await asyncio.sleep(0.01)
+        calls.append(event.kind)
+        raise RuntimeError("consumer bug")
+
+    result = await Flows(repo).run("pb", "ship it", on_event=broken)
+    assert result.completed and calls == ["started"]
+
+
 async def test_a_garuda_yaml_path_names_its_project(repo, unchecked):  # noqa: F811
     (repo / "garuda.yaml").write_text("version: 1\n")
     result = await Flows(repo / "garuda.yaml").run("pb", "ship it")
@@ -206,6 +259,38 @@ async def test_a_completed_flow_is_not_resumed(repo, unchecked):  # noqa: F811
     assert len(flows.get(result.flow_id).steps) == 2  # nothing ran again
 
 
+async def test_a_flow_cancelled_mid_step_is_not_resumable(repo, unchecked):  # noqa: F811
+    # #1099: a step left unsettled is quarantined and never replayed, so the
+    # documented `except FlowNotResumable` around resume must catch it.
+    flows = Flows(repo)
+    holder = {}
+    unchecked["during_build"] = lambda launch: holder["run"].cancel()
+    holder["run"] = run = await flows.start("pb", "ship it")
+    with pytest.raises(asyncio.CancelledError):
+        await run.wait()
+    unchecked["during_build"] = None
+    assert flows.get(run.flow_id).state == "interrupted"
+    with pytest.raises(FlowRefused) as refused:
+        await (await flows.resume(run.flow_id)).wait()
+    assert isinstance(refused.value, FlowNotResumable), refused.value
+    assert refused.value.code == "flow.quarantined"
+    assert "start a new flow" in refused.value.message
+
+
+def test_only_never_resumable_flow_stops_are_flow_not_resumable():
+    from garuda.flows import engine
+    from garuda.sdk.flows import _refusal
+
+    for code in ("flow.already_completed", "flow.stop_not_resumable", "flow.quarantined",
+                 "flow.interrupted_unsettled"):
+        refused = _refusal(engine.FlowStopped(code, "it is never replayed"))
+        assert isinstance(refused, FlowNotResumable) and refused.code == code
+    # Transient or actionable: wait or act, then resume the same flow again.
+    for code in ("flow.resume_quota_wait", "flow.recovery_required", "flow.operation_managed"):
+        refused = _refusal(engine.FlowStopped(code, "act, then resume"))
+        assert type(refused) is FlowRefused and refused.code == code
+
+
 async def test_a_failing_last_progress_read_does_not_fail_a_finished_flow(repo, unchecked,  # noqa: F811
                                                                          monkeypatch):
     from garuda.flows import engine
@@ -247,6 +332,26 @@ async def test_a_dropped_flow_run_keeps_running(repo, unchecked):  # noqa: F811
     assert Flows(repo).get(flow_id).completed
     assert len(held) == 1 and len(held[0]) == 1
     assert not sdk_flows._RUNNING  # released once the flow ended
+
+
+async def test_a_lone_surrogate_in_a_block_is_a_stopped_result_not_a_refusal(  # noqa: F811
+        repo, unchecked, monkeypatch):  # noqa: F811
+    """#1032: the store's UnicodeEncodeError (a ValueError) was reported as FlowRefused."""
+    from garuda.flows.engine import StepResult
+    from tests.test_flows import _block
+
+    async def launcher(launch):
+        text = "edit a.txt \ud83d" if launch.attempt == 1 else "edit a.txt"
+        output = _block("plan", text) if launch.step_id == "plan" else "built"
+        return StepResult(str(uuid.uuid4()), True, output)
+
+    monkeypatch.setattr("garuda.flows.launch.launch_step", launcher)
+    flows = Flows(repo)
+    result = await flows.run("pb", "ship it")
+    assert result.state == "stopped" and result.stop.code == "flow.artifact_malformed"
+    result = await (await flows.resume(result.flow_id)).wait()
+    assert result.completed
+    assert [(s.step, s.attempt) for s in result.steps] == [("plan", 1), ("plan", 2), ("build", 1)]
 
 
 @pytest.mark.parametrize("cancel", ["timeout", "cancel"])

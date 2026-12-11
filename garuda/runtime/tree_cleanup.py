@@ -76,9 +76,9 @@ def enabled(settings: Mapping[str, Any] | None = None) -> bool:
     invalid setting means off (``garuda doctor`` reports ``settings.invalid``)."""
     try:
         if settings is None:
-            from garuda.acp.catalog import load_trusted_runtime_settings
+            from garuda.config.agent_home import read_global_settings
 
-            settings = load_trusted_runtime_settings()
+            settings = read_global_settings()
         return parse_settings(settings.get(SETTINGS_KEY))
     except Exception:
         return False

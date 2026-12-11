@@ -5,16 +5,22 @@ import base64
 import contextlib
 import math
 import os
+import posixpath
 import shlex
 import time
 import uuid
 from pathlib import Path
 
 from garuda.types import ExecResult
+from garuda.workspace.exec_wait import wait_for_exec
 from garuda.workspace.paths import check_read_size
 from garuda.workspace.sandbox_policy import DockerLimits
 from garuda.workspace.text_reads import TextPage
 from garuda.workspace.uploads import upload_text
+
+# Extra seconds the local `docker exec` client waits beyond the in-container
+# `timeout` (which itself allows 5s of --kill-after grace) before killing it.
+_CLIENT_BACKSTOP_SEC = 15.0
 
 
 class RemoteWorkspace:
@@ -157,7 +163,11 @@ class RemoteEnvironment:
         timeout: float | None = 120.0,
         cwd: str | None = None,
     ) -> ExecResult:
-        workdir = cwd or self._workspace_root
+        # A relative cwd resolves against the workspace root, not wherever
+        # `docker exec` starts (the image WORKDIR for an attached container).
+        workdir = self._workspace_root
+        if cwd:
+            workdir = cwd if cwd.startswith("/") else posixpath.join(self._workspace_root, cwd)
         # Bound the command container-side (see docker.py) so a killed client can't
         # leave the remote command running.
         inner = f"cd {shlex.quote(workdir)} && {command}"
@@ -168,7 +178,7 @@ class RemoteEnvironment:
             budget = max(1, math.ceil(timeout))
             shell = (f"timeout --kill-after=5s {budget}s {self._shell} {self._shell_flag} "
                      f"{shlex.quote(inner)}")
-            client_timeout: float | None = timeout + 15
+            client_timeout: float | None = timeout + _CLIENT_BACKSTOP_SEC
         elif timeout is not None:
             # No coreutils `timeout` (busybox's signals only its direct child,
             # so a command's own children outlive it). Each `docker exec`
@@ -193,35 +203,24 @@ class RemoteEnvironment:
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
         )
-        try:
-            stdout_bytes, stderr_bytes = await asyncio.wait_for(
-                process.communicate(),
-                timeout=client_timeout,
-            )
-        except (TimeoutError, asyncio.TimeoutError):
-            message = f"Command timed out after {timeout}s and was killed."
+
+        async def kill_group() -> str:
             if pidfile is not None and not await self._kill_exec_group(pidfile):
-                message = (f"Command timed out after {timeout}s. Garuda stopped waiting but could "
-                           "not confirm the command was killed inside the container; it may "
-                           "still be running (check `ps` there).")
-            # The group kill can end the client first.
-            with contextlib.suppress(ProcessLookupError):
-                process.kill()
-            with contextlib.suppress(ProcessLookupError):
-                await process.wait()
-            return ExecResult(
-                stdout="",
-                stderr=message,
-                exit_code=124,
-                duration_ms=int((time.monotonic() - start) * 1000),
-                truncated=True,
-            )
-        duration_ms = int((time.monotonic() - start) * 1000)
-        return ExecResult(
-            stdout=stdout_bytes.decode(errors="replace"),
-            stderr=stderr_bytes.decode(errors="replace"),
-            exit_code=process.returncode or 0,
-            duration_ms=duration_ms,
+                return (f"Command timed out after {timeout}s. Garuda stopped waiting but could "
+                        "not confirm the command was killed inside the container; it may "
+                        "still be running (check `ps` there).")
+            return f"Command timed out after {timeout}s and was killed."
+
+        # Same wait/drain/timeout rule as DockerEnvironment: the partial output
+        # survives a kill, and the in-container `timeout`'s 124/137 is reported
+        # as a timeout, not a bare exit code.
+        return await wait_for_exec(
+            process,
+            timeout=timeout,
+            client_timeout=client_timeout,
+            start=start,
+            container_timeout=self._container_timeout,
+            on_client_timeout=kill_group,
         )
 
     async def _kill_exec_group(self, pidfile: str) -> bool:

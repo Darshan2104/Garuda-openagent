@@ -1143,10 +1143,15 @@ def run_init(args) -> int:
         doc, lines = project_proposal(args.workspace)
         target = gy.project_path(args.workspace)
     else:
+        from garuda.acp.catalog import RuntimeSettingsError
         from garuda.interfaces.onboarding import available_harnesses
+        from garuda.runtime.registry import RegistryError
 
         models = dict(m.split("=", 1) for m in args.model)
-        catalog = prepare_runtime_catalog(args.workspace)
+        try:  # an unreadable settings.yaml is a refusal, as for `garuda run`
+            catalog = prepare_runtime_catalog(args.workspace)
+        except (RegistryError, RuntimeSettingsError) as exc:
+            return _print_runtime_refusal(exc)
         found = available_harnesses(catalog)
         # With no harness found every role runs on the native loop, so
         # `--model native=...` is the one name that is used then.
@@ -1455,13 +1460,19 @@ def run_config(args) -> int:
             return 2
         return 0
 
+    from garuda.acp.catalog import RuntimeSettingsError, load_trusted_runtime_settings
     from garuda.config import garuda_yaml as gy
-    from garuda.config.agent_home import _load_global_settings
 
     target = gy.user_path()
     try:
+        # The strict loader: settings.yaml that cannot be read is a refusal,
+        # not an empty file to migrate from.
+        try:
+            settings = dict(load_trusted_runtime_settings())
+        except RuntimeSettingsError as exc:
+            raise gy.GarudaConfigError("config.invalid", "settings.yaml", str(exc)) from exc
         existing = gy.load_file(target)
-        proposed = gy.migrate(_load_global_settings(), existing)
+        proposed = gy.migrate(settings, existing)
     except gy.GarudaConfigError as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 2
@@ -2036,6 +2047,45 @@ def _review_approval_lines(meta: dict) -> list[str]:
     return lines
 
 
+def _reported_model_lines(meta: dict) -> list[str]:
+    """The review's reported-model facts (#1049): mismatches, matches, unknowns."""
+    review = meta.get("review") if isinstance(meta.get("review"), dict) else {}
+    independence = review.get("independence") if isinstance(review.get("independence"), dict) else {}
+    reported = independence.get("reported")
+    if not isinstance(reported, dict):
+        return []
+
+    def clip(value) -> str:
+        return " ".join(str(value).split())[:80]
+
+    def models(side) -> str:
+        found = side.get("reported")
+        return ", ".join(clip(m) for m in found[:4]) if isinstance(found, list) else "unknown"
+
+    lines = []
+    sides = [("reviewer", reported.get("reviewer"))] + [
+        (f"reviewed attempt {clip(side.get('attempt'))}", side)
+        for side in (reported.get("reviewed") or []) if isinstance(side, dict)]
+    for label, side in sides:
+        if isinstance(side, dict) and side.get("model_mismatch"):
+            lines.append(f"  model_mismatch: {label} configured {clip(side.get('configured'))}, "
+                         f"harness reported {models(side)}")
+    effect = ("refused the review" if reported.get("verify")
+              else "recorded only; review.verify_reported_model is off")
+    for match in reported.get("matched") or []:
+        if isinstance(match, dict):
+            lines.append(f"  reported model match: reviewer {clip(match.get('reviewer_model'))} "
+                         f"and reviewed attempt {clip(match.get('attempt'))} "
+                         f"{clip(match.get('reviewed_model'))} on {clip(match.get('runtime'))} "
+                         f"({effect})")
+    if reported.get("check") == "not_possible":
+        unknown = [label for label, side in sides
+                   if isinstance(side, dict) and not isinstance(side.get("reported"), list)]
+        lines.append("  reported model check: not possible (reported: unknown for "
+                     + (", ".join(unknown) or "every session") + ")")
+    return lines
+
+
 def _flow_verification_lines(store, flow_session: str, meta: dict) -> list[str]:
     """A checked flow's verdict and each check's outcome, read only (#752)."""
     from garuda.flows.trajectory import verification
@@ -2307,6 +2357,8 @@ def run_flow(args) -> int:
         for line in _flow_verification_lines(store, args.flow_session, meta):
             print(line)
         for line in _review_approval_lines(meta):
+            print(line)
+        for line in _reported_model_lines(meta):
             print(line)
         from garuda.consult import view as consult_view
         from garuda.flows import measure

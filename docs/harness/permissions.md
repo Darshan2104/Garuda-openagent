@@ -116,7 +116,9 @@ then `allow_prefixes`, then your `ask` and the built-in asks, then allow.
   root or home targets (in any flag spelling), `mkfs.*`, `dd` writing to a
   `/dev/` device, and the classic fork bomb.
 - **Asked:** any recursive `rm`, `dd` reading a `/dev/` device, `sudo`,
-  `chmod`, `chown`, and piping `curl` or `wget` into a shell or Python.
+  `chmod`, `chown`, and running a `curl` or `wget` download with a shell or
+  Python, whether piped in (also by path or behind `sudo`, `env`, `command`,
+  `exec` or `nohup`) or fed through `<(…)`, `$(…)` or backticks.
 - Both the command as written and its joined line continuations are checked.
   A command that cannot be fully parsed asks rather than allows.
 

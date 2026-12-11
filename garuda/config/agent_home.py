@@ -237,17 +237,50 @@ def global_settings_path() -> Path:
     return global_home_dir() / "settings.yaml"
 
 
+def read_global_settings() -> dict:
+    """The global ``settings.yaml`` as a mapping (``{}`` when absent), strictly:
+    an unreadable, unparsable or non-mapping file raises instead of falling back.
+
+    For opt-in guardrails that must treat a broken settings file as "off" and
+    let ``garuda doctor`` report it (``settings.invalid``), unlike the lenient
+    :func:`_load_global_settings`, which warns and returns ``{}``. Vendor
+    neutral, so ``garuda/runtime`` modules can read their flags without the
+    ACP catalog.
+    """
+    path = global_settings_path()
+    if not source_is_file(path):
+        return {}
+    data = yaml.safe_load(read_source_text(path)) or {}
+    if not isinstance(data, dict):
+        raise ValueError(f"{path} must be a mapping")
+    return data
+
+
+_WARNED_SETTINGS: set[str] = set()
+
+
+def _warn_ignored_settings(path: Path, reason: str) -> None:
+    """One line per process per file: every consumer reloads the settings,
+    and a traceback per load buried the one fact that matters."""
+    if str(path) in _WARNED_SETTINGS:
+        return
+    _WARNED_SETTINGS.add(str(path))
+    logger.warning("Ignoring global agent settings %s: %s (run `garuda doctor`)",
+                   path, " ".join(reason.split()))
+
+
 def _load_global_settings() -> dict:
     path = global_settings_path()
     if not source_is_file(path):
         return {}
     try:
         data = yaml.safe_load(read_source_text(path)) or {}
-    except Exception:
+    except Exception as exc:
         record_source_error()
-        logger.warning("Failed to parse global agent settings %s", path, exc_info=True)
+        _warn_ignored_settings(path, str(exc) or type(exc).__name__)
         return {}
     if not isinstance(data, dict):
         record_source_error()
+        _warn_ignored_settings(path, "must be a mapping")
         return {}
     return data
