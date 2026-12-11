@@ -277,6 +277,34 @@ def test_a_selected_flow_runs_only_roles_the_user_configured(ws, user_coder, pro
         assert state["can_run"] is False
 
 
+@pytest.mark.parametrize("policies,host_needed", [
+    (("no-edits", None), True),        # the editing step runs the host CLI unconfined
+    (("no-edits", "no-edits"), False),  # every step confined: only the image is needed
+])
+def test_readiness_decides_acp_confinement_per_step(ws, fake_acp_confinement, policies,
+                                                    host_needed):
+    Path(os.environ["GARUDA_GLOBAL_SETTINGS"]).write_text(yaml.safe_dump({"runtimes": [
+        {"runtime_id": "external", "kind": "acp", "version": "unknown",
+         "command": ["garuda-test-unavailable-executable"]}]}))
+    roles = {role: {"harness": "native", "model_id": f"{role}/model"} for role in ROLES}
+    steps = [{"id": f"s{index}", "role": "scout", **({"write_policy": policy} if policy else {})}
+             for index, policy in enumerate(policies)]
+    _write_config(roles={**roles, "scout": {"harness": "external"}},
+                  flows={"mine": {"description": "Scout twice", "steps": steps}})
+    fake_acp_confinement("external")
+    state = StarterService().preview("run-flow", {"flow": "mine", "goal": "go"}, ws)["readiness"]
+    codes = {row["code"] for row in state["diagnostics"] if row["level"] == "error"}
+    row = state["runtime_evidence"]["scout"]
+    assert row["confinement"] == "configured; runtime preflight not checked"
+    assert "workspace.readonly_unenforced" not in codes
+    if host_needed:
+        assert row["availability"] == "missing" and "harness.cli_missing" in codes
+        assert state["can_run"] is False and state["status"] == "needs-setup"
+    else:
+        assert row["availability"] == "image runtime; not checked"
+        assert "harness.cli_missing" not in codes
+
+
 def test_a_project_role_unknown_to_the_user_is_refused(ws):
     (ws / "garuda.yaml").write_text(gy.dump({
         "version": 1, "roles": {"helper": {"harness": "native"}},
