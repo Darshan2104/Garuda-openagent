@@ -14,7 +14,13 @@ import pytest
 
 from garuda.acp.adapter import AcpRuntime
 from garuda.acp.authority import AuthorityOwner
-from garuda.acp.protocol import AcpCancelledError, AcpError, AcpProtocolError, AcpTimeoutError
+from garuda.acp.protocol import (
+    AcpCancelledError,
+    AcpError,
+    AcpExitError,
+    AcpProtocolError,
+    AcpTimeoutError,
+)
 from garuda.core.sessions import SessionStore
 from garuda.runtime import HealthStatus, LifecycleState, RuntimeClosedError
 from garuda.runtime.protocol import RuntimeProtocolError, RuntimeStartError
@@ -394,6 +400,46 @@ async def test_a_prompt_after_the_reader_stopped_fails_instead_of_hanging():
         assert runtime.state is LifecycleState.FAILED
     finally:
         await runtime.close()
+
+
+# Answers the handshake, then on `session/prompt` leaves a child holding
+# stderr and exits 3 (issue #1029).
+_HELD_STDERR_AGENT = r"""
+import json, subprocess, sys
+def send(message):
+    sys.stdout.write(json.dumps(message) + "\n")
+    sys.stdout.flush()
+for line in sys.stdin:
+    message = json.loads(line)
+    if "id" not in message or "method" not in message:
+        continue
+    method = message["method"]
+    if method == "initialize":
+        send({"jsonrpc": "2.0", "id": message["id"],
+              "result": {"protocolVersion": 1, "agentCapabilities": {}}})
+    elif method == "session/new":
+        send({"jsonrpc": "2.0", "id": message["id"], "result": {"sessionId": "s1"}})
+    elif method == "session/prompt":
+        sys.stderr.write("fatal: harness crashed\n")
+        sys.stderr.flush()
+        subprocess.Popen([sys.executable, "-c", "import time; time.sleep(300)"],
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
+        sys.exit(3)
+"""
+
+
+async def test_a_harness_exit_with_a_child_holding_stderr_fails_the_turn():
+    """A leftover child holding stderr once kept the turn RUNNING forever."""
+    runtime = AcpRuntime([sys.executable, "-c", _HELD_STDERR_AGENT],
+                         runtime_id="held-acp", permission="yolo")
+    await runtime.start(task="t", session_id="h1")
+    try:
+        with pytest.raises(AcpExitError) as info:
+            await asyncio.wait_for(runtime.prompt("go"), 15)
+        assert info.value.exit_code == 3
+        assert runtime.state is LifecycleState.FAILED
+    finally:
+        await asyncio.wait_for(runtime.close(), 30)
 
 
 async def test_acp_process_identity_and_cancel_are_persisted(tmp_path):

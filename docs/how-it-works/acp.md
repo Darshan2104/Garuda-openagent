@@ -63,7 +63,7 @@ sequenceDiagram
 
 `AcpProcess.launch` in `garuda/acp/client.py` starts the command from the manifest with stdin and stdout as pipes and `start_new_session=True`, so the harness and its children share a new process group. The child does not inherit Garuda's environment. `child_environment` builds a short explicit one: `PATH`, `HOME`, `USER` (Claude Code on macOS needs the account name to find its Keychain login), `LANG=C.UTF-8`, and Garuda's lineage token, which recovery later uses to prove no descendant outlived a dead owner. Vendor settings such as `CODEX_HOME` are deliberately not passed. Garuda never reads the harness's credentials; the harness keeps its own login.
 
-stderr is drained separately into a bounded ring used only for diagnostics. It never mixes with the protocol stream.
+stderr is drained separately into a bounded ring used only for diagnostics. It never mixes with the protocol stream. When the harness exits, Garuda waits at most about 2 seconds (`PIPE_DRAIN_TIMEOUT`) for stderr to close, then reports the exit with its code and the stderr read so far. A process the harness started that still holds the pipe therefore cannot keep a call or turn waiting.
 
 ### 2. Handshake
 
