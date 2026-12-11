@@ -127,6 +127,11 @@ _RM_RECURSIVE = r"(?:-[a-z]*r[a-z]*\b|--recursive\b|-[a-z]*R[a-z]*\b)"
 _RM_FORCE = r"(?:-[a-z]*f[a-z]*\b|--force\b)"
 # Root, or a variable/glob that expands to it (`rm -rf "$DIR"/` with DIR unset).
 _ROOT_TARGET = r"(?:/|/\*|\$(?:\w+|\{\w+\})(?:/\*?)?|~(?:/\*?)?)\s*$"
+# A command name as a whole word: not preceded or followed by a word character or
+# hyphen. A negative boundary, so any other neighbour (`=`, `{`, `$`, an operator,
+# a quote, `/`) still counts as a word edge and the check fails closed.
+_CMD_WORD_START = r"(?<![\w-])"
+_CMD_WORD_END = r"(?![\w-])"
 
 DENY_COMMAND_PATTERNS = [
     # rm, with recursive+force in any order/spelling, targeting root. `git rm` is
@@ -137,7 +142,11 @@ DENY_COMMAND_PATTERNS = [
         rf"-[a-z]*f[a-z]*[rR])[a-z]*\s+{_ROOT_TARGET}",
         re.IGNORECASE,
     ),
-    re.compile(r"mkfs\.", re.IGNORECASE),
+    # Formatting a disk, in any spelling: the `mkfs -t ext4` front end, `mkfs.<type>`,
+    # a path (`/sbin/mkfs`), and `mke2fs` (the binary behind `mkfs.ext*`). Matched as
+    # a word, so text such as `echo mkfsdocs` or `mkfs-notes.md` is not refused. The
+    # old `mkfs\.` match anywhere is kept, so nothing denied before is allowed now.
+    re.compile(rf"mkfs\.|{_CMD_WORD_START}(?:mkfs|mke2fs){_CMD_WORD_END}", re.IGNORECASE),
     # `dd` writing to a block device, in either operand order — `dd of=… if=…` is
     # the same command as `dd if=… of=…`. Only a /dev/ *target* is denied: an
     # ordinary `dd if=in.img of=out.img` is a file copy, and blanket-denying every
@@ -154,6 +163,9 @@ ASK_COMMAND_PATTERNS = [
     re.compile(rf"(?<!git )\brm\s+(?:[a-z-]*\s+)*{_RM_RECURSIVE}", re.IGNORECASE),
     # Reading a raw device is exfiltration-shaped rather than destructive: ask.
     re.compile(r"\bdd\b(?=[^|;&]*\bif=\s*/dev/)", re.IGNORECASE),
+    # Other disk formatters. Ask rather than deny: `mkswap` on a swap file and a
+    # listing-only `wipefs` are legitimate.
+    re.compile(rf"{_CMD_WORD_START}(?:mkswap|wipefs){_CMD_WORD_END}", re.IGNORECASE),
     re.compile(r"\bsudo\b", re.IGNORECASE),
     re.compile(r"\bchmod\b", re.IGNORECASE),
     re.compile(r"\bchown\b", re.IGNORECASE),
