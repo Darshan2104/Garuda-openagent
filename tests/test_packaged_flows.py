@@ -71,11 +71,13 @@ roles:
 def test_the_packaged_flows_validate_and_keep_readers_read_only():
     assert set(packaged.FLOWS) == {"plan-only", "pair", "plan-build-review", "research",
                                    "scout-plan-build-review", "reviewed-plan", "dual-review",
-                                   "team-build"}
+                                   "team-build", "gated-build"}
     roles = gy.parse(gy.load_text(TEAM_ROLES))
     research_roles = gy.parse(gy.load_text(RESEARCH_ROLES))
     for name, flow in packaged.FLOWS.items():
         defined = research_roles if name == "research" else roles
+        if name == "gated-build":  # its sign-off step needs the setting (#1142)
+            defined = {**defined, "approvals": {"signoff_steps": True}}
         gy.resolve(gy.parse({**defined, "flows": {name: flow}}), None)  # references resolve
         for step in flow["steps"]:
             if step.get("role") in ("scout", "planner", "reviewer", "lead"):
@@ -123,8 +125,9 @@ def test_running_an_added_flow_without_its_roles_refuses_before_anything_starts(
     assert SessionStore().list_sessions() == []
 
 
-#: The digests of the three earlier packaged flows: adding ``research`` and the flows
-#: of #1135 changes none of them (a checked flow binds its definition's digest, #818).
+#: The digests of the three earlier packaged flows: adding ``research``, the flows
+#: of #1135 and ``gated-build`` (#1142) changes none of them (a checked flow binds its
+#: definition's digest, #818).
 EARLIER_DIGESTS = {
     "plan-only": "648334a53094acafb55b6c686a1b47353a143c70723d2853acd75958a883c1a2",
     "pair": "c73516802af5b9f460ee47511f8ecd0d2aef2b882b84b41a5cddcdd2a5cd834c",
@@ -700,3 +703,258 @@ async def test_team_build_stops_when_the_final_reviewer_requests_changes(repo):
     assert result.stopped.code == "flow.input_stale"
     assert "findings from audit-qa" in str(result.stopped)
     assert patched.sequence[4:] == [("fix", 1), ("review", 1)]
+
+
+# --- gated-build (#1142) ------------------------------------------------------------
+
+#: ``ROLES`` with the setting a sign-off step needs.
+GATED_ROLES = ROLES + "approvals:\n  signoff_steps: true\n"
+
+
+def _stopped_line(out):
+    return json.loads(next(line for line in out.splitlines()
+                           if line.startswith('{"flow_session"')))
+
+
+def _plan_digest(flow_id, attempt=1):
+    receipt = next(r for r in engine.receipts(SessionStore(), flow_id)
+                   if r["step"] == "plan" and r["attempt"] == attempt)
+    return receipt["outputs"][0]["digest"]
+
+
+def test_gated_build_is_plan_build_review_with_a_signoff_on_the_plan():
+    flow = packaged.FLOWS["gated-build"]
+    assert [step["id"] for step in flow["steps"]] == ["plan", "approve", "build", "review"]
+    assert flow["steps"][1] == {"id": "approve", "signoff": {
+        "artifact": "plan", "timeout_min": 1440, "max_rounds": 2}}
+    assert packaged.required_roles(flow) == ["planner", "coder", "reviewer"]
+    # A sign-off is never a review: the flow keeps its independent reviewer.
+    assert flow["steps"][2]["review"] == {"by": "reviewer", "max_rounds": 2}
+    assert flow["steps"][3]["role"] == "reviewer"
+    assert flow["steps"][3]["write_policy"] == "no-edits"
+    assert packaged.needed_settings(flow, None) == {"approvals.signoff_steps": False}
+    on = gy.resolve(gy.parse(gy.load_text(GATED_ROLES)), None)
+    assert packaged.needed_settings(flow, on) == {"approvals.signoff_steps": True}
+    assert all(packaged.needed_settings(other, None) == {}
+               for name, other in packaged.FLOWS.items() if name != "gated-build")
+    assert packaged.PREVIOUS.get("gated-build") is None
+
+
+def test_gated_build_does_not_make_a_user_file_invalid_while_signoff_steps_are_off(
+        repo, harnesses, monkeypatch, capsys):
+    """The packaged flow's sign-off step is not part of the loaded configuration."""
+    assert "signoff_steps" not in gy.user_path().read_text()  # off: its default
+    resolved = gy.load_effective(repo)
+    assert not gy.signoff_steps_enabled(resolved.config)
+    assert "gated-build" not in resolved.config.get("flows", {})
+    code, out = _main(monkeypatch, capsys, "config", "check", "--workspace", str(repo))
+    assert code == 0, out
+    assert "signoff" not in out and "Traceback" not in out
+    code, out = _main(monkeypatch, capsys, "config", "show", "--flow", "gated-build",
+                      "--workspace", str(repo))
+    assert code == 0, out
+    assert "# flow gated-build (package-default); roles it needs: planner, coder, reviewer" in out
+    code, out = _main(monkeypatch, capsys, "config", "show", "--flow", "gated-build", "--json",
+                      "--workspace", str(repo))
+    assert code == 0, out
+    assert json.loads(out)["flow"] == packaged.FLOWS["gated-build"]
+
+
+@pytest.mark.parametrize("setting, shown", [(False, "off"), (True, "on")])
+def test_flow_list_says_gated_build_needs_signoff_steps(repo, monkeypatch, capsys,
+                                                        setting, shown):
+    gy.user_path().parent.mkdir(parents=True, exist_ok=True)
+    gy.user_path().write_text(GATED_ROLES if setting else ROLES)
+    code, out = _main(monkeypatch, capsys, "flow", "list", "--workspace", str(repo))
+    assert code == 0, out
+    lines = {row.split()[0]: row for row in out.splitlines() if row.split()[:1]}
+    assert lines["gated-build"].endswith(
+        f"4 step(s)  roles: planner, coder, reviewer; needs approvals.signoff_steps: true "
+        f"({shown})")
+    assert all("approvals.signoff_steps" not in line
+               for name, line in lines.items() if name != "gated-build")
+    code, out = _main(monkeypatch, capsys, "flow", "list", "--workspace", str(repo), "--json")
+    assert code == 0, out
+    rows = {row["name"]: row for row in json.loads(out)}
+    assert rows["gated-build"]["settings"] == {"approvals.signoff_steps": setting}
+    assert rows["gated-build"]["missing_roles"] == []
+    assert all("settings" not in row for name, row in rows.items() if name != "gated-build")
+    code, out = _main(monkeypatch, capsys, "config", "show", "--flow", "gated-build",
+                      "--workspace", str(repo))
+    assert code == 0, out
+    # A copy in the user file resolves with the setting on and is refused with it off.
+    copy = {**gy.load_text(gy.user_path().read_text()),
+            "flows": {"gated-build": packaged.FLOWS["gated-build"]}}
+    if setting:
+        assert gy.resolve(gy.parse(copy), None).config["flows"]["gated-build"]
+    else:
+        with pytest.raises(gy.GarudaConfigError) as refused:
+            gy.resolve(gy.parse(copy), None)
+        assert refused.value.code == "config.signoff_disabled"
+
+
+@pytest.mark.parametrize("isolation", [[], ["--isolation", "worktree"]])
+def test_running_gated_build_while_signoff_steps_are_off_refuses_before_any_session(
+        repo, monkeypatch, capsys, isolation):
+    from garuda.flows import signoff
+
+    gy.user_path().parent.mkdir(parents=True, exist_ok=True)
+    gy.user_path().write_text(ROLES)
+    launches = []
+
+    async def launcher(launch):
+        launches.append(launch.step_id)
+        raise AssertionError("a step was launched")
+
+    monkeypatch.setattr("garuda.flows.launch.launch_step", launcher)
+    code, out = _main(monkeypatch, capsys, "flow", "run", "gated-build", "-t", "x",
+                      "--workspace", str(repo), *isolation)
+    assert code == 2, out
+    assert signoff.DISABLED_STOP in out and "approvals.signoff_steps: true" in out
+    assert "Traceback" not in out
+    # The plan step did not run first: no session, no launch, no quota.
+    assert launches == []
+    assert SessionStore().list_sessions() == []
+
+
+def test_init_does_not_copy_gated_build():
+    """A copy would make the proposed file invalid while signoff steps are off."""
+    from garuda.interfaces import onboarding
+
+    copies = onboarding._guardrail_flows()
+    assert "gated-build" not in copies
+    assert {"plan-only", "pair", "plan-build-review"} <= set(copies)
+    gy.resolve(gy.parse({**gy.load_text(ROLES), "flows": copies}), None)
+
+
+def test_a_dashboard_start_of_gated_build_refuses_with_the_signoff_refusal():
+    from types import SimpleNamespace
+
+    from garuda.flows import signoff
+    from garuda.scenarios import authority
+
+    flow = packaged.FLOWS["gated-build"]
+    plan = SimpleNamespace(kind="flow", target="gated-build", checks=(), workspace="/w",
+                           provenance={})
+    context = SimpleNamespace(kind="flow", flow=flow, role_plans={})
+    envelope = authority.flow_authority(plan, context, max_permission="smart",
+                                        server_epoch="e", backend_available=True,
+                                        approval_available=True)
+    assert not envelope["can_start"]
+    assert signoff.UNSUPPORTED_STOP in [b["code"] for b in envelope["diagnostics"]]
+
+
+def test_gated_build_waits_for_a_signoff_then_builds_and_reviews_on_fake_runtimes(
+        repo, harnesses, tmp_path, monkeypatch, capsys, fake_acp_confinement):
+    """#1142 end to end through the CLI: run, sign off, resume."""
+    from garuda.flows import signoff
+    from tests.test_runtime_cli import _hard_deadline, _install_shim
+
+    gy.user_path().write_text(gy.user_path().read_text() + "approvals:\n  signoff_steps: true\n")
+    confined_shim = _install_shim(tmp_path / "confined-bin", profile="artifacts",
+                                  approval_kind="execute")
+    fake_acp_confinement("fakea", "fakeb", command=str(confined_shim))
+    with _hard_deadline(60):
+        code, out = _main(monkeypatch, capsys, "flow", "run", "gated-build", "-t",
+                          "add a greeting", "--workspace", str(repo))
+    assert code == 3, out
+    stopped = _stopped_line(out)
+    assert stopped["code"] == signoff.WAIT_STOP
+    flow_id = stopped["flow_session"]
+    assert "[garuda] plan (attempt 1): done" in out and "build (attempt" not in out
+    store = SessionStore()
+    assert [r["step"] for r in engine.receipts(store, flow_id)] == ["plan"]
+    assert store.load_meta(flow_id)["flow_stop"]["step"] == "approve"
+    plan = _plan_digest(flow_id)
+
+    code, out = _main(monkeypatch, capsys, "flow", "signoff", "latest",
+                      "--workspace", str(repo))
+    assert code == 0, out
+    assert f"--approve --digest {plan}" in out
+    code, out = _main(monkeypatch, capsys, "flow", "signoff", "latest", "--approve",
+                      "--digest", plan, "--workspace", str(repo))
+    assert code == 0, out
+    with _hard_deadline(60):
+        code, out = _main(monkeypatch, capsys, "flow", "resume", "latest",
+                          "--workspace", str(repo))
+    assert code == 0, out
+    assert "[garuda] build (attempt 1): done" in out
+    assert "[garuda] review (attempt 1): done" in out
+    assert "review_approved after 1 round(s) (a review, not verification)" in out
+    meta = store.load_meta(flow_id)
+    assert meta["flow_state"] == "completed"
+    assert meta["review"]["status"] == "review_approved"
+    assert meta["review"]["independence"]["decision"] == "independent"
+    assert [r["step"] for r in engine.receipts(store, flow_id)] == ["plan", "build", "review"]
+    (record,) = signoff.decisions(store, flow_id)
+    assert record["decision"] == "approved" and record["digest"] == plan
+
+
+def test_a_gated_build_rejection_with_a_note_plans_again_and_asks_again(
+        repo, monkeypatch, capsys):
+    """The note reaches the second plan, which needs its own answer (#1142)."""
+    import yaml
+
+    from garuda.flows import signoff
+
+    gy.user_path().parent.mkdir(parents=True, exist_ok=True)
+    gy.user_path().write_text(yaml.safe_dump({"version": 1, "roles": SCRIPTED_ROLES,
+                                              "approvals": {"signoff_steps": True}}))
+    script = Scripted([APPROVE])
+    monkeypatch.setattr("garuda.flows.launch.launch_step", script)
+    code, out = _main(monkeypatch, capsys, "flow", "run", "gated-build", "-t", "add a greeting",
+                      "--workspace", str(repo))
+    assert code == 3, out
+    flow_id = _stopped_line(out)["flow_session"]
+    first = _plan_digest(flow_id)
+
+    code, out = _main(monkeypatch, capsys, "flow", "signoff", flow_id, "--reject",
+                      "--note", "Keep the old greeting working.")
+    assert code == 0, out
+    code, out = _main(monkeypatch, capsys, "flow", "resume", flow_id)
+    assert code == 3, out
+    assert _stopped_line(out)["code"] == signoff.WAIT_STOP
+    assert script.sequence == [("plan", 1), ("plan", 2)]
+    assert "| Keep the old greeting working." in script.prompts[("plan", 2)]
+    second = _plan_digest(flow_id, attempt=2)
+    assert second != first
+    meta = SessionStore().load_meta(flow_id)
+    assert signoff.pending(SessionStore(), flow_id, meta)["digest"] == second
+
+    # The first plan's digest no longer answers; the second plan needs its own answer.
+    code, out = _main(monkeypatch, capsys, "flow", "signoff", flow_id, "--approve",
+                      "--digest", first)
+    assert code == 2 and "signoff.stale" in out
+    code, out = _main(monkeypatch, capsys, "flow", "resume", flow_id)
+    assert code == 3 and _stopped_line(out)["code"] == signoff.WAIT_STOP
+    assert script.sequence == [("plan", 1), ("plan", 2)]
+    code, out = _main(monkeypatch, capsys, "flow", "signoff", flow_id, "--approve",
+                      "--digest", second)
+    assert code == 0, out
+    code, out = _main(monkeypatch, capsys, "flow", "resume", flow_id)
+    assert code == 0, out
+    assert script.sequence == [("plan", 1), ("plan", 2), ("build", 1), ("review", 1)]
+    assert _input(script.prompts[("build", 1)], "plan", "plan") == "| plan plan 2\n"
+    meta = SessionStore().load_meta(flow_id)
+    assert meta["flow_state"] == "completed"
+    assert meta["review"]["status"] == "review_approved"
+
+
+#: Every packaged flow on main before ``gated-build``, by digest (#1142): adding it
+#: changes none of them.
+BEFORE_GATED_BUILD = {
+    **EARLIER_DIGESTS,
+    "research": "8d491453f9cfd888e6fff23aa3d4f5591bad743ee2a001c29e0aee7047b3228d",
+    "scout-plan-build-review": "914274b038c2569860f6a0c814ce163eed4730c1fe8aa0734578873e81b9c21e",
+    "reviewed-plan": "f2fe8cba24856d0cef932f91cc1d995a7e6a5fd56012ac7d916645c55be53522",
+    "dual-review": "2050a4c27b27d6e202532170cf7975fa74738b5b75a34e19581c63d160b7e30d",
+    "team-build": "ce28a2de038d18454c10e1d7aad914440a966cf2e1afbe30a0b5d6af436ace58",
+}
+
+
+def test_adding_gated_build_changes_no_earlier_packaged_digest():
+    from garuda.core.acceptance_records import digest
+
+    assert {name: digest(packaged.FLOWS[name]) for name in BEFORE_GATED_BUILD} == (
+        BEFORE_GATED_BUILD)
+    assert set(packaged.FLOWS) == {*BEFORE_GATED_BUILD, "gated-build"}
