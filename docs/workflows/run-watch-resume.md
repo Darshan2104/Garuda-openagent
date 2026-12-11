@@ -227,6 +227,81 @@ request (`--digest` refuses unless the pending request still has that digest):
 a replayed, edited, expired or late answer counts as a denial, and so does a
 change in the permission ceiling after the request.
 
+## Get told when a flow stops or waits
+
+A long flow can finish, fail or sit on a usage-limit pause or a parked approval
+while nobody is looking. Add a `notify` entry to your **global** settings file
+(`~/.agent/settings.yaml`) and Garuda sends one message per event:
+
+```yaml
+notify:
+  command: [notify-send, Garuda]           # a desktop notification
+  webhook: https://ntfy.sh/my-garuda-topic # or any JSON webhook
+  timeout_sec: 10
+```
+
+Check it with a test event, then run flows as usual:
+
+```bash
+garuda notify test
+garuda flow run plan-build-review -t "add a health check endpoint"
+```
+
+`garuda notify test` prints one line per sink (`command: ok`,
+`webhook: failed: ...`) and exits 0 when every sink worked, 1 when one failed
+and 2 when `notify` is not set or invalid. `garuda doctor` says whether notify
+is configured (`notify.configured` or `notify.off`), naming sinks only.
+
+| Event | Sent when | `stop_code` |
+|---|---|---|
+| `flow.finished` | The flow completed (for a checked flow, after its checks passed). | none |
+| `flow.stopped` | The flow stopped or failed, or was interrupted (Ctrl-C, SIGTERM). | The stop code, for example `flow.step_failed` or `flow.interrupted` |
+| `flow.quarantined` | The flow was quarantined (a cleanup or evidence it could not prove). | The stop code, when one was recorded |
+| `flow.quota_wait` | A step hit its usage limit and the flow paused until the reset. | `flow.quota_wait` |
+| `flow.approval_parked` | A flow step parked an approval and waits for an answer. | none |
+
+Every payload is the same JSON, built from identifiers only. It never carries
+the task, agent text, stop messages or file contents:
+
+```json
+{"version": 1, "event": "flow.stopped", "flow_id": "7c41d0aa-...", "flow_name": "plan-build-review",
+ "step": "build", "attempt": 1, "stop_code": "flow.step_failed", "flow_state": "stopped",
+ "at": "2026-12-11T10:02:07+00:00", "started_at": "2026-12-11T09:40:12+00:00",
+ "show": "garuda flow show 7c41d0aa-..."}
+```
+
+How it behaves:
+
+- **Once per event.** Each event is recorded under the flow session
+  (`flow/notify/`) before it is sent, keyed by flow, event, step, attempt and
+  stop code (the approval id for `flow.approval_parked`). A `flow resume` or a
+  restart that ends in the same state sends nothing again; a resumed step that
+  stops again is a new attempt and is sent. A resume that is refused (for
+  example `flow.resume_quota_wait`) changes nothing and sends nothing.
+- **Never in the flow's way.** Delivery runs beside the flow with
+  `timeout_sec` per sink. A failing or slow sink is recorded in that file as
+  `ok: false` with a short error and is not retried; the flow's result is the
+  same as without notify.
+- **Same everywhere.** `flow run`, `flow resume`, checked (`--check`) flows and
+  dashboard-started flows all notify, because they share one flow engine.
+- **Waiting for a person.** Stop codes that mean the flow waits (today only
+  `flow.quota_wait`) are sent as their own event instead of `flow.stopped`; a
+  later waiting stop is added to that list (`WAITING_STOPS` in
+  `garuda/flows/notify.py`) and nothing else changes.
+
+Not in this version:
+
+- No retry of a failed delivery, no per-event filter and no per-sink templates
+  (for example ntfy titles or priorities).
+- Nothing for plain `garuda run`, chat or background role runs, or for
+  approvals parked by `parallel:` members and delegate workers (they are not
+  linked to a flow step).
+- Nothing for a flow whose owner died and was later marked by
+  `garuda runtime recover` or the background worker: nothing is running then
+  to send it.
+- No dashboard settings for notify, and no answering an approval from the
+  notification.
+
 ## Watch in the dashboard
 
 ```bash
@@ -346,3 +421,5 @@ Not covered yet:
   reference.
 - [Answer an approval from another terminal or the browser](../use-cases/parallel.md#answer-an-approval-from-another-terminal-or-the-browser).
 - [Recovery](recovery.md) and [Troubleshooting](../reference/troubleshooting.md#flow-resume-and-recovery).
+- [`notify`](../reference/configuration.md#notify-in-settingsyaml) and
+  [`garuda notify test`](../reference/cli.md#garuda-notify-test).

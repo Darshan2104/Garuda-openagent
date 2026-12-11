@@ -22,6 +22,9 @@ REGISTRY: dict[str, str] = {
     "config.missing": "Create one with `garuda init`.",
     "config.ok": "Nothing to do.",
     "settings.invalid": "Fix {path} in {file} using the reported requirement; rerun `garuda doctor`.",
+    "notify.off": "Optional: add `notify` to your global settings.yaml to be told when a flow "
+                  "stops or waits.",
+    "notify.configured": "Nothing to do; `garuda notify test` sends a test event.",
     "keep_awake.available": "Nothing to do; `flows.keep_awake` in settings.yaml turns it on or off.",
     "keep_awake.unavailable": "Install {tool} to keep the machine awake during flows, or leave "
                               "`flows.keep_awake` off.",

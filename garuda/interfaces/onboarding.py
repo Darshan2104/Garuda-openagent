@@ -106,6 +106,9 @@ def _global_settings_diagnostics() -> list[Diagnostic]:
     for message in parse_language_servers(settings.get("language_servers"))[1]:
         problem("language_servers", message)
     check("browser", lambda: parse_browser_settings(settings.get("browser")))
+    from garuda.flows.notify import parse_notify_settings
+
+    check("notify", lambda: parse_notify_settings(settings.get("notify")))
     check("flows", lambda: keep_awake.parse_settings(settings.get(keep_awake.SETTINGS_KEY)))
     # These loaders only construct rules and hook callbacks; they never fire
     # commands. Omit the workspace so project hooks/reminders are not loaded.
@@ -326,9 +329,25 @@ def doctor_report(workspace, *, runtimes=(), login_run=None) -> list[Diagnostic]
     out += unknown
     out += _harness_diagnostics(catalog, targets, login_run=login_run,
                                 fallback_only=frozenset(fallbacks))
+    out += _notify_diagnostics()
     out.append(_keep_awake_diagnostic())
     out += _state_diagnostics()
     return out
+
+
+def _notify_diagnostics() -> list[Diagnostic]:
+    """Whether flow notifications are on (#1048): sink names only, never the URL."""
+    from garuda.flows.notify import load_settings
+
+    try:
+        settings = load_settings(strict=True)
+    except Exception:
+        return []  # reported as settings.invalid by the global settings check
+    if settings is None:
+        return [diagnostic("notify.off", "notify: not configured (flows notify nobody)")]
+    return [diagnostic("notify.configured",
+                       f"notify: {' and '.join(settings.sinks)} configured; "
+                       "`garuda notify test` sends a test event")]
 
 
 def _keep_awake_diagnostic() -> Diagnostic:

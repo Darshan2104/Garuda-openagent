@@ -928,6 +928,17 @@ counts on a presentation snapshot, leaving parked requests unchanged.
 
 ## `flows/` — sequential role steps (C.6a)
 
+`notify.py` (#1048) sends flow notifications. It reads only the global
+`notify` setting (a plain read, outside the configuration source capture, so
+checked flows record the same sources with it off), maps each published flow
+state to one event (`event_for`), claims the event's key with an exclusive
+file under `<flow>/flow/notify/` and delivers on a non-daemon thread with a
+bounded timeout per sink, recording the outcome (at most once, never retried).
+`FlowRunner._publish` calls it for the flow session's terminal and waiting
+states inside the same settled write, `engine.recover` for its quarantine, and
+`ApprovalBroker._wait_outcome` for an approval parked by a session linked to a
+flow step. It never raises into those callers.
+
 `quota_recovery.py` owns private versioned continuation records for quota-stopped
 sequential CLI flows. This flow orchestration service may use the ACP quota
 reader; the generic runtime contract stays independent of ACP transports.

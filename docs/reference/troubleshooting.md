@@ -1377,6 +1377,10 @@ Editing workers and `fan_out_editing_workers` exist only in the Python API (`Loc
 | `ledger.field_not_in_schema` | The usage ledger refused a record with a field outside its schema (it never stores text, prompts or paths). Internal integrity guard. | Nothing to do unless usage totals look wrong; then report it with `garuda runtime support --session S`. |
 | `ledger.invalid_value` | The usage ledger refused a record with an invalid field value. Internal integrity guard. | Nothing to do unless usage totals look wrong; then report it with `garuda runtime support --session S`. |
 | `ledger.missing_field` | The usage ledger refused a record without `version`, `kind`, `key` or `time`. Internal integrity guard. | Nothing to do unless usage totals look wrong; then report it with `garuda runtime support --session S`. |
+| `flow.finished` | A [flow notification](../workflows/run-watch-resume.md#get-told-when-a-flow-stops-or-waits) event: the flow completed. Also `flow.stopped`, `flow.quarantined` and `flow.quota_wait` (sent as events with the stop code), and `notify.test` from `garuda notify test`. | Nothing to do; `garuda flow show FLOW` (the payload's `show`) has the details. |
+| `flow.approval_parked` | A flow notification event: a flow step parked an approval and waits for an answer. | Answer it: `garuda approvals list`, then `garuda approvals answer`, or the dashboard. |
+| `notify.configured` | `garuda doctor`: flow notifications are on; the line names the sinks (never the URL). | Nothing to do; `garuda notify test` sends a test event. |
+| `notify.off` | `garuda doctor`: no `notify` entry in the global settings file, so flows notify nobody. Informational. | Add [`notify`](configuration.md#notify-in-settingsyaml) if you want to be told when a flow stops or waits. |
 | `cleanup.uncertain` | Closing an external harness process or its consult host failed, so Garuda cannot prove it exited. Recorded in the session's failure evidence (`garuda runtime support`, the dashboard's session details). | Run `garuda runtime recover --session S`; if it names a surviving process, stop it and run the command again. |
 
 ## Still stuck?
