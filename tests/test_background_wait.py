@@ -387,6 +387,18 @@ async def test_docker_in_container_timeout_keeps_partial_output(tmp_path, monkey
     assert "timed out" not in own.stderr and not own.truncated
 
 
+async def test_docker_relative_cwd_resolves_against_the_workspace_root(tmp_path, monkeypatch):
+    from garuda.workspace.docker import DockerEnvironment
+
+    # The fake client echoes the in-container shell command instead of running it.
+    _fake_docker(tmp_path, monkeypatch, "print(args[4])\n")
+    env = DockerEnvironment("box", workspace_root="/workspace")
+    relative = await env.execute("pwd", timeout=None, cwd="sub")
+    assert relative.stdout.strip() == "cd /workspace/sub && pwd"
+    absolute = await env.execute("pwd", timeout=None, cwd="/opt/x")
+    assert absolute.stdout.strip() == "cd /opt/x && pwd"
+
+
 async def test_docker_client_backstop_keeps_partial_output(tmp_path, monkeypatch):
     from garuda.workspace import docker
 
