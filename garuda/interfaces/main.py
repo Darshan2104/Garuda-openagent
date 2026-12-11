@@ -718,7 +718,8 @@ def build_parser():
     config_show.add_argument("--flow", metavar="NAME",
                              help="Print one flow (packaged or yours) to copy into garuda.yaml")
     config_show.add_argument("--json", action="store_true",
-                             help="Print the effective config, provenance and withheld keys as JSON")
+                             help="Print the effective config, provenance and withheld keys as JSON "
+                             "(with --flow: that flow's name, source, roles and definition)")
     config_trust = config_sub.add_parser(
         "trust",
         help="Trust this project's garuda.yaml checks and native models (exact bytes; "
@@ -1428,7 +1429,14 @@ def run_config(args) -> int:
                 from garuda.flows import packaged
 
                 try:
-                    print(packaged.show(args.flow, load_effective(args.workspace)))
+                    resolved = load_effective(args.workspace)
+                    if getattr(args, "json", False):
+                        import json
+
+                        print(json.dumps(packaged.shown(args.flow, resolved), indent=2,
+                                         default=str))
+                    else:
+                        print(packaged.show(args.flow, resolved))
                 except KeyError:
                     print(f"Error: flow.unknown: no flow named {args.flow!r}", file=sys.stderr)
                     return 2
@@ -1734,7 +1742,7 @@ def run_agent(args) -> int:
     import json
     import sys
 
-    from garuda.agents import inspect, migrate
+    from garuda.agents import inspect, migrate, resolve
     from garuda.model.config import ConfigError
 
     command = args.agent_command
@@ -1791,6 +1799,9 @@ def run_agent(args) -> int:
             return 0
     except FileExistsError as exc:
         print(f"Error: {exc.filename} already exists; not overwritten", file=sys.stderr)
+        return 2
+    except resolve.AgentNotFound as exc:
+        print(f"Error: {exc.code}: {exc}", file=sys.stderr)
         return 2
     except (ConfigError, OSError, ValueError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
@@ -3466,7 +3477,7 @@ async def run_recipe_command(args) -> int:
         params = _parse_params(args.param)
     except ValueError as exc:
         print(f"Error: {exc}", file=sys.stderr)
-        return 1
+        return 2
 
     agents_dir = resolve_agents_dirs(args.workspace, args.agents_dir)
     # The whole recipe is checked before a workspace is prepared or any step runs.
