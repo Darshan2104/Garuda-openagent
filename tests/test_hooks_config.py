@@ -224,3 +224,158 @@ def test_build_hook_registry_without_settings(tmp_path):
     registry = build_hook_registry(tmp_path)
     assert registry.before_tool == []
     assert registry.session_start == []
+
+
+# --- #1025: a malformed hooks section must never silently drop a guard ---
+
+_BLOCK_ALL = "sh -c 'exit 2'"
+
+_MALFORMED_GUARD_CONFIGS = {
+    "guard-as-mapping": f"""
+hooks:
+  before_tool:
+    match: bash
+    command: "{_BLOCK_ALL}"
+""",
+    "bare-string-before-guard": f"""
+hooks:
+  before_tool:
+    - "./guard.sh"
+    - match: bash
+      command: "{_BLOCK_ALL}"
+""",
+    "hooks-as-list": f"""
+hooks:
+  - match: bash
+    command: "{_BLOCK_ALL}"
+""",
+    "non-string-command": """
+hooks:
+  before_tool:
+    - match: bash
+      command: 5
+""",
+    "list-command": f"""
+hooks:
+  before_tool:
+    - match: bash
+      command: ["{_BLOCK_ALL}"]
+""",
+    "non-string-match": f"""
+hooks:
+  before_tool:
+    - match: [bash]
+      command: "{_BLOCK_ALL}"
+""",
+    "guard-without-command": """
+hooks:
+  before_tool:
+    - match: bash
+""",
+}
+
+
+async def _bash_call_is_allowed(registry) -> bool:
+    call = ToolCall(id="1", name="bash", arguments={"command": "ls"})
+    return await registry.run_before_tool(call, {"session_id": "s1"}) is not None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("variant", sorted(_MALFORMED_GUARD_CONFIGS))
+async def test_malformed_global_guard_refuses_instead_of_allowing(tmp_path, monkeypatch, variant):
+    from garuda.model.config import ConfigError
+
+    settings = _write_config(tmp_path / "global-settings.yaml", _MALFORMED_GUARD_CONFIGS[variant])
+    monkeypatch.setenv("GARUDA_GLOBAL_SETTINGS", str(settings))
+    try:
+        registry = build_hook_registry(tmp_path)
+    except ConfigError as exc:
+        assert str(settings) in str(exc)
+        assert "hooks" in str(exc)
+        return
+    assert not await _bash_call_is_allowed(registry), variant
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("variant", sorted(_MALFORMED_GUARD_CONFIGS))
+async def test_malformed_trusted_project_guard_refuses(tmp_path, monkeypatch, variant):
+    from garuda.model.config import ConfigError
+
+    global_settings = _write_config(
+        tmp_path / "global-settings.yaml", "trust_project_hooks: true\n"
+    )
+    monkeypatch.setenv("GARUDA_GLOBAL_SETTINGS", str(global_settings))
+    workspace = tmp_path / "project"
+    (workspace / ".agent").mkdir(parents=True)
+    project = _write_config(
+        workspace / ".agent" / "settings.yaml", _MALFORMED_GUARD_CONFIGS[variant]
+    )
+    try:
+        registry = build_hook_registry(workspace)
+    except ConfigError as exc:
+        assert str(project) in str(exc)
+        return
+    assert not await _bash_call_is_allowed(registry), variant
+
+
+def test_malformed_guard_error_names_the_entry(tmp_path):
+    from garuda.model.config import ConfigError
+
+    config = _write_config(
+        tmp_path / "settings.yaml", _MALFORMED_GUARD_CONFIGS["bare-string-before-guard"]
+    )
+    with pytest.raises(ConfigError, match=r"hooks\.before_tool\[0\]"):
+        HookRegistry.from_config(config)
+
+
+def test_malformed_config_leaves_registry_untouched(tmp_path):
+    from garuda.model.config import ConfigError
+
+    config = _write_config(
+        tmp_path / "settings.yaml",
+        f"""
+hooks:
+  session_start:
+    - command: "echo start"
+  after_tool:
+    - command: "echo after"
+  before_tool:
+    - match: bash
+      command: "{_BLOCK_ALL}"
+    - "not a mapping"
+""",
+    )
+    registry = HookRegistry()
+    with pytest.raises(ConfigError):
+        registry.extend_from_config(config)
+    assert registry.before_tool == []
+    assert registry.after_tool == []
+    assert registry.session_start == []
+    assert registry.session_end == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("after_first", [True, False])
+async def test_bad_after_tool_entry_keeps_guard_loaded(tmp_path, monkeypatch, caplog, after_first):
+    after = """  after_tool:
+    - "echo not-a-mapping"
+    - match: "*"
+      command: "echo after"
+"""
+    guard = f"""  before_tool:
+    - match: bash
+      command: "{_BLOCK_ALL}"
+"""
+    sections = after + guard if after_first else guard + after
+    settings = _write_config(
+        tmp_path / "global-settings.yaml",
+        "hooks:\n" + sections + "  session_end:\n    - command: \"echo end\"\n",
+    )
+    monkeypatch.setenv("GARUDA_GLOBAL_SETTINGS", str(settings))
+    with caplog.at_level("WARNING"):
+        registry = build_hook_registry(tmp_path)
+    assert len(registry.before_tool) == 1
+    assert len(registry.after_tool) == 1
+    assert len(registry.session_end) == 1
+    assert not await _bash_call_is_allowed(registry)
+    assert "hooks.after_tool[0]" in caplog.text

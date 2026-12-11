@@ -207,14 +207,27 @@ def browser_rule_problem(key: object) -> str | None:
             f"{', '.join(sorted(BROWSER_ACTIONS))}")
 
 
+# Linux and macOS refuse a longer path or path component (ENAMETOOLONG), so an
+# attached tail beyond these limits cannot name a file and need not be screened.
+_PATH_MAX = 4096
+_NAME_MAX = 255
+
+
+def _could_be_path(value: str) -> bool:
+    return len(value) <= _PATH_MAX and all(len(part) <= _NAME_MAX for part in value.split("/"))
+
+
 def command_path_tokens(command: str) -> list[str]:
     """Best-effort extraction of path-like operands from a shell command.
 
     Used to screen ``bash``/``tmux_exec`` arguments against ``path_rules`` so
     ``cat .env`` is caught by the same deny rule as ``read_file(".env")``. Flags
-    are skipped; everything else (including argv[0]) is screened, which can only
-    err toward *stricter* on a deny rule. Unbalanced quotes fall back to a
-    whitespace split rather than failing open.
+    themselves are skipped; everything else (including argv[0]) is screened. A
+    value attached to an option or key is screened as an extra candidate: the
+    text after each ``=`` (``--file=PATH``, ``if=PATH``, ``VAR=PATH``) and, for a
+    short-option cluster, each suffix after an option letter (``-aPATH``,
+    ``-rfPATH``). Extra candidates can only make a deny or ask rule stricter.
+    Unbalanced quotes fall back to a whitespace split rather than failing open.
     """
     tokens = []
     # Always inspect raw text and raw shell lines. Comment interpretation and
@@ -227,7 +240,33 @@ def command_path_tokens(command: str) -> list[str]:
                 tokens.extend(lexer)
             except ValueError:
                 tokens.extend(re.split(r"[ \t\n]+", source))
-    return [t for t in tokens if t and not t.startswith("-")]
+    candidates: set[str] = set()
+    for token in tokens:
+        if not token:
+            continue
+        if not token.startswith("-"):
+            candidates.add(token)
+        # Only tails that could be an openable path are kept, so a long
+        # ``=``-heavy or ``-xxxx`` token (minified code in a heredoc) costs
+        # bounded, not quadratic, work and memory.
+        start = max(0, len(token) - _PATH_MAX - 1)
+        candidates.update(
+            tail for i in range(start, len(token))
+            if token[i] == "=" and _could_be_path(tail := token[i + 1:])
+        )
+        if token.startswith("-") and not token.startswith("--"):
+            # ``-xPATH`` / ``-rfPATH``: the value may follow any option letter of
+            # the cluster, so screen the suffix after each leading letter. A
+            # suffix starting more than NAME_MAX letters before the end of the
+            # letter run has an impossible first component.
+            end = 1
+            while end < len(token) and token[end].isalnum():
+                end += 1
+            for index in range(max(2, end - _NAME_MAX), min(end, len(token) - 1) + 1):
+                if _could_be_path(tail := token[index:]):
+                    candidates.add(tail)
+    candidates.discard("")
+    return sorted(candidates)
 
 
 def _removes_root_or_home(path: str) -> bool:

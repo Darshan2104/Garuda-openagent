@@ -27,7 +27,9 @@ CLI request:
   ``--model`` flag was given, or ``default_role=False`` for a
   ``--resume … --as`` continuation) the nearest ``defaults.role``;
 - a named role or flow replaces the whole definition below it;
-- permission ceilings and consult limits intersect (the stricter wins);
+- permission ceilings and consult limits intersect (the stricter wins); a
+  project consult limit at or above the user's (or the built-in default) is
+  ignored;
 - ``check_limits`` (per check command and per check phase): the user file may
   set any value up to the maximum; a project may only lower the value it
   would get without it (``config.project_widening``);
@@ -56,6 +58,7 @@ from pathlib import Path
 from typing import Any
 
 from garuda.config_sources import read_source_text
+from garuda.consult.limits import DEFAULTS as CONSULT_DEFAULTS
 from garuda.model.config import ConfigError
 
 VERSION = 1
@@ -135,6 +138,12 @@ def _mapping(value, path, allowed: tuple[str, ...]) -> dict:
         if key not in allowed:
             _fail(f"{path}.{key}".lstrip("."), f"unknown key (allowed: {', '.join(allowed)})")
     return value
+
+
+def _named(data: dict, key: str) -> dict:
+    """A section whose keys are names the user chooses, so any name is allowed."""
+    value = data[key]
+    return _mapping(value, key, tuple(value) if isinstance(value, dict) else ())
 
 
 def _str(value, path) -> str:
@@ -744,14 +753,14 @@ def parse(data: Any, *, source: str = "") -> dict:
         defaults = _mapping(data["defaults"], "defaults", ("role",))
         out["defaults"] = {"role": _name(defaults.get("role"), "defaults.role")} if defaults else {}
     if "harnesses" in data:
-        harnesses = _mapping(data["harnesses"], "harnesses", tuple(data["harnesses"] or ()))
+        harnesses = _named(data, "harnesses")
         out["harnesses"] = {_name(k, f"harnesses.{k}"): _harness(v, f"harnesses.{k}")
                             for k, v in harnesses.items()}
     if "roles" in data:
-        roles = _mapping(data["roles"], "roles", tuple(data["roles"] or ()))
+        roles = _named(data, "roles")
         out["roles"] = {_name(k, f"roles.{k}"): _role(v, f"roles.{k}") for k, v in roles.items()}
     if "flows" in data:
-        flows = _mapping(data["flows"], "flows", tuple(data["flows"] or ()))
+        flows = _named(data, "flows")
         out["flows"] = {_name(k, f"flows.{k}"): _flow(v, f"flows.{k}") for k, v in flows.items()}
     if "checks" in data:
         if not isinstance(data["checks"], list):
@@ -858,6 +867,8 @@ def load_file(path: Path) -> dict | None:
         return None
     except OSError as exc:
         _fail("", f"{path} is unreadable: {exc}")
+    except UnicodeDecodeError:
+        _fail("", f"{path} is not UTF-8")
     try:
         return load_text(text, source=str(path))
     except GarudaConfigError as exc:
@@ -1059,9 +1070,15 @@ def resolve(
     consults: dict[str, int] = {}
     for source, doc in layers:
         for key, value in doc.get("consults", {}).items():
-            if key not in consults or value < consults[key]:  # limits only tighten
-                consults[key] = value
-                prov[f"consults.{key}"] = source
+            if source == PROJECT:
+                # a project only lowers what it would get without it: the user's value, else
+                # the built-in default (#1011); a higher value is ignored, not refused
+                if value >= consults.get(key, CONSULT_DEFAULTS[key]):
+                    continue
+            elif key in consults and value >= consults[key]:
+                continue  # limits only tighten
+            consults[key] = value
+            prov[f"consults.{key}"] = source
 
     # check limits: the user may raise them to the maximum; a project only lowers them
     bounds: dict[str, int] = {}

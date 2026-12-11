@@ -577,6 +577,27 @@ def test_a_flow_no_edits_step_whose_role_names_an_editing_mode_needs_setup(confi
     assert state["status"] == "needs-setup" and state["can_run"] is False
 
 
+def test_an_idless_no_edits_step_names_its_effective_id_in_the_mode_refusal(configured):
+    doc = gy.load_file(gy.user_path())
+    settings = {"runtimes": [{"runtime_id": "claude", "kind": "acp", "version": "unknown",
+                              "command": [sys.executable],
+                              "version_args": [sys.executable, "--version"]}]}
+    Path(os.environ["GARUDA_GLOBAL_SETTINGS"]).write_text(yaml.safe_dump(settings))
+    doc["roles"]["scout"] = {"harness": "claude", "model_id": "sonnet",
+                             "harness_mode": "acceptEdits"}
+    flow = {"steps": [{"role": "scout", "write_policy": "no-edits", "outputs": ["notes"]}]}
+    doc.setdefault("flows", {})["mine"] = flow
+    gy.user_path().write_text(gy.dump(doc))
+    step_id = gy.effective_flow_steps(flow)[0]["id"]
+    assert step_id == "scout-1"
+    state = StarterService().preview("run-flow", {"flow": "mine", "goal": "go"},
+                                     configured)["readiness"]
+    refusals = [d for d in state["diagnostics"] if d["code"] == "role.mode_exceeds_permissions"]
+    assert refusals and refusals[0]["level"] == "error"
+    assert f"step {step_id}:" in refusals[0]["message"]
+    assert state["status"] == "needs-setup" and state["can_run"] is False
+
+
 def test_single_harness_starters_and_explicit_build_check_keep_truthful_evidence(configured):
     doc = gy.load_file(gy.user_path())
     for role in doc["roles"].values():

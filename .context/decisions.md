@@ -6842,3 +6842,24 @@ harness's own user-level permission settings (for example a Claude Code
 no-edits steps and read-only roles keep requiring Docker confinement; checked
 and dashboard-owned flows refuse a delegate step
 (`flow.delegate_verification_unavailable`).
+
+## 2026-12-11: ATIF totals count every model call; only controller turns are steps (#1007)
+
+`events_to_atif` prices each call at `payload["model"]` (falling back to the
+session model) and adds auxiliary `model_response`, `model_call_failed` and
+collection `attempt_metrics` usage to `final_metrics`, matching what
+`aggregate_model_metrics` counts. Auxiliary and failed calls emit no ATIF step
+and do not detach later tool results from the controller's step; a collection
+attempt's own `cost_usd` is used when present. Caller-supplied totals still win.
+
+## 2026-12-11: starter readiness decides ACP confinement per step (#1006)
+
+Readiness used to treat an ACP role as confined when any of its flow steps was
+`no-edits`, and then skipped the host CLI check for the whole role, so a flow
+whose editing step needed a missing harness CLI read as ready. It now mirrors
+the engine: each `role` step and `parallel:` member counts with its step's write
+policy, and each delegate lead/worker/citer counts as unconfined (delegate
+sessions are never confined). A role with an unconfined use needs its host CLI
+(`harness.cli_missing` otherwise); one with a confined use needs the image and
+Docker (`workspace.readonly_unenforced` otherwise); a role with both needs both.
+A role with no step use (a role run, a reviewer) keeps the earlier single check.

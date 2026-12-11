@@ -595,7 +595,10 @@ so it can inspect alongside an editor. Configured acceptance checks retain a
 mutating parent lease because checks may write. The authority preview discloses
 the effective lease mode; concurrent edits can still invalidate a no-edits answer.
 Read-only/no-edits ACP roles require a user-configured confinement image and
-Docker. Their runtime can be installed only in that image. The parent owns the
+Docker. Their runtime can be installed only in that image. Readiness decides
+this per step: a role that also runs an editing step (or a delegate session)
+needs its harness CLI on the host as well, and reports `harness.cli_missing`
+without it. The parent owns the
 probe and execution containers, records their identities before launch, and
 verifies removal before releasing its lease or capacity. Failed confinement
 never substitutes a host run; ambiguous cleanup retains quarantine.
