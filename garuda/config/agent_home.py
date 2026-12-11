@@ -237,6 +237,25 @@ def global_settings_path() -> Path:
     return global_home_dir() / "settings.yaml"
 
 
+def read_global_settings() -> dict:
+    """The global ``settings.yaml`` as a mapping (``{}`` when absent), strictly:
+    an unreadable, unparsable or non-mapping file raises instead of falling back.
+
+    For opt-in guardrails that must treat a broken settings file as "off" and
+    let ``garuda doctor`` report it (``settings.invalid``), unlike the lenient
+    :func:`_load_global_settings`, which warns and returns ``{}``. Vendor
+    neutral, so ``garuda/runtime`` modules can read their flags without the
+    ACP catalog.
+    """
+    path = global_settings_path()
+    if not source_is_file(path):
+        return {}
+    data = yaml.safe_load(read_source_text(path)) or {}
+    if not isinstance(data, dict):
+        raise ValueError(f"{path} must be a mapping")
+    return data
+
+
 _WARNED_SETTINGS: set[str] = set()
 
 

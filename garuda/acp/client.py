@@ -16,6 +16,10 @@ session (`start_new_session`) and close() always reaps the processes that stay
 in that group: SIGTERM, a grace period, SIGKILL, then bounded verification.
 This is a cleanup guardrail, not confinement; a descendant that starts a new
 session or otherwise leaves the group is outside this module's ownership proof.
+With ``runtime.tree_cleanup`` on (``tree_cleanup=True``), close() first walks
+the leader's descendants by parent pid, freezes them, kills those outside the
+group and reports survivors (`garuda.runtime.tree_cleanup`, #1055). That is a
+second guardrail, still not proof.
 """
 
 from __future__ import annotations
@@ -142,6 +146,7 @@ class AcpProcess:
         cwd: str | None = None,
         handshake_timeout: float | None = None,
         handshake_hint: str = "",
+        tree_cleanup: bool = False,
     ):
         if not argv or any(not isinstance(p, str) or not p for p in argv):
             raise AcpProtocolError("argv must be a non-empty list of strings")
@@ -167,6 +172,10 @@ class AcpProcess:
         self._close_task: asyncio.Task[None] | None = None
         self._process_group: int | None = None
         self._leader_identity: str | None = None
+        self._tree_cleanup = tree_cleanup
+        #: What `garuda.runtime.tree_cleanup.stop_tree` found at close; stays
+        #: ``None`` when tree cleanup is off.
+        self.tree_cleanup_report: dict[str, Any] | None = None
         #: The session options and modes the agent last reported (session/new,
         #: session/load, and each session/set_config_option reply).
         self.session_config_options: list[dict[str, Any]] = []
@@ -776,7 +785,10 @@ class AcpProcess:
             if process.returncode is None:
                 raise AcpProtocolError("ACP process-group ownership was not recorded")
             return
-        await asyncio.to_thread(self._signal_owned_group, signal.SIGTERM)
+        if self._tree_cleanup:
+            await self._stop_tree(process)
+        else:
+            await asyncio.to_thread(self._signal_owned_group, signal.SIGTERM)
         if await self._wait_group_gone(TERM_GRACE):
             return
         # Escalation is based on the group's live members, never merely on the
@@ -790,6 +802,17 @@ class AcpProcess:
                 "ACP process group survived SIGKILL: "
                 + ", ".join(str(pid) for pid in members)
             )
+
+    async def _stop_tree(self, process: asyncio.subprocess.Process) -> None:
+        """Freeze the whole tree, kill out-of-group descendants, then resume the
+        owned group with SIGTERM already pending so its graceful path still runs."""
+        assert self._process_group is not None and self._leader_identity is not None
+        from garuda.runtime.tree_cleanup import stop_tree
+
+        self.tree_cleanup_report = await asyncio.to_thread(
+            stop_tree, process.pid, self._leader_identity, self._process_group)
+        await asyncio.to_thread(self._signal_owned_group, signal.SIGTERM)
+        await asyncio.to_thread(self._signal_owned_group, signal.SIGCONT)
 
     async def _wait_group_gone(self, timeout: float) -> bool:
         assert self._process_group is not None

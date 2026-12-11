@@ -298,6 +298,12 @@ idempotent, and release validates the full owner identity and epoch.
 (global `settings.yaml`, off by default): one refcounted `caffeinate -w` or
 `systemd-inhibit` process per Garuda process, entered by `FlowRunner.run`,
 `FlowRunner.rerun_checks` and the checked usage-limit wait, released on every exit path; best effort only.
+`runtime/tree_cleanup.py` holds the optional `runtime.tree_cleanup` guardrail
+(global `settings.yaml`, off by default): `AcpProcess.close` freezes the
+harness's descendants found by parent pid, kills those outside its process
+group by pid plus start time, and reports survivors; `AcpRuntime` copies the
+report to the step session (and so the flow receipt) and records survivors for
+`garuda doctor`. Not part of any closure proof.
 `runtime/capacity_loan.py` lends an actually issued live reservation to one
 planned native or confined ACP consult child. The standard workspace guard borrows that slot
 instead of reserving again. Private object origin, process identity, stored
