@@ -221,7 +221,13 @@ class JsonRpcServer:
                     limit = validate_session_limit(params.get("limit", 20))
                 except SessionLimitError as exc:
                     raise InvalidParams("params.invalid", str(exc)) from None
-                result = {"sessions": SessionStore().list_sessions(limit=limit)}
+                # A damaged record is skipped and counted, never fatal to the
+                # whole listing; the shape `garuda sessions --json` prints (#1091).
+                unreadable: list[str] = []
+                rows = SessionStore().list_sessions(limit=limit, unreadable=unreadable)
+                skipped = sorted(set(unreadable))
+                result = {"sessions": rows, "unreadable_sessions": {
+                    "count": len(skipped), "ids": [name[:128] for name in skipped[:50]]}}
             elif method == "list_agents":
                 agents_dir = params.get("agents_dir", self._config.agents_dir)
                 if agents_dir is not None and not isinstance(agents_dir, str):
@@ -437,6 +443,16 @@ class JsonRpcServer:
                         "serve.launch_override_refused",
                         f"params.{field} cannot override a restricted server's launch settings",
                     )
+        # Launch fields are typed here, so a wrong type is refused before a job
+        # is queued rather than failing inside the run (#1091). Only values the
+        # request sends are checked; null leaves an optional field unset.
+        for field, optional in (("agents_dir", True), ("mcp_config", True),
+                                ("docker_host", True), ("docker_image", False)):
+            value = params.get(field)
+            if field in params and not (
+                    (optional and value is None) or (isinstance(value, str) and value)):
+                raise InvalidParams("params.invalid", f"params.{field} must be a non-empty "
+                                    f"string{' or null' if optional else ''}")
         mode = params.get("mode")  # None -> honor the profile's own mode
         if mode is not None and mode not in MODE_CHOICES:
             raise InvalidParams("mode.invalid", f"params.mode must be one of "

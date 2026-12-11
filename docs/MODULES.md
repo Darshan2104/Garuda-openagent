@@ -294,6 +294,10 @@ runtime (`native`, `claude`, `codex`, …) shared by every launch through
 and a key without one is not limited. Reusing a capacity holder id refuses
 live/unknown ownership replacement; undelegated exact-owner retries are
 idempotent, and release validates the full owner identity and epoch.
+`runtime/keep_awake.py` holds the optional `flows.keep_awake` sleep inhibitor
+(global `settings.yaml`, off by default): one refcounted `caffeinate -w` or
+`systemd-inhibit` process per Garuda process, entered by `FlowRunner.run`,
+`FlowRunner.rerun_checks` and the checked usage-limit wait, released on every exit path; best effort only.
 `runtime/capacity_loan.py` lends an actually issued live reservation to one
 planned native or confined ACP consult child. The standard workspace guard borrows that slot
 instead of reserving again. Private object origin, process identity, stored

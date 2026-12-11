@@ -1452,3 +1452,19 @@ async def test_context_fork_handles_missing_artifacts_and_source_drift(tmp_path,
         assert inherited["availability"]["state"] == "unavailable"
         assert inherited["omitted_source_bytes"] == 9
         assert inherited["producer_session_id"] == source_id
+
+
+@pytest.mark.parametrize("ref", ["abc\n", "..\n", ".\n", "abc\r", "abc\r\n", "\n"])
+def test_validate_session_ref_rejects_trailing_line_break(tmp_path, ref):
+    """`$` matches before a final newline, so `abc\\n` used to pass and create a
+    second session directory beside `abc` (issue #1096)."""
+    from garuda.core.sessions import validate_session_ref
+
+    with pytest.raises(ValueError):
+        validate_session_ref(ref)
+    store = SessionStore(tmp_path)
+    with pytest.raises(ValueError):
+        store.session_dir(ref)
+    with pytest.raises(ValueError):
+        store.update_meta(ref, {"task": "x"})
+    assert list(tmp_path.iterdir()) == []
