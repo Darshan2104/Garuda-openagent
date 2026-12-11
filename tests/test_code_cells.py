@@ -513,3 +513,46 @@ result = tool("read_file", {"path": "a.yaml"})["is_error"]
     queued = []
     runner.reminders.flush(type("Queue", (), {"queue": lambda self, note: queued.append(note)})())
     assert len(queued) == 1 and queued[0].startswith("[reminder id=yaml")
+
+
+async def _top_level(runner, call_id, name, arguments, turn=1):
+    screened, denied = await runner.screen(ToolCall(call_id, name, arguments), turn)
+    assert denied is None
+    return await runner.run_one(screened, turn)
+
+
+async def test_cell_read_after_model_read_gets_file_not_memo_pointer(tmp_path):
+    # Issue #1018 case A: a program cannot look "above" in the transcript.
+    (tmp_path / "config.json").write_text('{"port": 8080}')
+    runner = runner_for(LocalEnvironment(tmp_path), tmp_path)
+    first = await _top_level(runner, "c1", "read_file", {"path": "config.json"})
+    assert "8080" in first.content and not first.is_error
+
+    nested = await runner._run_cell_tool("read_file", {"path": "config.json"}, 1, 2, "cell-a")
+
+    assert nested == {"content": first.content, "is_error": False}
+    assert runner.memo.hits == 1
+    # The model-facing path is unchanged: a repeat top-level read still points back.
+    again = await _top_level(runner, "c2", "read_file", {"path": "config.json"}, turn=3)
+    assert again.content.startswith("[unchanged]") and "(call c1)" in again.content
+
+
+async def test_cell_repeat_reads_are_identical_and_writes_invalidate(tmp_path):
+    # Issue #1018 case B, plus invalidation by a nested write.
+    (tmp_path / "config.json").write_text('{"port": 8080}')
+    runner = runner_for(LocalEnvironment(tmp_path), tmp_path)
+    one = await runner._run_cell_tool("read_file", {"path": "config.json"}, 1, 1, "cell-b")
+    two = await runner._run_cell_tool("read_file", {"path": "config.json"}, 2, 1, "cell-b")
+    assert one == two
+    assert "8080" in one["content"] and "[cached]" not in two["content"]
+    assert runner.memo.hits == 1
+
+    before = runner.memo.invalidations
+    wrote = await runner._run_cell_tool(
+        "write_file", {"path": "config.json", "content": '{"port": 9090}'}, 3, 1, "cell-b",
+    )
+    assert not wrote["is_error"], wrote
+    three = await runner._run_cell_tool("read_file", {"path": "config.json"}, 4, 1, "cell-b")
+    assert runner.memo.invalidations > before
+    assert "9090" in three["content"] and "8080" not in three["content"]
+    assert "[cached]" not in three["content"] and "[unchanged]" not in three["content"]
