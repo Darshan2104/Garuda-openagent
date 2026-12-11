@@ -4,9 +4,12 @@ Each test reproduces a failure mode observed on terminal-bench-pro and asserts
 the agent can no longer finish that way.
 """
 
+import asyncio
 import os
 import shutil
+import signal
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
@@ -129,10 +132,9 @@ async def test_dropping_the_failing_check_does_not_get_past_the_gate(tmp_path: P
 def _await_pidfile(pidfile: Path) -> str:
     """A turn that waits for the launched child to record its pid.
 
-    Kept as its own bash call so the launch command stays exactly
-    `python3 server.py > /dev/null 2>&1 &` — the side-effect ledger identifies a
-    background launch from the command text, so folding the wait into that line
-    stops it being recognised as a launch at all, which is the mechanism under test.
+    Kept as its own bash call in the control test so its launch command stays
+    exactly `python3 server.py > /dev/null 2>&1 &`; the mid-command test below
+    also folds it into the launch line (#1014), which must still be recognised.
 
     What this removes is a race in the *assertion*, not in the sweep: `python3`
     needs ~80ms to reach its first statement, so whether the pidfile existed by the
@@ -187,6 +189,58 @@ async def test_background_process_is_swept_before_verification(tmp_path: Path):
     assert pidfile.exists(), "the launch never ran, so the sweep proved nothing"
     pid = int(pidfile.read_text().strip())
     assert not _alive(pid), f"pid {pid} outlived the run despite a reported sweep"
+
+
+@pytest.mark.parametrize(
+    "form",
+    [
+        "{launch} &\n{wait}\necho started",
+        "{launch} & {wait}",
+        "({launch} &)",
+        "{launch} &  # start the server",
+    ],
+    ids=["then-more-lines", "then-same-line", "in-subshell", "then-comment"],
+)
+async def test_a_launch_mid_command_is_swept_before_verification(tmp_path: Path, form: str):
+    """#1014: an `&` that is not the last character of the command is still a launch."""
+    script = tmp_path / "server.py"
+    pidfile = tmp_path / "server.pid"
+    script.write_text(
+        f"import os, time\n"
+        f"open({str(pidfile)!r}, 'w').write(str(os.getpid()))\n"
+        f"time.sleep(120)\n"
+    )
+    marker = tmp_path / "answer.txt"
+    marker.write_text("ANSWER")
+    launch = f"python3 {script} >/dev/null 2>&1"
+    model = ScriptModel(
+        responses=[
+            _bash(form.format(launch=launch, wait=_await_pidfile(pidfile))),
+            _bash(_await_pidfile(pidfile), call_id="w"),
+            _complete([f"grep -q ANSWER {marker}"]),
+        ]
+    )
+    try:
+        result = await DefaultAgent().run(
+            task="Solve the puzzle and write answer.txt",
+            model=model,
+            env=LocalEnvironment(workspace_root=tmp_path),
+            tools=default_tools(),
+            config=_config(),
+        )
+        effects = result.metadata["side_effects"]
+        assert any("server.py" in p for p in effects["processes_started"])
+        assert effects["processes_killed"], "the process the agent started must not outlive the run"
+        assert not effects["processes_surviving"]
+        assert pidfile.exists(), "the launch never ran, so the sweep proved nothing"
+        pid = int(pidfile.read_text().strip())
+        assert not _alive(pid), f"pid {pid} outlived the run despite a reported sweep"
+    finally:
+        if pidfile.exists():
+            try:
+                os.kill(int(pidfile.read_text().strip()), signal.SIGKILL)
+            except (ProcessLookupError, ValueError):
+                pass
 
 
 def _alive(pid: int) -> bool:
@@ -471,3 +525,54 @@ async def test_result_reports_repetition_and_cleanup(tmp_path: Path):
     assert result.metadata["action_memo"]["repeat_calls"] >= 1
     assert result.metadata["action_memo"]["cache_hits"] >= 1
     assert "side_effects" in result.metadata
+
+
+async def test_a_read_after_a_mid_command_launch_is_not_served_from_cache(tmp_path: Path):
+    """#1014: `job & echo launched` must stop the memo answering the reread.
+
+    The job waits for a gate file; the model opens it before its third turn and
+    waits (bounded) for the job's write, so the file has certainly changed
+    between the two reads without any tool call in between to mark it.
+    """
+    status, gate = tmp_path / "status.txt", tmp_path / "go"
+    status.write_text("STARTING\n")
+
+    class GatedScript(ScriptModel):
+        calls = 0
+
+        async def complete(self, *args, **kwargs):
+            self.calls += 1
+            if self.calls == 3:
+                gate.touch()
+                deadline = time.monotonic() + 20
+                while "READY" not in status.read_text() and time.monotonic() < deadline:
+                    await asyncio.sleep(0.05)
+            return await super().complete(*args, **kwargs)
+
+    def read(call_id):
+        return ModelResponse(
+            content=None,
+            tool_calls=[ToolCall(id=call_id, name="read_file", arguments={"path": "status.txt"})],
+        )
+
+    job = "(while [ ! -e go ]; do sleep 0.05; done; echo READY > status.txt) >/dev/null 2>&1"
+    result = await DefaultAgent().run(
+        task="watch status.txt",
+        model=GatedScript(
+            responses=[
+                _bash(f"{job} & echo launched"),
+                read("r1"),
+                read("r2"),
+                _complete(["grep -q READY status.txt"]),
+            ]
+        ),
+        env=LocalEnvironment(workspace_root=tmp_path),
+        tools=default_tools(),
+        config=_config(),
+    )
+    assert "READY" in status.read_text(), "the job never wrote, so the test proved nothing"
+    reads = [m.content or "" for m in result.messages if m.role == Role.TOOL and m.name == "read_file"]
+    assert len(reads) == 2
+    assert "STARTING" in reads[0]
+    assert "READY" in reads[1] and "[unchanged]" not in reads[1]
+    assert result.metadata["action_memo"]["cache_hits"] == 0

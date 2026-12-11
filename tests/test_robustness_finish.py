@@ -44,6 +44,17 @@ def _exec(stdout="", code=0):
         "setsid ./daemon --port 9999",
         "cd /app && python3 app.py &",
         "nginx",
+        # #1014: the `&` need not be the last character of the command.
+        "a &\nb",
+        "a & b",
+        "(a &)",
+        "a &  # c",
+        "a >/dev/null 2>&1 & echo started",
+        "a & sleep 1; b",
+        "a &>/dev/null &",
+        # A launch after a heredoc still counts, even when the body holds an
+        # unbalanced quote.
+        "cat > s.sh <<EOF\nit's\nEOF\npython3 s.py x &\nsleep 1",
     ],
 )
 def test_backgrounding_is_detected(command):
@@ -52,7 +63,28 @@ def test_backgrounding_is_detected(command):
 
 @pytest.mark.parametrize(
     "command",
-    ["python3 solve.py", "make build && make test", "ls -la /app", "a && b"],
+    [
+        "python3 solve.py",
+        "make build && make test",
+        "ls -la /app",
+        "a && b",
+        "a 2>&1",
+        "a &> log",
+        "a &>> log",
+        "echo 'x & y'",
+        'echo "x & y"',
+        "a |& b",
+        "a >&2",
+        "a <&3",
+        "echo a \\& b",
+        "a # b & c",
+        # #1014: an `&` in a heredoc body is data, not a launch.
+        "cat > start.sh <<EOF\npython3 app.py &\nEOF",
+        "cat > s.sh <<'EOF'\nx & y\nEOF\n",
+        "cat <<-EOF\n\tx & y\n\tEOF\necho done",
+        "cat <<A <<B\nx & y\nA\nq & r\nB\necho done",
+        "cat <<\\EOF\nx & y\nEOF",
+    ],
 )
 def test_foreground_commands_are_not_flagged(command):
     assert not is_backgrounding(command)
@@ -95,6 +127,30 @@ def test_pattern_matches_the_argv_the_launch_really_has(command, argv):
     pattern = process_pattern(command)
     assert pattern is not None
     assert re.search(pattern, argv), (pattern, argv)
+
+
+def test_pattern_is_never_built_from_a_heredoc_body():
+    """#1014: the body is data written to a file; no process runs it by that name."""
+    assert process_pattern("cat > start.sh <<EOF\npython3 app.py &\nEOF") is None
+    after = "cat > s.sh <<EOF\npython3 app.py &\nEOF\npython3 srv.py x &\necho ok"
+    assert process_pattern(after) == r"python3 srv\.py x"
+    detached = "cat > s.sh <<EOF\npython3 app.py &\nEOF\nnohup ./run.sh x"
+    assert process_pattern(detached) == r"run\.sh x"
+
+
+def test_pattern_of_a_launch_mid_command_names_the_backgrounded_job():
+    """#1014: what follows the `&` ran in the foreground and is never swept by name."""
+    assert process_pattern("python3 server.py & sleep 1; python3 test.py") == r"python3 server\.py"
+    assert process_pattern("cd /app\npython3 s.py x &\nsleep 1") == r"python3 s\.py x"
+    assert process_pattern("(python3 s.py x >/dev/null 2>&1 &)") == r"python3 s\.py x"
+    assert process_pattern("sleep 30205 >/dev/null 2>&1 &  # start") == "sleep 30205"
+
+
+def test_pattern_of_a_detached_launch_ignores_a_trailing_newline():
+    """#1014 review: a launch without `&` keeps the pattern it had."""
+    assert process_pattern("nginx -c /app/nginx.conf\n") == r"nginx -c /app/nginx\.conf"
+    assert process_pattern("setsid ./daemon --port 9999\n") == "daemon --port 9999"
+    assert process_pattern("nginx -c /app/nginx.conf\n") == process_pattern("nginx -c /app/nginx.conf")
 
 
 def test_pattern_leaves_out_redirections_and_escapes_regex_syntax():
@@ -338,6 +394,28 @@ def _launched(pid="4242", pgid="4242", command="python3 /app/puzzle_server.py &"
 
 def test_a_launch_that_led_its_group_is_recorded_by_group():
     assert _launched().processes[0]["pgid"] == "4242"
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "sleep 30202 >/dev/null 2>&1 &\nsleep 0.2\necho started",
+        "sleep 30203 >/dev/null 2>&1 & echo started",
+        "(sleep 30204 >/dev/null 2>&1 &)",
+        "sleep 30205 >/dev/null 2>&1 &  # start the server",
+    ],
+)
+def test_a_launch_mid_command_is_recorded(command):
+    """#1014: a launch followed by more shell text is still a launch."""
+    ledger = _launched(command=command)
+    assert len(ledger.processes) == 1
+    assert ledger.processes[0]["pgid"] == "4242"
+    assert ledger.processes[0]["label"].startswith("sleep 3020")
+
+
+def test_a_heredoc_that_only_writes_a_launch_line_is_not_a_launch():
+    """#1014 review: nothing to sweep, by group or by name."""
+    assert _launched(command="cat > start.sh <<EOF\npython3 app.py &\nEOF").processes == []
 
 
 def test_a_launch_that_did_not_lead_its_group_declines_it():

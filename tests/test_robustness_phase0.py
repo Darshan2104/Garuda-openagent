@@ -307,12 +307,33 @@ def test_a_raw_backgrounding_bash_command_suspends_filesystem_caching():
 
 @pytest.mark.parametrize(
     "command",
-    ["python3 server.py &", "nohup ./run.sh &", "setsid ./daemon --port 80", "nginx"],
+    [
+        "python3 server.py &",
+        "nohup ./run.sh &",
+        "setsid ./daemon --port 80",
+        "nginx",
+        "python3 server.py > log 2>&1 & echo started",
+        "job & sleep 1; curl localhost:8000",
+        "python3 server.py &\nsleep 1",
+    ],
 )
 def test_every_form_of_backgrounding_counts(command):
     memo = ActionMemo()
     _run(memo, _call("bash", command=command), "ok")
     assert memo.filesystem_is_volatile is True
+
+
+def test_a_launch_followed_by_more_commands_stops_caching_reads():
+    """#1014: `job & echo launched` leaves a writer running just like `job &`."""
+    memo = ActionMemo()
+    read = _call("read_file", path="status.txt")
+    launch = "(sleep 1; echo READY > status.txt) >/dev/null 2>&1 & echo launched"
+    _run(memo, _call("bash", command=launch), "launched")
+    assert memo.untracked_writer is True
+
+    assert _run(memo, read, "1\tSTARTING") is None
+    assert _run(memo, read, "1\tREADY") is None, "the background job may have written it"
+    assert memo.hits == 0
 
 
 def test_an_ordinary_command_leaves_caching_alone():

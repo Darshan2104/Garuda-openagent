@@ -21,6 +21,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from garuda.core.permissions import WRITE_TOOLS
+from garuda.core.shell_syntax import scan_shell
 from garuda.types import ToolCall, ToolResult
 
 logger = logging.getLogger(__name__)
@@ -28,9 +29,9 @@ logger = logging.getLogger(__name__)
 # Tools whose successful execution mutates the workspace.
 _WRITE_TOOLS = frozenset(WRITE_TOOLS)
 
-# A command is backgrounded by a trailing `&` (not `&&`), or by a launcher that
-# detaches. Matching the trailing form requires care: `a && b` must not match.
-_TRAILING_AMP = re.compile(r"(?<!&)&\s*$")
+# A command is backgrounded by a single `&` control operator anywhere in it
+# (`a &`, `a & b`, `(a &)`, `a &\nb`; see `_background_operators`), or by a
+# launcher that detaches.
 _DETACHERS = re.compile(r"\b(nohup|setsid|disown)\b")
 
 # Long-running servers are frequently started without any backgrounding marker,
@@ -273,6 +274,76 @@ def _ere_escape(text: str) -> str:
     return _ERE_SPECIAL.sub(r"\\\1", text)
 
 
+# `<<WORD`, `<<-WORD`, `<<'WORD'`, `<<"WORD"`, `<<\WORD`; not the `<<<` here-string.
+_HEREDOC = re.compile(r"(?<!<)<<(?!<)(-?)[ \t]*\\?(['\"]?)([A-Za-z_][\w.-]*)\2")
+
+
+def _blank_heredoc_bodies(command: str) -> str:
+    """The command with each heredoc body blanked; its text is data, not commands.
+
+    Blanking keeps every index and newline. The scan is repeated after each body
+    so a quote character inside one body cannot hide the next `<<`. An
+    unterminated body runs to the end of the text, as it does in bash.
+    """
+    after = 0  # where to look for the next `<<`
+    resume = 0  # where the next body may start: after the previous terminator
+    while "<<" in command[after:]:
+        live = {
+            item.index
+            for item in scan_shell(command, comments=True).characters
+            if not (item.quote or item.escaped or item.comment)
+        }
+        match = next(
+            (m for m in _HEREDOC.finditer(command, after) if m.start() in live), None
+        )
+        if match is None:
+            break
+        newline = command.find("\n", match.end())
+        if newline < 0:
+            break
+        # A second heredoc on the same line takes the body after the first one.
+        start = max(newline + 1, resume)
+        strip_tabs, word = match.group(1) == "-", match.group(3)
+        position, end, resume = start, len(command), len(command)
+        while position < len(command):
+            line_end = command.find("\n", position)
+            line_end = len(command) if line_end < 0 else line_end
+            line = command[position:line_end]
+            if (line.lstrip("\t") if strip_tabs else line) == word:
+                end, resume = position, line_end + 1
+                break
+            position = line_end + 1
+        body = "".join(ch if ch == "\n" else " " for ch in command[start:end])
+        command = command[:start] + body + command[end:]
+        after = match.end()
+    return command
+
+
+def _background_operators(command: str) -> list[int]:
+    """Indexes of each `&` that sends a job to the background.
+
+    An `&` counts when it is outside quotes, escapes, comments and heredoc
+    bodies, and is not part of `&&`, `&>`/`&>>`, `>&`, `<&`, `|&` or a `case`
+    terminator (`;&`, `;;&`). Lexical, not a parser: an unquoted `&` in
+    `$((a & b))` also counts, which errs toward instrumenting the launch — the
+    process-group handle is exact, so that is the safe direction.
+    """
+    if "&" not in command:
+        return []
+    if "<<" in command:
+        command = _blank_heredoc_bodies(command)
+    found = []
+    for item in scan_shell(command, comments=True).characters:
+        if item.char != "&" or item.quote or item.escaped or item.comment:
+            continue
+        before = command[item.index - 1] if item.index else ""
+        after = command[item.index + 1] if item.index + 1 < len(command) else ""
+        if before in ("&", ">", "<", "|", ";") or after in ("&", ">"):
+            continue
+        found.append(item.index)
+    return found
+
+
 def _launch_tokens(command: str) -> list[str]:
     """The words of the command left running, split the way the shell would.
 
@@ -280,8 +351,11 @@ def _launch_tokens(command: str) -> list[str]:
     command in the wrong place. Commands end at `;`, `&&`, `||`, `&` and an
     unquoted newline. The launch is the last command sent to the background
     with `&` — not whatever foreground command follows it (`... & echo started`)
-    — or, when nothing was, the last command.
+    — or, when nothing was, the last command. Heredoc bodies are data, so a
+    `cmd &` line inside one never becomes the pattern.
     """
+    if "<<" in command:
+        command = _blank_heredoc_bodies(command)
     try:
         lexer = shlex.shlex(command, posix=True, punctuation_chars="();<>|&\n")
         lexer.whitespace_split = True
@@ -320,7 +394,7 @@ def is_backgrounding(command: str) -> bool:
     if not command:
         return False
     return bool(
-        _TRAILING_AMP.search(command)
+        _background_operators(command)
         or _DETACHERS.search(command)
         or _DAEMONISERS.search(command)
     )
