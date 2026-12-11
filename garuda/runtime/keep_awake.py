@@ -66,12 +66,29 @@ def enabled(settings: Mapping[str, Any] | None = None) -> bool:
     setting means off (``garuda doctor`` reports it as ``settings.invalid``)."""
     try:
         if settings is None:
-            from garuda.acp.catalog import load_trusted_runtime_settings
-
-            settings = load_trusted_runtime_settings()
+            settings = _read_global_settings()
         return parse_settings(settings.get(SETTINGS_KEY))
     except Exception:
         return False
+
+
+def _read_global_settings() -> Mapping[str, Any]:
+    """The global ``settings.yaml`` as a mapping (``{}`` when absent); raises on
+    an unreadable or non-mapping file, which :func:`enabled` treats as off."""
+    from pathlib import Path
+
+    import yaml
+
+    from garuda.config.agent_home import global_settings_path
+    from garuda.config_sources import read_source_text, source_is_file
+
+    path = Path(global_settings_path())
+    if not source_is_file(path):
+        return {}
+    data = yaml.safe_load(read_source_text(path)) or {}
+    if not isinstance(data, Mapping):
+        raise ValueError(f"{path} must be a mapping")
+    return data
 
 
 def tool() -> str | None:
