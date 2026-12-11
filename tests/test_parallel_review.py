@@ -75,6 +75,8 @@ async def test_every_member_reviews_the_same_snapshot_at_once(repo):
     (REVIEW + "\n</garuda-artifact>", "flow.artifact_malformed"),
     ('<garuda-artifact type="review">\n' + "x" * 64_001 + "\n</garuda-artifact>",
      "flow.artifact_too_large"),
+    ('<garuda-artifact type="review">\nlooks fine \ud83d\n</garuda-artifact>',
+     "flow.artifact_malformed"),  # #1032: a lone surrogate
 ])
 async def test_a_member_output_that_cannot_be_stored_stops_with_its_code(repo, output, code):
     async def launcher(launch):

@@ -34,7 +34,9 @@ The rules, exactly:
   ``flow.artifact_malformed``, never a shortened artifact: a closing tag
   outside any block (a stray one after the last block above all), and a block
   still open at the end of the output (unclosed, or a nested opening tag
-  without its closing tag).
+  without its closing tag). :func:`store` also refuses content that does not
+  encode as UTF-8 (a lone surrogate, as from an emoji split across two
+  JSON-escaped stream chunks) with ``flow.artifact_malformed`` (#1032).
 
 Artifact content is redacted with :func:`garuda.context.redact.redact_text`
 (the consult path's redactor) before it is stored, so the file, its digest and
@@ -246,7 +248,12 @@ def store(flow_dir: Path, *, type: str, content: str, step: str, session_id: str
         raise ArtifactError("flow.artifact_too_large",
                             f"{type} from {step} is {len(content)} characters "
                             f"(at most {MAX_ARTIFACT_CHARS})")
-    data = content.encode("utf-8")
+    try:
+        data = content.encode("utf-8")
+    except UnicodeEncodeError:
+        raise ArtifactError("flow.artifact_malformed",
+                            f"the {type} block from {step} has text that is not valid "
+                            "Unicode (a lone surrogate); nothing was passed on") from None
     directory = flow_dir / "artifacts"
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
     rel = f"artifacts/{step}-{attempt}-{type}.txt"
