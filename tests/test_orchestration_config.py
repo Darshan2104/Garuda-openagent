@@ -77,6 +77,29 @@ def test_partial_project_overlay_narrows_without_tripping_on_defaults():
         )
 
 
+def test_project_null_budget_keeps_global_cost_and_token_ceilings():
+    # #1009: ``null`` in a workspace file must not remove a global ceiling.
+    orch = parse_global_orchestration(
+        {
+            **GLOBAL,
+            "collection": {
+                "enabled": True,
+                "budget": {"max_cost_usd_per_run": 0.5, "max_total_tokens_per_run": 100000},
+            },
+        }
+    )
+    proj = parse_project_orchestration(
+        {
+            "collection": {
+                "budget": {"max_cost_usd_per_run": None, "max_total_tokens_per_run": None}
+            }
+        },
+        orch,
+    )
+    assert proj.collection.budget.max_cost_usd_per_run == 0.5
+    assert proj.collection.budget.max_total_tokens_per_run == 100000
+
+
 @pytest.mark.parametrize("ref", [["strong"], {"strong": 1}])
 @pytest.mark.parametrize("field", ["reasoning", "collection"])
 def test_an_unhashable_model_ref_is_a_config_error(ref, field):
