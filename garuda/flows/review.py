@@ -415,6 +415,65 @@ def check_independent(config: dict, reviewed: str, reviewed_plan, reviewer: str,
     return None
 
 
+MAX_REPORTED_MODELS = 16
+_MODEL_SPLIT = re.compile(r"[-._:/@\s]+")
+_MODEL_DATE = re.compile(r"^\d{8}$")
+
+
+def _model_tokens(name) -> list[str]:
+    """``name`` as lower-case tokens without a ``[...]`` suffix, dates or ``latest``."""
+    text = re.sub(r"\[[^\]]*\]$", "", str(name or "").strip().lower())
+    return [t for t in _MODEL_SPLIT.split(text)
+            if t and not _MODEL_DATE.match(t) and t != "latest"]
+
+
+def same_model(a, b) -> bool:
+    """Whether model names ``a`` and ``b`` name the same model (#1049).
+
+    The one normalisation rule: compare lower-case tokens split on ``- . _ : / @``,
+    with a trailing ``[...]`` suffix, 8-digit dates and ``latest`` dropped. Equal
+    token lists match; otherwise the shorter list matches when it is a contiguous
+    run of the longer one and has a token with a letter, so an alias (``sonnet``)
+    or a provider prefix (``anthropic/…``) equals the full id. It errs toward
+    "same": a reported-model match fails closed and an alias is never a mismatch.
+    Not transitive; always compare pairwise. Empty names never match.
+    """
+    x, y = _model_tokens(a), _model_tokens(b)
+    if not x or not y:
+        return False
+    if x == y:
+        return True
+    short, long = (x, y) if len(x) < len(y) else (y, x)
+    if len(short) == len(long) or not any(c.isalpha() for t in short for c in t):
+        return False
+    return any(long[i:i + len(short)] == short for i in range(len(long) - len(short) + 1))
+
+
+def reported_models(store, session_id) -> list[str]:
+    """The models a session's harness reported (#1049); ``[]`` means unknown.
+
+    The per-segment model of its ``usage_summary`` (from ACP usage updates) and
+    :func:`garuda.core.read_model.reported_model`. Bounded; never raises.
+    """
+    if not isinstance(session_id, str) or not session_id:
+        return []
+    try:
+        from garuda.core.read_model import reported_model
+
+        meta = store.load_meta(session_id)
+        found: list[str] = []
+        summary = meta.get("usage_summary") if isinstance(meta, dict) else None
+        rows = summary.get("segments") if isinstance(summary, dict) else None
+        for row in rows if isinstance(rows, list) else []:
+            if isinstance(row, dict) and isinstance(row.get("model"), str) and row["model"]:
+                found.append(row["model"][:200])
+        if (confirmed := reported_model(meta)) is not None:
+            found.append(confirmed)
+    except Exception:
+        return []
+    return list(dict.fromkeys(found))[:MAX_REPORTED_MODELS]
+
+
 def _text(value, name: str, limit: int, *, required: bool = True) -> str | None:
     if value is None and not required:
         return None

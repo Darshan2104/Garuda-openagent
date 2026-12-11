@@ -189,6 +189,7 @@ steps:
 | `max_rounds` | 0 to 10, default 1: how many times the reviewed step may run again with the findings. `2` allows three rounds |
 | `gate` | `strict` (default) derives severity from what a finding says; `labels` trusts the reviewer's labels |
 | `independent` | `true` (default) refuses a reviewer on the same harness and model as the reviewed role, one of its fallbacks or a role it may consult (`flow.review_not_independent`). `false` waives the check and the flow is labelled so |
+| `verify_reported_model` | `false` (default) records what the harnesses reported running; `true` also refuses a reviewer whose harness reported a model the reviewed step reported on the same runtime. See [reported models](#reported-models) |
 
 The reviewer answers with a `review` block of plain lines: the verdict, one
 line per requirement of the task (`met`, `unmet` or `unverified`, with
@@ -214,6 +215,51 @@ not parse stops the flow with `flow.review_invalid`. The flow ends
 `flow.review_changes_requested`. Garuda freezes a
 [review packet](prompting.md#review-packets) for each review. A review is not
 verification: add [checks](checked-flows.md).
+
+### Reported models
+
+The independence check compares configured and launched identities. A harness
+can still run a different model than the one configured (a silent fallback), so
+Garuda also records the model each harness *reported* for the reviewer session
+and for every attempt of the reviewed step:
+
+- **Source.** The model in the session's usage updates (the last model of each
+  usage segment, from ACP `usage_update` reports), plus the model the agent
+  confirmed selecting (`reported_model` in `sessions show`).
+- **Unknown.** A harness that reports no model (Codex today) is recorded as
+  `reported: unknown`. Unknown never matches and never blocks; the record says
+  `check: not_possible`.
+- **Normalisation.** Names compare as lower-case tokens split on `- . _ : / @`,
+  dropping a trailing `[...]`, 8-digit dates and `latest`. Equal token lists
+  match, and so does a shorter list with a letter that is a contiguous run of
+  the longer one: `sonnet`, `anthropic/claude-sonnet-5-5` and
+  `claude-sonnet-5-5-20261101` all equal `claude-sonnet-5-5`. The rule errs
+  toward "same", so an alias is never a mismatch and a match fails closed.
+- **Facts.** `model_mismatch` is set on a session whose reported model is not
+  its configured model. A match is a reviewer report equal to a report of a
+  reviewed attempt on the same runtime.
+- **Decision.** Only with `verify_reported_model: true` does a match make the
+  review `not_independent` (`flow.review_not_independent`, checked after the
+  reviewer ran). Off, the decision is today's. `independent: false` still waives.
+
+The facts are in the flow's `review.independence.reported` (`garuda flow show
+--json`); `garuda flow show` prints a line for each `model_mismatch`, a match
+and a check that was not possible:
+
+```yaml
+- {id: build, role: coder, outputs: [patch],
+   review: {by: reviewer, verify_reported_model: true}}
+```
+
+```text
+  model_mismatch: reviewer configured claude-opus-5-5, harness reported claude-sonnet-5-5
+  reported model match: reviewer claude-sonnet-5-5 and reviewed attempt 1 claude-sonnet-5-5 on claude-code (refused the review)
+```
+
+Not done yet: reading the full ACP event trail (a model switch inside one usage
+segment can be missed), reported models of consult sessions and of parallel
+group members, a curated alias table, a user-level default for the flag,
+dashboard rendering, turning the flag on by default, and Codex model reporting.
 
 ## Parallel groups
 

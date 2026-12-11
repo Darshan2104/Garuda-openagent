@@ -28,6 +28,8 @@ ruff check garuda tests
 
 Run the narrowest relevant tests first. Browser-dashboard checks run in Playwright's bundled Chromium (only the Linux owned-start checks need Google Chrome) and are documented in [docs/development/browser-checks.md](docs/development/browser-checks.md). Live Docker, tmux, Harbor, and OS-sandbox checks are optional environment integrations; state clearly when they were not run.
 
+A new guarantee test comes with its planted-bug run (`tests/planted_bugs.py`); see [Guarantee tests and planted bugs](docs/development/development.md#guarantee-tests-and-planted-bugs).
+
 ## Documentation contract
 
 - Keep root `README.md` short: value proposition, safe quick start, and navigation.

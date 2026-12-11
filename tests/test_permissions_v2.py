@@ -367,6 +367,32 @@ async def test_root_removal_is_denied_even_when_approval_is_granted(command):
 
 
 @pytest.mark.parametrize("command", [
+    "rm ./build -r", "rm dir1 -rf", "rm -v dir1 --recursive",
+    "rm -r ./build", "rm dir1 -R", "/bin/rm ./d1 -R", "rm dir1 --rec",
+    "rm a.txt; rm ./b -r", "cat <<'EOF'\nit's\nEOF\nrm ./b -r",
+])
+def test_recursive_rm_asks_wherever_the_flag_sits(command):
+    # GNU rm permutes options, so a flag after an operand still recurses (#1084).
+    engine = PermissionEngine(mode="smart")
+    assert engine.decide("bash", {"command": command})[0] == PermissionDecision.ASK
+
+
+@pytest.mark.parametrize("command", [
+    "rm ./a.txt", "git rm ./dir -r", "rm ./a.txt; ls -r",
+])
+def test_non_recursive_rm_stays_allowed(command):
+    engine = PermissionEngine(mode="smart")
+    assert engine.decide("bash", {"command": command})[0] == PermissionDecision.ALLOW
+
+
+def test_recursive_rm_flag_after_operand_keeps_rule_precedence():
+    assert PermissionEngine(mode="smart").decide(
+        "bash", {"command": "rm / -rf"})[0] == PermissionDecision.DENY
+    engine = PermissionEngine(mode="smart", bash_rules={"allow_prefixes": ["rm ./build -r"]})
+    assert engine.decide("bash", {"command": "rm ./build -r"})[0] == PermissionDecision.ALLOW
+
+
+@pytest.mark.parametrize("command", [
     "pytest \\\ntests/a.py -q",
     "py\\\ntest tests/a.py -q",
 ])
