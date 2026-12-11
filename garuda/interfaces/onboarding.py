@@ -150,6 +150,7 @@ def _harness_diagnostics(catalog, targets: set[str], *, login_run=None,
     warning (that fallback can never be taken), not an error, because the
     role itself can still start.
     """
+    from garuda.acp.catalog import probe_version
     from garuda.acp.login_probe import LoginState, probe_login
     from garuda.runtime import managed_harnesses
 
@@ -198,7 +199,8 @@ def _harness_diagnostics(catalog, targets: set[str], *, login_run=None,
         else:
             out.append(diagnostic("harness.login_unknown",
                                   f"{head}; no documented login check"))
-        if managed and (note_line := managed_harnesses.path_diagnostic(manifest, record)):
+        if managed and (note_line := managed_harnesses.path_diagnostic(
+                manifest, record, probe_version)):
             out.append(note_line)  # which copy launches vs. the PATH copy (#1056)
     return out
 

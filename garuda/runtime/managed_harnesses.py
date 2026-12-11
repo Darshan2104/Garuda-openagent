@@ -86,9 +86,9 @@ def enabled(settings: Mapping[str, Any] | None = None) -> bool:
     (``garuda doctor`` reports it as ``settings.invalid``)."""
     try:
         if settings is None:
-            from garuda.acp.catalog import load_trusted_runtime_settings
+            from garuda.config.agent_home import read_global_settings
 
-            settings = load_trusted_runtime_settings()
+            settings = read_global_settings()
         return parse_settings(settings.get(SETTINGS_KEY))
     except Exception:
         return False
@@ -481,14 +481,16 @@ def show_lines(meta: dict) -> list[str]:
     return lines
 
 
-def path_diagnostic(manifest, record, run_probe=None):
+def path_diagnostic(manifest, record, probe_version):
     """Doctor's note on the PATH copy of a harness when managed versions are on.
 
     A pin whose PATH copy reports another version warns
     (``harness.path_differs_from_pin``); no pin is an info line
     (``harness.unpinned``). ``None`` when there is nothing to say.
+    ``probe_version(manifest, argv)`` returns the version ``argv`` reports
+    (the caller passes the adapter catalog's probe, so this generic runtime
+    module stays free of ACP imports).
     """
-    from garuda.acp.catalog import probe_version
     from garuda.diagnostics import diagnostic
 
     rid = manifest.runtime_id
@@ -506,7 +508,7 @@ def path_diagnostic(manifest, record, run_probe=None):
     if on_path is None:
         return None
     args = tuple(manifest.version_args or ())
-    version = (probe_version(manifest, (on_path, *args[1:]), run=run_probe)
+    version = (probe_version(manifest, (on_path, *args[1:]))
                if args and args[0] == command[0] else "unknown")
     if version == pin["version"]:
         return None
