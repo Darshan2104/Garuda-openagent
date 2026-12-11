@@ -95,7 +95,7 @@ Because deny runs before allow prefixes, a deny pattern cannot be bypassed by a 
 
 `check_path` is skipped under `auto` and `yolo`. Otherwise path deny rules are checked first, then ask rules. The path is compared in its normalised workspace-relative forms (relative to the call's `cwd` when one is given), including physical aliases of the workspace root. A relative rule only screens paths inside the workspace; an absolute rule can match any path. In `readonly`, any write is then denied.
 
-The same rules apply to shell operands, so a `**/*.env` deny rule covers `read_file(".env")`, `ls` and `grep` on it, and `cat .env` alike.
+The same rules apply to shell operands, so a `**/*.env` deny rule covers `read_file(".env")`, `ls` and `grep` on it, and `cat .env` alike. A path attached to an option or key (`--file=.env`, `-a.env`, `if=.env`) is screened too.
 
 ## What happens to each decision
 
