@@ -12,7 +12,10 @@ A skill's ``allowed-tools`` stays advisory: an instruction to the model, not
 enforcement. ``garuda agent check`` reports ``skill.tool_not_granted`` when it
 names a tool the agent lacks. Project skills are project text and grant
 nothing. Each skill file is read once, bounded, without following a symlink,
-and must stay inside its source directory.
+and must stay inside its source directory. A file whose front matter is not
+a YAML mapping, or whose ``name`` is not a string, is skipped with a warning
+and listed in ``Selection.invalid``; ``garuda agent check`` reports it as
+``skill.invalid_frontmatter``.
 
 A legacy profile keeps exactly its old sources: project directories and its
 ``skills_dirs``.
@@ -27,7 +30,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from garuda.config_sources import record_source
-from garuda.skills.loader import Skill, _parse_allowed_tools
+from garuda.skills.loader import Skill, SkillFormatError, skill_from_text
 
 logger = logging.getLogger(__name__)
 
@@ -42,6 +45,7 @@ class Selection:
     sources: dict[str, str] = field(default_factory=dict)  # name -> source
     shadowed: list[dict] = field(default_factory=list)
     unknown: list[str] = field(default_factory=list)
+    invalid: list[dict] = field(default_factory=list)  # {path, source, reason}
 
 
 def user_skills_dir() -> Path:
@@ -99,26 +103,30 @@ def _read(path: Path, root: Path) -> str | None:
     return data.decode("utf-8", errors="replace")
 
 
-def _load(path: Path, root: Path) -> Skill | None:
-    from garuda.agents.frontmatter import parse_frontmatter
-
+def _load(path: Path, root: Path, invalid: dict[str, str] | None = None) -> Skill | None:
+    """The skill at ``path``, or ``None`` when it is unreadable (``invalid`` gets why)."""
     text = _read(path, root)
     if text is None:
         return None
-    meta, body = parse_frontmatter(text)
-    return Skill(name=meta.get("name", path.parent.name), description=meta.get("description", ""),
-                 body=body, path=path, allowed_tools=_parse_allowed_tools(meta.get("allowed-tools")))
+    try:
+        return skill_from_text(text, path)
+    except SkillFormatError as exc:
+        logger.warning("skill %s has invalid front matter (%s); skipped", path, exc)
+        if invalid is not None:
+            invalid[str(path)] = str(exc)
+        return None
 
 
-def _discover(root: Path) -> list[Skill]:
+def _discover(root: Path, invalid: dict[str, str] | None = None) -> list[Skill]:
     if not root.is_dir():
         return []
-    found, seen = [], set()
+    found, seen, tried = [], set(), set()
     for pattern in ("SKILL.md", "skill.md", "**/SKILL.md", "**/skill.md"):
         for path in root.glob(pattern):
-            if path.is_symlink() or not path.is_file():
+            if path in tried or path.is_symlink() or not path.is_file():
                 continue
-            skill = _load(path, root)
+            tried.add(path)
+            skill = _load(path, root, invalid)
             if skill is not None and skill.name not in seen:
                 seen.add(skill.name)
                 found.append(skill)
@@ -134,7 +142,12 @@ def select(profile, workspace) -> Selection:
 
     winners: dict[str, Skill] = {}
     for source, directory in source_dirs(profile, workspace):
-        for skill in _discover(directory):
+        invalid: dict[str, str] = {}
+        found = _discover(directory, invalid)
+        known = {entry["path"] for entry in selection.invalid}
+        selection.invalid += [{"path": path, "source": source, "reason": reason}
+                              for path, reason in invalid.items() if path not in known]
+        for skill in found:
             if skill.name in winners:
                 selection.shadowed.append({"name": skill.name, "source": source,
                                            "path": str(skill.path),

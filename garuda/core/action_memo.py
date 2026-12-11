@@ -22,8 +22,9 @@ the tool stream is the only writer. A build or server started with
 ``bash_background`` keeps writing between calls, so *no* call has to intervene for
 a cached read to go stale — polling it with ``task_output`` is enough, and so is
 doing nothing at all. While any background task is live, filesystem reads are
-therefore executed rather than remembered. The buffer reads keep their cache;
-they answer from in-process state that a background process cannot reach.
+therefore executed rather than remembered. The id-keyed buffer reads keep their
+cache; they answer from in-process state that a background process cannot reach.
+``buffer_list`` is never cached: any spilled result adds a buffer to its answer.
 
 A raw ``bash("make build &")`` is the same hazard with none of the bookkeeping.
 Nothing reports when it finishes, so there is no count to decrement and no moment
@@ -59,13 +60,13 @@ WORKSPACE_READ_TOOLS = frozenset(
     }
 )
 
-# Read-only tools that answer from in-process state (the output buffer), which
-# nothing outside the tool stream can touch. Always safe to serve from cache.
+# Read-only tools that answer from in-process state (the output buffer), keyed
+# by a ``buffer_id`` whose stored content never changes. Always safe to serve
+# from cache. ``buffer_list`` is not one of them: see NON_MUTATING_TOOLS.
 BUFFER_READ_TOOLS = frozenset(
     {
         "buffer_grep",
         "buffer_slice",
-        "buffer_list",
         "buffer_query",
     }
 )
@@ -87,6 +88,11 @@ NON_MUTATING_TOOLS = CACHEABLE_TOOLS | frozenset(
         "web_fetch",
         "search_tool",
         "task_output",
+        # Never memoized: any oversized result (including a read-only tool's,
+        # the completion gate's feedback or an archived context) is spilled to
+        # a new buffer without passing through the memo, so a cached listing
+        # would go stale (#1019).
+        "buffer_list",
     }
 )
 
@@ -223,12 +229,19 @@ class ActionMemo:
         call: ToolCall,
         signature: str,
         in_context: Callable[[str, str], bool] | None = None,
+        *,
+        annotate: bool = True,
     ) -> ToolResult | None:
         """Return cached content with its bounded capture evidence, if eligible.
 
         ``in_context(tool_call_id, content)`` reports whether the earlier result
         is still present, in full, in the live window. When it is, the hit is a
         short pointer to it instead of a second copy of the same bytes.
+
+        ``annotate=False`` serves the cached body verbatim: no pointer, no
+        ``[cached]`` note, and the entry is left untouched, because the caller
+        (a call nested in a code cell) is a program that cannot read the
+        transcript and whose copy never enters it.
         """
         if call.name not in CACHEABLE_TOOLS:
             return None
@@ -250,6 +263,10 @@ class ActionMemo:
         self.hits += 1
         metadata = ({"artifact_capture": deepcopy(entry.artifact_capture)}
                     if entry.artifact_capture is not None else {})
+        if not annotate:
+            return ToolResult(
+                tool_call_id=call.id, content=entry.content, is_error=entry.is_error, metadata=metadata,
+            )
         delivered = entry.content if entry.delivered is None else entry.delivered
         if in_context is not None and entry.tool_call_id:
             try:

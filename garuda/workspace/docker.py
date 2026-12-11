@@ -72,6 +72,8 @@ class DockerWorkspace:
             "docker",
             "run",
             "-d",
+            # An init as PID 1 reaps orphaned background capture owners (#1020).
+            "--init",
             "--name",
             self._container_name,
             "-v",

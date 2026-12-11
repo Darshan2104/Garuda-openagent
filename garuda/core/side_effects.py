@@ -54,8 +54,8 @@ MAX_SWEEP_TARGETS = 24
 # than a guess reconstructed from the command text.
 #
 # A file, not stdout, for two reasons. A launch that does *not* redirect its
-# output holds the shell's pipe open, so the tool's captured stdout is lost to
-# the drain timeout — and that is exactly the launch that most needs sweeping.
+# output holds the shell's pipe open, so output it writes after the drain bound
+# is never captured — and that is exactly the launch that most needs sweeping.
 # And keeping the marker off stdout means the model's view of the command output
 # is byte-for-byte what the command produced. Under /tmp, like background task
 # logs, so it never shows up in a `git diff` of the workspace.
@@ -257,17 +257,63 @@ ps -Ao pid=,pgid= 2>/dev/null | while read -r p g; do
 done"""
 
 
-def _strip_background_markers(command: str) -> str:
-    """The command text without the shell syntax that detaches it."""
-    text = _TRAILING_AMP.sub("", command).strip()
-    text = _DETACHERS.sub("", text).strip()
-    return text
+# Shell operators that end one command and start the next.
+_SEPARATORS = frozenset({";", "&&", "||", "&"})
+# Leading words that run another program rather than being it.
+_WRAPPERS = frozenset({"sudo", "env", "time", "nice", "stdbuf", "exec", "nohup", "setsid"})
+# Text the shell would expand or glob, so argv will not contain it literally.
+_EXPANDED = re.compile(r"[$`*?\[{\n]|^~")
+# The metacharacters of POSIX ERE, which is what `pgrep -f` speaks. `re.escape`
+# also escapes space and `-`, whose escaped forms ERE leaves undefined.
+_ERE_SPECIAL = re.compile(r"([.\[\]{}()*+?^$|\\])")
 
 
-def _last_segment(command: str) -> str:
-    """The final pipeline stage — the part that is actually left running."""
-    parts = re.split(r"&&|\|\||;", command)
-    return parts[-1].strip() if parts else command.strip()
+def _ere_escape(text: str) -> str:
+    """``text`` as a literal for both POSIX ERE (``pgrep``) and Python ``re``."""
+    return _ERE_SPECIAL.sub(r"\\\1", text)
+
+
+def _launch_tokens(command: str) -> list[str]:
+    """The words of the command left running, split the way the shell would.
+
+    Quote-aware, so a `;` or `&&` inside a quoted argument does not cut the
+    command in the wrong place. Commands end at `;`, `&&`, `||`, `&` and an
+    unquoted newline. The launch is the last command sent to the background
+    with `&` — not whatever foreground command follows it (`... & echo started`)
+    — or, when nothing was, the last command.
+    """
+    try:
+        lexer = shlex.shlex(command, posix=True, punctuation_chars="();<>|&\n")
+        lexer.whitespace_split = True
+        lexer.whitespace = " \t\r"  # a newline ends a command, like `;`
+        tokens = list(lexer)
+    except ValueError:
+        # Unbalanced quotes: the shell would refuse it. Split on whitespace and
+        # operator runs, as the lexer does, so the segment choice below is the
+        # same; nothing is removed from inside a word (`/opt/nohup/srv`).
+        tokens = re.findall(r"[();<>|&\n]+|[^\s();<>|&]+", command)
+    segments: list[tuple[list[str], bool]] = [([], False)]
+    for token in tokens:
+        if not token.strip("();<>|&\n"):  # an operator: subshell parens are not argv
+            newline = "\n" in token
+            token = token.replace("(", "").replace(")", "").replace("\n", "")
+            if token in _SEPARATORS or (newline and not token):
+                segments[-1] = (segments[-1][0], token == "&")
+                segments.append(([], False))
+                continue
+            if not token:
+                continue
+        segments[-1][0].append(token)
+    candidates = [(words, bg) for words, bg in segments if words and words != ["disown"]]
+    backgrounded = [words for words, bg in candidates if bg]
+    if backgrounded:
+        return backgrounded[-1]
+    return candidates[-1][0] if candidates else []
+
+
+def _fd_number_before(token: str, command: str) -> bool:
+    """True when ``token`` is a file-descriptor prefix such as the 2 of ``2>&1``."""
+    return token.isdigit() and bool(re.search(rf"(?<![^\s;&|(]){token}[<>]", command))
 
 
 def is_backgrounding(command: str) -> bool:
@@ -280,8 +326,8 @@ def is_backgrounding(command: str) -> bool:
     )
 
 
-def process_pattern(command: str) -> str | None:
-    """A ``pgrep -f`` pattern matching just this launch, or None if too vague.
+def _launch_words(command: str) -> list[str] | None:
+    """The literal argv prefix of the launch, or None if too vague to sweep on.
 
     A fallback, not the primary handle. Reconstructing a pattern from the command
     text assumes the process's argv still resembles what was typed, and it often
@@ -291,28 +337,60 @@ def process_pattern(command: str) -> str | None:
     sweep reports a clean workspace. Process groups are exact; this is for
     launches that leave the group (``nohup``, ``setsid``, daemonisers).
 
+    The words are the literal start of the argv — flags included, since a
+    pattern that skips ``-m`` in ``python3 -m http.server`` can never match —
+    cut before the first redirection, pipe or word the shell
+    would expand.
+
     Deliberately conservative. The pattern must name a concrete program *and* at
     least one argument, because sweeping on a bare interpreter name would kill
     unrelated processes — including, in a local workspace, the agent's own.
     """
-    text = _strip_background_markers(_last_segment(command))
-    if not text:
-        return None
-    try:
-        tokens = shlex.split(text)
-    except ValueError:
-        tokens = text.split()
-    tokens = [t for t in tokens if not re.match(r"^\w+=", t)]
-    while tokens and tokens[0] in ("sudo", "env", "time", "nice", "stdbuf", "exec"):
+    tokens = [t for t in _launch_tokens(command) if not re.match(r"^\w+=", t)]
+    while tokens and tokens[0] in _WRAPPERS:
         tokens = tokens[1:]
-    if len(tokens) < 2:
+        while tokens and tokens[0].startswith("-"):
+            tokens = tokens[1:]
+    kept: list[str] = []
+    for token in tokens:
+        if not token.strip("<>|&"):  # redirection or pipe
+            if kept and _fd_number_before(kept[-1], command):
+                kept.pop()
+            break
+        if _EXPANDED.search(token):
+            break
+        kept.append(token)
+    if len(kept) < 2:
         return None
-    program = tokens[0].rsplit("/", 1)[-1]
     # Require a distinguishing argument, e.g. the script path.
-    argument = next((t for t in tokens[1:] if not t.startswith("-")), None)
-    if not argument:
+    if all(t.startswith("-") for t in kept[1:]):
         return None
-    return f"{program} {argument}"
+    return [kept[0].rsplit("/", 1)[-1], *kept[1:]]
+
+
+def process_pattern(command: str) -> str | None:
+    """A ``pgrep -f`` pattern matching just this launch, or None if too vague.
+
+    The words of :func:`_launch_words`, each escaped for POSIX ERE and joined
+    with single spaces, so the pattern asserts exactly the adjacency argv has.
+    """
+    words = _launch_words(command)
+    return " ".join(_ere_escape(w) for w in words) if words else None
+
+
+def process_label(command: str) -> str | None:
+    """The words :func:`process_pattern` matches, as command text a person reads.
+
+    Reports show this, never the escaped pattern (``http.server``, not
+    ``http\\.server``).
+    """
+    words = _launch_words(command)
+    return shlex.join(words) if words else None
+
+
+def _label(entry: dict[str, Any]) -> str | None:
+    """What reports show for a launch: its command words, not the regex."""
+    return entry.get("label", entry.get("pattern"))
 
 
 @dataclass
@@ -369,7 +447,12 @@ class SideEffectLedger:
             return
         self._seen_patterns.add(key)
         self.processes.append(
-            {"command": command.strip()[:300], "pattern": pattern, "pgid": pgid}
+            {
+                "command": command.strip()[:300],
+                "pattern": pattern,
+                "label": process_label(command),
+                "pgid": pgid,
+            }
         )
 
     @staticmethod
@@ -399,10 +482,10 @@ class SideEffectLedger:
         return {
             "files_written": sorted(self.files_written),
             "processes_started": [p["command"] for p in self.processes],
-            "processes_killed": [s["pattern"] for s in self.swept if s.get("killed")],
+            "processes_killed": [_label(s) for s in self.swept if s.get("killed")],
             # Signalled and still alive at the last probe. Kept separate from
             # `processes_killed` so "we tried" is never read as "it is gone".
-            "processes_surviving": [s["pattern"] for s in self.swept if s.get("survivors")],
+            "processes_surviving": [_label(s) for s in self.swept if s.get("survivors")],
             "listeners_after": self.listeners_after,
         }
 
@@ -416,9 +499,13 @@ class SideEffectLedger:
                 state = "STILL RUNNING after TERM and KILL"
             elif entry.get("killed"):
                 state = "terminated"
+            elif entry.get("error"):
+                state = "not checked (the sweep failed)"
             else:
-                state = "already stopped"
-            lines.append(f"  - {state}: {entry['pattern']}  (from `{entry['command']}`)")
+                # No probe ever saw it. It may have exited, or it may be running
+                # under an argv the pattern cannot match: never claim "stopped".
+                state = "not found (no matching process seen; it may have exited)"
+            lines.append(f"  - {state}: {_label(entry)}  (from `{entry['command']}`)")
         lines.append(
             "  Verification below runs against the workspace in this state — the state "
             "anyone inspecting it after you would see. If the task needs a process running, "

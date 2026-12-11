@@ -48,6 +48,9 @@ steered.
   the launch no call is refused, since the service may still be coming up.
 * Live background work (``bash_background`` or a raw ``cmd &``): blocking is
   suspended, since something outside the tool stream may change the outcome.
+  Failures are still counted meanwhile (steered with the wait note, not the
+  "will be blocked" one), and when the work ends or the detached window closes
+  every recorded failure is re-armed, as after a workspace change below.
 * A call whose outcome changes: a different error starts the count again.
 * A call that succeeds: its fingerprint is forgotten. Successful identical reads
   are never blocked — only a recorded failure can be.
@@ -112,6 +115,19 @@ REPEAT_POLL_NOTE = (
     "one `task_output` call with `wait_seconds` (and `until` for the line you expect). "
     "If it still fails after a generous wait, look for the cause (logs, the process "
     "state, the configuration) instead of checking again."
+)
+
+# For a call that does not itself wait on anything, failing while background work
+# runs (or soon after a detached launch): that work may still change its result,
+# so it is not refused yet, but only one attempt is left once the work ends.
+REPEAT_SUSPENDED_NOTE = (
+    "[repeated failure] {label} has now failed {count} times with the same result "
+    "(first at turn {first_turn}):\n  {error}\n"
+    "Background work is still running and may change this, so it is not refused for now. "
+    "Instead of retrying each turn, wait for that work once: one `task_output` call with "
+    "`wait_seconds` (and `until` for the line you expect). When the work has ended this "
+    "call runs once more; if it then fails the same way, identical attempts after that "
+    "are refused without being executed."
 )
 
 REPEAT_BLOCKED_MESSAGE = (
@@ -408,6 +424,8 @@ class RepeatFailureGuard:
     stop_requested: bool = False
     _failures: dict[str, _Failure] = field(default_factory=dict)
     _detached_at: float | None = None
+    # Set while blocking is suspended; its end re-arms every recorded failure.
+    _volatile_seen: bool = False
 
     # -- before execution -----------------------------------------------------
 
@@ -423,10 +441,9 @@ class RepeatFailureGuard:
             return None
         if entry.time_dependent or (cell is not None and entry.cell == cell):
             return None
-        if self.volatile is not None and self.volatile():
+        if self._settle_volatility():
             return None
-        if (self._detached_at is not None
-                and self.clock() - self._detached_at < DETACHED_WINDOW_S):
+        if entry.rearmed:  # the suspension just ended: one more real attempt
             return None
         entry.blocked += 1
         self.blocked_total += 1
@@ -460,6 +477,7 @@ class RepeatFailureGuard:
             return
         if launches_detached(call):
             self._detached_at = self.clock()
+        suspended = self._settle_volatility()
         # Access can be granted out of band; the action memo re-evaluates these on
         # every attempt for the same reason, so they never lead to a refusal.
         if metadata.get("permission_denied") is True:
@@ -468,13 +486,7 @@ class RepeatFailureGuard:
         if not result.is_error:
             self._failures.pop(key, None)
             if may_mutate(call):
-                # The workspace may have changed: every recorded failure gets one
-                # more real attempt, the blocks so far no longer count to a stop,
-                # and a stop requested earlier in this response is cancelled.
-                for entry in self._failures.values():
-                    entry.rearmed = True
-                self.blocked_total = 0
-                self.stop_requested = False
+                self._rearm_all()
             return
         entry = self._failures.get(key)
         # "[unchanged] Identical ..." is the action memo's pointer to an earlier,
@@ -494,8 +506,11 @@ class RepeatFailureGuard:
         entry.time_dependent = entry.time_dependent or depends_on_time(call, result)
         entry.count += 1
         if self.steer_after > 0 and entry.count == self.steer_after:
-            if entry.time_dependent:
-                note = REPEAT_POLL_NOTE.format(
+            # While background work runs nothing is refused, so the note must
+            # not claim nothing has changed or that repeats will be blocked.
+            if entry.time_dependent or suspended:
+                template = REPEAT_POLL_NOTE if entry.time_dependent else REPEAT_SUSPENDED_NOTE
+                note = template.format(
                     label=entry.label, count=entry.count, first_turn=entry.first_turn,
                     error=entry.error)
             else:
@@ -506,6 +521,37 @@ class RepeatFailureGuard:
             if self.queue is not None:
                 self.queue(note)
             self._event("steer", call, entry)
+
+    def _suspended(self) -> bool:
+        """Whether background work or a recent detached launch may change outcomes."""
+        if self.volatile is not None and self.volatile():
+            return True
+        return (self._detached_at is not None
+                and self.clock() - self._detached_at < DETACHED_WINDOW_S)
+
+    def _settle_volatility(self) -> bool:
+        """Whether blocking is suspended now; re-arm everything when it has just ended.
+
+        The end of background work (or of the detached-launch window) is a
+        workspace change the guard sees no call for, so failures counted during
+        it each get one more real attempt, as after a successful mutating call.
+        """
+        if self._suspended():
+            self._volatile_seen = True
+            return True
+        if self._volatile_seen:
+            self._volatile_seen = False
+            self._rearm_all()
+        return False
+
+    def _rearm_all(self) -> None:
+        # The workspace may have changed: every recorded failure gets one more
+        # real attempt, the blocks so far no longer count to a stop, and a stop
+        # requested earlier in this response is cancelled.
+        for entry in self._failures.values():
+            entry.rearmed = True
+        self.blocked_total = 0
+        self.stop_requested = False
 
     def failure_count(self, call: ToolCall) -> int:
         entry = self._failures.get(fingerprint(call))

@@ -1119,6 +1119,10 @@ garuda runtime handoff --session latest --to claude --confirm
 | `--workspace DIR` | Workspace root (default: the session's recorded workspace) |
 | `--confirm` | Execute the handoff transaction; without it only a preview prints |
 
+A session whose `meta.json` is missing, not valid JSON or not a session record
+refuses with `Error: session.unreadable: ...` on stderr and exit 2, here and in
+`runtime recover` and `runtime reclaim`.
+
 ### `garuda runtime resume`
 
 Resume a native session through the normal run lifecycle (API key needed); a
@@ -1155,6 +1159,10 @@ garuda runtime recover --session 3f2a9c1e --json
 | `--session S` | Session id (required) |
 | `--json` | JSON report |
 
+A recovery refusal (`Error: recovery refused: ...`, exit 1) prints on stderr,
+so `--json` stdout is the report or empty. A missing or damaged `meta.json`
+refuses with `session.unreadable` (exit 2).
+
 ### `garuda runtime reclaim`
 
 Return an `external` (handed-off) session to native once its target is proven
@@ -1167,6 +1175,9 @@ garuda runtime reclaim --session 3f2a9c1e
 | Flag | Use |
 |---|---|
 | `--session S` | Session id (required) |
+
+A refusal (`Error: reclaim refused: ...`, exit 1) prints on stderr; a missing or
+damaged `meta.json` refuses with `session.unreadable` (exit 2).
 
 ### `garuda runtime support`
 

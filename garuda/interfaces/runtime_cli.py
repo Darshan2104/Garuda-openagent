@@ -371,6 +371,38 @@ def _require_external_target(catalog, target_id: str):
     return resolved
 
 
+def session_record_refusal(store, session_id: str) -> str | None:
+    """A one-line ``session.unreadable`` refusal, or None when the record loads.
+
+    ``runtime recover|reclaim|handoff`` need the session's ``meta.json`` as a
+    unified session record; a torn, missing or non-record file is refused here
+    so the user gets one line instead of a traceback (#1037).
+    """
+    from garuda.runtime.session import UnifiedSessionError
+    from garuda.runtime.strict_store import StorageError
+
+    try:
+        meta = store.load_meta(session_id)
+        if not isinstance(meta, dict):
+            reason = "meta.json is not a session record"
+        else:
+            store.load_unified(session_id)
+            return None
+    except FileNotFoundError:
+        reason = "meta.json is missing"
+    except json.JSONDecodeError:
+        reason = "meta.json is not valid JSON"
+    except (OSError, ValueError, UnifiedSessionError, StorageError) as exc:
+        reason = str(exc) or type(exc).__name__
+    return unreadable_session_line(session_id, reason)
+
+
+def unreadable_session_line(session_id: str, reason: object) -> str:
+    """The single ``Error: session.unreadable: ...`` line for a damaged record."""
+    reason = " ".join(str(reason).split()) or "unknown error"
+    return f"Error: session.unreadable: session {session_id} metadata is unreadable ({reason})"
+
+
 def cmd_handoff_preview(
     store, session_id: str, target_id: str, *, workspace: str | None = None, catalog=None
 ) -> str:

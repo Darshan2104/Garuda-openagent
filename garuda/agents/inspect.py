@@ -335,6 +335,10 @@ def check(target: str, workspace) -> list[Diagnostic]:
     from garuda.skills.sources import select, tool_gaps
 
     selection = select(profile, workspace)
+    for bad in selection.invalid:
+        out.append(diagnostic("skill.invalid_frontmatter",
+                              f"skill {bad['path']} has invalid front matter ({bad['reason']}); "
+                              "skipped", level="warning", file=bad["path"]))
     for name, missing in tool_gaps(selection.skills, profile.tools):
         out.append(diagnostic("skill.tool_not_granted",
                               f"skill {name} names {', '.join(missing)}, which this agent lacks "

@@ -430,6 +430,40 @@ def test_corpus_true_negative_is_left_alone(text):
     assert redact_text(text) == (text, [])
 
 
+@pytest.mark.parametrize("text", [
+    "redis://:s3cr3tP4ssw0rd@redis.internal:6379/0",
+    "REDIS_URL=redis://:s3cr3tP4ssw0rd@redis.internal:6379/0",
+    "celery broker: amqp://:s3cr3tP4ssw0rd@mq.internal:5672//",
+    "rediss://:s3cr3tP4ssw0rd@cache.example.com:6380",
+    "postgres://admin:s3cr3tP4ssw0rd@db.internal/app",
+])
+def test_url_credential_with_empty_username_is_redacted(text):
+    """`scheme://:password@host` is the usual Redis/AMQP form (#1012)."""
+    cleaned, findings = redact_text(text)
+    assert "s3cr3tP4ssw0rd" not in cleaned
+    assert "[REDACTED:url-credential]" in cleaned
+    assert [f.kind for f in findings] == ["url-credential"]
+
+
+@pytest.mark.parametrize("text", [
+    "http://localhost:8080/x",
+    "git@github.com:org/repo.git",
+    "http://host:8080/a@b",
+])
+def test_url_without_credentials_is_left_alone(text):
+    assert redact_text(text) == (text, [])
+
+
+def test_pack_with_password_only_url_is_redacted_and_unsafe():
+    body = "celery broker: amqp://:s3cr3tP4ssw0rd@mq.internal:5672//"
+    _, cleaned, findings = redact_pack({}, body)
+    assert "s3cr3tP4ssw0rd" not in cleaned
+    assert [f.kind for f in findings] == ["url-credential"]
+    result = validate_pack({}, body)
+    assert result.valid is False
+    assert any("url-credential" in error for error in result.errors)
+
+
 def test_rejected_match_keeps_the_rest_of_the_line():
     cleaned, findings = redact_text("Verification: tests pass: 3 passed; DB_PASSWORD=hunter2hunter2")
     assert cleaned == "Verification: tests pass: 3 passed; [REDACTED:credential]"

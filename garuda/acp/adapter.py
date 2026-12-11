@@ -1329,24 +1329,34 @@ class AcpRuntime:
             return
         for request_id, _options, _action in pending.values():
             try:
-                await self._process.respond(
-                    request_id, result={"outcome": {"outcome": "cancelled"}}
+                # Bounded like `_notify_cancel`: an agent that stopped reading
+                # stdin must not hang cancellation here (#1031).
+                await asyncio.wait_for(
+                    self._process.respond(
+                        request_id, result={"outcome": {"outcome": "cancelled"}}
+                    ),
+                    2,
                 )
+            except TimeoutError:
+                return  # The transport is stuck; the rest cannot drain either.
             except AcpError:
                 pass
 
-    async def _notify_cancel(self) -> None:
-        """Best effort `session/cancel` for a turn Garuda abandons (#701).
+    async def _notify_cancel(self) -> bool:
+        """Best effort, bounded `session/cancel` for a turn Garuda abandons
+        (#701, #1031). True when the notice was written to the agent.
 
-        The process is reaped next whatever happens here, so a stuck or
-        closed transport is logged, never raised.
+        A stuck or closed transport is logged, never raised; the caller
+        reaps the process when the notice could not be delivered.
         """
         if self._process is None or not self._process.is_running:
-            return
+            return False
         try:
             await asyncio.wait_for(self._process.session_cancel(self._agent_session_id or ""), 2)
         except Exception:
-            logger.debug("session/cancel for a timed-out turn was not delivered", exc_info=True)
+            logger.debug("session/cancel was not delivered", exc_info=True)
+            return False
+        return True
 
     async def _close_process(self) -> None:
         # No interactive answerer outlives the process it would answer.
@@ -1450,8 +1460,19 @@ class AcpRuntime:
         # responsible for the idempotent group-cleanup receipt. Do not turn the
         # caller's cancellation into a protocol failure merely because the
         # already-closed transport cannot accept session/cancel.
-        if self._process is not None and self._process.is_running:
-            await self._process.session_cancel(self._agent_session_id or "")
+        # The notice is best effort and bounded (#1031): an agent that stopped
+        # reading stdin would otherwise block the drain forever. Failing the
+        # pending call alone cannot end such a turn, because the in-flight
+        # prompt is itself stuck writing to stdin, so reap the process group;
+        # closing the pipe is what releases the prompt.
+        delivered = await self._notify_cancel()
+        if (
+            not delivered
+            and self._state is LifecycleState.RUNNING
+            and self._process is not None
+            and self._process.is_running
+        ):
+            await self._close_process()
         if self._state is not LifecycleState.RUNNING:
             # While RUNNING the in-flight prompt owns the transition to
             # CLOSED; notifying above is what unblocks it.

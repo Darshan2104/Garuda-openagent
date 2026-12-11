@@ -160,6 +160,11 @@ the no-argument-call behavior. The parallel runner reclassifies calls
 after hooks; a batch containing a rewritten mutation runs sequentially.
 Stateless local cancellation settles readers and retains cleanup failures as the
 original cancellation's cause rather than replacing the cancellation outcome.
+Stateless local execution returns when the shell exits, not when its pipes reach
+EOF: a background process that kept stdout/stderr (`server &` without a redirect)
+costs at most the 5 s drain bound, keeps the output already read, and is left
+running for the launch record and pre-completion sweep. Only a real timeout kills
+the process group.
 Persistent-shell cancellation signals the live process group while holding the
 command lock, reaps the shell, closes its pipes and discards the interrupted
 frame. The next call starts a new shell.

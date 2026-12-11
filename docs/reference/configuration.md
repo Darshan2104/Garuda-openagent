@@ -150,7 +150,7 @@ the project defines may not set `fallback`, `consult` or a non-empty
 | `roles.<name>.fallback[].model_id` | string | the harness's own default | an exact model id | The fallback entry's model; must be in that harness's `allowed_models` when set. |
 | `roles.<name>.consult` | list of names | none | other role names, no duplicates | *Native loop only* in practice: the roles this role may ask one question each through the `consult` tool. External askers are not offered the tool today (`consult.transport_unsupported`), and flow steps attach no consult host. A role cannot consult itself, and every name must be a role. User-only: a project may keep a subset. |
 | `roles.<name>.approvals` | mapping | none | `allow` | *ACP only.* Approval settings for unattended flow steps of this role. |
-| `roles.<name>.approvals.allow` | list of strings | required when `approvals` is set | at most 32 distinct shell-glob patterns, each at most 200 characters, starting with a literal program name, with no semicolon, ampersand, pipe, backtick, dollar sign, `>`, `<`, backslash or line break | Shell commands an editing flow step of this role may run without a person. `[]` allows nothing. User-only: a project may repeat a subset of your patterns or `[]`. Never used by no-edits or read-only steps, parallel groups or `garuda run`. |
+| `roles.<name>.approvals.allow` | list of strings | required when `approvals` is set | at most 32 distinct shell-glob patterns, each at most 200 characters, starting with a literal program name, with no semicolon, ampersand, pipe, backtick, dollar sign, `>`, `<`, parenthesis, backslash or line break | Shell commands an editing flow step of this role may run without a person. `[]` allows nothing. User-only: a project may repeat a subset of your patterns or `[]`. Never used by no-edits or read-only steps, parallel groups or `garuda run`. |
 
 ```yaml
 version: 1
@@ -407,8 +407,9 @@ See [Check time limits](../workflows/checked-flows.md#check-time-limits).
 ## consults
 
 Limits for consults (one role asking another a question mid-task). At every
-layer the smaller value wins: a project value can only lower yours, and a
-higher one is ignored rather than refused. The whole section is *Native loop
+layer the smaller value wins: a project value can only lower yours (or the
+default below when you set none), and a higher one is ignored rather than
+refused. The whole section is *Native loop
 only* in practice, since only native askers are offered the `consult` tool
 today.
 

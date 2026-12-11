@@ -2,6 +2,7 @@
 command timeouts that keep their partial output."""
 
 import asyncio
+import contextlib
 import os
 import shutil
 import signal
@@ -420,3 +421,96 @@ async def test_docker_command_exiting_124_by_itself_is_not_a_timeout(tmp_path, m
     monkeypatch.setenv("CODE", "124")
     unbounded = await env.execute("whatever", timeout=None)
     assert unbounded.exit_code == 124 and not unbounded.truncated
+
+
+# --- zombie capture owners (#1020) -----------------------------------------
+
+# A parent that never waits: the capture monitor it starts stays an unreaped
+# zombie after it ends, as under a container PID 1 that does not reap.
+_NON_REAPING_PARENT = r"""import json, os, subprocess, sys, time
+directory = os.open(sys.argv[1], os.O_RDONLY | os.O_DIRECTORY)
+fd = os.open('task.log', os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=directory)
+child = subprocess.Popen([sys.executable, '-u', '-c', sys.argv[3], sys.argv[2], 'task.log.complete',
+                          str(directory)], stdout=fd, stderr=subprocess.STDOUT,
+                         stdin=subprocess.DEVNULL, start_new_session=True, pass_fds=(directory,))
+d, l = os.fstat(directory), os.fstat(fd)
+print(json.dumps({'pid': child.pid, 'binding': [[d.st_dev, d.st_ino], [l.st_dev, l.st_ino]]}), flush=True)
+time.sleep(120)
+"""
+
+
+def _proc_state(pid: int) -> str:
+    try:
+        raw = Path(f"/proc/{pid}/stat").read_text()
+    except FileNotFoundError:
+        return ""
+    return raw[raw.rfind(")") + 2]
+
+
+def _probe(pid: int, log: Path, binding) -> str:
+    import json
+    import subprocess
+
+    out = subprocess.run(
+        [sys.executable, "-c", background._CAPTURE_READ, str(pid), str(log), "4096",
+         str(background.MAX_OUTPUT_BYTES), json.dumps(binding)],
+        capture_output=True, check=True, timeout=30)
+    return out.stdout.decode().splitlines()[0]
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="needs /proc")
+@pytest.mark.parametrize("command, expected", [
+    ("echo build-finished", "EXITED"),
+    # The receipt exists and the owner is a zombie, but a group mate with
+    # redirected output still runs: the receipt alone is not trusted.
+    ("sleep 30 >/dev/null 2>&1 &", "RUNNING"),
+])
+def test_probe_ignores_an_unreaped_zombie_capture_owner(tmp_path, command, expected):
+    import json
+    import subprocess
+
+    parent = subprocess.Popen(
+        [sys.executable, "-c", _NON_REAPING_PARENT, str(tmp_path), command, background._CAPTURE_MONITOR],
+        stdout=subprocess.PIPE)
+    pid = None
+    try:
+        launch = json.loads(parent.stdout.readline())
+        pid = launch["pid"]
+        deadline = time.monotonic() + 15
+        while not ((tmp_path / "task.log.complete").exists() and _proc_state(pid) == "Z"):
+            assert time.monotonic() < deadline, "capture owner did not become a zombie"
+            time.sleep(0.05)
+        assert _probe(pid, tmp_path / "task.log", launch["binding"]) == expected
+    finally:
+        if pid is not None:
+            with contextlib.suppress(OSError):
+                os.killpg(pid, signal.SIGKILL)
+        parent.kill()
+        parent.wait()
+
+
+@pytest.mark.parametrize("module, cls", [
+    ("garuda.workspace.docker", "DockerWorkspace"),
+    ("garuda.workspace.remote", "RemoteWorkspace"),
+])
+async def test_owned_containers_start_with_an_init(tmp_path, monkeypatch, module, cls):
+    import importlib
+
+    seen: list[tuple] = []
+
+    class _Done(Exception):
+        pass
+
+    async def fake_exec(*argv, **kwargs):
+        seen.append(argv)
+        raise _Done
+
+    mod = importlib.import_module(module)
+    monkeypatch.setattr(mod.asyncio, "create_subprocess_exec", fake_exec)
+    monkeypatch.setattr("garuda.workspace.executors.record_executor", lambda *a, **k: None)
+    workspace = getattr(mod, cls)(tmp_path)
+    with pytest.raises(_Done):
+        await workspace.start()
+    argv = seen[-1]
+    assert "--init" in argv
+    assert argv.index("--init") < argv.index("sleep")

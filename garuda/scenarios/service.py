@@ -53,6 +53,21 @@ def _independence_remedies(target: str) -> list[dict]:
     ]
 
 
+def _step_uses(flow: dict | None, role: str) -> list[bool]:
+    """One no-edits flag per step that launches ``role``, as the engine decides
+    confinement: a role or parallel step takes the step's write policy; a
+    delegate session is never confined."""
+    uses = []
+    for step in (flow or {}).get("steps", []):
+        no_edits = step.get("write_policy") == "no-edits"
+        if "delegate" in step:
+            members = [step["delegate"].get(key) for key in ("lead", "worker", "citer")]
+            uses += [False] * members.count(role)
+        else:
+            uses += [no_edits] * list(step.get("parallel") or (step.get("role"),)).count(role)
+    return uses
+
+
 def readiness(context: LaunchContext, *, starter_id: str, owned: bool = False) -> dict:
     """Configured prerequisites, with separately labelled unprobed runtime facts."""
     diagnostics, blockers, unchecked, evidence = [], [], [], {}
@@ -69,10 +84,12 @@ def readiness(context: LaunchContext, *, starter_id: str, owned: bool = False) -
             row["availability"] = "in-process"
         else:
             run_no_edits = bool(context.kind == "run" and entry.launch.get("no_edits"))
-            step_no_edits = any(step.get("role") == name and step.get("write_policy") == "no-edits"
-                                for step in (context.flow or {}).get("steps", []))
-            confined = acp_permission(plan, no_edits=run_no_edits or step_no_edits) == "readonly"
-            row["availability"] = ("image runtime; not checked" if confined else
+            # Confinement is decided per step, as the engine does: a role with
+            # both a confined and an unconfined step needs the image and the host CLI.
+            uses = _step_uses(context.flow, name) or [False]
+            modes = {acp_permission(plan, no_edits=run_no_edits or no_edits) == "readonly" for no_edits in uses}
+            confined, needs_host = True in modes, False in modes
+            row["availability"] = ("image runtime; not checked" if not needs_host else
                                    "present" if manifest.command and shutil.which(manifest.command[0]) else "missing")
             if row["availability"] == "missing" and not (owned and name in context.fallback_plans):
                 blockers.append("harness.cli_missing")
@@ -112,7 +129,7 @@ def readiness(context: LaunchContext, *, starter_id: str, owned: bool = False) -
                                            f"Run `garuda doctor --runtime {plan.runtime_id}` for an explicit check.", level="info"))
         evidence[name] = row
 
-    for step in (context.flow or {}).get("steps", []):
+    for step in gy.effective_flow_steps(context.flow or {"steps": []}):  # ids are optional
         plan = context.role_plans.get(step.get("role"))
         if plan is None or plan.kind != "acp" or step.get("write_policy") != "no-edits":
             continue
