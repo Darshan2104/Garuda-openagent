@@ -188,7 +188,7 @@ Generated context carries redacted evidence: a check such as
 `handoff.md`. Failure summaries receive the same treatment, including
 `AWS_SECRET_ACCESS_KEY`/`HF_TOKEN` assignments and standalone `hf_`/`sk-ant-`
 tokens. An unquoted value is redacted whole, including `=`, `,` or `;` inside
-it (`DB_PASSWORD=Xy7=Qr9t`), a `password:` value up to the end of its line,
+it (`DB_PASSWORD=FAKE7=Qr9t`), a `password:` value up to the end of its line,
 and the password in `curl -u user:password` (the user name stays). A redaction
 note records the transformation. Unknown secret formats can
 still escape pattern matching; keep credentials out of commands and evidence.
