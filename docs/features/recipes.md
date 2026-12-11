@@ -88,8 +88,9 @@ same workspace in the middle of it.
 | `--agents-dir DIR` | Where to find agent definitions |
 | `--mcp-config PATH` | An explicit MCP configuration |
 
-Exit codes: `0` when the last step succeeded, `1` when a step failed (or a
-`--param` is malformed), `2` when the recipe was refused before any step ran.
+Exit codes: `0` when the last step succeeded, `1` when a step failed, `2` when
+the recipe was refused before any step ran (including a `--param` that is not
+`KEY=VALUE`).
 
 ## Errors
 

@@ -340,8 +340,8 @@ garuda sessions --limit 5
 | `--limit N` | Most recent sessions to list; an integer ≥ 1 (default `20`); `0`, a negative or a non-integer value is a usage error (exit 2). The JSON-RPC `sessions` method answers `-32602` for the same input |
 | `--json` | The shared read model the dashboard serves, with `unreadable_sessions: {"count", "ids"}` |
 
-A session whose record is damaged (a `meta.json` that is not a JSON object, an
-unreadable file, a field the row cannot be built from) is left out, as the
+A session whose record is damaged (a `meta.json` that is not a JSON object or
+has no `session_id`, an unreadable file, a field the row cannot be built from) is left out, as the
 dashboard leaves it out; the table says on stderr how many were left out and
 names them.
 
@@ -775,13 +775,14 @@ copy into your file.
 ```bash
 garuda config show
 garuda config show --flow plan-build-review
+garuda config show --flow pair --json
 ```
 
 | Flag | Use |
 |---|---|
 | `--workspace DIR` | Project (default `.`) |
 | `--flow NAME` | Print one flow (packaged or yours); an unknown one refuses with `flow.unknown` |
-| `--json` | `config`, `provenance` (key to source) and `withheld` (project keys left out until trusted); `config` is `null` without a `garuda.yaml` |
+| `--json` | `config`, `provenance` (key to source) and `withheld` (project keys left out until trusted); `config` is `null` without a `garuda.yaml`. With `--flow NAME`: `name`, `source`, `roles` and the `flow` definition |
 
 ### `garuda config check`
 
@@ -951,7 +952,7 @@ garuda agent new careful-coder --from garuda/build --project
 | Flag | Use |
 |---|---|
 | `NAME` | New agent name |
-| `--from AGENT` | Agent to extend (default `garuda/build`) |
+| `--from AGENT` | Agent to extend (default `garuda/build`); one that does not resolve refuses with `agent.not_found` (exit 2) and writes nothing |
 | `--project` | Write into this project's `.agent/agents` instead of your agents directory |
 | `--workspace DIR` | Project (default `.`) |
 
