@@ -258,6 +258,7 @@ is configured (`notify.configured` or `notify.off`), naming sinks only.
 | `flow.stopped` | The flow stopped or failed, or was interrupted (Ctrl-C, SIGTERM). | The stop code, for example `flow.step_failed` or `flow.interrupted` |
 | `flow.quarantined` | The flow was quarantined (a cleanup or evidence it could not prove). | The stop code, when one was recorded |
 | `flow.quota_wait` | A step hit its usage limit and the flow paused until the reset. | `flow.quota_wait` |
+| `flow.infra_wait` | A step of a flow with `infra_wait: true` failed on a network, provider or harness-crash error and the flow paused for its backoff (or its wait budget ran out). | `flow.infra_wait` |
 | `flow.approval_parked` | A flow step parked an approval and waits for an answer. | none |
 
 Every payload is the same JSON, built from identifiers only. It never carries
@@ -284,8 +285,8 @@ How it behaves:
   same as without notify.
 - **Same everywhere.** `flow run`, `flow resume`, checked (`--check`) flows and
   dashboard-started flows all notify, because they share one flow engine.
-- **Waiting for a person.** Stop codes that mean the flow waits (today only
-  `flow.quota_wait`) are sent as their own event instead of `flow.stopped`; a
+- **Waiting for a person.** Stop codes that mean the flow waits
+  (`flow.quota_wait` and `flow.infra_wait`) are sent as their own event instead of `flow.stopped`; a
   later waiting stop is added to that list (`WAITING_STOPS` in
   `garuda/flows/notify.py`) and nothing else changes.
 

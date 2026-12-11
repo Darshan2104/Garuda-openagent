@@ -2389,6 +2389,13 @@ def run_flow(args) -> int:
     terminated: list[bool] = []
 
     def quota_waiting(pause) -> None:
+        if getattr(pause, "kind", None) == "infra":
+            # A flow with infra_wait waits out a network, provider or harness failure (#1051).
+            print(f"[garuda] {pause.step} (attempt {pause.attempt}): infrastructure failure; "
+                  f"this process waits {pause.delay_sec}s (wait {pause.n}) and then runs the "
+                  "step again. If it stops, `garuda flow resume "
+                  f"{pause.flow_session}` continues it.", file=sys.stderr, flush=True)
+            return
         # A checked flow waits out its Claude usage limit in this process.
         from garuda.acp.protocol import reset_time_text
 

@@ -226,9 +226,10 @@ may not be shorter than the flow's `silence_min`).
 | Key | Type | Default | Allowed values | Notes |
 |---|---|---|---|---|
 | `flows` | mapping | none | flow name to flow | Flows for `garuda flow run NAME`. |
-| `flows.<name>` | mapping | none | `steps`, `description`, `limits`, `long_run`, `isolation` | One flow; a later layer's flow of the same name replaces it whole. |
+| `flows.<name>` | mapping | none | `steps`, `description`, `limits`, `long_run`, `isolation`, `infra_wait` | One flow; a later layer's flow of the same name replaces it whole. |
 | `flows.<name>.description` | string | none | non-empty text | Shown in flow listings and on the dashboard. |
 | `flows.<name>.isolation` | string | `shared` | `shared`, `worktree` | `worktree` runs the flow in its own Git worktree from your checkout's `HEAD`. `garuda flow run NAME --isolation MODE` overrides it for one run; dashboard starts refuse `worktree` (`flow.isolation_unsupported`). Leaving the key out keeps the flow's definition digest. |
+| `flows.<name>.infra_wait` | boolean | `false` | `true`, `false` | `true` makes a step whose session failed on a network, provider or harness-crash error stop with the resumable `flow.infra_wait` instead of `flow.step_failed`; the `garuda flow run` or `garuda flow resume` process waits a bounded backoff (30 s, 2, 5, 10, then 15 min, at most 1 h in total) and runs the step again, without using its `retries`. Leaving the key out keeps today's behaviour and the flow's definition digest. See [Infrastructure failures](../workflows/recovery.md#infrastructure-failures-network-provider-harness-exit). |
 | `flows.<name>.limits` | mapping | none (no deadline and no silence watchdog) | at least one of `deadline_min`, `silence_min`, `tool_silence_min` | Default liveness limits for every step, in whole minutes. |
 | `flows.<name>.limits.deadline_min` | integer | none | 1 to 10080 (7 days) | A step's wall-clock budget; it stops with `flow.step_deadline`. A native step stops at its next turn boundary. |
 | `flows.<name>.limits.silence_min` | integer | none | 1 to 1440 | *ACP only.* How long the harness may send nothing while no tool call runs and no approval waits; it stops with `flow.step_silent`. |

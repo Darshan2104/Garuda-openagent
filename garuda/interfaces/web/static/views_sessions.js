@@ -24,7 +24,8 @@ function chip(label, value, cls) {
 var PAUSE_KINDS = {
   deadline: "ran past its deadline", silence: "went silent past its limit",
   no_progress: "made no measurable progress", max_turns: "used its whole turn budget",
-  refused: "was refused by its harness", interrupted: "was interrupted (SIGTERM or Ctrl-C)"
+  refused: "was refused by its harness", interrupted: "was interrupted (SIGTERM or Ctrl-C)",
+  infra: "hit an infrastructure failure (network, provider or harness exit)"
 };
 
 /* The pill word for a flow on a resumable pause: "interrupted" for a step stopped by SIGTERM
@@ -95,7 +96,9 @@ function pauseResume(pause, flowId) {
   var command = "garuda flow resume " + flowId;
   var passed = typeof pause.reset_at === "number" && pause.reset_at * 1000 <= Date.now();
   var text;
-  if (resume === "automatic") {
+  if (resume === "automatic" && pause.kind === "infra") {
+    text = "the process that stopped runs the step again after its wait";
+  } else if (resume === "automatic") {
     text = passed ? "reset passed; quota recovery resumes it at its next check"
                   : "resumes automatically after the reset";
   } else if (pause.kind === "quota") {
@@ -1324,7 +1327,8 @@ var FLOW_STOPS = {
   "flow.interrupted": { text: "The step was interrupted by a signal after its workers were stopped.", resume: true },
   "flow.step_backstop": { text: "The step's worker did not stop in time, so the supervisor's backstop killed it and the step is quarantined.",
                           next: "Next: inspect the step's workspace; a step that runs this long must set limits.deadline_min." },
-  "flow.quota_wait": { text: "The flow is waiting for its harness's usage limit to reset.", resume: true }
+  "flow.quota_wait": { text: "The flow is waiting for its harness's usage limit to reset.", resume: true },
+  "flow.infra_wait": { text: "The step hit an infrastructure failure (network, provider or harness exit); the process that ran it waits and runs it again.", resume: true }
 };
 
 /* When a usage-limit pause resets: the quota-recovery record's reset_at, or the stop's own

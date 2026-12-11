@@ -675,7 +675,8 @@ def validate_flow_retries(steps: list[dict], *, path: str) -> None:
 
 
 def _flow(value, path) -> dict:
-    data = _mapping(value, path, ("steps", "description", "limits", "long_run", "isolation"))
+    data = _mapping(value, path, ("steps", "description", "limits", "long_run", "isolation",
+                                  "infra_wait"))
     steps = data.get("steps")
     if not isinstance(steps, list) or not steps:
         _fail(f"{path}.steps", "must be a non-empty list")
@@ -701,6 +702,12 @@ def _flow(value, path) -> dict:
     if "isolation" in data:
         # Only when written: a flow without it keeps its definition digest.
         out["isolation"] = _choice(data["isolation"], f"{path}.isolation", FLOW_ISOLATION)
+    if "infra_wait" in data:
+        # Only when written, as for isolation: wait out a network, provider or harness
+        # failure instead of failing the step (garuda/flows/infra_wait.py).
+        if not isinstance(data["infra_wait"], bool):
+            _fail(f"{path}.infra_wait", "must be true or false")
+        out["infra_wait"] = data["infra_wait"]
     return out
 
 

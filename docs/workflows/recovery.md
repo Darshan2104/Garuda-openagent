@@ -157,6 +157,72 @@ garuda recovery status
 garuda recovery cancel FLOW_ID
 ```
 
+## Infrastructure failures (network, provider, harness exit)
+
+Off by default. Turn it on per flow in `garuda.yaml`:
+
+```yaml
+flows:
+  overnight:
+    infra_wait: true
+    steps:
+      - {id: build, role: coder, retries: 1}
+```
+
+A step whose harness session failed because the harness exited mid-turn, or
+because its agent error names an overload, a 5xx or a dropped connection
+(`connection reset`, `socket hang up`, `network error`, ...), then stops with
+the resumable `flow.infra_wait` instead of `flow.step_failed`. The rule is
+the one long steps already use between their turns. It covers plain steps,
+a reviewed step and its reviewer (the reviewer runs again on the same
+candidate, in the same round), a parallel group when every member that failed
+failed this way (one wait for the group, not one failure per member), and a
+delegate step's lead, its citer, or a round where every worker failed this way.
+
+The `garuda flow run` or `garuda flow resume` process (and the SDK's
+`start`/`resume`) waits, then continues the flow exactly as `garuda flow
+resume` does, with the next attempt of the same step. While it waits it prints:
+
+```text
+[garuda] build (attempt 1): infrastructure failure; this process waits 30s (wait 1) and then runs the step again. If it stops, `garuda flow resume FLOW_ID` continues it.
+```
+
+- **Bounded.** The waits are 30 s, 2 min, 5 min, 10 min, then 15 min each,
+  and one step's run of such failures waits at most 1 hour in total. Past
+  that the flow stops with `flow.infra_wait` marked `capped`, whose message
+  says the wait budget is used; `garuda flow resume FLOW_ID` runs the step
+  again with a fresh budget.
+- **Not a retry.** An attempt that stopped with `flow.infra_wait` does not
+  use up the step's `retries`.
+- **Unclear is a failure.** A usage limit, a deadline or silence stop, a
+  refusal, a guard stop, an agent error that names none of the above, or a
+  group or round where any failed member failed otherwise keeps today's
+  stop. Quarantine rules are unchanged: an attempt whose process tree was
+  not proved gone is never replayed.
+- **Checked flows** (`--check`) wait only on a settled stop: the attempt's
+  worker and every descendant proved closed and the resume checkpoint taken
+  (Linux), as for usage limits. The continuation runs under the original
+  checks.
+- **One writer.** The flow is stopped and its workspace lease released while
+  it waits; `garuda flow resume` refuses with `flow.infra_wait` while the
+  waiting process is alive. If you change the workspace meanwhile, the next
+  attempt starts from what is there.
+- **Killed while waiting**, the flow keeps its settled `flow.infra_wait` stop;
+  `garuda flow resume FLOW_ID` runs the step at once.
+- `garuda flow show`, the dashboard and [notifications](run-watch-resume.md#get-told-when-a-flow-stops-or-waits)
+  show the stop as a pause (kind `infra`).
+
+Not in this version:
+
+- The schedule and the cap are fixed; there is no setting for them.
+- A dashboard-started or queued (`--bg`) flow gets the resumable stop and its
+  Resume, but no process waits for it.
+- Quota recovery's scheduled job does not continue an unchecked flow whose
+  waiting process died; run `garuda flow resume`.
+- There is no global default; the key is set per flow.
+- No failure breaker across different flows.
+- A parallel group runs again in full, also the members that succeeded.
+
 ## Dashboard-started flows
 
 A flow started from the dashboard is resumed only through the dashboard's own

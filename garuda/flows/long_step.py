@@ -327,8 +327,13 @@ def transient(error: BaseException | None) -> bool:
     if isinstance(error, AcpExitError):
         return True
     if isinstance(error, AcpRemoteError):
-        return bool(_TRANSIENT.search(f"{error} {getattr(error, 'detail', '')}"))
+        return transient_text(f"{error} {getattr(error, 'detail', '')}")
     return False
+
+
+def transient_text(text: str) -> bool:
+    """Whether a harness error's text names a transient failure (overload, 5xx, reset)."""
+    return bool(_TRANSIENT.search(text))
 
 
 def _now() -> str:

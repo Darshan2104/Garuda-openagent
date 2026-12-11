@@ -105,6 +105,7 @@ with the full path of the value before anything starts. A `version` other than
 |---|---|---|---|
 | `description` | flow | Shown in `garuda flow list` and the dashboard | [Defining a flow](defining-flows.md) |
 | `isolation` | flow | `shared` or `worktree` | [Isolation](defining-flows.md#isolation-shared-or-worktree) |
+| `infra_wait` | flow | `true` waits out network, provider and harness-crash failures (off by default) | [Infrastructure failures](recovery.md#infrastructure-failures-network-provider-harness-exit) |
 | `steps` | flow | 1 to 32 steps | [Steps](defining-flows.md#steps) |
 | `id` | step | The step's name | [Steps](defining-flows.md#steps) |
 | `role` / `parallel` | step | One role, or a group of read-only reviewers | [Parallel groups](defining-flows.md#parallel-groups) |

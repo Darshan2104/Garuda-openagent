@@ -151,7 +151,8 @@ class FlowEvent:
     ``kind`` is ``started`` (the flow was admitted; ``flow_id`` is final),
     ``step_started`` and ``step_finished`` (one step attempt; ``status`` is the
     receipt's, ``code`` its stop code), ``paused`` (a checked flow waits out a
-    Claude usage limit until ``reset_at``) or ``finished`` (``status`` is the
+    Claude usage limit until ``reset_at``, or, with ``code`` ``flow.infra_wait``,
+    a flow with ``infra_wait`` waits out an infrastructure failure until then) or ``finished`` (``status`` is the
     flow's ``completed`` or ``stopped``, ``code`` its stop code).
     """
 
@@ -300,6 +301,12 @@ class FlowRun:
             self._admitted.set_result(flow_id)
 
     def _quota_wait(self, pause) -> None:
+        if getattr(pause, "kind", None) == "infra":
+            # An infrastructure wait (#1051): ``reset_at`` is when the step runs again.
+            self._emit(FlowEvent("paused", pause.flow_session, step=pause.step,
+                                 attempt=pause.attempt, code="flow.infra_wait",
+                                 reset_at=pause.resume_at))
+            return
         self._emit(FlowEvent("paused", pause.flow_session, step=pause.step,
                              attempt=pause.attempt, code="flow.quota_wait",
                              reset_at=pause.reset_at))
