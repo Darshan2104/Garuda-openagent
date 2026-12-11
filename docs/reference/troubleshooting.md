@@ -626,6 +626,11 @@ the fix. If you only have a code, search this page for it, or jump to
     `consult:` list. When the configured roles already collide, the flow stops
     before its first step (nothing ran); otherwise it stops when the reviewer is
     selected, after a fallback or consult made them share an identity.
+    With `review: {verify_reported_model: true}` it also stops after the
+    reviewer ran when the reviewer's harness reported the same model as the
+    reviewed step on the same runtime; the reason names the model. Check
+    `garuda flow show` for `model_mismatch` lines and fix the harness's model
+    selection. See [reported models](../workflows/defining-flows.md#reported-models).
 
 ??? question "A flow stops with `flow.review_candidate_unknown`"
 

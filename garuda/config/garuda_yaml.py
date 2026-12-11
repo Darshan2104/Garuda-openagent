@@ -387,7 +387,7 @@ def _step(value, path) -> dict:
         out["prompt"] = step_prompt(data["prompt"], f"{path}.prompt")
     if "review" in data:
         review = _mapping(data["review"], f"{path}.review",
-                          ("by", "max_rounds", "independent", "gate"))
+                          ("by", "max_rounds", "independent", "gate", "verify_reported_model"))
         out["review"] = {"by": _name(review.get("by"), f"{path}.review.by")}
         if "max_rounds" in review:
             out["review"]["max_rounds"] = _int(review["max_rounds"], f"{path}.review.max_rounds",
@@ -401,6 +401,11 @@ def _step(value, path) -> dict:
             if review["gate"] not in ("strict", "labels"):
                 _fail(f"{path}.review.gate", "must be strict or labels")
             out["review"]["gate"] = review["gate"]
+        if "verify_reported_model" in review:
+            # off by default: reported models are recorded but only decide when on (#1049)
+            if not isinstance(review["verify_reported_model"], bool):
+                _fail(f"{path}.review.verify_reported_model", "must be true or false")
+            out["review"]["verify_reported_model"] = review["verify_reported_model"]
     return out
 
 
