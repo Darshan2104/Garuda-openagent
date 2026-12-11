@@ -306,11 +306,12 @@ class AcpProcess:
                 chunk = await self._process.stdout.read(65536)
                 if not chunk:
                     # stdout EOF usually means the exit follows within
-                    # milliseconds; reap first so the error carries the real
-                    # code instead of a None the process hadn't published yet.
-                    try:
-                        await asyncio.wait_for(self._process.wait(), 5.0)
-                    except TimeoutError:
+                    # milliseconds; wait for the exit status so the error
+                    # carries the real code. Not `process.wait()`: asyncio's
+                    # wait also waits for every pipe to close, and a leftover
+                    # child holding stderr would turn an exit into a
+                    # "closed stdout" protocol error.
+                    if not await self._exit_status_published(5.0):
                         self._on_transport_error(
                             AcpProtocolError("agent closed stdout without exiting")
                         )
@@ -341,6 +342,17 @@ class AcpProcess:
         except Exception as exc:  # reader must never die silently
             logger.warning("ACP reader failed for %r", self._argv, exc_info=True)
             self._on_transport_error(AcpProtocolError(f"reader failed: {exc}"))
+
+    async def _exit_status_published(self, timeout: float) -> bool:
+        """Poll the child's exit status, ignoring whether its pipes closed."""
+        assert self._process is not None
+        loop = asyncio.get_running_loop()
+        end = loop.time() + timeout
+        while self._process.returncode is None:
+            if loop.time() >= end:
+                return False
+            await asyncio.sleep(GROUP_POLL_INTERVAL)
+        return True
 
     async def _drain_stderr(self) -> None:
         assert self._process is not None and self._process.stderr is not None
@@ -415,12 +427,23 @@ class AcpProcess:
             if not future.done():
                 future.set_exception(exc)
 
-    async def _wait_for_stderr(self) -> None:
-        """Finish the existing drain after child exit before surfacing diagnostics."""
-        if self._stderr_task is None:
+    async def _wait_for_stderr(self, timeout: float | None = None) -> None:
+        """Finish the existing drain after child exit before surfacing diagnostics.
+
+        Bounded: a descendant that inherited stderr keeps the pipe open after
+        the agent exits, so EOF may never come. Past the bound the caller
+        reports the exit with the tail read so far; the drain keeps running
+        until `close()` cancels it.
+        """
+        if self._stderr_task is None or self._stderr_task.done():
             return
+        bound = PIPE_DRAIN_TIMEOUT  # read at call time
+        if timeout is not None:
+            bound = min(bound, timeout)
         try:
-            await asyncio.shield(self._stderr_task)
+            await asyncio.wait_for(asyncio.shield(self._stderr_task), bound)
+        except TimeoutError:
+            logger.debug("ACP stderr still open after agent exit; reporting the tail so far")
         except asyncio.CancelledError:
             raise
         except Exception:
@@ -467,7 +490,9 @@ class AcpProcess:
         if self._process is None or self._process.stdin is None:
             raise AcpProtocolError("process is not running")
         if self._process.returncode is not None:
-            await self._wait_for_stderr()
+            # Spend at most the call's own deadline waiting for stderr.
+            deadline = self._call_timeout if timeout is _MISSING else timeout
+            await self._wait_for_stderr(deadline)
             raise self._exit_error("agent already exited")
         if self._reader_task is not None and self._reader_task.done():
             # The reader stopped (a broken frame, or stdout closed while the
