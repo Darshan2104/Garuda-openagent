@@ -219,6 +219,55 @@ async def test_cancelling_the_awaiting_task_cancels_the_turn_over_acp():
     await slow.close()
 
 
+# A v1 agent that answers the handshake and then never reads stdin again.
+_DEAF_AGENT = r"""
+import json, sys, time
+def send(message):
+    sys.stdout.write(json.dumps(message) + "\n")
+    sys.stdout.flush()
+while True:
+    message = json.loads(sys.stdin.readline())
+    if "id" not in message or "method" not in message:
+        continue
+    if message["method"] == "initialize":
+        send({"jsonrpc": "2.0", "id": message["id"],
+              "result": {"protocolVersion": 1, "agentCapabilities": {}}})
+    elif message["method"] == "session/new":
+        send({"jsonrpc": "2.0", "id": message["id"], "result": {"sessionId": "s1"}})
+        break
+time.sleep(120)
+"""
+
+
+@pytest.mark.parametrize("how", ["cancel", "close"])
+async def test_cancel_and_close_are_bounded_when_the_agent_stops_reading_stdin(how):
+    """#1031: with a prompt larger than the pipe stuck in stdin, `session/cancel`
+    can never drain; cancel() and close() still return and reap the child."""
+    runtime = AcpRuntime([sys.executable, "-c", _DEAF_AGENT], runtime_id="deaf-acp",
+                         permission="yolo")
+    await runtime.start(task="t", session_id=f"deaf-{how}")
+    process = runtime._process
+    pid = process.pid
+    prompting = asyncio.ensure_future(runtime.prompt("x" * 400_000))
+    try:
+        await asyncio.sleep(0.5)
+        assert runtime.state is LifecycleState.RUNNING
+        if how == "cancel":
+            await asyncio.wait_for(runtime.cancel(reason="stop"), 15)
+        else:
+            await asyncio.wait_for(runtime.close(), 15)
+        # The requested cancel, not the broken pipe, is what ends the turn.
+        with pytest.raises(AcpCancelledError):
+            await asyncio.wait_for(prompting, 15)
+        assert not process.is_running
+        with pytest.raises(ProcessLookupError):
+            os.kill(pid, 0)
+        assert runtime.state is LifecycleState.CLOSED
+    finally:
+        prompting.cancel()
+        await asyncio.wait_for(runtime.close(), 15)
+
+
 async def test_approval_flow_and_cancel_paths():
     approval = _adapter("approval")
     await approval.start(task="t", session_id="a1")
