@@ -33,7 +33,7 @@ After the step settles, `artifacts.extract` scans its final output. The rules ar
 - Only two tags count: `<garuda-artifact ...>` and `</garuda-artifact>`. Tags are counted in order, so a balanced example quoted inside a block stays part of its content.
 - Only top-level blocks with a known `type` are artifacts. Any other attribute, such as a `path`, is ignored: Garuda decides where an artifact lives.
 - The last block of a type wins. An agent that echoes the example block and then writes its real one at the end passes on the real one.
-- A stray closing tag, or a block that never closes, stops the step with `flow.artifact_malformed`. Garuda never passes on a cut-short artifact.
+- A stray closing tag, a block that never closes, or a block whose text is not valid Unicode (a lone surrogate) stops the step with `flow.artifact_malformed`. Garuda never passes on a cut-short artifact.
 
 A declared output with no block stops the step with `flow.output_missing`. For an external harness step with declared outputs, the step's turn hook can first ask for one repair turn; see [How one step runs for hours](long-steps.md).
 

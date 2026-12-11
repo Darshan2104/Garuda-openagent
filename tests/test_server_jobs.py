@@ -101,6 +101,55 @@ async def test_events_cursor_is_incremental(monkeypatch):
     assert second["events"] == [] and second["cursor"] == 2
 
 
+async def _three_event_job(monkeypatch):
+    server = _server()
+
+    async def fake_execute(params, events: EventStore):
+        for i in range(3):
+            events.append(EventType.MODEL_RESPONSE, {"i": i})
+        return AgentResult(success=True, final_message="x", messages=[], turns=1)
+
+    monkeypatch.setattr(server, "_execute", fake_execute)
+    job_id = (await _call(server, "submit", task="t"))["job_id"]
+    await server._jobs().get(job_id)._task
+    return server, job_id
+
+
+@pytest.mark.parametrize("cursor", [-1, -2, "abc", "3", 1.5, 3.0, True, False, [1]])
+async def test_events_rejects_invalid_cursor(monkeypatch, cursor):
+    # #1090: a negative cursor re-delivered events on the next poll, and a
+    # non-numeric one surfaced as a -32000 server error.
+    server, job_id = await _three_event_job(monkeypatch)
+    resp = await server.handle(
+        {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "events",
+            "params": {"job_id": job_id, "cursor": cursor},
+        }
+    )
+    error = resp["error"]
+    assert error["code"] == -32602
+    assert error["data"]["code"] == "params.invalid"
+    assert "invalid literal" not in error["message"]
+
+
+async def test_events_cursor_never_repeats_events(monkeypatch):
+    server, job_id = await _three_event_job(monkeypatch)
+    first = await _call(server, "events", job_id=job_id, cursor=0)
+    assert len(first["events"]) == 3 and first["cursor"] == 3
+    second = await _call(server, "events", job_id=job_id, cursor=3)
+    assert second["events"] == [] and second["cursor"] == 3
+
+
+async def test_events_cursor_absent_or_null_means_zero(monkeypatch):
+    server, job_id = await _three_event_job(monkeypatch)
+    omitted = await _call(server, "events", job_id=job_id)
+    null = await _call(server, "events", job_id=job_id, cursor=None)
+    assert len(omitted["events"]) == 3 and omitted["cursor"] == 3
+    assert len(null["events"]) == 3 and null["cursor"] == 3
+
+
 async def test_result_not_ready_before_done(monkeypatch):
     server = _server()
     gate = asyncio.Event()

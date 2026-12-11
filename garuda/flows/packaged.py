@@ -127,6 +127,15 @@ def recorded(name: str, flow: dict, source: str, flow_digest) -> dict:
     return next((old for old in PREVIOUS.get(name, []) if digest(old) == flow_digest), flow)
 
 
+def shown(name: str, resolved) -> dict:
+    """``show`` as data for ``config show --flow NAME --json``; ``KeyError`` when unknown."""
+    flows = available(resolved)
+    if name not in flows:
+        raise KeyError(name)
+    flow, source = flows[name]
+    return {"name": name, "source": source, "roles": required_roles(flow), "flow": flow}
+
+
 def show(name: str, resolved) -> str:
     flows = available(resolved)
     if name not in flows:

@@ -24,7 +24,11 @@ import re
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Protocol, runtime_checkable
 
-from garuda.context.summarizer import summarize_incremental, summarize_three_step
+from garuda.context.summarizer import (
+    SummaryUnusable,
+    summarize_incremental,
+    summarize_three_step,
+)
 from garuda.model.protocol import Model
 from garuda.types import Message, Role
 
@@ -426,7 +430,8 @@ def _rebuild_with_summary(
     # where it is most visible. Writing it here too produced two copies whenever a
     # prune-then-summarize sequence left the earlier pin inside the recent window.
     rebuilt.extend(inherited or [])
-    # An empty model response still gets the historical current-summary header.
+    # Any current inputs get the current-summary header (an unusable model reply
+    # falls back to a compact transcript, so the body is not empty then).
     # Omit it only when there were no current inputs to summarize.
     if summary or any(INHERITED_CONTEXT_KEY not in m.metadata for m in messages):
         rebuilt.append(Message(role=Role.USER, content=f"{_SUMMARY_HEADER}\n{summary}"))
@@ -617,16 +622,25 @@ class MicrocompactCondenser:
             return ""
         if not cx.enable_three_step_summary:
             return compact_summary(cx.messages)
+        prior = self._inherited_state if inherited else self._state
         try:
             state = await summarize_incremental(
-                cx.model, self._inherited_state if inherited else self._state,
-                cx.messages, cx.task, cx.working_state,
+                cx.model, prior, cx.messages, cx.task, cx.working_state,
             )
             if inherited:
                 self._inherited_state = state
             else:
                 self._state = state
             return state
+        except SummaryUnusable as exc:
+            # A cut-off or empty reply is not a summary. Keep the running notes
+            # unchanged, and carry this segment as a plain transcript tail so the
+            # turns being dropped are never replaced by nothing.
+            logger.warning("Incremental summary %s; using compact summary", exc)
+            fallback = compact_summary(cx.messages)
+            if not prior.strip():
+                return fallback
+            return f"{prior}\n\nTurns since these notes (unsummarized transcript tail):\n{fallback}"
         except Exception as exc:
             logger.warning(
                 "Incremental summarize failed (%s: %s); using compact summary",

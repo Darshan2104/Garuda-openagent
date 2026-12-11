@@ -703,7 +703,8 @@ class SessionStore:
         but is malformed (not a mapping, or a non-string ``updated_at``) raises
         ``ValueError`` by default, because callers that select by order
         (``latest``, recovery) must not invent one. A display caller passes an
-        ``unreadable`` list instead: then every unreadable or malformed session
+        ``unreadable`` list instead: then every unreadable or malformed session,
+        and one with no string ``session_id`` (a row nobody could address),
         is skipped and its directory name appended, so one bad record cannot
         hide the rest and the reader can still say how many were left out.
         """
@@ -724,6 +725,11 @@ class SessionStore:
             except ValueError:
                 if unreadable is None:
                     raise
+                unreadable.append(directory.name)
+                continue
+            if unreadable is not None and not (isinstance(meta.get("session_id"), str)
+                                               and meta["session_id"]):
+                # A display row needs an id to address; one without is left out and counted.
                 unreadable.append(directory.name)
                 continue
             metas.append(meta)

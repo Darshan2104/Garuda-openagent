@@ -72,6 +72,8 @@ def _range(raw) -> Range:
     if not isinstance(raw, dict):
         raise ValueError("range")
     start, end = raw.get("start") or {}, raw.get("end") or {}
+    if not isinstance(start, dict) or not isinstance(end, dict):
+        raise ValueError("range")
     values = (start.get("line"), start.get("character"), end.get("line"), end.get("character"))
     if not all(isinstance(v, int) and not isinstance(v, bool) and v >= 0 for v in values):
         raise ValueError("range")
@@ -124,7 +126,10 @@ def _symbols(result) -> list[Symbol]:
                 continue
             try:
                 if "location" in item:
-                    rng = _range((item.get("location") or {}).get("range"))
+                    location = item.get("location")
+                    if not isinstance(location, dict):
+                        raise ValueError("location")
+                    rng = _range(location.get("range"))
                 else:
                     rng = _range(item.get("selectionRange") or item.get("range"))
             except ValueError:

@@ -2,8 +2,11 @@
 
 Unlike a fresh subprocess per call, this keeps ONE `bash` process alive so cwd,
 environment variables, and activated virtualenvs persist between `bash` tool
-calls — matching how a developer's terminal behaves. Commands are framed with a
-unique end marker so output and the exit code are captured reliably; stderr is
+calls — matching how a developer's terminal behaves. Each command runs via
+``eval`` of one quoted word with stdin at ``/dev/null``, so it cannot read (or
+swallow) the framing written to the shell's own stdin, and a stdin reader sees
+end-of-file. Commands are framed with a unique end marker, accepted only as a
+whole ``<marker> <int>`` line, so output and the exit code are captured reliably; stderr is
 merged into stdout (a terminal shows both). On timeout the running command is
 interrupted (SIGINT to the process group); if the shell is wedged it is killed
 and respawned (state is lost on that failure path). Cancellation signals the
@@ -13,6 +16,7 @@ that next call starts with fresh state.
 
 import asyncio
 import os
+import re
 import shlex
 import signal
 import time
@@ -79,7 +83,11 @@ class PersistentShell:
         marker = f"__GARUDA_END_{uuid.uuid4().hex}__"
         # Run the command, capture its exit code, then print the marker + code on
         # its own line (leading \n guarantees the marker isn't glued to output).
-        payload = f"{command}\n__ec=$?; printf '\\n%s %d\\n' {shlex.quote(marker)} \"$__ec\"\n"
+        # The command is eval'd as one quoted word with stdin at /dev/null: the
+        # shell's stdin is the control channel, so a child that read it would
+        # consume the framing and later commands (#1022). Quoting also keeps a
+        # malformed command (unclosed quote, stray brace) from eating the frame.
+        payload = f"eval {shlex.quote(command)} </dev/null\n__ec=$?; printf '\\n%s %d\\n' {shlex.quote(marker)} \"$__ec\"\n"
         start = time.monotonic()
         try:
             self._proc.stdin.write(payload.encode("utf-8", errors="replace"))
@@ -118,14 +126,17 @@ class PersistentShell:
     async def _read_until(self, marker: str) -> tuple[str, int]:
         assert self._proc is not None and self._proc.stdout is not None
         lines: list[str] = []
+        # Only the exact line the frame prints ends the read; an echo of the
+        # framing source text (which also contains the marker) is output.
+        done = re.compile(re.escape(marker) + r" (-?\d+)")
         while True:
             raw = await self._proc.stdout.readline()
             if not raw:
                 raise _ShellClosed()
             line = raw.decode("utf-8", errors="replace")
-            if marker in line:
-                parts = line.strip().split()
-                code = int(parts[-1]) if parts and parts[-1].lstrip("-").isdigit() else 0
+            match = done.fullmatch(line.rstrip("\r\n"))
+            if match:
+                code = int(match.group(1))
                 text = "".join(lines)
                 if text.endswith("\n"):
                     text = text[:-1]  # drop the newline we injected before the marker
