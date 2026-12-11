@@ -1179,6 +1179,27 @@ garuda runtime reclaim --session 3f2a9c1e
 A refusal (`Error: reclaim refused: ...`, exit 1) prints on stderr; a missing or
 damaged `meta.json` refuses with `session.unreadable` (exit 2).
 
+### `garuda runtime install`
+
+Install a harness version side by side and pin it. Needs
+`harnesses.managed_versions: true` in `~/.agent/settings.yaml`; otherwise it
+refuses (exit 2). Running and paused flows keep the copy they started with.
+
+```bash
+garuda runtime install claude 0.110.1
+garuda runtime install codex-cli 0.163.0
+garuda runtime install goose 1.2.0 --package some-npm-package
+```
+
+| Flag | Use |
+|---|---|
+| `RUNTIME_ID` | A configured ACP harness id, or `codex-cli` (the Codex CLI quota recovery runs) |
+| `VERSION` | An exact version such as `1.2.3` |
+| `--package NAME` | npm package, for a harness Garuda has none for (Garuda knows `claude`, `codex` and `codex-cli`) |
+| `--workspace DIR` | Workspace whose project runtime refs apply (default `.`) |
+
+Details: [Keep the harness version a flow started with](../workflows/recovery.md#keep-the-harness-version-a-flow-started-with).
+
 ### `garuda runtime support`
 
 A redacted support bundle with versioned failure evidence, or a bounded

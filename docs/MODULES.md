@@ -294,6 +294,13 @@ idempotent, and release validates the full owner identity and epoch.
 (global `settings.yaml`, off by default): one refcounted `caffeinate -w` or
 `systemd-inhibit` process per Garuda process, entered by `FlowRunner.run`,
 `FlowRunner.rerun_checks` and the checked usage-limit wait, released on every exit path; best effort only.
+`runtime/managed_harnesses.py` holds the optional `harnesses.managed_versions`
+store (global `settings.yaml`, off by default): `garuda runtime install`
+(`npm install --prefix` per version plus a `current` pin), the launch
+resolution `acp/catalog.py` calls (flow admission, then pin, then `PATH`), a
+new flow's `harness_admission` and hold file, and pruning of versions nothing
+pins or holds. Flow steps enter it through `launching()` in `flows/launch.py`
+and `runtime/role_worker.py`.
 `runtime/tree_cleanup.py` holds the optional `runtime.tree_cleanup` guardrail
 (global `settings.yaml`, off by default): `AcpProcess.close` freezes the
 harness's descendants found by parent pid, kills those outside its process

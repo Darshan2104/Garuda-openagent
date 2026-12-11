@@ -53,7 +53,7 @@ def _global_settings_diagnostics() -> list[Diagnostic]:
     from garuda.model.config import parse_collection_policy
     from garuda.plugins.hooks import HookRegistry
     from garuda.plugins.reminders import load_reminders
-    from garuda.runtime import keep_awake, tree_cleanup
+    from garuda.runtime import keep_awake, managed_harnesses, tree_cleanup
     from garuda.runtime.capacity import CapacityError, configured_ceiling
     from garuda.runtime.registry import RegistryError, parse_global_manifests
     from garuda.runtime.selection.scoring import parse_global_selection
@@ -107,6 +107,8 @@ def _global_settings_diagnostics() -> list[Diagnostic]:
         problem("language_servers", message)
     check("browser", lambda: parse_browser_settings(settings.get("browser")))
     check("flows", lambda: keep_awake.parse_settings(settings.get(keep_awake.SETTINGS_KEY)))
+    check("harnesses", lambda: managed_harnesses.parse_settings(
+        settings.get(managed_harnesses.SETTINGS_KEY)))
     check("runtime", lambda: tree_cleanup.parse_settings(settings.get(tree_cleanup.SETTINGS_KEY)))
     # These loaders only construct rules and hook callbacks; they never fire
     # commands. Omit the workspace so project hooks/reminders are not loaded.
@@ -149,7 +151,9 @@ def _harness_diagnostics(catalog, targets: set[str], *, login_run=None,
     role itself can still start.
     """
     from garuda.acp.login_probe import LoginState, probe_login
+    from garuda.runtime import managed_harnesses
 
+    managed = managed_harnesses.enabled()
     out = []
     for manifest in catalog.registry.manifests:
         rid = manifest.runtime_id
@@ -194,6 +198,8 @@ def _harness_diagnostics(catalog, targets: set[str], *, login_run=None,
         else:
             out.append(diagnostic("harness.login_unknown",
                                   f"{head}; no documented login check"))
+        if managed and (note_line := managed_harnesses.path_diagnostic(manifest, record)):
+            out.append(note_line)  # which copy launches vs. the PATH copy (#1056)
     return out
 
 
