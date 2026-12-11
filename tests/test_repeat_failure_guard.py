@@ -330,7 +330,93 @@ def test_blocking_is_suspended_while_background_work_runs():
         guard.observe(call, _fail("1", "cat: out/ready.txt: No such file or directory"))
     assert guard.check(call) is None
     live[0] = False
+    # The work ending may have changed the outcome: one more real attempt (#1017).
+    assert guard.check(call) is None
+    guard.observe(call, _fail("1", "cat: out/ready.txt: No such file or directory"))
+    assert guard.failure_count(call) == 7  # the count carries on
     assert guard.check(call) is not None
+    assert guard.check(call) is not None  # the re-arm is one-shot
+
+
+def test_the_end_of_background_work_rearms_failures_counted_during_it():
+    # #1017: 4 identical failures while a task runs, then the task ends.
+    live = [True]
+    guard = RepeatFailureGuard(steer_after=3, block_after=4, stop_after=2, volatile=lambda: live[0])
+    call = ToolCall(id="r", name="read_file", arguments={"path": "out.txt"})
+    error = "Cannot read out.txt: [Errno 2] No such file or directory"
+    for _ in range(4):
+        guard.observe(call, ToolResult(tool_call_id="r", content=error, is_error=True))
+        assert guard.check(call) is None
+    live[0] = False
+    assert guard.check(call) is None
+    guard.observe(call, ToolResult(tool_call_id="r", content=error, is_error=True))
+    assert guard.failure_count(call) == 5
+    assert guard.check(call) is not None
+    assert guard.check(call) is not None and guard.stop_requested
+
+
+def test_the_steer_does_not_promise_a_block_while_background_work_runs():
+    for live, blocked_wording in ((True, False), (False, True)):
+        notes: list[str] = []
+        guard = RepeatFailureGuard(queue=notes.append, volatile=lambda live=live: live)
+        call = ToolCall(id="r", name="read_file", arguments={"path": "out.txt"})
+        for _ in range(3):
+            guard.observe(call, ToolResult(tool_call_id="r", content="Cannot read out.txt: missing",
+                                           is_error=True))
+        assert len(notes) == 1
+        assert ("will be blocked" in notes[0]) is blocked_wording
+        assert ("Nothing it depends on has changed" in notes[0]) is blocked_wording
+        # Nor that it is never refused: only the one attempt after the work ends is left.
+        assert ("runs once more" in notes[0]) is not blocked_wording
+        assert "changes over time" not in notes[0]
+
+
+class _TaskIdModel(ScriptModel):
+    """Fills the ``TASK`` placeholder in a ``task_output`` call with the id the
+    preceding ``bash_background`` result reported, and creates ``release`` (from
+    outside the run, so no tool call re-arms the guard) as it issues that call."""
+
+    def __init__(self, release: Path, **kwargs):
+        super().__init__(**kwargs)
+        self._release = release
+
+    async def complete(self, messages, tools=None, temperature=None, max_tokens=None):
+        response = await super().complete(messages, tools, temperature, max_tokens)
+        for call in response.tool_calls or []:
+            if call.arguments.get("task_id") == "TASK":
+                started = next(m.content for m in messages
+                               if m.role == Role.TOOL and "Started background task" in (m.content or ""))
+                call.arguments["task_id"] = started.split("Started background task ")[1].split()[0]
+                self._release.touch()
+        return response
+
+
+async def test_a_read_after_a_background_task_finishes_is_not_refused(tmp_path: Path):
+    # #1017: the flow the harness recommends — start a job, read too early a few
+    # times, wait with task_output, then read the result.
+    # The task writes out.txt only once released, and the release comes with the
+    # wait call, so the four reads fail however slow the machine is. No
+    # workspace-changing tool call comes between the reads and the wait: only
+    # the task's end can re-arm the read.
+    release = tmp_path.parent / f"{tmp_path.name}-release"
+    command = (f"i=0; while [ ! -f '{release}' ] && [ $i -lt 600 ]; do sleep 0.05; i=$((i+1)); done; "
+               f"[ -f '{release}' ] && echo RESULT-42 > out.txt")
+    responses = (
+        [_call("bash_background", "bg", command=command)]
+        + [_call("read_file", f"r{i}", path="out.txt") for i in range(1, 5)]
+        + [_call("task_output", "wait", task_id="TASK", wait_seconds=30)]
+        + [_call("read_file", "final", path="out.txt"), _done()]
+    )
+    events = EventStore()
+    result = await DefaultAgent().run(
+        task="t", model=_TaskIdModel(release, responses=responses),
+        env=LocalEnvironment(workspace_root=tmp_path),
+        tools=default_tools(), config=AgentConfig(max_turns=30), events=events,
+    )
+    assert all("No such file" in _tool_text(result, f"r{i}") for i in range(1, 5))
+    assert "exited" in _tool_text(result, "wait")
+    assert "RESULT-42" in _tool_text(result, "final")
+    assert _guard_events(events, "block") == []
 
 
 def test_task_complete_is_never_counted_or_blocked():
@@ -443,6 +529,9 @@ def test_a_detached_launch_suspends_refusals_for_a_while():
     now[0] = DETACHED_WINDOW_S - 1
     assert guard.check(probe) is None
     now[0] = DETACHED_WINDOW_S + 1
+    # The window closing re-arms what was counted during it (#1017).
+    assert guard.check(probe) is None
+    guard.observe(probe, _fail("1", "cat: /srv/app/ready: No such file or directory"))
     assert guard.check(probe) is not None
 
 

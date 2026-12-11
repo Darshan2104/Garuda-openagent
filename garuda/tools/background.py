@@ -5,6 +5,8 @@ so the same mechanism works in local, docker, and remote environments. Logs live
 in /tmp — NOT the workspace — so they never pollute a ``git diff`` / glob of the
 project. A capture monitor drains inherited stdout to EOF and publishes a receipt;
 polling requires that receipt and process-group settlement before completion.
+A group whose only members are zombies counts as settled: in a container whose
+PID 1 does not reap, the orphaned capture owner is never waited for (#1020).
 State is keyed by (session_id, task_id) because registry tool instances
 are shared across sessions.
 
@@ -173,6 +175,44 @@ def receipt(directory, name):
         raise ValueError('invalid capture receipt')
     return value
 
+def group_members(pgid):
+    # States of every process in group `pgid`, from /proc. None when the group
+    # cannot be listed reliably (no procfs, an unreadable or unparsable entry),
+    # so the caller keeps treating the group as alive.
+    try:
+        entries = os.listdir('/proc')
+    except OSError:
+        return None
+    states = []
+    for entry in entries:
+        if not entry.isdigit():
+            continue
+        try:
+            with open('/proc/' + entry + '/stat', 'rb') as handle:
+                raw = handle.read()
+        except (FileNotFoundError, ProcessLookupError):
+            continue
+        except OSError:
+            return None
+        # comm may hold spaces or parentheses: fields follow the last ')'.
+        fields = raw[raw.rfind(b')') + 1:].split()
+        if len(fields) < 3 or not fields[2].lstrip(b'-').isdigit():
+            return None
+        if int(fields[2]) == pgid:
+            states.append(fields[0])
+    return states
+
+def group_settled(pgid):
+    # An orphaned capture owner in a container whose PID 1 does not reap stays a
+    # zombie forever, and killpg(pgid, 0) succeeds for a zombie-only group
+    # (#1020). Treat the group as gone only when it is visible and every member
+    # is a zombie, twice in a row so a member forking mid-scan is not missed.
+    for _ in range(2):
+        states = group_members(pgid)
+        if not states or any(state not in (b'Z', b'X') for state in states):
+            return False
+    return True
+
 def read_capture():
     expected_binding = json.loads(sys.argv[5])
     if (not isinstance(expected_binding, list) or len(expected_binding) != 2
@@ -195,7 +235,7 @@ def read_capture():
         except OSError:
             state = 'UNKNOWN'
         else:
-            state = 'RUNNING'
+            state = 'UNSETTLED' if group_settled(pid) else 'RUNNING'
         name = os.path.basename(sys.argv[2])
         commitment = receipt(directory, name)
         fd = os.open(name, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW, dir_fd=directory)

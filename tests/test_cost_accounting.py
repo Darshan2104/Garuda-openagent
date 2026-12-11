@@ -309,3 +309,120 @@ def test_explicit_cost_argument_still_wins(monkeypatch):
     usages = [{"prompt_tokens": 1000, "completion_tokens": 10, "cost_usd": 0.01}]
     atif = events_to_atif(_events(usages), session_id="s", model_name=MODEL, cost_usd=0.99)
     assert atif["final_metrics"]["total_cost_usd"] == 0.99
+
+
+# --- calls off the controller's model (issue #1007) -------------------------
+
+SONNET = "claude-sonnet-4-20250514"
+
+
+def _mixed_call_events() -> list[dict]:
+    """A controller call, an auxiliary summarizer call and a billed failed call."""
+
+    def ev(kind, payload, second):
+        return {"type": kind, "timestamp": f"2026-12-11T10:00:{second:02d}+00:00", "payload": payload}
+
+    return [
+        ev("session_start", {"task": "t", "model": SONNET}, 0),
+        ev(
+            "model_response",
+            {
+                "turn": 1,
+                "content": "done",
+                "tool_calls": [],
+                "usage": {"prompt_tokens": 1000, "completion_tokens": 100, "total_tokens": 1100},
+                "model": SONNET,
+                "call_purpose": "controller",
+                "model_binding_role": "reasoning",
+            },
+            1,
+        ),
+        # As garuda.model.accounting.record() writes an auxiliary call.
+        ev(
+            "model_response",
+            {
+                "call_purpose": "summarizer",
+                "usage": {"prompt_tokens": 100_000, "completion_tokens": 1000, "total_tokens": 101_000},
+                "duration_ms": 5.0,
+                "model": "gpt-4o-mini",
+                "accounting": "auxiliary",
+                "model_binding_role": "summarizer",
+            },
+            2,
+        ),
+        # The loop's own failure record carries no model: priced at the session's.
+        ev(
+            "model_call_failed",
+            {
+                "turn": 2,
+                "usage": {"prompt_tokens": 5000, "completion_tokens": 0, "total_tokens": 5000},
+                "call_purpose": "controller",
+                "model_binding_role": "reasoning",
+                "outcome": "failed",
+            },
+            3,
+        ),
+        ev("session_end", {"success": True, "turns": 1}, 4),
+    ]
+
+
+def test_atif_prices_each_call_at_its_own_model_and_counts_every_call(monkeypatch):
+    monkeypatch.delenv("GARUDA_TOKEN_PRICES", raising=False)
+    atif = events_to_atif(_mixed_call_events(), session_id="s")
+    final = atif["final_metrics"]
+
+    assert final["total_prompt_tokens"] == 106_000
+    assert final["total_completion_tokens"] == 1100
+    assert final["total_cost_usd"] == 0.0351
+    by_purpose = final["extra"]["by_call_purpose"]
+    assert sum(v["prompt_tokens"] for v in by_purpose.values()) == final["total_prompt_tokens"]
+    agent_steps = [s for s in atif["steps"] if s["source"] == "agent"]
+    assert [s["message"] for s in agent_steps] == ["done"]
+    assert agent_steps[0]["metrics"]["cost_usd"] == 0.0045
+
+
+def test_auxiliary_call_does_not_detach_tool_results(monkeypatch):
+    monkeypatch.delenv("GARUDA_TOKEN_PRICES", raising=False)
+    events = [
+        {"type": "session_start", "payload": {"task": "t", "model": SONNET}},
+        {
+            "type": "model_response",
+            "payload": {
+                "content": "",
+                "tool_calls": [{"id": "c1", "name": "read", "arguments": {}}],
+                "usage": {"prompt_tokens": 10, "completion_tokens": 1},
+            },
+        },
+        {
+            "type": "model_response",
+            "payload": {"usage": {"prompt_tokens": 5}, "model": "gpt-4o-mini", "accounting": "auxiliary"},
+        },
+        {"type": "tool_result", "payload": {"name": "read", "tool_call_id": "c1", "content": "ok"}},
+    ]
+    atif = events_to_atif(events, session_id="s")
+    agent_steps = [s for s in atif["steps"] if s["source"] == "agent"]
+    assert len(agent_steps) == 1
+    assert agent_steps[0].get("observation")
+    assert atif["final_metrics"]["total_prompt_tokens"] == 15
+
+
+def test_atif_counts_collection_attempts_at_their_model(monkeypatch):
+    monkeypatch.delenv("GARUDA_TOKEN_PRICES", raising=False)
+    usage = {"prompt_tokens": 100_000, "completion_tokens": 1000}
+    events = [
+        {"type": "session_start", "payload": {"task": "t", "model": SONNET}},
+        {
+            "type": "collection",
+            "payload": {
+                "attempt_metrics": [
+                    {"model": "gpt-4o-mini", "usage": usage, "cost_usd": None, "call_purpose": "collector"},
+                    {"model": "gpt-4o-mini", "usage": {"prompt_tokens": 7}, "cost_usd": 0.25},
+                ]
+            },
+        },
+    ]
+    atif = events_to_atif(events, session_id="s")
+    final = atif["final_metrics"]
+    assert final["total_prompt_tokens"] == 100_007
+    assert final["total_cost_usd"] == round(estimate_cost("gpt-4o-mini", usage) + 0.25, 8)
+    assert [s for s in atif["steps"] if s["source"] == "agent"] == []

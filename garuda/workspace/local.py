@@ -33,25 +33,71 @@ def _kill_process_tree(process: "asyncio.subprocess.Process") -> None:
             pass
 
 
-# Seconds allowed to finish reading a pipe. After a kill both pipes are at EOF so
-# this returns at once; the bound only stops a grandchild that inherited the pipe
-# and is still holding it open from re-hanging the turn.
+# Seconds allowed to finish reading the pipes once the shell has exited or been
+# killed. Normally both pipes are at EOF by then and this returns at once; the bound
+# only applies when a descendant inherited a pipe and still holds it open (an
+# unredirected `server &`), which would otherwise hang the turn until it exits.
 _PIPE_DRAIN_TIMEOUT = 5.0
+# Seconds between checks for shell exit while a descendant holds the pipes.
+_EXIT_POLL_INTERVAL = 0.05
 
 
-async def _collect(task: "asyncio.Task[bytes]") -> bytes:
-    """Await a pipe-reader task, yielding b"" rather than raising."""
+class _PipeReader:
+    """A pipe-reader task and the bytes it has read so far."""
+
+    def __init__(self, stream: asyncio.StreamReader):
+        self.sink = bytearray()
+        self.task = asyncio.create_task(self._read_into(stream))
+
+    async def _read_into(self, stream: asyncio.StreamReader) -> None:
+        while chunk := await stream.read(65536):
+            self.sink.extend(chunk)
+
+
+async def _collect(reader: _PipeReader) -> bytes:
+    """Finish a pipe reader within the drain bound and return what it read.
+
+    A drain timeout cancels the reader but keeps the bytes it already read.
+    """
     try:
-        return await asyncio.wait_for(task, timeout=_PIPE_DRAIN_TIMEOUT)
+        await asyncio.wait_for(reader.task, timeout=_PIPE_DRAIN_TIMEOUT)
     except (TimeoutError, asyncio.TimeoutError):
-        task.cancel()
-        return b""
+        pass
     except Exception:
-        return b""
+        pass
+    return bytes(reader.sink)
+
+
+async def _wait_for_exit(process: "asyncio.subprocess.Process", timeout: float | None) -> bool:
+    """Wait until the shell exits; False if ``timeout`` passes first.
+
+    ``Process.wait()`` also waits for the pipes to reach EOF, so a background
+    descendant holding stdout/stderr would block it past the shell's own exit.
+    ``returncode`` is set when the shell is reaped, so poll it alongside.
+    """
+    loop = asyncio.get_running_loop()
+    deadline = None if timeout is None else loop.time() + timeout
+    waiter = asyncio.ensure_future(process.wait())
+    try:
+        while process.returncode is None and not waiter.done():
+            interval = _EXIT_POLL_INTERVAL
+            if deadline is not None:
+                remaining = deadline - loop.time()
+                if remaining <= 0:
+                    return False
+                interval = min(interval, remaining)
+            await asyncio.wait({waiter}, timeout=interval)
+        if waiter.done():
+            waiter.result()
+        return True
+    finally:
+        if not waiter.done():
+            waiter.cancel()
+            await asyncio.gather(waiter, return_exceptions=True)
 
 
 async def _cancel_execution(
-    launch: "asyncio.Task[asyncio.subprocess.Process]", readers: list[asyncio.Task[bytes]]
+    launch: "asyncio.Task[asyncio.subprocess.Process]", readers: list[asyncio.Task[None]]
 ) -> None:
     """Settle a cancelled launch and all resources it actually created."""
     try:
@@ -125,19 +171,21 @@ class LocalEnvironment:
         try:
             # Retain launch ownership if cancellation arrives while the OS is spawning.
             process = await asyncio.shield(launch)
-            stdout_task = asyncio.create_task(process.stdout.read())
-            stderr_task = asyncio.create_task(process.stderr.read())
-            readers.extend((stdout_task, stderr_task))
-            timed_out = False
-            try:
-                await asyncio.wait_for(process.wait(), timeout=timeout)
-            except (TimeoutError, asyncio.TimeoutError):
-                timed_out = True
+            stdout_reader = _PipeReader(process.stdout)
+            stderr_reader = _PipeReader(process.stderr)
+            readers.extend((stdout_reader.task, stderr_reader.task))
+            # A background process that kept the pipes (`server &` without a
+            # redirect) is left running: the launch record and the pre-completion
+            # sweep own it, so only a real timeout kills the group.
+            timed_out = not await _wait_for_exit(process, timeout)
+            if timed_out:
                 _kill_process_tree(process)
                 with contextlib.suppress(ProcessLookupError):
                     await process.wait()
-            stdout_bytes = await _collect(stdout_task)
-            stderr_bytes = await _collect(stderr_task)
+            # One shared drain bound for both pipes, not one each.
+            stdout_bytes, stderr_bytes = await asyncio.gather(
+                _collect(stdout_reader), _collect(stderr_reader)
+            )
             stderr = stderr_bytes.decode(errors="replace")
             if timed_out:
                 notice = f"Command timed out after {timeout}s and was killed."

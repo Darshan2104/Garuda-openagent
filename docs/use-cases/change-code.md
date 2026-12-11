@@ -605,7 +605,8 @@ stop, only when repeating it cannot change the result:
   per turn.
 - For 5 minutes after a command that launches detached work (`nohup`,
   `setsid`, `docker ... -d`, `systemctl start`), no call is blocked, since the
-  service may still be coming up.
+  service may still be coming up. When the 5 minutes are over, every recorded
+  call runs once more before it can be blocked.
 - A call whose result changes between attempts starts the count again.
 - Calls made from inside one `code_cell` count at most once per cell and are
   never blocked within that cell, so a retry loop in a cell cannot trip a
@@ -623,7 +624,9 @@ stop, only when repeating it cannot change the result:
   at a change does not count as a change.
 - While background work started by the agent is running (`bash_background` or
   a shell command ending in `&`), calls are not blocked, since that work may
-  change the result. The steer still applies.
+  change the result. The steer still applies, as the wait-once note. When
+  that work ends, every recorded call runs once more, as after a change to the
+  workspace.
 - `task_complete` is never blocked; the completion gate handles rejected
   submissions.
 

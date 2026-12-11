@@ -198,6 +198,36 @@ def test_a_project_may_narrow():
     assert config["consults"] == {"max_per_session": 5, "timeout_sec": 60}
 
 
+RAISING = {"max_per_session": 100, "timeout_sec": 3600, "max_answer_chars": 100000,
+           "max_turns": 50, "max_output_tokens": 32768}
+
+
+@pytest.mark.parametrize("user, project, expected, source", [
+    ({}, {"max_per_session": 100}, 5, None),   # (a) no user value: the default is the base
+    ({"max_per_session": 20}, {"max_per_session": 50}, 20, USER),     # (b)
+    ({}, {"max_per_session": 2}, 2, PROJECT),                         # (c)
+    ({"max_per_session": 20}, None, 20, USER),                        # (d) the user may raise
+])
+def test_a_project_consult_limit_only_lowers_the_user_value_or_default(user, project, expected,
+                                                                       source):
+    from garuda.consult.limits import from_config
+
+    resolved = gy.resolve(_user(consults=user) if user else _user(),
+                          _user(consults=project) if project else None)
+
+    assert from_config(resolved.config).max_per_session == expected
+    assert resolved.provenance.get("consults.max_per_session") == source
+
+
+def test_an_untrusted_project_cannot_raise_any_consult_limit_above_the_default():
+    from garuda.consult.limits import DEFAULTS, from_config
+
+    resolved = gy.resolve(_user(), _user(consults=RAISING))
+
+    assert from_config(resolved.config).to_dict() == DEFAULTS
+    assert not any(k.startswith("consults.") for k in resolved.provenance)
+
+
 def test_checks_accumulate_without_duplicates():
     user = _user(checks=["pytest -q", {"run": ["ruff", "check", "."]}])
     project = _user(checks=["pytest -q", {"run": "pytest -q", "cwd": "sub"}])
@@ -660,3 +690,59 @@ def test_a_delegate_step_names_defined_roles_and_is_never_a_member_source_or_rev
         gy.parse({"version": 1, "roles": _DELEGATE_ROLES, "flows": {"r": {"steps": [
             {"role": "citer", "outputs": ["patch"], "review": {"by": "lead"}},
             {"delegate": {"lead": "lead", "worker": "researcher"}, "outputs": ["summary"]}]}}})
+
+
+# --- malformed files never crash a command (#1040) -------------------------------------
+
+NOT_UTF8 = b"\xff\xfeversion: 1\n"
+
+
+@pytest.mark.parametrize("key", ["roles", "harnesses", "flows"])
+@pytest.mark.parametrize("bad", [5, True, 1.5])
+def test_a_scalar_where_a_mapping_belongs_is_refused(key, bad):
+    with pytest.raises(GarudaConfigError) as raised:
+        gy.parse({"version": 1, key: bad})
+    assert (raised.value.code, raised.value.path) == ("config.invalid", key)
+    assert "must be a mapping" in str(raised.value)
+
+
+def test_a_file_that_is_not_utf8_is_refused(tmp_path):
+    path = tmp_path / "garuda.yaml"
+    path.write_bytes(NOT_UTF8)
+    with pytest.raises(GarudaConfigError) as raised:
+        gy.load_file(path)
+    assert (raised.value.code, raised.value.path) == ("config.invalid", "")
+    assert f"{path} is not UTF-8" in str(raised.value)
+
+
+CONFIG_COMMANDS = [("config", "show"), ("config", "check"), ("flow", "list"), ("doctor",)]
+
+
+@pytest.mark.parametrize("command", CONFIG_COMMANDS)
+def test_a_user_file_that_is_not_utf8_is_refused_by_every_command(
+        command, tmp_path, monkeypatch, capsys):
+    ws = _repo(tmp_path / "ws")
+    gy.user_path().parent.mkdir(parents=True, exist_ok=True)
+    gy.user_path().write_bytes(NOT_UTF8)
+
+    code, out = _main(monkeypatch, capsys, *command, "--workspace", str(ws))
+
+    assert "Traceback" not in out and f"{gy.user_path()} is not UTF-8" in out
+    assert code == (1 if command == ("doctor",) else 2)
+    assert "config.invalid" in out
+
+
+@pytest.mark.parametrize("command", CONFIG_COMMANDS)
+@pytest.mark.parametrize("key, value", [("roles", "5"), ("harnesses", "5"), ("flows", "true")])
+def test_a_scalar_section_is_refused_by_every_command(
+        command, key, value, tmp_path, monkeypatch, capsys):
+    ws = _repo(tmp_path / "ws")
+    (ws / "garuda.yaml").write_text(f"version: 1\n{key}: {value}\n")
+
+    code, out = _main(monkeypatch, capsys, *command, "--workspace", str(ws))
+
+    assert "Traceback" not in out and f"{key}: must be a mapping" in out
+    if command == ("doctor",):
+        assert code == 1 and "config.invalid" in out
+    else:
+        assert code == 2 and f"Error: config.invalid: {key}: must be a mapping" in out

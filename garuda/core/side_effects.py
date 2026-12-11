@@ -55,8 +55,8 @@ MAX_SWEEP_TARGETS = 24
 # than a guess reconstructed from the command text.
 #
 # A file, not stdout, for two reasons. A launch that does *not* redirect its
-# output holds the shell's pipe open, so the tool's captured stdout is lost to
-# the drain timeout — and that is exactly the launch that most needs sweeping.
+# output holds the shell's pipe open, so output it writes after the drain bound
+# is never captured — and that is exactly the launch that most needs sweeping.
 # And keeping the marker off stdout means the model's view of the command output
 # is byte-for-byte what the command produced. Under /tmp, like background task
 # logs, so it never shows up in a `git diff` of the workspace.

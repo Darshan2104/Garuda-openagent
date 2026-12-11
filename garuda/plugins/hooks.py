@@ -31,6 +31,11 @@ opt out with ``on_failure: allow`` to make it advisory; a project's hooks always
 fail closed. ``after_tool`` and session hooks cannot block anything, so their
 failures are logged and the run continues.
 
+A malformed ``hooks`` or ``before_tool`` section, or guard entry, raises
+:class:`HookConfigError` naming the file and entry, and the run refuses: a
+configured guard is never silently absent. A malformed ``after_tool`` or
+session entry is skipped with a warning; everything else still loads.
+
 The GLOBAL settings file (``~/.agent/settings.yaml``) always loads. A PROJECT's
 own settings file only loads its hook commands when the global settings opt in
 via ``trust_project_hooks: true`` — see :func:`build_hook_registry` and the
@@ -51,6 +56,7 @@ from typing import Any
 
 import yaml
 
+from garuda.model.config import ConfigError
 from garuda.types import ToolCall, ToolResult
 
 from .reminders import ReminderConfig, ReminderObserver, load_reminders
@@ -344,34 +350,149 @@ class HookRegistry:
 
         ``allow_advisory`` is False for a project's own settings: only the user's
         global file may make a guard advisory with ``on_failure: allow``.
+
+        The whole file is parsed and checked before anything is registered, so a
+        failure never leaves the registry half-loaded. A malformed ``hooks`` or
+        ``before_tool`` section, or a malformed guard entry, raises
+        :class:`HookConfigError` (a ``ConfigError``) naming the file and entry: a
+        guard the user configured must never be silently absent. A malformed
+        ``after_tool`` or session entry cannot block anything, so it is skipped
+        with a warning and every other hook still loads.
         """
-        data = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
-        hooks_config = data.get("hooks") or {}
-        for entry in hooks_config.get("before_tool") or []:
-            if not entry.get("command"):
-                continue
-            self.before_tool.append(
-                _command_before_tool_hook(
-                    entry.get("match", "*"),
-                    entry["command"],
-                    on_failure=_on_failure(entry, path, allow_advisory),
-                    timeout=_hook_timeout(entry, path),
-                )
+        data = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
+        before, after, start, end = _parse_hooks_config(data, path, allow_advisory)
+        self.before_tool.extend(before)
+        self.after_tool.extend(after)
+        self.session_start.extend(start)
+        self.session_end.extend(end)
+
+
+class HookConfigError(ConfigError):
+    """A settings file's ``hooks`` section is malformed in a way that could drop a guard."""
+
+
+def _hooks_config_error(path: str | Path, where: str, problem: str) -> HookConfigError:
+    return HookConfigError(
+        f"hooks config {path}: {where}: {problem}. Fix the file; the run refuses "
+        "rather than start with a configured before_tool guard missing"
+    )
+
+
+def _type_name(value: Any) -> str:
+    return type(value).__name__
+
+
+def _parse_hooks_config(
+    data: Any, path: str | Path, allow_advisory: bool
+) -> tuple[list[BeforeToolHook], list[AfterToolHook], list[SessionHook], list[SessionHook]]:
+    """Validate a parsed settings document and build its hooks, registering nothing."""
+    if data is None:
+        data = {}
+    if not isinstance(data, dict):
+        # Not a settings mapping at all, so it declares no hooks (and no guard).
+        logger.warning(
+            "Ignoring %s for hooks: expected a mapping at the top level, got %s",
+            path,
+            _type_name(data),
+        )
+        return [], [], [], []
+    hooks_config = data.get("hooks")
+    if hooks_config is None:
+        hooks_config = {}
+    if not isinstance(hooks_config, dict):
+        raise _hooks_config_error(
+            path, "hooks", f"expected a mapping of sections, got {_type_name(hooks_config)}"
+        )
+
+    guards = hooks_config.get("before_tool")
+    if guards is None:
+        guards = []
+    if not isinstance(guards, list):
+        raise _hooks_config_error(
+            path,
+            "hooks.before_tool",
+            f"expected a list of entries (each starting with '- '), got {_type_name(guards)}",
+        )
+    before: list[BeforeToolHook] = []
+    for index, entry in enumerate(guards):
+        where = f"hooks.before_tool[{index}]"
+        if not isinstance(entry, dict):
+            raise _hooks_config_error(
+                path, where, f"expected a mapping with a command, got {_type_name(entry)}"
             )
-        for entry in hooks_config.get("after_tool") or []:
-            if not entry.get("command"):
-                continue
-            self.after_tool.append(
-                _command_after_tool_hook(entry.get("match", "*"), entry["command"])
+        command = entry.get("command")
+        if not isinstance(command, str) or not command.strip():
+            raise _hooks_config_error(
+                path, where, f"command must be a non-empty string, got {command!r}"
             )
-        for entry in hooks_config.get("session_start") or []:
-            if not entry.get("command"):
-                continue
-            self.session_start.append(_command_session_hook(entry["command"]))
-        for entry in hooks_config.get("session_end") or []:
-            if not entry.get("command"):
-                continue
-            self.session_end.append(_command_session_hook(entry["command"]))
+        match = entry.get("match", "*")
+        if not isinstance(match, str):
+            raise _hooks_config_error(path, where, f"match must be a string, got {match!r}")
+        before.append(
+            _command_before_tool_hook(
+                match,
+                command,
+                on_failure=_on_failure(entry, path, allow_advisory),
+                timeout=_hook_timeout(entry, path),
+            )
+        )
+
+    after: list[AfterToolHook] = [
+        _command_after_tool_hook(match, command)
+        for match, command in _advisory_entries(hooks_config, "after_tool", path)
+    ]
+    start: list[SessionHook] = [
+        _command_session_hook(command)
+        for _, command in _advisory_entries(hooks_config, "session_start", path)
+    ]
+    end: list[SessionHook] = [
+        _command_session_hook(command)
+        for _, command in _advisory_entries(hooks_config, "session_end", path)
+    ]
+    return before, after, start, end
+
+
+def _advisory_entries(
+    hooks_config: dict, section: str, path: str | Path
+) -> list[tuple[str, str]]:
+    """Return ``(match, command)`` for each well-formed entry of a non-blocking section.
+
+    These hooks cannot block a call, so a malformed entry is reported and skipped
+    rather than refusing the run.
+    """
+    entries = hooks_config.get(section)
+    if entries is None:
+        return []
+    if not isinstance(entries, list):
+        logger.warning(
+            "Skipping hooks.%s in %s: expected a list of entries, got %s",
+            section,
+            path,
+            _type_name(entries),
+        )
+        return []
+    valid: list[tuple[str, str]] = []
+    for index, entry in enumerate(entries):
+        where = f"hooks.{section}[{index}]"
+        if not isinstance(entry, dict):
+            logger.warning(
+                "Skipping %s in %s: expected a mapping with a command, got %s",
+                where,
+                path,
+                _type_name(entry),
+            )
+            continue
+        command = entry.get("command")
+        if not command:
+            continue
+        match = entry.get("match", "*")
+        if not isinstance(command, str) or not isinstance(match, str):
+            logger.warning(
+                "Skipping %s in %s: command and match must be strings", where, path
+            )
+            continue
+        valid.append((match, command))
+    return valid
 
 
 def _on_failure(entry: dict, path: str | Path, allow_advisory: bool) -> str:
@@ -437,6 +558,8 @@ def build_hook_registry(
     if global_path.is_file():
         try:
             registry.extend_from_config(global_path)
+        except HookConfigError:
+            raise
         except Exception as exc:
             logger.warning(
                 "Failed to load hooks config %s (%s: %s); skipping",
@@ -462,6 +585,8 @@ def build_hook_registry(
             for path in project_paths:
                 try:
                     registry.extend_from_config(path, allow_advisory=False)
+                except HookConfigError:
+                    raise
                 except Exception as exc:
                     logger.warning(
                         "Failed to load hooks config %s (%s: %s); skipping",

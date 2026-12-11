@@ -125,7 +125,9 @@ collection:
 - Other budget keys: `max_total_tokens_per_run`, `max_cost_usd_per_run`,
   `deadline_fraction` (share of the parent's deadline, default 0.5).
 - A profile or project `collection:` block can restate `enabled`, `profile`
-  and `handoff`, but budgets may only narrow your global ceiling.
+  and `handoff`, but budgets may only narrow your global ceiling. A budget
+  key set to `null` there counts as not set and inherits your global value, so
+  it cannot remove a ceiling you set globally.
 - `--collection-model MODEL` or `GARUDA_COLLECTION_MODEL` picks the model for
   one run; `--no-collection` removes the role and its tool entirely.
 - MCP tools are unavailable to collection jobs unless your global

@@ -288,6 +288,26 @@ def test_buffer_reads_stay_memoized_while_a_task_runs():
     assert _run(memo, read, "contents") is None
 
 
+def test_buffer_list_is_never_served_from_the_memo():
+    """`buffer_list` answers "what is stored", which any spilled result changes.
+
+    Read-only tools spill oversized results into new buffers without telling
+    the memo, so a cached listing would omit them (#1019). It still must not
+    invalidate cached reads: listing buffers changes nothing.
+    """
+    memo = ActionMemo()
+    listing = _call("buffer_list")
+    read = _call("read_file", path="/app/big.py")
+
+    assert _run(memo, listing, "No buffers stored for this session.") is None
+    assert _run(memo, read, "[buffer:buf_1 | ...]") is None
+    assert _run(memo, listing, "buf_1 read_file") is None, "buffer_list must execute again"
+    assert memo.hits == 0
+
+    cached = _run(memo, read)
+    assert cached is not None and "buf_1" in cached[0]
+
+
 def test_a_raw_backgrounding_bash_command_suspends_filesystem_caching():
     """`bash("make build &")` is the same hazard with none of the bookkeeping.
 

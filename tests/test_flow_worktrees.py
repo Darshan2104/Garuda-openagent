@@ -312,6 +312,53 @@ def test_removing_the_worktree_prunes_its_refs(repo):
         f"refs/garuda/{other}/1")
 
 
+def test_rollback_and_its_undo_keep_a_file_ignored_since_the_checkpoint(repo):
+    """#1033: a file the target holds but that is ignored now is saved, not lost."""
+    session, worktree, flow_dir, plan = _worktree_flow(repo)
+    (worktree / ".gitignore").write_text("*.tmp\n")
+    (worktree / "debug.tmp").write_text("debug\n")  # ignored throughout: never saved
+    (worktree / "results.log").write_text("first results\n")
+    cp.checkpoint(flow_dir, worktree, "one")
+    (worktree / ".gitignore").write_text("*.tmp\n*.log\n")
+    (worktree / "results.log").write_text("FINAL RESULTS\n")
+    cp.checkpoint(flow_dir, worktree, "two")
+
+    record = cp.rollback(flow_dir, worktree, 1)
+    assert (worktree / "results.log").read_text() == "first results\n"
+    assert (worktree / "debug.tmp").read_text() == "debug\n"
+    before = next(r for r in cp.listing(flow_dir) if r["n"] == record["before"])
+    assert _out(repo, "show", f"{before['commit']}:results.log") == "FINAL RESULTS"
+    assert "debug.tmp" not in _out(repo, "ls-tree", "--name-only", before["commit"])
+
+    cp.rollback(flow_dir, worktree, record["before"])
+    assert (worktree / "results.log").read_text() == "FINAL RESULTS\n"
+    assert (worktree / "debug.tmp").read_text() == "debug\n"
+    assert (worktree / ".gitignore").read_text() == "*.tmp\n*.log\n"
+
+
+def test_rollback_saves_an_ignored_directory_or_file_where_the_checkpoint_has_the_other(repo):
+    session, worktree, flow_dir, plan = _worktree_flow(repo)
+    (worktree / "dist").write_text("a file\n")
+    (worktree / "out").mkdir()
+    (worktree / "out" / "x").write_text("x1\n")
+    cp.checkpoint(flow_dir, worktree, "one")
+    (worktree / ".gitignore").write_text("dist\nout\n")
+    (worktree / "dist").unlink()
+    (worktree / "dist").mkdir()
+    (worktree / "dist" / "bundle.js").write_text("built\n")
+    (worktree / "out" / "x").unlink()
+    (worktree / "out").rmdir()
+    (worktree / "out").write_text("now a file\n")
+    cp.checkpoint(flow_dir, worktree, "two")
+
+    record = cp.rollback(flow_dir, worktree, 1)
+    assert (worktree / "dist").read_text() == "a file\n"
+    assert (worktree / "out" / "x").read_text() == "x1\n"
+    cp.rollback(flow_dir, worktree, record["before"])
+    assert (worktree / "dist" / "bundle.js").read_text() == "built\n"
+    assert (worktree / "out").read_text() == "now a file\n"
+
+
 def test_a_checkpoint_is_a_no_op_outside_a_garuda_worktree(repo, tmp_path):
     flow_dir = tmp_path / "flow"
     flow_dir.mkdir()

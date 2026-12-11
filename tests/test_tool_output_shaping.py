@@ -171,6 +171,33 @@ async def test_oversized_read_window_is_still_spilled(tmp_path: Path):
     assert "value_01499" in content  # the tail of the window is in the preview
 
 
+async def test_buffer_list_after_a_spilled_read_lists_the_new_buffer(tmp_path: Path):
+    """buffer_list -> spilled read_file -> buffer_list runs again (#1019)."""
+    _source_file(tmp_path, 1500)
+    result = await DefaultAgent().run(
+        task="read",
+        model=ScriptModel(responses=[
+            ModelResponse(content=None, tool_calls=[
+                ToolCall(id="c1", name="buffer_list", arguments={})]),
+            ModelResponse(content=None, tool_calls=[
+                ToolCall(id="c2", name="read_file", arguments={"path": "mod.py", "limit": 1500})]),
+            ModelResponse(content=None, tool_calls=[
+                ToolCall(id="c3", name="buffer_list", arguments={})]),
+            ModelResponse(content=None, tool_calls=[
+                ToolCall(id="done", name="task_complete", arguments={"summary": "Listed."})]),
+        ]),
+        env=LocalEnvironment(workspace_root=tmp_path), tools=default_tools(),
+        config=AgentConfig(max_turns=6, enable_verifier=False),
+    )
+    tool = {m.tool_call_id: m.content for m in result.messages if m.role == Role.TOOL}
+    assert tool["c2"].startswith("[buffer:")
+    buffer_id = tool["c2"].split("[buffer:", 1)[1].split(" ", 1)[0]
+    assert buffer_id not in tool["c1"]
+    assert not tool["c3"].startswith("[unchanged]") and "[cached]" not in tool["c3"]
+    assert buffer_id in tool["c3"]
+    assert result.metadata["action_memo"]["cache_hits"] == 0
+
+
 # --- 3. rejected completion feedback is capped --------------------------------
 
 

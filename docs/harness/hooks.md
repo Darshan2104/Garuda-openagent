@@ -77,6 +77,23 @@ A `before_tool` hook is a guard and **fails closed**:
 | Exit 2 | The call is blocked |
 | Any other exit, a command that can't start, a timeout | The call is blocked too, logged as `hook.failed_blocked` |
 
+Each event's value is a **list** of entries, each starting with `- `. If a
+settings file's `hooks` section or a `before_tool` entry has the wrong shape
+(a guard written as a mapping instead of a one-item list, a bare string, a
+non-string `command` or `match`, or an entry with no `command`), the run
+refuses to start with an error naming the file and the entry, such as
+`hooks.before_tool[0]`, rather than run without the guard. A malformed
+`after_tool` or session entry is skipped with a warning naming it, and every
+other hook still loads.
+
+```yaml
+# Wrong: refuses the run. Write `- match: bash` instead.
+hooks:
+  before_tool:
+    match: bash
+    command: ./guard.sh
+```
+
 Add `on_failure: allow` to a hook in your **global** file to make it advisory:
 a failure then lets the call through. `after_tool` and session hooks cannot
 block; their failures are logged and the run goes on.

@@ -2927,6 +2927,7 @@ async def _run_runtime_command(args) -> int:
         cmd_list_registry,
         cmd_reclaim,
         cmd_recover,
+        session_record_refusal,
     )
     from garuda.runtime.registry import RegistryError
 
@@ -2980,6 +2981,13 @@ async def _run_runtime_command(args) -> int:
                                                read_only=True)
         except (FileNotFoundError, ValueError) as exc:
             print(f"Error: {exc}", file=sys.stderr)
+            return 2
+    if command in {"handoff", "reclaim", "recover"}:
+        # A torn, missing or non-record meta.json is one typed line, not a
+        # traceback (#1037); these commands all need the unified record.
+        refusal = session_record_refusal(store, session_id)
+        if refusal is not None:
+            print(refusal, file=sys.stderr)
             return 2
     if command == "handoff":
         if not args.confirm:
@@ -3067,7 +3075,7 @@ async def _run_runtime_command(args) -> int:
         try:
             print(cmd_reclaim(store, session_id, leases=LeaseStore()), end="")
         except RecoveryError as exc:
-            print(f"Error: reclaim refused: {exc}")
+            print(f"Error: reclaim refused: {exc}", file=sys.stderr)
             return 1
         return 0
     if command == "recover":
@@ -3076,7 +3084,7 @@ async def _run_runtime_command(args) -> int:
         try:
             print(cmd_recover(store, session_id, as_json=args.json), end="")
         except RecoveryError as exc:
-            print(f"Error: recovery refused: {exc}")
+            print(f"Error: recovery refused: {exc}", file=sys.stderr)
             return 1
         return 0
     if command == "support":
@@ -3472,6 +3480,8 @@ async def run_recipe_command(args) -> int:
         args.docker_image,
         docker_host=args.docker_host,
     )
+    from garuda.plugins.hooks import HookConfigError
+
     events = EventStore()
     try:
         results = await run_recipe(
@@ -3487,6 +3497,10 @@ async def run_recipe_command(args) -> int:
             agents_dir=agents_dir,
             mcp_config_path=args.mcp_config,
         )
+    except HookConfigError as exc:
+        # A malformed guard refuses the recipe rather than run it unguarded (#1025).
+        print(f"Error: recipe refused to start: {exc}", file=sys.stderr)
+        return 2
     finally:
         await cleanup_workspace(handle)
 
