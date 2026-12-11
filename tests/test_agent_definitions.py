@@ -249,6 +249,46 @@ def test_legacy_unknown_keys_warn_but_load(project, caplog):
     assert "unknown key 'colour'" in caplog.text
 
 
+@pytest.mark.parametrize("front, field", [
+    ("tool_options: null", None),
+    ("max_context_tokens: '200000'", "max_context_tokens"),
+    ("memory_max_total_chars: '8000'", "memory_max_total_chars"),
+    ("skills_exclude: 5", "skills_exclude"),
+    ("skills: -1", "skills"),
+    ("skills_from: 0", "skills_from"),
+    ("memory_project: [1]", "memory_project"),
+    ("tools: 0", "tools"),
+    ("tools: [[a]]", "tools"),
+    ("system_prompt: 5", "system_prompt"),
+])
+def test_legacy_wrong_typed_fields_refuse_with_a_diagnostic(tmp_path, project, front, field):
+    """#1027: a legacy profile is type-checked like a version 1 definition."""
+    from garuda.agents.loader import resolve_system_prompt
+    from garuda.agents.md_loader import load_agent_md
+    from garuda.agents.spec import AgentSpecError
+
+    ws = tmp_path / "ws"
+    path = project / "mine.md"
+    body = "" if field == "system_prompt" else "You are helpful.\n"
+    path.write_text(f"---\ndescription: mine\n{front}\n---\n{body}")
+    if field is None:
+        resolve_system_prompt(load_agent_md(path, ws), str(ws))
+        return
+    with pytest.raises(AgentSpecError) as info:
+        resolve_system_prompt(load_agent_md(path, ws), str(ws))
+    assert info.value.code == "agent.invalid_value"
+    assert str(path) in str(info.value) and f": {field}: must be" in str(info.value)
+
+
+def test_legacy_leniencies_stay(project):
+    (project / "old.yaml").write_text(
+        "tools: read_file\nskills: foo\nmax_turns: null\ntool_options: null\nsystem_prompt: ''\n")
+    (project / "bare.yaml").write_text("description: bare\n")
+    profile = load_profile("old", extra_dir=project)
+    assert profile.tools == ["read_file"] and profile.skills == ["foo"]
+    assert profile.max_turns == load_profile("bare", extra_dir=project).max_turns
+
+
 def test_unknown_skills_and_mcp_servers_refuse_at_activation(tmp_path, project):
     from garuda.agents.resolve import check_references
 
