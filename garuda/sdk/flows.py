@@ -503,7 +503,9 @@ class Flows:
 
         ``flow_id`` is an id, unique prefix, name or ``latest`` in this project.
         Raises ``FlowNotFound`` for an unknown flow and ``FlowNotResumable`` for
-        a completed flow or a stop that cannot be resumed.
+        a flow that is never resumed (completed, an unresumable stop, or a step
+        that never settled); other ``FlowRefused`` codes mean act or wait, then
+        resume again.
         """
         from garuda.flows import engine, lookup
 

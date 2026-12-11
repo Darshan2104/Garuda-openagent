@@ -206,6 +206,38 @@ async def test_a_completed_flow_is_not_resumed(repo, unchecked):  # noqa: F811
     assert len(flows.get(result.flow_id).steps) == 2  # nothing ran again
 
 
+async def test_a_flow_cancelled_mid_step_is_not_resumable(repo, unchecked):  # noqa: F811
+    # #1099: a step left unsettled is quarantined and never replayed, so the
+    # documented `except FlowNotResumable` around resume must catch it.
+    flows = Flows(repo)
+    holder = {}
+    unchecked["during_build"] = lambda launch: holder["run"].cancel()
+    holder["run"] = run = await flows.start("pb", "ship it")
+    with pytest.raises(asyncio.CancelledError):
+        await run.wait()
+    unchecked["during_build"] = None
+    assert flows.get(run.flow_id).state == "interrupted"
+    with pytest.raises(FlowRefused) as refused:
+        await (await flows.resume(run.flow_id)).wait()
+    assert isinstance(refused.value, FlowNotResumable), refused.value
+    assert refused.value.code == "flow.quarantined"
+    assert "start a new flow" in refused.value.message
+
+
+def test_only_never_resumable_flow_stops_are_flow_not_resumable():
+    from garuda.flows import engine
+    from garuda.sdk.flows import _refusal
+
+    for code in ("flow.already_completed", "flow.stop_not_resumable", "flow.quarantined",
+                 "flow.interrupted_unsettled"):
+        refused = _refusal(engine.FlowStopped(code, "it is never replayed"))
+        assert isinstance(refused, FlowNotResumable) and refused.code == code
+    # Transient or actionable: wait or act, then resume the same flow again.
+    for code in ("flow.resume_quota_wait", "flow.recovery_required", "flow.operation_managed"):
+        refused = _refusal(engine.FlowStopped(code, "act, then resume"))
+        assert type(refused) is FlowRefused and refused.code == code
+
+
 async def test_a_failing_last_progress_read_does_not_fail_a_finished_flow(repo, unchecked,  # noqa: F811
                                                                          monkeypatch):
     from garuda.flows import engine
