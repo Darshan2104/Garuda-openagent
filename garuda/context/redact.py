@@ -65,7 +65,8 @@ _SECRET_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     # Azure storage connection string: `AccountKey=<base64>`; a placeholder
     # (`AccountKey=<key>`, `AccountKey=${KEY}`) has no 20-character base64 run.
     ("azure-key", re.compile(r"\b(?i:AccountKey)=[A-Za-z0-9+/]{20,}={0,2}")),
-    ("url-credential", re.compile(r"(?i)\b[a-z][a-z0-9+.-]*://[^\s/:@]+:[^\s/@]+@")),
+    # The username may be empty: `redis://:password@host` (#1012).
+    ("url-credential", re.compile(r"(?i)\b[a-z][a-z0-9+.-]*://[^\s/:@]*:[^\s/@]+@")),
     # The key is a whole name (never the tail of `bypass` or `compass`) whose
     # last part is a credential word; a Python/TypeScript annotation before
     # `=` is skipped. `_credential_value` then judges the value (#870).
