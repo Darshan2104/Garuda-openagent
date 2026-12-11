@@ -19,7 +19,6 @@ Each strategy's `condense` returns a NEW message list, or None to leave history
 unchanged this turn.
 """
 
-import hashlib
 import logging
 import re
 from dataclasses import dataclass, replace
@@ -245,18 +244,19 @@ def microcompact_messages(
             if not buffer_id and buffer is not None and not failed_capture:
                 # Demote, don't destroy: outputs below the live buffering threshold
                 # were never stored, and re-running the tool is not always possible
-                # (stateful commands). Same id derivation as the loop's stubs, so
-                # ids stay short and can never collide with an already-stored one.
+                # (stateful commands). Same id derivation as the loop's stubs: short,
+                # and re-keyed if a reused call id already holds another output.
                 from garuda.core.artifact_read_model import (
                     failed_descriptor,
                     inherited_source_capture,
                     source_capture,
                 )
+                from garuda.core.buffer import buffer_id_for
 
                 capture = source_capture(kind="context_archive", completeness="unknown")
                 try:
                     seed = message.tool_call_id or message.content
-                    store_id = "buf_" + hashlib.sha1(seed.encode("utf-8")).hexdigest()[:10]
+                    store_id = buffer_id_for(seed, buffer)
                     capture = inherited_source_capture(
                         [message.metadata.get("artifact_capture")],
                         kind="context_archive",
