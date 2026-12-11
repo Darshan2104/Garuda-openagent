@@ -32,6 +32,13 @@ the fix. If you only have a code, search this page for it, or jump to
     unless another check fails. Invalid global settings prevent harness probes;
     configured hooks are never executed by this settings check.
 
+    Outside `garuda doctor`, a `settings.yaml` that is not valid YAML or not a
+    mapping is refused by `garuda run`, `garuda init` and `garuda runtime`
+    (`runtime selection refused`, exit 2) and by `garuda config migrate`
+    (`config.invalid: settings.yaml`, exit 2, nothing written). Read-only
+    commands such as `garuda agent list` ignore the file and print one
+    `Ignoring global agent settings ...` warning naming it.
+
 ??? question "`harness.logged_out` when I run a role or `--runtime`"
 
     The harness's own login check (for Codex, `codex login status`) says you
@@ -626,6 +633,11 @@ the fix. If you only have a code, search this page for it, or jump to
     `consult:` list. When the configured roles already collide, the flow stops
     before its first step (nothing ran); otherwise it stops when the reviewer is
     selected, after a fallback or consult made them share an identity.
+    With `review: {verify_reported_model: true}` it also stops after the
+    reviewer ran when the reviewer's harness reported the same model as the
+    reviewed step on the same runtime; the reason names the model. Check
+    `garuda flow show` for `model_mismatch` lines and fix the harness's model
+    selection. See [reported models](../workflows/defining-flows.md#reported-models).
 
 ??? question "A flow stops with `flow.review_candidate_unknown`"
 

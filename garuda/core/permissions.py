@@ -147,7 +147,10 @@ DENY_COMMAND_PATTERNS = [
 ]
 
 ASK_COMMAND_PATTERNS = [
-    # Any recursive rm, not just the `-rf` spelling.
+    # Any recursive rm, not just the `-rf` spelling. `check_command` decides this
+    # primarily from tokenized argv (`_has_recursive_rm`), which sees a flag after
+    # an operand (`rm ./build -r`); this text pattern stays as a fail-closed
+    # fallback for text the token walk cannot see, such as `bash -c 'rm -r x'`.
     re.compile(rf"(?<!git )\brm\s+(?:[a-z-]*\s+)*{_RM_RECURSIVE}", re.IGNORECASE),
     # Reading a raw device is exfiltration-shaped rather than destructive: ask.
     re.compile(r"\bdd\b(?=[^|;&]*\bif=\s*/dev/)", re.IGNORECASE),
@@ -307,14 +310,13 @@ def _removes_root_or_home(path: str) -> bool:
     return re.fullmatch(r"\$(?:\w+|\{\w+\})(?:/\*)?", normalized) is not None
 
 
-def _root_removal_decision(command: str, *, strip_comments: bool = True) -> PermissionDecision:
-    """Deny literal root removal; require approval for incomplete tokenization.
+def _rm_invocations(command: str) -> tuple[list[tuple[bool, bool, list[str]]], bool]:
+    """Tokenize ``command`` and describe each ``rm`` it runs.
 
-    Keep the regex guards for expansion-shaped text; this token check covers
-    literal operands, `--`, and normalized spellings without executing a shell.
+    Returns ``(recursive, force, operands)`` per ``rm`` invocation, plus whether
+    shlex stopped early. Options are recognised wherever they sit before ``--``,
+    as GNU ``rm`` permutes them; ``git rm`` is not an ``rm`` invocation.
     """
-    if strip_comments:
-        command = _without_shell_comments(command)
     lexer = shell_lexer(command, punctuation_chars=";&|()<>")
     tokens = []
     incomplete = False
@@ -323,6 +325,7 @@ def _root_removal_decision(command: str, *, strip_comments: bool = True) -> Perm
             tokens.append(token)
     except ValueError:
         incomplete = True
+    invocations = []
     for index, token in enumerate(tokens):
         if token.rsplit("/", 1)[-1] != "rm" or (index and tokens[index - 1] == "git"):
             continue
@@ -342,6 +345,20 @@ def _root_removal_decision(command: str, *, strip_comments: bool = True) -> Perm
                 force |= "f" in argument
             else:
                 operands.append(argument)
+        invocations.append((recursive, force, operands))
+    return invocations, incomplete
+
+
+def _root_removal_decision(command: str, *, strip_comments: bool = True) -> PermissionDecision:
+    """Deny literal root removal; require approval for incomplete tokenization.
+
+    Keep the regex guards for expansion-shaped text; this token check covers
+    literal operands, `--`, and normalized spellings without executing a shell.
+    """
+    if strip_comments:
+        command = _without_shell_comments(command)
+    invocations, incomplete = _rm_invocations(command)
+    for recursive, force, operands in invocations:
         if recursive and force and any(
                 _removes_root_or_home(path) for path in operands):
             return PermissionDecision.DENY
@@ -353,6 +370,17 @@ def _root_removal_decision(command: str, *, strip_comments: bool = True) -> Perm
                for line in command.split("\n")):
             return PermissionDecision.DENY
     return PermissionDecision.ASK if incomplete else PermissionDecision.ALLOW
+
+
+def _has_recursive_rm(command: str) -> bool:
+    """True when a tokenized ``rm`` in ``command`` carries a recursive option.
+
+    Looks at the comment-stripped text and, like the root guard, at each line so
+    a heredoc body that confuses shlex cannot hide a later ``rm dir -r``.
+    """
+    command = _without_shell_comments(command)
+    texts = [command, *command.split("\n")] if "\n" in command else [command]
+    return any(recursive for text in texts for recursive, _, _ in _rm_invocations(text)[0])
 
 
 class PermissionEngine:
@@ -526,6 +554,9 @@ class PermissionEngine:
             return decision
         if all(self._matches_allow_prefix(text) for text in forms):
             return _policy_decision(PermissionDecision.ALLOW, "command-allow-prefix", self._mode)
+        # GNU rm permutes options, so a recursive flag after an operand counts too.
+        if any(_has_recursive_rm(text) for text in forms):
+            return PermissionDecision.ASK
         for pattern in self._ask_bash + ASK_COMMAND_PATTERNS:
             if any(pattern.search(text) for text in forms):
                 return PermissionDecision.ASK
