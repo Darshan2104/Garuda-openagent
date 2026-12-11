@@ -954,6 +954,8 @@ the same place means the harness failed without a numbered error.
 | `lease.stale` | The lease's owner is dead (for example killed with `kill -9`, or its terminal closed). | Run `garuda runtime recover --session S`; it releases the lease once it proves no descendant survives. For a flow, `garuda flow resume FLOW` does the same. |
 | `lease.unknown` | Garuda cannot tell whether the lease's owner pid is alive. A warning. | Check that pid yourself; use `--isolation worktree` meanwhile. |
 | `lease.quarantined` | A session kept its lease on purpose because its cleanup or a phase was not reconciled. Recovery cannot release it. | See `garuda sessions show S`; use `--isolation worktree` (or `--no-edits`) meanwhile. |
+| `keep_awake.available` | `garuda doctor`: a sleep inhibitor for `flows.keep_awake` is on PATH; the message says whether the setting is on. Informational. | Nothing. |
+| `keep_awake.unavailable` | `garuda doctor`: no sleep inhibitor (`caffeinate` on macOS, `systemd-inhibit` on Linux) is on PATH, so `flows.keep_awake` cannot keep the machine awake. Informational. | Install the tool, or leave `flows.keep_awake` off. |
 | `lease.unreadable` | A lease record could not be read; a corrupt lease blocks its workspace. A `garuda doctor` warning. | Do not delete lease records by hand; collect `garuda runtime support --session S` for the holding session and report it. |
 | `capacity.held` | `garuda doctor`: a running process holds a runtime capacity slot. Informational. | Nothing; the slot frees when its owner ends. |
 | `capacity.stale` | A capacity slot's owner is dead. | Run `garuda runtime recover --session S`; it releases the slot once no descendant survives. |
