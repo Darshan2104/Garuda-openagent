@@ -192,3 +192,114 @@ def test_narrow_policy_null_over_unset_global_stays_unset():
         source="project settings",
     )
     assert narrowed.budget.max_cost_usd_per_run is None
+
+
+# #1095: orchestration scalars are type-checked, never coerced.
+
+
+@pytest.mark.parametrize("value", ["false", "no", "off", "true", 1, 0, None])
+def test_collection_enabled_must_be_bool(value):
+    with pytest.raises(ConfigError, match=r"settings: collection\.enabled must be true or false"):
+        parse_collection_policy({"enabled": value}, source="settings")
+    with pytest.raises(ConfigError, match=r"project settings: collection\.enabled"):
+        narrow_collection_policy(
+            {"enabled": value}, global_policy=CollectionPolicy(), source="project settings"
+        )
+
+
+def test_collection_enabled_bool_and_absent_still_accepted():
+    assert parse_collection_policy({"enabled": True}, source="s").enabled is True
+    assert parse_collection_policy({"enabled": False}, source="s").enabled is False
+    assert parse_collection_policy({}, source="s").enabled is False
+    assert narrow_collection_policy(
+        {}, global_policy=CollectionPolicy(enabled=True), source="p"
+    ).enabled is True
+
+
+@pytest.mark.parametrize(
+    "data, field",
+    [
+        ({"profile": 5}, "collection.profile"),
+        ({"profile": ""}, "collection.profile"),
+        ({"handoff": ["brief"]}, "collection.handoff"),
+        ({"fallback": {"eval": ["fail"]}}, "collection.fallback.eval"),
+    ],
+)
+def test_collection_wrong_typed_toggles_raise_config_error(data, field):
+    with pytest.raises(ConfigError, match=rf"settings: {field}"):
+        parse_collection_policy(data, source="settings")
+
+
+@pytest.mark.parametrize(
+    "budget, field",
+    [
+        ({"max_jobs_per_run": "5"}, "max_jobs_per_run"),
+        ({"max_jobs_per_run": True}, "max_jobs_per_run"),
+        ({"max_tokens_per_job": 1.5}, "max_tokens_per_job"),
+        ({"max_cost_usd_per_run": "0.1"}, "max_cost_usd_per_run"),
+        ({"deadline_fraction": "0.2"}, "deadline_fraction"),
+    ],
+)
+def test_project_budget_string_raises_config_error(budget, field):
+    for global_policy in (CollectionPolicy(), _CAPPED):
+        with pytest.raises(
+            ConfigError, match=rf"project settings: collection\.budget\.{field}"
+        ):
+            narrow_collection_policy(
+                {"budget": budget}, global_policy=global_policy, source="project settings"
+            )
+
+
+@pytest.mark.parametrize(
+    "fields, label",
+    [
+        ({"max_tokens": True}, "max_tokens"),
+        ({"max_tokens": 10.5}, "max_tokens"),
+        ({"max_tokens": "1000"}, "max_tokens"),
+        ({"thinking_budget_tokens": 0.5}, "thinking_budget_tokens"),
+        ({"thinking_budget_tokens": False}, "thinking_budget_tokens"),
+        ({"timeout_sec": float("nan")}, "timeout_sec"),
+        ({"timeout_sec": float("inf")}, "timeout_sec"),
+        ({"timeout_sec": True}, "timeout_sec"),
+        ({"timeout_sec": "30"}, "timeout_sec"),
+    ],
+)
+def test_model_spec_rejects_bool_fractional_nan_numbers(fields, label):
+    with pytest.raises(ConfigError, match=rf"settings models\.x: {label} must be a positive"):
+        parse_model_spec({"model": "openai/m", **fields}, source="settings models.x")
+
+
+def test_model_spec_accepts_well_typed_numbers():
+    spec = parse_model_spec(
+        {"model": "openai/m", "max_tokens": 1000, "timeout_sec": 20,
+         "thinking_budget_tokens": 5000},
+        source="s",
+    )
+    assert (spec.max_tokens, spec.timeout_sec, spec.thinking_budget_tokens) == (1000, 20, 5000)
+    assert parse_model_spec({"model": "openai/m", "timeout_sec": 0.5}, source="s").timeout_sec == 0.5
+    with pytest.raises(ConfigError, match="max_attempts must be a positive integer"):
+        ModelSpec(max_attempts=True).validate()
+
+
+@pytest.mark.parametrize(
+    "fields, message",
+    [
+        ({"api_base": 123}, "api_base must be a non-empty string"),
+        ({"api_base": ""}, "api_base must be a non-empty string"),
+        ({"reasoning_effort": ["a"]}, "reasoning_effort must be a string"),
+        ({"reasoning_effort": 5}, "reasoning_effort must be a string"),
+        ({"transport": ["litellm"]}, "unsupported transport"),
+    ],
+)
+def test_model_spec_rejects_non_string_api_base_and_effort(fields, message):
+    with pytest.raises(ConfigError, match=rf"settings models\.x: {message}"):
+        parse_model_spec({"model": "openai/m", **fields}, source="settings models.x")
+
+
+def test_model_spec_accepts_string_api_base_and_effort():
+    spec = parse_model_spec(
+        {"model": "openai/m", "api_base": "http://localhost:8000/v1", "reasoning_effort": "high"},
+        source="s",
+    )
+    assert spec.api_base == "http://localhost:8000/v1"
+    assert spec.reasoning_effort == "high"
