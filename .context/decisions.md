@@ -1,16 +1,5 @@
 # Durable decisions
 
-## 2026-12-11 — Price keys match the full model id or a path suffix, not a substring
-
-#1008. The pricing snapshot and `GARUDA_TOKEN_PRICES` matched keys as
-substrings, so a variant (`gemini-2.5-flash-lite`, `o4-mini-deep-research`,
-`gpt-4o-mini-realtime-preview`) was priced at its base model's rates.
-`pricing.match_price_key` now accepts a key only when it equals the model id or
-the id ends with `/` + key (longest key wins), and both tables use it. No
-date/version suffix is accepted: a dated id such as `gpt-4o-mini-2024-07-18`
-falls through to litellm's bundled table or gets no figure, which is preferred
-to a wrong one. Family-wide override keys (`minimax`) no longer match.
-
 ## 2026-12-06 — Owned parent-side refusals settle; a failed turn with a failed close quarantines
 
 Extends the #963 entry below. **Owned flows** (`--check`, dashboard): a
