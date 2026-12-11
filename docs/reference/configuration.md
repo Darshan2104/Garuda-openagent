@@ -495,6 +495,7 @@ project) each one is refused with `config.conflict` and a pointer to
 | `trust_project_hooks` | Refused; stays in `settings.yaml`. |
 | `mcp_merge` | Refused; stays in `settings.yaml`. |
 | `browser` | Refused; stays in the global `settings.yaml` (see [browser](#browser-in-settingsyaml)). |
+| `notify` | Refused; stays in the global `settings.yaml` (see [notify](#notify-in-settingsyaml)). |
 
 `garuda config migrate` previews the user `garuda.yaml` built from your
 `settings.yaml`; `--write` writes it and keeps a backup of an existing file. It
@@ -533,4 +534,32 @@ browser:
   point it at another address.
 - An invalid entry fails the run of an agent that asks for the tool, and
   `garuda doctor` reports it. Agents that don't ask are unaffected.
+
+## notify (in settings.yaml)
+
+Tell a person when a flow finishes, stops, is quarantined, pauses on a usage
+limit or parks an approval. Off unless the global settings file
+(`~/.agent/settings.yaml`, or `GARUDA_GLOBAL_SETTINGS`) has a `notify` entry;
+with none, flows behave exactly as before. How to use it:
+[Get told when a flow stops or waits](../workflows/run-watch-resume.md#get-told-when-a-flow-stops-or-waits).
+
+```yaml
+# ~/.agent/settings.yaml
+notify:
+  command: [notify-send, Garuda]          # optional
+  webhook: https://ntfy.sh/my-garuda-topic # optional
+  timeout_sec: 10
+```
+
+| Key | Meaning |
+|---|---|
+| `notify.command` | A program and its arguments as a list (argv; never run through a shell). It gets the event's JSON payload on stdin and `GARUDA_NOTIFY_EVENT` and `GARUDA_NOTIFY_FLOW` in its environment. A non-zero exit is a failed delivery. |
+| `notify.webhook` | An `http://` or `https://` URL that gets the payload as a JSON `POST`. ntfy works as a plain webhook. Redirects are not followed. Treated as a secret: never printed, logged, exported or written to a flow's records. |
+| `notify.timeout_sec` | Seconds each sink may take (default 10, 1 to 60). A slower sink is stopped and recorded as failed. |
+
+- At least one of `command` and `webhook` is required; unknown keys are refused.
+- Only the global file counts. A `notify` key in a project's `settings.yaml`
+  is ignored, and in a `garuda.yaml` it is refused with `config.conflict`.
+- An invalid entry is reported by `garuda doctor` as `settings.invalid`; a flow
+  treats it as off (with a warning) and is never stopped by it.
 

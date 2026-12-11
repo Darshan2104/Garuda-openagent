@@ -618,6 +618,11 @@ class ApprovalBroker:
                         f"approval {approval_id} was already decided; never sent twice")
         self._parked[approval_id] = request
         self._answers[approval_id] = future
+        if self._store is not None:
+            from garuda.flows.notify import approval_parked
+
+            # A flow step's parked approval tells its person (#1048); never raises.
+            approval_parked(self._store, request.session_id or self.session_id, approval_id)
         if self._answerer is not None:
             self._answerer_tasks[approval_id] = asyncio.create_task(
                 self._run_answerer(approval_id, request))

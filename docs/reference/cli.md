@@ -640,6 +640,18 @@ garuda flow rollback latest --to 2
 | `--to N` | Checkpoint number, as `garuda flow show` lists it (required) |
 | `--workspace DIR` | Project whose sessions a prefix, name or `latest` is looked up in |
 
+### `garuda notify test`
+
+Send a `notify.test` event to every sink of the `notify` entry in your global
+settings file and print one line per sink. The webhook URL is never printed.
+See [Get told when a flow stops or waits](../workflows/run-watch-resume.md#get-told-when-a-flow-stops-or-waits).
+
+```bash
+garuda notify test
+```
+
+Exit: `0` every sink worked, `1` a sink failed, `2` `notify` is not set or invalid.
+
 ## Quota recovery
 
 `garuda recovery` continues eligible sequential CLI flows after a Codex or
