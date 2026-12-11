@@ -1692,6 +1692,16 @@ class FlowRunner:
 
     async def run(self, *, resume: bool = False, checked_checkpoint: dict | None = None,
                   crash: dict | None = None) -> FlowResult:
+        """Run (or resume) the flow, holding the ``flows.keep_awake`` sleep inhibitor
+        (:mod:`garuda.runtime.keep_awake`) while it runs; see :meth:`_run`."""
+        from garuda.runtime import keep_awake
+
+        with keep_awake.hold():
+            return await self._run(resume=resume, checked_checkpoint=checked_checkpoint,
+                                   crash=crash)
+
+    async def _run(self, *, resume: bool = False, checked_checkpoint: dict | None = None,
+                   crash: dict | None = None) -> FlowResult:
         """Run (or resume) the flow.
 
         ``crash`` (:func:`garuda.flows.crash.prove`) continues a checked flow whose
@@ -2169,6 +2179,14 @@ class FlowRunner:
                               "proved; checks are never replayed past it") from exc
 
     async def rerun_checks(self) -> FlowResult:
+        """Run the check phase again, holding the ``flows.keep_awake`` sleep
+        inhibitor (:mod:`garuda.runtime.keep_awake`); see :meth:`_rerun_checks`."""
+        from garuda.runtime import keep_awake
+
+        with keep_awake.hold():
+            return await self._rerun_checks()
+
+    async def _rerun_checks(self) -> FlowResult:
         """Run the check phase of a flow interrupted during it again (#772).
 
         Steps never run again. The workspace must still be the exact candidate
