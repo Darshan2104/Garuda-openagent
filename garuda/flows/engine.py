@@ -1829,7 +1829,13 @@ class FlowRunner:
                         "lease_epoch": self._owned_snapshot["lease"]["epoch"],
                     })
             if not resume:
-                await _settled_sync(self._begin)
+                try:
+                    await _settled_sync(self._begin)
+                except asyncio.CancelledError:
+                    # Raised only once _begin completed: the session exists and
+                    # is recorded interrupted below, not left running (#1035).
+                    begun = True
+                    raise
                 begun = True
                 if self.on_admitted is not None:
                     await self.on_admitted(

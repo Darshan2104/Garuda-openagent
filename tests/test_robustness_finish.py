@@ -1,5 +1,6 @@
 """Phase 2 (W3 side effects, W4 budget) and Phase 3 (W2 acceptance criteria)."""
 
+import re
 import time
 
 import pytest
@@ -17,6 +18,7 @@ from garuda.core.side_effects import (
     SideEffectLedger,
     is_backgrounding,
     parse_launch,
+    process_label,
     process_pattern,
     wrap_launch,
 )
@@ -58,8 +60,92 @@ def test_foreground_commands_are_not_flagged(command):
 
 def test_pattern_targets_the_specific_launch():
     # The exact failure from solve-escape-room: a server left holding port 9999.
-    assert process_pattern("python3 /app/puzzle_server.py &") == "python3 /app/puzzle_server.py"
-    assert process_pattern("cd /app && nohup python3 srv.py &") == "python3 srv.py"
+    assert process_pattern("python3 /app/puzzle_server.py &") == r"python3 /app/puzzle_server\.py"
+    assert process_pattern("cd /app && nohup python3 srv.py &") == r"python3 srv\.py"
+
+
+@pytest.mark.parametrize(
+    ("command", "argv"),
+    [
+        # Issue #1015: flags between the program and its operand were dropped, so
+        # the pattern asserted an adjacency the real argv never has.
+        ("setsid python3 -m http.server 8000", "python3 -m http.server 8000"),
+        ("setsid python3 -u srv.py", "python3 -u srv.py"),
+        ("nohup gunicorn -w 2 app:app &", "gunicorn -w 2 app:app"),
+        ("FOO=1 nohup gunicorn -w 2 app:app &", "gunicorn -w 2 app:app"),
+        ("setsid python3 -m http.server 38766 >/dev/null 2>&1 &", "python3 -m http.server 38766"),
+        # A `;` inside quotes is not a command separator.
+        (
+            "setsid python3 -c 'import time; time.sleep(30104)' >/dev/null 2>&1 &",
+            "python3 -c import time; time.sleep(30104)",
+        ),
+        ("printf 'x' > s.py; setsid python3 -u s.py >/dev/null 2>&1 &", "python3 -u s.py"),
+        ("python3 srv.py & disown", "python3 srv.py"),
+        ("(cd /app; python3 srv.py) &", "python3 srv.py"),
+        ("python3 srv.py 8000 > log &", "python3 srv.py 8000"),
+        ("/usr/bin/python3 srv.py &", "/usr/bin/python3 srv.py"),
+        # The launch is the backgrounded command, not a foreground one after it.
+        ("setsid python3 srv.py >/dev/null 2>&1 & echo started", "python3 srv.py"),
+        ("nohup python3 srv.py > log 2>&1 &\nsleep 2", "python3 srv.py"),
+        # An unquoted newline ends a command, like `;`.
+        ("cd /app\nsetsid python3 -u srv.py &", "python3 -u srv.py"),
+    ],
+)
+def test_pattern_matches_the_argv_the_launch_really_has(command, argv):
+    pattern = process_pattern(command)
+    assert pattern is not None
+    assert re.search(pattern, argv), (pattern, argv)
+
+
+def test_pattern_leaves_out_redirections_and_escapes_regex_syntax():
+    pattern = process_pattern("setsid python3 a+b.py > out.log 2>&1 &")
+    assert pattern == r"python3 a\+b\.py"
+    assert not re.search(pattern, "python3 aab.py")
+    # The port is a real argument, not a file-descriptor prefix.
+    assert process_pattern("python3 srv.py 8000 >/dev/null &") == r"python3 srv\.py 8000"
+
+
+def test_pattern_ignores_the_foreground_command_after_a_launch():
+    assert process_pattern("setsid python3 srv.py >/dev/null 2>&1 & echo started") == (
+        r"python3 srv\.py"
+    )
+    assert process_pattern("nohup python3 srv.py > log 2>&1 &\nsleep 2") == r"python3 srv\.py"
+
+
+def test_pattern_with_unbalanced_quotes_keeps_a_wrapper_word_inside_a_path():
+    # The shell would reject this; the fallback must still not edit the path.
+    pattern = process_pattern('nohup /opt/nohup/srv --name "x &')
+    assert pattern is not None and pattern.startswith("srv ")
+    assert process_pattern('nohup python3 /opt/setsid/srv.py "x &') == (
+        r'python3 /opt/setsid/srv\.py "x'
+    )
+    # The fallback picks the backgrounded command too, not what follows it.
+    assert process_pattern('setsid python3 srv.py & echo "started') == r"python3 srv\.py"
+
+
+@pytest.mark.parametrize(
+    ("command", "label"),
+    [
+        ("setsid python3 -m http.server 8000 >/dev/null 2>&1 &", "python3 -m http.server 8000"),
+        ("nohup python3 a+b.py > log 2>&1 &", "python3 a+b.py"),
+        (
+            "setsid python3 -c 'import time; time.sleep(9)' >/dev/null 2>&1 &",
+            "python3 -c 'import time; time.sleep(9)'",
+        ),
+        ("python3 &", None),
+    ],
+)
+def test_reports_name_a_launch_by_its_command_words_not_its_regex(command, label):
+    assert process_label(command) == label
+
+
+async def test_sweep_reports_show_the_command_words_of_an_escaped_pattern():
+    ledger = _server_ledger("setsid python3 -m http.server 8000 >/dev/null 2>&1 &")
+    assert ledger.processes[0]["pattern"] == r"python3 -m http\.server 8000"
+    await ledger.sweep(_SweepEnv())
+    assert ledger.summary()["processes_killed"] == ["python3 -m http.server 8000"]
+    assert "terminated: python3 -m http.server 8000 " in ledger.render()
+    assert "http\\.server" not in ledger.render()
 
 
 def test_pattern_refuses_to_be_vague():
@@ -172,7 +258,10 @@ async def test_sweep_confirms_absence_rather_than_assuming_it():
     await ledger.sweep(env)
     entry = ledger.swept[0]
     assert entry["survivors"] == ["4242"]
+    # Reports show the command words, not the regex escapes in the pattern.
     assert ledger.summary()["processes_surviving"] == ["python3 /app/puzzle_server.py"]
+    assert "puzzle_server.py" in ledger.render()
+    assert "\\." not in ledger.render()
     assert "STILL RUNNING" in ledger.render()
     # It escalated instead of giving up after one TERM.
     assert sum(1 for c in env.ran if "os.kill" in c and "KILL" in c) >= 1
@@ -184,6 +273,21 @@ async def test_sweep_reports_a_process_that_was_already_gone():
     await ledger.sweep(env)
     assert ledger.swept[0] == {**ledger.processes[0], "killed": False, "survivors": []}
     assert not any("kill -" in c for c in env.ran)
+    # Never seen is not the same as stopped: the pattern may simply not match.
+    assert "not found" in ledger.render()
+    assert "stopped" not in ledger.render()
+
+
+async def test_a_failed_sweep_is_not_reported_as_stopped():
+    class _BrokenEnv(_SweepEnv):
+        async def execute(self, command, timeout=None, cwd=None):
+            raise RuntimeError("backend gone")
+
+    ledger = _server_ledger()
+    await ledger.sweep(_BrokenEnv())
+    assert ledger.swept[0]["error"] is True
+    assert "not checked" in ledger.render()
+    assert "stopped" not in ledger.render()
 
 
 async def test_probe_excludes_the_shell_that_carries_the_pattern_in_its_argv():

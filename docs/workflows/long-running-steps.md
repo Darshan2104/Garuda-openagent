@@ -179,7 +179,11 @@ garuda sessions remove-worktree FLOW_ID
 - `flow rollback` restores the worktree's files to a checkpoint. It works only
   on a worktree flow that is not running (`flow.running`,
   `flow.rollback_shared`), checkpoints the current state first so you can undo
-  it, and leaves ignored files alone. A rollback changes the candidate, so a
+  it, and leaves ignored files alone. The exception is an ignored file at a
+  path the checkpoint holds (say `results.log`, ignored by a later step): the
+  rollback replaces it, and its current content goes into the "before"
+  checkpoint, so the printed undo command brings it back. A rollback changes
+  the candidate, so a
   checked flow will not resume afterwards.
 - `sessions merge` previews the merge, runs each check in Docker against the
   merged tree (read-only, no network) and publishes

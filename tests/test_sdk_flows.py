@@ -268,3 +268,41 @@ async def test_a_lone_surrogate_in_a_block_is_a_stopped_result_not_a_refusal(  #
     result = await (await flows.resume(result.flow_id)).wait()
     assert result.completed
     assert [(s.step, s.attempt) for s in result.steps] == [("plan", 1), ("plan", 2), ("build", 1)]
+
+
+@pytest.mark.parametrize("cancel", ["timeout", "cancel"])
+async def test_a_start_cancelled_before_admission_runs_no_step(repo, unchecked, cancel,  # noqa: F811
+                                                               monkeypatch):
+    # #1035: cancelling start() used to leave the flow running with no handle to it.
+    from garuda.flows import launch
+    from garuda.sdk import flows as sdk_flows
+
+    launched = []
+    fake = launch.launch_step
+
+    async def recording(step_launch, *args, **kwargs):
+        launched.append(step_launch.step_id)
+        return await fake(step_launch, *args, **kwargs)
+
+    monkeypatch.setattr(launch, "launch_step", recording)
+    before = (repo / "a.txt").read_text() if (repo / "a.txt").exists() else None
+    if cancel == "timeout":
+        with pytest.raises(TimeoutError):
+            await asyncio.wait_for(Flows(repo).start("pb", "ship it"), 0.001)
+    else:
+        starting = asyncio.ensure_future(Flows(repo).start("pb", "ship it"))
+        await asyncio.sleep(0)
+        starting.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await starting
+    assert not sdk_flows._RUNNING  # the flow task settled before the cancel was raised
+
+    await asyncio.sleep(0.3)
+    assert not launched
+    assert ((repo / "a.txt").read_text() if (repo / "a.txt").exists() else None) == before
+    rows = Flows(repo).list_flows()
+    assert all(flow.flow_state == "interrupted" for flow in rows), rows
+
+    # The workspace lease is free: the next flow on the same repo is admitted.
+    result = await (await Flows(repo).start("pb", "ship it")).wait()
+    assert result.completed and launched == ["plan", "build"]

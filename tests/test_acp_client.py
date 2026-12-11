@@ -501,3 +501,92 @@ def test_the_structured_usage_limit_signal_still_wins_over_disk_text():
     assert isinstance(remote_error(-32603, "Internal error",
                                    {"message": "API quota exceeded for this plan"}),
                       AcpUsageLimitError)
+
+
+# Answers `initialize` and `session/new`, then (at the point argv[1] names)
+# writes a stderr line, starts a child that inherits stderr and outlives it,
+# and exits 3. The child keeps the stderr pipe open, so stderr never hits EOF.
+HELD_STDERR_AGENT = r"""
+import json, subprocess, sys
+when = sys.argv[1]
+def send(message):
+    sys.stdout.write(json.dumps(message) + "\n")
+    sys.stdout.flush()
+def die():
+    sys.stderr.write("fatal: harness crashed\n")
+    sys.stderr.flush()
+    subprocess.Popen([sys.executable, "-c", "import time; time.sleep(300)"],
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
+    sys.exit(3)
+for line in sys.stdin:
+    message = json.loads(line)
+    method = message.get("method")
+    if method == "initialize":
+        send({"jsonrpc": "2.0", "id": message["id"], "result": {"protocolVersion": 1}})
+    elif method == "session/new":
+        send({"jsonrpc": "2.0", "id": message["id"], "result": {"sessionId": "s1"}})
+        if when == "after-new":
+            die()
+    elif method == "session/prompt":
+        die()
+"""
+
+
+async def _held_stderr_process(when: str) -> AcpProcess:
+    process = await _launched([sys.executable, "-c", HELD_STDERR_AGENT, when])
+    await asyncio.wait_for(process.initialize(), 10)
+    await asyncio.wait_for(process.session_new("/tmp"), 10)
+    return process
+
+
+async def _assert_reaped(process: AcpProcess) -> None:
+    pid = process.pid
+    await asyncio.wait_for(process.close(), 30)
+    with pytest.raises(ProcessLookupError):
+        os.killpg(pid, 0)
+
+
+async def test_call_on_exited_agent_fails_promptly_while_a_child_holds_stderr():
+    """Issue #1029: the exit-error path waited for stderr EOF with no bound,
+    so a leftover child holding stderr made every later call hang."""
+    process = await _held_stderr_process("after-new")
+    try:
+        for _ in range(200):
+            if not process.is_running:
+                break
+            await asyncio.sleep(0.05)
+        assert not process.is_running
+        loop = asyncio.get_running_loop()
+        started = loop.time()
+        with pytest.raises(AcpExitError) as info:
+            await asyncio.wait_for(
+                process.session_set_config_option("s1", "x", "y", timeout=5), 15
+            )
+        assert loop.time() - started < 4
+        assert info.value.exit_code == 3
+        assert "harness crashed" in info.value.stderr_tail
+        # A deadline shorter than the drain bound is still honoured.
+        started = loop.time()
+        with pytest.raises(AcpExitError):
+            await asyncio.wait_for(
+                process.session_set_config_option("s1", "x", "y", timeout=0.3), 15
+            )
+        assert loop.time() - started < 1.5
+    finally:
+        await _assert_reaped(process)
+
+
+async def test_mid_turn_exit_with_held_stderr_reports_the_exit_code():
+    """The stdout-EOF path used `process.wait()`, which also waits for the
+    pipes, so a held stderr turned the exit into "closed stdout"."""
+    process = await _held_stderr_process("on-prompt")
+    try:
+        with pytest.raises(AcpExitError) as info:
+            await asyncio.wait_for(
+                process.session_prompt("s1", [{"type": "text", "text": "go"}], timeout=None),
+                15,
+            )
+        assert info.value.exit_code == 3
+        assert "harness crashed" in info.value.stderr_tail
+    finally:
+        await _assert_reaped(process)

@@ -354,6 +354,7 @@ def translate_legacy(data: dict, body: str | None, *, source: Source | None = No
     from garuda.agents.loader import _validate_security_fields
 
     path = source.path if source else None
+    where = str(path) if path is not None else ""
     _validate_security_fields(data, path)
     warnings: list[str] = []
     leaves: dict[str, Any] = {}
@@ -382,15 +383,20 @@ def translate_legacy(data: dict, body: str | None, *, source: Source | None = No
         if key in ("tools", "skills", "skills_dirs", "mcp_servers") and isinstance(value, str):
             value = [value]
         if key == "system_prompt":
-            if value:
+            if value is not None and value != "":
+                _check_legacy(raw_key, "instructions.text", value, where)
                 leaves["instructions.mode"] = "replace"
                 leaves["instructions.text"] = value
             continue
         if key == "tools":
             if value is not None:
+                _check_legacy(raw_key, "tools.add", value, where)
                 leaves["tools.preset"] = "none"
                 leaves["tools.add"] = list(value)
             continue
+        if value is None and not spec.FIELDS[spec.LEGACY[key]].nullable:
+            continue  # a legacy null means "unset": the field keeps its default
+        _check_legacy(raw_key, spec.LEGACY[key], value, where)
         leaves[spec.LEGACY[key]] = value
     if body:
         leaves["instructions.mode"] = "replace"
@@ -398,6 +404,19 @@ def translate_legacy(data: dict, body: str | None, *, source: Source | None = No
         declared.add("system_prompt")
     doc = {"version": spec.VERSION, **spec.nest(leaves)}
     return doc, warnings, declared
+
+
+def _check_legacy(key: str, path: str, value: Any, where: str) -> None:
+    """Type-check a legacy profile value with the version 1 field table.
+
+    The message names the legacy key the profile wrote, not the version 1 path.
+    Permission rules are left to ``_validate_security_fields``, which knows the
+    legacy rule spelling.
+    """
+    field = spec.FIELDS[path]
+    if field.kind == "rules":
+        return
+    spec._check_value(str(key), field, value, where)
 
 
 def _declared(leaves: dict[str, Any]) -> set[str]:

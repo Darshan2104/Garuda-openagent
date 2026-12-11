@@ -200,6 +200,60 @@ async def test_a_repeated_request_id_returns_one_result_and_a_changed_payload_re
     assert again.replay and again.text == first.text
 
 
+UNSAFE_REQUEST_IDS = ["../state", "../../x", "a/b", "/abs", "..", "a\x00b", "x" * 10_000,
+                      "abc\n", "../../../../victim", ".hidden", "a\\b"]
+
+
+@pytest.mark.parametrize("request_id", UNSAFE_REQUEST_IDS,
+                         ids=lambda v: repr(v)[:24])
+async def test_an_unsafe_request_id_is_refused_before_anything_is_reserved_or_written(
+        world, request_id):
+    # #1024: the id names the receipt file, so it must never leave receipts/
+    victim_dir = world.tmp / "victim-dir"
+    victim_dir.mkdir()
+    victim_dir.chmod(0o755)
+    victim = victim_dir / "victim.json"
+    victim.write_text('{"keep": true}')
+    before = set(world.tmp.rglob("*"))
+    runner = Recorder()
+    with pytest.raises(ConsultRefused) as caught:
+        await service(world, runner).consult(request(world, request_id=request_id))
+    assert caught.value.code == "consult.invalid"
+    assert runner.calls == []
+    assert ConsultState(world.store, world.asker).snapshot()["count"] == 0
+    consult_root = world.store.root / ".consult" / world.asker
+    for path in set(world.tmp.rglob("*")) - before:
+        assert path == consult_root.parent or path.is_relative_to(consult_root), path
+    assert victim.read_text() == '{"keep": true}'
+    assert victim_dir.stat().st_mode & 0o777 == 0o755
+
+
+async def test_a_traversing_request_id_cannot_corrupt_the_tasks_consult_state(world):
+    runner = Recorder()
+    s = service(world, runner)
+    assert (await s.consult(request(world, request_id="first"))).outcome == "answered"
+    with pytest.raises(ConsultRefused) as caught:
+        await s.consult(request(world, request_id="../state"))
+    assert caught.value.code == "consult.invalid"
+    assert (await s.consult(request(world, request_id="second"))).outcome == "answered"
+    assert ConsultState(world.store, world.asker).snapshot()["count"] == 2
+
+
+async def test_the_consult_tool_reports_an_unsafe_request_id_as_a_refusal(world):
+    from types import SimpleNamespace
+
+    from garuda.tools.consult import ConsultContext, ConsultTool
+
+    runner = Recorder()
+    ctx = SimpleNamespace(consult=ConsultContext(
+        service=service(world, runner), asker_session=world.asker, root_session=world.asker,
+        targets=("reviewer",), workspace=str(world.ws)))
+    result = await ConsultTool().execute(
+        {"target": "reviewer", "question": "Is this safe?", "request_id": "../state"}, None, ctx)
+    assert result.is_error and result.content.startswith("consult.invalid")
+    assert runner.calls == []
+
+
 async def test_the_childs_repository_is_independent_of_the_callers(world):
     def attack(child):
         snap = Path(child.workspace)

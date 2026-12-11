@@ -98,6 +98,13 @@ garuda agent check mine
 `garuda agent check` reports `skill.tool_not_granted` when a skill lists a tool
 the agent does not have.
 
+A skill file whose front matter Garuda cannot read is skipped: invalid YAML
+(most often an unquoted `: ` inside `description:`), front matter that is not
+a list of `key: value` fields, or a `name` that is not text. A run logs a
+warning naming the file, the other skills still load, and `garuda agent check`
+reports `skill.invalid_frontmatter` with the path. Quote such a value:
+`description: "Use when: the user asks for PDFs"`.
+
 ## In a workflow
 
 Skills belong to the native harness: a native role loads them like any native

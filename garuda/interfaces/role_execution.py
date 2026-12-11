@@ -486,38 +486,45 @@ async def run_task(args) -> int:
               and not getattr(args, "no_stream", False) and guard is None)
     config.stream_subagent_deltas = bool(stream and preview_terminal())
     output = stream_run_output(events) if stream else contextlib.nullcontext(None)
-    with output as renderer:
-        result = await run_agent_task(
-            task=task,
-            model=model,
-            agent=agent,
-            tools=tools,
-            config=config,
-            permissions=permissions,
-            workspace=args.workspace,
-            events=events,
-            emit_json=args.json,
-            workspace_kind=args.workspace_kind,
-            docker_image=args.docker_image,
-            docker_host=args.docker_host,
-            mcp_manager=mcp_manager,
-            agents_dir=agents_dir,
-            resume=args.resume,
-            resume_all_projects=getattr(args, "all_projects", False),
-            fork=fork,
-            fork_at=getattr(args, "fork_at", None),
-            session_name=getattr(args, "name", None),
-            isolation=getattr(args, "isolation", "shared"),
-            context_attached=getattr(args, "_attached", None),
-            session_record=_session_record(args),
-            runtime_catalog=runtime_catalog,
-            runtime_ref=args.runtime,
-            initial_selection=args._initial_selection,
-            store=fallback_store,
-            collection_model=prepared.collection,
-            collection_policy=prepared.collection_policy,
-            **({"model_delta_consumer": renderer.on_model_delta} if renderer is not None else {}),
-        )
+    from garuda.plugins.hooks import HookConfigError
+
+    try:
+        with output as renderer:
+            result = await run_agent_task(
+                task=task,
+                model=model,
+                agent=agent,
+                tools=tools,
+                config=config,
+                permissions=permissions,
+                workspace=args.workspace,
+                events=events,
+                emit_json=args.json,
+                workspace_kind=args.workspace_kind,
+                docker_image=args.docker_image,
+                docker_host=args.docker_host,
+                mcp_manager=mcp_manager,
+                agents_dir=agents_dir,
+                resume=args.resume,
+                resume_all_projects=getattr(args, "all_projects", False),
+                fork=fork,
+                fork_at=getattr(args, "fork_at", None),
+                session_name=getattr(args, "name", None),
+                isolation=getattr(args, "isolation", "shared"),
+                context_attached=getattr(args, "_attached", None),
+                session_record=_session_record(args),
+                runtime_catalog=runtime_catalog,
+                runtime_ref=args.runtime,
+                initial_selection=args._initial_selection,
+                store=fallback_store,
+                collection_model=prepared.collection,
+                collection_policy=prepared.collection_policy,
+                **({"model_delta_consumer": renderer.on_model_delta} if renderer is not None else {}),
+            )
+    except HookConfigError as exc:
+        # A malformed guard refuses the run rather than start with it missing (#1025).
+        print(f"Error: run refused to start: {exc}", file=sys.stderr)
+        return 2
 
     args._completed_session_id = events.session_id
     if args.trajectory:

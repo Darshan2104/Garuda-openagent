@@ -44,7 +44,10 @@ MAX_PATTERN_CHARS = 200
 MAX_COMMAND_CHARS = 2000
 #: Shell control and expansion characters. A command holding any of them is never
 #: auto-approved, whatever it matches: ``python -m pytest; rm -rf ~`` must not pass.
-FORBIDDEN = (";", "&", "|", "`", "$", ">", "<", "\\", "\n", "\r")
+#: Parentheses are here because the harness shell may be zsh or fish, which run a
+#: command from inside one word: zsh ``=(cmd)`` and the glob qualifier
+#: ``*(e:'cmd':)``, fish ``(cmd)`` (#1028). They are refused even inside quotes.
+FORBIDDEN = (";", "&", "|", "`", "$", ">", "<", "(", ")", "\\", "\n", "\r")
 #: Glob characters a pattern's first word (the program) may not hold.
 GLOB = ("*", "?", "[")
 #: Shells whose ``[shell, -c, script]`` argv is read as ``script``.

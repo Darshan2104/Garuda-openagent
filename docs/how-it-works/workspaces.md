@@ -77,10 +77,12 @@ A pane has no "command finished" signal, so Garuda wraps each command so that, w
 `DockerWorkspace` in `garuda/workspace/docker.py` starts one long-lived container:
 
 ```text
-docker run -d --name garuda-<id> -v <workspace>:/workspace -w /workspace \
+docker run -d --init --name garuda-<id> -v <workspace>:/workspace -w /workspace \
   --memory 2g --cpus 2 --pids-limit 512 --network bridge \
   --security-opt no-new-privileges:true <image> sleep infinity
 ```
+
+`--init` puts a small init process at PID 1 so that finished background tasks (`bash_background`) are reaped. An attached container often has no such init; there `task_output` counts a process group whose members are all zombies as finished, so a completed task still reads as `exited`.
 
 Those limits are the defaults in `DockerLimits`; `--docker-memory`, `--docker-cpus` and `--no-network` change them (`--no-network` sets `--network none`). The default image is `ubuntu:22.04`.
 

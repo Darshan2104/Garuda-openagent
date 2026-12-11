@@ -8,6 +8,8 @@ message, and that a subagent's brief handoff really is small.
 
 from pathlib import Path
 
+import pytest
+
 from garuda.context.manager import ContextManager
 from garuda.context.state_card import STATE_CARD_HEADER
 from garuda.core.events import EventType
@@ -458,6 +460,67 @@ async def test_force_compact_shrinks_when_the_gauge_would_not(tmp_path: Path):
     assert len(context.get_messages()) < before
     # The task survives, which is what everything downstream anchors on.
     assert any(m.content == "task" for m in context.get_messages())
+
+
+class _SummaryModel(ScriptModel):
+    """Answers every summarizer call with a recognisable summary."""
+
+    MARKER = "SUMMARY-MARKER-1010"
+
+    def __init__(self):
+        super().__init__(responses=[])
+        self.calls = 0
+
+    async def complete(self, messages, tools=None, temperature=None, max_tokens=None):
+        self.calls += 1
+        return ModelResponse(content=f"The parser work so far. {self.MARKER}", tool_calls=[])
+
+
+@pytest.mark.parametrize("condenser", ["microcompact", "summarizing"])
+async def test_force_compact_keeps_the_summary_it_paid_for(condenser: str):
+    """With nothing to prune the condenser summarizes; the window fallback that
+    follows must not throw that summary away with the turns it describes."""
+    model = _SummaryModel()
+    context = ContextManager(
+        model=model, max_context_tokens=10_000_000, keep_recent_turns=6, condenser=condenser
+    )
+    context.seed(
+        [Message(role=Role.SYSTEM, content="sys"),
+         Message(role=Role.USER, content="TASK: fix the parser")]
+    )
+    for i in range(20):  # small outputs: nothing for a prune to take
+        context.append(
+            Message(
+                role=Role.ASSISTANT,
+                content="",
+                tool_calls=[ToolCall(id=f"c{i}", name="bash", arguments={"command": "ls"})],
+            )
+        )
+        context.append(Message(role=Role.TOOL, content=f"out {i}", name="bash", tool_call_id=f"c{i}"))
+    before = len(context.get_messages())
+
+    assert await context.force_compact()
+
+    messages = context.get_messages()
+    assert model.calls >= 1
+    assert len(messages) < before
+    assert [m.role for m in messages[:2]] == [Role.SYSTEM, Role.USER]
+    assert messages[1].content == "TASK: fix the parser"
+    summary_at = next(
+        (i for i, m in enumerate(messages) if _SummaryModel.MARKER in (m.content or "")), None
+    )
+    assert summary_at is not None, "the summary force_compact generated was dropped"
+    first_assistant = next(i for i, m in enumerate(messages) if m.role == Role.ASSISTANT)
+    assert 1 < summary_at < first_assistant
+    # Tool-call/tool-result pairing is intact.
+    for i, message in enumerate(messages):
+        if message.role == Role.TOOL:
+            previous = messages[i - 1]
+            assert previous.role == Role.ASSISTANT
+            assert message.tool_call_id in {c.id for c in previous.tool_calls}
+        if message.role == Role.ASSISTANT and message.tool_calls:
+            results = {m.tool_call_id for m in messages[i + 1 : i + 1 + len(message.tool_calls)]}
+            assert {c.id for c in message.tool_calls} <= results
 
 
 def test_profile_defaults_track_agent_config():

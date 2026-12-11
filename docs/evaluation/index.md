@@ -15,6 +15,10 @@ garuda run -t "Inspect this project" --mode eval --trajectory run-events.jsonl
 
 Raw event JSONL is not the same file shape as an ATIF export. Harbor integration
 converts events into ATIF-v1.7 with agent, step, usage, cost, and result fields.
+Its token and cost totals cover every recorded model call, each priced at the
+model it ran on: controller turns, auxiliary calls (summarizer, verifier, ...),
+billed failed calls and collection attempts. Only controller turns become agent
+steps; the other calls add to `final_metrics` without a step of their own.
 
 ## Benchmarks
 

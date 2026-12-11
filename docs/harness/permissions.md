@@ -139,7 +139,8 @@ Native read-only is a guardrail with known gaps:
   runs. Pass an empty `--mcp-config` when nothing may change.
 - **Environment variables:** `env` and `printenv` count as inspection, so
   variables, including API keys, can reach the model.
-- **Broad reads:** path rules see only literal arguments. `grep -r pattern .`
+- **Broad reads:** path rules see only literal arguments, including a path
+  attached to an option or key (`--file=PATH`, `-aPATH`, `if=PATH`). `grep -r pattern .`
   or a shell wildcard can return content from a denied path that was never
   named.
 

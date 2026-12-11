@@ -66,6 +66,8 @@ REGISTRY: dict[str, str] = {
                               "--permission-mode for one run.",
     "skill.tool_not_granted": "Grant {tools} to the agent, or expect skill {skill} to work "
                               "without them (allowed-tools is advisory).",
+    "skill.invalid_frontmatter": ("Fix the front matter of {file} (quote a value that "
+                                  "contains ': '; name must be text), or remove the skill."),
     # harnesses
     "harness.ok": "Nothing to do.",
     "harness.cli_missing": "Install it: {setup}",
