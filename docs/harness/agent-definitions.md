@@ -360,6 +360,12 @@ file inside the workspace passed by path) can't turn off the completion
 verifier (`enable_verifier: false`), or the acceptance contract in `eval` or
 `rigorous` mode, just as a version 1 project file can't
 (`agent.required_gate`). Move such a profile to your user agents directory.
+Each legacy field is type-checked against the same table as its version 1
+equivalent, so a wrong-typed value (`max_context_tokens: "200000"`, `tools: 0`)
+is refused with `agent.invalid_value` naming the file and the legacy key, by
+`garuda agent check` and before a run. A field left empty (YAML null) keeps
+its default, and `tools`, `skills`, `skills_dirs` and `mcp_servers` still
+accept a single name in place of a list.
 `garuda agent migrate PATH` shows the version 1 form and confirms it resolves
 to the same agent; `--write` replaces the file, preserves its file permissions,
 and keeps an owner-only backup. A file inside the workspace (`--workspace`,
