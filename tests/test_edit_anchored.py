@@ -60,6 +60,49 @@ def test_line_number_prefix_only_when_exact_fails():
     assert out.note == ""
 
 
+def test_tsv_number_column_never_edits_a_different_row():
+    # #1088: no row "7\tfoo bar" exists. The leading "7\t" is TSV data, not a
+    # read_file prefix, so stripping it must not edit the unrelated "foo bar" row.
+    content = "k\tv\n3\tfoo\nfoo bar\n"
+    out = resolve_edit(content, "7\tfoo bar", "7\tbaz", "f.tsv", False)
+    assert not out.ok
+    assert out.updated is None
+    assert "old_string not found in f.tsv" in out.error
+
+
+def test_line_number_prefix_must_name_the_matched_line():
+    content = "def f():\n    return 1\n"
+    out = resolve_edit(content, "5\t    return 1", "5\t    return 2", "f.py", False)
+    assert out.updated is None and "old_string not found" in out.error
+
+
+def test_line_number_prefix_rejects_non_consecutive_or_partial_prefixes():
+    content = "a\nb\nc\n"
+    assert resolve_edit(content, "1\ta\n3\tb", "x", "f", False).updated is None
+    assert resolve_edit(content, "1\ta\nb", "x", "f", False).updated is None
+
+
+def test_line_number_prefix_rejects_mid_line_match():
+    content = "a\nxx foo\n"
+    out = resolve_edit(content, "2\tfoo", "2\tbar", "f", False)
+    assert out.updated is None
+
+
+def test_line_number_prefix_multi_line_padded_paste():
+    content = "".join(f"l{i}\n" for i in range(1, 9)) + "foo\nbar\nend\n"
+    out = resolve_edit(content, " 9\tfoo\n10\tbar\n", " 9\tFOO\n10\tBAR\n", "f", False)
+    assert out.ok
+    assert out.updated == content.replace("foo\nbar\n", "FOO\nBAR\n")
+    assert "line-number prefixes" in out.note
+
+
+def test_line_number_prefix_selects_the_named_occurrence():
+    content = "x = 1\nother\nx = 1\n"
+    out = resolve_edit(content, "3\tx = 1", "3\tx = 2", "f.py", False)
+    assert out.ok
+    assert out.updated == "x = 1\nother\nx = 2\n"
+
+
 # --- Layer 3: line-ending normalization --------------------------------------
 
 
