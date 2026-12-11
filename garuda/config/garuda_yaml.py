@@ -40,6 +40,9 @@ CLI request:
 - ``approvals.park_timeout_sec`` (how long a background step's parked approval
   waits for an answer) only lowers: a project value at or above the user's
   (or the 300 s default) is ignored;
+- ``approvals.signoff_steps`` (#1053) is off unless set; a project may turn it
+  off, never on (``config.project_widening``), and a flow with a ``signoff``
+  step is refused while it is off (``config.signoff_disabled``);
 - ``harnesses``, ``sessions.keep_days``, ``fallback`` chains, ``consult``
   grants and a role's ``approvals.allow`` patterns (#861) are **user-only**: a
   project may keep a subset or remove them, never add
@@ -98,7 +101,13 @@ DEFAULT_PARK_TIMEOUT_SEC = 300
 FLOW_ISOLATION = ("shared", "worktree")
 ARTIFACTS = ("plan", "patch", "review", "findings", "notes", "summary")
 #: A step's kind: exactly one of these keys.
-STEP_KINDS = ("role", "parallel", "delegate")
+STEP_KINDS = ("role", "parallel", "delegate", "signoff")
+#: A ``signoff`` step (#1053): the artifact it shows, its wait in minutes (at most a
+#: week) and the rejection rounds it sends back to the producing step.
+SIGNOFF_ARTIFACTS = ("plan", "notes", "summary")
+SIGNOFF_TIMEOUT_MIN = (1, 7 * 24 * 60)
+SIGNOFF_MAX_ROUNDS = (0, 10)
+SIGNOFF_DEFAULT_ROUNDS = 1
 #: A ``delegate`` step: tasks per worker round, worker rounds, their product, defaults.
 DELEGATE_MAX_WORKERS = (1, 16)
 DELEGATE_MAX_ROUNDS = (1, 5)
@@ -347,17 +356,21 @@ def _inputs(value, path) -> list:
 def _step(value, path) -> dict:
     if isinstance(value, dict) and "flow" in value:
         _fail(f"{path}.flow", "a step cannot be a flow (nested flows are not supported)")
-    data = _mapping(value, path, ("id", "role", "parallel", "delegate", "write_policy", "inputs",
-                                  "outputs", "retries", "review", "limits", "long_run", "prompt",
-                                  "on_result", "max_hops"))
+    data = _mapping(value, path, ("id", "role", "parallel", "delegate", "signoff", "write_policy",
+                                  "inputs", "outputs", "retries", "review", "limits", "long_run",
+                                  "prompt", "on_result", "max_hops"))
     out: dict[str, Any] = {}
     if "id" in data:
         out["id"] = _name(data["id"], f"{path}.id")
     if sum(key in data for key in STEP_KINDS) != 1:
-        _fail(path, "a step has exactly one of role or parallel" if "delegate" not in data
+        _fail(path, "a step has exactly one of role, parallel, delegate or signoff"
+              if "signoff" in data else
+              "a step has exactly one of role or parallel" if "delegate" not in data
               else "a step has exactly one of role, parallel or delegate")
     if "delegate" in data:
         return _delegate_step(data, out, path)
+    if "signoff" in data:
+        return _signoff_step(data, out, path)
     if "role" in data:
         out["role"] = _name(data["role"], f"{path}.role")
     else:
@@ -472,6 +485,69 @@ def _delegate_step(data: dict, out: dict, path: str) -> dict:
     return out
 
 
+def _signoff_step(data: dict, out: dict, path: str) -> dict:
+    """A ``signoff`` step (#1053): the flow waits for a person to approve an artifact.
+
+    ``signoff`` is ``{artifact, timeout_min?, max_rounds?}``; only the keys
+    written are stored, so the definition digest covers exactly what was asked
+    for. It launches no agent, so every other step key is refused.
+    """
+    for key in data:
+        if key not in ("id", "signoff"):
+            _fail(f"{path}.{key}", f"a signoff step cannot set {key}")
+    spec = _mapping(data["signoff"], f"{path}.signoff", ("artifact", "timeout_min", "max_rounds"))
+    if "artifact" not in spec:
+        _fail(f"{path}.signoff.artifact", "is required (the artifact to show)")
+    if spec["artifact"] in _workspace_bound():
+        _fail(f"{path}.signoff.artifact",
+              f"a {spec['artifact']} describes the workspace, which can change after the "
+              "sign-off; sign off on one of " + ", ".join(SIGNOFF_ARTIFACTS))
+    settings = {"artifact": _choice(spec["artifact"], f"{path}.signoff.artifact",
+                                    SIGNOFF_ARTIFACTS)}
+    if "timeout_min" in spec:
+        settings["timeout_min"] = _int(spec["timeout_min"], f"{path}.signoff.timeout_min",
+                                       *SIGNOFF_TIMEOUT_MIN)
+    if "max_rounds" in spec:
+        settings["max_rounds"] = _int(spec["max_rounds"], f"{path}.signoff.max_rounds",
+                                      *SIGNOFF_MAX_ROUNDS)
+    out["signoff"] = settings
+    return out
+
+
+def _workspace_bound() -> tuple[str, ...]:
+    from garuda.flows.artifacts import WORKSPACE_BOUND
+
+    return WORKSPACE_BOUND
+
+
+def validate_flow_signoffs(steps: list[dict], *, path: str) -> None:
+    """A ``signoff`` step shows the artifact of the plain role step just before it (#1053).
+
+    That step is the one a rejection note is sent back to, so it must be a
+    single role step (not parallel, delegate, reviewed or another sign-off)
+    that declares the artifact. A sign-off is never the first step.
+    """
+    for i, step in enumerate(steps):
+        if "signoff" not in step:
+            continue
+        at = f"{path}[{i}].signoff"
+        if i == 0:
+            _fail(at, "a signoff step cannot be the first step; it signs off on the step "
+                  "before it")
+        producer = steps[i - 1]
+        if "role" not in producer or producer.get("review") or producer.get("long_run"):
+            _fail(at, f"step {producer['id']!r} before it must be a plain role step (not "
+                  "parallel, delegate, reviewed, long-running or another signoff)")
+        kind = step["signoff"]["artifact"]
+        if kind not in producer.get("outputs", []):
+            _fail(f"{at}.artifact", f"step {producer['id']!r} before it does not output a {kind}")
+
+
+def signoff_producer(steps: list[dict], step: dict) -> dict:
+    """The step whose artifact a ``signoff`` step shows: the one just before it."""
+    return steps[step["index"] - 1]
+
+
 def step_roles(step: dict) -> list[str]:
     """Every role a step names: its role, its parallel members, a delegate step's
     lead, worker and citer, and its reviewer; in that order, without repeats."""
@@ -562,6 +638,8 @@ def auto_step_id(step: dict, index: int) -> str:
     suffix = f"-{index + 1}"
     if "delegate" in step:
         return "delegate" + suffix
+    if "signoff" in step:
+        return "signoff" + suffix
     return (step.get("role") or "group")[:NAME_MAX - len(suffix)] + suffix
 
 
@@ -712,6 +790,7 @@ def _flow(value, path) -> dict:
     validate_flow_reviews(steps, path=steps_path)
     validate_flow_retries(steps, path=steps_path)
     validate_flow_branches(steps, path=steps_path)
+    validate_flow_signoffs(steps, path=steps_path)
     if "limits" in data:
         out["limits"] = _limits(data["limits"], f"{path}.limits")
     if "long_run" in data:
@@ -829,12 +908,18 @@ def parse(data: Any, *, source: str = "") -> dict:
             out["sessions"]["keep_days"] = _int(sessions["keep_days"], "sessions.keep_days",
                                                 1, 3650)
     if "approvals" in data:
-        approvals = _mapping(data["approvals"], "approvals", ("park_timeout_sec",))
+        approvals = _mapping(data["approvals"], "approvals",
+                             ("park_timeout_sec", "signoff_steps"))
         out["approvals"] = {}
         if "park_timeout_sec" in approvals:
             out["approvals"]["park_timeout_sec"] = _int(
                 approvals["park_timeout_sec"], "approvals.park_timeout_sec",
                 MIN_PARK_TIMEOUT_SEC, MAX_PARK_TIMEOUT_SEC)
+        if "signoff_steps" in approvals:
+            # Off by default (#1053); only when written, so other files parse as before.
+            if not isinstance(approvals["signoff_steps"], bool):
+                _fail("approvals.signoff_steps", "must be true or false")
+            out["approvals"]["signoff_steps"] = approvals["signoff_steps"]
     _check_references(out)
     return out
 
@@ -1121,7 +1206,7 @@ def resolve(
                       "a project may only lower check limits", code="config.project_widening")
             bounds[key] = value
             prov[f"check_limits.{key}"] = source
-    approvals: dict[str, int] = {}
+    approvals: dict[str, Any] = {}
     for source, doc in layers:
         value = doc.get("approvals", {}).get("park_timeout_sec")
         if value is None:
@@ -1131,6 +1216,16 @@ def resolve(
             continue  # a project may only lower the wait
         approvals["park_timeout_sec"] = value
         prov["approvals.park_timeout_sec"] = source
+    for source, doc in layers:
+        value = doc.get("approvals", {}).get("signoff_steps")
+        if value is None:
+            continue
+        if source == PROJECT and value and not approvals.get("signoff_steps"):
+            # A project may turn sign-off steps off, never on (#1053).
+            _fail("approvals.signoff_steps", "a project may turn signoff steps off, never on; "
+                  "set it in your user garuda.yaml", code="config.project_widening")
+        approvals["signoff_steps"] = value
+        prov["approvals.signoff_steps"] = source
 
     checks: list[dict] = []
     seen: set = set()
@@ -1187,10 +1282,10 @@ def resolve(
 
 
 def _check_resolved(config: dict, prov: dict[str, str], files: dict[str, str]) -> None:
-    def fail(path: str, owner: str, message: str) -> None:
+    def fail(path: str, owner: str, message: str, code: str = "config.invalid") -> None:
         # Name the file that defined the failing value, as load_file does.
         file = files.get(prov.get(owner, ""))
-        _fail(path, f"{file}: {message}" if file else message)
+        _fail(path, f"{file}: {message}" if file else message, code=code)
 
     roles = config.get("roles", {})
     harnesses = config.get("harnesses", {})
@@ -1208,11 +1303,21 @@ def _check_resolved(config: dict, prov: dict[str, str], files: dict[str, str]) -
         for consulted in role.get("consult", []):
             if consulted not in roles:
                 fail(f"roles.{name}.consult", f"roles.{name}", f"names no role {consulted!r}")
+    signoffs = signoff_steps_enabled(config)
     for name, flow in config.get("flows", {}).items():
         for i, step in enumerate(flow["steps"]):
+            if "signoff" in step and not signoffs:
+                fail(f"flows.{name}.steps[{i}].signoff", f"flows.{name}",
+                     "signoff steps are off; set approvals.signoff_steps: true in your user "
+                     "garuda.yaml to use them", code="config.signoff_disabled")
             for ref in step_roles(step):
                 if ref not in roles:
                     fail(f"flows.{name}.steps[{i}]", f"flows.{name}", f"names no role {ref!r}")
+
+
+def signoff_steps_enabled(config: dict | None) -> bool:
+    """``approvals.signoff_steps`` of a resolved configuration: off unless set true (#1053)."""
+    return ((config or {}).get("approvals") or {}).get("signoff_steps") is True
 
 
 def load_effective(workspace, *, cli_role=None, cli_runtime=None, cli_model=None,

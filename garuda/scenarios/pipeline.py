@@ -26,9 +26,10 @@ reason; nothing is guessed. Shape (``version`` 1)::
      "unknown": [{"path": "steps[1].members[0].model_id", "reason": str}, ...]}
 
     STEP = {"id": str,                       # the engine's effective id (role-N when unset)
-            "index": int, "kind": "role" | "parallel" | "delegate",
+            "index": int, "kind": "role" | "parallel" | "delegate" | "signoff",
             "delegate": {"lead", "worker", "max_workers", "max_rounds",
                          "citer"?},                               # delegate only
+            "signoff": {"artifact", "timeout_min"?, "max_rounds"?},  # signoff only (no members)
             "write_policy": "edits" | "no-edits" | null,   # as the step configures it
             "members": [MEMBER, ...],        # one for a role step; each group member;
                                              # a delegate step's lead, then its worker,
@@ -147,6 +148,7 @@ def _step(flow, step, roles, role_plans, fallback_plans, context, unknown, path)
     parts = (("lead", "worker") + (("citer",) if delegate.get("citer") else ())
              if delegate else ())
     members = ([delegate[part] for part in parts] if delegate
+               else [] if "signoff" in step
                else list(step.get("parallel") or [step.get("role")]))
     rows = [_member(step, role, roles, role_plans, fallback_plans, context, unknown,
                     f"{path}.members[{j}]") for j, role in enumerate(members)]
@@ -160,8 +162,9 @@ def _step(flow, step, roles, role_plans, fallback_plans, context, unknown, path)
         effective = _with_long_run(effective, long_run)
     return {"id": step.get("id"), "index": step.get("index"),
             "kind": ("parallel" if "parallel" in step
-                     else "delegate" if delegate else "role"),
+                     else "delegate" if delegate else "signoff" if "signoff" in step else "role"),
             **({"delegate": dict(delegate)} if delegate else {}),
+            **({"signoff": dict(step["signoff"])} if "signoff" in step else {}),
             "write_policy": step.get("write_policy"),
             "members": rows,
             "inputs": [_input(entry, step, flow) for entry in step.get("inputs", [])],
@@ -344,7 +347,7 @@ def _long_run(flow, step, members, unknown, path) -> dict | None:
                         "reason": f"only the configured keys are shown: {exc}"})
     # The engine runs a step's turn loop on an ACP role only; a parallel group never.
     kind = members[0]["kind"] if members else None
-    applies = (False if "parallel" in step or "delegate" in step
+    applies = (False if "parallel" in step or "delegate" in step or "signoff" in step
                else None if kind is None else kind == "acp")
     if applies is None:
         unknown.append({"path": f"{path}.long_run.applies",

@@ -53,6 +53,10 @@ DISABLED_STOP = "flow.branching_disabled"
 UNSUPPORTED_STOP = "flow.branching_unsupported"
 MAX_HOPS_STOP = "flow.max_hops_reached"
 STATE_INVALID_STOP = "flow.branch_state_invalid"
+#: Load-time refusal of ``on_result`` in a flow with a sign-off step (#1053): a
+#: route could skip the sign-off or re-run its producer after the approval, and
+#: a rejection reruns the producer outside the branch path and its hop counts.
+SIGNOFF_UNSUPPORTED_CODE = "config.branching_signoff_unsupported"
 UNSUPPORTED_MESSAGE = ("on_result branching is not supported in checked flows, dashboard or owned "
                        "starts, run parents or quota-recovered flows (their evidence and "
                        "checkpoints assume steps run in list order); run the flow with "
@@ -150,6 +154,10 @@ def validate(steps, *, path: str, fail) -> None:
             fail(f"{at}.max_hops", "applies only to a step with on_result")
         if branched and ("parallel" in step or "delegate" in step):
             fail(at, "a flow that uses on_result cannot have parallel or delegate steps yet")
+        if branched and "signoff" in step:
+            fail(f"{at}.signoff", "a flow that uses on_result cannot have signoff steps yet (a "
+                 "route could skip the sign-off or re-run the step it approved); use two flows",
+                 code=SIGNOFF_UNSUPPORTED_CODE)
         routes = step.get("on_result")
         if routes is None:
             continue

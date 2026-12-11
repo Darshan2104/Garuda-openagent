@@ -238,6 +238,15 @@ def flow_authority(plan, context, *, max_permission: str, server_epoch: str,
                   f"Run `garuda flow run {plan.target}` from a terminal, which runs delegate "
                   "steps.")
             continue
+        if step.get("signoff"):
+            from garuda.flows.signoff import UNSUPPORTED_STOP
+
+            block(UNSUPPORTED_STOP,
+                  f"Step {step.get('id')} is a sign-off step, which a dashboard start cannot "
+                  "pause on yet.",
+                  f"Run `garuda flow run {plan.target}` from a terminal and answer it with "
+                  "`garuda flow signoff`.")
+            continue
         names = [step.get("role"), *step.get("parallel", [])]
         reviewer = step.get("review", {}).get("by")
         if reviewer:

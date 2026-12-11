@@ -77,6 +77,17 @@ class Findings:
 
 
 @dataclass(frozen=True)
+class SignoffNote:
+    """A person's note rejecting a step's artifact at a ``signoff`` step (#1053).
+
+    Already redacted and bounded (:func:`garuda.flows.signoff.answer`). It is
+    untrusted text from another party, so it is fenced like an input.
+    """
+
+    text: str
+
+
+@dataclass(frozen=True)
 class Packet:
     """The frozen review packet for the reviewer's prompt."""
 
@@ -228,6 +239,14 @@ def render_findings(findings: str, marker: str | None = None) -> str:
             + fence("review-findings", {}, findings, marker))
 
 
+def render_signoff_note(note: str, marker: str | None = None) -> str:
+    """A person's note rejecting this step's output at a sign-off step (#1053)."""
+    marker = marker or new_marker([note])
+    return ("[garuda] The person asked to sign off rejected this step's output with the note "
+            f"below. Produce the output again, taking the note into account. {FENCE_RULE}\n"
+            + fence("signoff-note", {}, note, marker))
+
+
 def _bodies(inputs, extra, attached=None) -> list[str]:
     bodies = [content for _, content in inputs]
     bodies += [a.diff for a in (attached or {}).values() if a.diff is not None]
@@ -237,17 +256,20 @@ def _bodies(inputs, extra, attached=None) -> list[str]:
             bodies += extra.brief.bodies()
     elif isinstance(extra, Packet):
         bodies.append(packet_body(extra.packet))
+    elif isinstance(extra, SignoffNote):
+        bodies.append(extra.text)
     return bodies
 
 
 def assemble(*, task: str, flow: str, step: dict, role: str, inputs, read_only: bool,
-             run: bool = False, extra: str | Findings | Packet | None = None,
+             run: bool = False, extra: str | Findings | Packet | SignoffNote | None = None,
              marker: str | None = None, attached: dict | None = None,
              sizes: list | None = None) -> str:
     """The prompt for ``step`` run as ``role`` with its resolved ``inputs``.
 
     ``extra`` is a ``[garuda]`` note (a string Garuda wrote), the findings for
-    a reviewed step's rerun or the packet for its reviewer; it ends the prompt.
+    a reviewed step's rerun, the packet for its reviewer or a person's sign-off
+    rejection note (:class:`SignoffNote`, fenced); it ends the prompt.
     ``attached`` maps an input's ``ref.path`` to what Garuda adds to it
     (:class:`Attached`). One marker fences every block in the prompt.
 
@@ -257,7 +279,7 @@ def assemble(*, task: str, flow: str, step: dict, role: str, inputs, read_only: 
     configured ``prompt`` with its ``[garuda]`` line, #980; also its
     ``digest``), ``input``,
     ``diff``, ``output_instructions``, ``findings`` (or the ``brief`` that carries them),
-    ``packet`` or ``note``. Their
+    ``packet``, ``signoff_note`` or ``note``. Their
     ``chars`` add up to the prompt's length; a joining newline counts with the
     part after it.
     """
@@ -328,6 +350,9 @@ def assemble(*, task: str, flow: str, step: dict, role: str, inputs, read_only: 
     elif isinstance(extra, Packet):
         add(preamble, "", *explain())
         add(("packet",), render_packet(extra.packet, marker))
+    elif isinstance(extra, SignoffNote):
+        add(preamble, "", *explain())
+        add(("signoff_note",), render_signoff_note(extra.text, marker))
     elif extra:
         add(("note",), "", extra)
     if sizes is not None:

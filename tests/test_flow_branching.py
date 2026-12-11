@@ -203,6 +203,21 @@ def test_an_input_a_settled_step_always_produces_is_accepted():
                       "outputs": ["review"]}))
 
 
+def test_a_branching_flow_with_a_signoff_step_is_refused_at_load():
+    """#1053 x #1054: a route could skip a sign-off or re-run the step it approved,
+    and a rejection reruns the producer outside the branch path; refused, not merged."""
+    plan = {"id": "plan", "role": "planner", "outputs": ["plan"]}
+    gate = {"id": "approve", "signoff": {"artifact": "plan"}}
+    with pytest.raises(gy.GarudaConfigError) as refused:
+        gy.parse(_config(plan, gate, BUILD, _check(max_hops=1), FIX))
+    assert refused.value.code == branching.SIGNOFF_UNSUPPORTED_CODE
+    assert refused.value.path == "flows.pbr.steps[1].signoff"
+    # A sign-off step itself never routes; without on_result the flow loads as before.
+    with pytest.raises(gy.GarudaConfigError, match="cannot set on_result"):
+        gy.parse(_config(plan, {**gate, "on_result": {"done": "build"}}, BUILD))
+    gy.parse(_config(plan, gate, BUILD))
+
+
 def test_an_unreachable_step_is_refused():
     with pytest.raises(gy.GarudaConfigError, match="can never run"):
         gy.parse(_config({**BUILD, "on_result": {"done": "check"}},

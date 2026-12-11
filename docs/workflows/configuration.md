@@ -63,6 +63,9 @@ Layers apply in order: package default, user file, project file, command line.
   subset or remove them, never add (`config.project_widening`).
 - `check_limits` and `approvals.park_timeout_sec` may only be **lowered** by a
   project file.
+- `approvals.signoff_steps` (off by default) turns on
+  [sign-off steps](defining-flows.md#sign-off-steps). A project file may turn
+  it off, never on.
 - `--runtime`, `--model` or `--resume … --as` skips an implicit
   `defaults.role`.
 
