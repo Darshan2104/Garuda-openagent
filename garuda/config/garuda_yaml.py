@@ -27,7 +27,9 @@ CLI request:
   ``--model`` flag was given, or ``default_role=False`` for a
   ``--resume … --as`` continuation) the nearest ``defaults.role``;
 - a named role or flow replaces the whole definition below it;
-- permission ceilings and consult limits intersect (the stricter wins);
+- permission ceilings and consult limits intersect (the stricter wins); a
+  project consult limit at or above the user's (or the built-in default) is
+  ignored;
 - ``check_limits`` (per check command and per check phase): the user file may
   set any value up to the maximum; a project may only lower the value it
   would get without it (``config.project_widening``);
@@ -56,6 +58,7 @@ from pathlib import Path
 from typing import Any
 
 from garuda.config_sources import read_source_text
+from garuda.consult.limits import DEFAULTS as CONSULT_DEFAULTS
 from garuda.model.config import ConfigError
 
 VERSION = 1
@@ -1059,9 +1062,15 @@ def resolve(
     consults: dict[str, int] = {}
     for source, doc in layers:
         for key, value in doc.get("consults", {}).items():
-            if key not in consults or value < consults[key]:  # limits only tighten
-                consults[key] = value
-                prov[f"consults.{key}"] = source
+            if source == PROJECT:
+                # a project only lowers what it would get without it: the user's value, else
+                # the built-in default (#1011); a higher value is ignored, not refused
+                if value >= consults.get(key, CONSULT_DEFAULTS[key]):
+                    continue
+            elif key in consults and value >= consults[key]:
+                continue  # limits only tighten
+            consults[key] = value
+            prov[f"consults.{key}"] = source
 
     # check limits: the user may raise them to the maximum; a project only lowers them
     bounds: dict[str, int] = {}

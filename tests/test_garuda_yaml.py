@@ -198,6 +198,36 @@ def test_a_project_may_narrow():
     assert config["consults"] == {"max_per_session": 5, "timeout_sec": 60}
 
 
+RAISING = {"max_per_session": 100, "timeout_sec": 3600, "max_answer_chars": 100000,
+           "max_turns": 50, "max_output_tokens": 32768}
+
+
+@pytest.mark.parametrize("user, project, expected, source", [
+    ({}, {"max_per_session": 100}, 5, None),   # (a) no user value: the default is the base
+    ({"max_per_session": 20}, {"max_per_session": 50}, 20, USER),     # (b)
+    ({}, {"max_per_session": 2}, 2, PROJECT),                         # (c)
+    ({"max_per_session": 20}, None, 20, USER),                        # (d) the user may raise
+])
+def test_a_project_consult_limit_only_lowers_the_user_value_or_default(user, project, expected,
+                                                                       source):
+    from garuda.consult.limits import from_config
+
+    resolved = gy.resolve(_user(consults=user) if user else _user(),
+                          _user(consults=project) if project else None)
+
+    assert from_config(resolved.config).max_per_session == expected
+    assert resolved.provenance.get("consults.max_per_session") == source
+
+
+def test_an_untrusted_project_cannot_raise_any_consult_limit_above_the_default():
+    from garuda.consult.limits import DEFAULTS, from_config
+
+    resolved = gy.resolve(_user(), _user(consults=RAISING))
+
+    assert from_config(resolved.config).to_dict() == DEFAULTS
+    assert not any(k.startswith("consults.") for k in resolved.provenance)
+
+
 def test_checks_accumulate_without_duplicates():
     user = _user(checks=["pytest -q", {"run": ["ruff", "check", "."]}])
     project = _user(checks=["pytest -q", {"run": "pytest -q", "cwd": "sub"}])
