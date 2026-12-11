@@ -407,8 +407,9 @@ See [Check time limits](../workflows/checked-flows.md#check-time-limits).
 ## consults
 
 Limits for consults (one role asking another a question mid-task). At every
-layer the smaller value wins: a project value can only lower yours, and a
-higher one is ignored rather than refused. The whole section is *Native loop
+layer the smaller value wins: a project value can only lower yours (or the
+default below when you set none), and a higher one is ignored rather than
+refused. The whole section is *Native loop
 only* in practice, since only native askers are offered the `consult` tool
 today.
 
