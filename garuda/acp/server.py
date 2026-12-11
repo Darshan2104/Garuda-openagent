@@ -36,6 +36,7 @@ from garuda.acp.protocol import (
     MAX_FRAME_BYTES,
     AcpCancelledError,
     AcpError,
+    AcpIncompleteFrame,
     AcpProtocolError,
     decode_frame,
     encode_frame,
@@ -545,7 +546,7 @@ async def _serve_stdio(
                     continue
                 try:
                     message, buffer = decode_frame(buffer)
-                except ValueError:
+                except AcpIncompleteFrame:
                     break
                 dispatch = asyncio.create_task(_dispatch(message))
             if eof and dispatch is None:

@@ -223,6 +223,14 @@ def remote_error(code: int, message: str, data: Any = None) -> AcpRemoteError:
                           detail=detail)
 
 
+class AcpIncompleteFrame(ValueError):
+    """The buffer holds no complete line yet: read more. Not a failure.
+
+    Kept distinct from every decode error so a reader cannot mistake a
+    complete but undecodable line for a partial one and stall on it.
+    """
+
+
 class AcpExitError(AcpError):
     """The agent process exited unexpectedly. Carries code + stderr tail."""
 
@@ -249,8 +257,10 @@ def decode_frame(buffer: bytes) -> tuple[dict[str, Any], bytes]:
     """Split one frame off `buffer`. Returns (message, rest).
 
     Raises `AcpProtocolError` on malformed, oversize, or invalid JSON lines.
-    Raises `ValueError` when the buffer holds no complete line yet — the
-    reader's signal to read more, not a failure.
+    Raises `AcpIncompleteFrame` when the buffer holds no complete line yet —
+    the reader's signal to read more, not a failure. Any failure to decode a
+    complete line (including a `ValueError` such as Python's integer digit
+    limit, or a `RecursionError` from deep nesting) is an `AcpProtocolError`.
     """
     newline = buffer.find(b"\n")
     if newline < 0:
@@ -258,7 +268,7 @@ def decode_frame(buffer: bytes) -> tuple[dict[str, Any], bytes]:
             raise AcpProtocolError(
                 f"frame exceeds bound of {MAX_FRAME_BYTES} bytes without newline"
             )
-        raise ValueError("incomplete frame")
+        raise AcpIncompleteFrame("incomplete frame")
     line = buffer[:newline].rstrip(b"\r")
     rest = buffer[newline + 1 :]
     if not line:
@@ -267,7 +277,7 @@ def decode_frame(buffer: bytes) -> tuple[dict[str, Any], bytes]:
         raise AcpProtocolError(f"frame length out of bounds: {len(line)}")
     try:
         message = json.loads(line)
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+    except (ValueError, RecursionError) as exc:
         raise AcpProtocolError(f"frame is not valid JSON: {exc}") from exc
     if not isinstance(message, dict):
         raise AcpProtocolError("JSON-RPC message must be an object")

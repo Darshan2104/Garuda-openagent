@@ -67,7 +67,7 @@ stderr is drained separately into a bounded ring used only for diagnostics. It n
 
 ### 2. Handshake
 
-Messages are newline-delimited JSON, one JSON-RPC 2.0 object per line, each capped at 16 MiB (`MAX_FRAME_BYTES`). A line that is not valid JSON, not an object, or does not declare `jsonrpc: "2.0"` is a protocol error.
+Messages are newline-delimited JSON, one JSON-RPC 2.0 object per line, each capped at 16 MiB (`MAX_FRAME_BYTES`). A line that is not valid JSON, cannot be decoded (for example an integer longer than Python's 4300-digit limit, or nesting too deep to parse), is not an object, or does not declare `jsonrpc: "2.0"` is a protocol error: the client fails its pending calls at once and `garuda.acp.server` exits with code 2.
 
 `initialize` sends `protocolVersion: 1` and empty `clientCapabilities`. If the harness answers with a different version the start fails there, "never mid-session". Startup calls (`initialize`, `session/new`, `session/load`, option sets) share a handshake deadline, 30 seconds unless the caller sets one.
 

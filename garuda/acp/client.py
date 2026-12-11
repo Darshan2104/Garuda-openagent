@@ -34,6 +34,7 @@ from garuda.acp.protocol import (
     MAX_FRAME_BYTES,
     AcpCancelledError,
     AcpExitError,
+    AcpIncompleteFrame,
     AcpProtocolError,
     AcpTimeoutError,
     decode_frame,
@@ -331,7 +332,7 @@ class AcpProcess:
                 while True:
                     try:
                         message, self._buffer = decode_frame(self._buffer)
-                    except ValueError:
+                    except AcpIncompleteFrame:
                         break
                     except AcpProtocolError as exc:
                         self._on_transport_error(exc)
