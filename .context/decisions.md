@@ -6843,6 +6843,15 @@ no-edits steps and read-only roles keep requiring Docker confinement; checked
 and dashboard-owned flows refuse a delegate step
 (`flow.delegate_verification_unavailable`).
 
+## 2026-12-11: ATIF totals count every model call; only controller turns are steps (#1007)
+
+`events_to_atif` prices each call at `payload["model"]` (falling back to the
+session model) and adds auxiliary `model_response`, `model_call_failed` and
+collection `attempt_metrics` usage to `final_metrics`, matching what
+`aggregate_model_metrics` counts. Auxiliary and failed calls emit no ATIF step
+and do not detach later tool results from the controller's step; a collection
+attempt's own `cost_usd` is used when present. Caller-supplied totals still win.
+
 ## 2026-12-11: starter readiness decides ACP confinement per step (#1006)
 
 Readiness used to treat an ACP role as confined when any of its flow steps was
