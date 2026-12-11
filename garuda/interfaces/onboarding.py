@@ -53,7 +53,7 @@ def _global_settings_diagnostics() -> list[Diagnostic]:
     from garuda.model.config import parse_collection_policy
     from garuda.plugins.hooks import HookRegistry
     from garuda.plugins.reminders import load_reminders
-    from garuda.runtime import keep_awake
+    from garuda.runtime import keep_awake, tree_cleanup
     from garuda.runtime.capacity import CapacityError, configured_ceiling
     from garuda.runtime.registry import RegistryError, parse_global_manifests
     from garuda.runtime.selection.scoring import parse_global_selection
@@ -107,6 +107,7 @@ def _global_settings_diagnostics() -> list[Diagnostic]:
         problem("language_servers", message)
     check("browser", lambda: parse_browser_settings(settings.get("browser")))
     check("flows", lambda: keep_awake.parse_settings(settings.get(keep_awake.SETTINGS_KEY)))
+    check("runtime", lambda: tree_cleanup.parse_settings(settings.get(tree_cleanup.SETTINGS_KEY)))
     # These loaders only construct rules and hook callbacks; they never fire
     # commands. Omit the workspace so project hooks/reminders are not loaded.
     check("reminders", lambda: load_reminders(strict=True))
@@ -224,6 +225,7 @@ def _state_diagnostics() -> list[Diagnostic]:
                 else "lease.stale" if state is False else "lease.unknown")
         out.append(diagnostic(code, message, level="warning", session=session, pid=holder.pid))
     out += _capacity_diagnostics(owner_liveness)
+    out += _tree_cleanup_diagnostics()
     from garuda.workspace.worktrees import holds_unpublished_work, worktrees_root
 
     root = worktrees_root()
@@ -236,6 +238,51 @@ def _state_diagnostics() -> list[Diagnostic]:
                 if holds_unpublished_work(tree, _source_head(tree.name)):
                     out.append(diagnostic("worktree.unpublished", f"worktree {tree}",
                                           session=tree.name[:8]))
+    return out
+
+
+def _tree_cleanup_diagnostics() -> list[Diagnostic]:
+    """Processes `runtime.tree_cleanup` could not stop that may still run (#1055).
+
+    Read-only: each recorded survivor is re-identified by pid plus start time;
+    one that is gone or whose pid now names another process is not reported.
+    """
+    from garuda.runtime import tree_cleanup
+    from garuda.runtime.recovery import _process_identity, _process_live, same_process
+
+    try:
+        survivors, bad = tree_cleanup.load_survivors()
+    except Exception as exc:
+        return [diagnostic("tree_cleanup.unreadable", f"survivor records unreadable: {exc}",
+                           level="warning", pid="?", session="?")]
+    out = [diagnostic("tree_cleanup.unreadable", f"survivor record {name} unreadable",
+                      level="warning", pid="?", session=name.removesuffix(".json")[:8])
+           for name in bad]
+    for item in survivors:
+        pid, session = item.get("pid"), str(item.get("session_id", ""))[:8]
+        if isinstance(pid, bool) or not isinstance(pid, int) or pid <= 1:
+            continue
+        recorded = item.get("identity")
+        if not recorded:  # its identity was never readable
+            if _process_live(pid) is not False:
+                out.append(diagnostic(
+                    "tree_cleanup.unreadable",
+                    f"pid {pid} left by step session {session} could not be identified",
+                    level="warning", pid=pid, session=session))
+            continue
+        try:
+            current = _process_identity(pid)
+        except Exception:
+            out.append(diagnostic(
+                "tree_cleanup.unreadable",
+                f"pid {pid} left by step session {session} could not be identified",
+                level="warning", pid=pid, session=session))
+            continue
+        if current is not None and same_process(recorded, current):
+            out.append(diagnostic(
+                "tree_cleanup.survivor",
+                f"pid {pid} left by step session {session} is still running",
+                level="warning", pid=pid, session=session))
     return out
 
 

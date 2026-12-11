@@ -627,9 +627,12 @@ class AcpRuntime:
         return cleanup_error
 
     def _new_process(self) -> AcpProcess:
+        from garuda.runtime import tree_cleanup
+
         return AcpProcess(self._argv, extra_env=self._extra_env,
                           handshake_timeout=self._handshake_timeout,
-                          handshake_hint=self._handshake_hint)
+                          handshake_hint=self._handshake_hint,
+                          tree_cleanup=tree_cleanup.enabled())
 
     async def start(self, *, task: str, session_id: str | None = None) -> RuntimeInfo:
         if self._state is not LifecycleState.DISCOVERED:
@@ -1362,6 +1365,7 @@ class AcpRuntime:
         # No interactive answerer outlives the process it would answer.
         for task in list(self._answer_tasks):
             task.cancel()
+        process = self._process
         try:
             if self._process is not None:
                 await self._process.close()
@@ -1377,6 +1381,30 @@ class AcpRuntime:
                 boundary="agent-process",
             )
             raise
+        finally:
+            if process is not None:
+                self._record_tree_cleanup(getattr(process, "tree_cleanup_report", None))
+
+    def _record_tree_cleanup(self, report: dict | None) -> None:
+        """Put what `runtime.tree_cleanup` found on the step session and, for
+        survivors, in the record `garuda doctor` reads (#1055). Best effort."""
+        from garuda.runtime import tree_cleanup
+
+        if report is None:
+            return
+        try:
+            tree_cleanup.record_survivors(self._garuda_session_id, report)
+        except Exception:
+            logger.warning("Could not record tree-cleanup survivors", exc_info=True)
+        if self._store is None or not self._garuda_session_id:
+            return
+        # The latest close replaces an earlier one's report, so a receipt never
+        # shows a stale report; a close that found nothing clears it.
+        value = report if tree_cleanup.notable(report) else None
+        try:
+            self._store.update_meta(self._garuda_session_id, {"tree_cleanup": value})
+        except Exception:
+            logger.warning("Could not record the tree-cleanup report", exc_info=True)
 
     def _mark_child_exited(self) -> None:
         """Retire the recorded child once `AcpProcess.close` has reaped it.
