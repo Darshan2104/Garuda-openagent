@@ -581,11 +581,42 @@ flows:
 |---|---|
 | `flows.keep_awake` | `true` or `false` (default `false`). When `true`, a flow holds a sleep inhibitor: `caffeinate -i -w PID` on macOS, `systemd-inhibit` on Linux. When the tool is missing, Garuda prints one info line and the flow runs normally. |
 
-- Any other key under `flows`, or a value that is not `true`/`false`, is
-  reported by `garuda doctor` as `settings.invalid`. A flow treats an invalid
-  value as off and never fails because of it.
+- Other features may read their own keys under the same `flows` entry; each
+  checks only its own value, so setting them together never makes
+  `keep_awake` invalid. A key no feature reads, or a `keep_awake` that is not
+  `true`/`false`, is reported by `garuda doctor` as `settings.invalid`. A flow
+  treats an invalid value as off and never fails because of it.
+- `infra_wait` is not a key here: it is set per flow in `garuda.yaml`
+  (`flows.<name>.infra_wait`), and under this `flows` entry it is reported as
+  unknown.
 - `garuda doctor` reports `keep_awake.available` or `keep_awake.unavailable`
   (both informational).
 - What holds the inhibitor and when it is released:
   [Keep the machine awake](../workflows/run-watch-resume.md#keep-the-machine-awake).
+
+## runtime.tree_cleanup (in settings.yaml)
+
+Stops the processes an ACP step leaves behind when it ends, even ones that
+left the harness's process group (a dev server, a file watcher). It is off by
+default and is read only from the global settings file (`~/.agent/settings.yaml`,
+or `GARUDA_GLOBAL_SETTINGS`). It is a cleanup guardrail, not proof and not a
+sandbox boundary. This is not the `runtimes:` list of harness manifests.
+
+```yaml
+# ~/.agent/settings.yaml
+runtime:
+  tree_cleanup: true
+```
+
+| Key | Meaning |
+|---|---|
+| `runtime.tree_cleanup` | `true` or `false` (default `false`). When `true`, closing an ACP step or session freezes the harness's whole process tree, kills the descendants outside its process group, confirms they are gone, and reports what it found on the step receipt (`tree_cleanup`). Survivors are reported by `garuda doctor`. |
+
+- Any other key under `runtime`, or a value that is not `true`/`false`, is
+  reported by `garuda doctor` as `settings.invalid`. Garuda treats an invalid
+  value as off.
+- With the setting off, nothing walks the process tree and receipts are
+  unchanged.
+- How it works and what it does not cover:
+  [Stop a step's leftover processes](../workflows/run-watch-resume.md#stop-a-steps-leftover-processes).
 

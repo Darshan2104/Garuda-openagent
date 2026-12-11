@@ -401,6 +401,68 @@ Not covered yet:
 - Watching a running inhibitor: one that exits early is only noticed when the
   next flow in the same process starts.
 
+## Stop a step's leftover processes
+
+A step can start a process that outlives it, such as a dev server or a file
+watcher started in its own session. On Linux, a checked flow proves the
+worker's whole tree closed. Elsewhere (macOS, or an unchecked run) such a
+process can keep editing the workspace after its step ends. To stop it, turn on
+`runtime.tree_cleanup` in `~/.agent/settings.yaml`:
+
+```yaml
+runtime:
+  tree_cleanup: true
+```
+
+```bash
+garuda flow run plan-build-review -t "Add a --dry-run flag"
+garuda doctor   # ! tree_cleanup.survivor: pid 4242 left by step session 1a2b3c4d is still running
+```
+
+How it works when an ACP step or session closes:
+
+- **Walk.** Garuda reads the process table and follows parent pids down from
+  the harness process it launched (and the members of its process group).
+- **Freeze.** It sends SIGSTOP to every process it finds, then reads the table
+  again, up to three passes, until no new process appears, so nothing new can
+  start. A tree still growing after the last pass is marked `settled: false`.
+- **Kill.** Each frozen process outside the harness's process group gets
+  SIGKILL. The group itself is resumed with SIGTERM pending and then closed by
+  the usual SIGTERM, grace period, SIGKILL path.
+- **Confirm.** Garuda waits up to two seconds for each killed process to be
+  gone; one still alive is a survivor.
+- **Identity.** Every process is identified by pid plus start time. A pid
+  that now names another process is never signalled (`reused`). A process
+  whose identity cannot be read is never signalled and never counted as gone
+  (`unreadable`); it is reported as a survivor. If the harness pid itself now
+  names another process, nothing is signalled and the report has an `error`.
+  A member of the harness's own group whose identity cannot be read is left to
+  the group's usual close path instead.
+- **Left frozen.** A process whose identity becomes unreadable between the
+  freeze and the kill, and a survivor that SIGKILL could not remove, stay
+  stopped (SIGSTOP); `garuda doctor` lists them, and you can inspect them with
+  `ps` and resume (`kill -CONT`) or kill them yourself.
+- **Reports.** The step receipt gets a `tree_cleanup` record (`stopped`,
+  `survivors`, `unreadable`, `reused`, `settled`, `error`) when anything was
+  found. Survivors are also recorded for `garuda doctor`, which re-checks each
+  one by identity and warns with `tree_cleanup.survivor` or
+  `tree_cleanup.unreadable`; a gone or reused pid is not reported.
+- **A guardrail, not proof.** Survivors do not fail the step. Checked-flow
+  closure and crash continuation still require the Linux subreaper evidence or
+  quarantine; this setting does not change them.
+
+Not covered yet:
+
+- A process already reparented away from the tree before the step ended (for
+  example `nohup cmd &` from a shell that has since exited) is not found by a
+  parent-pid walk.
+- Docker-confined ACP steps: the walk sees only the Docker client.
+- Native tools, consult hosts, the checked worker's own supervisor, and
+  `garuda runtime recover`.
+- Automatic pruning of survivor records (a later close of the same session
+  drops entries that are gone), and any doctor action that stops survivors.
+- Verification on a real macOS host; the tests run on Linux.
+
 ## Limits and gotchas
 
 - There is no detach option: keep the terminal open, or run inside tmux

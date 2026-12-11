@@ -211,6 +211,46 @@ async def test_unknown_methods_fail_closed_not_hung():
     assert "unsupported method" in message["error"]["message"]
 
 
+@pytest.mark.parametrize("bad", [[], {}, 5, None], ids=["list", "dict", "int", "null"])
+async def test_non_string_method_is_refused_and_the_server_keeps_serving(bad):
+    server, duplex = _server()
+    await server.handle({"jsonrpc": "2.0", "id": 2, "method": bad})
+    result = await duplex.call("initialize", {"protocolVersion": ACP_VERSION})
+    assert result["protocolVersion"] == ACP_VERSION
+    replies = [decode_frame(frame)[0] for frame in duplex.sent]
+    refused = [message for message in replies if message.get("id") == 2]
+    assert len(refused) == 1, replies
+    assert refused[0]["error"]["code"] == -32600
+    assert "must be a string" in refused[0]["error"]["message"]
+
+
+async def test_non_string_method_notification_is_ignored():
+    server, duplex = _server()
+    await server.handle({"jsonrpc": "2.0", "method": []})
+    await server.handle({"jsonrpc": "2.0", "method": {}})
+    assert duplex.sent == []
+
+
+@pytest.mark.parametrize("bad", [[], {}], ids=["list", "dict"])
+def test_stdio_non_string_method_replies_without_traceback(bad):
+    frames = encode_frame({"jsonrpc": "2.0", "id": 2, "method": bad}) + encode_frame({
+        "jsonrpc": "2.0", "id": 3, "method": "initialize",
+        "params": {"protocolVersion": ACP_VERSION},
+    })
+    result = subprocess.run(
+        [sys.executable, "-m", "garuda.acp.server", "--driver", "echo"],
+        input=frames, capture_output=True, timeout=30, check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert b"Traceback" not in result.stderr
+    replies, buffer = {}, result.stdout
+    while buffer.strip():
+        message, buffer = decode_frame(buffer)
+        replies[message.get("id")] = message
+    assert replies[2]["error"]["code"] == -32600
+    assert replies[3]["result"]["protocolVersion"] == ACP_VERSION
+
+
 async def test_inbound_outbound_isolation():
     from garuda.acp import AcpServer as PackageServer
     from garuda.acp import client as outbound

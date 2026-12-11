@@ -400,3 +400,32 @@ def test_doctor_flags_an_invalid_setting(tmp_path, monkeypatch):
     out = _global_settings_diagnostics()
     assert [(d.code, d.level) for d in out] == [("settings.invalid", "error")]
     assert "flows" in out[0].message
+
+
+def test_other_features_flows_keys_do_not_invalidate_keep_awake(tmp_path, monkeypatch):
+    """Several features read the global ``flows`` entry (FLOWS_SETTING_KEYS); each
+    validates only its own value, so a sibling key never turns keep-awake off."""
+    from garuda.config.agent_home import FLOWS_SETTING_KEYS
+    from garuda.flows import infra_wait
+    from garuda.interfaces.onboarding import _global_settings_diagnostics
+
+    assert {"keep_awake", "branching"} <= FLOWS_SETTING_KEYS
+    _settings(tmp_path, monkeypatch, "flows:\n  keep_awake: true\n  branching: true\n")
+    assert keep_awake.parse_settings({"keep_awake": True, "branching": True}) is True
+    assert keep_awake.enabled() is True
+    assert _global_settings_diagnostics() == []
+    # infra_wait is set per flow in garuda.yaml, never in settings.yaml: it and a
+    # global flows entry are independent and both stay on.
+    assert infra_wait.enabled({"steps": [], "infra_wait": True}) is True
+    assert keep_awake.enabled() is True
+
+
+@pytest.mark.parametrize("key", ["bogus", "infra_wait"])
+def test_unknown_flows_key_is_still_reported(tmp_path, monkeypatch, key):
+    from garuda.interfaces.onboarding import _global_settings_diagnostics
+
+    _settings(tmp_path, monkeypatch, f"flows:\n  keep_awake: true\n  {key}: 1\n")
+    assert keep_awake.enabled() is False
+    out = _global_settings_diagnostics()
+    assert [(d.code, d.level) for d in out] == [("settings.invalid", "error")]
+    assert "flows" in out[0].message and key in out[0].message

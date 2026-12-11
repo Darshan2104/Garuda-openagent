@@ -28,6 +28,10 @@ REGISTRY: dict[str, str] = {
     "keep_awake.available": "Nothing to do; `flows.keep_awake` in settings.yaml turns it on or off.",
     "keep_awake.unavailable": "Install {tool} to keep the machine awake during flows, or leave "
                               "`flows.keep_awake` off.",
+    "tree_cleanup.survivor": "Pid {pid} outlived `runtime.tree_cleanup` for session {session}; "
+                             "check what it is (`ps -p {pid}`) and stop it if it is yours.",
+    "tree_cleanup.unreadable": "Garuda could not identify pid {pid} (session {session}), so it "
+                               "did not signal it; check it with `ps -p {pid}`.",
     "role.options_unproven": "Remove model_id/effort from the role, or use a proven adapter.",
     "role.model_unavailable": "Pick a model id the agent offers; `garuda config check --probe` "
                               "lists them, or add a `fallback:` entry.",
