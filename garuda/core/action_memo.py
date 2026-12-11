@@ -223,12 +223,19 @@ class ActionMemo:
         call: ToolCall,
         signature: str,
         in_context: Callable[[str, str], bool] | None = None,
+        *,
+        annotate: bool = True,
     ) -> ToolResult | None:
         """Return cached content with its bounded capture evidence, if eligible.
 
         ``in_context(tool_call_id, content)`` reports whether the earlier result
         is still present, in full, in the live window. When it is, the hit is a
         short pointer to it instead of a second copy of the same bytes.
+
+        ``annotate=False`` serves the cached body verbatim: no pointer, no
+        ``[cached]`` note, and the entry is left untouched, because the caller
+        (a call nested in a code cell) is a program that cannot read the
+        transcript and whose copy never enters it.
         """
         if call.name not in CACHEABLE_TOOLS:
             return None
@@ -250,6 +257,10 @@ class ActionMemo:
         self.hits += 1
         metadata = ({"artifact_capture": deepcopy(entry.artifact_capture)}
                     if entry.artifact_capture is not None else {})
+        if not annotate:
+            return ToolResult(
+                tool_call_id=call.id, content=entry.content, is_error=entry.is_error, metadata=metadata,
+            )
         delivered = entry.content if entry.delivered is None else entry.delivered
         if in_context is not None and entry.tool_call_id:
             try:
