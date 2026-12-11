@@ -33,11 +33,22 @@ def _isolated_leases(tmp_path, monkeypatch):
 
 
 class _Process:
+    """A finished (or, with ``hang``, never-finishing) `docker exec` client.
+
+    Its pipes hold ``out``/``err``; a hung one keeps them open until killed.
+    """
+
     def __init__(self, code: int, out: str = "", err: str = "", *, hang: bool = False):
         self.returncode = code
         self._out, self._err = out.encode(), err.encode()
         self._hang = hang
         self.stdin: bytes | None = None
+        self.stdout, self.stderr = asyncio.StreamReader(), asyncio.StreamReader()
+        self.stdout.feed_data(self._out)
+        self.stderr.feed_data(self._err)
+        self._done = asyncio.Event()
+        if not hang:
+            self.kill()
 
     async def communicate(self, input=None):
         self.stdin = input
@@ -46,9 +57,13 @@ class _Process:
         return self._out, self._err
 
     def kill(self):
-        pass
+        if not self._done.is_set():
+            self.stdout.feed_eof()
+            self.stderr.feed_eof()
+            self._done.set()
 
     async def wait(self):
+        await self._done.wait()
         return self.returncode
 
 
@@ -90,7 +105,7 @@ class FakeDocker:
         if verb == "exec" and argv[-2:-1] == ["kill"]:
             return _Process(self.kill_code)
         if verb == "exec" and self.hang_commands and argv[4:5] in (["-c"], ["-lc"]):
-            return _Process(0, hang=True)
+            return _Process(0, "partial-output\n", hang=True)
         return _Process(0, "ok\n")
 
 
@@ -278,6 +293,8 @@ async def test_without_coreutils_timeout_a_timeout_kills_the_exec_process_group(
     assert command[5].endswith("cd /app && sleep 100 & sleep 101")
     assert kill[:5] == ["docker", "exec", CID, "sh", "-c"] and 'kill -9 -"$p"' in kill[5]
     assert result.exit_code == 124 and message in result.stderr
+    # What the command printed before the timeout is kept (#1089).
+    assert result.truncated and result.stdout == "partial-output\n"
 
 
 async def test_writes_create_parents_and_land_in_the_container(tmp_path, docker):
