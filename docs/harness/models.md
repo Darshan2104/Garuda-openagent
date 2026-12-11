@@ -182,7 +182,7 @@ agent definition sets the same with `model.effort`,
 | `GARUDA_COLLECTION_MODEL` | Collection model, used only when collection is enabled |
 | `GARUDA_GLOBAL_SETTINGS` | Read global settings from this path instead of `~/.agent/settings.yaml` |
 | `GARUDA_MODEL_MAX_CONCURRENCY` | Cap on concurrent model calls per provider |
-| `GARUDA_TOKEN_PRICES` | Price overrides, for reproducible cost figures |
+| `GARUDA_TOKEN_PRICES` | Price overrides, for reproducible cost figures. A key matches the full model id or its trailing `/` segments: `minimax-m2.5` covers `openrouter/minimax/minimax-m2.5` but not `minimax-m2.5-turbo` |
 
 ## In a workflow
 
