@@ -237,7 +237,9 @@ def output_problem(reply: str, outputs: list[str]) -> dict | None:
 
     The engine's own checks, without storing: ``flow.artifact_malformed``,
     ``flow.output_missing`` (naming every missing block) or
-    ``flow.artifact_too_large`` (after redaction, as :func:`artifacts.store`).
+    ``flow.artifact_too_large`` (after redaction, as :func:`artifacts.store`);
+    a block whose text is not valid Unicode (a lone surrogate) is
+    ``flow.artifact_malformed``, as :func:`artifacts.store` refuses it.
     """
     from garuda.flows import artifacts as art
 
@@ -252,6 +254,12 @@ def output_problem(reply: str, outputs: list[str]) -> dict | None:
         return {"code": "flow.output_missing", "message": "no " + ", ".join(missing) + " block",
                 "missing": missing}
     for kind in outputs:
+        try:
+            found[kind].encode("utf-8")
+        except UnicodeEncodeError:
+            return {"code": "flow.artifact_malformed",
+                    "message": f"the {kind} block has text that is not valid Unicode "
+                               "(a lone surrogate)", "missing": [kind]}
         size = len(redact_text(found[kind])[0])
         if size > art.MAX_ARTIFACT_CHARS:
             return {"code": "flow.artifact_too_large",
