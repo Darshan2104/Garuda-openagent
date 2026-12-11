@@ -6842,12 +6842,3 @@ harness's own user-level permission settings (for example a Claude Code
 no-edits steps and read-only roles keep requiring Docker confinement; checked
 and dashboard-owned flows refuse a delegate step
 (`flow.delegate_verification_unavailable`).
-
-## 2026-12-11: forced compaction keeps the summary its condenser wrote (#1010)
-
-`ContextManager.force_compact` still always runs the recent-window fallback after
-the configured condenser, but when the condenser wrote a new summary, that summary
-and the inherited compaction summaries it carried are re-inserted after the task,
-ahead of the halved recent window. Before, the window pass discarded the summary the
-run had just paid for. A prune-only pass is unchanged, `RecentWindowCondenser`
-itself is unchanged, and `last_compaction["action"]` still reports `window`.
