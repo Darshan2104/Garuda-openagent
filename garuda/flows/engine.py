@@ -122,7 +122,9 @@ REFUSED_STOP = "flow.step_refused"
 RESUMABLE_CHECKED_STOPS = {"workspace.readonly_unenforced", "flow.step_failed", "flow.output_missing",
                            "flow.artifact_malformed", "flow.artifact_too_large",
                            "flow.review_invalid", INTERRUPTED_STOP, DEADLINE_STOP, SILENT_STOP,
-                           NO_PROGRESS_STOP, MAX_TURNS_STOP, REFUSED_STOP, "flow.quota_wait"}
+                           NO_PROGRESS_STOP, MAX_TURNS_STOP, REFUSED_STOP, "flow.quota_wait",
+                           # A sign-off step's wait (#1053): no attempt, only its own records.
+                           "flow.signoff_wait"}
 #: A Claude usage-limit pause (#834); a dashboard-owned flow resumes from it (through
 #: its owned gateway, never ``garuda flow resume``) only once its reset has passed.
 QUOTA_WAIT_STOP = "flow.quota_wait"
@@ -1067,6 +1069,8 @@ class FlowRunner:
                 continue  # owned execution cannot launch parallel groups
             if "delegate" in step:
                 continue  # never confined: its roles are checked by _check_delegate_roles
+            if "signoff" in step:
+                continue  # launches no agent
             for role in step.get("parallel") or (step["role"],):
                 no_edits = self._no_edits(step, role)
                 plan = self._role_plan(role, step=step["id"], acp_only=True)
@@ -1726,13 +1730,14 @@ class FlowRunner:
     def _lease_mode(self) -> str:
         if self.require_owned:
             if (self.launch_kind == "run" and self.verification_request is None
-                    and all(self._no_edits(s, s.get("role", "")) for s in self.steps)):
+                    and all(self._no_edits(s, s.get("role", "")) for s in self.steps
+                            if "signoff" not in s)):
                 return "read-only"
             return "mutating"
         # A delegate step is not a no-edits step (its sessions are only guarded), so a
         # flow with one holds the workspace exclusively.
         if all("role" in s and self._no_edits(s, s["role"])
-               for s in self.steps if "parallel" not in s):
+               for s in self.steps if "parallel" not in s and "signoff" not in s):
             return "read-only"
         return "mutating"
 
@@ -1793,6 +1798,20 @@ class FlowRunner:
             raise FlowStopped(DELEGATE_OWNED_STOP,
                               DELEGATE_OWNED_REASON + f"; run `garuda flow run {self.name}` "
                               "from a terminal without --check", step=first["id"])
+        gate = next((step for step in self.steps if "signoff" in step), None)
+        if gate is not None:
+            from garuda.config.garuda_yaml import signoff_steps_enabled
+            from garuda.flows import signoff
+
+            if self.operation_binding is not None:
+                raise FlowStopped(signoff.UNSUPPORTED_STOP,
+                                  "a dashboard-started flow cannot wait for a sign-off yet; run "
+                                  f"`garuda flow run {self.name}` from a terminal",
+                                  step=gate["id"])
+            if not signoff_steps_enabled(self.resolved.config):
+                raise FlowStopped(signoff.DISABLED_STOP,
+                                  "signoff steps are off; set approvals.signoff_steps: true in "
+                                  "your user garuda.yaml", step=gate["id"])
         lease = WorkspaceLeaseGuard(self.workspace, self.flow_session, mode=self._lease_mode(),
                                     ttl_sec=self.lease_ttl,
                                     capacity_key=(self.background_admission.harness
@@ -2085,6 +2104,10 @@ class FlowRunner:
                 if "parallel" in step:
                     attempt = tried.get(step["id"], 0) + 1
                     done.append(await self._run_group(step, done, attempt=attempt))
+                    continue
+                if "signoff" in step:
+                    # Re-read on every run and resume; it writes no receipt (#1053).
+                    await self._signoff_gate(step, done, lease, tried)
                     continue
                 if "delegate" in step:
                     from garuda.flows.delegate import run_delegate
@@ -2853,6 +2876,84 @@ class FlowRunner:
                               "the reviewed step's workspace version is unknown, so the review "
                               "cannot be bound to its candidate", step=terminal["id"])
         return packet
+
+    async def _signoff_gate(self, step: dict, done: list[dict], lease, tried: dict) -> None:
+        """Wait for a person's answer on the producer's latest artifact (#1053).
+
+        Only the answer for that artifact's digest is read, so an answer for an
+        earlier version is stale. An approval returns; a rejection with a note
+        reruns the producer with the note fenced, while rounds remain; any
+        other rejection stops the flow. Without an answer the flow stops with
+        the resumable wait, or with the expiry once the time limit passed.
+        """
+        from garuda.config.garuda_yaml import SIGNOFF_DEFAULT_ROUNDS, signoff_producer
+        from garuda.flows import signoff
+
+        spec = step["signoff"]
+        producer = signoff_producer(self.steps, step)
+        while True:
+            refs = _input_refs(done, spec["artifact"], producer["id"], None)
+            if not refs:
+                raise FlowStopped("flow.input_missing",
+                                  f"step {producer['id']} has no {spec['artifact']} to sign off on",
+                                  step=step["id"])
+            ref = refs[0]
+            try:
+                answer = await _settled_sync(signoff.decision, self.store, self.flow_session,
+                                             step["id"], ref.digest)
+                if answer is not None and answer.get("decision") == "approved":
+                    return
+                if answer is not None:
+                    note = answer.get("note")
+                    sent = await _settled_sync(signoff.returned, self.store, self.flow_session,
+                                               step["id"], ref.digest)
+                    used = await _settled_sync(signoff.rounds_used, self.store,
+                                               self.flow_session, step["id"])
+                    # A note is sent back once per rejected digest: the rerun it
+                    # asked for either finished (and returned this same text
+                    # again, so the rejection stands) or did not (so it runs).
+                    answered = sent is not None and any(
+                        r.get("step") == producer["id"]
+                        and r.get("attempt", 0) >= sent.get("attempt", 0) for r in done)
+                    if (not note or answered
+                            or (sent is None
+                                and used >= spec.get("max_rounds", SIGNOFF_DEFAULT_ROUNDS))):
+                        reason = (" without a note" if not note
+                                  else "; the rerun returned the same output" if answered
+                                  else "; no rejection rounds remain")
+                        raise FlowStopped(
+                            signoff.REJECTED_STOP,
+                            f"{answer.get('by')} rejected the {spec['artifact']} of step "
+                            f"{producer['id']}{reason}. Start a new flow: "
+                            f"`garuda flow run {self.name}`", step=step["id"])
+                    attempt = tried.get(producer["id"], 0) + 1
+                    if sent is None:
+                        await _settled_sync(signoff.mark_returned, self.store,
+                                            self.flow_session, step["id"], ref.digest, attempt)
+                else:
+                    record = await _settled_sync(signoff.request, self.store, self.flow_session,
+                                                 step, ref)
+                    if signoff.expired(record):
+                        raise FlowStopped(
+                            signoff.EXPIRED_STOP,
+                            f"nobody signed off on the {spec['artifact']} of step "
+                            f"{producer['id']} before {record['expires_at']}; it was not "
+                            f"approved. Start a new flow: `garuda flow run {self.name}`",
+                            step=step["id"])
+                    raise FlowStopped(
+                        signoff.WAIT_STOP,
+                        f"waiting for a person to sign off on the {spec['artifact']} of step "
+                        f"{producer['id']} (sha256 {ref.digest[:12]}); see and answer it with "
+                        f"`garuda flow signoff {self.flow_session}`, then "
+                        f"`garuda flow resume {self.flow_session}`", step=step["id"])
+            except (OSError, ValueError, signoff.SignoffError) as exc:
+                raise FlowStopped("flow.signoff_unreadable",
+                                  f"the sign-off records could not be read: {exc}",
+                                  step=step["id"]) from exc
+            receipt = await self._run_step(producer, done, lease, attempt=attempt,
+                                           prompt_extra=prompting.SignoffNote(note))
+            tried[producer["id"]] = attempt
+            done.append(receipt)
 
     async def _run_with_retries(self, step: dict, done: list[dict], lease, tried: dict) -> dict:
         """Run a plain step, again after a retryable stop, up to ``retries`` (#810).
