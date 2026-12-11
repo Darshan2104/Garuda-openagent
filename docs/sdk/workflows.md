@@ -72,7 +72,10 @@ A `FlowRun` has:
 | `run.cancel()` | Cancel the flow; the engine records it as interrupted, as SIGTERM does for the CLI |
 
 `on_event` gets the same events as they happen; it can be a plain function or
-an `async` one. A callback that raises is detached and the flow continues.
+an `async` one. An `async` callback is awaited one event at a time, in event
+order, and `run.wait()` (so `flows.run()`) returns only after it has been given
+`finished`: a slow async callback delays the result, not the flow. A callback
+that raises is detached and the flow continues.
 Events are read from the flow's journal while it runs:
 
 | `event.kind` | Fields set |

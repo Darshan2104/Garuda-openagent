@@ -1,5 +1,5 @@
-"""Blocking waits on background tasks, the foreground-sleep hint, and Docker
-command timeouts that keep their partial output."""
+"""Blocking waits on background tasks, the foreground-sleep hint, and Docker,
+remote and attached-container command timeouts that keep their partial output."""
 
 import asyncio
 import contextlib
@@ -424,6 +424,75 @@ async def test_docker_command_exiting_124_by_itself_is_not_a_timeout(tmp_path, m
 
     _fake_docker(tmp_path, monkeypatch, "print('own-output', flush=True)\nsys.exit(int(os.environ['CODE']))\n")
     env = DockerEnvironment("box", workspace_root=str(tmp_path))
+    for code in (124, 137):
+        monkeypatch.setenv("CODE", str(code))
+        result = await env.execute("whatever", timeout=30)
+        assert result.exit_code == code
+        assert "own-output" in result.stdout
+        assert "timed out" not in result.stderr and not result.truncated
+    monkeypatch.setenv("CODE", "124")
+    unbounded = await env.execute("whatever", timeout=None)
+    assert unbounded.exit_code == 124 and not unbounded.truncated
+
+
+# --- remote / attached container command timeouts (#1089) -----------------
+
+# The stub `docker exec` runs the container-side shell on the host, leading its
+# own process group the way a real exec does, so the pidfile group kill works.
+_EXEC_ON_HOST = ("if args[-2:-1] != ['kill']:\n    os.setpgrp()\n"
+                 "os.execvp(args[2], args[2:])\n")
+
+
+def _remote_env(tmp_path, *, container_timeout: bool):
+    from garuda.workspace.remote import RemoteEnvironment
+
+    return RemoteEnvironment(["docker"], "box", workspace_root=str(tmp_path),
+                             shell="bash" if container_timeout else "sh",
+                             container_timeout=container_timeout, login_shell=False)
+
+
+@pytest.mark.parametrize("container_timeout", [
+    pytest.param(True, marks=pytest.mark.skipif(
+        shutil.which("timeout") is None, reason="needs coreutils timeout")),
+    False,
+])
+async def test_remote_timeout_reports_like_docker_and_keeps_partial_output(
+        tmp_path, monkeypatch, container_timeout):
+    _fake_docker(tmp_path, monkeypatch, _EXEC_ON_HOST)
+    env = _remote_env(tmp_path, container_timeout=container_timeout)
+    started = time.monotonic()
+    result = await env.execute("echo partial-output; sleep 30", timeout=1)
+    assert time.monotonic() - started < 10
+    assert result.exit_code == 124
+    assert result.stdout == "partial-output\n"
+    assert "Command timed out after 1s and was killed." in result.stderr
+    assert result.truncated
+
+
+async def test_remote_client_backstop_keeps_partial_output(tmp_path, monkeypatch):
+    from garuda.workspace import remote
+
+    # A client that never returns (daemon hung): only the backstop can end it.
+    _fake_docker(tmp_path, monkeypatch,
+                 "sys.stdout.write('partial-before-hang\\n'); sys.stdout.flush()\n"
+                 "time.sleep(60)\n")
+    monkeypatch.setattr(remote, "_CLIENT_BACKSTOP_SEC", 0.5)
+    env = _remote_env(tmp_path, container_timeout=True)
+    started = time.monotonic()
+    result = await env.execute("anything", timeout=0.5)
+    assert time.monotonic() - started < 10
+    assert result.exit_code == 124
+    assert "partial-before-hang" in result.stdout
+    assert "timed out after 0.5s" in result.stderr
+    assert result.truncated
+
+
+@pytest.mark.parametrize("container_timeout", [True, False])
+async def test_remote_command_exiting_124_by_itself_is_not_a_timeout(
+        tmp_path, monkeypatch, container_timeout):
+    _fake_docker(tmp_path, monkeypatch,
+                 "print('own-output', flush=True)\nsys.exit(int(os.environ['CODE']))\n")
+    env = _remote_env(tmp_path, container_timeout=container_timeout)
     for code in (124, 137):
         monkeypatch.setenv("CODE", str(code))
         result = await env.execute("whatever", timeout=30)

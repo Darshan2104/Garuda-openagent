@@ -201,6 +201,37 @@ async def test_a_resume_after_approval_runs_nothing_again(repo):
     assert resumed.completed
 
 
+@pytest.mark.parametrize("broken", ["build", "review"])
+async def test_a_lone_surrogate_in_a_reviewed_step_block_stops_and_resumes(repo, broken):
+    """#1032: the reviewed build and its terminal reviewer settle the stop with a receipt,
+    so a resume decides as for any other stop instead of quarantining the flow."""
+    script = Script([APPROVE, APPROVE])
+
+    async def launcher(launch):
+        result = await script(launch)
+        if launch.step_id == broken and launch.attempt == 1:
+            kind, body = (("patch", "patch 1 \ud83d") if broken == "build"
+                          else ("review", "verdict: approve \ud83d"))
+            return StepResult(result.session_id, True, _block(kind, body))
+        return result
+
+    first = await _run(repo, launcher, _config(max_rounds=0)).run()
+    assert first.stopped.code == "flow.artifact_malformed" and first.stopped.step == broken
+    receipt = first.receipts[-1]
+    assert (receipt["step"], receipt["status"]) == (broken, "stopped")
+    assert receipt["stop"]["code"] == "flow.artifact_malformed"
+    assert SessionStore().load_meta(first.flow_session)["flow_state"] == "stopped"
+
+    resolved = gy.resolve(gy.parse(_config(max_rounds=0)), None)
+    resumed = await FlowRunner(SessionStore(), repo, "pbr", resolved.config["flows"]["pbr"],
+                               resolved, task="t", launcher=launcher,
+                               flow_session=first.flow_session).run(resume=True)
+    if broken == "build":
+        assert resumed.completed and ("build", 2) in script.sequence
+    else:  # as any stopped terminal review of an unchecked flow: never treated as reviewed
+        assert resumed.stopped.code == "flow.review_unresolved"
+
+
 async def test_max_rounds_two_means_at_most_three_pairs(repo):
     script = Script([CHANGES] * 3)
     result = await _run(repo, script, _config(max_rounds=2)).run()

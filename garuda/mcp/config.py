@@ -180,7 +180,47 @@ def _string_map(entry: dict, key: str, name: str) -> dict[str, str]:
         return {}
     if not isinstance(value, dict):
         raise TypeError(f"{key} must be a mapping, got {type(value).__name__}")
-    return {str(k): _interpolate(str(v)) for k, v in value.items()}
+    result: dict[str, str] = {}
+    for k, v in value.items():
+        # ``A: null`` used to become the string "None" in the child's
+        # environment (or a header); drop the key instead, and say so.
+        if v is None:
+            logger.warning(
+                "MCP server %r: %s.%s is null; ignoring it (give a string value)",
+                name,
+                key,
+                k,
+            )
+            continue
+        # A nested value is never meant literally.
+        if isinstance(v, (dict, list, tuple)):
+            raise TypeError(f"{key}.{k} must be a string, got {type(v).__name__}")
+        result[str(k)] = _interpolate(str(v))
+    return result
+
+
+def _command_and_args(entry: dict, name: str) -> tuple[str, list[str]]:
+    """The launch command and its arguments.
+
+    ``command: ["npx", "-y", "foo"]`` (the Claude Desktop / VS Code shape) is
+    split: the first item is the command and the rest go before ``args``.
+    Stringifying it would launch a program literally named ``['npx', ...]``.
+    """
+    args = _string_list(entry, "args", name)
+    value = entry.get("command")
+    if value is None or value == "":
+        return "", args
+    if isinstance(value, str):
+        return _interpolate(value), args
+    if (
+        isinstance(value, (list, tuple))
+        and value
+        and all(isinstance(item, str) for item in value)
+    ):
+        return _interpolate(value[0]), [_interpolate(item) for item in value[1:]] + args
+    raise TypeError(
+        f"command must be a string or a non-empty list of strings, got {value!r:.80}"
+    )
 
 
 def _required_flag(entry: dict, name: str) -> bool:
@@ -247,8 +287,14 @@ def _dict_to_server_configs(
             if not name:
                 logger.warning("Skipping MCP server entry with no name: %r", entry)
                 continue
-            command = _interpolate(str(entry.get("command", "") or ""))
-            args = _string_list(entry, "args", name)
+            if not isinstance(name, str) or not name.strip():
+                # YAML reads `on:` as True and `123:` as an int; such a name
+                # breaks tool naming, trust keys and display.
+                raise TypeError(
+                    f"name must be a non-empty string, got {type(name).__name__} {name!r:.40} "
+                    "(quote the YAML key)"
+                )
+            command, args = _command_and_args(entry, name)
             env = _string_map(entry, "env", name)
             raw_url = entry.get("url")
             url = _interpolate(str(raw_url)) if raw_url else None
@@ -256,7 +302,9 @@ def _dict_to_server_configs(
             # A bearer token can be given as `auth`/`token`/`bearer` shorthand
             # instead of a full Authorization header.
             token = entry.get("auth") or entry.get("token") or entry.get("bearer")
-            if token and "Authorization" not in headers:
+            # An explicit Authorization header, in any case, wins over the
+            # shorthand: sending both would give the server two credentials.
+            if token and not any(k.lower() == "authorization" for k in headers):
                 headers["Authorization"] = f"Bearer {_interpolate(str(token))}"
             transport = normalize_transport(
                 entry.get("transport") or entry.get("type"), has_url=bool(url)
@@ -325,7 +373,15 @@ def load_mcp_config(path: str | Path) -> list[McpServerConfig]:
     one (#673).
     """
     p = Path(path)
-    text = read_source_text(p)
+    try:
+        text = read_source_text(p)
+    except (OSError, UnicodeError) as exc:
+        # read_source_text records the missing and undecodable cases itself.
+        if not isinstance(exc, (FileNotFoundError, UnicodeError)):
+            record_source_error()
+        raise ConfigError(
+            f"Cannot read MCP config {p} ({type(exc).__name__}: {str(exc)[:200]})"
+        ) from exc
     try:
         if p.suffix.lower() == ".json":
             data = json.loads(text) if text.strip() else None

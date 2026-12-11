@@ -93,3 +93,15 @@ def test_the_cli_refuses_before_preparing_a_workspace(tmp_path, monkeypatch, cap
     err = capsys.readouterr().err
     assert exited.value.code == 2
     assert err.startswith(f"Error: {code}: ") and "Traceback" not in err
+
+
+def test_a_malformed_param_is_a_usage_error(tmp_path, monkeypatch, capsys):
+    """#1092: `--param nokv` exited 1, like a failed run, while every other recipe
+    usage error exits 2."""
+    monkeypatch.setattr(sys, "argv", ["garuda", "recipe", "run", str(FIX_AND_TEST),
+                                      "--workspace", str(tmp_path), "--param", "nokv"])
+    with pytest.raises(SystemExit) as exited:
+        main.main()
+    err = capsys.readouterr().err
+    assert exited.value.code == 2
+    assert "Invalid --param" in err and "Traceback" not in err

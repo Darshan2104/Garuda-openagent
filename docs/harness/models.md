@@ -94,7 +94,10 @@ model_bindings_default: default
 | `timeout_sec` | Per-request timeout (default 600) |
 | `transport` | Only `litellm` |
 
-Unknown fields are refused. A binding has a `reasoning` alias and an optional
+Unknown fields are refused, and so are wrong-typed values: `max_tokens` and
+`thinking_budget_tokens` are whole numbers, `timeout_sec` is a positive finite
+number, and `api_base` and `reasoning_effort` are strings. A quoted number or a
+`true` is not converted; the error names the file and the field. A binding has a `reasoning` alias and an optional
 `collection` alias ([Subagents](subagents.md#a-cheaper-model-for-investigation)).
 `model_bindings_default` names the binding used when nothing else picks one
 (default `default`; with exactly one binding, that one).

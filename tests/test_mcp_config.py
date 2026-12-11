@@ -254,3 +254,101 @@ async def test_from_config_json_starts_echo():
         assert any(tool.name == "mcp__echo__ping" for tool in tools)
     finally:
         await manager.close()
+
+
+# --- #1103: config validation gaps -------------------------------------------
+
+
+def test_missing_config_file_raises_config_error(tmp_path):
+    missing = tmp_path / "missing.json"
+    with pytest.raises(ConfigError, match="Cannot read MCP config") as refused:
+        load_mcp_config(missing)
+    assert str(missing) in str(refused.value)
+
+
+def test_non_utf8_config_file_raises_config_error(tmp_path):
+    config = tmp_path / "mcp.json"
+    config.write_bytes(b'{"mcpServers": {"a": {"command": "caf\xe9"}}}')
+    with pytest.raises(ConfigError, match="Cannot read MCP config") as refused:
+        load_mcp_config(config)
+    assert str(config) in str(refused.value)
+
+
+def test_list_command_is_split_into_command_and_args(tmp_path):
+    config = tmp_path / "mcp.json"
+    config.write_text(json.dumps({"mcpServers": {
+        "a": {"command": ["npx", "-y", "foo"]},
+        "b": {"command": ["npx", "-y", "foo"], "args": ["--port", "1"]},
+    }}), encoding="utf-8")
+    a, b = load_mcp_config(config)
+    assert (a.command, a.args) == ("npx", ["-y", "foo"])
+    assert (b.command, b.args) == ("npx", ["-y", "foo", "--port", "1"])
+
+
+@pytest.mark.parametrize("command", [[], [1, 2], {"x": 1}, 5])
+def test_invalid_command_shape_is_refused(tmp_path, command):
+    config = tmp_path / "mcp.json"
+    config.write_text(json.dumps({"mcpServers": {
+        "bad": {"command": command}, "good": {"command": "echo"}}}), encoding="utf-8")
+    assert [s.name for s in load_mcp_config(config)] == ["good"]
+    config.write_text(json.dumps({"mcpServers": {
+        "bad": {"command": command, "required": True}}}), encoding="utf-8")
+    with pytest.raises(ConfigError, match="command must be a string"):
+        load_mcp_config(config)
+
+
+def test_null_env_and_header_values_never_become_none_string(tmp_path):
+    config = tmp_path / "mcp.json"
+    config.write_text(json.dumps({"mcpServers": {
+        "a": {"command": "x", "env": {"A": None, "B": "b", "PORT": 8080}},
+        "r": {"url": "https://example.invalid/mcp", "headers": {"X": None, "Y": "y"}},
+    }}), encoding="utf-8")
+    a, r = load_mcp_config(config)
+    assert a.env == {"B": "b", "PORT": "8080"}
+    assert r.headers == {"Y": "y"}
+
+
+def test_nested_env_value_is_refused(tmp_path):
+    config = tmp_path / "mcp.json"
+    config.write_text(json.dumps({"mcpServers": {
+        "a": {"command": "x", "env": {"A": {"nested": 1}}, "required": True}}}),
+        encoding="utf-8")
+    with pytest.raises(ConfigError, match="env.A must be a string"):
+        load_mcp_config(config)
+
+
+def test_yaml_non_string_server_keys_never_become_names(tmp_path):
+    config = tmp_path / "mcp.yaml"
+    config.write_text(
+        "mcpServers:\n"
+        "  on:\n    command: x\n"
+        "  123:\n    command: y\n"
+        "  ok:\n    command: z\n"
+        "servers:\n"
+        "  - name: 7\n    command: w\n",
+        encoding="utf-8",
+    )
+    servers = load_mcp_config(config)
+    assert [s.name for s in servers] == ["ok"]
+    assert all(isinstance(s.name, str) for s in servers)
+
+
+def test_yaml_non_string_required_server_name_is_refused(tmp_path):
+    config = tmp_path / "mcp.yaml"
+    config.write_text("mcpServers:\n  on:\n    command: x\n    required: true\n",
+                      encoding="utf-8")
+    with pytest.raises(ConfigError, match="name must be a non-empty string"):
+        load_mcp_config(config)
+
+
+def test_token_shorthand_does_not_duplicate_lowercase_authorization(tmp_path):
+    config = tmp_path / "mcp.json"
+    config.write_text(json.dumps({"mcpServers": {
+        "a": {"url": "https://example.invalid/mcp", "token": "T1",
+              "headers": {"authorization": "Bearer H1"}},
+        "b": {"url": "https://example.invalid/mcp", "token": "T1"},
+    }}), encoding="utf-8")
+    a, b = load_mcp_config(config)
+    auth = {k: v for k, v in a.headers.items() if k.lower() == "authorization"}
+    assert auth == {"authorization": "Bearer H1"}
+    assert b.headers == {"Authorization": "Bearer T1"}

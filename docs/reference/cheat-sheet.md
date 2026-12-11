@@ -172,6 +172,7 @@ garuda config show --json
 garuda flow list
 garuda flow list --json
 garuda config show --flow plan-build-review
+garuda config show --flow pair --json
 garuda config trust
 garuda config migrate
 garuda init --project

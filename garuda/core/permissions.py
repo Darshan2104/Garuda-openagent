@@ -127,6 +127,11 @@ _RM_RECURSIVE = r"(?:-[a-z]*r[a-z]*\b|--recursive\b|-[a-z]*R[a-z]*\b)"
 _RM_FORCE = r"(?:-[a-z]*f[a-z]*\b|--force\b)"
 # Root, or a variable/glob that expands to it (`rm -rf "$DIR"/` with DIR unset).
 _ROOT_TARGET = r"(?:/|/\*|\$(?:\w+|\{\w+\})(?:/\*?)?|~(?:/\*?)?)\s*$"
+# A command name as a whole word: not preceded or followed by a word character or
+# hyphen. A negative boundary, so any other neighbour (`=`, `{`, `$`, an operator,
+# a quote, `/`) still counts as a word edge and the check fails closed.
+_CMD_WORD_START = r"(?<![\w-])"
+_CMD_WORD_END = r"(?![\w-])"
 
 DENY_COMMAND_PATTERNS = [
     # rm, with recursive+force in any order/spelling, targeting root. `git rm` is
@@ -137,7 +142,11 @@ DENY_COMMAND_PATTERNS = [
         rf"-[a-z]*f[a-z]*[rR])[a-z]*\s+{_ROOT_TARGET}",
         re.IGNORECASE,
     ),
-    re.compile(r"mkfs\.", re.IGNORECASE),
+    # Formatting a disk, in any spelling: the `mkfs -t ext4` front end, `mkfs.<type>`,
+    # a path (`/sbin/mkfs`), and `mke2fs` (the binary behind `mkfs.ext*`). Matched as
+    # a word, so text such as `echo mkfsdocs` or `mkfs-notes.md` is not refused. The
+    # old `mkfs\.` match anywhere is kept, so nothing denied before is allowed now.
+    re.compile(rf"mkfs\.|{_CMD_WORD_START}(?:mkfs|mke2fs){_CMD_WORD_END}", re.IGNORECASE),
     # `dd` writing to a block device, in either operand order — `dd of=… if=…` is
     # the same command as `dd if=… of=…`. Only a /dev/ *target* is denied: an
     # ordinary `dd if=in.img of=out.img` is a file copy, and blanket-denying every
@@ -154,10 +163,15 @@ ASK_COMMAND_PATTERNS = [
     re.compile(rf"(?<!git )\brm\s+(?:[a-z-]*\s+)*{_RM_RECURSIVE}", re.IGNORECASE),
     # Reading a raw device is exfiltration-shaped rather than destructive: ask.
     re.compile(r"\bdd\b(?=[^|;&]*\bif=\s*/dev/)", re.IGNORECASE),
+    # Other disk formatters. Ask rather than deny: `mkswap` on a swap file and a
+    # listing-only `wipefs` are legitimate.
+    re.compile(rf"{_CMD_WORD_START}(?:mkswap|wipefs){_CMD_WORD_END}", re.IGNORECASE),
     re.compile(r"\bsudo\b", re.IGNORECASE),
     re.compile(r"\bchmod\b", re.IGNORECASE),
     re.compile(r"\bchown\b", re.IGNORECASE),
     # Piping a download into a shell, via curl or wget, to sh/bash/zsh/python.
+    # `check_command` decides this primarily by token (`_downloads_into_interpreter`),
+    # which sees paths, wrappers and substitutions; these stay as text fallbacks.
     re.compile(r"\b(?:curl|wget)\b[^|;&]*\|\s*(?:sudo\s+)?(?:ba|z|d)?sh\b", re.IGNORECASE),
     re.compile(r"\b(?:curl|wget)\b[^|;&]*\|\s*(?:sudo\s+)?python[23]?\b", re.IGNORECASE),
 ]
@@ -383,6 +397,86 @@ def _has_recursive_rm(command: str) -> bool:
     return any(recursive for text in texts for recursive, _, _ in _rm_invocations(text)[0])
 
 
+_DOWNLOADERS = frozenset({"curl", "wget"})
+_INTERPRETER = r"(?:(?:ba|z|da|k)?sh|fish|python[23]?(?:\.\d+)?)"
+_INTERPRETER_RE = re.compile(_INTERPRETER)
+# Wrappers that run their operand as the command, and their value-taking options.
+_COMMAND_WRAPPERS = {
+    "sudo": {"-u", "-g", "-h", "-p", "-C", "-D", "-r", "-t", "-U", "-T"},
+    "env": {"-u", "--unset", "-C", "--chdir", "-S", "--split-string"},
+    "command": set(), "exec": {"-a"}, "nohup": set(),
+}
+_ASSIGNMENT_RE = re.compile(r"[A-Za-z_]\w*=")
+# An interpreter whose arguments run curl/wget through `<(…)`, `$(…)` or backticks.
+_SUBSTITUTED_DOWNLOAD_RE = re.compile(
+    rf"(?:^|[\s;&|(`])(?:[^\s;&|()<>'\"`]*/)?{_INTERPRETER}(?=[\s\"'])"
+    r"[^;&|]*?(?:<\(|\$\(|`)\s*(?:[^\s;&|()<>'\"`]*/)?(?:curl|wget)\b",
+    re.IGNORECASE,
+)
+
+
+def _stage_command(words: list[str]) -> str:
+    """Basename of the word a pipeline stage runs, past assignments and wrappers."""
+    index, value_options = 0, set()
+    while index < len(words):
+        word = words[index]
+        if word and all(char in "(){" for char in word):
+            index += 1
+            continue
+        if _ASSIGNMENT_RE.match(word):
+            index += 1
+            continue
+        name = word.rsplit("/", 1)[-1]
+        if name not in _COMMAND_WRAPPERS:
+            return name
+        value_options = _COMMAND_WRAPPERS[name]
+        index += 1
+        while index < len(words) and (words[index].startswith("-")
+                                      or _ASSIGNMENT_RE.match(words[index])):
+            if words[index] == "--":
+                index += 1
+                break
+            index += 2 if words[index] in value_options else 1
+    return ""
+
+
+def _downloads_into_interpreter(command: str) -> bool:
+    """True when curl/wget output reaches a shell or Python interpreter.
+
+    Token walk over pipelines: a stage running curl/wget piped (directly or via
+    later stages) into a stage whose command, past `sudo`/`env`/`command`/`exec`/
+    `nohup` and assignments, has an interpreter basename. Process and command
+    substitution feeding an interpreter is matched on the raw text, since shlex
+    folds `"$(curl …)"` into one word. A guardrail heuristic, not a parser.
+    """
+    if _SUBSTITUTED_DOWNLOAD_RE.search(command):
+        return True
+    tokens = []
+    try:
+        for token in shell_lexer(command, punctuation_chars=";&|()<>"):
+            tokens.append(token)
+    except ValueError:
+        pass
+    stages: list[list[str]] = [[]]
+    downloaded = False
+    for token in [*tokens, ";"]:
+        punctuation = bool(token) and all(char in ";&|()<>" for char in token)
+        piped = punctuation and "|" in token and "||" not in token
+        ends = punctuation and not piped and (
+            ";" in token or "||" in token or token in {"&", "&&"})
+        if not (piped or ends):
+            stages[-1].append(token)
+            continue
+        stage = stages[-1]
+        if downloaded and _INTERPRETER_RE.fullmatch(_stage_command(stage)):
+            return True
+        downloaded = downloaded or any(word.rsplit("/", 1)[-1] in _DOWNLOADERS for word in stage)
+        if ends:
+            downloaded = False
+        stages.append([])
+    return False
+
+
 class PermissionEngine:
     """Policy engine screening tool calls, file paths, and shell commands.
 
@@ -556,6 +650,9 @@ class PermissionEngine:
             return _policy_decision(PermissionDecision.ALLOW, "command-allow-prefix", self._mode)
         # GNU rm permutes options, so a recursive flag after an operand counts too.
         if any(_has_recursive_rm(text) for text in forms):
+            return PermissionDecision.ASK
+        # A path, wrapper or substitution must not hide the interpreter (#1085).
+        if any(_downloads_into_interpreter(text) for text in forms):
             return PermissionDecision.ASK
         for pattern in self._ask_bash + ASK_COMMAND_PATTERNS:
             if any(pattern.search(text) for text in forms):

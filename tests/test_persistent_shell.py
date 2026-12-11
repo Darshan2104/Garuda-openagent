@@ -271,3 +271,77 @@ async def test_close_recovers_when_escaped_child_retains_stdout(tmp_path):
             except ProcessLookupError:
                 pass
         await shell.close()
+
+
+async def test_stdin_reader_cannot_swallow_later_commands(tmp_path: Path):
+    """#1022: `tee notes.txt` must not eat the framing and the next commands."""
+    import asyncio
+
+    env = LocalEnvironment(workspace_root=tmp_path)
+    ctx = ToolContext(session_id="s", persistent_shell=True)
+    tool = BashTool()
+    try:
+        results = []
+        for command in (
+            "tee notes.txt",
+            "echo build-ok > marker.txt",
+            "test -f marker.txt && echo present || echo MISSING",
+        ):
+            results.append(await asyncio.wait_for(
+                tool.execute({"command": command, "timeout": 5}, env, ctx), 15
+            ))
+        assert all(not r.is_error for r in results)
+        assert all("__GARUDA_END_" not in r.content for r in results)
+        assert (tmp_path / "notes.txt").read_text() == ""
+        assert (tmp_path / "marker.txt").read_text() == "build-ok\n"
+        assert "present" in results[2].content and "MISSING" not in results[2].content
+    finally:
+        await env.aclose()
+
+
+async def test_stdin_readers_see_eof_and_report_real_status(tmp_path: Path):
+    import asyncio
+
+    (tmp_path / "sub").mkdir()
+    env = LocalEnvironment(workspace_root=tmp_path)
+    try:
+        r = await asyncio.wait_for(env.persistent_execute("cat; false", timeout=5), 10)
+        assert r.exit_code == 1 and r.stdout == "" and r.duration_ms < 4000
+        # A non-echoing reader returns promptly instead of stalling to the timeout.
+        r = await asyncio.wait_for(env.persistent_execute('read x; echo "rc=$?"', timeout=5), 10)
+        assert r.exit_code == 0 and r.stdout.strip() == "rc=1"
+        # Shell state still persists across calls.
+        await env.persistent_execute("cd sub", timeout=5)
+        await env.persistent_execute("export KEEP=present", timeout=5)
+        r = await env.persistent_execute('pwd; echo "$KEEP"', timeout=5)
+        out = r.stdout.strip().splitlines()
+        assert out[0].endswith("/sub") and out[1] == "present"
+        # A malformed command is contained; the next call still runs.
+        r = await asyncio.wait_for(env.persistent_execute('echo "oops', timeout=5), 10)
+        assert r.exit_code not in (0, 124)
+        assert (await env.persistent_execute("echo next", timeout=5)).stdout.strip() == "next"
+    finally:
+        await env.aclose()
+
+
+async def test_echoed_framing_source_line_does_not_end_the_read(tmp_path: Path, monkeypatch):
+    import asyncio
+    import shlex
+    import uuid
+
+    from garuda.workspace import shell as shell_mod
+    from garuda.workspace.shell import PersistentShell
+
+    fixed = uuid.UUID(int=0x1022)
+    monkeypatch.setattr(shell_mod.uuid, "uuid4", lambda: fixed)
+    marker = f"__GARUDA_END_{fixed.hex}__"
+    source = f"__ec=$?; printf '\\n%s %d\\n' {shlex.quote(marker)} \"$__ec\""
+    shell = PersistentShell(cwd=str(tmp_path))
+    try:
+        r = await asyncio.wait_for(
+            shell.run(f"printf '%s\\n' {shlex.quote(source)}; echo after; (exit 3)", timeout=5), 10
+        )
+        assert source in r.stdout and "after" in r.stdout
+        assert r.exit_code == 3
+    finally:
+        await shell.close()
