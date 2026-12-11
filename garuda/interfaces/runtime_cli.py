@@ -340,6 +340,37 @@ def _require_native_source(unified, session_id: str) -> None:
         )
 
 
+def _refuse_native_target(target_id: str) -> None:
+    """The native runtime is never a handoff target; resuming is the native path."""
+    if target_id == "native":
+        raise HandoffRefused(
+            "runtime.handoff_native_target",
+            "the target is the native runtime itself; resume the session instead "
+            "(`garuda runtime resume`)",
+        )
+
+
+def _require_external_target(catalog, target_id: str):
+    """Resolve the handoff target through the trusted catalog; only ACP runtimes qualify.
+
+    Shared by the preview and ``--confirm`` so both refuse the same targets:
+    the native runtime (:class:`HandoffRefused`), an unknown or disabled id
+    (``RegistryError`` from the registry, unchanged), and any resolved runtime
+    that is not external. Discovery of the executable is left to ``--confirm``.
+    """
+    from garuda.runtime.protocol import RuntimeKind
+
+    _refuse_native_target(target_id)
+    resolved = catalog.registry.get(target_id)  # unknown/disabled fail closed here
+    if resolved.kind is not RuntimeKind.ACP:
+        raise HandoffRefused(
+            "runtime.handoff_not_external",
+            f"{resolved.runtime_id!r} is not an external runtime; resume the session "
+            "instead (`garuda runtime resume`)",
+        )
+    return resolved
+
+
 def session_record_refusal(store, session_id: str) -> str | None:
     """A one-line ``session.unreadable`` refusal, or None when the record loads.
 
@@ -372,13 +403,28 @@ def unreadable_session_line(session_id: str, reason: object) -> str:
     return f"Error: session.unreadable: session {session_id} metadata is unreadable ({reason})"
 
 
-def cmd_handoff_preview(store, session_id: str, target_id: str) -> str:
+def cmd_handoff_preview(
+    store, session_id: str, target_id: str, *, workspace: str | None = None, catalog=None
+) -> str:
     """Show what a switch would do. Reads only; changes nothing.
 
-    Raises :class:`HandoffRefused` for a source ``--confirm`` would refuse.
+    Refuses what ``--confirm`` refuses before anything moves, in the same
+    order: the native target and a non-native source raise
+    :class:`HandoffRefused`; an unknown or disabled target raises
+    ``RegistryError``; a target that is not external raises
+    :class:`HandoffRefused`. The target is resolved through ``catalog`` or,
+    without one, the configured catalog of ``workspace`` (else the session's
+    recorded absolute workspace, else the current directory).
     """
+    _refuse_native_target(target_id)
     unified = store.load_unified(session_id)
     _require_native_source(unified, session_id)
+    if catalog is None:
+        if workspace is None:
+            recorded = store.load_meta(session_id).get("workspace")
+            workspace = recorded if isinstance(recorded, str) and os.path.isabs(recorded) else "."
+        catalog = configured_catalog(os.path.abspath(workspace))
+    _require_external_target(catalog, target_id)
     lines = [
         f"handoff preview: {session_id} -> {target_id}",
         f"  source runtime: {unified.active.runtime_id} "
@@ -518,13 +564,8 @@ async def cmd_handoff_confirm(
     from garuda.interfaces.run_guard import WorkspaceLeaseGuard, broker_approval_handler
     from garuda.runtime.handoff import execute_handoff, record_target_outcome
     from garuda.runtime.native import NativeGarudaRuntime
-    from garuda.runtime.protocol import RuntimeKind
 
-    if target_id == "native":
-        return (
-            "handoff refused: the target is the native runtime itself — "
-            "resume the session instead (`garuda runtime resume`).\n"
-        )
+    _refuse_native_target(target_id)
     # The same refusal the preview gives, before any catalog, lease or runtime work.
     _require_native_source(store.load_unified(session_id), session_id)
     if workspace is None:
@@ -541,12 +582,7 @@ async def cmd_handoff_confirm(
     workspace = os.path.abspath(workspace)
     if catalog is None:
         catalog = configured_catalog(workspace)
-    resolved = catalog.registry.get(target_id)  # unknown/disabled fail closed here
-    if resolved.kind is not RuntimeKind.ACP:
-        return (
-            f"handoff refused: {resolved.runtime_id!r} is not an external runtime — "
-            "resume the session instead (`garuda runtime resume`).\n"
-        )
+    resolved = _require_external_target(catalog, target_id)
     launch = None
     if target_argv_override is None:
         # One discovery, checked now, launched later: the factory below binds

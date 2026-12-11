@@ -326,6 +326,31 @@ async def test_server_handoff_preview_and_recover(tmp_path, monkeypatch):
     assert report["result"]["resume_session_id"] == "s1"
 
 
+async def test_server_refused_handoff_is_an_error_not_acknowledged(tmp_path, monkeypatch):
+    """#1038: a refused handoff is an error response, never `acknowledged: true`,
+    and the preview refuses the native target too."""
+    from garuda.config import agent_home
+    from garuda.core.sessions import SessionStore
+
+    monkeypatch.setenv("GARUDA_SESSIONS_DIR", str(tmp_path / "sessions"))
+    monkeypatch.setattr(
+        agent_home, "resolve_agent_home", lambda workspace: _FakeHome(_fake_extra())
+    )
+    store = SessionStore()
+    store.begin("s1", task="t", model="m", agent="a", workspace=str(tmp_path))
+    store.ensure_unified("s1")
+    server = JsonRpcServer(ServerConfig(token=None))
+
+    for req_id, confirm in ((1, True), (2, False)):
+        resp = await server.handle(
+            {"jsonrpc": "2.0", "id": req_id, "method": "runtime_handoff",
+             "params": {"session": "s1", "target": "native", "confirm": confirm}}, {}
+        )
+        assert "result" not in resp, resp
+        assert resp["error"]["data"] == {"code": "runtime.handoff_native_target"}
+    assert store.load_unified("s1").handoff["state"] == "none"
+
+
 def _fake_approval_extra():
     return [
         {

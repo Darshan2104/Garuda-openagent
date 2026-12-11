@@ -2992,7 +2992,10 @@ async def _run_runtime_command(args) -> int:
     if command == "handoff":
         if not args.confirm:
             try:
-                print(cmd_handoff_preview(store, session_id, args.to), end="")
+                print(
+                    cmd_handoff_preview(store, session_id, args.to, workspace=args.workspace),
+                    end="",
+                )
             except HandoffRefused as exc:
                 print(f"Error: {exc.code}: {exc}", file=sys.stderr)
                 return 2

@@ -399,6 +399,11 @@ handoff), the preview and `--confirm` both refuse with
 `garuda run --resume S --as RUNTIME -t ...`, which starts a linked session from
 its brief.
 
+The target must be an enabled external runtime. Handing off to `native`
+refuses with `runtime.handoff_native_target` (resume the session instead), and
+an unknown or disabled target with `runtime selection refused`; the preview
+refuses them as `--confirm` does, exit 2.
+
 The confirmed transaction is one-shot:
 
 1. pause the native source;

@@ -20,6 +20,7 @@ import stat
 import subprocess
 import sys
 import time
+import types
 from pathlib import Path
 
 import pytest
@@ -28,6 +29,7 @@ from garuda.acp.catalog import builtin_manifest_dicts
 from garuda.core.sessions import SessionStore
 from garuda.interfaces.main import build_parser, main
 from garuda.interfaces.runtime_cli import (
+    HandoffRefused,
     cmd_handoff_preview,
     cmd_inspect,
     cmd_list,
@@ -1028,9 +1030,79 @@ async def test_handoff_confirm_refuses_unknown_disabled_and_native(tmp_path):
         await cmd_handoff_confirm(
             store, "s1", "fakeacp", catalog=_catalog(frozenset({"fakeacp"}))
         )
-    refused = await cmd_handoff_confirm(store, "s1", "native", catalog=_catalog())
-    assert "resume" in refused
+    # #1038: a refusal raises (exit 2 / JSON-RPC error); it is never returned as output.
+    with pytest.raises(HandoffRefused, match="resume") as refused:
+        await cmd_handoff_confirm(store, "s1", "native", catalog=_catalog())
+    assert refused.value.code == "runtime.handoff_native_target"
     assert store.load_unified("s1").handoff["state"] == "none"
+
+
+def _handoff_cli(monkeypatch, capsys, *argv) -> tuple[int, str, str]:
+    monkeypatch.setattr(sys, "argv", ["garuda", "runtime", "handoff", *argv])
+    with pytest.raises(SystemExit) as exited:
+        main()
+    captured = capsys.readouterr()
+    return exited.value.code, captured.out, captured.err
+
+
+def test_handoff_native_target_refusal_exits_2_on_stderr(tmp_path, monkeypatch, capsys):
+    """#1038: a refused `--confirm` exits 2 with the refusal on stderr, and the
+    preview refuses the same native target with the same code."""
+    store = SessionStore()
+    store.begin("s-native", task="t", model="m", agent="a", workspace=str(tmp_path))
+    store.ensure_unified("s-native")
+
+    for extra in (["--confirm"], []):
+        code, out, err = _handoff_cli(
+            monkeypatch, capsys, "--session", "s-native", "--to", "native", *extra
+        )
+        assert code == 2, (extra, out, err)
+        assert out == ""
+        assert err.startswith("Error: runtime.handoff_native_target: "), err
+    assert store.load_unified("s-native").handoff["state"] == "none"
+
+
+def test_handoff_preview_refuses_an_unknown_target_like_confirm(tmp_path, monkeypatch, capsys):
+    store = SessionStore()
+    store.begin("s-ghost", task="t", model="m", agent="a", workspace=str(tmp_path))
+    store.ensure_unified("s-ghost")
+
+    results = [
+        _handoff_cli(monkeypatch, capsys, "--session", "s-ghost", "--to", "no-such-runtime", *x)
+        for x in ([], ["--confirm"])
+    ]
+    assert results[0] == results[1]
+    code, out, err = results[0]
+    assert code == 2 and out == ""
+    assert "unknown runtime 'no-such-runtime'" in err
+    assert store.load_unified("s-ghost").handoff["state"] == "none"
+
+
+def test_handoff_preview_refuses_disabled_and_non_external_targets():
+    from garuda.runtime import RegistryError
+    from garuda.runtime.protocol import RuntimeKind
+
+    store = SessionStore()
+    store.begin("s-dis", task="t", model="m", agent="a", workspace="w")
+    store.ensure_unified("s-dis")
+    extra = {"runtime_id": "fakeacp", "kind": "acp", "command": [SHIM], "version": "1"}
+    disabled = configured_catalog(
+        global_settings={"runtimes": [extra]}, project_settings={},
+        disabled=frozenset({"fakeacp"}),
+    )
+    with pytest.raises(RegistryError, match="disabled"):
+        cmd_handoff_preview(store, "s-dis", "fakeacp", catalog=disabled)
+
+    class _Registry:
+        @staticmethod
+        def get(runtime_id):
+            return types.SimpleNamespace(runtime_id="native", kind=RuntimeKind.NATIVE)
+
+    stub = types.SimpleNamespace(registry=_Registry())
+    with pytest.raises(HandoffRefused) as refused:
+        cmd_handoff_preview(store, "s-dis", "alias-of-native", catalog=stub)
+    assert refused.value.code == "runtime.handoff_not_external"
+    assert store.load_unified("s-dis").handoff["state"] == "none"
 
 
 async def test_handoff_confirm_refuses_missing_executable_before_moving(tmp_path):
