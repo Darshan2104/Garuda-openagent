@@ -80,7 +80,7 @@ notification: it runs and the reply is an empty HTTP 204.
 | `sessions` | optional `limit` (default 20) | Saved sessions |
 | `list_agents` | optional `agents_dir` | Agent profiles |
 | `runtime_list`, `runtime_inspect` | `runtime` for inspect | Runtime health records |
-| `runtime_handoff` | `session`, `target`, optional `confirm` | A handoff preview, or the handoff run with `confirm: true` |
+| `runtime_handoff` | `session`, `target`, optional `confirm` | A handoff preview, or the handoff run with `confirm: true`; a refused handoff is an error response (`data.code`), never `acknowledged` |
 | `runtime_recover` | `session` | The recovery classification |
 | `runtime_support` | `session`, optional `categories`, `mode` (`support`, `preview` or `export`) | A redacted support bundle |
 

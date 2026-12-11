@@ -246,12 +246,15 @@ class JsonRpcServer:
             response = {"jsonrpc": "2.0", "id": req_id, "result": result}
         except Exception as exc:
             from garuda.agents.selection import SelectionRefused
+            from garuda.interfaces.runtime_cli import HandoffRefused
 
             error: dict[str, Any] = {"code": SERVER_ERROR_CODE, "message": str(exc)}
             if isinstance(exc, MethodNotFound):
                 error["code"] = METHOD_NOT_FOUND_CODE
             elif isinstance(exc, (InvalidParams, SelectionRefused)):
                 error["code"] = INVALID_PARAMS_CODE
+                error["data"] = {"code": exc.code}
+            elif isinstance(exc, HandoffRefused):
                 error["data"] = {"code": exc.code}
             response = {"jsonrpc": "2.0", "id": req_id, "error": error}
         return None if notification else response
@@ -355,7 +358,7 @@ class JsonRpcServer:
         return {
             "api": f"runtime/v{RUNTIME_API_VERSION}",
             "prepared": False,
-            "detail": cmd_handoff_preview(store, session_id, target),
+            "detail": cmd_handoff_preview(store, session_id, target, catalog=catalog),
         }
 
     async def _runtime_recover(self, params: dict[str, Any]) -> dict[str, Any]:

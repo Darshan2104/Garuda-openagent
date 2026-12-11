@@ -139,7 +139,7 @@ garuda runtime handoff --session latest --to codex --confirm
 ```
 
 The first command only previews. A session an external runtime already owns
-refuses with `runtime.handoff_external_source`.
+refuses with `runtime.handoff_external_source`. The native runtime as target refuses with `runtime.handoff_native_target`, a resolved runtime that is not external with `runtime.handoff_not_external`, and an unknown or disabled target with `runtime selection refused`. The preview refuses the same targets `--confirm` does. Every refusal exits 2 with the reason on stderr.
 
 ## Continue on another runtime
 

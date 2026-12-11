@@ -1105,7 +1105,7 @@ garuda runtime inspect claude
 
 Preview (default) or execute a one-shot handoff of a native session to an ACP
 runtime. A session an external runtime owns refuses with
-`runtime.handoff_external_source`.
+`runtime.handoff_external_source`. The native runtime as target refuses with `runtime.handoff_native_target`, a resolved runtime that is not external with `runtime.handoff_not_external`, and an unknown or disabled target with `runtime selection refused`. The preview refuses the same targets `--confirm` does. Every refusal exits 2 with the reason on stderr.
 
 ```bash
 garuda runtime handoff --session latest --to claude
