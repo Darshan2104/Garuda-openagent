@@ -266,6 +266,7 @@ Docs: [External harnesses](../guides/external-harnesses.md), [Routing and handof
 ```bash
 garuda runtime list
 garuda runtime inspect codex
+garuda runtime install claude 0.110.1   # needs harnesses.managed_versions
 garuda run --runtime claude -t "Add type hints to src/utils.py"
 garuda runtime handoff --session latest --to codex
 garuda runtime handoff --session latest --to codex --confirm

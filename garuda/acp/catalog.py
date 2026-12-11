@@ -216,6 +216,33 @@ def _resolve_executable(command: tuple[str, ...] | None) -> str | None:
     return shutil.which(binary)
 
 
+def _launch_executable(manifest) -> tuple[str | None, str | None, bool]:
+    """``(executable, refusal, managed)``: the copy a launch of ``manifest`` runs.
+
+    With ``harnesses.managed_versions`` off (the default) this is exactly
+    :func:`_resolve_executable`. With it on, a pinned or flow-admitted managed
+    copy wins (:mod:`garuda.runtime.managed_harnesses`).
+    """
+    from garuda.runtime import managed_harnesses
+
+    if not managed_harnesses.enabled():
+        return _resolve_executable(manifest.command), None, False
+    return managed_harnesses.launch_executable(manifest, _resolve_executable)
+
+
+def probe_version(manifest, argv: tuple[str, ...], *, run: Callable[..., ProbeResult] | None = None,
+                  timeout: float | None = None) -> str:
+    """The version ``argv`` reports, read with the manifest's pattern; ``"unknown"`` if none."""
+    output = (run or _run_probe)(tuple(argv), timeout=manifest.version_timeout_sec or timeout
+                                 or PROBE_TIMEOUT)
+    if output is None or isinstance(output, (ProbeTimedOut, FailedProbeOutput)):
+        return "unknown"
+    if not manifest.version_pattern:
+        return manifest.version
+    match = re.search(manifest.version_pattern, output)
+    return (match.group(1) if match and match.groups() else match.group(0)) if match else "unknown"
+
+
 def _is_executable_file(path: str) -> bool:
     """A regular file with the execute bit; `os.access` alone accepts directories."""
     return os.path.isfile(path) and os.access(path, os.X_OK)
@@ -364,7 +391,7 @@ def _probe_cache_key(manifest) -> str | None:
     """
     import hashlib
 
-    executable = _resolve_executable(manifest.command)
+    executable = _launch_executable(manifest)[0]
     if executable is None:
         return None
     try:
@@ -494,11 +521,11 @@ def _inspect(manifest, run: Callable[..., ProbeResult], timeout: float) -> Disco
             login_flow=manifest.login.flow,
             login_instructions=manifest.login.instructions,
         )
-    executable = _resolve_executable(manifest.command)
+    executable, managed_refusal, managed = _launch_executable(manifest)
     if executable is None:
         binary = manifest.command[0] if manifest.command else "unknown"
         setup = manifest.setup or f"Install the {manifest.runtime_id} CLI and ensure it is on PATH."
-        warnings.append(f"executable not found: {binary}. {setup}")
+        warnings.append(managed_refusal or f"executable not found: {binary}. {setup}")
         return DiscoveredRuntime(
             runtime_id=manifest.runtime_id,
             kind=manifest.kind.value,
@@ -512,7 +539,11 @@ def _inspect(manifest, run: Callable[..., ProbeResult], timeout: float) -> Disco
     version = manifest.version
     if manifest.version_args:
         version_timeout = manifest.version_timeout_sec or timeout
-        output = run(tuple(manifest.version_args), timeout=version_timeout)
+        version_argv = tuple(manifest.version_args)
+        if managed and version_argv[0] == manifest.command[0]:
+            # A managed copy reports its own version, not the PATH copy's.
+            version_argv = (executable, *version_argv[1:])
+        output = run(version_argv, timeout=version_timeout)
         if isinstance(output, ProbeTimedOut):
             warnings.append(
                 f"version probe timed out after {version_timeout:g}s "
@@ -550,6 +581,11 @@ def _inspect(manifest, run: Callable[..., ProbeResult], timeout: float) -> Disco
                 manifest.auth_probe.unauthenticated_pattern, output
             ):
                 auth = AuthStatus.UNAUTHENTICATED
+    if not managed:
+        from garuda.runtime import managed_harnesses
+
+        # A flow step's PATH copy, for `flow show`; a no-op outside a flow.
+        managed_harnesses.observe(manifest.runtime_id, executable, version)
     return DiscoveredRuntime(
         runtime_id=manifest.runtime_id,
         kind=manifest.kind.value,

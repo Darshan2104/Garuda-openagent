@@ -593,6 +593,32 @@ flows:
 - What holds the inhibitor and when it is released:
   [Keep the machine awake](../workflows/run-watch-resume.md#keep-the-machine-awake).
 
+## harnesses.managed_versions (in settings.yaml)
+
+Lets Garuda install harness versions side by side and keep the version each
+flow started with until that flow ends. It is off by default and is read only
+from the global settings file (`~/.agent/settings.yaml`, or
+`GARUDA_GLOBAL_SETTINGS`). This is not the `harnesses:` map in `garuda.yaml`;
+a `harnesses` key in a project's `settings.yaml` is not read.
+
+```yaml
+# ~/.agent/settings.yaml
+harnesses:
+  managed_versions: true
+```
+
+| Key | Meaning |
+|---|---|
+| `harnesses.managed_versions` | `true` or `false` (default `false`). When `true`, `garuda runtime install ID VERSION` installs and pins a version under `~/.agent/harnesses/`, launches run the pinned copy, and a flow keeps the copies it started with. When `false` or absent, harness lookup is the first copy on `PATH`, as before. |
+
+- Any other key under `harnesses`, or a value that is not `true`/`false`, is
+  reported by `garuda doctor` as `settings.invalid`. An invalid value is
+  treated as off.
+- With it on, `garuda doctor` adds `harness.path_differs_from_pin` (warning)
+  or `harness.unpinned` (info) for each checked harness.
+- How to use it, and what is not covered yet:
+  [Keep the harness version a flow started with](../workflows/recovery.md#keep-the-harness-version-a-flow-started-with).
+
 ## runtime.tree_cleanup (in settings.yaml)
 
 Stops the processes an ACP step leaves behind when it ends, even ones that
