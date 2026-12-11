@@ -981,6 +981,28 @@ class FlowRunner:
 
         return await _settled_sync(publish_and_notify, complete_on_cancel=terminal)
 
+    async def _admit_harnesses(self) -> None:
+        """Record the managed harness copies a new flow runs on and hold them (#1056).
+
+        Nothing with ``harnesses.managed_versions`` off. A failure stops the flow
+        before its first step rather than run it on copies it cannot keep.
+        """
+        from garuda.runtime import managed_harnesses
+
+        if not await _settled_sync(managed_harnesses.enabled):
+            return
+        try:
+            admission = await _settled_sync(managed_harnesses.admit, self.store, self.flow_session)
+        except (OSError, ValueError) as exc:
+            raise FlowStopped("flow.harness_admission_failed", str(exc)) from exc
+        await self._publish(self.flow_session, {"harness_admission": admission})
+
+    async def _release_harnesses(self) -> None:
+        """End a completed flow's hold on its managed harness copies (never raises)."""
+        from garuda.runtime import managed_harnesses
+
+        await _settled_sync(managed_harnesses.release, self.flow_session)
+
     async def _touch(self) -> None:
         """Advance the flow session's `updated_at` after a step receipt (#763).
 
@@ -1291,6 +1313,7 @@ class FlowRunner:
                 "state": finished(success=True, verification=result.verification),
                 "acceptance_receipts": result.receipts,
                 "flow_verification_commit": commitment}, terminal=True)
+            await self._release_harnesses()
         except asyncio.CancelledError:
             # Cancellation before launch authorization, or after a terminal
             # cancellation receipt, leaves no possible writer. Ambiguous
@@ -1986,6 +2009,8 @@ class FlowRunner:
                     raise FlowStopped("flow.quota_wait", str(exc)) from exc
                 except (OSError, ValueError) as exc:
                     raise FlowStopped("flow.recovery_changed", str(exc)) from exc
+            if not resume:
+                await self._admit_harnesses()
             if resume and not checked_resume and not crash_resume and not owned_resume:
                 from garuda.runtime.ownership import current_owner
                 from garuda.runtime.session_state import started
@@ -2194,6 +2219,7 @@ class FlowRunner:
             await self._publish(self.flow_session, {
                 "flow_state": "completed", "status": "completed",
                 "state": finished(success=True)})
+            await self._release_harnesses()
             if self.quota_recovery is not None:
                 await self.quota_recovery.completed(self)
         except FlowStopped as stop:

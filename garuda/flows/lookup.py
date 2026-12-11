@@ -90,4 +90,8 @@ def shown(store, flow_session: str, meta: dict | None = None) -> dict:
     document = {**document, "live": flow_in_flight(store, flow_session, meta)}
     if meta.get("isolation") == "worktree":
         document = {**document, "checkpoints": listing(engine.flow_dir(store, flow_session))}
+    if isinstance(meta.get("harness_admission"), dict):
+        # The harness copies the flow was admitted with (#1056); absent unless
+        # `harnesses.managed_versions` was on when it started.
+        document = {**document, "harness_admission": meta["harness_admission"]}
     return document

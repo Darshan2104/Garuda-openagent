@@ -91,6 +91,7 @@ async def _acp(launch: StepLaunch) -> StepResult:
     from garuda.core.sessions import SessionStore
     from garuda.flows.quota_recovery import RecoveryWaiting
     from garuda.interfaces.runtime_cli import run_acp_task
+    from garuda.runtime.managed_harnesses import launching
     from garuda.runtime.roles import RoleRefused
     from garuda.workspace.no_edits import deny_all
 
@@ -110,23 +111,24 @@ async def _acp(launch: StepLaunch) -> StepResult:
         hook = StepTurns(launch.turns, step_prompt=launch.prompt, store=store,
                          workspace=launch.workspace, session_id=session_id)
     try:
-        summary = await run_acp_task(
-            launch.prompt, runtime_id=plan.runtime_id, workspace=launch.workspace,
-            approval=deny_all if launch.no_edits else None, emit=lambda *_a: None,
-            role_plan=plan, lease_capability=launch.capability, store=store,
-            no_edits=launch.no_edits, session_id=session_id,
-            require_cleanup=launch.quota_recovery,
-            codex_executable=launch.codex_executable,
-            before_prompt=launch.quota_guard,
-            **acp_limits(launch.limits),
-            **({"after_turn": hook} if hook is not None else {}),
-            **({"session_record": linked} if linked is not None else {}),
-            **status_report(getattr(launch, "status_path", None)),
-            **allow_list(launch),
-            **({"approvals_allow_kinds": tuple(launch.approve_kinds)}
-               if launch.approve_kinds else {}),
-            **consult_grant(plan),
-        )
+        with launching(store, launch.flow_session):
+            summary = await run_acp_task(
+                launch.prompt, runtime_id=plan.runtime_id, workspace=launch.workspace,
+                approval=deny_all if launch.no_edits else None, emit=lambda *_a: None,
+                role_plan=plan, lease_capability=launch.capability, store=store,
+                no_edits=launch.no_edits, session_id=session_id,
+                require_cleanup=launch.quota_recovery,
+                codex_executable=launch.codex_executable,
+                before_prompt=launch.quota_guard,
+                **acp_limits(launch.limits),
+                **({"after_turn": hook} if hook is not None else {}),
+                **({"session_record": linked} if linked is not None else {}),
+                **status_report(getattr(launch, "status_path", None)),
+                **allow_list(launch),
+                **({"approvals_allow_kinds": tuple(launch.approve_kinds)}
+                   if launch.approve_kinds else {}),
+                **consult_grant(plan),
+            )
     except RecoveryWaiting as exc:
         return StepResult(session_id, False, "", error=_redacted(exc), quota_wait=True,
                           closure={"status": "closed"})

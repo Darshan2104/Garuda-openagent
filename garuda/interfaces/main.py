@@ -1048,6 +1048,15 @@ def build_parser():
         "reclaim", help="Return a handed-off session whose target stopped to native"
     )
     runtime_reclaim.add_argument("--session", required=True, help="Session id")
+    runtime_install = runtime_sub.add_parser(
+        "install", help="Install and pin a harness version (needs harnesses.managed_versions)"
+    )
+    runtime_install.add_argument("runtime_id", help="Harness id (claude, codex, ...) or codex-cli")
+    runtime_install.add_argument("version", help="Exact version, for example 0.110.1")
+    runtime_install.add_argument("--package", help="npm package, for a harness Garuda has none for")
+    runtime_install.add_argument(
+        "--workspace", default=".", help="Workspace whose project runtime refs apply"
+    )
     runtime_support = runtime_sub.add_parser("support", help="Print a redacted support bundle")
     runtime_support.add_argument("--session", required=True, help="Session id")
     runtime_support.add_argument(
@@ -2512,6 +2521,10 @@ def run_flow(args) -> int:
             print(f"  {measure.total_line(measure.flow_total(measured_receipts))}")
         for line in _flow_worktree_lines(store, args.flow_session, meta):
             print(line)
+        from garuda.runtime.managed_harnesses import show_lines
+
+        for line in show_lines(meta):
+            print(line)
         return 0
     terminated: list[bool] = []
 
@@ -3071,6 +3084,30 @@ def _configured_catalog(workspace: str = "."):
     return configured_catalog(workspace)
 
 
+def _runtime_install(args) -> int:
+    """`garuda runtime install ID VERSION`: a managed, pinned harness copy (#1056)."""
+    import sys
+
+    from garuda.runtime import managed_harnesses as mh
+
+    bin_name = None
+    if args.runtime_id != mh.CODEX_CLI:
+        manifest = next((m for m in _configured_catalog(args.workspace).registry.manifests
+                         if m.runtime_id == args.runtime_id), None)
+        if manifest is None or manifest.kind.value != "acp" or not manifest.command:
+            print(f"Error: {args.runtime_id!r} is not a configured ACP harness", file=sys.stderr)
+            return 2
+        bin_name = manifest.command[0]
+    try:
+        path = mh.install(args.runtime_id, args.version, package=args.package, bin_name=bin_name)
+    except mh.ManagedHarnessError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 2
+    print(f"{args.runtime_id} {args.version} pinned at {path}; running and paused flows "
+          "keep the copy they were admitted with")
+    return 0
+
+
 def _print_runtime_refusal(exc: Exception) -> int:
     import sys
 
@@ -3112,6 +3149,8 @@ async def _run_runtime_command(args) -> int:
     from garuda.runtime.registry import RegistryError
 
     command = args.runtime_command
+    if command == "install":
+        return _runtime_install(args)
     if command == "list":
         catalog = _configured_catalog(args.workspace)
         print(

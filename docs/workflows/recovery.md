@@ -160,6 +160,72 @@ garuda recovery status
 garuda recovery cancel FLOW_ID
 ```
 
+### Keep the harness version a flow started with
+
+A global `npm` upgrade during a long pause changes the harness a resumed step
+launches. For Codex, quota recovery then refuses (`quota account or CLI
+version changed since admission`). With `harnesses.managed_versions` on in
+`~/.agent/settings.yaml` (see the
+[configuration reference](../reference/configuration.md#harnessesmanaged_versions-in-settingsyaml)),
+Garuda can install harness versions side by side and keep the one each flow
+started with until that flow ends:
+
+```yaml
+# ~/.agent/settings.yaml
+harnesses:
+  managed_versions: true
+```
+
+```bash
+garuda runtime install claude 0.110.1        # @agentclientprotocol/claude-agent-acp
+garuda runtime install codex 2.9.0           # @agentclientprotocol/codex-acp
+garuda runtime install codex-cli 0.163.0     # @openai/codex, for Codex quota recovery
+garuda recovery enable                       # records the pinned Codex CLI
+garuda doctor                                # which copy each harness launches
+garuda flow show FLOW_ID                     # harness claude: 0.110.1 at ... (managed)
+```
+
+- `runtime install ID VERSION` runs `npm install --prefix` into
+  `~/.agent/harnesses/ID/VERSION/` and pins that version. Use an exact
+  version. For a harness Garuda knows no package for, add `--package NAME`.
+  Garuda does not touch your login; the harness keeps using your own CLI login.
+- A new flow records the pinned copies (path and version) when it starts and
+  holds them. Every step of that flow, including a resume after a usage-limit
+  pause, runs those copies, even after you install a newer version. Only new
+  flows get the new pin.
+- A version is removed only when nothing needs it: it is not pinned, no
+  running, stopped or paused flow holds it, and quota recovery does not record
+  it. A hold ends when its flow completes or its session is deleted.
+- If an admitted copy is gone (removed by hand), the step refuses and names
+  the version to reinstall. It never falls back to another copy.
+- A harness with no pin keeps today's lookup: the first copy on `PATH`.
+  `flow show` lists the path and version an in-process step launched; a step
+  run by an owned worker (checked and dashboard flows) is not listed.
+- `garuda doctor` warns with `harness.path_differs_from_pin` when the copy on
+  `PATH` reports another version than the pin, and notes `harness.unpinned`
+  for a harness without a pin.
+
+Design: the pin is the store's `current` file; a flow's admission is the
+`harness_admission` record in its session plus a hold file under
+`~/.agent/harnesses/holds/`. Launch resolution reads the admission first, then
+the pin, then `PATH`. The Codex quota check on resume is unchanged; it passes
+because the recorded Codex CLI path is a versioned copy that an upgrade does
+not rewrite.
+
+Not in this version:
+
+- No `runtime versions`, `runtime use` or manual prune command; `install` sets
+  the pin and pruning is automatic.
+- No automatic install or upgrade.
+- Docker-confined (`no-edits`) steps are unchanged; the image owns its
+  adapter version.
+- A dashboard flow's owned fallback probe chooses its harness without the
+  admission. Plain owned steps use it.
+- `garuda run --runtime ID`, chat and handoff use the current pin but take no hold.
+- A stopped flow you never resume keeps its hold until its session is deleted.
+- Running `garuda recovery enable` again after installing a newer `codex-cli`
+  records the new copy, and paused Codex flows then refuse as before.
+
 ## Infrastructure failures (network, provider, harness exit)
 
 Off by default. Turn it on per flow in `garuda.yaml`:
