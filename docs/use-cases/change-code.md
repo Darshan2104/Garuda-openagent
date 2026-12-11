@@ -65,8 +65,10 @@ an agent can issue these tool calls:
 ```
 
 The bytes become `b"alpha\r\nBETA\r\ngamma\r\n"`. Bare CR and mixed endings
-also survive outside the replacement. `multi_edit` uses the same local read/write
-path, and versioned edits hash the original endings, including across paged reads.
+also survive outside the replacement. When `old_string` matches only after
+ignoring indentation, the new lines take the line ending of the lines they
+replace and every other line keeps its own ending. `multi_edit` uses the same
+local read/write path, and versioned edits hash the original endings, including across paged reads.
 
 `edit` and `multi_edit` refuse a file that is not valid UTF-8 on every
 workspace kind, rather than writing back text whose undecodable bytes were

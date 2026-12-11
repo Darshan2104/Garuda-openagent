@@ -120,6 +120,48 @@ def test_replace_all_flexible_matches_do_not_overlap():
     assert "occurs 5 times" in ambiguous.error
 
 
+def test_flexible_match_keeps_mixed_line_endings_outside_the_edit():
+    # Issue #1087: neither the literal nor the EOL-normalized layer matches, so the
+    # indentation-flexible layer runs; it must not rewrite every ending in the file.
+    content = "x\ny\r\nfoo\nbar\nz\n"
+    out = resolve_edit(content, "foo\r\nbar", "FOO\r\nBAR", "f", False)
+    assert out.ok
+    assert "indentation" in out.note
+    assert out.updated.startswith("x\ny\r\n")
+    assert out.updated.endswith("z\n")
+    assert "FOO" in out.updated and "BAR" in out.updated
+    # The matched region was LF, so the replacement takes LF.
+    assert out.updated == "x\ny\r\nFOO\nBAR\nz\n"
+
+
+def test_flexible_match_does_not_convert_mostly_lf_file_to_crlf():
+    content = "a\r\ndef f():\n  return 1\n"
+    out = resolve_edit(content, "    return 1", "    return 2", "f.py", False)
+    assert out.ok
+    assert out.updated == "a\r\ndef f():\n  return 2\n"
+
+
+def test_flexible_match_crlf_only_file():
+    content = "def f():\r\n  return 1\r\n"
+    out = resolve_edit(content, "    return 1", "    return 2", "f.py", False)
+    assert out.ok
+    assert out.updated == "def f():\r\n  return 2\r\n"
+
+
+def test_flexible_match_crlf_region_in_lf_file_takes_region_ending():
+    content = "top\n  a\r\n  b\r\nend\n"
+    out = resolve_edit(content, "    a\n    b", "    A\n    B\n    C", "f.txt", False)
+    assert out.ok
+    assert out.updated == "top\n  A\r\n  B\r\n  C\r\nend\n"
+
+
+def test_flexible_match_on_last_line_without_newline():
+    content = "a\r\n  b"
+    out = resolve_edit(content, "    b", "    B\n    C", "f.txt", False)
+    assert out.ok
+    assert out.updated == "a\r\n  B\r\n  C"  # no trailing terminator added
+
+
 # --- end-to-end through EditTool + a real file -------------------------------
 
 

@@ -239,8 +239,11 @@ def _apply_whitespace_flexible(
     """Recover when old_string matches ignoring per-line indentation/whitespace,
     re-anchoring the replacement to the file's real indentation. Unique-match only
     (never guesses); bails on tab/space mismatches it can't safely re-indent."""
-    eol = _dominant_eol(content)
-    content_lines = _normalize_eol(content).split("\n")
+    # Keep each line's own terminator so lines outside the match are written back
+    # byte for byte (a mixed-EOL file must not be re-serialized with one ending).
+    parts = re.split(r"(\r\n|\r|\n)", content)
+    content_lines = parts[0::2]
+    terms = parts[1::2] + [""]
     old_lines = _normalize_eol(old_string).split("\n")
     new_lines = _normalize_eol(new_string).split("\n")
     stripped_old = [ln.strip() for ln in old_lines]
@@ -270,15 +273,23 @@ def _apply_whitespace_flexible(
     else:
         targets = starts[:1]
     result_lines = list(content_lines)
+    result_terms = list(terms)
     model_indent = _leading_ws(old_lines[0])
     for start in sorted(targets, reverse=True):
         file_indent = _leading_ws(content_lines[start])
         reindented = _reindent(new_lines, model_indent, file_indent)
         if reindented is None:
             return None  # unsafe to re-anchor; fall through to a clear error
+        # Replacement lines take the matched region's ending; the last one keeps
+        # the last matched line's terminator (or its absence at end of file).
+        region_eol = next(
+            (t for t in reversed(terms[: start + 1]) if t), _dominant_eol(content)
+        )
+        new_terms = [region_eol] * (len(reindented) - 1) + [terms[start + window - 1]]
         result_lines[start : start + window] = reindented
+        result_terms[start : start + window] = new_terms
     return EditOutcome(
-        eol.join(result_lines),
+        "".join(line + term for line, term in zip(result_lines, result_terms, strict=True)),
         len(targets),
         "matched ignoring indentation; new text re-indented to the file",
         None,
