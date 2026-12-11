@@ -62,8 +62,6 @@ def test_shadowed_copies_are_listed(ws):
 
 
 async def test_disabled_skills_ignore_malformed_frontmatter(ws):
-    from yaml import YAMLError
-
     from garuda.agents.setup import prepare_agent_run
     from garuda.model.script_model import ScriptModel
 
@@ -79,8 +77,8 @@ async def test_disabled_skills_ignore_malformed_frontmatter(ws):
         if prepared.mcp_manager is not None:
             await prepared.mcp_manager.close()
 
-    with pytest.raises(YAMLError, match="mapping values are not allowed"):
-        _show(ws, "{from: [project], include: [alpha]}")
+    # Selected, the unreadable skill is skipped rather than raising (#1026).
+    assert _show(ws, "{from: [project], include: [alpha]}")["selected"] == []
 
 
 @pytest.mark.parametrize("load, expect, absent", [
@@ -148,3 +146,63 @@ def test_skill_files_never_escape_their_source(ws, tmp_path):
     (ws / ".agent" / "skills" / "linked" / "SKILL.md").symlink_to(outside / "evil" / "SKILL.md")
     names = {s["name"] for s in _show(ws, "{}")["selected"]}
     assert "evil" not in names
+
+
+_BAD_FRONTMATTER = {
+    "colon": "---\nname: colon\ndescription: Use when: x\n---\nbody\n",
+    "listfm": "---\n- a\n- b\n---\nbody\n",
+    "scalarfm": "---\njust text\n---\nbody\n",
+    "listname": "---\nname: [a]\ndescription: d\n---\nbody\n",
+    "intname": "---\nname: 123\ndescription: d\n---\nbody\n",
+}
+
+
+def _bad_skills(ws):
+    paths = []
+    for directory, text in _BAD_FRONTMATTER.items():
+        d = ws / ".agent" / "skills" / directory
+        d.mkdir(parents=True)
+        (d / "SKILL.md").write_text(text)
+        paths.append(str(d / "SKILL.md"))
+    return paths
+
+
+def test_a_skill_with_unreadable_front_matter_is_skipped_and_reported(ws, monkeypatch, capsys,
+                                                                       caplog):
+    """#1026: one bad SKILL.md must not take down every agent in the workspace."""
+    from garuda.agents.loader import resolve_system_prompt
+    from tests.test_runtime_cli import _main
+
+    bad = _bad_skills(ws)
+    selection = sources.select(load_profile("build"), ws)
+    names = {s.name for s in selection.skills}
+    assert "alpha" in names and "shared" in names
+    assert all(isinstance(s.name, str) and isinstance(s.description, str)
+               for s in selection.skills)
+    assert sorted(entry["path"] for entry in selection.invalid) == sorted(bad)
+    assert all(entry["source"] == "project" and entry["reason"] for entry in selection.invalid)
+
+    caplog.clear()
+    assert "alpha" in resolve_system_prompt(load_profile("build"), ws)
+    for path in bad:
+        assert f"skill {path} has invalid front matter" in caplog.text
+
+    code, out = _main(monkeypatch, capsys, "agent", "check", "build", "--json",
+                      "--workspace", str(ws))
+    found = [d for d in json.loads(out) if d["code"] == "skill.invalid_frontmatter"]
+    assert code == 0 and len(found) == len(bad)
+    assert all(d["level"] == "warning" for d in found)
+    for path in bad:
+        assert [d for d in found if f"skill {path} has invalid" in d["message"]]
+    assert "Traceback" not in out
+
+
+def test_the_older_loader_skips_unreadable_skills_too(tmp_path):
+    from garuda.skills.loader import SkillFormatError, discover_skills, load_skill
+
+    _skill(tmp_path, "good")
+    bad = _bad_skills(tmp_path)
+    assert [s.name for s in discover_skills(tmp_path)] == ["good"]
+    for path in bad:
+        with pytest.raises(SkillFormatError, match=path):
+            load_skill(path)
