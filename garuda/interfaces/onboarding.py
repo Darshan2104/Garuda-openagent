@@ -37,6 +37,8 @@ FLOW_INVOCATIONS = {
     "plan-only": {"scout": 1, "planner": 1},
     "pair": {"coder": 3, "reviewer": 3},
     "plan-build-review": {"planner": 1, "coder": 3, "reviewer": 3},
+    "scout-plan-build-review": {"scout": 1, "planner": 1, "coder": 3, "reviewer": 3},
+    "reviewed-plan": {"scout": 1, "planner": 3, "reviewer": 3},
 }
 
 
@@ -444,6 +446,8 @@ GUARDRAIL_ALLOW = ("git status", "git status --short", "git diff", "git diff --s
 CONFINEMENT_DOCS = ("https://darshan2104.github.io/Garuda-openagent/workflows/roles/"
                     "#read-only-roles-run-in-docker")
 _NO_EDITS_ROLES = ("scout", "planner", "reviewer")
+#: The roles ``garuda init`` proposes.
+_PROPOSED_ROLES = frozenset({*_NO_EDITS_ROLES, "coder"})
 
 
 def _guardrail_flows() -> dict:
@@ -453,17 +457,20 @@ def _guardrail_flows() -> dict:
     without an image those packaged flows could not start; these copies run the
     read-only roles under the ask-first guardrail instead. A packaged flow with
     no no-edits step (``research``, whose roles init does not propose) is not
-    copied: it needs no copy, and a copy naming undefined roles would make the
-    proposed file invalid.
+    copied: it needs no copy. Nor is one that names a role init does not propose
+    (``dual-review`` and ``team-build`` name ``second-reviewer``, ``qa`` or
+    ``lead``, #1135): a copy naming undefined roles would make the proposed
+    file invalid.
     """
-    from garuda.flows.packaged import FLOWS
+    from garuda.flows.packaged import FLOWS, required_roles
 
     return {name: {**flow, "steps": [{k: v for k, v in step.items() if k != "write_policy"}
                                      for step in flow["steps"]],
                    "description": f"{flow['description']} Read-only steps are a guardrail here, "
                                   "not Docker confinement."}
             for name, flow in FLOWS.items()
-            if any(step.get("write_policy") == "no-edits" for step in flow["steps"])}
+            if any(step.get("write_policy") == "no-edits" for step in flow["steps"])
+            and set(required_roles(flow)) <= _PROPOSED_ROLES}
 
 
 def init_proposal(catalog, *, models: dict[str, str] | None = None,
