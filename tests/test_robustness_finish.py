@@ -55,6 +55,34 @@ def _exec(stdout="", code=0):
         # A launch after a heredoc still counts, even when the body holds an
         # unbalanced quote.
         "cat > s.sh <<EOF\nit's\nEOF\npython3 s.py x &\nsleep 1",
+        # #1097: a detacher or daemoniser as the command word of a segment.
+        "nohup python3 s.py > log 2>&1",
+        "setsid python3 s.py",
+        "python3 s.py & disown",
+        "a; disown",
+        "FOO=1 nohup ./run",
+        "env FOO=1 nohup ./run",
+        "/usr/bin/nohup ./run",
+        "cd /app && setsid ./d",
+        "sudo nginx",
+        "sudo -u www nginx",
+        "nice -n 5 nohup ./run",
+        "yes | sudo nginx",
+        "(nginx)",
+        "echo $(setsid ./d)",
+        "if true; then nohup ./run; fi",
+        "a # c\nnohup ./run",
+        "systemctl start redis",
+        "systemctl --user start redis",
+        "service nginx start",
+        "bash -c 'nohup ./run'",
+        "sh -lc 'nginx'",
+        "su -c 'nginx'",
+        # A backslash-newline continues the line; long wrapper options take values.
+        "apt-get install -y nginx && \\\n  nginx",
+        "cd /app && \\\nnginx",
+        "sudo --user www nginx",
+        "timeout --signal KILL 5 nginx",
     ],
 )
 def test_backgrounding_is_detected(command):
@@ -84,10 +112,50 @@ def test_backgrounding_is_detected(command):
         "cat <<-EOF\n\tx & y\n\tEOF\necho done",
         "cat <<A <<B\nx & y\nA\nq & r\nB\necho done",
         "cat <<\\EOF\nx & y\nEOF",
+        # #1097: launcher names as arguments, file names, paths or quoted text.
+        "cat nohup.out",
+        "rm -f nohup.out",
+        "man disown",
+        'git commit -m "x nohup y"',
+        'git commit -m "docs: explain why we avoid nohup"',
+        "grep -rn setsid src/",
+        "psql -U postgres",
+        'psql -U postgres -c "select 1"',
+        "cat nginx.conf",
+        "ls /opt/nohup/srv",
+        "echo 'systemctl start redis'",
+        "a # nohup b",
+        "cat > s.sh <<EOF\nnohup ./run\nEOF",
+        # The `&` or `|` of a redirection does not start a command.
+        "make >& nohup",
+        "cmd >| nohup",
+        "cmd <&3 nohup",
+        "echo a \\\n nohup.out",
     ],
 )
 def test_foreground_commands_are_not_flagged(command):
     assert not is_backgrounding(command)
+
+
+def test_launcher_words_in_arguments_are_not_recorded_as_launches():
+    """#1097: `cat nohup.out` started nothing, so there is nothing to sweep."""
+    ledger = SideEffectLedger()
+    foreground = [
+        "cat nohup.out",
+        'git commit -m "docs: explain why we avoid nohup"',
+        "grep -rn setsid src/",
+        "rm -f nohup.out",
+        "man disown",
+    ]
+    for i, command in enumerate(foreground):
+        call = ToolCall(id=f"c{i}", name="bash", arguments={"command": command})
+        ledger.observe(call, ToolResult(tool_call_id=call.id, content="ok"))
+    assert ledger.processes == []
+    assert ledger.summary()["processes_started"] == []
+
+    call = ToolCall(id="launch", name="bash", arguments={"command": "setsid python3 server.py"})
+    ledger.observe(call, ToolResult(tool_call_id=call.id, content="ok"))
+    assert [p["pattern"] for p in ledger.processes] == [r"python3 server\.py"]
 
 
 def test_pattern_targets_the_specific_launch():

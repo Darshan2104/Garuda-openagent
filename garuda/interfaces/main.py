@@ -718,7 +718,8 @@ def build_parser():
     config_show.add_argument("--flow", metavar="NAME",
                              help="Print one flow (packaged or yours) to copy into garuda.yaml")
     config_show.add_argument("--json", action="store_true",
-                             help="Print the effective config, provenance and withheld keys as JSON")
+                             help="Print the effective config, provenance and withheld keys as JSON "
+                             "(with --flow: that flow's name, source, roles and definition)")
     config_trust = config_sub.add_parser(
         "trust",
         help="Trust this project's garuda.yaml checks and native models (exact bytes; "
@@ -1134,10 +1135,15 @@ def run_init(args) -> int:
         doc, lines = project_proposal(args.workspace)
         target = gy.project_path(args.workspace)
     else:
+        from garuda.acp.catalog import RuntimeSettingsError
         from garuda.interfaces.onboarding import available_harnesses
+        from garuda.runtime.registry import RegistryError
 
         models = dict(m.split("=", 1) for m in args.model)
-        catalog = prepare_runtime_catalog(args.workspace)
+        try:  # an unreadable settings.yaml is a refusal, as for `garuda run`
+            catalog = prepare_runtime_catalog(args.workspace)
+        except (RegistryError, RuntimeSettingsError) as exc:
+            return _print_runtime_refusal(exc)
         found = available_harnesses(catalog)
         # With no harness found every role runs on the native loop, so
         # `--model native=...` is the one name that is used then.
@@ -1428,7 +1434,14 @@ def run_config(args) -> int:
                 from garuda.flows import packaged
 
                 try:
-                    print(packaged.show(args.flow, load_effective(args.workspace)))
+                    resolved = load_effective(args.workspace)
+                    if getattr(args, "json", False):
+                        import json
+
+                        print(json.dumps(packaged.shown(args.flow, resolved), indent=2,
+                                         default=str))
+                    else:
+                        print(packaged.show(args.flow, resolved))
                 except KeyError:
                     print(f"Error: flow.unknown: no flow named {args.flow!r}", file=sys.stderr)
                     return 2
@@ -1446,13 +1459,19 @@ def run_config(args) -> int:
             return 2
         return 0
 
+    from garuda.acp.catalog import RuntimeSettingsError, load_trusted_runtime_settings
     from garuda.config import garuda_yaml as gy
-    from garuda.config.agent_home import _load_global_settings
 
     target = gy.user_path()
     try:
+        # The strict loader: settings.yaml that cannot be read is a refusal,
+        # not an empty file to migrate from.
+        try:
+            settings = dict(load_trusted_runtime_settings())
+        except RuntimeSettingsError as exc:
+            raise gy.GarudaConfigError("config.invalid", "settings.yaml", str(exc)) from exc
         existing = gy.load_file(target)
-        proposed = gy.migrate(_load_global_settings(), existing)
+        proposed = gy.migrate(settings, existing)
     except gy.GarudaConfigError as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 2
@@ -1734,7 +1753,7 @@ def run_agent(args) -> int:
     import json
     import sys
 
-    from garuda.agents import inspect, migrate
+    from garuda.agents import inspect, migrate, resolve
     from garuda.model.config import ConfigError
 
     command = args.agent_command
@@ -1791,6 +1810,9 @@ def run_agent(args) -> int:
             return 0
     except FileExistsError as exc:
         print(f"Error: {exc.filename} already exists; not overwritten", file=sys.stderr)
+        return 2
+    except resolve.AgentNotFound as exc:
+        print(f"Error: {exc.code}: {exc}", file=sys.stderr)
         return 2
     except (ConfigError, OSError, ValueError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
@@ -2024,6 +2046,45 @@ def _review_approval_lines(meta: dict) -> list[str]:
         lines.append(f"  review of {' '.join(str(step).split())[:80]}: approved"
                      + (f"; packet coverage: {coverage}{note.get(coverage, '')}"
                         if coverage in ("complete", "partial", "unknown") else ""))
+    return lines
+
+
+def _reported_model_lines(meta: dict) -> list[str]:
+    """The review's reported-model facts (#1049): mismatches, matches, unknowns."""
+    review = meta.get("review") if isinstance(meta.get("review"), dict) else {}
+    independence = review.get("independence") if isinstance(review.get("independence"), dict) else {}
+    reported = independence.get("reported")
+    if not isinstance(reported, dict):
+        return []
+
+    def clip(value) -> str:
+        return " ".join(str(value).split())[:80]
+
+    def models(side) -> str:
+        found = side.get("reported")
+        return ", ".join(clip(m) for m in found[:4]) if isinstance(found, list) else "unknown"
+
+    lines = []
+    sides = [("reviewer", reported.get("reviewer"))] + [
+        (f"reviewed attempt {clip(side.get('attempt'))}", side)
+        for side in (reported.get("reviewed") or []) if isinstance(side, dict)]
+    for label, side in sides:
+        if isinstance(side, dict) and side.get("model_mismatch"):
+            lines.append(f"  model_mismatch: {label} configured {clip(side.get('configured'))}, "
+                         f"harness reported {models(side)}")
+    effect = ("refused the review" if reported.get("verify")
+              else "recorded only; review.verify_reported_model is off")
+    for match in reported.get("matched") or []:
+        if isinstance(match, dict):
+            lines.append(f"  reported model match: reviewer {clip(match.get('reviewer_model'))} "
+                         f"and reviewed attempt {clip(match.get('attempt'))} "
+                         f"{clip(match.get('reviewed_model'))} on {clip(match.get('runtime'))} "
+                         f"({effect})")
+    if reported.get("check") == "not_possible":
+        unknown = [label for label, side in sides
+                   if isinstance(side, dict) and not isinstance(side.get("reported"), list)]
+        lines.append("  reported model check: not possible (reported: unknown for "
+                     + (", ".join(unknown) or "every session") + ")")
     return lines
 
 
@@ -2298,6 +2359,8 @@ def run_flow(args) -> int:
         for line in _flow_verification_lines(store, args.flow_session, meta):
             print(line)
         for line in _review_approval_lines(meta):
+            print(line)
+        for line in _reported_model_lines(meta):
             print(line)
         from garuda.consult import view as consult_view
         from garuda.flows import measure
@@ -3466,7 +3529,7 @@ async def run_recipe_command(args) -> int:
         params = _parse_params(args.param)
     except ValueError as exc:
         print(f"Error: {exc}", file=sys.stderr)
-        return 1
+        return 2
 
     agents_dir = resolve_agents_dirs(args.workspace, args.agents_dir)
     # The whole recipe is checked before a workspace is prepared or any step runs.

@@ -458,6 +458,7 @@ class FlowExecutionService:
         does not qualify (:func:`checked_quota.pending`) is returned as it is.
         """
         from garuda.flows import checked_quota
+        from garuda.runtime import keep_awake
 
         after = None
         while True:
@@ -478,7 +479,11 @@ class FlowExecutionService:
                 # Nothing to wait for (yet): resume now; a limit it hits is waited out.
                 outcome = await self._resume(flow_session)
                 continue
-            if not await checked_quota.wait(self.store, pause, notify):
+            # The auto-resume timer needs the machine awake, so the wait holds
+            # the flows.keep_awake inhibitor too.
+            with keep_awake.hold():
+                waited = await checked_quota.wait(self.store, pause, notify)
+            if not waited:
                 # Stopped while waiting, or continued elsewhere: the settled stop stays.
                 return outcome if outcome is not None else self._recorded(flow_session)
             after = pause.reset_at

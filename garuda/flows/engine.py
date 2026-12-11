@@ -281,6 +281,17 @@ def _cleanup_record(text) -> dict:
     return {"message": message[:MAX_REFUSAL_MESSAGE]}
 
 
+def _reported_match_reason(independence: dict) -> str | None:
+    """Why a reported-model match refused the review (#1049), or ``None``."""
+    reported = independence.get("reported") or {}
+    if not reported.get("verify") or not reported.get("matched"):
+        return None
+    match = reported["matched"][0]
+    return (f"the reviewer's harness reported model {match['reviewer_model']}, which the "
+            f"reviewed step (attempt {match['attempt']}) also reported on runtime "
+            f"{match['runtime']}")
+
+
 def _stop_record(stop: FlowStopped, **extra) -> dict:
     """A receipt's ``stop``: its code, message and, for a failed step, its cause."""
     return {"code": stop.code, "message": str(stop), **extra,
@@ -1692,6 +1703,16 @@ class FlowRunner:
 
     async def run(self, *, resume: bool = False, checked_checkpoint: dict | None = None,
                   crash: dict | None = None) -> FlowResult:
+        """Run (or resume) the flow, holding the ``flows.keep_awake`` sleep inhibitor
+        (:mod:`garuda.runtime.keep_awake`) while it runs; see :meth:`_run`."""
+        from garuda.runtime import keep_awake
+
+        with keep_awake.hold():
+            return await self._run(resume=resume, checked_checkpoint=checked_checkpoint,
+                                   crash=crash)
+
+    async def _run(self, *, resume: bool = False, checked_checkpoint: dict | None = None,
+                   crash: dict | None = None) -> FlowResult:
         """Run (or resume) the flow.
 
         ``crash`` (:func:`garuda.flows.crash.prove`) continues a checked flow whose
@@ -2169,6 +2190,14 @@ class FlowRunner:
                               "proved; checks are never replayed past it") from exc
 
     async def rerun_checks(self) -> FlowResult:
+        """Run the check phase again, holding the ``flows.keep_awake`` sleep
+        inhibitor (:mod:`garuda.runtime.keep_awake`); see :meth:`_rerun_checks`."""
+        from garuda.runtime import keep_awake
+
+        with keep_awake.hold():
+            return await self._rerun_checks()
+
+    async def _rerun_checks(self) -> FlowResult:
         """Run the check phase of a flow interrupted during it again (#772).
 
         Steps never run again. The workspace must still be the exact candidate
@@ -2413,6 +2442,10 @@ class FlowRunner:
         except rv.IdentityUnresolved as exc:
             configured, identity_error = set(), str(exc)
         shared = mine in configured or mine in launched or mine in consulted
+        # Called unbound by stub runners too, so it needs only the store (#1049).
+        reported = FlowRunner._reported_models(self.store, reviewer_receipt, attempts, spec)
+        if reported["matched"] and reported["verify"]:
+            shared = True
 
         def ident(pair):
             return {"runtime": pair[0], "model_id": pair[1]}
@@ -2426,7 +2459,44 @@ class FlowRunner:
                 "reviewer": {"role": terminal["role"], **ident(mine)},
                 "reviewed": {"role": step["role"], "configured": None if identity_error else ordered(configured),
                              "launched": ordered(launched), "consulted": ordered(consulted)},
-                "consults": len(consults)}
+                "consults": len(consults), "reported": reported}
+
+    @staticmethod
+    def _reported_models(store, reviewer_receipt: dict, attempts: list[dict], spec: dict) -> dict:
+        """What the harnesses reported running, compared across the review (#1049).
+
+        Facts are always recorded; only ``review.verify_reported_model`` lets a
+        match change the decision. An unknown report never matches.
+        """
+        from garuda.flows import review as rv
+
+        def side(receipt: dict) -> dict:
+            plan = receipt.get("role_plan") or {}
+            models = rv.reported_models(store, receipt.get("session_id"))
+            configured = plan.get("model_id")
+            return {"session_id": receipt.get("session_id"), "runtime": plan.get("runtime_id"),
+                    "configured": configured, "reported": models or "unknown",
+                    "model_mismatch": bool(configured) and any(
+                        not rv.same_model(m, configured) for m in models)}
+
+        reviewer = side(reviewer_receipt)
+        reviewed = [{"attempt": a.get("attempt"), **side(a)} for a in attempts]
+        matched = []
+        for other in reviewed:
+            if (reviewer["runtime"] is None or other["runtime"] != reviewer["runtime"]
+                    or other["reported"] == "unknown" or reviewer["reported"] == "unknown"):
+                continue
+            for mine in reviewer["reported"]:
+                theirs = next((m for m in other["reported"] if rv.same_model(mine, m)), None)
+                if theirs is not None:
+                    matched.append({"runtime": reviewer["runtime"], "reviewer_model": mine,
+                                    "reviewed_model": theirs, "attempt": other["attempt"]})
+                    break
+        possible = reviewer["reported"] != "unknown" and any(
+            r["reported"] != "unknown" for r in reviewed)
+        return {"verify": spec.get("verify_reported_model", False) is True,
+                "check": "done" if possible else "not_possible",
+                "reviewer": reviewer, "reviewed": reviewed, "matched": matched}
 
     def _review_approved(self, step: dict, terminal: dict, done: list[dict]) -> bool:
         """A resume needs approval for this exact build attempt and candidate."""
@@ -2555,7 +2625,8 @@ class FlowRunner:
                 await self._publish(self.flow_session, {"review": {
                     "status": "review_not_independent", "rounds": pair + 1, "history": history,
                     "independence": independence}})
-                why = independence.get("identity_error") or (
+                why = independence.get("identity_error") or _reported_match_reason(
+                    independence) or (
                     "the reviewer shares an identity with what actually ran or "
                     "was consulted for the reviewed step")
                 raise FlowStopped("flow.review_not_independent", why, step=terminal["id"])

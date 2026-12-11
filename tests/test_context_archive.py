@@ -8,6 +8,7 @@ import pytest
 from garuda.context.condenser import (
     MicrocompactCondenser,
     RecentWindowCondenser,
+    compact_summary,
     microcompact_messages,
 )
 from garuda.context.manager import ContextManager, render_archive_transcript
@@ -173,8 +174,11 @@ async def test_rebuild_archives_dropped_messages(tmp_path, summary_text):
     summary = messages[2]
     buffer_id = buffer.list_buffers()[0].buffer_id
     assert summary.role == Role.USER
+    # An empty model reply is not a summary: the body falls back to a compact
+    # transcript of the summarized messages instead of being empty (#1093).
+    body = summary_text or compact_summary(history)
     assert summary.content == (
-        f"Conversation summary (context compacted):\n{summary_text}\n\n"
+        f"Conversation summary (context compacted):\n{body}\n\n"
         "[context-archive] 8 earlier messages were compacted out of "
         f"context. Their unknown captured transcript is archived in buffer:{buffer_id} — recover "
         f'details with buffer_grep(buffer_id="{buffer_id}", pattern="...") or '
