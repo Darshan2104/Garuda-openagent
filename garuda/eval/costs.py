@@ -31,15 +31,15 @@ import os
 from datetime import datetime
 from typing import Any
 
-from garuda.eval.pricing import snapshot_rates
+from garuda.eval.pricing import match_price_key, snapshot_rates
 
 logger = logging.getLogger(__name__)
 
 # Per-model rate overrides, in USD per million tokens:
 #   GARUDA_TOKEN_PRICES='{"minimax-m2.5": {"input": 0.302, "cache_read": 0.033, "output": 1.33}}'
-# Keys are matched as substrings of the model name (longest match wins), so
-# "minimax-m2.5" covers "openrouter/minimax/minimax-m2.5". Absent keys fall back
-# to the pricing table.
+# A key matches the whole model name or its trailing "/"-separated segments
+# (longest match wins), so "minimax-m2.5" covers "openrouter/minimax/minimax-m2.5"
+# but not "minimax-m2.5-turbo". Absent keys fall back to the pricing table.
 _PRICE_ENV_VAR = "GARUDA_TOKEN_PRICES"
 
 _PRICE_FIELDS = ("input", "cache_read", "cache_write", "output")
@@ -88,10 +88,8 @@ def _override_for(model_name: str) -> dict[str, float] | None:
     overrides = _load_overrides()
     if not overrides:
         return None
-    matches = [key for key in overrides if key and key in model_name]
-    if not matches:
-        return None
-    return overrides[max(matches, key=len)]
+    key = match_price_key(model_name, overrides)
+    return overrides[key] if key is not None else None
 
 
 def _apply_rates(

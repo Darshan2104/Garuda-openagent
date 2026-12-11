@@ -76,18 +76,18 @@ def test_override_rates_are_applied(monkeypatch):
     assert estimate_cost(MODEL, LZ77) == round(expected, 8)
 
 
-def test_override_matches_on_substring_longest_first(monkeypatch):
+def test_override_matches_on_path_suffix_longest_first(monkeypatch):
     monkeypatch.setenv(
         "GARUDA_TOKEN_PRICES",
         json.dumps(
             {
-                "minimax": {"input": 100.0, "cache_read": 100.0, "output": 100.0},
+                "minimax/minimax-m2.5": {"input": 100.0, "cache_read": 100.0, "output": 100.0},
                 "minimax-m2.5": {"input": 1.0, "cache_read": 1.0, "output": 1.0},
             }
         ),
     )
     cost = estimate_cost(MODEL, {"prompt_tokens": 1_000_000, "completion_tokens": 0})
-    assert cost == 1.0  # the more specific key won
+    assert cost == 100.0  # the longer (more specific) key won
 
 
 def test_malformed_override_falls_back_instead_of_crashing(monkeypatch):
@@ -149,18 +149,85 @@ def test_snapshot_rate_missing_for_a_class_falls_back_to_the_input_rate(monkeypa
     assert cost == 1.0
 
 
-def test_snapshot_matches_on_substring_longest_first(monkeypatch):
+def test_snapshot_matches_on_path_suffix_longest_first(monkeypatch):
     monkeypatch.delenv("GARUDA_TOKEN_PRICES", raising=False)
     monkeypatch.setattr(
         pricing,
         "SNAPSHOT",
         {
-            "probe": {"input": 100e-06, "output": 0.0},
-            "pricing-probe": {"input": 1e-06, "output": 0.0},
+            "pricing-probe": {"input": 100e-06, "output": 0.0},
+            "fixture/pricing-probe": {"input": 1e-06, "output": 0.0},
         },
     )
     cost = estimate_cost(FIXTURE_MODEL, {"prompt_tokens": 1_000_000, "completion_tokens": 0})
     assert cost == 1.0  # the more specific key won
+
+
+# Each of these names contains a snapshot key ("gemini-2.5-flash", "o4-mini",
+# "gpt-4o-mini") but is a different, differently priced model.
+VARIANTS = (
+    "gemini/gemini-2.5-flash-lite",
+    "o4-mini-deep-research",
+    "gpt-4o-mini-realtime-preview",
+)
+
+
+@pytest.mark.parametrize("model", VARIANTS)
+def test_snapshot_does_not_price_a_variant_by_its_base_model(model):
+    assert pricing.snapshot_rates(model) is None
+
+
+@pytest.mark.parametrize(
+    "model, key",
+    [
+        ("openrouter/minimax/minimax-m2.5", "minimax-m2.5"),
+        ("gemini/gemini-2.5-flash", "gemini-2.5-flash"),
+        ("gpt-4o-mini", "gpt-4o-mini"),
+    ],
+)
+def test_snapshot_still_prices_the_named_model_behind_a_provider_prefix(model, key):
+    assert pricing.snapshot_rates(model) is pricing.SNAPSHOT[key]
+
+
+class _StubLitellm:
+    """Stands in for litellm so no assertion depends on its table."""
+
+    def __init__(self, fail=False):
+        self.fail = fail
+
+    def cost_per_token(self, **_kwargs):
+        if self.fail:
+            raise ValueError("model not in table")
+        return 0.25, 0.5
+
+
+def _stub_litellm(monkeypatch, fail=False):
+    monkeypatch.setattr("garuda.eval.costs._import_litellm", lambda: _StubLitellm(fail))
+
+
+def test_a_variant_falls_through_to_litellm_not_the_snapshot(monkeypatch):
+    monkeypatch.delenv("GARUDA_TOKEN_PRICES", raising=False)
+    _stub_litellm(monkeypatch)
+    usage = {"prompt_tokens": 1_000_000, "completion_tokens": 1_000_000}
+    assert estimate_cost("gemini/gemini-2.5-flash-lite", usage) == 0.75
+
+
+def test_a_variant_unknown_to_litellm_gets_no_figure(monkeypatch):
+    monkeypatch.delenv("GARUDA_TOKEN_PRICES", raising=False)
+    _stub_litellm(monkeypatch, fail=True)
+    usage = {"prompt_tokens": 1_000_000, "completion_tokens": 1_000_000}
+    assert estimate_cost("o4-mini-deep-research", usage) is None
+
+
+def test_override_does_not_price_a_variant_by_its_base_model(monkeypatch):
+    monkeypatch.setenv(
+        "GARUDA_TOKEN_PRICES", json.dumps({"gpt-4o-mini": {"input": 7.0, "output": 0.0}})
+    )
+    _stub_litellm(monkeypatch, fail=True)
+    usage = {"prompt_tokens": 1_000_000, "completion_tokens": 0}
+    assert estimate_cost("openai/gpt-4o-mini", usage) == 7.0
+    # Not the override, and not the snapshot's gpt-4o-mini row either.
+    assert estimate_cost("gpt-4o-mini-realtime-preview", usage) is None
 
 
 def test_env_override_still_beats_the_snapshot(monkeypatch):

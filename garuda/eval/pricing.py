@@ -20,13 +20,18 @@ and be reviewed like any other change to how results are computed.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
+
 # Bump on every rate change. Exported into ATIF metrics so a cost figure can be
 # traced back to the table that produced it.
 SNAPSHOT_VERSION = "2026-07-31"
 
-# Keys match as *substrings* of the model name, longest match winning — the same
-# convention as ``GARUDA_TOKEN_PRICES`` — so "minimax-m2.5" covers
-# "openrouter/minimax/minimax-m2.5" without enumerating every provider prefix.
+# A key matches the whole model name or its trailing "/"-separated segments,
+# longest match winning — the same convention as ``GARUDA_TOKEN_PRICES`` — so
+# "minimax-m2.5" covers "openrouter/minimax/minimax-m2.5" without enumerating
+# every provider prefix. It does not cover a variant such as
+# "gemini-2.5-flash-lite" under "gemini-2.5-flash": variants are priced
+# differently, and an unnamed model falls through to litellm or to no figure.
 #
 # Rates are USD per token. ``cache_read``/``cache_write`` fall back to ``input``
 # when a provider does not price them separately.
@@ -77,15 +82,30 @@ SNAPSHOT: dict[str, dict[str, float]] = {
 }
 
 
-def snapshot_rates(model_name: str) -> dict[str, float] | None:
-    """Per-token rates for ``model_name`` from the snapshot, or None.
+def match_price_key(model_name: str, keys: Iterable[str]) -> str | None:
+    """The price-table key that names ``model_name``, or None.
 
-    Longest matching key wins, so a specific entry always beats a family-wide
-    one — "minimax-m2.5" over a hypothetical "minimax".
+    A key matches when it equals the model name or the name ends with ``"/"``
+    plus the key, so provider prefixes are skipped but suffixed variants
+    ("o4-mini-deep-research") never inherit their base model's ("o4-mini")
+    rates. The longest matching key wins: "minimax/minimax-m2.5" over
+    "minimax-m2.5".
     """
     if not model_name:
         return None
-    matches = [key for key in SNAPSHOT if key and key in model_name]
+    matches = [
+        key for key in keys if key and (model_name == key or model_name.endswith("/" + key))
+    ]
     if not matches:
         return None
-    return SNAPSHOT[max(matches, key=len)]
+    return max(matches, key=len)
+
+
+def snapshot_rates(model_name: str) -> dict[str, float] | None:
+    """Per-token rates for ``model_name`` from the snapshot, or None.
+
+    Matching follows :func:`match_price_key`: the full name or a trailing
+    path suffix, longest key winning.
+    """
+    key = match_price_key(model_name, SNAPSHOT)
+    return SNAPSHOT[key] if key is not None else None
