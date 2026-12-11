@@ -424,7 +424,10 @@ def _broken_index(worker):
 
 
 def _bad_name(worker):
-    (worker / "src" / os.fsdecode(b"bad-\xff.py")).write_text("x\n")
+    try:
+        (worker / "src" / os.fsdecode(b"bad-\xff.py")).write_text("x\n")
+    except OSError:  # macOS (APFS) refuses a name that is not UTF-8
+        pytest.skip("this file system refuses a file name that is not UTF-8")
 
 
 def _huge(worker):
