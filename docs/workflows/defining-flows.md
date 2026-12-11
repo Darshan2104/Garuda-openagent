@@ -110,8 +110,8 @@ prompt asks for it:
 ```
 
 - Only top-level blocks count, and the last block of a type wins. A stray
-  closing tag or an unclosed block stops the step with
-  `flow.artifact_malformed`; a block over 64,000 characters with
+  closing tag, an unclosed block or a block whose text is not valid Unicode
+  (a lone surrogate) stops the step with `flow.artifact_malformed`; a block over 64,000 characters with
   `flow.artifact_too_large`; a missing one with `flow.output_missing`. An
   external step first gets one [repair turn](long-running-steps.md#the-repair-turn).
 - Secrets in an artifact are replaced with `[REDACTED:<kind>]` before it is

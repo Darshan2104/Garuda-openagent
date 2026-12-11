@@ -51,7 +51,7 @@ flowchart LR
 
 **Commands.** Each command starts as a new session (`start_new_session=True`), so its process id is also its process-group id. The default timeout is 120 seconds. On timeout or cancellation Garuda kills the whole group with `SIGKILL`, so test runners, dev servers and their children do not linger holding ports or locks. Reading the remaining output is limited to 5 seconds, so a grandchild that kept the pipe open cannot hang the turn.
 
-A relative `cwd` resolves against the workspace root, not against the directory Garuda was started from, which matches the container kinds. An opt-in persistent shell keeps the working directory and environment variables between calls.
+A relative `cwd` resolves against the workspace root, not against the directory Garuda was started from, which matches the container kinds. An opt-in persistent shell keeps the working directory and environment variables between calls. Each command in the persistent shell runs with standard input at `/dev/null`, so a command that reads input (`cat`, `tee`, `read`) sees end-of-file and returns its own exit status instead of consuming later commands.
 
 The bash tool can also limit a command by what remains of the run's time budget: by default one command may use at most half of the remaining time.
 
