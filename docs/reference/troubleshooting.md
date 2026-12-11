@@ -562,6 +562,9 @@ the fix. If you only have a code, search this page for it, or jump to
     `<garuda-artifact>` block (or one quoted inside it) that never closes.
     Garuda stops instead of guessing where the artifact ends. A complete
     envelope quoted inside a block is fine; the stop message names the line.
+    A block whose text is not valid Unicode (a lone surrogate, as left by an
+    emoji split across two escaped stream chunks) stops the same way; the
+    message says so and the step can run again.
     Ask the role's agent to close each block once, at the end of its answer.
     A checked flow (`--check`) stopped this way, or with
     `flow.artifact_too_large`, resumes with `garuda flow resume FLOW_ID`,
@@ -1003,7 +1006,7 @@ A step stop ends the run with `[garuda] flow stopped: ...`, exit 3 (143 after SI
 | `flow.step_failed` | The step's session failed. The stop carries the step session's own cause. With `retries` the step runs again first. | Read the cause in `garuda flow show FLOW` or `garuda sessions show STEP`, fix it, then `garuda flow resume FLOW`. |
 | `flow.tasks_invalid` | A delegate step's lead gave no usable task list (not strict JSON, more than `max_workers` tasks, a repeated or invalid id, a missing or over-long field, a summary or neither block on its first turn, or both blocks before its last turn), and its one repair session did not fix it. | Make the lead role's instructions or the step's `prompt` clearer, then `garuda flow resume FLOW`. |
 | `flow.output_missing` | The step did not end with the `<garuda-artifact type="...">` block a later step needs, and the repair turn did not supply it. In a delegate step: the lead gave no summary on its last turn (or neither block on a middle turn), or the citer gave no usable summary, after its repair session. | Give the role an agent that ends with that block, then `garuda flow resume FLOW`. |
-| `flow.artifact_malformed` | The step's answer has an unclosed `<garuda-artifact>` block or a stray closing tag; the message names the line. | Ask the role's agent to close each block once, then `garuda flow resume FLOW`. |
+| `flow.artifact_malformed` | The step's answer has an unclosed `<garuda-artifact>` block or a stray closing tag (the message names the line), or a block whose text is not valid Unicode (a lone surrogate). | Ask the role's agent to close each block once, then `garuda flow resume FLOW`. |
 | `flow.artifact_too_large` | An artifact the step produced is over the size limit after redaction. | Ask the role for a shorter artifact, then `garuda flow resume FLOW`. |
 | `flow.step_deadline` | The step ran past `limits.deadline_min` (or `long_run.max_hours`); Garuda cancelled the turn and stopped the agent. | Raise the limit in `garuda.yaml` if the work needs it, then `garuda flow resume FLOW`. |
 | `flow.step_silent` | The step's harness sent nothing for `limits.silence_min` (`tool_silence_min` while a tool ran), so Garuda stopped it. | Raise the limit if needed, then `garuda flow resume FLOW`. |

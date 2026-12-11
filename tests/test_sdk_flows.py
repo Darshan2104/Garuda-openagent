@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import uuid
 
 import pytest
 
@@ -247,3 +248,23 @@ async def test_a_dropped_flow_run_keeps_running(repo, unchecked):  # noqa: F811
     assert Flows(repo).get(flow_id).completed
     assert len(held) == 1 and len(held[0]) == 1
     assert not sdk_flows._RUNNING  # released once the flow ended
+
+
+async def test_a_lone_surrogate_in_a_block_is_a_stopped_result_not_a_refusal(  # noqa: F811
+        repo, unchecked, monkeypatch):  # noqa: F811
+    """#1032: the store's UnicodeEncodeError (a ValueError) was reported as FlowRefused."""
+    from garuda.flows.engine import StepResult
+    from tests.test_flows import _block
+
+    async def launcher(launch):
+        text = "edit a.txt \ud83d" if launch.attempt == 1 else "edit a.txt"
+        output = _block("plan", text) if launch.step_id == "plan" else "built"
+        return StepResult(str(uuid.uuid4()), True, output)
+
+    monkeypatch.setattr("garuda.flows.launch.launch_step", launcher)
+    flows = Flows(repo)
+    result = await flows.run("pb", "ship it")
+    assert result.state == "stopped" and result.stop.code == "flow.artifact_malformed"
+    result = await (await flows.resume(result.flow_id)).wait()
+    assert result.completed
+    assert [(s.step, s.attempt) for s in result.steps] == [("plan", 1), ("plan", 2), ("build", 1)]
