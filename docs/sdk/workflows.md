@@ -87,7 +87,10 @@ Events are read from the flow's journal while it runs:
 | `finished` | `status` (`completed` or `stopped`), `code` |
 
 The flow runs as a task on your event loop. Cancelling `wait()` cancels the
-flow too.
+flow too, and so does cancelling `start()`, `run()` or `resume()` before it
+returns (an `asyncio.wait_for` timeout, for example): no step runs afterwards,
+and an admitted flow is recorded `interrupted`. A `FlowRun` you drop after
+`start()` returned keeps running.
 
 ### The result
 

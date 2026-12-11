@@ -239,7 +239,9 @@ class FlowRun:
     Iterate :meth:`events` to follow it and await :meth:`wait` for the result.
     The flow runs as a task on the caller's event loop: cancelling :meth:`wait`
     (or calling :meth:`cancel`) cancels the flow, which the engine records as
-    interrupted, as SIGTERM does for ``garuda flow run``.
+    interrupted, as SIGTERM does for ``garuda flow run``. Cancelling
+    :meth:`Flows.start`, :meth:`Flows.run` or :meth:`Flows.resume` before it
+    returns cancels the flow it was starting too.
 
     An async ``on_event`` callback is awaited one event at a time, in event
     order; a flow that ends returns from :meth:`wait` only once its callback
@@ -272,10 +274,25 @@ class FlowRun:
         # FlowRun is dropped (`await flows.start(...)` without keeping the result).
         _RUNNING.add(self._task)
         self._task.add_done_callback(_RUNNING.discard)
-        await asyncio.wait({self._task, self._admitted}, return_when=asyncio.FIRST_COMPLETED)
-        if not self._admitted.done():
-            # Ended before admission: a refusal, or a flow with nothing left to run.
-            await self._task
+        try:
+            await asyncio.wait({self._task, self._admitted},
+                               return_when=asyncio.FIRST_COMPLETED)
+            if not self._admitted.done():
+                # Ended before admission: a refusal, or a flow with nothing left to run.
+                await self._task
+        except asyncio.CancelledError:
+            # The caller gets no FlowRun, so the flow it was starting must not
+            # run on (#1035): cancel it and let the engine settle it (an admitted
+            # flow is recorded interrupted and its lease released) before re-raising.
+            self._task.cancel()
+            while not self._task.done():
+                try:
+                    await asyncio.wait({self._task})
+                except asyncio.CancelledError:
+                    pass  # a second cancel: still settle the flow before raising
+            if not self._task.cancelled():
+                self._task.exception()  # retrieved: a refusal that raced the cancel
+            raise
         return self
 
     def _started(self, flow_id: str) -> None:

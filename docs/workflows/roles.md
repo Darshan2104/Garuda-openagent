@@ -152,8 +152,11 @@ Garuda allows a request without a person only when all of these hold:
 - It is a shell command (ACP tool kind `execute`) whose working directory is
   inside the step's workspace. Edits, deletes, moves, fetches and reads are
   never allowed this way.
-- The command holds none of `;` `&` `|` `` ` `` `$` `>` `<` `\` or a line
-  break, so `python -m pytest; rm -rf ~` is denied.
+- The command holds none of `;` `&` `|` `` ` `` `$` `>` `<` `(` `)` `\` or a
+  line break, so `python -m pytest; rm -rf ~` is denied. Parentheses are
+  refused because zsh and fish can run a command from inside one word
+  (`=(cmd)`, `*(e:'cmd':)`, `(cmd)`); they are denied even inside quotes, so
+  `python -m pytest -k "a and (b or c)"` still asks.
 - The whole command, trimmed and with whitespace collapsed, matches one
   pattern with shell-glob rules. `npm test` allows exactly `npm test`;
   `python -m pytest*` also allows `python -m pytest -q tests/`.

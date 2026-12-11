@@ -50,7 +50,8 @@ def _now() -> str:
     return _dt.datetime.now(_dt.timezone.utc).isoformat(timespec="seconds")
 
 
-def _git(repo, *args, index=None, check=True, dated=False) -> subprocess.CompletedProcess:
+def _git(repo, *args, index=None, check=True, dated=False,
+         input: bytes | None = None) -> subprocess.CompletedProcess:
     """Git with the snapshot module's sanitized environment and config.
 
     No system or global config, hooks or fsmonitor; ``dated`` gives the
@@ -61,7 +62,7 @@ def _git(repo, *args, index=None, check=True, dated=False) -> subprocess.Complet
         stamp = _dt.datetime.now(_dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         extra.update(GIT_AUTHOR_DATE=stamp, GIT_COMMITTER_DATE=stamp)
     result = subprocess.run(["git", *snap.SANITIZED_CONFIG, "-C", str(repo), *args],
-                            capture_output=True, env=snap._env(extra))
+                            capture_output=True, env=snap._env(extra), input=input)
     if check and result.returncode != 0:
         raise CheckpointError("checkpoint.git_failed",
                               f"git {' '.join(args[:2])}: "
@@ -152,11 +153,13 @@ def listing(flow_dir) -> list[dict]:
 # -- checkpoint ----------------------------------------------------------------------------
 
 
-def _tree_of_worktree(workspace: Path, scratch: Path) -> tuple[str, Path]:
+def _tree_of_worktree(workspace: Path, scratch: Path,
+                      keep: list[bytes] = ()) -> tuple[str, Path]:
     """The worktree's full state as a tree, through a temporary index.
 
     The worktree's own index is copied, never written, so ``git add -A``
     reuses its stat cache; ``.gitignore`` decides what an untracked file is.
+    ``keep`` names ignored paths to add anyway (a rollback's "before" state).
     """
     index = scratch / "index"
     real = Path(_out(_git(workspace, "rev-parse", "--git-path", "index")))
@@ -168,11 +171,15 @@ def _tree_of_worktree(workspace: Path, scratch: Path) -> tuple[str, Path]:
     else:
         _git(workspace, "read-tree", "--empty", index=index)
     _git(workspace, "add", "-A", "--", ".", index=index)
+    if keep:
+        _git(workspace, "--literal-pathspecs", "add", "-f", "--pathspec-from-file=-",
+             "--pathspec-file-nul", index=index, input=b"\0".join(keep))
     return _out(_git(workspace, "write-tree", index=index)), index
 
 
 def checkpoint(flow_dir, workspace, label: str, *, step: str | None = None,
-               attempt: int | None = None, limit: int = MAX_CHECKPOINTS) -> str | None:
+               attempt: int | None = None, limit: int = MAX_CHECKPOINTS,
+               keep: list[bytes] = ()) -> str | None:
     """Record the worktree's state on a private ref; return that ref.
 
     Returns the latest checkpoint's ref without a new one when the tree is
@@ -189,7 +196,7 @@ def checkpoint(flow_dir, workspace, label: str, *, step: str | None = None,
 
     validate_session_ref(flow_session)
     with _locked(flow_dir), tempfile.TemporaryDirectory(prefix="garuda-checkpoint-") as scratch:
-        tree, _index = _tree_of_worktree(workspace, Path(scratch))
+        tree, _index = _tree_of_worktree(workspace, Path(scratch), keep)
         rows = listing(flow_dir)
         last = rows[-1] if rows else None
         if last is not None and last.get("tree") == tree:
@@ -231,13 +238,50 @@ def _prune_excess(flow_dir: Path, workspace: Path, kept: list[dict], limit: int)
 # -- rollback ------------------------------------------------------------------------------
 
 
+def _ignored_in_the_way(workspace: Path, target_tree: str) -> list[bytes]:
+    """Ignored paths in the worktree that switching to ``target_tree`` would replace.
+
+    These are ignored files at a path the target adds, under a directory the
+    target makes a file, or at a file the target makes a directory. A rollback
+    adds them to its "before" checkpoint, so undoing it brings them back.
+    """
+    with tempfile.TemporaryDirectory(prefix="garuda-rollback-") as scratch:
+        current, index = _tree_of_worktree(workspace, Path(scratch))
+        added = _git(workspace, "diff-tree", "-r", "-z", "--no-renames", "--name-only",
+                     "--diff-filter=A", current, target_tree).stdout.split(b"\0")
+        added = [path for path in added if path]
+        if not added:
+            return []
+        # An ignored file where the target needs a directory (``out`` for ``out/x``).
+        specs = set(added)
+        for path in added:
+            parts = path.split(b"/")
+            for i in range(1, len(parts)):
+                parent = b"/".join(parts[:i])
+                full = os.path.join(os.fsencode(workspace), parent)
+                if os.path.lexists(full) and not os.path.isdir(full):
+                    specs.add(parent)
+                    break
+        # ``ls-files`` takes no pathspec file, so the paths go in argv chunks.
+        specs_list, found = sorted(specs), set()
+        for start in range(0, len(specs_list), 500):
+            chunk = [os.fsdecode(path) for path in specs_list[start:start + 500]]
+            listed = _git(workspace, "--literal-pathspecs", "ls-files", "-z", "--others",
+                          "--ignored", "--exclude-standard", "--", *chunk, index=index)
+            found.update(path for path in listed.stdout.split(b"\0") if path)
+        return sorted(found)
+
+
 def rollback(flow_dir, workspace, n: int) -> dict:
     """Restore the worktree's files to checkpoint ``n``.
 
     The current state is checkpointed first, so a rollback is itself
     reversible. Files the checkpoint does not hold (tracked or untracked) are
-    removed; ignored files are left alone. The worktree's HEAD, branch and
-    index are not changed. The caller holds the flow's workspace lease.
+    removed; ignored files are left alone, except one at a path the
+    checkpoint holds (it became ignored later): that file's current content
+    goes into the "before" checkpoint, so undoing the rollback restores it.
+    The worktree's HEAD, branch and index are not changed. The caller holds
+    the flow's workspace lease.
     """
     flow_dir = Path(flow_dir)
     if not is_flow_worktree(workspace):
@@ -256,10 +300,12 @@ def rollback(flow_dir, workspace, n: int) -> dict:
         raise CheckpointError("flow.checkpoint_changed",
                               f"{target['ref']} no longer points at checkpoint {n}'s commit")
     # Not pruned now, so the target survives; the next checkpoint prunes as usual.
-    before = checkpoint(flow_dir, workspace, f"before rollback to {n}", limit=10**9)
+    keep = _ignored_in_the_way(workspace, target["tree"])
+    before = checkpoint(flow_dir, workspace, f"before rollback to {n}", limit=10**9,
+                        keep=keep)
     before_n = next(row["n"] for row in reversed(listing(flow_dir)) if row["ref"] == before)
     with _locked(flow_dir), tempfile.TemporaryDirectory(prefix="garuda-rollback-") as scratch:
-        current, index = _tree_of_worktree(workspace, Path(scratch))
+        current, index = _tree_of_worktree(workspace, Path(scratch), keep)
         # A two-tree switch on the scratch index updates exactly the paths
         # that differ, removing ones the checkpoint does not hold.
         _git(workspace, "read-tree", "--reset", "-u", current, target["tree"], index=index)

@@ -253,6 +253,58 @@ async def test_path_screening_does_not_break_ordinary_commands():
     assert allowed
 
 
+ATTACHED_DENIED_OPERANDS = [
+    "dd if=secrets/key", "dd if=secrets/key status=none",
+    "xargs --arg-file=secrets/key echo", "grep --file=secrets/key README",
+    "xargs -asecrets/key echo", "tar -xzfsecrets/key", "sort --output=secrets/key README",
+    "sort -o=secrets/key README", 'grep --file="secrets/key" README',
+    "grep --file='secrets/key' README", 'dd if="secrets/key"', '"xargs" -a"secrets/key" echo',
+    "FOO=secrets/key env", "docker run --mount=type=bind,source=secrets/key img",
+    "xargs -a secrets/key echo", "sort --output secrets/key README",
+    "tar -" + "v" * 1000 + "fsecrets/key",
+]
+
+
+@pytest.mark.parametrize("command", ATTACHED_DENIED_OPERANDS)
+def test_path_rules_screen_paths_attached_to_options_and_keys(command):
+    """#1016: a denied path glued to ``--opt=``, ``key=`` or ``-x`` is still literal."""
+    engine = PermissionEngine(mode="smart", path_rules={"deny": ["secrets/**"]})
+    assert engine.decide("bash", {"command": command})[0] == PermissionDecision.DENY
+    assert "secrets/key" in permissions.command_path_tokens(command)
+
+
+@pytest.mark.parametrize("mode", ["smart", "auto"])
+@pytest.mark.parametrize("command", ATTACHED_DENIED_OPERANDS)
+def test_acceptance_ceiling_screens_attached_operands(mode, command):
+    engine = PermissionEngine(mode=mode, path_rules={"deny": ["secrets/**"]})
+    assert engine.decide_acceptance({"command": command})[0] == PermissionDecision.DENY
+
+
+@pytest.mark.parametrize("command", [
+    "dd if=README of=out", "grep --color=auto x README", "ls -la", "pytest -q", "find . -name x",
+    "pytest --cov=src -q", "head -n5 README", "jq --format=json . data.json", "x=1 make",
+    "curl --url=https://example.test/a", "git log --pretty=format:%h -n3", "tar -xzf out.tgz",
+])
+def test_attached_operand_screening_keeps_ordinary_commands(command):
+    engine = PermissionEngine(mode="smart", path_rules={"deny": ["secrets/**"]})
+    assert engine.decide("bash", {"command": command})[0] == PermissionDecision.ALLOW
+
+
+def test_attached_operand_candidates_stay_bounded_for_long_tokens():
+    """A huge ``=``- or letter-heavy token (minified code in a heredoc) must not
+    yield a quadratic number of characters to screen."""
+    for command in ("echo -" + "a" * 20_000, "echo " + "=a" * 10_000, "echo " + "=a/" * 10_000):
+        extra = set(permissions.command_path_tokens(command)) - set(command.split())
+        assert len(extra) <= 2 * 4096
+        assert all(len(token) <= 4096 for token in extra)
+
+
+def test_attached_operand_matches_ask_rule():
+    engine = PermissionEngine(mode="smart", path_rules={"ask": ["**/*.pem"]})
+    for command in ("openssl x509 -in=cert.pem", "curl --key=cert.pem https://example.test"):
+        assert engine.decide("bash", {"command": command})[0] == PermissionDecision.ASK
+
+
 async def test_path_screening_survives_unbalanced_quotes():
     """A command shlex can't parse must not fail open."""
     engine = PermissionEngine(mode="smart", path_rules={"deny": ["**/*.env"]})

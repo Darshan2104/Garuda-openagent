@@ -106,7 +106,7 @@ After each compaction, `reinject_pinned_state` appends the working-state card (`
 
 ## When the estimate is wrong
 
-The gauge is an estimate. If the provider still rejects a request as too long, the loop calls `force_compact`. It runs the condenser as if the window were twice over, then drops the middle of the conversation, keeping half the usual recent turns. Dropped messages are archived as above. The request is retried once; if nothing could be dropped, the original error is reported.
+The gauge is an estimate. If the provider still rejects a request as too long, the loop calls `force_compact`. It runs the condenser as if the window were twice over, then drops the middle of the conversation, keeping half the usual recent turns. If the condenser wrote a summary, the summary stays, between the task and those recent turns. Dropped messages are archived as above. The request is retried once; if nothing could be dropped, the original error is reported.
 
 Separately, the first time usage passes 80%, the model gets a note to work economically and to write durable notes to a scratch file before older messages are compacted.
 

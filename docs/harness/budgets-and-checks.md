@@ -91,6 +91,8 @@ same arguments, same error) across the whole session:
 Calls whose result may depend on time or outside state (waits, network
 clients, process probes, timeouts, web, browser and MCP tools) are never
 blocked. A successful change to the workspace lets every recorded call run once
+more. While a background task is running, or for 5 minutes after a detached
+launch, nothing is blocked; when that ends, every recorded call runs once
 more. Responses that call no tool are counted too: after 5 in a row the run
 winds down with reason `no_tool_calls`.
 

@@ -506,8 +506,14 @@ class ToolRunner:
         signature = None
         if self.memo is not None:
             signature, _ = self.memo.observe(call)
+            # A call nested in a code cell returns to a program, which cannot look
+            # "above" in the transcript: serve the cached body verbatim, without the
+            # model-facing pointer or [cached] note.
+            nested = self._cell_scope() is not None
             cached = self.memo.lookup_result(
-                call, signature, in_context=getattr(self.context, "holds_tool_result", None),
+                call, signature,
+                in_context=None if nested else getattr(self.context, "holds_tool_result", None),
+                annotate=not nested,
             )
             if cached is not None:
                 self._retain_artifact_capture(
