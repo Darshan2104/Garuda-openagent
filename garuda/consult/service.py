@@ -38,6 +38,7 @@ import contextlib
 import hashlib
 import inspect
 import json
+import re
 import shutil
 import time
 import uuid
@@ -55,6 +56,15 @@ REAP_GRACE = 15.0
 # window of its own: an answer that arrives near the deadline is not withheld only because
 # the comparison started late. Overrunning this window still refuses (and reaps or quarantines).
 COMPARISON_GRACE = 15.0
+# A request id is an opaque idempotency key that also names the receipt file, so it must be a
+# single safe path component: never a separator, ``..``, NUL or anything longer than 128 chars.
+_REQUEST_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
+
+
+def _check_request_id(request_id: str) -> None:
+    if not isinstance(request_id, str) or not _REQUEST_ID.fullmatch(request_id):
+        raise ConsultRefused("consult.invalid", "a request id is 1-128 letters, digits, '.', '_' "
+                                                "or '-', starting with a letter or digit")
 
 
 @dataclass
@@ -165,6 +175,8 @@ class ConsultService:
     async def consult(self, req: ConsultRequest, *, quiesce=None) -> ConsultResult:
         started = self._clock()
         role, _meta = self.authorize(req)
+        if req.request_id:
+            _check_request_id(req.request_id)  # before anything is reserved or written
         request_id = req.request_id or uuid.uuid4().hex
         child_id = str(uuid.uuid4())
         state = self._state(req.root_session)
@@ -440,6 +452,7 @@ class ConsultService:
     def _write_receipt(self, root: str, request_id: str, receipt: dict) -> None:
         from garuda.runtime import strict_store as ss
 
+        _check_request_id(request_id)  # the id names the file: it must stay in receipts/
         directory = Path(self.store.root) / ".consult" / root / "receipts"
         ss.ensure_private_dir(directory)
         ss.write_document(directory / f"{request_id}.json", receipt)
