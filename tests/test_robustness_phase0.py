@@ -360,9 +360,20 @@ def test_an_ordinary_command_leaves_caching_alone():
     """The suspension is sticky, so it must not fire on `a && b` or a plain run."""
     memo = ActionMemo()
     read = _call("read_file", path="/app/out.txt")
-    for command in ("make build", "a && b", "grep -r x . | head", "ls -la"):
+    for command in (
+        "make build",
+        "a && b",
+        "grep -r x . | head",
+        "ls -la",
+        # #1097: launcher names that are only arguments or file names.
+        "cat nohup.out",
+        'git commit -m "docs: explain why we avoid nohup"',
+        "grep -rn setsid src/",
+        "cat nginx.conf",
+    ):
         _run(memo, _call("bash", command=command), "ok")
     assert memo.untracked_writer is False
+    assert memo.filesystem_is_volatile is False
 
     assert _run(memo, read, "contents") is None
     cached = _run(memo, read)
