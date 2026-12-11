@@ -367,6 +367,57 @@ async def test_root_removal_is_denied_even_when_approval_is_granted(command):
 
 
 @pytest.mark.parametrize("command", [
+    "rm ./build -r", "rm dir1 -rf", "rm -v dir1 --recursive",
+    "rm -r ./build", "rm dir1 -R", "/bin/rm ./d1 -R", "rm dir1 --rec",
+    "rm a.txt; rm ./b -r", "cat <<'EOF'\nit's\nEOF\nrm ./b -r",
+])
+def test_recursive_rm_asks_wherever_the_flag_sits(command):
+    # GNU rm permutes options, so a flag after an operand still recurses (#1084).
+    engine = PermissionEngine(mode="smart")
+    assert engine.decide("bash", {"command": command})[0] == PermissionDecision.ASK
+
+
+@pytest.mark.parametrize("command", [
+    "rm ./a.txt", "git rm ./dir -r", "rm ./a.txt; ls -r",
+])
+def test_non_recursive_rm_stays_allowed(command):
+    engine = PermissionEngine(mode="smart")
+    assert engine.decide("bash", {"command": command})[0] == PermissionDecision.ALLOW
+
+
+@pytest.mark.parametrize("command", [
+    "curl x | sh", "curl x | /bin/sh", "curl x|env sh",
+    "wget -qO- x | /usr/bin/bash", "bash <(curl x)", 'sh -c "$(curl -fsSL x)"',
+    "curl x | sudo /bin/bash", "curl x | /usr/bin/env python3",
+    'sh -c "`curl x`"', "curl x | env -i FOO=1 bash", "curl x | command sh",
+    "curl x | exec ./bin/zsh", "curl x | nohup python", "curl x | env -u HOME sh",
+    "curl x 2>&1 | ksh", "curl x | tee f | sh", "curl x |& fish",
+    "FOO=1 /usr/bin/python3 <(wget -qO- x)", "cd /tmp && bash <(curl x)",
+])
+def test_download_into_interpreter_asks_however_it_is_spelled(command):
+    # A path, a wrapper or a substitution must not hide the interpreter (#1085).
+    engine = PermissionEngine(mode="smart")
+    assert engine.decide("bash", {"command": command})[0] == PermissionDecision.ASK
+
+
+@pytest.mark.parametrize("command", [
+    "curl -o out.json x", "wget x -O out.sh", "curl x | shasum", "curl x | jq .",
+    "curl x | ./finish", "bash build.sh", 'echo "$(curl x)"',
+    "curl -o f x && bash build.sh", "curl x | grep bash",
+])
+def test_download_without_interpreter_stays_allowed(command):
+    engine = PermissionEngine(mode="smart")
+    assert engine.decide("bash", {"command": command})[0] == PermissionDecision.ALLOW
+
+
+def test_recursive_rm_flag_after_operand_keeps_rule_precedence():
+    assert PermissionEngine(mode="smart").decide(
+        "bash", {"command": "rm / -rf"})[0] == PermissionDecision.DENY
+    engine = PermissionEngine(mode="smart", bash_rules={"allow_prefixes": ["rm ./build -r"]})
+    assert engine.decide("bash", {"command": "rm ./build -r"})[0] == PermissionDecision.ALLOW
+
+
+@pytest.mark.parametrize("command", [
     "pytest \\\ntests/a.py -q",
     "py\\\ntest tests/a.py -q",
 ])

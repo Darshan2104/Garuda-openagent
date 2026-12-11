@@ -605,7 +605,14 @@ class JsonRpcServer:
 
     def _job_events(self, params: dict[str, Any]) -> dict[str, Any]:
         job = self._require_job(params)
-        cursor = int(params.get("cursor", 0) or 0)
+        cursor = params.get("cursor")
+        if cursor is None:
+            cursor = 0
+        # Strict: no coercion of strings, floats or bools, and negatives are
+        # refused rather than clamped so the returned cursor never points
+        # before events already delivered (#1090).
+        if type(cursor) is not int or cursor < 0:
+            raise InvalidParams("params.invalid", "params.cursor must be an integer >= 0")
         new_events = job.events.get_since(cursor)
         return {
             "job_id": job.id,

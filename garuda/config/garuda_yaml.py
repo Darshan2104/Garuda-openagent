@@ -387,7 +387,7 @@ def _step(value, path) -> dict:
         out["prompt"] = step_prompt(data["prompt"], f"{path}.prompt")
     if "review" in data:
         review = _mapping(data["review"], f"{path}.review",
-                          ("by", "max_rounds", "independent", "gate"))
+                          ("by", "max_rounds", "independent", "gate", "verify_reported_model"))
         out["review"] = {"by": _name(review.get("by"), f"{path}.review.by")}
         if "max_rounds" in review:
             out["review"]["max_rounds"] = _int(review["max_rounds"], f"{path}.review.max_rounds",
@@ -401,6 +401,11 @@ def _step(value, path) -> dict:
             if review["gate"] not in ("strict", "labels"):
                 _fail(f"{path}.review.gate", "must be strict or labels")
             out["review"]["gate"] = review["gate"]
+        if "verify_reported_model" in review:
+            # off by default: reported models are recorded but only decide when on (#1049)
+            if not isinstance(review["verify_reported_model"], bool):
+                _fail(f"{path}.review.verify_reported_model", "must be true or false")
+            out["review"]["verify_reported_model"] = review["verify_reported_model"]
     return out
 
 
@@ -1255,7 +1260,10 @@ def migrate(settings: dict, existing: dict | None) -> dict:
     """
     doc = copy.deepcopy(existing) if existing else {"version": VERSION}
     harnesses = doc.setdefault("harnesses", {})
-    for i, manifest in enumerate(settings.get("runtimes") or []):
+    runtimes = settings.get("runtimes") or []
+    if not isinstance(runtimes, list):
+        _fail("settings.runtimes", "must be a list")
+    for i, manifest in enumerate(runtimes):
         if isinstance(manifest, dict) and isinstance(manifest.get("runtime_id"), str):
             harnesses.setdefault(_name(manifest["runtime_id"], f"settings.runtimes[{i}]"), {})
     capacity = settings.get("capacity") or {}

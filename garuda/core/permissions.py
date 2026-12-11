@@ -147,7 +147,10 @@ DENY_COMMAND_PATTERNS = [
 ]
 
 ASK_COMMAND_PATTERNS = [
-    # Any recursive rm, not just the `-rf` spelling.
+    # Any recursive rm, not just the `-rf` spelling. `check_command` decides this
+    # primarily from tokenized argv (`_has_recursive_rm`), which sees a flag after
+    # an operand (`rm ./build -r`); this text pattern stays as a fail-closed
+    # fallback for text the token walk cannot see, such as `bash -c 'rm -r x'`.
     re.compile(rf"(?<!git )\brm\s+(?:[a-z-]*\s+)*{_RM_RECURSIVE}", re.IGNORECASE),
     # Reading a raw device is exfiltration-shaped rather than destructive: ask.
     re.compile(r"\bdd\b(?=[^|;&]*\bif=\s*/dev/)", re.IGNORECASE),
@@ -155,6 +158,8 @@ ASK_COMMAND_PATTERNS = [
     re.compile(r"\bchmod\b", re.IGNORECASE),
     re.compile(r"\bchown\b", re.IGNORECASE),
     # Piping a download into a shell, via curl or wget, to sh/bash/zsh/python.
+    # `check_command` decides this primarily by token (`_downloads_into_interpreter`),
+    # which sees paths, wrappers and substitutions; these stay as text fallbacks.
     re.compile(r"\b(?:curl|wget)\b[^|;&]*\|\s*(?:sudo\s+)?(?:ba|z|d)?sh\b", re.IGNORECASE),
     re.compile(r"\b(?:curl|wget)\b[^|;&]*\|\s*(?:sudo\s+)?python[23]?\b", re.IGNORECASE),
 ]
@@ -307,14 +312,13 @@ def _removes_root_or_home(path: str) -> bool:
     return re.fullmatch(r"\$(?:\w+|\{\w+\})(?:/\*)?", normalized) is not None
 
 
-def _root_removal_decision(command: str, *, strip_comments: bool = True) -> PermissionDecision:
-    """Deny literal root removal; require approval for incomplete tokenization.
+def _rm_invocations(command: str) -> tuple[list[tuple[bool, bool, list[str]]], bool]:
+    """Tokenize ``command`` and describe each ``rm`` it runs.
 
-    Keep the regex guards for expansion-shaped text; this token check covers
-    literal operands, `--`, and normalized spellings without executing a shell.
+    Returns ``(recursive, force, operands)`` per ``rm`` invocation, plus whether
+    shlex stopped early. Options are recognised wherever they sit before ``--``,
+    as GNU ``rm`` permutes them; ``git rm`` is not an ``rm`` invocation.
     """
-    if strip_comments:
-        command = _without_shell_comments(command)
     lexer = shell_lexer(command, punctuation_chars=";&|()<>")
     tokens = []
     incomplete = False
@@ -323,6 +327,7 @@ def _root_removal_decision(command: str, *, strip_comments: bool = True) -> Perm
             tokens.append(token)
     except ValueError:
         incomplete = True
+    invocations = []
     for index, token in enumerate(tokens):
         if token.rsplit("/", 1)[-1] != "rm" or (index and tokens[index - 1] == "git"):
             continue
@@ -342,6 +347,20 @@ def _root_removal_decision(command: str, *, strip_comments: bool = True) -> Perm
                 force |= "f" in argument
             else:
                 operands.append(argument)
+        invocations.append((recursive, force, operands))
+    return invocations, incomplete
+
+
+def _root_removal_decision(command: str, *, strip_comments: bool = True) -> PermissionDecision:
+    """Deny literal root removal; require approval for incomplete tokenization.
+
+    Keep the regex guards for expansion-shaped text; this token check covers
+    literal operands, `--`, and normalized spellings without executing a shell.
+    """
+    if strip_comments:
+        command = _without_shell_comments(command)
+    invocations, incomplete = _rm_invocations(command)
+    for recursive, force, operands in invocations:
         if recursive and force and any(
                 _removes_root_or_home(path) for path in operands):
             return PermissionDecision.DENY
@@ -353,6 +372,97 @@ def _root_removal_decision(command: str, *, strip_comments: bool = True) -> Perm
                for line in command.split("\n")):
             return PermissionDecision.DENY
     return PermissionDecision.ASK if incomplete else PermissionDecision.ALLOW
+
+
+def _has_recursive_rm(command: str) -> bool:
+    """True when a tokenized ``rm`` in ``command`` carries a recursive option.
+
+    Looks at the comment-stripped text and, like the root guard, at each line so
+    a heredoc body that confuses shlex cannot hide a later ``rm dir -r``.
+    """
+    command = _without_shell_comments(command)
+    texts = [command, *command.split("\n")] if "\n" in command else [command]
+    return any(recursive for text in texts for recursive, _, _ in _rm_invocations(text)[0])
+
+
+_DOWNLOADERS = frozenset({"curl", "wget"})
+_INTERPRETER = r"(?:(?:ba|z|da|k)?sh|fish|python[23]?(?:\.\d+)?)"
+_INTERPRETER_RE = re.compile(_INTERPRETER)
+# Wrappers that run their operand as the command, and their value-taking options.
+_COMMAND_WRAPPERS = {
+    "sudo": {"-u", "-g", "-h", "-p", "-C", "-D", "-r", "-t", "-U", "-T"},
+    "env": {"-u", "--unset", "-C", "--chdir", "-S", "--split-string"},
+    "command": set(), "exec": {"-a"}, "nohup": set(),
+}
+_ASSIGNMENT_RE = re.compile(r"[A-Za-z_]\w*=")
+# An interpreter whose arguments run curl/wget through `<(…)`, `$(…)` or backticks.
+_SUBSTITUTED_DOWNLOAD_RE = re.compile(
+    rf"(?:^|[\s;&|(`])(?:[^\s;&|()<>'\"`]*/)?{_INTERPRETER}(?=[\s\"'])"
+    r"[^;&|]*?(?:<\(|\$\(|`)\s*(?:[^\s;&|()<>'\"`]*/)?(?:curl|wget)\b",
+    re.IGNORECASE,
+)
+
+
+def _stage_command(words: list[str]) -> str:
+    """Basename of the word a pipeline stage runs, past assignments and wrappers."""
+    index, value_options = 0, set()
+    while index < len(words):
+        word = words[index]
+        if word and all(char in "(){" for char in word):
+            index += 1
+            continue
+        if _ASSIGNMENT_RE.match(word):
+            index += 1
+            continue
+        name = word.rsplit("/", 1)[-1]
+        if name not in _COMMAND_WRAPPERS:
+            return name
+        value_options = _COMMAND_WRAPPERS[name]
+        index += 1
+        while index < len(words) and (words[index].startswith("-")
+                                      or _ASSIGNMENT_RE.match(words[index])):
+            if words[index] == "--":
+                index += 1
+                break
+            index += 2 if words[index] in value_options else 1
+    return ""
+
+
+def _downloads_into_interpreter(command: str) -> bool:
+    """True when curl/wget output reaches a shell or Python interpreter.
+
+    Token walk over pipelines: a stage running curl/wget piped (directly or via
+    later stages) into a stage whose command, past `sudo`/`env`/`command`/`exec`/
+    `nohup` and assignments, has an interpreter basename. Process and command
+    substitution feeding an interpreter is matched on the raw text, since shlex
+    folds `"$(curl …)"` into one word. A guardrail heuristic, not a parser.
+    """
+    if _SUBSTITUTED_DOWNLOAD_RE.search(command):
+        return True
+    tokens = []
+    try:
+        for token in shell_lexer(command, punctuation_chars=";&|()<>"):
+            tokens.append(token)
+    except ValueError:
+        pass
+    stages: list[list[str]] = [[]]
+    downloaded = False
+    for token in [*tokens, ";"]:
+        punctuation = bool(token) and all(char in ";&|()<>" for char in token)
+        piped = punctuation and "|" in token and "||" not in token
+        ends = punctuation and not piped and (
+            ";" in token or "||" in token or token in {"&", "&&"})
+        if not (piped or ends):
+            stages[-1].append(token)
+            continue
+        stage = stages[-1]
+        if downloaded and _INTERPRETER_RE.fullmatch(_stage_command(stage)):
+            return True
+        downloaded = downloaded or any(word.rsplit("/", 1)[-1] in _DOWNLOADERS for word in stage)
+        if ends:
+            downloaded = False
+        stages.append([])
+    return False
 
 
 class PermissionEngine:
@@ -526,6 +636,12 @@ class PermissionEngine:
             return decision
         if all(self._matches_allow_prefix(text) for text in forms):
             return _policy_decision(PermissionDecision.ALLOW, "command-allow-prefix", self._mode)
+        # GNU rm permutes options, so a recursive flag after an operand counts too.
+        if any(_has_recursive_rm(text) for text in forms):
+            return PermissionDecision.ASK
+        # A path, wrapper or substitution must not hide the interpreter (#1085).
+        if any(_downloads_into_interpreter(text) for text in forms):
+            return PermissionDecision.ASK
         for pattern in self._ask_bash + ASK_COMMAND_PATTERNS:
             if any(pattern.search(text) for text in forms):
                 return PermissionDecision.ASK
