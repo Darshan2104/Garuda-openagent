@@ -2,6 +2,7 @@ import asyncio
 import base64
 import contextlib
 import math
+import posixpath
 import shlex
 import time
 import uuid
@@ -153,7 +154,11 @@ class DockerEnvironment:
         timeout: float | None = 120.0,
         cwd: str | None = None,
     ) -> ExecResult:
-        workdir = cwd or self._workspace_root
+        # A relative cwd resolves against the workspace root, not wherever
+        # `docker exec` starts (the image WORKDIR for an attached container).
+        workdir = self._workspace_root
+        if cwd:
+            workdir = cwd if cwd.startswith("/") else posixpath.join(self._workspace_root, cwd)
         # Bound the command *inside the container* with coreutils `timeout`, so it is
         # killed container-side even if the local `docker exec` client is torn down
         # (docker does not kill the exec'd process when the client detaches). The

@@ -5,6 +5,7 @@ import base64
 import contextlib
 import math
 import os
+import posixpath
 import shlex
 import time
 import uuid
@@ -155,7 +156,11 @@ class RemoteEnvironment:
         timeout: float | None = 120.0,
         cwd: str | None = None,
     ) -> ExecResult:
-        workdir = cwd or self._workspace_root
+        # A relative cwd resolves against the workspace root, not wherever
+        # `docker exec` starts (the image WORKDIR for an attached container).
+        workdir = self._workspace_root
+        if cwd:
+            workdir = cwd if cwd.startswith("/") else posixpath.join(self._workspace_root, cwd)
         # Bound the command container-side (see docker.py) so a killed client can't
         # leave the remote command running.
         inner = f"cd {shlex.quote(workdir)} && {command}"
