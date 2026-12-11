@@ -841,6 +841,21 @@ def build_parser():
     )
     flow_resume.add_argument("flow_session", help="Flow session id, unique prefix, name or 'latest'")
     flow_resume.add_argument("--workspace", default=".")
+    flow_signoff = flow_sub.add_parser(
+        "signoff", help="Show the artifact a flow waits on at a sign-off step, or approve or "
+                        "reject it (then `garuda flow resume`)")
+    flow_signoff.add_argument("flow_session", help="Flow session id, unique prefix, name or 'latest'")
+    answer = flow_signoff.add_mutually_exclusive_group()
+    answer.add_argument("--approve", action="store_true", help="Approve the artifact shown")
+    answer.add_argument("--reject", action="store_true",
+                        help="Reject it; with --note the producing step runs again with the note")
+    flow_signoff.add_argument("--note", default=None,
+                              help="Why it is rejected (with --reject; sent back fenced, "
+                                   "as untrusted text)")
+    flow_signoff.add_argument("--digest", default=None,
+                              help="Answer only if the waiting artifact still has this sha256")
+    flow_signoff.add_argument("--workspace", default=".",
+                              help="Project whose sessions a prefix, name or 'latest' is looked up in")
     flow_rollback = flow_sub.add_parser(
         "rollback", help="Restore a stopped worktree flow's files to one of its checkpoints")
     flow_rollback.add_argument("flow_session", help="Flow session id, unique prefix, name or 'latest'")
@@ -2037,6 +2052,92 @@ def _flow_stop_line(stop) -> str | None:
     return line
 
 
+def _signoff_lines(store, flow_session: str, meta: dict) -> list[str]:
+    """A pending sign-off and every recorded answer (#1053); never a review approval."""
+    from garuda.flows import signoff
+
+    def clip(value, limit=80) -> str:
+        return " ".join(str(value).split())[:limit]
+
+    try:
+        waiting = signoff.pending(store, flow_session, meta)
+        answers = signoff.decisions(store, flow_session)
+    except (OSError, ValueError, signoff.SignoffError) as exc:
+        return [f"  sign-off records unreadable: {clip(exc, 200)}"]
+    lines = []
+    if waiting is not None:
+        artifact = waiting.get("artifact") or {}
+        lines.append(f"  sign-off pending at {clip(waiting['step'])}: "
+                     f"{clip(artifact.get('type'))} from {clip(artifact.get('producer_step'))} "
+                     f"(sha256 {clip(waiting['digest'], 64)}); answer with "
+                     f"`garuda flow signoff {flow_session}`"
+                     + (f"; expires {clip(waiting['expires_at'])}" if waiting.get("expires_at")
+                        else ""))
+    for record in answers:
+        lines.append(f"  sign-off at {clip(record.get('step'))}: {clip(record.get('decision'))} "
+                     f"by {clip(record.get('by'))} at {clip(record.get('at'))} "
+                     f"(sha256 {clip(record.get('digest'), 12)})")
+    return lines
+
+
+def _signoff_flow(store, flow_session: str, meta: dict, args) -> int:
+    """`garuda flow signoff`: show the pending artifact, or record an answer (#1053)."""
+    import sys
+
+    from garuda.flows import artifacts as art
+    from garuda.flows import engine, signoff
+
+    if args.note is not None and not args.reject:
+        print("Error: signoff.note_invalid: --note goes with --reject", file=sys.stderr)
+        return 2
+    if args.approve or args.reject:
+        try:
+            record = signoff.answer(store, flow_session, meta, approve=args.approve,
+                                    note=args.note, digest=args.digest)
+        except (OSError, ValueError) as exc:
+            print(f"Error: signoff.invalid: {exc}", file=sys.stderr)
+            return 2
+        except signoff.SignoffError as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 2
+        print(f"sign-off at {record['step']}: {record['decision']} by {record['by']} at "
+              f"{record['at']} (sha256 {record['digest']})")
+        print(f"Next: `garuda flow resume {flow_session}`")
+        return 0
+    try:
+        waiting = signoff.pending(store, flow_session, meta)
+    except (OSError, ValueError, signoff.SignoffError) as exc:
+        print(f"Error: signoff.invalid: {exc}", file=sys.stderr)
+        return 2
+    if waiting is None:
+        stop = meta.get("flow_stop") if isinstance(meta.get("flow_stop"), dict) else {}
+        hint = (f"; its sign-off is answered, so run `garuda flow resume {flow_session}`"
+                if meta.get("flow_state") == "stopped" and stop.get("code") == signoff.WAIT_STOP
+                else "")
+        print(f"Error: signoff.not_pending: flow {flow_session} is not waiting for a "
+              f"sign-off{hint}", file=sys.stderr)
+        return 2
+    try:
+        ref = art.ArtifactRef.from_dict(waiting["artifact"])
+        text = art.load(engine.flow_dir(store, flow_session), ref,
+                        workspace_version=ref.workspace_version)
+    except (art.ArtifactError, KeyError, TypeError, ValueError) as exc:
+        print(f"Error: signoff.invalid: the artifact cannot be shown: {exc}", file=sys.stderr)
+        return 2
+    print(f"sign-off at {waiting['step']}: {ref.type} from {ref.producer_step} "
+          f"(attempt {ref.attempt})")
+    print(f"  sha256: {ref.digest}")
+    print(f"  requested: {waiting.get('requested_at')}"
+          + (f"; expires: {waiting['expires_at']}" if waiting.get("expires_at") else ""))
+    print("-----")
+    print(text)
+    print("-----")
+    print(f"Approve: garuda flow signoff {flow_session} --approve --digest {ref.digest}")
+    print(f"Reject:  garuda flow signoff {flow_session} --reject --digest {ref.digest} "
+          "--note \"why\"")
+    return 0
+
+
 def _review_approval_lines(meta: dict) -> list[str]:
     """Each recorded review approval, and whether its packet covered the whole change set."""
     approvals = meta.get("review_approvals")
@@ -2312,7 +2413,7 @@ def run_flow(args) -> int:
     store = SessionStore()
     if args.flow_command == "show" and args.flow_session is None:
         return _list_flow_sessions(store, args)
-    if args.flow_command in ("show", "resume", "export", "rollback"):
+    if args.flow_command in ("show", "resume", "export", "rollback", "signoff"):
         flow_session, meta = _resolve_flow_session(
             store, args.flow_session, getattr(args, "workspace", "."),
             protected_meta=args.flow_command == "resume")
@@ -2323,6 +2424,8 @@ def run_flow(args) -> int:
         return _export_flow(store, args.flow_session, meta, args.out)
     if args.flow_command == "rollback":
         return _rollback_flow(store, args.flow_session, meta, args.to)
+    if args.flow_command == "signoff":
+        return _signoff_flow(store, args.flow_session, meta, args)
     if args.flow_command == "show" and getattr(args, "json", False):
         from garuda.flows import lookup
 
@@ -2364,6 +2467,8 @@ def run_flow(args) -> int:
         for line in _flow_verification_lines(store, args.flow_session, meta):
             print(line)
         for line in _review_approval_lines(meta):
+            print(line)
+        for line in _signoff_lines(store, args.flow_session, meta):
             print(line)
         for line in _reported_model_lines(meta):
             print(line)

@@ -58,7 +58,9 @@ agent.
 (`flow.review_stale_candidate`), a read-only step that changes the workspace
 (`flow.no_edits_changed`), a stale workspace-bound artifact (`flow.input_stale`),
 a confined no-edits denial answered as an allow (on the fake ACP agent), and a
-reviewer that sees coder free text.
+reviewer that sees coder free text. `tests/test_flow_signoff.py` adds a
+sign-off answer read for another artifact digest (`flow.signoff_rejected`
+instead of a new `flow.signoff_wait`).
 
 Deferred: planted-bug runs for the older guarantee tests beyond these five; a CI
 check that enforces the rule (it is a review rule for now); fault profiles in
