@@ -1,10 +1,19 @@
 """Universal SKILL.md loader (Anthropic / OpenCode compatible format)."""
 
+import logging
 from dataclasses import dataclass
 from pathlib import Path
 
+import yaml
+
 from garuda.agents.frontmatter import parse_frontmatter
 from garuda.config_sources import read_source_text
+
+logger = logging.getLogger(__name__)
+
+
+class SkillFormatError(ValueError):
+    """A skill file whose front matter cannot be turned into a :class:`Skill`."""
 
 
 @dataclass
@@ -37,17 +46,41 @@ def _parse_allowed_tools(value: object) -> list[str] | None:
     return [item for item in items if item] or None
 
 
+def skill_from_text(text: str, path: Path) -> Skill:
+    """Build a skill from a file's text; :class:`SkillFormatError` when it cannot.
+
+    The front matter must be YAML and a mapping. An absent or empty ``name``
+    falls back to the directory name; any other non-string name is refused, so
+    it never becomes a dict or set key. A non-string ``description`` is coerced.
+    """
+    try:
+        meta, body = parse_frontmatter(text)
+    except yaml.YAMLError as exc:
+        problem = getattr(exc, "problem", None) or str(exc).partition("\n")[0]
+        raise SkillFormatError(f"invalid YAML: {problem}") from None
+    if not isinstance(meta, dict):
+        raise SkillFormatError("front matter is not a mapping")
+    name = meta.get("name")
+    if name is None or name == "":
+        name = path.parent.name
+    elif not isinstance(name, str):
+        raise SkillFormatError("name is not a string")
+    description = meta.get("description")
+    description = "" if description is None else str(description)
+    return Skill(name=name, description=description, body=body, path=path,
+                 allowed_tools=_parse_allowed_tools(meta.get("allowed-tools")))
+
+
 def load_skill(path: str | Path) -> Skill:
-    """Load a single SKILL.md or skill markdown file."""
+    """Load a single SKILL.md or skill markdown file.
+
+    Raises :class:`SkillFormatError`, naming the file, for unreadable front matter.
+    """
     target = Path(path)
-    meta, body = parse_frontmatter(read_source_text(target))
-    return Skill(
-        name=meta.get("name", target.parent.name),
-        description=meta.get("description", ""),
-        body=body,
-        path=target,
-        allowed_tools=_parse_allowed_tools(meta.get("allowed-tools")),
-    )
+    try:
+        return skill_from_text(read_source_text(target), target)
+    except SkillFormatError as exc:
+        raise SkillFormatError(f"skill {target} has invalid front matter ({exc})") from None
 
 
 def discover_skills(*directories: str | Path) -> list[Skill]:
@@ -63,7 +96,11 @@ def discover_skills(*directories: str | Path) -> list[Skill]:
             for path in root.glob(pattern):
                 if not path.is_file():
                     continue
-                skill = load_skill(path)
+                try:
+                    skill = load_skill(path)
+                except SkillFormatError as exc:
+                    logger.warning("%s; skipped", exc)
+                    continue
                 if skill.name in seen:
                     continue
                 seen.add(skill.name)
