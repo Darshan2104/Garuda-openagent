@@ -5,7 +5,11 @@ the agent can no longer finish that way.
 """
 
 import os
+import shutil
+import subprocess
 from pathlib import Path
+
+import pytest
 
 from garuda.core.events import EventType
 from garuda.core.loop import DefaultAgent
@@ -220,6 +224,66 @@ def _alive(pid: int) -> bool:
     except Exception:
         pass
     return True
+
+
+@pytest.mark.skipif(shutil.which("setsid") is None, reason="needs setsid(1)")
+async def test_a_detached_launch_with_flags_is_found_and_swept(tmp_path: Path):
+    """Issue #1015: `setsid` leaves the group, so the pattern is the only handle.
+
+    The pattern used to join the program with its first non-flag argument —
+    `python3 http.server` for `python3 -m http.server` — which matches no real
+    argv. The sweep found nothing, reported "already stopped", and both servers
+    kept running.
+    """
+    script = tmp_path / "srv.py"
+    pidfile = tmp_path / "srv.pid"
+    script.write_text(
+        f"import os, time\n"
+        f"open({str(pidfile)!r}, 'w').write(str(os.getpid()))\n"
+        f"time.sleep(120)\n"
+    )
+    serve_dir = tmp_path / "www"
+    serve_dir.mkdir()
+    # The served directory makes the server's argv unique to this test; the
+    # bracket keeps the waiting shell's own argv from matching its search.
+    server_argv = f"http[.]server 0 --directory {serve_dir}"
+    wait_server = (
+        f"for _ in $(seq 1 200); do pgrep -f '{server_argv}' >/dev/null && break; "
+        f"sleep 0.05; done"
+    )
+    model = ScriptModel(
+        responses=[
+            _bash(f"setsid python3 -u {script} > /dev/null 2>&1 &", call_id="b1"),
+            _bash(
+                f"setsid python3 -m http.server 0 --directory {serve_dir} > /dev/null 2>&1 &",
+                call_id="b2",
+            ),
+            _bash(_await_pidfile(pidfile), call_id="b3"),
+            _bash(wait_server, call_id="b4"),
+            _complete(["true"]),
+        ]
+    )
+    try:
+        result = await DefaultAgent().run(
+            task="Start the servers",
+            model=model,
+            env=LocalEnvironment(workspace_root=tmp_path),
+            tools=default_tools(),
+            config=_config(require_discriminating_evidence=False),
+        )
+        effects = result.metadata["side_effects"]
+        assert pidfile.exists(), "the launch never ran, so the sweep proved nothing"
+        pid = int(pidfile.read_text().strip())
+        assert len(effects["processes_killed"]) == 2, effects
+        assert not effects["processes_surviving"]
+        assert not _alive(pid), f"pid {pid} outlived a run that reported a clean sweep"
+        left = subprocess.run(
+            ["pgrep", "-f", server_argv], capture_output=True, text=True
+        ).stdout.split()
+        assert not left, f"http.server {left} outlived a run that reported a clean sweep"
+    finally:
+        for target in (str(script), server_argv):
+            subprocess.run(["pkill", "-KILL", "-f", target], capture_output=True)
 
 
 async def test_a_launch_whose_argv_does_not_match_the_command_is_still_swept(tmp_path: Path):
