@@ -631,7 +631,11 @@ fastest way to learn the system.
    resumable checked stop `flow.quota_wait`; `flows/checked_quota.py` lets the
    `flow run --check` (or `flow resume`) process wait for the reported reset
    and then continue through the same checked resume path, under the original
-   checks, without a second execution engine.
+   checks, without a second execution engine. A flow with `infra_wait: true`
+   (#1051) stops a step that failed on a network, provider or harness-crash
+   error with the resumable `flow.infra_wait`; `flows/infra_wait.py` bounds the
+   wait from the step's receipts and the same CLI/SDK process waits and resumes
+   (checked or not), without counting the attempt against `retries`.
 
    Scheduler installation is established by reading back the exact managed
    cron entry for the selected private root and checking its owner-only regular

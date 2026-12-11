@@ -596,6 +596,9 @@ def restart_reason(previous: dict, *, how: str = "resume") -> str:
                    if "resets_at" in limit else ""))
     elif code == "flow.quota_wait":
         text = f"attempt {n} paused for a quota wait ({code})"
+    elif code == "flow.infra_wait":
+        text = (f"attempt {n} paused for an infrastructure wait (a network, provider or "
+                f"harness failure; {code})")
     elif code in _PAUSES:
         text = f"attempt {n} {_PAUSES[code]} ({code})"
     else:

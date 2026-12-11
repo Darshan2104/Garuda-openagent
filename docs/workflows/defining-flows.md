@@ -415,7 +415,10 @@ failed (`flow.step_failed`), gave no required artifact
 attempt has its own number and receipt, and a retried attempt's prompt says an
 earlier attempt failed and its edits may already be in the workspace.
 Refusals, `flow.no_edits_changed`, interruptions, `flow.quota_wait` and
-limit stops are never retried.
+limit stops are never retried. With `infra_wait: true` on the flow, an attempt
+that stopped with `flow.infra_wait` (a network, provider or harness-crash
+failure, see [Infrastructure failures](recovery.md#infrastructure-failures-network-provider-harness-exit))
+does not count against `retries`.
 
 `retries` is refused on a parallel group, a reviewed step (use
 `review.max_rounds`) and the terminal reviewer of a reviewed flow. A checked
