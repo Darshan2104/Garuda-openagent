@@ -261,3 +261,70 @@ async def test_compaction_splits_inherited_inputs_and_carries_summary_without_ca
         assert "INHERITED" not in condenser._state
         condenser.reset()
         assert condenser._state == condenser._inherited_state == ""
+
+
+# --- #1093: an unusable incremental summary must not erase the history -------
+
+def _short_turns(n_turns: int) -> list[Message]:
+    # Short messages: nothing is prunable, so condense goes straight to summarize.
+    messages = [Message(role=Role.SYSTEM, content="sys"), Message(role=Role.USER, content="task")]
+    for i in range(n_turns):
+        messages.append(Message(role=Role.ASSISTANT, content=f"Step {i}: looked at file_{i}.py"))
+        messages.append(Message(role=Role.USER, content=f"ok {i}"))
+    return messages
+
+
+async def _condense_with(response, prior_state: str = ""):
+    from garuda.context.condenser import _SUMMARY_HEADER, CondenserContext
+
+    condenser = MicrocompactCondenser()
+    condenser._state = prior_state
+    messages = _short_turns(15)
+    cx = CondenserContext(
+        messages=messages, model=ScriptModel([response]), task="task", used_tokens=970,
+        max_context_tokens=1000, proactive_threshold=100, keep_recent_turns=3,
+        enable_three_step_summary=True,
+    )
+    rebuilt = await condenser.condense(cx)
+    assert condenser.last_outcome.action == "summarize"
+    assert len(rebuilt) < len(messages)
+    [summary] = [m for m in rebuilt if m.content.startswith(_SUMMARY_HEADER)]
+    return condenser, messages, summary.content[len(_SUMMARY_HEADER) + 1:]
+
+
+async def test_microcompact_truncated_first_summary_falls_back_to_compact_summary():
+    from garuda.context.condenser import compact_summary
+    from garuda.model.protocol import ModelResponse
+
+    condenser, messages, body = await _condense_with(
+        ModelResponse(content="## Key findings\nPartial", tool_calls=[], raw={"finish_reason": "length"}))
+    assert body.strip()
+    assert body == compact_summary(messages)
+    assert "Step 0" in body
+    assert condenser._state == ""
+
+
+async def test_microcompact_empty_first_summary_falls_back_to_compact_summary():
+    from garuda.context.condenser import compact_summary
+    from garuda.model.protocol import ModelResponse
+
+    condenser, messages, body = await _condense_with(ModelResponse(content="", tool_calls=[]))
+    assert body.strip()
+    assert body == compact_summary(messages)
+    assert "Step 0" in body
+    assert condenser._state == ""
+
+
+async def test_microcompact_truncated_later_summary_keeps_prior_state():
+    from garuda.context.condenser import compact_summary
+    from garuda.model.protocol import ModelResponse
+
+    prior = "## Key findings\nPRIOR FACT"
+    condenser, messages, body = await _condense_with(
+        ModelResponse(content="## Key findings\nPartial", tool_calls=[], raw={"finish_reason": "length"}),
+        prior_state=prior,
+    )
+    assert condenser._state == prior
+    assert body.startswith(prior)
+    assert compact_summary(messages) in body
+    assert "Partial" not in body

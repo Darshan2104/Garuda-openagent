@@ -88,7 +88,7 @@ For a shell command in `smart` mode, `check_command` runs these checks in order.
 2. **Deny patterns.** Your `bash_rules.deny` regexes, then the built-in ones: recursive forced `rm` of root in any flag spelling, `mkfs.`, `dd` writing to a `/dev/` target, and the classic fork bomb.
 3. **Uncertainty.** If step 1 could not tokenise the command, stop at ask. An allow prefix cannot override uncertainty.
 4. **Allow prefixes.** If the command starts with one of your `allow_prefixes` and the rest is plain arguments, allow. A tail with `;`, `|`, `&`, a redirect, `$(` or a backtick does not count, so `git status && curl … | sh` falls through.
-5. **Ask patterns.** Your `bash_rules.ask` regexes, then the built-in ones: any recursive `rm`, `dd` reading from `/dev/`, `sudo`, `chmod`, `chown`, and piping `curl` or `wget` into a shell or Python.
+5. **Ask patterns.** Your `bash_rules.ask` regexes, then the built-in ones: any recursive `rm` (wherever the flag sits, so `rm ./build -r` asks too), `dd` reading from `/dev/`, `sudo`, `chmod`, `chown`, and running a `curl` or `wget` download with a shell or Python: piped in (even by path, such as `| /bin/sh`, or behind `sudo`, `env`, `command`, `exec` or `nohup`) or fed through `<(…)`, `$(…)` or backticks (`bash <(curl …)`).
 6. **Default.** Allow.
 
 Because deny runs before allow prefixes, a deny pattern cannot be bypassed by a prefix.
