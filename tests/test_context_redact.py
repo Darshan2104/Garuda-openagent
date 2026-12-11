@@ -470,6 +470,67 @@ def test_rejected_match_keeps_the_rest_of_the_line():
     assert [f.kind for f in findings] == ["credential"]
 
 
+def test_credential_value_with_equals_fully_redacted():
+    """`=` inside an unquoted value is part of the secret (#1094)."""
+    for text in ("DB_PASSWORD=Xy7=Qr9tLmN2pQ", "api_key=Qr9tLmN2pQ==", "token=FAKEab12=Qr9tLmN2pQ"):
+        cleaned, findings = redact_text(text)
+        assert cleaned == "[REDACTED:credential]"
+        assert [f.kind for f in findings] == ["credential"]
+    # A query string's next `=` starts a new pair.
+    assert redact_text("pwd=Secret123x&user=me")[0] == "[REDACTED:credential]=me"
+
+
+def test_credential_value_with_semicolon_or_comma_fully_redacted():
+    """A `,`/`;` tail is redacted unless it starts a new `key=` pair (#1094)."""
+    assert redact_text("client_secret=abc;def1234567")[0] == "[REDACTED:credential]"
+    assert redact_text("api_key=Ab3xYz,Qw7RtY9uIo")[0] == "[REDACTED:credential]"
+    assert redact_text("a=1;client_secret=abc;b=2")[0] == "a=1;[REDACTED:credential];b=2"
+    assert redact_text("api_key=Ab3xYz,region=us")[0] == "[REDACTED:credential],region=us"
+    assert redact_text("token=FAKEab12cd; next")[0] == "[REDACTED:credential]; next"
+
+
+def test_strong_word_multiword_password_redacted():
+    """A `password:` value may be a passphrase: redact to the end of the line (#1094)."""
+    cleaned, findings = redact_text("password: correct horse battery staple")
+    assert cleaned == "[REDACTED:credential]"
+    assert [f.kind for f in findings] == ["credential"]
+    text = "  DB_PASSWORD: correct horse battery\n  user: app"
+    assert redact_text(text)[0] == "  [REDACTED:credential]\n  user: app"
+    # Other strong words stay single-token, so a command after them survives (#483).
+    assert redact_text("OPENAI_API_KEY: opaque-key pytest x")[0] == "[REDACTED:credential] pytest x"
+    for text in ("password: str", "tests pass: 3 passed", "PWD=/home/me", 'password=os.environ["X"]'):
+        assert redact_text(text) == (text, [])
+
+
+@pytest.mark.parametrize("flag", ["-u ", "--user ", "--user="])
+def test_curl_user_password_redacted(flag):
+    """`curl -u user:pass` keeps the user and redacts the password (#1094)."""
+    cleaned, findings = redact_text(f"curl {flag}admin:Sup3rS3cretPw https://api.example.com")
+    assert cleaned == f"curl {flag}admin:[REDACTED:basic-auth] https://api.example.com"
+    assert [f.kind for f in findings] == ["basic-auth"]
+    assert redact_text(cleaned) == (cleaned, [])
+
+
+@pytest.mark.parametrize("text", [
+    "docker run -u 1000:1000 img",
+    "mysql -u root -p",
+    "git push -u origin HEAD:refs/for/main",
+    "docker run --user $(id -u):$(id -g) img",
+    'curl -u "$API_USER:$API_PASS" https://api.example.com',
+])
+def test_user_flag_without_a_literal_password_is_left_alone(text):
+    assert redact_text(text) == (text, [])
+
+
+@pytest.mark.parametrize("text", [
+    "DB_PASSWORD=Xy7=Qr9tLmN2pQ", "client_secret=abc;def1234567",
+    "password: correct horse battery staple", "curl -u admin:Sup3rS3cretPw https://x",
+])
+def test_full_value_redaction_is_stable_when_redacted_again(text):
+    once, _ = redact_text(text)
+    assert redact_text(once) == (once, [])
+
+
 def test_redacted_text_is_stable_when_redacted_again():
     """Briefs re-redact stored artifacts (#816): a second pass changes nothing."""
     once, _ = redact_text("password=hunter2 and tests pass: 3 passed")

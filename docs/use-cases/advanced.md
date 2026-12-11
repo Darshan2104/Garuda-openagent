@@ -187,7 +187,10 @@ Generated context carries redacted evidence: a check such as
 `[REDACTED:credential] pytest tests/test_login.py` in `current-task.md` and
 `handoff.md`. Failure summaries receive the same treatment, including
 `AWS_SECRET_ACCESS_KEY`/`HF_TOKEN` assignments and standalone `hf_`/`sk-ant-`
-tokens. A redaction note records the transformation. Unknown secret formats can
+tokens. An unquoted value is redacted whole, including `=`, `,` or `;` inside
+it (`DB_PASSWORD=Xy7=Qr9t`), a `password:` value up to the end of its line,
+and the password in `curl -u user:password` (the user name stays). A redaction
+note records the transformation. Unknown secret formats can
 still escape pattern matching; keep credentials out of commands and evidence.
 
 ## Recover or take back a session
