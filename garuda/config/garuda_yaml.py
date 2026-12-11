@@ -137,6 +137,12 @@ def _mapping(value, path, allowed: tuple[str, ...]) -> dict:
     return value
 
 
+def _named(data: dict, key: str) -> dict:
+    """A section whose keys are names the user chooses, so any name is allowed."""
+    value = data[key]
+    return _mapping(value, key, tuple(value) if isinstance(value, dict) else ())
+
+
 def _str(value, path) -> str:
     if not isinstance(value, str) or not value.strip():
         _fail(path, "must be a non-empty string")
@@ -744,14 +750,14 @@ def parse(data: Any, *, source: str = "") -> dict:
         defaults = _mapping(data["defaults"], "defaults", ("role",))
         out["defaults"] = {"role": _name(defaults.get("role"), "defaults.role")} if defaults else {}
     if "harnesses" in data:
-        harnesses = _mapping(data["harnesses"], "harnesses", tuple(data["harnesses"] or ()))
+        harnesses = _named(data, "harnesses")
         out["harnesses"] = {_name(k, f"harnesses.{k}"): _harness(v, f"harnesses.{k}")
                             for k, v in harnesses.items()}
     if "roles" in data:
-        roles = _mapping(data["roles"], "roles", tuple(data["roles"] or ()))
+        roles = _named(data, "roles")
         out["roles"] = {_name(k, f"roles.{k}"): _role(v, f"roles.{k}") for k, v in roles.items()}
     if "flows" in data:
-        flows = _mapping(data["flows"], "flows", tuple(data["flows"] or ()))
+        flows = _named(data, "flows")
         out["flows"] = {_name(k, f"flows.{k}"): _flow(v, f"flows.{k}") for k, v in flows.items()}
     if "checks" in data:
         if not isinstance(data["checks"], list):
@@ -858,6 +864,8 @@ def load_file(path: Path) -> dict | None:
         return None
     except OSError as exc:
         _fail("", f"{path} is unreadable: {exc}")
+    except UnicodeDecodeError:
+        _fail("", f"{path} is not UTF-8")
     try:
         return load_text(text, source=str(path))
     except GarudaConfigError as exc:
