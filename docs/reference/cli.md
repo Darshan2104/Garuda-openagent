@@ -685,7 +685,7 @@ Exit: `0` every sink worked, `1` a sink failed, `2` `notify` is not set or inval
 `garuda recovery` continues eligible sequential CLI flows after a Codex or
 Claude Code usage limit resets, even when the original process has exited. It
 enrolls only flows started after it was enabled; dashboard, checked,
-parallel, delegate and retrying flows report an explicit `unsupported` state. Every subcommand
+parallel, delegate, retrying and branching flows report an explicit `unsupported` state. Every subcommand
 accepts `--root PATH`, which selects the private store for that invocation
 only. To move the store for enrollment too, export `GARUDA_RECOVERY_ROOT`
 before enabling recovery and before starting flows. `status`, `tick` and

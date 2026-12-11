@@ -96,7 +96,15 @@ with a measure line under each. For a stopped flow it prints
 `stopped at step STEP: CODE: MESSAGE`; when a step failed it adds the step
 session's own `cause:` (for example a harness's `harness.limit_reached`).
 `garuda sessions` lists one session per step attempt, and
-`garuda sessions show ID` prints a step's full record.
+`garuda sessions show ID` prints a step's full record. A flow that
+[branches on step results](defining-flows.md#branch-on-a-step-result) adds a
+`path:` line with the steps it took and its hop counts, for example
+`path: build#1 -done-> check#1 -flow.step_failed-> fix#1 -done-> check#2 -done-> end (hops: check 1, fix 1)`.
+An attempt that stopped the flow reads
+`check#2 -flow.step_failed-> stopped (flow.max_hops_reached);`, followed by
+`next: check#3`, the attempt `garuda flow resume` runs.
+`garuda flow run` and `garuda flow resume` print the same line as
+`[garuda] path: ...` after the step lines, which list attempts by step.
 
 ### Delegate steps in flow show
 
@@ -184,6 +192,10 @@ in. It never runs a finished step again: the step that stopped runs again as a
 new attempt, from the workspace as that attempt left it, and the flow goes on.
 A checked flow resumes under its original checks. It prints the same lines as
 `flow run`, marking earlier attempts `(earlier run)`, and exits the same way.
+
+A branching flow resumes where its record says it is, with the same hop
+counts: an attempt that already settled is never run again, and after
+`flow.max_hops_reached` the stopped step runs once more.
 
 A delegate step resumes from its records: the new attempt reuses the lead
 turns and workers the latest earlier attempt settled, when the step, task,

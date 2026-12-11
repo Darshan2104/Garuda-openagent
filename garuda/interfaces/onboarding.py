@@ -111,7 +111,11 @@ def _global_settings_diagnostics() -> list[Diagnostic]:
     from garuda.flows.notify import parse_notify_settings
 
     check("notify", lambda: parse_notify_settings(settings.get("notify")))
-    check("flows", lambda: keep_awake.parse_settings(settings.get(keep_awake.SETTINGS_KEY)))
+    from garuda.flows.branching import parse_flows_settings
+
+    # One ``flows`` entry, two readers: each validates its own key and accepts the other's.
+    flows = settings.get(keep_awake.SETTINGS_KEY)
+    check("flows", lambda: (parse_flows_settings(flows), keep_awake.parse_settings(flows)))
     check("harnesses", lambda: managed_harnesses.parse_settings(
         settings.get(managed_harnesses.SETTINGS_KEY)))
     check("runtime", lambda: tree_cleanup.parse_settings(settings.get(tree_cleanup.SETTINGS_KEY)))

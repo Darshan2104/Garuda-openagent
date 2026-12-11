@@ -262,6 +262,8 @@ may not be shorter than the flow's `silence_min`).
 | `flows.<name>.steps[].outputs` | list of strings | none | `plan`, `patch`, `review`, `findings`, `notes`, `summary` | Artifacts the step must end its reply with; a missing or malformed block gets one repair turn on ACP steps. |
 | `flows.<name>.steps[].prompt` | string | none | 1 to 4,000 characters after stripping; no line starting with `[garuda]`, no `fence=`, no control characters but newlines and tabs | This step's own instructions, sent after the task and the step's `[garuda]` role line as operator text (not fenced), on every attempt, review round, resume and long-step rotation, on ACP and native roles. Refused on a parallel group. The terminal reviewer may set one; its review packet is unchanged. Receipts record its size and digest as the `step_prompt` part of `measure.prompt.parts`. |
 | `flows.<name>.steps[].retries` | integer | 0 | 0 to 10 | Extra attempts for a plain step that failed or gave no usable output. Refused on a parallel group, a reviewed step and the terminal reviewer of a reviewed flow; checked flows refuse a flow that sets it (`flow.retries_unsupported`). |
+| `flows.<name>.steps[].on_result` | mapping | none | `done`, `flow.step_failed`, `flow.output_missing`, `flow.artifact_malformed`, `flow.artifact_too_large` to a step id of this flow | The step to run next for that result of this step's attempt ([Branch on a step result](../workflows/defining-flows.md#branch-on-a-step-result)). Needs [`flows.branching`](#flowsbranching-in-settingsyaml) on, else the flow is refused before it starts (`flow.branching_disabled`). Refused at load: an unknown result or target, a route to the step itself or to the terminal reviewer, a loop without `max_hops`, a graph that cannot reach the end, on a reviewed step, the terminal reviewer, a parallel group or a delegate step, with `retries`, and in a flow with a parallel group or a delegate step, or with a sign-off step (`config.branching_signoff_unsupported`). Checked, dashboard and quota-recovered runs refuse it (`flow.branching_unsupported`). Stored only when written, so other flows keep their digest. |
+| `flows.<name>.steps[].max_hops` | integer | none | 1 to 10 | How many times this step's `on_result` routes may be taken in one flow; one more stops the flow with `flow.max_hops_reached` (resumable). Every loop must pass through a step that sets it. Refused without `on_result`. |
 | `flows.<name>.steps[].review` | mapping | none | `by`, `max_rounds`, `independent`, `gate`, `verify_reported_model` | Has the flow's last step review this step and send it back with findings. |
 | `flows.<name>.steps[].review.by` | name | required when `review` is set | the role of the flow's last step | The terminal reviewer. It must not be the step's own role, and the last step must output `review`. |
 | `flows.<name>.steps[].review.max_rounds` | integer | 1 | 0 to 10 | Extra review rounds: at most `max_rounds + 1` coder and reviewer rounds. |
@@ -569,6 +571,31 @@ notify:
 - An invalid entry is reported by `garuda doctor` as `settings.invalid`; a flow
   treats it as off (with a warning) and is never stopped by it.
 
+## flows.branching (in settings.yaml)
+
+Lets a flow step route on its result. It is off by default and is read only
+from the global settings file (`~/.agent/settings.yaml`, or
+`GARUDA_GLOBAL_SETTINGS`); with no entry, flows behave exactly as before. This
+is not the `flows:` map of flow definitions in `garuda.yaml`; a `flows` key in
+a project's `settings.yaml` is not read.
+
+```yaml
+# ~/.agent/settings.yaml
+flows:
+  branching: true
+```
+
+| Key | Meaning |
+|---|---|
+| `flows.branching` | `true` lets a flow step route on its result with `on_result` and `max_hops` ([Branch on a step result](../workflows/defining-flows.md#branch-on-a-step-result)). Default `false`: a flow that uses `on_result` is refused before it starts with `flow.branching_disabled`. |
+
+- `branching` and [`keep_awake`](#flowskeep_awake-in-settingsyaml) are the only
+  keys under `flows`; they can be set together. Any other key, or a value that
+  is not `true` or `false`, is reported by `garuda doctor` as
+  `settings.invalid`; a flow treats it as off (with a warning).
+- `garuda.yaml` still parses and checks `on_result` with the setting off, so a
+  branching flow never breaks the rest of the file.
+
 ## flows.keep_awake (in settings.yaml)
 
 Keeps the machine from sleeping while a flow runs. It is off by default and is
@@ -586,11 +613,12 @@ flows:
 |---|---|
 | `flows.keep_awake` | `true` or `false` (default `false`). When `true`, a flow holds a sleep inhibitor: `caffeinate -i -w PID` on macOS, `systemd-inhibit` on Linux. When the tool is missing, Garuda prints one info line and the flow runs normally. |
 
-- Other features may read their own keys under the same `flows` entry; each
-  checks only its own value, so setting them together never makes
-  `keep_awake` invalid. A key no feature reads, or a `keep_awake` that is not
-  `true`/`false`, is reported by `garuda doctor` as `settings.invalid`. A flow
-  treats an invalid value as off and never fails because of it.
+- `keep_awake` and [`branching`](#flowsbranching-in-settingsyaml) are the
+  keys read under `flows`; they can be set together. Each feature checks only
+  its own value, so setting them together never makes either invalid. A key no
+  feature reads, or a value that is not `true`/`false`, is reported by
+  `garuda doctor` as `settings.invalid`. A flow treats an invalid value as off
+  and never fails because of it.
 - `infra_wait` is not a key here: it is set per flow in `garuda.yaml`
   (`flows.<name>.infra_wait`), and under this `flows` entry it is reported as
   unknown.

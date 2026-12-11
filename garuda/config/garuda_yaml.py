@@ -15,6 +15,9 @@ key anywhere is rejected.
 keys and out-of-range limits with the value's full path (``roles.coder.effort``),
 and enforces the v1 bounds: 32 steps per flow, 16 parallel reviewers, 10 coder
 retries, 100 consults per root task. A flow step cannot be a flow.
+A step's ``on_result`` routes (#1054) name earlier or later step ids and
+``max_hops`` is 1-10; the branch graph is validated here, and running it needs
+the global ``flows.branching`` setting (:mod:`garuda.flows.branching`).
 ``write_policy: no-edits`` is its own field, never a permission mode, and a
 parallel group cannot be ``no-edits``. A step is a ``role``, a ``parallel``
 group or a ``delegate`` step (lead and worker roles, an optional citer role,
@@ -62,6 +65,7 @@ from typing import Any
 
 from garuda.config_sources import read_source_text
 from garuda.consult.limits import DEFAULTS as CONSULT_DEFAULTS
+from garuda.flows.branching import MAX_HOPS
 from garuda.model.config import ConfigError
 
 VERSION = 1
@@ -354,7 +358,7 @@ def _step(value, path) -> dict:
         _fail(f"{path}.flow", "a step cannot be a flow (nested flows are not supported)")
     data = _mapping(value, path, ("id", "role", "parallel", "delegate", "signoff", "write_policy",
                                   "inputs", "outputs", "retries", "review", "limits", "long_run",
-                                  "prompt"))
+                                  "prompt", "on_result", "max_hops"))
     out: dict[str, Any] = {}
     if "id" in data:
         out["id"] = _name(data["id"], f"{path}.id")
@@ -387,6 +391,17 @@ def _step(value, path) -> dict:
         out["outputs"] = _artifacts(data["outputs"], f"{path}.outputs")
     if "retries" in data:
         out["retries"] = _int(data["retries"], f"{path}.retries", 0, MAX_RETRIES)
+    if "on_result" in data:
+        # Only when written, so a flow without it keeps its definition digest (#1054).
+        if "parallel" in out:
+            _fail(f"{path}.on_result", "a parallel group cannot route")
+        routes = data["on_result"]
+        if not isinstance(routes, dict) or not routes:
+            _fail(f"{path}.on_result", "must be a non-empty mapping of result to step id")
+        out["on_result"] = {_str(k, f"{path}.on_result"): _name(v, f"{path}.on_result.{k}")
+                            for k, v in routes.items()}
+    if "max_hops" in data:
+        out["max_hops"] = _int(data["max_hops"], f"{path}.max_hops", 1, MAX_HOPS)
     if "limits" in data:
         out["limits"] = _limits(data["limits"], f"{path}.limits")
     if "long_run" in data:
@@ -432,9 +447,9 @@ def _delegate_step(data: dict, out: dict, path: str) -> dict:
     one keeps its digest).
     ``outputs`` defaults to ``[notes, summary]`` and may only drop ``notes``;
     ``inputs``, ``prompt`` and ``limits`` are allowed; ``write_policy``,
-    ``review``, ``retries`` and ``long_run`` are refused.
+    ``review``, ``retries``, ``long_run``, ``on_result`` and ``max_hops`` are refused.
     """
-    for key in ("write_policy", "review", "retries", "long_run"):
+    for key in ("write_policy", "review", "retries", "long_run", "on_result", "max_hops"):
         if key in data:
             _fail(f"{path}.{key}", f"a delegate step cannot set {key}")
     spec = _mapping(data["delegate"], f"{path}.delegate",
@@ -753,6 +768,14 @@ def validate_flow_retries(steps: list[dict], *, path: str) -> None:
                   "the terminal reviewer of a reviewed flow runs once per review round")
 
 
+def validate_flow_branches(steps: list[dict], *, path: str) -> None:
+    """``on_result`` and ``max_hops`` (#1054): known results and targets, no
+    undeclared loop, and a graph that can always finish. A no-op without them."""
+    from garuda.flows.branching import validate
+
+    validate(steps, path=path, fail=_fail)
+
+
 def _flow(value, path) -> dict:
     data = _mapping(value, path, ("steps", "description", "limits", "long_run", "isolation",
                                   "infra_wait"))
@@ -767,6 +790,7 @@ def _flow(value, path) -> dict:
     validate_flow_inputs(steps, path=steps_path)
     validate_flow_reviews(steps, path=steps_path)
     validate_flow_retries(steps, path=steps_path)
+    validate_flow_branches(steps, path=steps_path)
     validate_flow_signoffs(steps, path=steps_path)
     if "limits" in data:
         out["limits"] = _limits(data["limits"], f"{path}.limits")

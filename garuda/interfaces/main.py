@@ -2481,6 +2481,10 @@ def run_flow(args) -> int:
             print(line)
         for line in _reported_model_lines(meta):
             print(line)
+        from garuda.flows.branching import path_line
+
+        if (branch_path := path_line(meta.get("flow_branch"))) is not None:
+            print(branch_path)  # the steps a branching flow took (#1054)
         from garuda.consult import view as consult_view
         from garuda.flows import measure
 
@@ -2615,6 +2619,15 @@ def run_flow(args) -> int:
     if review:
         print(f"[garuda] {review['status']} after {review['rounds']} round(s) "
               "(a review, not verification)")
+    from garuda.flows.branching import path_line
+
+    # A branching flow's receipts print by step; the path says the order they ran in (#1054).
+    try:
+        branch_path = path_line(store.load_meta(result.flow_session).get("flow_branch"))
+    except (OSError, ValueError):
+        branch_path = None  # cosmetic: `garuda flow show` prints it too
+    if branch_path:
+        print("[garuda] " + branch_path.strip())
     if outcome.state:
         verification = outcome.state.get("verification") or {"status": "unavailable"}
         authority = f" ({verification['authority']})" if verification.get("authority") else ""
