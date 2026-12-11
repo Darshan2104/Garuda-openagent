@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 
 import pytest
 
@@ -20,7 +21,7 @@ from garuda.sdk import (
     Flows,
     WorkspaceMissing,
 )
-from tests.test_flow_started_line import _cli, unchecked  # noqa: F401  (fixture)
+from tests.test_flow_started_line import LAUNCH, _cli, unchecked  # noqa: F401  (fixture)
 from tests.test_flows import repo  # noqa: F401  (fixture)
 
 
@@ -317,3 +318,19 @@ async def test_a_start_cancelled_before_admission_runs_no_step(repo, unchecked, 
     # The workspace lease is free: the next flow on the same repo is admitted.
     result = await (await Flows(repo).start("pb", "ship it")).wait()
     assert result.completed and launched == ["plan", "build"]
+
+
+def test_a_worktree_flow_writes_nothing_to_the_hosts_terminal(repo, unchecked,  # noqa: F811
+                                                             monkeypatch, capsys):
+    # A host that never configured logging: with no root handler, the stdlib
+    # last-resort handler writes WARNING records to stderr (#1100).
+    monkeypatch.setattr(logging.getLogger(), "handlers", [])
+    assert not logging.getLogger("garuda").handlers
+    result = asyncio.run(Flows(repo).run("pb", "ship it", isolation="worktree"))
+    assert result.completed
+    assert result.workspace and result.workspace != str(repo)  # it ran in a worktree
+    out, err = capsys.readouterr()
+    err = "".join(line for line in err.splitlines(keepends=True)
+                  if line.strip() != LAUNCH)  # the fake launcher's own marker
+    assert "works in worktree" not in out + err
+    assert (out, err) == ("", "")

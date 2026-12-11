@@ -81,7 +81,7 @@ def choose_workspace(store, workspace, session_id, isolation="shared", workspace
     plan = prepare_workspace(workspace, session_id, isolation)
     if plan.isolation == "shared":
         return workspace, None
-    logger.warning(
+    logger.info(
         "Session %s works in worktree %s on branch %s%s", session_id, plan.path, plan.branch,
         "; uncommitted changes in the source checkout were not carried over"
         if plan.dirty_source else "",
