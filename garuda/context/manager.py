@@ -219,6 +219,36 @@ def _history_size(messages: list[Message]) -> int:
     return total
 
 
+def _keep_condenser_summaries(
+    original: list[Message], condensed: list[Message], windowed: list[Message]
+) -> list[Message]:
+    """Put back the summaries a window pass dropped from a condenser's result.
+
+    The window pass keeps only system, task and the recent turns, so a summary the
+    condenser wrote (a USER message between the task and the recent window) is lost
+    with the turns it describes. When the condenser wrote one, it and the inherited
+    compaction summaries it carried are re-inserted after the task, in order. When
+    it only pruned, nothing new exists and the window result is returned unchanged.
+    """
+    from garuda.core.session_fork import INHERITED_CONTEXT_KEY
+
+    old_ids = {id(m) for m in original}
+    kept_ids = {id(m) for m in windowed}
+    candidates = [m for m in condensed if m.role == Role.USER and id(m) not in kept_ids]
+    if not any(id(m) not in old_ids for m in candidates):
+        return windowed
+
+    def inherited_summary(message: Message) -> bool:
+        tag = message.metadata.get(INHERITED_CONTEXT_KEY)
+        return isinstance(tag, dict) and tag.get("derived_from") == "compaction_summary"
+
+    keep = [m for m in candidates if id(m) not in old_ids or inherited_summary(m)]
+    task_at = next((i for i, m in enumerate(windowed) if m.role == Role.USER), None)
+    if task_at is None:
+        task_at = 0 if windowed and windowed[0].role == Role.SYSTEM else -1
+    return windowed[: task_at + 1] + keep + windowed[task_at + 1 :]
+
+
 def local_request_estimate(messages: list[Message], tools: list[dict] | None) -> int:
     """Our own estimate of a whole request, independent of the model's tokenizer.
 
@@ -955,9 +985,14 @@ class ContextManager:
         # pruned, which shrinks content but can leave the prompt still too long, and
         # there is exactly one retry to get under the limit. Dropped messages are
         # archived to the buffer by _archive_dropped, so they stay retrievable.
+        # A summary the condenser just wrote is kept ahead of the reduced window:
+        # it is the only description of the turns being dropped, and it was paid for.
+        condensed = new_messages
         cx.keep_recent_turns = max(1, self._keep_recent_turns // 2)
         dropped = await RecentWindowCondenser(trigger_fraction=0.0).condense(cx)
         if dropped is not None:
+            if condensed is not None:
+                dropped = _keep_condenser_summaries(self._messages, condensed, dropped)
             new_messages = dropped
         if new_messages is None:
             return False
