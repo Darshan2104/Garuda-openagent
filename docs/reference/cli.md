@@ -828,7 +828,8 @@ garuda config trust
 ### `garuda config migrate`
 
 Preview or write the user `garuda.yaml` that carries `settings.yaml`'s runtimes
-and capacity. It never removes anything from `settings.yaml`.
+and capacity. It never removes anything from `settings.yaml`. An unreadable
+`settings.yaml` is refused as `config.invalid` (exit 2) and nothing is written.
 
 ```bash
 garuda config migrate --write

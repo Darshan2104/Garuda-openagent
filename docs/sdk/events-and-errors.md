@@ -124,7 +124,7 @@ Each has a `code` attribute matching the CLI's refusal code.
 | `FlowRefused` | the CLI's (`flow.unknown`, `flow.missing_roles`, `task.missing`, …) | `RuntimeError` | `Flows.start`, `run` or `resume` is refused before a step runs | Read `code`; see [Run workflows from Python](workflows.md#errors) |
 | `FlowConfigInvalid` | `config.invalid`, `config.not_project_file`, … | `FlowRefused` | The layered `garuda.yaml` is invalid | Fix the file; `garuda config check` names the value |
 | `FlowNotFound` | `flow.session_not_found`, `flow.not_a_flow` | `FlowRefused` | `Flows.get`, `trajectory` or `resume` names no flow in the project | `Flows.list_flows()` shows ids |
-| `FlowNotResumable` | `flow.already_completed`, `flow.stop_not_resumable` | `FlowRefused` | `Flows.resume` of a completed flow or an unresumable stop | Start a new flow |
+| `FlowNotResumable` | `flow.already_completed`, `flow.stop_not_resumable`, `flow.quarantined`, `flow.interrupted_unsettled` | `FlowRefused` | `Flows.resume` of a completed flow, an unresumable stop, or a flow whose launched step never settled (cancelled or killed mid-step) | Start a new flow. Other `resume` refusals (`flow.resume_quota_wait`, `flow.recovery_required`, `flow.operation_managed`) stay plain `FlowRefused`: act or wait, then resume again |
 
 ```python
 import asyncio

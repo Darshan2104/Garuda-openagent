@@ -90,7 +90,7 @@ Each command then runs through `docker exec ... bash -lc`, wrapped in `timeout -
 
 `remote` does the same against the daemon in `DOCKER_HOST` (`garuda/workspace/remote.py`). The bind mount then refers to a path on the remote host, so Garuda cannot compute a local diff of what changed.
 
-`container` (`garuda/workspace/attached.py`) attaches to a running container: a dev container, a CI service, a task container. All tools, file tools included, go through `docker exec` as the container's own user, so files keep their owner and mode. Garuda never creates, stops or removes an attached container.
+`container` (`garuda/workspace/attached.py`) attaches to a running container: a dev container, a CI service, a task container. All tools, file tools included, go through `docker exec` as the container's own user, so files keep their owner and mode. Garuda never creates, stops or removes an attached container. A relative `cwd` for `bash` resolves against the attach workdir (`--container-workdir`, else the image `WORKDIR`), the same root the file tools use.
 
 ### Executors outside the process tree
 

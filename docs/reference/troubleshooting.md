@@ -32,6 +32,13 @@ the fix. If you only have a code, search this page for it, or jump to
     unless another check fails. Invalid global settings prevent harness probes;
     configured hooks are never executed by this settings check.
 
+    Outside `garuda doctor`, a `settings.yaml` that is not valid YAML or not a
+    mapping is refused by `garuda run`, `garuda init` and `garuda runtime`
+    (`runtime selection refused`, exit 2) and by `garuda config migrate`
+    (`config.invalid: settings.yaml`, exit 2, nothing written). Read-only
+    commands such as `garuda agent list` ignore the file and print one
+    `Ignoring global agent settings ...` warning naming it.
+
 ??? question "`harness.logged_out` when I run a role or `--runtime`"
 
     The harness's own login check (for Codex, `codex login status`) says you

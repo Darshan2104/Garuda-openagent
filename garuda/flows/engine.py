@@ -2442,7 +2442,8 @@ class FlowRunner:
         except rv.IdentityUnresolved as exc:
             configured, identity_error = set(), str(exc)
         shared = mine in configured or mine in launched or mine in consulted
-        reported = self._reported_models(reviewer_receipt, attempts, spec)
+        # Called unbound by stub runners too, so it needs only the store (#1049).
+        reported = FlowRunner._reported_models(self.store, reviewer_receipt, attempts, spec)
         if reported["matched"] and reported["verify"]:
             shared = True
 
@@ -2460,7 +2461,8 @@ class FlowRunner:
                              "launched": ordered(launched), "consulted": ordered(consulted)},
                 "consults": len(consults), "reported": reported}
 
-    def _reported_models(self, reviewer_receipt: dict, attempts: list[dict], spec: dict) -> dict:
+    @staticmethod
+    def _reported_models(store, reviewer_receipt: dict, attempts: list[dict], spec: dict) -> dict:
         """What the harnesses reported running, compared across the review (#1049).
 
         Facts are always recorded; only ``review.verify_reported_model`` lets a
@@ -2470,7 +2472,7 @@ class FlowRunner:
 
         def side(receipt: dict) -> dict:
             plan = receipt.get("role_plan") or {}
-            models = rv.reported_models(self.store, receipt.get("session_id"))
+            models = rv.reported_models(store, receipt.get("session_id"))
             configured = plan.get("model_id")
             return {"session_id": receipt.get("session_id"), "runtime": plan.get("runtime_id"),
                     "configured": configured, "reported": models or "unknown",
