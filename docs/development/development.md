@@ -26,6 +26,44 @@ inherited override:
 pytest tests/test_store_isolation.py -q -p no:cacheprovider
 ```
 
+## Guarantee tests and planted bugs
+
+A test that shows a guarantee holds on healthy code says nothing about whether
+it would notice the guarantee breaking. The rule: **a new guarantee test comes
+with its planted-bug run.** `tests/planted_bugs.py` runs a scenario twice, once
+as is (it must pass) and once with a named fault switched on (it must fail with
+an assertion matching the fault's expected text, normally the stop code):
+
+```python
+from tests.planted_bugs import Fault, assert_catches
+
+def _guard_sees_nothing(mp):
+    mp.setattr(no_edits.NoEditsGuard, "check", lambda self: no_edits.GuardResult())
+
+def test_a_read_only_step_that_changes_the_workspace(tmp_path):
+    assert_catches(_read_only_writes, Fault("guard-sees-nothing", _guard_sees_nothing,
+                                            r"stopped with None"), tmp_path)
+```
+
+A scenario takes a fresh directory (sync or async) and builds its own
+workspace there; it selects its own session or flow by workspace or returned id,
+because both runs share one test store. It puts the observed value in each
+assertion message. A planted run that still passes is reported as a failing
+test ("was not caught"); one that fails for another reason, or crashes, is a
+failure or error too. Faults are `pytest.MonkeyPatch` switches inside tests,
+undone after the run; no fault switch ships in `garuda/` or in the fake ACP
+agent.
+
+`tests/test_planted_bugs.py` covers an approval bound to a stale candidate
+(`flow.review_stale_candidate`), a read-only step that changes the workspace
+(`flow.no_edits_changed`), a stale workspace-bound artifact (`flow.input_stale`),
+a confined no-edits denial answered as an allow (on the fake ACP agent), and a
+reviewer that sees coder free text.
+
+Deferred: planted-bug runs for the older guarantee tests beyond these five; a CI
+check that enforces the rule (it is a review rule for now); fault profiles in
+the fake ACP agent; a pytest marker or plugin form of the helper.
+
 ## Owned ACP Docker lifecycle checks
 
 On Linux with a reachable Docker daemon, build the stdlib-only protocol fixture

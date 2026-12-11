@@ -33,11 +33,22 @@ def _isolated_leases(tmp_path, monkeypatch):
 
 
 class _Process:
+    """A finished (or, with ``hang``, never-finishing) `docker exec` client.
+
+    Its pipes hold ``out``/``err``; a hung one keeps them open until killed.
+    """
+
     def __init__(self, code: int, out: str = "", err: str = "", *, hang: bool = False):
         self.returncode = code
         self._out, self._err = out.encode(), err.encode()
         self._hang = hang
         self.stdin: bytes | None = None
+        self.stdout, self.stderr = asyncio.StreamReader(), asyncio.StreamReader()
+        self.stdout.feed_data(self._out)
+        self.stderr.feed_data(self._err)
+        self._done = asyncio.Event()
+        if not hang:
+            self.kill()
 
     async def communicate(self, input=None):
         self.stdin = input
@@ -46,9 +57,13 @@ class _Process:
         return self._out, self._err
 
     def kill(self):
-        pass
+        if not self._done.is_set():
+            self.stdout.feed_eof()
+            self.stderr.feed_eof()
+            self._done.set()
 
     async def wait(self):
+        await self._done.wait()
         return self.returncode
 
 
@@ -90,7 +105,7 @@ class FakeDocker:
         if verb == "exec" and argv[-2:-1] == ["kill"]:
             return _Process(self.kill_code)
         if verb == "exec" and self.hang_commands and argv[4:5] in (["-c"], ["-lc"]):
-            return _Process(0, hang=True)
+            return _Process(0, "partial-output\n", hang=True)
         return _Process(0, "ok\n")
 
 
@@ -255,6 +270,55 @@ async def test_an_image_without_bash_or_coreutils_timeout_uses_sh(tmp_path, dock
     assert workspace.describe()["container_timeout"] is False
 
 
+async def test_a_relative_cwd_resolves_against_the_attach_workdir(tmp_path, docker):
+    # `docker exec` starts in the image WORKDIR (/app here), not the attach workdir,
+    # so a relative cwd must be joined to the workspace root before `cd`.
+    docker.probe = "shell=sh\ntimeout=no\n"
+    workspace = await create_workspace("container", tmp_path, container="dev",
+                                       container_workdir="/srv/app")
+    env = workspace.get_environment()
+    docker.calls.clear()
+    await env.execute("pwd", timeout=None, cwd="sub")
+    assert docker.calls[-1][5] == "cd /srv/app/sub && pwd"
+    await env.execute("pwd", timeout=None, cwd="/opt/x")
+    assert docker.calls[-1][5] == "cd /opt/x && pwd"
+    await env.execute("pwd", timeout=None)
+    assert docker.calls[-1][5] == "cd /srv/app && pwd"
+
+
+async def test_a_relative_cwd_resolves_against_the_image_workdir(tmp_path, docker):
+    # No --container-workdir: the root is the image WORKDIR (/app in the fake).
+    docker.probe = "shell=sh\ntimeout=no\n"
+    workspace = await create_workspace("container", tmp_path, container="dev")
+    env = workspace.get_environment()
+    docker.calls.clear()
+    await env.execute("pwd", timeout=None, cwd="sub")
+    assert docker.calls[-1][5] == "cd /app/sub && pwd"
+
+
+async def test_a_relative_cwd_under_the_image_workdir_root(tmp_path, docker):
+    docker.probe, docker.workdir = "shell=sh\ntimeout=no\n", ""
+    workspace = await create_workspace("container", tmp_path, container="dev")
+    env = workspace.get_environment()
+    docker.calls.clear()
+    await env.execute("pwd", timeout=None, cwd="sub")
+    assert docker.calls[-1][5] == "cd /sub && pwd"
+
+
+async def test_a_relative_cwd_is_quoted_and_dotdot_is_not_normalized(tmp_path, docker):
+    # Joined to the root, then shell-quoted as one word; `..` is left to `cd`,
+    # as the file tools of this environment leave it (no extra confinement).
+    docker.probe = "shell=sh\ntimeout=no\n"
+    workspace = await create_workspace("container", tmp_path, container="dev",
+                                       container_workdir="/srv/app")
+    env = workspace.get_environment()
+    docker.calls.clear()
+    await env.execute("pwd", timeout=None, cwd="my dir/it's")
+    assert docker.calls[-1][5] == "cd '/srv/app/my dir/it'\"'\"'s' && pwd"
+    await env.execute("pwd", timeout=None, cwd="../other")
+    assert docker.calls[-1][5] == "cd /srv/app/../other && pwd"
+
+
 @pytest.mark.parametrize("kill_code,message", [
     (0, "timed out after 0.2s and was killed."),
     (3, "could not confirm the command was killed"),
@@ -278,6 +342,8 @@ async def test_without_coreutils_timeout_a_timeout_kills_the_exec_process_group(
     assert command[5].endswith("cd /app && sleep 100 & sleep 101")
     assert kill[:5] == ["docker", "exec", CID, "sh", "-c"] and 'kill -9 -"$p"' in kill[5]
     assert result.exit_code == 124 and message in result.stderr
+    # What the command printed before the timeout is kept (#1089).
+    assert result.truncated and result.stdout == "partial-output\n"
 
 
 async def test_writes_create_parents_and_land_in_the_container(tmp_path, docker):

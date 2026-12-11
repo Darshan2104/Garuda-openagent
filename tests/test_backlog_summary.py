@@ -1,7 +1,9 @@
 """Structured subagent summary (#3) + incremental structured summarizer (#4)."""
 
+import pytest
+
 from garuda.context.condenser import CondenserContext, MicrocompactCondenser
-from garuda.context.summarizer import summarize_incremental
+from garuda.context.summarizer import SummaryUnusable, summarize_incremental
 from garuda.core.subagent import format_subagent_summary
 from garuda.model.protocol import ModelResponse
 from garuda.model.script_model import ScriptModel
@@ -91,11 +93,13 @@ async def test_summarize_incremental_merges_prior_state():
     assert "did a new thing" in model.prompts[0]
 
 
-async def test_a_truncated_summary_preserves_the_prior_state():
+async def test_a_truncated_summary_is_reported_as_unusable():
+    # The caller keeps the prior state; see the condenser tests for #1093.
     prior = "## Key findings\nDo not lose this established fact."
     model = ScriptModel([ModelResponse(content="## Key findings\nPartial", tool_calls=[],
                                        raw={"finish_reason": "length"})])
-    assert await summarize_incremental(model, prior, [], "task") == prior
+    with pytest.raises(SummaryUnusable):
+        await summarize_incremental(model, prior, [], "task")
 
 
 async def test_condenser_uses_incremental_state():

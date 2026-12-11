@@ -77,7 +77,7 @@ notification: it runs and the reply is an empty HTTP 204.
 | `cancel` | `job_id` | `cancelling`, `state` |
 | `run` | as `submit` | Runs and waits: `success`, `final_message`, `turns`, `session_id`, `events` |
 | `jobs` | none | `jobs`: `job_id`, `state`, `task` |
-| `sessions` | optional `limit` (default 20) | Saved sessions |
+| `sessions` | optional `limit` (default 20) | `sessions`: saved sessions; `unreadable_sessions`: `count` and `ids` of damaged records that were skipped, as `garuda sessions --json` reports them |
 | `list_agents` | optional `agents_dir` | Agent profiles |
 | `runtime_list`, `runtime_inspect` | `runtime` for inspect | Runtime health records |
 | `runtime_handoff` | `session`, `target`, optional `confirm` | A handoff preview, or the handoff run with `confirm: true`; a refused handoff is an error response (`data.code`), never `acknowledged` |

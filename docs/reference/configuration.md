@@ -257,11 +257,12 @@ may not be shorter than the flow's `silence_min`).
 | `flows.<name>.steps[].outputs` | list of strings | none | `plan`, `patch`, `review`, `findings`, `notes`, `summary` | Artifacts the step must end its reply with; a missing or malformed block gets one repair turn on ACP steps. |
 | `flows.<name>.steps[].prompt` | string | none | 1 to 4,000 characters after stripping; no line starting with `[garuda]`, no `fence=`, no control characters but newlines and tabs | This step's own instructions, sent after the task and the step's `[garuda]` role line as operator text (not fenced), on every attempt, review round, resume and long-step rotation, on ACP and native roles. Refused on a parallel group. The terminal reviewer may set one; its review packet is unchanged. Receipts record its size and digest as the `step_prompt` part of `measure.prompt.parts`. |
 | `flows.<name>.steps[].retries` | integer | 0 | 0 to 10 | Extra attempts for a plain step that failed or gave no usable output. Refused on a parallel group, a reviewed step and the terminal reviewer of a reviewed flow; checked flows refuse a flow that sets it (`flow.retries_unsupported`). |
-| `flows.<name>.steps[].review` | mapping | none | `by`, `max_rounds`, `independent`, `gate` | Has the flow's last step review this step and send it back with findings. |
+| `flows.<name>.steps[].review` | mapping | none | `by`, `max_rounds`, `independent`, `gate`, `verify_reported_model` | Has the flow's last step review this step and send it back with findings. |
 | `flows.<name>.steps[].review.by` | name | required when `review` is set | the role of the flow's last step | The terminal reviewer. It must not be the step's own role, and the last step must output `review`. |
 | `flows.<name>.steps[].review.max_rounds` | integer | 1 | 0 to 10 | Extra review rounds: at most `max_rounds + 1` coder and reviewer rounds. |
 | `flows.<name>.steps[].review.independent` | boolean | `true` | `true`, `false` | When true, the reviewer may not run as the same harness and model as the reviewed role, its fallbacks or a role it may consult (`flow.review_not_independent`); `false` records the check as waived. |
 | `flows.<name>.steps[].review.gate` | string | `strict` | `strict`, `labels` | `strict` derives severity from explicit signals: an `unmet` requirement in the review's ledger, or a minor or nit finding that cites one or itself states that a check fails or a stated requirement is not met, requests changes, and the finding sent back says what blocked it. An `unverified` requirement does not block; a structured finding's `verification` is not read. `labels` trusts the reviewer's labels (only blocker or major). |
+| `flows.<name>.steps[].review.verify_reported_model` | boolean | `false` | `true`, `false` | When true, a review whose reviewer's harness reported the same model as an attempt of the reviewed step on the same runtime is not independent (`flow.review_not_independent`). An unknown report never blocks. When false, the reported models, matches and `model_mismatch` facts are still recorded and shown by `flow show`, but do not change the decision. See [reported models](../workflows/defining-flows.md#reported-models). |
 | `flows.<name>.steps[].limits` | mapping | the flow's `limits` | at least one of `deadline_min`, `silence_min`, `tool_silence_min` | This step's liveness limits, overriding the flow's key by key. |
 | `flows.<name>.steps[].limits.deadline_min` | integer | the flow's value, else none | 1 to 10080 | As `flows.<name>.limits.deadline_min`, for this step. A checked step that may run longer than one hour must set it. |
 | `flows.<name>.steps[].limits.silence_min` | integer | the flow's value, else none | 1 to 1440 | *ACP only.* As `flows.<name>.limits.silence_min`, for this step. |
@@ -532,4 +533,29 @@ browser:
   point it at another address.
 - An invalid entry fails the run of an agent that asks for the tool, and
   `garuda doctor` reports it. Agents that don't ask are unaffected.
+
+## flows.keep_awake (in settings.yaml)
+
+Keeps the machine from sleeping while a flow runs. It is off by default and is
+read only from the global settings file (`~/.agent/settings.yaml`, or
+`GARUDA_GLOBAL_SETTINGS`). This is not the `flows:` map of flow definitions in
+`garuda.yaml`; a `flows` key in a project's `settings.yaml` is not read.
+
+```yaml
+# ~/.agent/settings.yaml
+flows:
+  keep_awake: true
+```
+
+| Key | Meaning |
+|---|---|
+| `flows.keep_awake` | `true` or `false` (default `false`). When `true`, a flow holds a sleep inhibitor: `caffeinate -i -w PID` on macOS, `systemd-inhibit` on Linux. When the tool is missing, Garuda prints one info line and the flow runs normally. |
+
+- Any other key under `flows`, or a value that is not `true`/`false`, is
+  reported by `garuda doctor` as `settings.invalid`. A flow treats an invalid
+  value as off and never fails because of it.
+- `garuda doctor` reports `keep_awake.available` or `keep_awake.unavailable`
+  (both informational).
+- What holds the inhibitor and when it is released:
+  [Keep the machine awake](../workflows/run-watch-resume.md#keep-the-machine-awake).
 

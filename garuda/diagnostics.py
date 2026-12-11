@@ -22,6 +22,9 @@ REGISTRY: dict[str, str] = {
     "config.missing": "Create one with `garuda init`.",
     "config.ok": "Nothing to do.",
     "settings.invalid": "Fix {path} in {file} using the reported requirement; rerun `garuda doctor`.",
+    "keep_awake.available": "Nothing to do; `flows.keep_awake` in settings.yaml turns it on or off.",
+    "keep_awake.unavailable": "Install {tool} to keep the machine awake during flows, or leave "
+                              "`flows.keep_awake` off.",
     "role.options_unproven": "Remove model_id/effort from the role, or use a proven adapter.",
     "role.model_unavailable": "Pick a model id the agent offers; `garuda config check --probe` "
                               "lists them, or add a `fallback:` entry.",

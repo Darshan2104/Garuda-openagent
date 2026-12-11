@@ -72,7 +72,10 @@ A `FlowRun` has:
 | `run.cancel()` | Cancel the flow; the engine records it as interrupted, as SIGTERM does for the CLI |
 
 `on_event` gets the same events as they happen; it can be a plain function or
-an `async` one. A callback that raises is detached and the flow continues.
+an `async` one. An `async` callback is awaited one event at a time, in event
+order, and `run.wait()` (so `flows.run()`) returns only after it has been given
+`finished`: a slow async callback delays the result, not the flow. A callback
+that raises is detached and the flow continues.
 Events are read from the flow's journal while it runs:
 
 | `event.kind` | Fields set |
@@ -141,8 +144,17 @@ with `code` and `message`:
 |---|---|---|
 | `FlowConfigInvalid` | `config.invalid`, ..., `config.not_project_file` | The layered `garuda.yaml` is invalid, or the path given is not the project's `garuda.yaml` |
 | `FlowNotFound` | `flow.session_not_found`, `flow.not_a_flow` | `get`, `trajectory` or `resume` names no flow in this project |
-| `FlowNotResumable` | `flow.already_completed`, `flow.stop_not_resumable` | `resume` of a completed flow, or of a stop that cannot continue |
+| `FlowNotResumable` | `flow.already_completed`, `flow.stop_not_resumable`, `flow.quarantined`, `flow.interrupted_unsettled` | `resume` of a flow that is never resumed: it completed, its stop cannot continue, or a launched step never settled (for example the flow was cancelled mid-step). Start a new flow |
 | `FlowRefused` | `flow.unknown`, `flow.missing_roles`, `task.missing`, a busy workspace, ... | Anything else the CLI refuses |
+
+`resume` can also raise a plain `FlowRefused` that is not final:
+`flow.resume_quota_wait` (resume after the usage limit resets),
+`flow.recovery_required` (run the `garuda runtime recover` the message names
+first) or `flow.operation_managed` (a dashboard-started flow resumes only from
+the dashboard). Catch `FlowRefused` around `resume` as well, after
+`FlowNotResumable`. A `flow.interrupted_unsettled` that names a step process
+still running says to wait for it to exit and resume again; every other
+`FlowNotResumable` means start a new flow.
 
 A workspace that does not exist raises `WorkspaceMissing` or
 `WorkspaceNotDirectory`, as for `SoftwareAgent`.
@@ -180,7 +192,9 @@ async def main(workspace: str, flow_name: str) -> int:
             try:
                 result = await (await flows.resume(result.flow_id)).wait()
             except FlowNotResumable as refused:
-                print("cannot resume:", refused.code)
+                print("never resumed; start a new flow:", refused.code)
+            except FlowRefused as refused:
+                print("not resumed yet:", refused.code, refused.message)
 
     print(result.name, result.state)
     for step in result.steps:
