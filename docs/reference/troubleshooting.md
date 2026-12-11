@@ -914,6 +914,7 @@ the same place means the harness failed without a numbered error.
 | Code | Meaning | What to do |
 |---|---|---|
 | `session.not_found` | The `--resume` reference (or `params.resume` over `garuda serve`) matches no session. | Run `garuda sessions` and pass the full id, a longer prefix, a name, or `latest`. |
+| `session.unreadable` | `garuda runtime recover`, `reclaim` or `handoff` found the session's `meta.json` missing, not valid JSON (for example a torn write) or not a session record. Nothing was changed. | Inspect `~/.agent/sessions/<id>/meta.json` (or under `GARUDA_SESSIONS_DIR`); restore `meta.json` from a backup, or remove the broken session directory if the session is not needed. |
 | `session.as_needs_resume` | `--as RUNTIME` was given without `--resume`. | Add `--resume S`. |
 | `session.live_owner` | The session you are resuming is still running. | Wait for it, or stop it with `garuda sessions cancel S`, then resume. |
 | `session.name_taken` | `--name` is already used by another session in this project. | Choose another name. |

@@ -2927,6 +2927,7 @@ async def _run_runtime_command(args) -> int:
         cmd_list_registry,
         cmd_reclaim,
         cmd_recover,
+        session_record_refusal,
     )
     from garuda.runtime.registry import RegistryError
 
@@ -2980,6 +2981,13 @@ async def _run_runtime_command(args) -> int:
                                                read_only=True)
         except (FileNotFoundError, ValueError) as exc:
             print(f"Error: {exc}", file=sys.stderr)
+            return 2
+    if command in {"handoff", "reclaim", "recover"}:
+        # A torn, missing or non-record meta.json is one typed line, not a
+        # traceback (#1037); these commands all need the unified record.
+        refusal = session_record_refusal(store, session_id)
+        if refusal is not None:
+            print(refusal, file=sys.stderr)
             return 2
     if command == "handoff":
         if not args.confirm:
@@ -3067,7 +3075,7 @@ async def _run_runtime_command(args) -> int:
         try:
             print(cmd_reclaim(store, session_id, leases=LeaseStore()), end="")
         except RecoveryError as exc:
-            print(f"Error: reclaim refused: {exc}")
+            print(f"Error: reclaim refused: {exc}", file=sys.stderr)
             return 1
         return 0
     if command == "recover":
@@ -3076,7 +3084,7 @@ async def _run_runtime_command(args) -> int:
         try:
             print(cmd_recover(store, session_id, as_json=args.json), end="")
         except RecoveryError as exc:
-            print(f"Error: recovery refused: {exc}")
+            print(f"Error: recovery refused: {exc}", file=sys.stderr)
             return 1
         return 0
     if command == "support":
