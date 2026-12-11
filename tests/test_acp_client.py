@@ -15,6 +15,7 @@ from garuda.acp.client import AcpProcess
 from garuda.acp.protocol import (
     AcpCancelledError,
     AcpExitError,
+    AcpIncompleteFrame,
     AcpProtocolError,
     AcpTimeoutError,
     decode_frame,
@@ -82,6 +83,18 @@ def test_frame_codec_round_trip_and_rejects():
     # ...but fail-closed framing: an unterminated line cannot grow forever.
     with pytest.raises(AcpProtocolError, match="exceeds bound"):
         decode_frame(b"a" * (MAX_FRAME_BYTES + 1))
+
+
+def test_frame_codec_rejects_complete_but_undecodable_lines():
+    # json.loads raises a plain ValueError past Python's integer digit limit
+    # and RecursionError for deep nesting; neither may read as "incomplete".
+    big_int = b'{"jsonrpc":"2.0","method":"x","params":{"n":' + b"9" * 5000 + b"}}\n"
+    with pytest.raises(AcpProtocolError, match="not valid JSON"):
+        decode_frame(big_int)
+    with pytest.raises(AcpProtocolError, match="not valid JSON"):
+        decode_frame(b"[" * 200_000 + b"\n")
+    with pytest.raises(AcpIncompleteFrame):
+        decode_frame(big_int[:-1])
 
 
 async def test_handshake_session_prompt_and_notifications():
@@ -184,6 +197,28 @@ async def test_malformed_stream_is_typed():
     try:
         with pytest.raises(AcpProtocolError):
             await asyncio.wait_for(process.initialize(), 10)
+    finally:
+        await process.close()
+
+
+async def test_undecodable_frame_fails_pending_call_before_deadline():
+    # A notification holding a 5000-digit integer, then the real answer. The
+    # bad line must fail the call at once, not wedge the reader until timeout.
+    argv = [
+        sys.executable,
+        "-c",
+        "import json, sys, time; "
+        "request = json.loads(sys.stdin.buffer.readline()); "
+        "sys.stdout.buffer.write(b'{\"jsonrpc\":\"2.0\",\"method\":\"x\",'"
+        " b'\"params\":{\"n\":' + b'9' * 5000 + b'}}\\n'); "
+        "sys.stdout.buffer.write(json.dumps({'jsonrpc': '2.0', 'id': request['id'], "
+        "'result': {'protocolVersion': 1}}).encode() + b'\\n'); "
+        "sys.stdout.buffer.flush(); time.sleep(30)",
+    ]
+    process = await _launched(argv, call_timeout=30)
+    try:
+        with pytest.raises(AcpProtocolError, match="not valid JSON"):
+            await asyncio.wait_for(process.initialize(), 5)
     finally:
         await process.close()
 

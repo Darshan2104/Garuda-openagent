@@ -940,6 +940,38 @@ async def test_stdio_refuses_oversized_unterminated_frame_before_eof():
         process.stdin.close()
 
 
+async def test_stdio_refuses_undecodable_frame_before_eof():
+    # A complete line json.loads rejects with a plain ValueError (integer
+    # digit limit) must end the server with exit 2, not read as incomplete.
+    process = await asyncio.create_subprocess_exec(
+        sys.executable, "-m", "garuda.acp.server", "--driver", "echo",
+        stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    try:
+        process.stdin.write(encode_frame({
+            "jsonrpc": "2.0", "id": 1, "method": "initialize",
+            "params": {"protocolVersion": ACP_VERSION},
+        }))
+        process.stdin.write(
+            b'{"jsonrpc":"2.0","method":"x","params":{"n":' + b"9" * 5000 + b"}}\n"
+        )
+        process.stdin.write(encode_frame({
+            "jsonrpc": "2.0", "id": 2, "method": "session/new", "params": {},
+        }))
+        try:
+            await process.stdin.drain()
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+        assert await asyncio.wait_for(process.wait(), 10) == 2
+        assert await process.stderr.read() == b"error: malformed input frame\n"
+    finally:
+        if process.returncode is None:
+            process.kill()
+        await process.wait()
+        process.stdin.close()
+
+
 async def test_stdio_waits_for_consumed_fragment_before_reading_remainder(monkeypatch):
     from garuda.acp import server as acp_server
 
