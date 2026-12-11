@@ -660,3 +660,72 @@ def test_a_delegate_step_names_defined_roles_and_is_never_a_member_source_or_rev
         gy.parse({"version": 1, "roles": _DELEGATE_ROLES, "flows": {"r": {"steps": [
             {"role": "citer", "outputs": ["patch"], "review": {"by": "lead"}},
             {"delegate": {"lead": "lead", "worker": "researcher"}, "outputs": ["summary"]}]}}})
+
+
+def _bad_settings(text: str) -> Path:
+    settings = Path(os.environ["GARUDA_GLOBAL_SETTINGS"])
+    settings.parent.mkdir(parents=True, exist_ok=True)
+    settings.write_text(text)
+    return settings
+
+
+def _run(monkeypatch, capsys, *argv) -> tuple[int, str, str]:
+    import sys
+
+    from garuda.interfaces.main import main
+
+    monkeypatch.setattr(sys, "argv", ["garuda", *argv])
+    with pytest.raises(SystemExit) as exited:
+        main()
+    captured = capsys.readouterr()
+    return exited.value.code, captured.out, captured.err
+
+
+@pytest.mark.parametrize("text", ["capacity:\n  claude: 2\nruntimes: [unclosed\n", "- a\n"])
+@pytest.mark.parametrize("write", [False, True])
+def test_migrate_refuses_unreadable_settings_and_writes_nothing(text, write, monkeypatch, capsys):
+    _bad_settings(text)
+    code, out, err = _run(monkeypatch, capsys, "config", "migrate", *(["--write"] if write else []))
+    assert code == 2
+    assert "Traceback" not in err and err.startswith("Error: config.invalid: settings.yaml: ")
+    assert "write" not in out
+    assert not gy.user_path().exists()
+
+
+def test_migrate_refuses_runtimes_that_are_not_a_list(monkeypatch, capsys):
+    with pytest.raises(GarudaConfigError) as error:
+        gy.migrate({"runtimes": 5}, None)
+    assert error.value.code == "config.invalid" and error.value.path == "settings.runtimes"
+
+    _bad_settings("runtimes: 5\n")
+    code, out, err = _run(monkeypatch, capsys, "config", "migrate")
+    assert code == 2 and "Traceback" not in err
+    assert "config.invalid: settings.runtimes: must be a list" in err
+
+
+@pytest.mark.parametrize("text", ["runtimes: [unclosed\n", "runtimes: 5\n"])
+def test_init_refuses_unreadable_settings_without_a_traceback(text, tmp_path, monkeypatch, capsys):
+    _bad_settings(text)
+    ws = _repo(tmp_path / "ws")
+    code, out, err = _run(monkeypatch, capsys, "init", "--workspace", str(ws), "--yes")
+    assert code == 2 and "Traceback" not in err
+    errors = [line for line in err.splitlines() if line.startswith("Error:")]
+    assert len(errors) == 1 and errors[0].startswith("Error: runtime selection refused: ")
+    assert not gy.user_path().exists()
+
+
+def test_read_only_commands_warn_once_about_unreadable_settings(monkeypatch, capsys, caplog):
+    import logging
+
+    from garuda.config import agent_home
+
+    monkeypatch.setattr(agent_home, "_WARNED_SETTINGS", set())
+    settings = _bad_settings("runtimes: [unclosed\n")
+    with caplog.at_level(logging.WARNING):
+        assert [agent_home._load_global_settings() for _ in range(3)] == [{}, {}, {}]
+        code, out, err = _run(monkeypatch, capsys, "agent", "list")
+    assert code == 0 and "Traceback" not in err
+    named = [r for r in caplog.records if str(settings) in r.getMessage()]
+    assert len(named) == 1 and not named[0].exc_info
+    message = named[0].getMessage()
+    assert "\n" not in message and "garuda doctor" in message

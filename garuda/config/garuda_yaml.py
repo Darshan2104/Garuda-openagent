@@ -1238,7 +1238,10 @@ def migrate(settings: dict, existing: dict | None) -> dict:
     """
     doc = copy.deepcopy(existing) if existing else {"version": VERSION}
     harnesses = doc.setdefault("harnesses", {})
-    for i, manifest in enumerate(settings.get("runtimes") or []):
+    runtimes = settings.get("runtimes") or []
+    if not isinstance(runtimes, list):
+        _fail("settings.runtimes", "must be a list")
+    for i, manifest in enumerate(runtimes):
         if isinstance(manifest, dict) and isinstance(manifest.get("runtime_id"), str):
             harnesses.setdefault(_name(manifest["runtime_id"], f"settings.runtimes[{i}]"), {})
     capacity = settings.get("capacity") or {}
