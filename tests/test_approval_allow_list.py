@@ -69,6 +69,19 @@ def test_shell_control_or_expansion_is_never_auto_approved(tmp_path, command):
     assert allow_list.match(_call(command), [PYTEST, "*"], tmp_path) is None
 
 
+@pytest.mark.parametrize("command", [
+    "python -m pytest =(touch x)", "python -m pytest *(e:'touch x':)",
+    ["zsh", "-c", "python -m pytest =(touch x)"], ["zsh", "-c", "python -m pytest *(e:'touch x':)"],
+    ["/bin/zsh", "-lc", "python -m pytest =(touch x)"], "python -m pytest (touch x)",
+])
+def test_zsh_and_fish_command_substitution_is_never_auto_approved(tmp_path, command):
+    # #1028: zsh runs ``=(cmd)`` and the ``(e:'cmd':)`` glob qualifier, fish runs ``(cmd)``.
+    assert allow_list.match(_call(command), [PYTEST], tmp_path) is None
+    found = allow_list.match(_call("python -m pytest -q tests/test_a.py"), [PYTEST], tmp_path)
+    assert found is not None and found.command == "python -m pytest -q tests/test_a.py"
+    assert allow_list.pattern_problem("python -m pytest =(x)*") is not None
+
+
 @pytest.mark.parametrize("kind", ["edit", "delete", "move", "fetch", "read", "search", "other",
                                   "switch_mode", None, "EXECUTE"])
 def test_only_execute_asks_are_eligible(tmp_path, kind):
@@ -129,6 +142,7 @@ def test_role_approvals_allow_parses():
     ({"allow": ["npm " + "x" * 200]}, "roles.coder.approvals.allow[0]", "longer than 200"),
     ({"allow": ["python -m pytest; rm *"]}, "roles.coder.approvals.allow[0]", "could never match"),
     ({"allow": ["npm test $X"]}, "roles.coder.approvals.allow[0]", "could never match"),
+    ({"allow": ["python -m pytest =(x)"]}, "roles.coder.approvals.allow[0]", "could never match"),
     ({"allow": ["*"]}, "roles.coder.approvals.allow[0]", "literal program name"),
     ({"allow": ["py* -m pytest"]}, "roles.coder.approvals.allow[0]", "literal program name"),
     ({"allow": ["npm test", "npm  test"]}, "roles.coder.approvals.allow[1]", "duplicate"),
