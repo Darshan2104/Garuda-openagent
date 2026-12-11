@@ -44,10 +44,13 @@ async def read_editable_text(env: Environment, path: str) -> str:
             raise UndecodableText(path) from exc
     return content
 
-# A read_file line-number prefix: leading spaces, digits, then a TAB — matches
+# A read_file line-number prefix: space padding, digits, then a TAB — matches
 # ReadFileTool's `f"{i:>{width}}\t{line}"` rendering. Models sometimes paste these
-# into old_string verbatim; stripping them recovers the real text.
-_LINE_NO_PREFIX_RE = re.compile(r"^[ \t]*\d+\t")
+# into old_string verbatim; stripping them recovers the real text. A leading
+# `<digits><TAB>` is also ordinary TSV content, so the strip is only trusted when
+# the numbers anchor the text at the file lines they name (see
+# `_apply_line_number_paste`).
+_LINE_NO_PREFIX_RE = re.compile(r"^ *(\d+)\t")
 
 
 def _normalize_ws(text: str) -> str:
@@ -73,6 +76,36 @@ def _dominant_eol(text: str) -> str:
 
 def _strip_line_number_prefixes(text: str) -> str:
     return "\n".join(_LINE_NO_PREFIX_RE.sub("", ln) for ln in text.split("\n"))
+
+
+def _parse_line_number_paste(old_string: str) -> tuple[int, str] | None:
+    """Read ``old_string`` as a pasted read_file rendering.
+
+    Returns ``(first_line_number, text_without_prefixes)`` only when every line
+    carries a prefix (a final empty line from a trailing newline excepted) and the
+    numbers are consecutive, as read_file prints them; else ``None``.
+    """
+    lines = old_string.split("\n")
+    if len(lines) > 1 and lines[-1] == "":
+        body, tail = lines[:-1], [""]
+    else:
+        body, tail = lines, []
+    first: int | None = None
+    stripped: list[str] = []
+    for index, line in enumerate(body):
+        match = _LINE_NO_PREFIX_RE.match(line)
+        if match is None:
+            return None
+        number = int(match.group(1))
+        if first is None:
+            first = number
+        elif number != first + index:
+            return None
+        stripped.append(line[match.end():])
+    text = "\n".join(stripped + tail)
+    if first is None or first < 1 or not text.strip():
+        return None
+    return first, text
 
 
 def _no_match_hint(content: str, old_string: str) -> str:
@@ -174,6 +207,35 @@ def _apply_literal(
     if replace_all:
         return EditOutcome(content.replace(needle, new_string), count, note, None)
     return EditOutcome(content.replace(needle, new_string, 1), 1, note, None)
+
+
+def _apply_line_number_paste(
+    content: str, old_string: str, new_string: str
+) -> EditOutcome | None:
+    """Recover a pasted read_file rendering, anchored at the lines it names.
+
+    read_file numbers are absolute and 1-based over ``splitlines()``, so the
+    stripped text must start at the beginning of file line ``first``. Text that
+    only matches elsewhere (for example a TSV row whose leading number column
+    was real data) falls through instead of editing a different line.
+    """
+    parsed = _parse_line_number_paste(old_string)
+    if parsed is None:
+        return None
+    first, needle = parsed
+    kept = content.splitlines(keepends=True)
+    if first > len(kept):
+        return None
+    offset = sum(len(line) for line in kept[: first - 1])
+    if not content.startswith(needle, offset):
+        return None
+    # The model pasted numbers into old_string, so it almost certainly did so in
+    # new_string too; strip them so a "NNN<tab>" prefix never reaches the file.
+    replacement = _strip_line_number_prefixes(new_string)
+    updated = content[:offset] + replacement + content[offset + len(needle):]
+    return EditOutcome(
+        updated, 1, "matched after stripping read_file line-number prefixes from old_string", None
+    )
 
 
 def _apply_eol_normalized(
@@ -306,7 +368,8 @@ def resolve_edit(
     never silently apply the wrong edit. Layers:
 
     1. exact literal (unchanged fast path)
-    2. strip pasted read_file line-number prefixes from old/new
+    2. strip pasted read_file line-number prefixes from old/new, only when the
+       numbers are consecutive and the text sits at the file lines they name
     3. line-ending (CRLF/LF) normalization
     4. per-line whitespace/indentation flexibility, re-indented to the file
     """
@@ -314,21 +377,9 @@ def resolve_edit(
     if outcome is not None:
         return outcome
 
-    stripped_old = _strip_line_number_prefixes(old_string)
-    if stripped_old != old_string and stripped_old.strip():
-        # If the model pasted line numbers into old_string it almost certainly did
-        # so in new_string too; strip both so we never write a "NNN<tab>" prefix.
-        stripped_new = _strip_line_number_prefixes(new_string)
-        outcome = _apply_literal(
-            content,
-            stripped_old,
-            stripped_new,
-            path,
-            replace_all,
-            note="matched after stripping read_file line-number prefixes from old_string",
-        )
-        if outcome is not None:
-            return outcome
+    outcome = _apply_line_number_paste(content, old_string, new_string)
+    if outcome is not None:
+        return outcome
 
     outcome = _apply_eol_normalized(content, old_string, new_string, path, replace_all)
     if outcome is not None:
