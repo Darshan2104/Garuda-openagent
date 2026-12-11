@@ -945,6 +945,17 @@ states inside the same settled write, `engine.recover` for its quarantine, and
 `ApprovalBroker._wait_outcome` for an approval parked by a session linked to a
 flow step. It never raises into those callers.
 
+`combine.py` (#1136) is the Git layer for parallel editing workers, with no
+user surface yet: it captures the workspace once into a detached repository
+(`capture_base`), clones it per worker (`snapshot_proto.clone_detached`),
+captures each worker as a tree, binary patch and changed paths
+(`capture_worker`), refuses overlapping task `paths` and changes outside a
+task's paths, to Git metadata files or to symlinks, chains
+`worktrees.rebase_snapshot_patch` in task order to prove the patches disjoint,
+and makes one `apply_snapshot_patch` that writes the working tree only and
+refuses a changed workspace. Every refusal is a typed `CombineRefused`
+(`combine.*` code); nothing is applied unless every input is accepted.
+
 `signoff.py` (#1053) owns sign-off steps: write-once request, decision and
 "note returned" records under `<flow>/flow/signoffs/`, each named by step and
 the sha256 of the artifact shown, so the engine's gate
