@@ -1265,7 +1265,7 @@ A refused consult is returned to the asking agent as the `consult` tool's result
 |---|---|---|
 | `consult.not_granted` | The asking role's `consult:` list in your user `garuda.yaml` does not include the target. Projects cannot grant it. | Add the target to the role's `consult:` list in your user file. |
 | `consult.nested` | A consulted role tried to consult. | Nothing; consults cannot be nested. |
-| `consult.invalid` | The consult request was malformed: an unknown asking session, an asker outside that task, an empty question, extra fields, or an asking session that already ended. | Nothing for you to fix; the agent can ask again with a non-empty question while its session runs. |
+| `consult.invalid` | The consult request was malformed: an unknown asking session, an asker outside that task, an empty question, extra fields, a request id that is not 1-128 letters, digits, `.`, `_` or `-` starting with a letter or digit, or an asking session that already ended. | Nothing for you to fix; the agent can ask again with a non-empty question (and a plain request id, or none) while its session runs. |
 | `consult.too_long` | The question or brief is longer than the configured limit. | Shorten it, or raise the limit under `consults:` in your user file. |
 | `consult.limit` | `consults.max_per_session` was reached. | Raise `consults.max_per_session` in your user file. |
 | `consult.busy` | Another consult from this session, or the same request id, is still in progress; consults run one at a time per asker. | Wait for it to finish. |
