@@ -3472,6 +3472,8 @@ async def run_recipe_command(args) -> int:
         args.docker_image,
         docker_host=args.docker_host,
     )
+    from garuda.plugins.hooks import HookConfigError
+
     events = EventStore()
     try:
         results = await run_recipe(
@@ -3487,6 +3489,10 @@ async def run_recipe_command(args) -> int:
             agents_dir=agents_dir,
             mcp_config_path=args.mcp_config,
         )
+    except HookConfigError as exc:
+        # A malformed guard refuses the recipe rather than run it unguarded (#1025).
+        print(f"Error: recipe refused to start: {exc}", file=sys.stderr)
+        return 2
     finally:
         await cleanup_workspace(handle)
 

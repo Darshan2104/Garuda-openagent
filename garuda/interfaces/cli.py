@@ -11,7 +11,7 @@ from garuda.interfaces.terminal_approval import TerminalApprover
 from garuda.interfaces.tui import ChatRenderer, preview_terminal
 from garuda.model.factory import safe_model_identity
 from garuda.model.streaming import PARENT_CLEARS_CHILDREN
-from garuda.plugins.hooks import build_hook_registry
+from garuda.plugins.hooks import HookConfigError, build_hook_registry
 from garuda.types import AgentResult
 from garuda.workspace import evidence
 
@@ -267,7 +267,15 @@ async def chat_loop(args) -> int:
     session.events.attach_persistence(events_path)
     from garuda.observability import usage as usage_ledger
     usage_ledger.attach(session.events, store)
-    hooks = build_hook_registry(live.workspace)
+    try:
+        hooks = build_hook_registry(live.workspace)
+    except HookConfigError as exc:
+        # A malformed guard refuses the chat rather than run with it missing (#1025).
+        evidence.record_startup_refusal(store, session.events.session_id)
+        await session.close()
+        await live.close()
+        print(f"Error: chat refused to start: {exc}", file=human)
+        return 1
 
     # JSONL mode must keep stdout machine-readable, so rich rendering is off there.
     render = not args.json
