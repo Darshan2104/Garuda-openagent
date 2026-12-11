@@ -514,6 +514,10 @@ class AcpProcess:
             await self._process.stdin.drain()
         except (BrokenPipeError, ConnectionResetError) as exc:
             self._pending.pop(call_id, None)
+            if future.done() and not future.cancelled() and future.exception() is not None:
+                # The caller already settled this call (session/cancel failed
+                # it) while the write was stuck: report that outcome (#1031).
+                raise future.exception() from exc
             raise AcpExitError(f"agent stdin broken: {exc}", exit_code=None) from exc
         try:
             deadline = self._call_timeout if timeout is _MISSING else timeout
