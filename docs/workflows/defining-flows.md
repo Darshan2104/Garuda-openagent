@@ -6,8 +6,7 @@ workers) as its own session, takes typed artifacts from earlier steps and
 produces its own. Steps run in order,
 in one workspace that nothing else can edit while the flow runs.
 
-Write your own flow when the four packaged flows (`plan-only`, `pair`,
-`plan-build-review`, `research`) do not fit: you want a different sequence, extra
+Write your own flow when the [packaged flows](starters.md#packaged-flows) do not fit: you want a different sequence, extra
 reviewers, a step's own instructions, retries, limits or a worktree.
 
 ## Quick example
