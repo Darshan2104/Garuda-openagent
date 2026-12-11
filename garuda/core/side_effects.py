@@ -31,14 +31,15 @@ _WRITE_TOOLS = frozenset(WRITE_TOOLS)
 
 # A command is backgrounded by a single `&` control operator anywhere in it
 # (`a &`, `a & b`, `(a &)`, `a &\nb`; see `_background_operators`), or by a
-# launcher that detaches.
-_DETACHERS = re.compile(r"\b(nohup|setsid|disown)\b")
+# launcher that detaches. Launchers count only as the command word of a shell
+# segment (see `_detaches`): `nohup x` launches, `cat nohup.out` does not.
+_DETACHERS = frozenset({"nohup", "setsid", "disown"})
 
 # Long-running servers are frequently started without any backgrounding marker,
-# via a launcher that daemonises itself. Recognised so they are swept too.
-_DAEMONISERS = re.compile(
-    r"\b(nginx|httpd|apache2|redis-server|mongod|mysqld|postgres|dockerd|"
-    r"systemctl\s+start|service\s+\S+\s+start)\b"
+# via a launcher that daemonises itself. Recognised so they are swept too, along
+# with `systemctl start x` and `service x start`.
+_DAEMONISERS = frozenset(
+    {"nginx", "httpd", "apache2", "redis-server", "mongod", "mysqld", "postgres", "dockerd"}
 )
 
 # Commands used to inspect listeners, in preference order.
@@ -390,14 +391,131 @@ def _fd_number_before(token: str, command: str) -> bool:
     return token.isdigit() and bool(re.search(rf"(?<![^\s;&|(]){token}[<>]", command))
 
 
+# Wrappers that run the next word as the command without detaching it, and the
+# options of each that take a separate value (`sudo -u www nginx`).
+_RUNNERS: dict[str, frozenset[str]] = {
+    "sudo": frozenset(
+        {"-u", "-g", "-C", "-D", "-h", "-p", "-r", "-t", "-U", "--user", "--group",
+         "--close-from", "--chdir", "--host", "--prompt", "--role", "--type", "--other-user"}
+    ),
+    "env": frozenset({"-u", "-C", "-S", "--unset", "--chdir", "--split-string"}),
+    "nice": frozenset({"-n", "--adjustment"}),
+    "stdbuf": frozenset({"-i", "-o", "-e", "--input", "--output", "--error"}),
+    "timeout": frozenset({"-s", "-k", "--signal", "--kill-after"}),
+    "time": frozenset(),
+    "exec": frozenset({"-a"}),
+    "command": frozenset(),
+}
+# Words that open a compound command; what follows them is in command position.
+_KEYWORDS = frozenset({"if", "then", "do", "else", "elif", "while", "until", "!", "{"})
+# Shells (and `su`) whose `-c` string, and `eval` whose arguments, are commands.
+_SHELLS = frozenset({"sh", "bash", "dash", "zsh", "ksh", "su"})
+# A leading redirection (`>log cmd`, `2> err cmd`), which is not the command word.
+_REDIRECT = re.compile(r"^\d*(<|>|&>)")
+
+
+def _segments(command: str) -> list[list[str]]:
+    """The words of each simple command, split where the shell would.
+
+    Cuts at every unquoted, unescaped operator character outside comments and
+    heredoc bodies (`;`, `&`, `|`, `(`, `)`, a newline, a backtick), so a
+    command substitution or subshell starts a segment of its own. A
+    backslash-newline joins the lines, and the `&`/`|` of `>&`, `<&` and `>|`
+    is part of the redirection. Lexical, not a parser.
+    """
+    if "<<" in command:
+        command = _blank_heredoc_bodies(command)
+    pieces, current = [], []
+    for item in scan_shell(command, comments=True).characters:
+        if item.comment:
+            if item.char == "\n":
+                pieces.append("".join(current))
+                current = []
+            continue
+        if item.char == "\n" and item.escaped:
+            # A backslash-newline continues the line: the shell drops both.
+            if current and current[-1] == "\\":
+                current.pop()
+            continue
+        if (
+            not (item.quote or item.escaped)
+            and item.char in ";&|()\n`"
+            # `>&`, `<&` and `>|` are redirections, not control operators.
+            and not (item.char in "&|" and current and current[-1] in "<>")
+        ):
+            pieces.append("".join(current))
+            current = []
+            continue
+        current.append(item.char)
+    pieces.append("".join(current))
+    segments = []
+    for piece in pieces:
+        try:
+            words = shlex.split(piece, comments=False, posix=True)
+        except ValueError:  # unbalanced quote: the shell refuses it anyway
+            words = piece.split()
+        if words:
+            segments.append(words)
+    return segments
+
+
+def _command_word(words: list[str]) -> list[str]:
+    """``words`` from the program actually run: past assignments and wrappers."""
+    while words:
+        head = words[0]
+        if re.match(r"^\w+=", head) or head in _KEYWORDS:
+            words = words[1:]
+        elif _REDIRECT.match(head):
+            # `>log` carries its target; a bare `>` takes the next word.
+            words = words[2:] if _REDIRECT.sub("", head) == "" else words[1:]
+        elif head.rsplit("/", 1)[-1] in _RUNNERS:
+            valued = _RUNNERS[head.rsplit("/", 1)[-1]]
+            words = words[1:]
+            while words and words[0].startswith("-") and words[0] != "-":
+                words = words[2:] if words[0] in valued else words[1:]
+            if head.rsplit("/", 1)[-1] == "timeout" and words:
+                words = words[1:]  # the duration
+        else:
+            break
+    return words
+
+
+def _detaches(command: str, depth: int = 0) -> bool:
+    """True when some segment runs a detacher or daemoniser as its command.
+
+    Only the command word counts, so `nohup`, `setsid` or `nginx` as an argument,
+    a file name, a path or quoted text (`cat nohup.out`, `grep -rn setsid src/`,
+    `git commit -m "... nohup ..."`) is not a launch. The string a shell runs
+    with `-c`, and the arguments of `eval`, are checked as commands too.
+    """
+    for segment in _segments(command):
+        words = _command_word(segment)
+        if not words:
+            continue
+        name = words[0].rsplit("/", 1)[-1]
+        args = [w for w in words[1:] if not w.startswith("-")]
+        if name in _DETACHERS or name in _DAEMONISERS:
+            return True
+        if name == "systemctl" and args[:1] == ["start"]:
+            return True
+        if name == "service" and words[2:3] == ["start"]:
+            return True
+        if depth < 3 and name == "eval" and _detaches(" ".join(words[1:]), depth + 1):
+            return True
+        if depth < 3 and name in _SHELLS:
+            flag = next(
+                (i for i, w in enumerate(words) if re.match(r"^-[a-zA-Z]*c[a-zA-Z]*$", w)), None
+            )
+            if flag is not None and flag + 1 < len(words):
+                if _detaches(words[flag + 1], depth + 1):
+                    return True
+    return False
+
+
 def is_backgrounding(command: str) -> bool:
     if not command:
         return False
-    return bool(
-        _background_operators(command)
-        or _DETACHERS.search(command)
-        or _DAEMONISERS.search(command)
-    )
+    return bool(_background_operators(command) or _detaches(command))
 
 
 def _launch_words(command: str) -> list[str] | None:

@@ -38,6 +38,9 @@ logger = logging.getLogger(__name__)
 
 SETTINGS_KEY = "flows"
 _FIELDS = ("branching",)
+#: Keys the global ``flows`` entry may hold; ``keep_awake`` is validated by
+#: :mod:`garuda.runtime.keep_awake` (#1050).
+_KNOWN_KEYS = (*_FIELDS, "keep_awake")
 #: The upper bound of a step's ``max_hops`` (as ``retries``).
 MAX_HOPS = 10
 DONE = "done"
@@ -63,9 +66,9 @@ def parse_flows_settings(raw) -> dict:
         return {"branching": False}
     if not isinstance(raw, dict):
         raise ValueError("must be a mapping, for example {branching: true}")
-    unknown = sorted(str(k) for k in raw if k not in _FIELDS)
+    unknown = sorted(str(k) for k in raw if k not in _KNOWN_KEYS)
     if unknown:
-        raise ValueError(f"unknown key(s) {', '.join(unknown)}; use {', '.join(_FIELDS)}")
+        raise ValueError(f"unknown key(s) {', '.join(unknown)}; use {', '.join(_KNOWN_KEYS)}")
     value = raw.get("branching", False)
     if not isinstance(value, bool):
         raise ValueError("branching must be true or false")

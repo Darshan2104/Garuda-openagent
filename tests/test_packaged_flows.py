@@ -134,6 +134,20 @@ def test_running_research_without_its_roles_refuses_before_anything_starts(
     assert SessionStore().list_sessions() == []
 
 
+def test_config_show_flow_honours_json(repo, monkeypatch, capsys):
+    """#1092: `config show --flow pair --json` printed the YAML flow."""
+    code, out = _main(monkeypatch, capsys, "config", "show", "--flow", "pair", "--json",
+                      "--workspace", str(repo))
+    assert code == 0, out
+    shown = json.loads(out)
+    assert shown["name"] == "pair" and shown["source"] == "package-default"
+    assert {"coder", "reviewer"} <= set(shown["roles"])
+    assert shown["flow"] == packaged.FLOWS["pair"]
+    code, out = _main(monkeypatch, capsys, "config", "show", "--flow", "nope", "--json",
+                      "--workspace", str(repo))
+    assert code == 2 and "flow.unknown" in out
+
+
 def test_config_show_and_check_accept_the_research_flow(repo, monkeypatch, capsys):
     gy.user_path().parent.mkdir(parents=True, exist_ok=True)
     gy.user_path().write_text(RESEARCH_ROLES)

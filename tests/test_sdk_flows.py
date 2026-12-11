@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
+import uuid
 
 import pytest
 
@@ -20,7 +22,7 @@ from garuda.sdk import (
     Flows,
     WorkspaceMissing,
 )
-from tests.test_flow_started_line import _cli, unchecked  # noqa: F401  (fixture)
+from tests.test_flow_started_line import LAUNCH, _cli, unchecked  # noqa: F401  (fixture)
 from tests.test_flows import repo  # noqa: F401  (fixture)
 
 
@@ -146,6 +148,58 @@ async def test_an_async_callback_runs_and_a_raising_one_is_detached(repo, unchec
         raise RuntimeError("consumer bug")
 
     result = await Flows(repo).run("pb", "again", on_event=broken)
+    assert result.completed and calls == ["started"]
+
+
+_COMPLETED = [
+    ("started", None, None, None),
+    ("step_started", "plan", 1, None), ("step_finished", "plan", 1, "done"),
+    ("step_started", "build", 1, None), ("step_finished", "build", 1, "done"),
+    ("finished", None, None, "completed")]
+
+
+async def test_an_async_callback_gets_every_event_in_order_before_run_returns(  # #1034
+        repo, unchecked):  # noqa: F811
+    received = []
+    delays = iter([0.06, 0.05, 0.04, 0.03, 0.02, 0.01])
+
+    async def slow(event):
+        # Each later event's work is shorter, so concurrent delivery would reorder them.
+        await asyncio.sleep(next(delays, 0.0))
+        received.append(event)
+
+    result = await Flows(repo).run("pb", "ship it", on_event=slow)
+    assert result.completed
+    assert _kinds(received) == _COMPLETED  # all delivered, in order, when run() returns
+
+
+def test_an_async_callback_gets_finished_under_asyncio_run(repo, unchecked):  # noqa: F811, #1034
+    received, cancelled = [], []
+
+    async def forward(event):
+        try:
+            await asyncio.sleep(0.05)
+        except asyncio.CancelledError:
+            cancelled.append(event.kind)
+            raise
+        received.append(event)
+
+    async def main():
+        return await Flows(repo).run("pb", "ship it", on_event=forward)
+
+    assert asyncio.run(main()).completed
+    assert _kinds(received) == _COMPLETED and cancelled == []
+
+
+async def test_a_raising_async_callback_is_detached_after_it_awaited(repo, unchecked):  # noqa: F811
+    calls = []
+
+    async def broken(event):
+        await asyncio.sleep(0.01)
+        calls.append(event.kind)
+        raise RuntimeError("consumer bug")
+
+    result = await Flows(repo).run("pb", "ship it", on_event=broken)
     assert result.completed and calls == ["started"]
 
 
@@ -281,6 +335,26 @@ async def test_a_dropped_flow_run_keeps_running(repo, unchecked):  # noqa: F811
     assert not sdk_flows._RUNNING  # released once the flow ended
 
 
+async def test_a_lone_surrogate_in_a_block_is_a_stopped_result_not_a_refusal(  # noqa: F811
+        repo, unchecked, monkeypatch):  # noqa: F811
+    """#1032: the store's UnicodeEncodeError (a ValueError) was reported as FlowRefused."""
+    from garuda.flows.engine import StepResult
+    from tests.test_flows import _block
+
+    async def launcher(launch):
+        text = "edit a.txt \ud83d" if launch.attempt == 1 else "edit a.txt"
+        output = _block("plan", text) if launch.step_id == "plan" else "built"
+        return StepResult(str(uuid.uuid4()), True, output)
+
+    monkeypatch.setattr("garuda.flows.launch.launch_step", launcher)
+    flows = Flows(repo)
+    result = await flows.run("pb", "ship it")
+    assert result.state == "stopped" and result.stop.code == "flow.artifact_malformed"
+    result = await (await flows.resume(result.flow_id)).wait()
+    assert result.completed
+    assert [(s.step, s.attempt) for s in result.steps] == [("plan", 1), ("plan", 2), ("build", 1)]
+
+
 @pytest.mark.parametrize("cancel", ["timeout", "cancel"])
 async def test_a_start_cancelled_before_admission_runs_no_step(repo, unchecked, cancel,  # noqa: F811
                                                                monkeypatch):
@@ -317,3 +391,19 @@ async def test_a_start_cancelled_before_admission_runs_no_step(repo, unchecked, 
     # The workspace lease is free: the next flow on the same repo is admitted.
     result = await (await Flows(repo).start("pb", "ship it")).wait()
     assert result.completed and launched == ["plan", "build"]
+
+
+def test_a_worktree_flow_writes_nothing_to_the_hosts_terminal(repo, unchecked,  # noqa: F811
+                                                             monkeypatch, capsys):
+    # A host that never configured logging: with no root handler, the stdlib
+    # last-resort handler writes WARNING records to stderr (#1100).
+    monkeypatch.setattr(logging.getLogger(), "handlers", [])
+    assert not logging.getLogger("garuda").handlers
+    result = asyncio.run(Flows(repo).run("pb", "ship it", isolation="worktree"))
+    assert result.completed
+    assert result.workspace and result.workspace != str(repo)  # it ran in a worktree
+    out, err = capsys.readouterr()
+    err = "".join(line for line in err.splitlines(keepends=True)
+                  if line.strip() != LAUNCH)  # the fake launcher's own marker
+    assert "works in worktree" not in out + err
+    assert (out, err) == ("", "")

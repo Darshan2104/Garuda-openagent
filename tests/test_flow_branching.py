@@ -474,6 +474,25 @@ def test_doctor_reports_a_malformed_flows_setting():
     assert not [d for d in _global_settings_diagnostics() if d.code == "settings.invalid"]
 
 
+def test_branching_and_keep_awake_share_the_flows_setting():
+    """``flows.branching`` (#1054) and ``flows.keep_awake`` (#1050) live in one entry."""
+    from garuda.interfaces.onboarding import _global_settings_diagnostics
+    from garuda.runtime import keep_awake
+
+    Path(os.environ["GARUDA_GLOBAL_SETTINGS"]).write_text(
+        "flows:\n  branching: true\n  keep_awake: true\n")
+    assert branching.enabled() is True and keep_awake.enabled() is True
+    assert not [d for d in _global_settings_diagnostics() if d.code == "settings.invalid"]
+    Path(os.environ["GARUDA_GLOBAL_SETTINGS"]).write_text(
+        "flows:\n  branching: true\n  keep_awake: 'yes'\n")
+    assert branching.enabled() is True and keep_awake.enabled() is False
+    found = [d for d in _global_settings_diagnostics() if d.code == "settings.invalid"]
+    assert any("keep_awake must be true or false" in d.message for d in found), found
+    Path(os.environ["GARUDA_GLOBAL_SETTINGS"]).write_text("flows:\n  sleepy: true\n")
+    found = [d for d in _global_settings_diagnostics() if d.code == "settings.invalid"]
+    assert len(found) == 1 and "unknown key(s) sleepy" in found[0].message, found
+
+
 def test_routable_results_are_the_retryable_stops():
     assert branching.ROUTABLE_STOPS == engine.RETRYABLE_STOPS
 

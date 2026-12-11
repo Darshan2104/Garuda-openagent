@@ -569,6 +569,9 @@ the fix. If you only have a code, search this page for it, or jump to
     `<garuda-artifact>` block (or one quoted inside it) that never closes.
     Garuda stops instead of guessing where the artifact ends. A complete
     envelope quoted inside a block is fine; the stop message names the line.
+    A block whose text is not valid Unicode (a lone surrogate, as left by an
+    emoji split across two escaped stream chunks) stops the same way; the
+    message says so and the step can run again.
     Ask the role's agent to close each block once, at the end of its answer.
     A checked flow (`--check`) stopped this way, or with
     `flow.artifact_too_large`, resumes with `garuda flow resume FLOW_ID`,
@@ -951,6 +954,8 @@ the same place means the harness failed without a numbered error.
 | `lease.stale` | The lease's owner is dead (for example killed with `kill -9`, or its terminal closed). | Run `garuda runtime recover --session S`; it releases the lease once it proves no descendant survives. For a flow, `garuda flow resume FLOW` does the same. |
 | `lease.unknown` | Garuda cannot tell whether the lease's owner pid is alive. A warning. | Check that pid yourself; use `--isolation worktree` meanwhile. |
 | `lease.quarantined` | A session kept its lease on purpose because its cleanup or a phase was not reconciled. Recovery cannot release it. | See `garuda sessions show S`; use `--isolation worktree` (or `--no-edits`) meanwhile. |
+| `keep_awake.available` | `garuda doctor`: a sleep inhibitor for `flows.keep_awake` is on PATH; the message says whether the setting is on. Informational. | Nothing. |
+| `keep_awake.unavailable` | `garuda doctor`: no sleep inhibitor (`caffeinate` on macOS, `systemd-inhibit` on Linux) is on PATH, so `flows.keep_awake` cannot keep the machine awake. Informational. | Install the tool, or leave `flows.keep_awake` off. |
 | `lease.unreadable` | A lease record could not be read; a corrupt lease blocks its workspace. A `garuda doctor` warning. | Do not delete lease records by hand; collect `garuda runtime support --session S` for the holding session and report it. |
 | `capacity.held` | `garuda doctor`: a running process holds a runtime capacity slot. Informational. | Nothing; the slot frees when its owner ends. |
 | `capacity.stale` | A capacity slot's owner is dead. | Run `garuda runtime recover --session S`; it releases the slot once no descendant survives. |
@@ -967,7 +972,7 @@ the same place means the harness failed without a numbered error.
 | `serve.launch_override_refused` | The server was started with `--allow-agent` or `--permission-ceiling`, so a request may not change `workspace`, `workspace_kind`, `docker_host`, `docker_image`, `agents_dir` or `mcp_config`. JSON-RPC `-32602`; nothing is queued. | Drop the field, repeat the configured value, or restart the server with the setting you want. |
 | `mode.invalid` | A `garuda serve` request's `params.mode` is not `interactive`, `eval`, `rigorous`, `readonly` or `standard`. JSON-RPC `-32602`. | Send one of those values, or omit `mode` to use the agent's own. |
 | `model.invalid` | `params.model`, `params.reasoning_model` or `params.collection_model` is present but not a non-empty string. JSON-RPC `-32602`. | Send a model name, or omit the field. |
-| `params.invalid` | A `garuda serve` request's `params` is not an object, `params.no_collection` is not a boolean, or the `sessions` method's `limit` is not an integer of at least 1. JSON-RPC `-32602`. | Fix the named parameter. |
+| `params.invalid` | A `garuda serve` request's `params` is not an object, `params.no_collection` is not a boolean, a `run`/`submit` launch field has the wrong type (`agents_dir`, `mcp_config` or `docker_host` not a non-empty string or null, `docker_image` not a non-empty string), or the `sessions` method's `limit` is not an integer of at least 1. JSON-RPC `-32602`. | Fix the named parameter. |
 | `recipe.not_found` | `garuda recipe run` found no recipe file at that path. | Check the recipe path. |
 | `recipe.unreadable` | The recipe file exists but could not be read. | Check the path and the file's permissions. |
 | `recipe.invalid` | The recipe has an unknown key, an empty `steps` list, a step without `agent` or `prompt`, an unknown `mode`, a `{{name}}` that is not a declared parameter, or is not valid YAML. Checked before anything runs. | Fix the field the message names. |
@@ -1023,7 +1028,7 @@ A step stop ends the run with `[garuda] flow stopped: ...`, exit 3 (143 after SI
 | `flow.step_failed` | The step's session failed. The stop carries the step session's own cause. With `retries` the step runs again first. | Read the cause in `garuda flow show FLOW` or `garuda sessions show STEP`, fix it, then `garuda flow resume FLOW`. |
 | `flow.tasks_invalid` | A delegate step's lead gave no usable task list (not strict JSON, more than `max_workers` tasks, a repeated or invalid id, a missing or over-long field, a summary or neither block on its first turn, or both blocks before its last turn), and its one repair session did not fix it. | Make the lead role's instructions or the step's `prompt` clearer, then `garuda flow resume FLOW`. |
 | `flow.output_missing` | The step did not end with the `<garuda-artifact type="...">` block a later step needs, and the repair turn did not supply it. In a delegate step: the lead gave no summary on its last turn (or neither block on a middle turn), or the citer gave no usable summary, after its repair session. | Give the role an agent that ends with that block, then `garuda flow resume FLOW`. |
-| `flow.artifact_malformed` | The step's answer has an unclosed `<garuda-artifact>` block or a stray closing tag; the message names the line. | Ask the role's agent to close each block once, then `garuda flow resume FLOW`. |
+| `flow.artifact_malformed` | The step's answer has an unclosed `<garuda-artifact>` block or a stray closing tag (the message names the line), or a block whose text is not valid Unicode (a lone surrogate). | Ask the role's agent to close each block once, then `garuda flow resume FLOW`. |
 | `flow.artifact_too_large` | An artifact the step produced is over the size limit after redaction. | Ask the role for a shorter artifact, then `garuda flow resume FLOW`. |
 | `flow.step_deadline` | The step ran past `limits.deadline_min` (or `long_run.max_hours`); Garuda cancelled the turn and stopped the agent. | Raise the limit in `garuda.yaml` if the work needs it, then `garuda flow resume FLOW`. |
 | `flow.step_silent` | The step's harness sent nothing for `limits.silence_min` (`tool_silence_min` while a tool ran), so Garuda stopped it. | Raise the limit if needed, then `garuda flow resume FLOW`. |

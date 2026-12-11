@@ -355,6 +355,62 @@ contributes its record and usage only. Native permission rules decide what a
 native step may do; `approvals.allow` does not apply. See
 [The Garuda harness](../harness/index.md).
 
+## Keep the machine awake
+
+A laptop that sleeps mid-flow breaks network turns, and a step can stop on wake.
+To prevent that, turn on `flows.keep_awake` in `~/.agent/settings.yaml`:
+
+```yaml
+flows:
+  keep_awake: true
+```
+
+```bash
+garuda doctor   # · keep_awake.available: sleep inhibitor caffeinate found; flows.keep_awake is on
+garuda flow run plan-build-review -t "Add a --dry-run flag"
+```
+
+How it works:
+
+- **What holds it.** Every flow run and resume holds one inhibitor for its
+  process, including a resume that re-runs an interrupted check phase. That
+  covers `flow run`, `flow resume`, the dashboard's flows and
+  background worker, SDK flows, and a scheduled quota recovery's resume. The
+  checked worker is a child of the flow process, so the parent's hold covers
+  it. Several flows in one process share one inhibitor.
+- **Usage-limit waits hold it too.** A checked flow that waits out a Claude
+  usage limit in its own process keeps the machine awake until the reset, because
+  the auto-resume timer only fires on an awake machine.
+- **Which tool.** On macOS, `caffeinate -i -w PID`. On Linux, `systemd-inhibit
+  --what=idle:sleep --mode=block` around a shell loop that ends when the flow
+  process ends. Other systems have no inhibitor. A missing tool is one info
+  line on stderr, never a failure.
+- **Release.** The inhibitor stops when the flow finishes, stops, fails, or is
+  cancelled with Ctrl-C or SIGTERM. If Garuda is killed hard, `caffeinate -w`
+  ends with the process; on Linux, the watcher loop ends within about five
+  seconds.
+- **Not a guarantee.** Closing a laptop lid still sleeps it on most systems,
+  and some Linux systems refuse a `sleep` lock to an ordinary user. An
+  inhibitor that exits early (refused, or killed from outside) is noticed when
+  the next flow in the same process starts: one info line, and a fresh one is
+  started. A flow already running is not re-covered until then.
+- **Sleep and time limits.** Step deadlines, silence limits and long-step
+  `max_hours`/`session_hours` are measured on the monotonic clock within one
+  process, which does not advance during sleep on Linux or macOS. A resume
+  starts a new attempt with fresh limits. Wall-clock times that can lapse during
+  sleep are, by design: a usage-limit reset time, a workspace lease's expiry
+  and an approval's expiry.
+
+Not covered yet:
+
+- The scheduled quota-recovery timer between its ticks, because no flow process
+  is alive then.
+- Plain `garuda run` and chat sessions.
+- Lid-close handling and detecting a suspend gap after wake.
+- A per-project or per-flow setting.
+- Watching a running inhibitor: one that exits early is only noticed when the
+  next flow in the same process starts.
+
 ## Limits and gotchas
 
 - There is no detach option: keep the terminal open, or run inside tmux

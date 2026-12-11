@@ -32,7 +32,8 @@ _WEAK_WORDS = r"pass|pwd|secret|token"
 #: Best-effort pattern redaction (not a secrecy proof): multiline PEM blocks,
 #: common token shapes, and `key: value` credential assignments are covered;
 #: arbitrary base64 blobs or novel secret formats are not. A `credential` match
-#: is kept only when `_credential_value` judges its value a possible secret.
+#: is kept only when `_credential_value` judges its value a possible secret;
+#: `_credential_end` then redacts the whole value, not the judged prefix.
 _SECRET_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     # Full PEM block first (DOTALL): header + body + footer redacted as one.
     # A header with no footer (a truncated block) takes the rest of the text, so
@@ -81,6 +82,12 @@ _SECRET_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("credential", re.compile(
         r"""(?i)(?P<key>--password)(?P<sep>\s)\s*(?P<value>"[^"\n]+"|'[^'\n]+'|[^\s\[\]"']+)""")),
     ("basic-auth", re.compile(r"(?i)\bauthorization:\s*basic\s+[A-Za-z0-9+/]+=*")),
+    # `curl -u user:pass` / `--user user:pass`: only the part after the first
+    # `:` is replaced. A numeric uid:gid (`docker run -u 1000:1000`) and a shell
+    # reference (`-u "$USER:$PASS"`) are not secrets (#1094).
+    ("basic-auth", re.compile(
+        r"""(?<![\w-])(?:-u|--user)(?:[ \t]+|=)["']?[^\s:"'=]+:"""
+        r"""(?P<secret>(?!\d+(?=["'\s]|\Z))(?!\$|\[REDACTED)[^\s"']+)""")),
     # A bearer token has a digit or a dot, or is long: "bearer authentication" is prose.
     ("bearer", re.compile(r"(?i)\bbearer\s+(?:(?=[A-Za-z_~+/-]*[0-9.][A-Za-z0-9])[A-Za-z0-9._~+/-]{8,}"
                           r"|[A-Za-z0-9._~+/-]{20,})")),
@@ -236,6 +243,41 @@ def redact_field(key: object, value: str) -> tuple[str, list[RedactionFinding]]:
     return redact_text(value)
 
 
+#: What may continue an unquoted credential value past the point where the
+#: `credential` pattern cut it (#1094): `=` (base64 padding, generated
+#: passwords) and a `,`/`;` segment that does not start a new `key=` pair. A
+#: value holding `&` is a query string, whose next `=` starts a new pair.
+_VALUE_EQUALS_TAIL = re.compile(r"""=[^\s\[\]{}"',;]*""")
+_VALUE_SEPARATOR_TAIL = re.compile(r"""[,;](?![^\s\[\]{}"',;=]*=)[^\s\[\]{}"',;=]+""")
+#: Key words whose `key: value` may be a multi-word passphrase.
+_PASSPHRASE_WORD = re.compile(r"(?i)(?:password|passwd|passphrase)\Z")
+
+
+def _credential_end(match: re.Match[str]) -> int:
+    """Where an accepted `credential` match's redaction ends (#1094).
+
+    The value is judged on the prefix the pattern matched; the redaction then
+    runs over the rest of an unquoted value, so `Xy7=Qr9t` or `abc;def123` is
+    not cut in two. A `password: correct horse battery staple` line is
+    redacted to the end of the line."""
+    end = match.end()
+    if match.group("sep") not in ":=" or match.group("value")[0] in "\"'":
+        return end
+    text = match.string
+    while True:
+        tail = _VALUE_SEPARATOR_TAIL.match(text, end)
+        if tail is None and "&" not in text[match.start("value"):end]:
+            tail = _VALUE_EQUALS_TAIL.match(text, end)
+        if tail is None:
+            break
+        end = tail.end()
+    found = _CREDENTIAL_WORD.search(match.group("key"))
+    if match.group("sep") == ":" and found and _PASSPHRASE_WORD.match(found.group()):
+        newline = text.find("\n", end)
+        end = len(text) if newline < 0 else newline
+    return end
+
+
 def _substitute(kind: str, pattern: re.Pattern[str], text: str,
                 findings: list[RedactionFinding]) -> str:
     out: list[str] = []
@@ -246,9 +288,14 @@ def _substitute(kind: str, pattern: re.Pattern[str], text: str,
             out.append(text[pos:match.start("value")])
             pos = match.start("value")
             continue
-        out.append(text[pos:match.start()] + f"[REDACTED:{kind}]")
+        start, end = match.start(), match.end()
+        if kind == "credential":
+            end = _credential_end(match)
+        elif "secret" in pattern.groupindex:
+            start, end = match.start("secret"), match.end("secret")
+        out.append(text[pos:start] + f"[REDACTED:{kind}]")
         findings.append(RedactionFinding(kind=kind, count=1))
-        pos = match.end()
+        pos = end
     out.append(text[pos:])
     return "".join(out)
 

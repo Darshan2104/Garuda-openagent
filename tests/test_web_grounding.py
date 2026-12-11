@@ -336,8 +336,9 @@ def test_dispatch_is_not_reachable_without_the_route_being_registered():
     both methods must be registered, or uploads 404 with no test noticing."""
     from garuda.interfaces.web.routes import _ROUTES
 
-    registered = {(method, pattern.pattern) for method, pattern, _ in _ROUTES}
-    sources = r"^/api/chat/(?P<chat_id>[A-Za-z0-9]+)/sources$"
-    assert ("GET", sources) in registered
-    assert ("POST", sources) in registered
+    # Match by behaviour, not by the compiled pattern text, so the anchoring style
+    # (`\A...\Z` since #1096) can change without breaking this guard.
+    path = "/api/chat/abc123/sources"
+    methods = {method for method, pattern, _ in _ROUTES if pattern.match(path)}
+    assert {"GET", "POST"} <= methods
     assert dispatch is not None

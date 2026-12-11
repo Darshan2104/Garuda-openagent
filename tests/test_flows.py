@@ -288,6 +288,41 @@ async def test_a_stray_closing_tag_stops_the_step_with_a_typed_code(repo):
     assert result.receipts[0]["outputs"] == []
 
 
+def test_store_refuses_artifact_text_that_is_not_valid_unicode(tmp_path):
+    with pytest.raises(art.ArtifactError) as caught:
+        art.store(tmp_path, type="plan", content="1. emoji \ud83d\ude00 split", step="plan",
+                  session_id="s", attempt=1, workspace_version=None)
+    assert caught.value.code == "flow.artifact_malformed"
+    assert "not valid Unicode" in caught.value.message and "\ud83d" not in caught.value.message
+    assert not (tmp_path / "artifacts").exists()
+
+
+async def test_a_lone_surrogate_in_a_block_stops_the_step_and_a_resume_runs_it_again(repo):
+    """#1032: the store crashed after the intent, leaving the flow unresumable."""
+    async def broken(launch):
+        return StepResult(str(uuid.uuid4()), True, _block("plan", "1. plan \ud83d"))
+
+    fake = Fake(repo, {"plan": broken})
+    result = await _runner(repo, fake).run()
+    assert result.stopped.code == "flow.artifact_malformed" and result.stopped.step == "plan"
+    assert "not valid Unicode" in str(result.stopped)
+    (receipt,) = result.receipts
+    assert receipt["status"] == "stopped" and receipt["outputs"] == []
+    assert receipt["stop"]["code"] == "flow.artifact_malformed"
+    assert SessionStore().load_meta(result.flow_session)["flow_state"] == "stopped"
+    assert [e["event"] for e in engine.journal(SessionStore(), result.flow_session)] == [
+        "intent", "receipt"]
+
+    async def build(launch):
+        return StepResult(str(uuid.uuid4()), True, _block("patch", "x"))
+
+    fake = Fake(repo, {"plan": _plan, "build": build})
+    result = await _runner(repo, fake, flow_session=result.flow_session).run(resume=True)
+    assert result.completed
+    assert [(r["step"], r["attempt"], r["status"]) for r in result.receipts] == [
+        ("plan", 1, "stopped"), ("plan", 2, "done"), ("build", 1, "done")]
+
+
 FAKE_SECRETS = ("AKIAFAKEFAKEFAKE0000", "sk-FAKEnotarealtoken0123456789")
 
 

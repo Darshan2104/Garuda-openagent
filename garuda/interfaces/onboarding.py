@@ -53,6 +53,7 @@ def _global_settings_diagnostics() -> list[Diagnostic]:
     from garuda.model.config import parse_collection_policy
     from garuda.plugins.hooks import HookRegistry
     from garuda.plugins.reminders import load_reminders
+    from garuda.runtime import keep_awake
     from garuda.runtime.capacity import CapacityError, configured_ceiling
     from garuda.runtime.registry import RegistryError, parse_global_manifests
     from garuda.runtime.selection.scoring import parse_global_selection
@@ -110,7 +111,9 @@ def _global_settings_diagnostics() -> list[Diagnostic]:
     check("notify", lambda: parse_notify_settings(settings.get("notify")))
     from garuda.flows.branching import parse_flows_settings
 
-    check("flows", lambda: parse_flows_settings(settings.get("flows")))
+    # One ``flows`` entry, two readers: each validates its own key and accepts the other's.
+    flows = settings.get(keep_awake.SETTINGS_KEY)
+    check("flows", lambda: (parse_flows_settings(flows), keep_awake.parse_settings(flows)))
     # These loaders only construct rules and hook callbacks; they never fire
     # commands. Omit the workspace so project hooks/reminders are not loaded.
     check("reminders", lambda: load_reminders(strict=True))
@@ -331,6 +334,7 @@ def doctor_report(workspace, *, runtimes=(), login_run=None) -> list[Diagnostic]
     out += _harness_diagnostics(catalog, targets, login_run=login_run,
                                 fallback_only=frozenset(fallbacks))
     out += _notify_diagnostics()
+    out.append(_keep_awake_diagnostic())
     out += _state_diagnostics()
     return out
 
@@ -348,6 +352,24 @@ def _notify_diagnostics() -> list[Diagnostic]:
     return [diagnostic("notify.configured",
                        f"notify: {' and '.join(settings.sinks)} configured; "
                        "`garuda notify test` sends a test event")]
+
+
+def _keep_awake_diagnostic() -> Diagnostic:
+    """Whether a sleep inhibitor for ``flows.keep_awake`` is on PATH; info only."""
+    import sys
+
+    from garuda.runtime import keep_awake
+
+    state = "on" if keep_awake.enabled() else "off"
+    found = keep_awake.tool()
+    if found:
+        return diagnostic("keep_awake.available",
+                          f"sleep inhibitor {found} found; flows.keep_awake is {state}")
+    wanted = ("caffeinate" if sys.platform == "darwin"
+              else "systemd-inhibit" if sys.platform.startswith("linux") else None)
+    message = (f"no sleep inhibitor ({wanted}) on PATH; flows.keep_awake is {state}" if wanted
+               else f"no sleep inhibitor is supported on {sys.platform}; flows.keep_awake is {state}")
+    return diagnostic("keep_awake.unavailable", message, tool=wanted or "a supported inhibitor")
 
 
 # --- init ---------------------------------------------------------------------------
