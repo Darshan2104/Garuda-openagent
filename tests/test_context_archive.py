@@ -397,3 +397,21 @@ async def test_archive_pointer_warns_about_inherited_history_on_current_message(
         assert "capture failed" in pointer.content
     else:
         assert "INHERITED observation" in buffer.read(_BUFFER_POINTER_RE.search(pointer.content).group(1))
+
+
+def test_prune_archive_does_not_overwrite_buffer_of_reused_call_id(tmp_path):
+    """A reused tool-call id must not let a prune-time archive replace an
+    earlier buffered output that a stub in context still points at."""
+    import hashlib
+
+    buffer = ToolOutputBuffer(session_id="s", root=tmp_path / "buffers")
+    earlier_id = "buf_" + hashlib.sha1(b"c0").hexdigest()[:10]
+    buffer.store(earlier_id, "EARLIER_OUTPUT\n" * 100, tool_name="bash")
+    messages = _history(4, tool_output="LATER_OUTPUT " + "x" * 600)
+    assert microcompact_messages(messages, keep_recent_turns=1, buffer=buffer) > 0
+    stub = next(m for m in messages if m.role == Role.TOOL and m.tool_call_id == "c0")
+    archived_id = _BUFFER_POINTER_RE.search(stub.content).group(1)
+    assert archived_id != earlier_id
+    assert "LATER_OUTPUT" in buffer.read(archived_id)
+    assert "EARLIER_OUTPUT" in buffer.read(earlier_id)
+    assert "LATER_OUTPUT" not in buffer.read(earlier_id)
