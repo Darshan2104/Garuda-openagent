@@ -105,6 +105,8 @@ def _env(extra: dict[str, str] | None = None) -> dict[str, str]:
         "GIT_CONFIG_NOSYSTEM": "1",
         "GIT_CONFIG_GLOBAL": os.devnull,
         "GIT_TERMINAL_PROMPT": "0",
+        # Read the objects Garuda wrote, never a ``refs/replace`` substitute.
+        "GIT_NO_REPLACE_OBJECTS": "1",
         **IDENTITY,
     }
     env.update(extra or {})
@@ -140,6 +142,53 @@ def _out(result: subprocess.CompletedProcess) -> str:
     return result.stdout.decode().strip()
 
 
+def _listed(repo: Path) -> list[str]:
+    """Every tracked and untracked non-ignored path, sorted, each a safe relative path.
+
+    Git lists what the index holds, and an index file can be written by hand: an
+    entry such as ``../x``, ``/etc/x`` or ``.git/config`` would make the capture
+    read a file outside the work tree or the repository's own Git directory. Git
+    never stores such a path itself, so one refuses the snapshot
+    (``snapshot.unsafe_path``) before any file is read: an absolute path, a ``..``
+    part, an empty part other than the trailing ``/`` Git gives a nested
+    repository, or a first part that is the repository's ``.git`` (#1136). Every
+    other name is listed as before; a nested repository is left to
+    ``snapshot.unsupported_type``. A name that is not UTF-8 is refused
+    (``snapshot.unsupported_name``) instead of failing with a decoding error.
+    """
+    listed = git(repo, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
+    try:
+        names = listed.stdout.decode()
+    except UnicodeDecodeError as exc:
+        raw = listed.stdout[max(0, exc.start - 60):exc.end + 20].split(b"\0")[-1]
+        raise SnapshotRefused("snapshot.unsupported_name",
+                              f"a file name is not UTF-8: {raw[:200]!r}") from exc
+    paths = sorted({p for p in names.split("\0") if p})
+    for rel in paths:
+        if _unsafe(repo, rel):
+            raise SnapshotRefused("snapshot.unsafe_path",
+                                  "the index or the work tree lists a path outside the work "
+                                  f"tree or inside its .git: {rel[:200]!r}")
+    return paths
+
+
+def _unsafe(repo: Path, rel: str) -> bool:
+    """Whether ``rel`` (as Git listed it) reaches outside ``repo`` or into its ``.git``."""
+    parts = (rel[:-1] if rel.endswith("/") else rel).split("/")
+    if rel.startswith("/") or any(part in ("", "..") for part in parts):
+        return True
+    first = parts[0]
+    if first == ".git":
+        return True
+    if first.casefold() == ".git":
+        # Only a case-insensitive file system makes ``.GIT`` the Git directory itself.
+        try:
+            return os.path.samefile(repo / first, repo / ".git")
+        except OSError:
+            return False
+    return False
+
+
 def _refuse_unsupported(repo: Path) -> None:
     inside = git(repo, "rev-parse", "--is-inside-work-tree", check=False)
     if inside.returncode != 0 or _out(inside) != "true":
@@ -154,10 +203,7 @@ def _refuse_unsupported(repo: Path) -> None:
         raise SnapshotRefused("snapshot.sparse", "sparse checkouts are not supported in v1")
     git_dir = Path(_out(git(repo, "rev-parse", "--absolute-git-dir")))
     attribute_files = [git_dir / "info" / "attributes"]
-    listed = git(repo, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
-    attribute_files += [
-        repo / p for p in listed.stdout.decode().split("\0") if p.endswith(".gitattributes")
-    ]
+    attribute_files += [repo / p for p in _listed(repo) if p.endswith(".gitattributes")]
     for path in attribute_files:
         try:
             if path.is_file() and "filter=" in path.read_text(errors="replace"):
@@ -169,8 +215,7 @@ def _refuse_unsupported(repo: Path) -> None:
 
 
 def _manifest(repo: Path, limits: Limits) -> list[Entry]:
-    listed = git(repo, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
-    paths = sorted({p for p in listed.stdout.decode().split("\0") if p})
+    paths = _listed(repo)
     if len(paths) > limits.max_files:
         raise SnapshotRefused("snapshot.too_large", f"{len(paths)} files exceed {limits.max_files}")
     entries: list[Entry] = []

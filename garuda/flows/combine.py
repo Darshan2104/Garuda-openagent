@@ -28,10 +28,19 @@ calls these functions in this order:
    the destination's tree, manifest, index and ``HEAD`` still equal the base,
    then writes the working tree only (no commit, branch, ref or index change).
 
-:func:`combine` is steps 5 and 6. All or nothing: any refusal is raised before
-the single apply. Every refusal is a :class:`CombineRefused` with a short
+:func:`verify_base` (before each capture and, with ``git fsck``, before the
+proof) refuses a base repository a session changed; :func:`restore_worker`
+rebuilds a stored result for a resume. :func:`combine` is steps 5 and 6. All or nothing: every refusal is raised before
+the single apply writes anything, and a :class:`CombineRefused` always means
+nothing was applied. Every refusal is a :class:`CombineRefused` with a short
 ``code`` and a one-line message; a worker may do anything in its own
-repository, and nothing it does there raises anything else.
+repository, and nothing it does there raises anything else. The real
+``git apply`` is not atomic (a read-only file or a full disk stops it after
+some files are written), so a failure of the apply that is not one of the
+checks made before it is followed by a new capture of the destination: when it
+still equals the base, the failure is a :class:`CombineRefused`; otherwise, or
+when that cannot be told, :class:`CombinePartial` is raised, which is NOT a
+``CombineRefused``: the caller must treat the work as possibly applied.
 
 Task scopes (:func:`read_paths`, :func:`check_task_scopes`) compare paths
 case-folded and NFC-normalized, ancestors included, as the rebase proof does
@@ -42,6 +51,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+import tempfile
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -73,6 +84,7 @@ PATHS_INVALID = "combine.paths_invalid"
 SCOPES_OVERLAP = "combine.scopes_overlap"
 BASE_UNSUPPORTED = "combine.base_unsupported"
 BASE_CHANGED = "combine.base_changed"
+BASE_TAMPERED = "combine.base_tampered"
 WORKER_SETUP_FAILED = "combine.worker_setup_failed"
 WORKER_UNREADABLE = "combine.worker_unreadable"
 FOREIGN_RESULT = "combine.foreign_result"
@@ -105,6 +117,26 @@ class CombineRefused(Exception):
         self.message = message
         self.task = task
         self.reason = reason
+
+
+class CombinePartial(Exception):
+    """The apply failed after it may have written files: the destination no longer
+    equals the base, or that could not be checked. Never a :class:`CombineRefused`,
+    so a caller that settles refusals lets it propagate (the flow step then keeps
+    its intent without a receipt, which recovery quarantines)."""
+
+    def __init__(self, message: str):
+        message = " ".join(str(message).split())
+        super().__init__(message)
+        self.message = message
+
+
+#: What :func:`~garuda.workspace.worktrees.apply_snapshot_patch` raises only before
+#: its real ``git apply`` runs: the destination check (``integration.stale_base``),
+#: the patch proof and the ``git apply --check`` preview (``integration.conflicts``,
+#: ``integration.candidate_changed``).
+_BEFORE_APPLY = frozenset({"integration.stale_base", "integration.conflicts",
+                           "integration.candidate_changed"})
 
 
 def _show(path: str) -> str:
@@ -213,6 +245,9 @@ class Base:
     repo: str
     index_digest: str  # sha256 hex of the destination's ``ls-files -s -z``
     head_ref: bytes  # the destination's ``symbolic-ref -q HEAD`` output (empty when detached)
+    #: sha256 hex of the base repository's ``.git/config`` as Garuda wrote it
+    #: (:func:`verify_base`); empty skips that check.
+    config_digest: str = ""
 
     @property
     def tree(self) -> str:
@@ -238,13 +273,74 @@ def capture_base(destination: str | Path, base_repo: str | Path, *,
         before = _index_and_ref(destination)
         snapshot = snap.detached_repository(destination, base_repo, limits=limits)
         after = _index_and_ref(destination)
+        config = _file_digest(Path(snapshot.object_repo) / ".git" / "config")
     except SnapshotRefused as exc:
         raise CombineRefused(BASE_UNSUPPORTED, f"the workspace cannot be captured: {exc}") from exc
     except OSError as exc:
         raise CombineRefused(BASE_UNSUPPORTED, f"the workspace cannot be captured: {exc}") from exc
+    except Exception as exc:  # e.g. a name Git prints that is not text: refused, typed
+        raise CombineRefused(BASE_UNSUPPORTED, "the workspace cannot be captured "
+                             f"({type(exc).__name__})") from exc
     if before != after:
         raise CombineRefused(BASE_CHANGED, "the workspace's index or HEAD changed while it was captured")
-    return Base(snapshot, snapshot.object_repo, *before)
+    return Base(snapshot, snapshot.object_repo, *before, config_digest=config)
+
+
+def _file_digest(path: Path) -> str:
+    fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+    with os.fdopen(fd, "rb") as handle:
+        return hashlib.sha256(handle.read()).hexdigest()
+
+
+#: Files in the base repository's ``.git`` that would make Git read objects or
+#: history from elsewhere; Garuda never writes them.
+_FOREIGN_GIT_FILES = ("objects/info/alternates", "objects/info/http-alternates", "info/grafts",
+                      "shallow", "commondir")
+
+
+def verify_base(base: Base, *, objects: bool = False) -> None:
+    """Refuse :data:`BASE_TAMPERED` unless the base repository still holds exactly the
+    captured base.
+
+    A worker's session runs on the host and could write into the base repository
+    (separation, not confinement). Before its work is trusted, the base repository's
+    ``.git/config`` must be the one Garuda wrote (checked before Git runs there),
+    nothing may point Git at other objects or history (alternates, grafts, a
+    shallow file, a ``commondir``, any ``refs/replace``), and
+    ``refs/garuda/snapshot`` must still name the captured commit and tree. With
+    ``objects``, ``git fsck`` also proves every object matches its id.
+    """
+    repo = Path(base.repo)
+    try:
+        dot_git = repo / ".git"
+        if repo.is_symlink() or dot_git.is_symlink() or not dot_git.is_dir():
+            raise CombineRefused(BASE_TAMPERED, "the base repository's .git was replaced")
+        if base.config_digest and _file_digest(dot_git / "config") != base.config_digest:
+            raise CombineRefused(BASE_TAMPERED, "the base repository's .git/config changed")
+        for name in _FOREIGN_GIT_FILES:
+            if os.path.lexists(dot_git / name):
+                raise CombineRefused(BASE_TAMPERED, f"the base repository has a .git/{name}")
+        if git(repo, "for-each-ref", "--format=%(refname)", "refs/replace/").stdout.strip():
+            raise CombineRefused(BASE_TAMPERED, "the base repository has a refs/replace ref")
+        commit = git(repo, "rev-parse", "--verify", "-q", "refs/garuda/snapshot^{commit}",
+                     check=False).stdout.decode().strip()
+        if commit != base.snapshot.commit:
+            raise CombineRefused(BASE_TAMPERED, "the base repository's snapshot ref moved")
+        tree = git(repo, "rev-parse", "--verify", "-q", f"{commit}^{{tree}}",
+                   check=False).stdout.decode().strip()
+        if tree != base.tree:
+            raise CombineRefused(BASE_TAMPERED, "the base repository's snapshot has another tree")
+        if objects:
+            checked = git(repo, "fsck", "--no-dangling", "--no-reflogs", "--no-progress",
+                          check=False)
+            if checked.returncode != 0:
+                raise CombineRefused(BASE_TAMPERED, "the base repository's objects do not "
+                                     "match their ids (git fsck failed)")
+    except CombineRefused:
+        raise
+    except Exception as exc:
+        raise CombineRefused(BASE_TAMPERED, "the base repository cannot be checked "
+                             f"({type(exc).__name__})") from exc
 
 
 def worker_repository(base: Base, dest: str | Path) -> Path:
@@ -311,6 +407,45 @@ def capture_worker(worker_repo: str | Path, base: Base, *,
                              f"({exc.code})", task=task) from exc
     except Exception as exc:  # a worker may leave anything; it never raises past here
         raise CombineRefused(WORKER_UNREADABLE, "the worker's repository cannot be captured "
+                             f"({type(exc).__name__})", task=task) from exc
+
+
+def restore_worker(base: Base, patch: bytes, *, tree: str, paths: Sequence[str],
+                   task: str | None = None) -> WorkerResult:
+    """A worker's result rebuilt from its stored ``patch`` and proved again against ``base``.
+
+    A resumed attempt captures a new base; a worker of an earlier attempt is reused
+    only when its patch, applied to that base's tree in a scratch index of the base
+    repository, gives exactly the ``tree`` and changed ``paths`` it was recorded
+    with. Anything else is :data:`WORKER_UNREADABLE` (the worker runs again).
+    """
+    repo = Path(base.repo)
+    try:
+        with tempfile.TemporaryDirectory(prefix="garuda-restore-index-") as scratch:
+            index = Path(scratch) / "index"
+            git(repo, "read-tree", base.tree, index=index)
+            if patch:
+                applied = git(repo, "apply", "--cached", "--binary", "--whitespace=nowarn",
+                              index=index, input=patch, check=False)
+                if applied.returncode != 0:
+                    raise CombineRefused(WORKER_UNREADABLE, "the stored patch does not apply to "
+                                         "the base", task=task)
+            built = git(repo, "write-tree", index=index).stdout.decode().strip()
+        if built != tree:
+            raise CombineRefused(WORKER_UNREADABLE, "the stored patch gives another tree",
+                                 task=task)
+        before, after = _tree_entries(repo, base.tree), _tree_entries(repo, built)
+        changed = sorted(p for p in before.keys() | after.keys() if before.get(p) != after.get(p))
+        if changed != list(paths) or snapshot_patch_paths(repo, patch, base.tree, built) != changed:
+            raise CombineRefused(WORKER_UNREADABLE, "the stored patch changes other paths than "
+                                 "were recorded", task=task)
+        links = tuple(p for p in changed
+                      if before.get(p, ("",))[0] in LINK_MODES or after.get(p, ("",))[0] in LINK_MODES)
+        return WorkerResult(base.tree, built, patch, tuple(changed), links)
+    except CombineRefused:
+        raise
+    except Exception as exc:  # a stored record is data; it never raises past here
+        raise CombineRefused(WORKER_UNREADABLE, "the stored patch cannot be proved again "
                              f"({type(exc).__name__})", task=task) from exc
 
 
@@ -419,19 +554,43 @@ def apply_combination(destination: str | Path, base: Base, combination: Combinat
     """
     if combination.base_tree != base.tree:
         raise CombineRefused(FOREIGN_RESULT, "the combination was proved against another base")
+    destination = Path(destination).resolve()
     try:
-        apply_snapshot_patch(Path(destination).resolve(), combination.patch, base.snapshot,
+        apply_snapshot_patch(destination, combination.patch, base.snapshot,
                              index_digest=base.index_digest, head_ref=base.head_ref,
                              candidate_tree=combination.tree)
     except WorktreeError as exc:
         if exc.code == "integration.stale_base":
             raise CombineRefused(STALE_BASE, "the workspace changed since its base was captured "
                                  "(files, index or HEAD); nothing was applied") from exc
-        raise CombineRefused(APPLY_FAILED, f"the combined patch does not apply ({exc.code}); "
-                             "nothing was applied") from exc
-    except SnapshotRefused as exc:
-        raise CombineRefused(DESTINATION_UNREADABLE, f"the workspace cannot be captured "
-                             f"({exc.code}); nothing was applied") from exc
+        if exc.code in _BEFORE_APPLY:
+            raise CombineRefused(APPLY_FAILED, f"the combined patch does not apply ({exc.code}); "
+                                 "nothing was applied") from exc
+        _refuse_if_untouched(destination, base, exc)
+    except BaseException as exc:
+        if not isinstance(exc, Exception):
+            raise  # a cancellation or exit: the caller quarantines
+        _refuse_if_untouched(destination, base, exc)
+
+
+def _refuse_if_untouched(destination: Path, base: Base, exc: Exception) -> None:
+    """After a failed apply: :data:`DESTINATION_UNREADABLE` when a new capture shows
+    the destination still equals the base (nothing was written), otherwise
+    :class:`CombinePartial`. Always raises."""
+    code = getattr(exc, "code", None) or type(exc).__name__
+    try:
+        current = snap.capture(destination)
+        untouched = (current.tree == base.tree
+                     and current.manifest_digest == base.snapshot.manifest_digest)
+    except Exception as check:
+        raise CombinePartial(f"the apply failed ({code}) and the workspace could not be "
+                             f"compared with its base ({type(check).__name__}); some of the "
+                             "work may have been written") from exc
+    if not untouched:
+        raise CombinePartial(f"the apply failed ({code}) after writing part of the work into "
+                             "the workspace") from exc
+    raise CombineRefused(DESTINATION_UNREADABLE, f"the apply failed ({code}); the workspace "
+                         "still equals its base, so nothing was applied") from exc
 
 
 def combine(destination: str | Path, base: Base, workers: Sequence[DoneWorker]) -> Combination:

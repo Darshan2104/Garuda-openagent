@@ -46,6 +46,8 @@ CLI request:
 - ``approvals.signoff_steps`` (#1053) is off unless set; a project may turn it
   off, never on (``config.project_widening``), and a flow with a ``signoff``
   step is refused while it is off (``config.signoff_disabled``);
+- ``approvals.parallel_edits`` (#1136) follows the same pattern for a
+  ``delegate`` step with ``mode: edit`` (``config.parallel_edits_disabled``);
 - ``harnesses``, ``sessions.keep_days``, ``fallback`` chains, ``consult``
   grants and a role's ``approvals.allow`` patterns (#861) are **user-only**: a
   project may keep a subset or remove them, never add
@@ -122,6 +124,13 @@ DELEGATE_MAX_SESSIONS = 30
 DELEGATE_DEFAULTS = {"max_workers": 4, "max_rounds": 2}
 #: A delegate step's outputs: ``summary`` always, ``notes`` optional (the default has both).
 DELEGATE_OUTPUTS = ("notes", "summary")
+#: A delegate step with ``mode: edit`` (#1136): workers edit their own copies and
+#: Garuda combines them. One worker round, 1 to 8 workers (3 by default), outputs
+#: ``patch`` always and ``notes`` optionally (the default has both).
+DELEGATE_MODES = ("edit",)
+EDIT_MAX_WORKERS = (1, 8)
+EDIT_DEFAULT_WORKERS = 3
+EDIT_OUTPUTS = ("notes", "patch")
 #: Keys that belong to ``settings.yaml``; in a ``garuda.yaml`` they conflict.
 LEGACY_KEYS = ("runtimes", "disabled_runtimes", "runtime_refs", "routing", "models",
                "model_bindings", "model_bindings_default", "model_binding", "collection",
@@ -463,15 +472,22 @@ def _delegate_step(data: dict, out: dict, path: str) -> dict:
     ``outputs`` defaults to ``[notes, summary]`` and may only drop ``notes``;
     ``inputs``, ``prompt`` and ``limits`` are allowed; ``write_policy``,
     ``review``, ``retries``, ``long_run``, ``on_result`` and ``max_hops`` are refused.
+
+    ``mode: edit`` (#1136) is stored only when written, so every other definition
+    keeps its digest: ``max_workers`` 1 to 8 (default 3), one worker round
+    (``max_rounds`` other than 1 refused), no ``citer``, and ``outputs`` of
+    ``patch`` and optionally ``notes`` (default both).
     """
     for key in ("write_policy", "review", "retries", "long_run", "on_result", "max_hops"):
         if key in data:
             _fail(f"{path}.{key}", f"a delegate step cannot set {key}")
     spec = _mapping(data["delegate"], f"{path}.delegate",
-                    ("lead", "worker", "citer", "max_workers", "max_rounds"))
+                    ("mode", "lead", "worker", "citer", "max_workers", "max_rounds"))
     for key in ("lead", "worker"):
         if key not in spec:
             _fail(f"{path}.delegate.{key}", "is required (a role name)")
+    if "mode" in spec:
+        return _edit_delegate_step(data, spec, out, path)
     settings = {"lead": _name(spec.get("lead"), f"{path}.delegate.lead"),
                 "worker": _name(spec.get("worker"), f"{path}.delegate.worker"),
                 "max_workers": _int(spec.get("max_workers", DELEGATE_DEFAULTS["max_workers"]),
@@ -498,6 +514,43 @@ def _delegate_step(data: dict, out: dict, path: str) -> dict:
     if "prompt" in data:
         out["prompt"] = step_prompt(data["prompt"], f"{path}.prompt")
     return out
+
+
+def _edit_delegate_step(data: dict, spec: dict, out: dict, path: str) -> dict:
+    """A ``delegate`` step with ``mode: edit`` (#1136): see :func:`_delegate_step`."""
+    if spec["mode"] not in DELEGATE_MODES:
+        _fail(f"{path}.delegate.mode", "must be edit (leave mode out for a research step)")
+    if "citer" in spec:
+        _fail(f"{path}.delegate.citer", "a delegate step with mode: edit has no citer")
+    if "max_rounds" in spec and (type(spec["max_rounds"]) is not int or spec["max_rounds"] != 1):
+        _fail(f"{path}.delegate.max_rounds", "a delegate step with mode: edit runs one round of "
+              "workers; leave max_rounds out or set it to 1")
+    out["delegate"] = {
+        "mode": spec["mode"],
+        "lead": _name(spec.get("lead"), f"{path}.delegate.lead"),
+        "worker": _name(spec.get("worker"), f"{path}.delegate.worker"),
+        "max_workers": _int(spec.get("max_workers", EDIT_DEFAULT_WORKERS),
+                            f"{path}.delegate.max_workers", *EDIT_MAX_WORKERS),
+        "max_rounds": 1}
+    if "inputs" in data:
+        out["inputs"] = _inputs(data["inputs"], f"{path}.inputs")
+    outputs = (_artifacts(data["outputs"], f"{path}.outputs") if "outputs" in data
+               else list(EDIT_OUTPUTS))
+    if "patch" not in outputs or not set(outputs) <= set(EDIT_OUTPUTS) \
+            or len(set(outputs)) != len(outputs):
+        _fail(f"{path}.outputs", "a delegate step with mode: edit outputs patch and, "
+              "optionally, notes")
+    out["outputs"] = outputs
+    if "limits" in data:
+        out["limits"] = _limits(data["limits"], f"{path}.limits")
+    if "prompt" in data:
+        out["prompt"] = step_prompt(data["prompt"], f"{path}.prompt")
+    return out
+
+
+def is_edit_delegate(step: dict) -> bool:
+    """Whether ``step`` is a ``delegate`` step with ``mode: edit`` (#1136)."""
+    return isinstance(step.get("delegate"), dict) and step["delegate"].get("mode") == "edit"
 
 
 def _signoff_step(data: dict, out: dict, path: str) -> dict:
@@ -974,7 +1027,7 @@ def parse(data: Any, *, source: str = "") -> dict:
                                                 1, 3650)
     if "approvals" in data:
         approvals = _mapping(data["approvals"], "approvals",
-                             ("park_timeout_sec", "signoff_steps"))
+                             ("park_timeout_sec", "signoff_steps", "parallel_edits"))
         out["approvals"] = {}
         if "park_timeout_sec" in approvals:
             out["approvals"]["park_timeout_sec"] = _int(
@@ -985,6 +1038,11 @@ def parse(data: Any, *, source: str = "") -> dict:
             if not isinstance(approvals["signoff_steps"], bool):
                 _fail("approvals.signoff_steps", "must be true or false")
             out["approvals"]["signoff_steps"] = approvals["signoff_steps"]
+        if "parallel_edits" in approvals:
+            # Off by default (#1136); only when written, as signoff_steps.
+            if not isinstance(approvals["parallel_edits"], bool):
+                _fail("approvals.parallel_edits", "must be true or false")
+            out["approvals"]["parallel_edits"] = approvals["parallel_edits"]
     _check_references(out)
     return out
 
@@ -1294,6 +1352,16 @@ def resolve(
                   "set it in your user garuda.yaml", code="config.project_widening")
         approvals["signoff_steps"] = value
         prov["approvals.signoff_steps"] = source
+    for source, doc in layers:
+        value = doc.get("approvals", {}).get("parallel_edits")
+        if value is None:
+            continue
+        if source == PROJECT and value and not approvals.get("parallel_edits"):
+            # A project may turn parallel edits off, never on (#1136).
+            _fail("approvals.parallel_edits", "a project may turn parallel edits off, never on; "
+                  "set it in your user garuda.yaml", code="config.project_widening")
+        approvals["parallel_edits"] = value
+        prov["approvals.parallel_edits"] = source
 
     checks: list[dict] = []
     seen: set = set()
@@ -1372,12 +1440,18 @@ def _check_resolved(config: dict, prov: dict[str, str], files: dict[str, str]) -
             if consulted not in roles:
                 fail(f"roles.{name}.consult", f"roles.{name}", f"names no role {consulted!r}")
     signoffs = signoff_steps_enabled(config)
+    edits = parallel_edits_enabled(config)
     for name, flow in config.get("flows", {}).items():
         for i, step in enumerate(flow["steps"]):
             if "signoff" in step and not signoffs:
                 fail(f"flows.{name}.steps[{i}].signoff", f"flows.{name}",
                      "signoff steps are off; set approvals.signoff_steps: true in your user "
                      "garuda.yaml to use them", code="config.signoff_disabled")
+            if is_edit_delegate(step) and not edits:
+                fail(f"flows.{name}.steps[{i}].delegate.mode", f"flows.{name}",
+                     "parallel edits are off; set approvals.parallel_edits: true in your user "
+                     "garuda.yaml to use a delegate step with mode: edit",
+                     code="config.parallel_edits_disabled")
             for ref in step_roles(step):
                 if ref not in roles:
                     fail(f"flows.{name}.steps[{i}]", f"flows.{name}", f"names no role {ref!r}")
@@ -1386,6 +1460,11 @@ def _check_resolved(config: dict, prov: dict[str, str], files: dict[str, str]) -
 def signoff_steps_enabled(config: dict | None) -> bool:
     """``approvals.signoff_steps`` of a resolved configuration: off unless set true (#1053)."""
     return ((config or {}).get("approvals") or {}).get("signoff_steps") is True
+
+
+def parallel_edits_enabled(config: dict | None) -> bool:
+    """``approvals.parallel_edits`` of a resolved configuration: off unless set true (#1136)."""
+    return ((config or {}).get("approvals") or {}).get("parallel_edits") is True
 
 
 def load_effective(workspace, *, cli_role=None, cli_runtime=None, cli_model=None,

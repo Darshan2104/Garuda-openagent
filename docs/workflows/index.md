@@ -117,10 +117,11 @@ steps mix freely in one flow. See [The Garuda harness](../harness/index.md) and
 ## Limits and gotchas
 
 - A flow is sequential. A parallel group runs read-only reviewers side by
-  side, and a delegate step runs web-research workers side by side; there is
-  no parallel editing inside one flow. To have several agents
-  edit at once, run separate sessions in their own worktrees
-  (`garuda run --bg --isolation worktree`).
+  side, and a delegate step runs web-research workers side by side. The only
+  parallel editing inside one flow is a delegate step with `mode: edit`, off
+  by default ([Parallel editing](defining-flows.md#parallel-editing)). To have
+  several agents edit the same files, run separate sessions in their own
+  worktrees (`garuda run --bg --isolation worktree`).
 - A review is not verification. Only checks you choose make a result
   verified; see [Checked flows](checked-flows.md).
 - A flow step has no person to answer approval requests. A request a harness

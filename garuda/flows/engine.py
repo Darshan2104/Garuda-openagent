@@ -1208,11 +1208,13 @@ class FlowRunner:
 
     def _check_delegate_roles(self) -> None:
         """Refuse a delegate step's lead, worker or citer role before anything launches."""
-        from garuda.flows import delegate
+        from garuda.config.garuda_yaml import is_edit_delegate
+        from garuda.flows import delegate, delegate_edit
 
         for step in self.steps:
             if "delegate" in step:
-                delegate.session_plans(self, step)
+                # mode: edit runs its roles as configured (#1136)
+                (delegate_edit if is_edit_delegate(step) else delegate).session_plans(self, step)
 
     def _review_plans(self, step: dict, terminal: dict):
         """Resolve the reviewed and reviewer plans, refusing a configured collision.
@@ -1875,6 +1877,17 @@ class FlowRunner:
                 "flow_execution_workspace": self.execution_workspace})
         (self.dir / "receipts").mkdir(mode=0o700)
 
+    async def _parallel_edits_gate(self) -> None:
+        """Refuse a delegate step with ``mode: edit`` while ``approvals.parallel_edits``
+        is off, before the lease or any session (#1136)."""
+        from garuda.config.garuda_yaml import is_edit_delegate, parallel_edits_enabled
+
+        edit = next((step for step in self.steps if is_edit_delegate(step)), None)
+        if edit is not None and not parallel_edits_enabled(self.resolved.config):
+            from garuda.flows.delegate_edit import DISABLED_MESSAGE, DISABLED_STOP
+
+            raise FlowStopped(DISABLED_STOP, DISABLED_MESSAGE, step=edit["id"])
+
     def _lease_mode(self) -> str:
         if self.require_owned:
             if (self.launch_kind == "run" and self.verification_request is None
@@ -1968,6 +1981,7 @@ class FlowRunner:
                 raise FlowStopped(signoff.DISABLED_STOP,
                                   "signoff steps are off; set approvals.signoff_steps: true in "
                                   "your user garuda.yaml", step=gate["id"])
+        await self._parallel_edits_gate()
         lease = WorkspaceLeaseGuard(self.workspace, self.flow_session, mode=self._lease_mode(),
                                     ttl_sec=self.lease_ttl,
                                     capacity_key=(self.background_admission.harness
@@ -2272,10 +2286,13 @@ class FlowRunner:
                     await self._signoff_gate(step, done, lease, tried)
                     continue
                 if "delegate" in step:
+                    from garuda.config.garuda_yaml import is_edit_delegate
                     from garuda.flows.delegate import run_delegate
+                    from garuda.flows.delegate_edit import run_edit
 
                     attempt = tried.get(step["id"], 0) + 1
-                    done.append(await run_delegate(self, step, done, lease, attempt=attempt))
+                    run_step = run_edit if is_edit_delegate(step) else run_delegate
+                    done.append(await run_step(self, step, done, lease, attempt=attempt))
                     continue
                 if step.get("review"):
                     await self._review_loop(step, steps[-1], done, lease, tried)

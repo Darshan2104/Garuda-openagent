@@ -376,7 +376,18 @@ class _Quarantine(Exception):
 
 
 class _Delegate:
-    """One attempt of a delegate step."""
+    """One attempt of a delegate step.
+
+    A subclass (:mod:`garuda.flows.delegate_edit`) changes the task keys
+    (:attr:`task_schema`), a worker's prompt (:meth:`worker_prompt`) and approved
+    kinds (:attr:`worker_kinds`), and adds fields to a worker's record
+    (:meth:`_worker_record`'s ``extra``).
+    """
+
+    #: The keys of one task (:class:`TaskSchema`).
+    task_schema: TaskSchema = RESEARCH_TASKS
+    #: ACP tool kinds a worker session approves without a person.
+    worker_kinds: tuple = WORKER_KINDS
 
     def __init__(self, runner, step: dict, done: list[dict], *, attempt: int, plans):
         from garuda.flows.engine import step_limits
@@ -625,7 +636,7 @@ class _Delegate:
             return None, (OUTPUT_STOP, "it has neither a tasks block nor a summary block")
         decision: dict[str, Any] = {"plan": found.get("plan")}
         if tasks is not None:
-            valid, why = validate_tasks(tasks, self.settings["max_workers"])
+            valid, why = validate_tasks(tasks, self.settings["max_workers"], self.task_schema)
             if why:
                 return None, (TASKS_STOP, why)
             decision.update(decision="tasks", tasks=valid)
@@ -757,7 +768,8 @@ class _Delegate:
             return isinstance(row.get("summary"), dict)
         if row.get("decision") != "tasks":
             return False
-        tasks, why = validate_tasks(json.dumps(row.get("tasks")), self.settings["max_workers"])
+        tasks, why = validate_tasks(json.dumps(row.get("tasks")), self.settings["max_workers"],
+                                    self.task_schema)
         return why is None and tasks == row.get("tasks")
 
     async def _store_lead(self, decision: dict, turn: int, session_id: str):
@@ -787,6 +799,12 @@ class _Delegate:
 
     # -- the workers -------------------------------------------------------------------
 
+    def worker_prompt(self, label: str, task: dict) -> str:
+        """One worker's prompt (its assignment, fenced)."""
+        return prompting.assemble_worker(task=self.runner.task, flow=self.runner.name,
+                                         step=self.step, role=self.worker_plan.role,
+                                         label=label, brief=task)
+
     async def worker(self, turn: int, task: dict, digest: str, *, wait: _CapacityWait,
                      slots=None) -> dict:
         """One worker: its settled record whatever its reply holds (only a launcher
@@ -795,9 +813,7 @@ class _Delegate:
 
         label = f"r{turn}-{task['id']}"
         try:
-            prompt = prompting.assemble_worker(task=self.runner.task, flow=self.runner.name,
-                                               step=self.step, role=self.worker_plan.role,
-                                               label=label, brief=task)
+            prompt = self.worker_prompt(label, task)
             spec = long_step.turn_spec(step=label, attempt=self.attempt, outputs=["notes"],
                                        run=None, progress_path=None, baseline_session=None)
         except Exception:  # noqa: BLE001 - the lead's task text never unsettles the step
@@ -805,7 +821,7 @@ class _Delegate:
             return await self._worker_record(turn, task, digest, label, None, "failed",
                                              "its assignment could not be prepared")
         outcome, wrote = await self.session(label, self.worker_plan, prompt,
-                                            approve=WORKER_KINDS, turns=spec,
+                                            approve=self.worker_kinds, turns=spec,
                                             wait=wait, slots=slots)
         try:
             return await self._worker_reply(turn, task, digest, label, outcome, wrote)
@@ -815,11 +831,11 @@ class _Delegate:
                                              "its reply could not be read")
 
     async def _worker_record(self, turn, task, digest, label, outcome, status, reason, *,
-                             ref=None, cause=None, infra=False) -> dict:
+                             ref=None, cause=None, infra=False, extra=None) -> dict:
         record = {"event": "worker", "round": turn, "task": task["id"], "label": label,
                   "digest": digest, "attempt": self.attempt,
                   "session_id": (outcome.session_id or None) if outcome is not None else None,
-                  "status": status, "reason": reason, "output": ref}
+                  "status": status, "reason": reason, "output": ref, **(extra or {})}
         if status == "quota" and cause:
             record["cause"] = cause
         if infra:
@@ -1282,7 +1298,7 @@ async def run_delegate(runner, step: dict, done: list[dict], lease, *, attempt: 
 
 def round_lines(receipt: dict) -> list[str]:
     """``garuda flow show``'s lines for a delegate attempt: one per round, then the
-    lead's final decision."""
+    lead's final decision (and, with ``mode: edit``, what Garuda combined)."""
     lines = []
     for row in receipt.get("rounds") or []:
         if not isinstance(row, dict):
@@ -1311,4 +1327,8 @@ def round_lines(receipt: dict) -> list[str]:
                                               else ""))
         else:
             lines.append(f"citations: failed ({citation.get('reason')})")
+    if isinstance(receipt.get("combine"), dict):
+        from garuda.flows.delegate_edit import combine_line
+
+        lines.append(combine_line(receipt["combine"]))
     return lines

@@ -162,7 +162,10 @@ def _step(flow, step, roles, role_plans, fallback_plans, context, unknown, path)
                     f"{path}.members[{j}]") for j, role in enumerate(members)]
     if delegate:
         for part, row in zip(parts, rows, strict=True):
-            _delegate_member(part, row)
+            if delegate.get("mode") == "edit":
+                _edit_member(part, row)
+            else:
+                _delegate_member(part, row)
     review = step.get("review")
     limits, effective = _limits(flow, step, unknown, path)
     long_run = _long_run(flow, step, rows, unknown, path)
@@ -245,6 +248,16 @@ def _delegate_member(part: str, row: dict) -> None:
         "approved_kinds": ["fetch"] if part == "worker" else [],
         "fetch": "public http(s) URLs or a search" if part == "worker" else None,
         "workspace": "read-only by guardrail (an empty scratch directory), not confinement"}
+
+
+def _edit_member(part: str, row: dict) -> None:
+    """A session of a delegate step with ``mode: edit`` (#1136): the role as
+    configured, in its own detached copy of the workspace."""
+    row["delegate"] = {
+        "part": part, "mode": "edit", "harness_mode": row.get("harness_mode"),
+        "approved_kinds": [],
+        "workspace": ("its own detached copy of the workspace; Garuda combines the workers' "
+                      "changes, not confinement")}
 
 
 def _permission(context, role, plan, no_edits, unknown, path):
