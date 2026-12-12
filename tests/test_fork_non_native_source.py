@@ -80,3 +80,38 @@ async def test_run_fork_names_acp_source(tmp_path, monkeypatch, capsys):
     _assert_acp_refusal(capsys.readouterr().err)
     assert {p.name for p in store.root.iterdir()} == sessions
     assert json.loads((store.session_dir(SOURCE) / "meta.json").read_text())["status"] == "completed"
+
+
+async def _run_fork_with_harness_role(tmp_path, monkeypatch, *extra):
+    from garuda.interfaces import main
+    from garuda.model.script_model import ScriptModel
+
+    store = _acp_source(tmp_path)
+    monkeypatch.setenv("GARUDA_SESSIONS_DIR", str(store.root))
+    (tmp_path / "garuda.yaml").write_text("version: 1\nroles:\n  h-coder: {harness: claude}\n")
+    sessions = {p.name for p in store.root.iterdir()}
+    args = main.build_parser().parse_args([
+        "run", "--workspace", str(tmp_path), "--role", "h-coder", *extra,
+        "--fork", SOURCE[:8], "--fork-at", "0", "-t", "alternative",
+    ])
+    args.model = ScriptModel(responses=[])
+    code = await main.run_task_guarded(args)
+    assert {p.name for p in store.root.iterdir()} == sessions
+    assert json.loads((store.session_dir(SOURCE) / "meta.json").read_text())["status"] == "completed"
+    return code
+
+
+async def test_run_fork_with_harness_role_names_fork_not_runtime(tmp_path, monkeypatch, capsys):
+    """--fork forces the native runtime; a harness role must not blame an untyped --runtime (#1150)."""
+    assert await _run_fork_with_harness_role(tmp_path, monkeypatch) == 2
+    err = capsys.readouterr().err
+    assert "fork.role_not_native" in err
+    assert "--fork" in err and "native sessions only" in err and "h-coder (claude)" in err
+    assert "--runtime" not in err, err
+
+
+async def test_run_fork_with_harness_role_and_typed_runtime_keeps_runtime_conflict(
+        tmp_path, monkeypatch, capsys):
+    assert await _run_fork_with_harness_role(tmp_path, monkeypatch, "--runtime", "native") == 2
+    err = capsys.readouterr().err
+    assert "config.conflict: --runtime: native contradicts role h-coder (claude)" in err

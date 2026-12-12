@@ -1235,6 +1235,7 @@ These come from the dashboard's owned flow gateway (start, preview or Resume but
 | `workspace.container_workdir` | `--container-workdir` is not an absolute path. | Pass an absolute path inside the container, such as `/app`. |
 | `workspace.baseline_failed` | Garuda could not record the workspace's starting state before the run, so nothing was prompted. | Check the workspace exists and is readable (and the remote host for non-local workspaces), then run again. |
 | `fork.source_not_native` | A context fork was asked of a flow session or an external (ACP) harness session, which keep no native message history. | Fork a native session instead. |
+| `fork.role_not_native` | A context fork (`--fork`) was given a `--role` whose harness is not native; context forks continue on the native runtime. | Use a native role, or drop `--role`. |
 
 ### Starters: inputs, sources and configuration
 
