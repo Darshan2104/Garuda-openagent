@@ -642,6 +642,15 @@ the fix. If you only have a code, search this page for it, or jump to
     `garuda flow show` for `model_mismatch` lines and fix the harness's model
     selection. See [reported models](../workflows/defining-flows.md#reported-models).
 
+??? question "`garuda run` warns `ran <model>, not the requested <model>`"
+
+    The harness reported, in its usage updates, running a different model than
+    the one the role set; the run's cost is that model's. Claude Code, for
+    example, runs sonnet for the `haiku` alias in plan mode. `garuda sessions
+    show <id>` records both (`reported_model`, `requested_model`,
+    `model_mismatch`). Pick a model the harness keeps in that mode, or run
+    without the mode. See [`garuda sessions show`](cli.md#garuda-sessions-show).
+
 ??? question "A flow stops with `flow.review_candidate_unknown`"
 
     The reviewed step's workspace version can't tell candidates apart, usually
