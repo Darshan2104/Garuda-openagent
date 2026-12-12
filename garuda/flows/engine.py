@@ -943,6 +943,12 @@ class FlowRunner:
         #: A checked flow continued after its in-process quota wait
         #: (:mod:`garuda.flows.checked_quota`): its steps get the quota note or brief.
         self.quota_continued = False
+        #: A ``garuda flow follow`` round (#1139): ``{origin, round}`` published into
+        #: meta at start, and the CI failures or review comments (already filtered,
+        #: bounded and redacted) for the reviewed step's first attempt, fenced.
+        #: None for every other flow: nothing changes.
+        self.flow_follow = None
+        self.follow_feedback = None
         #: An unchecked flow resumed from a review step's ``flow.infra_wait``: the
         #: review round it stopped in (#1051).
         self._infra_continuation = None
@@ -2163,6 +2169,9 @@ class FlowRunner:
                     await self._publish(self.flow_session, {"flow_evidence_baseline": baseline})
                     if confinement_stop is not None:
                         raise confinement_stop
+            if self.flow_follow is not None and not resume:
+                # A `garuda flow follow` round (#1139): its link to the published flow.
+                await self._publish(self.flow_session, {"flow_follow": dict(self.flow_follow)})
             if self.on_started is not None:
                 try:
                     self.on_started(self.flow_session)
@@ -2728,6 +2737,9 @@ class FlowRunner:
         rounds = spec.get("max_rounds", 1)
         reviewed_plan, reviewer_plan = self._review_plans(step, terminal)
         extra = ""
+        if self.follow_feedback:
+            # Coder only (#1139): the reviewer gets its packet, never this text.
+            extra = prompting.FollowFeedback(self.follow_feedback)
         history = []
         if self.quota_recovery is not None:
             checkpoint = self.quota_recovery.continuation
