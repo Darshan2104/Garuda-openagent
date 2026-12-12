@@ -24,7 +24,8 @@ A worktree is a separate place to edit, not confinement.
    with hook-free, signing-free plumbing;
 3. preview the merge into the destination with ``merge-tree --write-tree`` and
    refuse on conflicts;
-4. write the merged tree into a scratch directory and run each required check
+4. write the merged tree into a scratch directory under the Garuda home (see
+   :func:`_check_scratch`) and run each required check
    in Docker with that directory mounted read-only, no network and no Docker
    socket. No check, or no Docker, refuses — a host check is never a
    substitute — and a check that changes the tree voids its evidence;
@@ -34,6 +35,7 @@ A worktree is a separate place to edit, not confinement.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import os
 import shutil
@@ -264,6 +266,27 @@ def _materialize(repo: Path, tree: str, dest: Path) -> None:
         git(repo, "--work-tree", str(dest), "checkout-index", "--all", "--force", index=index)
 
 
+@contextlib.contextmanager
+def _check_scratch(prefix: str):
+    """A private (0700) scratch directory for a check tree that Docker can mount.
+
+    Under ``<global home>/worktrees/.checks``, not the system temp dir: Docker
+    backends that run in a VM share only some host paths with it (Colima shares
+    only ``$HOME``; macOS's ``TMPDIR`` is under ``/var/folders``), and a tree
+    outside them is mounted as an empty ``/src``, failing a correct patch. The
+    leaf is dot-prefixed, so a scan of the worktree store skips a leftover.
+    """
+    from garuda.runtime.strict_store import StorageError, ensure_private_dir
+
+    root = worktrees_root() / ".checks"
+    try:
+        ensure_private_dir(root)
+    except StorageError as exc:
+        raise WorktreeError("integration.check_dir_unavailable", str(exc)) from exc
+    with tempfile.TemporaryDirectory(prefix=f".{prefix}", dir=root) as scratch:
+        yield Path(scratch)
+
+
 def _run_check(directory: Path, command: str, image: str, timeout: float,
                session_id: str | None = None) -> dict:
     """Run one integration check in a confined container.
@@ -279,7 +302,7 @@ def _run_check(directory: Path, command: str, image: str, timeout: float,
     from garuda.workspace.confined_acp import container_user, remove_container
 
     # As you (65534 only when Garuda runs as root): the tree is materialized
-    # under your umask in a 0700 temporary directory that uid 65534 cannot read.
+    # under your umask in a 0700 scratch directory that uid 65534 cannot read.
     uid, gid = container_user()
     # Named, so a timed-out check can be removed: killing the `docker run`
     # client does not stop its container, which would go on running the check.
@@ -324,8 +347,7 @@ def check_snapshot_tree(repo: Path, tree: str, *, checks: list[str], image: str,
     if not checks:
         raise WorktreeError("integration.no_trusted_check", "editing integration requires trusted checks")
     outcomes = []
-    with tempfile.TemporaryDirectory(prefix="garuda-worker-check-") as scratch:
-        directory = Path(scratch)
+    with _check_scratch("garuda-worker-check-") as directory:
         _materialize(repo, tree, directory)
         before = _tree_digest(directory)
         for command in checks:
@@ -564,8 +586,8 @@ def _merge_locked(repo_path, worktree, session_id, checks, image, destination, t
         "-m", f"garuda: integrate session {session_id}",
     ).stdout.decode().strip()
     results = []
-    with tempfile.TemporaryDirectory(prefix="garuda-integration-") as scratch:
-        tree_dir = Path(scratch) / "src"
+    with _check_scratch("garuda-integration-") as scratch:
+        tree_dir = scratch / "src"
         tree_dir.mkdir()
         _materialize(repo_path, preview.tree, tree_dir)
         before = _tree_digest(tree_dir)

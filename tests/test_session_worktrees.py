@@ -7,6 +7,8 @@ import shutil
 import stat
 import subprocess
 import sys
+import tempfile
+from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
@@ -24,6 +26,7 @@ from garuda.workspace import worktrees as wt
 from garuda.workspace.lease import LeaseStore
 from garuda.workspace.worktrees import WorktreeError
 from tests import fake_docker
+from tests.planted_bugs import Fault, assert_catches
 
 IMAGE = "python:3.12-slim"
 
@@ -647,6 +650,63 @@ def test_a_failed_check_carries_its_bounded_redacted_outcome(repo, tmp_path, mon
     assert caught.value.code == "integration.check_failed"
     assert failed["exit_code"] == 1 and not failed["passed"]
     assert key not in failed["output_tail"] and 0 < len(failed["output_tail"]) <= 2000
+
+
+def _check_trees_are_mounted_from_the_garuda_home(root: Path) -> None:
+    """A check tree under TMPDIR is invisible to a Docker VM that shares only
+    $HOME (Colima on macOS), so a correct patch failed its checks (#1160)."""
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setenv("GARUDA_GLOBAL_SETTINGS", str(root / "home" / "settings.yaml"))
+        mp.setenv("GARUDA_LEASES_DIR", str(root / "leases"))
+        mp.setenv("GARUDA_SESSIONS_DIR", str(root / "sessions"))
+        outside = root / "var-folders-tmp"  # a TMPDIR the Docker VM does not share
+        outside.mkdir()
+        mp.setattr(tempfile, "tempdir", str(outside))
+        log = fake_docker.install(root / "bin", mp)
+        repo = root / "repo"
+        repo.mkdir()
+        sh(repo, "init", "-q", "-b", "main")
+        (repo / "app.txt").write_text("one\n")
+        sh(repo, "add", ".")
+        sh(repo, "commit", "-qm", "base")
+        meta, tree = _session(repo)
+        (tree / "b.txt").write_text("b\n")
+        wt.merge_session(meta, checks=["true"], image=IMAGE)
+        wt.check_snapshot_tree(repo, sh(repo, "rev-parse", "HEAD^{tree}"), checks=["true"],
+                               image=IMAGE)
+        home = wt.worktrees_root()
+        argvs = fake_docker.calls(log)
+        assert len(argvs) == 2
+        for argv in argvs:
+            source = Path(argv[argv.index("-v") + 1].removesuffix(":/src:ro"))
+            assert source.is_relative_to(home / ".checks"), f"check tree mounted from {source}"
+            assert not source.is_relative_to(outside)
+        # Removed after the check, and dot-named so the worktree scan skips one.
+        assert list((home / ".checks").iterdir()) == []
+
+
+def test_check_trees_are_mounted_from_the_garuda_home_not_tmpdir(tmp_path):
+    @contextmanager
+    def system_tmpdir(prefix):
+        with tempfile.TemporaryDirectory(prefix=prefix) as scratch:
+            yield Path(scratch)
+
+    assert_catches(_check_trees_are_mounted_from_the_garuda_home,
+                   Fault("check tree under TMPDIR",
+                         lambda mp: mp.setattr(wt, "_check_scratch", system_tmpdir),
+                         "check tree mounted from"),
+                   tmp_path)
+
+
+def test_an_unusable_check_directory_refuses(repo, tmp_path, monkeypatch):
+    fake_docker.install(tmp_path / "bin", monkeypatch)
+    root = wt.worktrees_root()
+    root.mkdir(parents=True)
+    (root / ".checks").symlink_to(tmp_path)
+    with pytest.raises(WorktreeError) as caught:
+        wt.check_snapshot_tree(repo, sh(repo, "rev-parse", "HEAD^{tree}"), checks=["true"],
+                               image=IMAGE)
+    assert caught.value.code == "integration.check_dir_unavailable"
 
 
 @pytest.mark.skipif(not fake_docker.real_image_available(),

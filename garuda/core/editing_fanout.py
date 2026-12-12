@@ -85,6 +85,7 @@ def _compact(entries):
             entry.pop(key, None)
         if "integration" in entry:
             entry["integration"].pop("message", None)
+            entry["integration"].pop("check", None)
 
 
 async def run_fanout(runner, arguments, *, env, session_id, permissions, output_budget) -> tuple[dict, bool]:
@@ -192,7 +193,7 @@ async def run_fanout(runner, arguments, *, env, session_id, permissions, output_
             # expose the current outcome instead of retaining a stale state.
             entry.pop("state", None)
             entry["integration"] = {
-                k: outcome[k] for k in ("state", "code", "message", "rebase") if k in outcome
+                k: outcome[k] for k in ("state", "code", "message", "rebase", "check") if k in outcome
             }
             entry["code"] = outcome.get("code")
             if outcome["state"] == "integrated":
