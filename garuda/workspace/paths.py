@@ -7,6 +7,14 @@ reach as `bash` on any path the model can name: an in-workspace symlink such as
 `corpus/ -> /data/corpus` is followed by both `read_file` and `bash`, while
 `../etc/passwd` and `/etc/passwd` stay blocked. (Physical isolation of symlink
 targets is the OS sandbox's job, not the resolver's.)
+
+One exception to "lexical only" (#1156): an absolute path that is lexically
+outside the root but reaches it through a symlinked ancestor (macOS `/tmp ->
+/private/tmp`, `/var -> /private/var`) is re-anchored onto the root. Only the
+shortest prefix whose real path is the root or inside it is resolved; the rest
+of the path stays lexical, so the result is one the model could already name
+relatively. Paths that resolve outside the root stay refused. A guardrail, not
+a sandbox boundary.
 """
 
 import os
@@ -61,11 +69,27 @@ def resolve_workspace_path(workspace_root: Path, path: str, confine: bool) -> Pa
     else:
         full = Path(os.path.normpath(str(workspace_root / candidate)))
     if confine and full != workspace_root and not full.is_relative_to(workspace_root):
+        anchored = _reanchor(workspace_root, full) if candidate.is_absolute() else None
+        if anchored is not None:
+            return anchored
         raise WorkspaceAccessDenied(
             f"Path {path} is outside the workspace root {workspace_root}. "
             "Pass an explicit workspace or disable confinement."
         )
     return full
+
+
+def _reanchor(workspace_root: Path, full: Path) -> Path | None:
+    """Map an absolute ``full`` spelled through a symlinked ancestor onto the
+    root, or ``None`` when no prefix of it really is the root or inside it."""
+    for prefix in (*reversed(full.parents), full):
+        try:
+            real = Path(os.path.realpath(prefix))
+        except (OSError, ValueError):
+            return None
+        if real == workspace_root or real.is_relative_to(workspace_root):
+            return real / full.relative_to(prefix)
+    return None
 
 
 def read_path_bytes(path: Path, max_bytes: int | None = None) -> bytes:

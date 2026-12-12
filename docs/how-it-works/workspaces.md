@@ -47,7 +47,7 @@ flowchart LR
 
 `LocalEnvironment` in `garuda/workspace/local.py` is the base case.
 
-**Paths.** `resolve_workspace_path` in `garuda/workspace/paths.py` normalises a path lexically and refuses one that climbs out of the root, such as `../etc/passwd` or `/etc/passwd`. It does **not** resolve symlinks first. An in-workspace link such as `data -> /mnt/data` is followed by `read_file` just as `bash` would follow it. Containing symlink targets is the sandbox's job, not the resolver's.
+**Paths.** `resolve_workspace_path` in `garuda/workspace/paths.py` normalises a path lexically and refuses one that climbs out of the root, such as `../etc/passwd` or `/etc/passwd`. It does **not** resolve symlinks first. An in-workspace link such as `data -> /mnt/data` is followed by `read_file` just as `bash` would follow it. Containing symlink targets is the sandbox's job, not the resolver's. One exception: an absolute path that reaches the workspace through a symlinked ancestor, such as macOS `/tmp -> /private/tmp` or `/var -> /private/var`, is accepted and re-anchored onto the resolved root. Only that ancestor is resolved; the rest of the path stays lexical, and a path that resolves outside the root is still refused. This is a guardrail, not a sandbox boundary.
 
 **Commands.** Each command starts as a new session (`start_new_session=True`), so its process id is also its process-group id. The default timeout is 120 seconds. On timeout or cancellation Garuda kills the whole group with `SIGKILL`, so test runners, dev servers and their children do not linger holding ports or locks. Reading the remaining output is limited to 5 seconds, so a grandchild that kept the pipe open cannot hang the turn.
 
