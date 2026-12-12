@@ -225,8 +225,11 @@ Garuda also records the model each harness *reported* for the reviewer session
 and for every attempt of the reviewed step:
 
 - **Source.** The model in the session's usage updates (the last model of each
-  usage segment, from ACP `usage_update` reports), plus the model the agent
-  confirmed selecting (`reported_model` in `sessions show`).
+  usage segment, from ACP `usage_update` reports): the model that ran. Only a
+  session whose usage updates named no model falls back to the model the agent
+  confirmed selecting, so a reviewer that asked for `haiku` but ran sonnet is
+  judged as sonnet. `sessions show` gives the model that ran as `reported_model`
+  and the model asked for as `requested_model`.
 - **Unknown.** A harness that reports no model (Codex today) is recorded as
   `reported: unknown`. Unknown never matches and never blocks; the record says
   `check: not_possible`.

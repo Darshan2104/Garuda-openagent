@@ -244,6 +244,8 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--report-usage", action="store_true",
                         help="Send a usage_update (cost and model) first in every prompt.")
+    parser.add_argument("--usage-model", default="fake-model-1",
+                        help="The model `--report-usage` names as the one that ran.")
     parser.add_argument("--artifact-padding", type=int, default=0,
                         help="Lengthen each `artifacts` block body by this many characters.")
     parser.add_argument("--tool-seconds", type=float, default=2.0,
@@ -400,6 +402,8 @@ def main(argv: list[str] | None = None) -> int:
                         if not allowed:
                             _result(call_id, {"stopReason": "cancelled"})
                             continue
+                    if args.report_usage:
+                        _report_usage(params.get("sessionId", ""), args.usage_model)
                     _update(params.get("sessionId", ""), {
                         "sessionUpdate": "agent_message_chunk",
                         "content": _text(f"done: {text} (model={config['model']}, "
@@ -417,6 +421,7 @@ def main(argv: list[str] | None = None) -> int:
                                         or profile in ("write-anyway", "probe-writes")) else None,
                     state_file=args.state_file, artifact_padding=args.artifact_padding,
                     approval_kind=args.approval_kind, report_usage=args.report_usage,
+                    usage_model=args.usage_model,
                     approval_command=args.approval_command, approval_url=args.approval_url,
                     tool_seconds=args.tool_seconds,
                 )
@@ -688,19 +693,24 @@ def _first_silent_prompt(state_file: str | None) -> bool:
     return count == 0
 
 
+def _report_usage(session_id: str, model: str) -> None:
+    """The `--report-usage` update: a cost and the model that ran (`--usage-model`)."""
+    _update(session_id, {"sessionUpdate": "usage_update", "used": 1200, "size": 200000,
+                         "cost": {"amount": 0.0025, "currency": "USD"},
+                         "_meta": {"_claude/model": model}})
+
+
 def _handle_prompt(
     profile: str, call_id: int, params: dict, *, cwd: str | None = None,
     state_file: str | None = None, artifact_padding: int = 0,
     approval_kind: str | None = None, report_usage: bool = False,
-    tool_seconds: float = 2.0, approval_command: str | None = None,
+    usage_model: str = "fake-model-1", tool_seconds: float = 2.0, approval_command: str | None = None,
     approval_url: str | None = None,
 ) -> None:
     session_id = params.get("sessionId", "")
     text = _prompt_text(params.get("prompt"))
     if report_usage:  # first, so a turn that then fails has reported what it cost
-        _update(session_id, {"sessionUpdate": "usage_update", "used": 1200, "size": 200000,
-                             "cost": {"amount": 0.0025, "currency": "USD"},
-                             "_meta": {"_claude/model": "fake-model-1"}})
+        _report_usage(session_id, usage_model)
     if profile == "approval" or approval_kind is not None:
         title = approval_command or (text if profile == "approval" else "pwd")
         allowed = _request_permission(session_id, title, approval_kind, cwd=cwd,

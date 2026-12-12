@@ -452,13 +452,16 @@ def same_model(a, b) -> bool:
 def reported_models(store, session_id) -> list[str]:
     """The models a session's harness reported (#1049); ``[]`` means unknown.
 
-    The per-segment model of its ``usage_summary`` (from ACP usage updates) and
-    :func:`garuda.core.read_model.reported_model`. Bounded; never raises.
+    The per-segment model of its ``usage_summary`` (from ACP usage updates): the
+    models that actually ran. Only a session whose usage updates named no model
+    falls back to :func:`garuda.core.read_model.requested_model`, so a review that
+    asked for one model and ran another is judged by the one that ran (#1149).
+    Bounded; never raises.
     """
     if not isinstance(session_id, str) or not session_id:
         return []
     try:
-        from garuda.core.read_model import reported_model
+        from garuda.core.read_model import requested_model
 
         meta = store.load_meta(session_id)
         found: list[str] = []
@@ -467,7 +470,7 @@ def reported_models(store, session_id) -> list[str]:
         for row in rows if isinstance(rows, list) else []:
             if isinstance(row, dict) and isinstance(row.get("model"), str) and row["model"]:
                 found.append(row["model"][:200])
-        if (confirmed := reported_model(meta)) is not None:
+        if not found and (confirmed := requested_model(meta)) is not None:
             found.append(confirmed)
     except Exception:
         return []
