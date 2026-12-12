@@ -2746,10 +2746,13 @@ class FlowRunner:
         if "delegate" in step:
             # An editing delegate step (#1136): every session of every attempt (its
             # lead turns and workers) is what ran for the reviewed step.
+            # A reused lead turn lists all its sessions (its repair too).
             attempts = [{"attempt": a.get("attempt"), "role_plan": m.get("role_plan"),
-                         "session_id": m.get("session_id")}
+                         "session_id": sid}
                         for a in attempts for m in a.get("members") or []
-                        if isinstance(m, dict)]
+                        if isinstance(m, dict)
+                        for sid in (m["session_ids"] if isinstance(m.get("session_ids"), list)
+                                    and m["session_ids"] else [m.get("session_id")])]
         launched = set()
         consults: list[dict] = []
         for attempt in attempts:

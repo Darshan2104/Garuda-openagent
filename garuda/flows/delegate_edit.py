@@ -231,7 +231,12 @@ class _EditDelegate(_Delegate):
                   "base": self.base.tree if self.base is not None else None}
         if self.review_round != 1:
             # Round N never reuses round N-1's lead turns, tasks or patches (#1136);
-            # round 1 keeps the digest it had before review rounds existed.
+            # round 1 keeps the digest it had before review rounds existed. In every
+            # state Garuda writes this is redundant: an earlier round's attempt reached
+            # ``combine: applying`` and its start row names its round, and
+            # ``load_earlier`` refuses both. It stays so a progress file whose rows
+            # were lost or misstate the round still cannot hand round N-1's work to
+            # round N (tested with a forged start row).
             digest["review_round"] = self.review_round
         return "sha256:" + hashlib.sha256(json.dumps(
             digest, sort_keys=True).encode("utf-8")).hexdigest()
@@ -335,13 +340,35 @@ class _EditDelegate(_Delegate):
             notes=notes, failed=[], note=note, attached=self.attached, sizes=sizes,
             mode="edit") + self.findings_block(sizes)
 
+    async def lead_turn(self, turn: int):
+        """The research lead turn; a reused one (perhaps answered by its repair
+        session) also lists every session it took, so the reviewer's independence
+        reads them all (#1136): its member otherwise names only the last."""
+        before = len(self.members)
+        record, stop = await super().lead_turn(turn)
+        if record is not None and record.get("reused_from") is not None:
+            sessions = [sid for sid in record.get("session_ids") or [] if sid]
+            for member in self.members[before:]:
+                if member.get("reused_from") is not None:
+                    member["session_ids"] = sessions
+        return record, stop
+
     def findings_block(self, sizes: list | None = None) -> str:
         """The reviewer's findings for a review round after the first (#1136), as the
-        round brief renders them: fenced data with no authority, for the lead only
-        (a worker sees only the task the lead gives it)."""
+        round brief renders them, or a ``garuda flow follow`` round's pull request
+        feedback for its first review round (#1139): fenced data with no authority,
+        for the lead only (a worker sees only the task the lead gives it)."""
         findings = self.findings
         if findings is None:
             return ""
+        if isinstance(findings, prompting.FollowFeedback):
+            marker = prompting.new_marker([findings.text])
+            text = ("\n\n[garuda] Plan this attempt's tasks so the workers address the pull "
+                    "request feedback below; a worker sees only the task you give it.\n"
+                    + prompting.render_follow_feedback(findings.text, marker))
+            if sizes is not None:
+                sizes.append({"part": "follow_feedback", "chars": len(text)})
+            return text
         bodies = [findings.text, *(findings.brief.bodies() if findings.brief is not None
                                    else [])]
         marker = prompting.new_marker(bodies)
@@ -677,7 +704,9 @@ async def run_edit(runner, step: dict, done: list[dict], lease, *, attempt: int,
     round: ``review_round`` is ``{"round", "history", "max_rounds"}`` (the review
     history so far, each earlier round's changes-requested review bound to its
     candidate attempt) and ``prompt_extra`` the findings with the round brief,
-    which only the lead gets."""
+    which only the lead gets. In a ``garuda flow follow`` round (#1139) the first
+    review round's ``prompt_extra`` is the pull request feedback, also for the
+    lead only."""
     from garuda.config.garuda_yaml import parallel_edits_enabled
     from garuda.flows.engine import (
         DELEGATE_OWNED_REASON,
@@ -699,6 +728,8 @@ async def run_edit(runner, step: dict, done: list[dict], lease, *, attempt: int,
     if isinstance(review_round, dict) and type(review_round.get("round")) is int:
         run.review_round = review_round["round"]
     if run.review_round > 1 and isinstance(prompt_extra, prompting.Findings):
+        run.findings = prompt_extra
+    elif run.review_round == 1 and isinstance(prompt_extra, prompting.FollowFeedback):
         run.findings = prompt_extra
     run.inputs = await runner._inputs(step, done)
     run.attached = await runner._attachments(run.inputs, done)
