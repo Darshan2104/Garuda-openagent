@@ -66,6 +66,9 @@ Layers apply in order: package default, user file, project file, command line.
 - `approvals.signoff_steps` (off by default) turns on
   [sign-off steps](defining-flows.md#sign-off-steps). A project file may turn
   it off, never on.
+- `approvals.parallel_edits` (off by default) turns on
+  [parallel editing](defining-flows.md#parallel-editing), a delegate step with
+  `mode: edit`. A project file may turn it off, never on.
 - `--runtime`, `--model` or `--resume … --as` skips an implicit
   `defaults.role`.
 

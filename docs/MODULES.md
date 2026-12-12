@@ -961,8 +961,7 @@ states inside the same settled write, `engine.recover` for its quarantine, and
 `ApprovalBroker._wait_outcome` for an approval parked by a session linked to a
 flow step. It never raises into those callers.
 
-`combine.py` (#1136) is the Git layer for parallel editing workers, with no
-user surface yet: it captures the workspace once into a detached repository
+`combine.py` (#1136) is the Git layer for parallel editing workers: it captures the workspace once into a detached repository
 (`capture_base`), clones it per worker (`snapshot_proto.clone_detached`),
 captures each worker as a tree, binary patch and changed paths
 (`capture_worker`), refuses overlapping task `paths` and changes outside a
@@ -971,6 +970,19 @@ task's paths, to Git metadata files or to symlinks, chains
 and makes one `apply_snapshot_patch` that writes the working tree only and
 refuses a changed workspace. Every refusal is a typed `CombineRefused`
 (`combine.*` code); nothing is applied unless every input is accepted.
+`restore_worker` proves a stored worker patch again against a resumed
+attempt's new base. `delegate_edit.py` is the step itself (`delegate` with
+`mode: edit`, behind `approvals.parallel_edits`): a subclass of
+`delegate._Delegate` that keeps its lead turns, repair turn, progress file,
+resume and capacity handling, gives the lead and every worker their own
+detached repository (each session takes its own lease on it), captures and
+scope-checks each worker as it settles, stops all or nothing
+(`delegate.workers_failed`), checks the flow workspace is unchanged, then
+records `combine: applying`, applies once and records `combine: applied`. The
+step's own session record holds the workspace baseline from before any worker,
+so a later `patch` input carries Garuda's diff of all the merged work.
+`snapshot_proto._listed` refuses an index entry that is absolute or has a
+`..`, `.` or `.git` part (`snapshot.unsafe_path`) before any file is read.
 
 `signoff.py` (#1053) owns sign-off steps: write-once request, decision and
 "note returned" records under `<flow>/flow/signoffs/`, each named by step and

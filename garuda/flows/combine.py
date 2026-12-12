@@ -42,6 +42,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import tempfile
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -311,6 +312,45 @@ def capture_worker(worker_repo: str | Path, base: Base, *,
                              f"({exc.code})", task=task) from exc
     except Exception as exc:  # a worker may leave anything; it never raises past here
         raise CombineRefused(WORKER_UNREADABLE, "the worker's repository cannot be captured "
+                             f"({type(exc).__name__})", task=task) from exc
+
+
+def restore_worker(base: Base, patch: bytes, *, tree: str, paths: Sequence[str],
+                   task: str | None = None) -> WorkerResult:
+    """A worker's result rebuilt from its stored ``patch`` and proved again against ``base``.
+
+    A resumed attempt captures a new base; a worker of an earlier attempt is reused
+    only when its patch, applied to that base's tree in a scratch index of the base
+    repository, gives exactly the ``tree`` and changed ``paths`` it was recorded
+    with. Anything else is :data:`WORKER_UNREADABLE` (the worker runs again).
+    """
+    repo = Path(base.repo)
+    try:
+        with tempfile.TemporaryDirectory(prefix="garuda-restore-index-") as scratch:
+            index = Path(scratch) / "index"
+            git(repo, "read-tree", base.tree, index=index)
+            if patch:
+                applied = git(repo, "apply", "--cached", "--binary", "--whitespace=nowarn",
+                              index=index, input=patch, check=False)
+                if applied.returncode != 0:
+                    raise CombineRefused(WORKER_UNREADABLE, "the stored patch does not apply to "
+                                         "the base", task=task)
+            built = git(repo, "write-tree", index=index).stdout.decode().strip()
+        if built != tree:
+            raise CombineRefused(WORKER_UNREADABLE, "the stored patch gives another tree",
+                                 task=task)
+        before, after = _tree_entries(repo, base.tree), _tree_entries(repo, built)
+        changed = sorted(p for p in before.keys() | after.keys() if before.get(p) != after.get(p))
+        if changed != list(paths) or snapshot_patch_paths(repo, patch, base.tree, built) != changed:
+            raise CombineRefused(WORKER_UNREADABLE, "the stored patch changes other paths than "
+                                 "were recorded", task=task)
+        links = tuple(p for p in changed
+                      if before.get(p, ("",))[0] in LINK_MODES or after.get(p, ("",))[0] in LINK_MODES)
+        return WorkerResult(base.tree, built, patch, tuple(changed), links)
+    except CombineRefused:
+        raise
+    except Exception as exc:  # a stored record is data; it never raises past here
+        raise CombineRefused(WORKER_UNREADABLE, "the stored patch cannot be proved again "
                              f"({type(exc).__name__})", task=task) from exc
 
 

@@ -34,6 +34,7 @@ says what happened.
 | The flow waits at a [sign-off step](defining-flows.md#sign-off-steps) | `flow.signoff_wait`, `sign-off pending at …` | `garuda flow signoff FLOW_ID` to see and answer it, then `garuda flow resume FLOW_ID` |
 | A sign-off was rejected with no note or no rounds left, or its `timeout_min` passed | `flow.signoff_rejected`, `flow.signoff_expired` | Resume stops again and never approves; start a new flow |
 | A sign-off flow was started while `approvals.signoff_steps` is off, or its sign-off records under the flow's `signoffs/` folder cannot be read | `flow.signoff_disabled`, `flow.signoff_unreadable` | Turn the setting on in your user config, or inspect the records; nothing was approved. Start a new flow if a record is damaged |
+| A worker of a parallel editing step failed (no notes, outside its paths, unreadable copy) | `flow.step_failed` with cause `delegate.workers_failed`; nothing applied | `garuda flow resume FLOW_ID` runs only the failed workers again |
 | The reviewer still requested changes after the last round | `flow.review_changes_requested` | Resume refuses; start a new flow, perhaps with a higher `max_rounds` |
 | The flow was started from the dashboard | any stop | Resume it on the dashboard; `garuda flow resume` refuses with `flow.operation_managed` |
 

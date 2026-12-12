@@ -79,7 +79,7 @@ run as a [checked flow](checked-flows.md), because it has a parallel group and
 | Step key | Meaning |
 |---|---|
 | `id` | The step's name, unique in the flow. Default `<role>-<N>` (`group-<N>` for a group, `delegate-<N>` for a delegate step, `signoff-<N>` for a sign-off step), N being the 1-based position |
-| `role`, `parallel`, `delegate` or `signoff` | Exactly one: a role name, a list of 1 to 16 roles ([Parallel groups](#parallel-groups)), a lead and a worker role ([Delegate steps](#delegate-steps)), or a wait for a person ([Sign-off steps](#sign-off-steps), off by default) |
+| `role`, `parallel`, `delegate` or `signoff` | Exactly one: a role name, a list of 1 to 16 roles ([Parallel groups](#parallel-groups)), a lead and a worker role ([Delegate steps](#delegate-steps), or [Parallel editing](#parallel-editing) with `mode: edit`, off by default), or a wait for a person ([Sign-off steps](#sign-off-steps), off by default) |
 | `inputs` | Artifacts from earlier steps ([Artifacts](#artifacts-inputs-and-outputs)) |
 | `outputs` | Artifacts this step must end its answer with |
 | `write_policy` | `no-edits` makes the step read-only ([Read-only steps](#read-only-steps)) |
@@ -319,6 +319,116 @@ reads text built from web pages. It arrives fenced, but that step runs in your
 workspace with its own role's permissions, outside the guardrail: keep such a
 role in an ask-before-change mode (`permissions: smart` with
 `harness_mode: default`, no `approvals.allow`) unless you mean it to edit.
+
+## Parallel editing
+
+A delegate step with `mode: edit` splits one task between several agents that
+edit at the same time. The lead writes a list of tasks, each with the paths it
+may change; one worker per task edits its own copy of your workspace; when
+every worker has finished, Garuda combines their changes into your workspace.
+No model does the combining. It is off by default; turn it on in your user
+`~/.agent/garuda.yaml`:
+
+```yaml
+approvals:
+  parallel_edits: true
+harnesses:
+  codex: {max_parallel: 3}
+roles:
+  lead:     {harness: codex}
+  coder:    {harness: codex, permissions: auto}
+  reviewer: {harness: claude, write_policy: no-edits}
+flows:
+  split-build-review:
+    isolation: worktree
+    steps:
+      - id: build
+        delegate: {mode: edit, lead: lead, worker: coder, max_workers: 3}
+        outputs: [notes, patch]
+        limits: {deadline_min: 60}
+      - {id: review, role: reviewer, write_policy: no-edits, inputs: [patch], outputs: [review]}
+```
+
+While `approvals.parallel_edits` is off, a flow with such a step is refused
+when the configuration loads (`config.parallel_edits_disabled`), and a run
+that gets past that check stops before any session starts
+(`flow.parallel_edits_disabled`). A project `garuda.yaml` may turn it off but
+never on (`config.project_widening`).
+
+How one attempt runs:
+
+1. Garuda copies your workspace once: committed, changed and untracked files,
+   but not files Git ignores. The lead and every worker each get their own copy
+   in a fresh Git repository under the flow's folder, with no link back to your
+   repository.
+2. The lead reads its copy and ends with a `tasks` block. Each task has the
+   keys `id`, `objective`, `output_format`, `paths` and `boundaries`. `paths` is
+   a JSON list of 0 to 16 relative files or folders that task may change: no
+   absolute path, no `..` and nothing inside `.git`. No two tasks may share a
+   path or have one inside the other's. An empty list is a task that only
+   answers in notes. A list Garuda cannot use gets one repair session, then
+   `flow.tasks_invalid`.
+3. One worker session per task runs, up to `harnesses.<name>.max_parallel` at
+   once. Each worker runs with its own role's harness, permissions, harness mode
+   and `approvals.allow`, in its own copy, and ends with a `notes` block (it gets
+   one repair turn for a missing block).
+4. Garuda checks each worker's copy. A worker fails when it gave no notes,
+   changed a file outside its paths, changed `.gitignore`, `.gitattributes`,
+   `.gitmodules` or a symlink, or left a copy Garuda cannot read. If any worker
+   failed, nothing is applied and the step stops with `flow.step_failed` (cause
+   `delegate.workers_failed`, with the reason, such as `combine.out_of_scope`).
+   `garuda flow resume` runs only the failed workers again and keeps the
+   finished ones.
+5. The lead writes a `summary` block from the workers' notes.
+6. Garuda checks that no session changed your workspace (otherwise
+   `flow.no_edits_changed`: the attempt is withdrawn and nothing is applied),
+   then writes all the workers' changes into your working tree at once. It
+   makes no commit, branch or index change. If your workspace changed in the
+   meantime, nothing is applied (`combine.stale_base`).
+
+The step's `patch` output lists each task's changed files and the lead's
+summary. A later step that takes `patch` also gets Garuda's own diff of
+everything the workers changed. `notes` (optional) are the workers' notes.
+
+| `delegate` key with `mode: edit` | Meaning |
+|---|---|
+| `mode` | `edit`. Leave it out for a research step |
+| `lead`, `worker` | Required role names |
+| `max_workers` | 1 to 8, default 3: the most tasks the lead may write |
+| `max_rounds` | Only 1: one round of workers |
+
+`outputs` is `[notes, patch]` (the default) or `[patch]`. `inputs`, `prompt`
+and `limits` work as on a research step; a worker that runs past its limit is
+a failed worker. The step cannot set `review`, `retries`, `long_run`,
+`write_policy`, `on_result` or a `citer`. A resume reuses the lead's tasks
+and the finished workers only when the task, the settings and your workspace
+are unchanged and each stored change still applies to it; otherwise the step
+runs again from the start.
+
+Limits:
+
+- Your workspace must be a Git repository. Submodules, sparse checkouts,
+  filter drivers such as Git LFS, more than 50,000 files or more than 512 MB
+  are refused before any session starts (`flow.delegate_workspace_unsupported`).
+- Ignored files, such as installed dependencies and build output, are not
+  copied, so a worker may be unable to build or run tests in its copy.
+- Two tasks can never change the same file. Wiring the pieces together is the
+  job of a later ordinary step.
+- This is separation, not confinement. A worker's session can still write
+  anywhere else on your machine; only changes to your workspace are detected.
+- Lead and worker must be external harness roles (not the native harness) and
+  not read-only (`flow.delegate_role_unsupported`). A worker in a flow has no
+  person to answer its approval requests, so give it a permissions mode or
+  `approvals.allow` that lets it edit.
+- A checked flow (`--check`) and a dashboard start refuse it
+  (`flow.delegate_verification_unavailable`).
+- Put the reviewer directly after the step, as above, to review all the merged
+  work. A read-only step may not read a `patch` from before the workspace moved
+  on (`flow.input_stale`), and a review loop on a later editing step reviews
+  that step's own changes only.
+- An interrupted combine (a crash or Ctrl-C while Garuda writes the changes)
+  leaves the attempt quarantined, never replayed: inspect your workspace before
+  you resume.
 
 ## Sign-off steps
 
@@ -583,7 +693,8 @@ no repair turn and cannot be `long_run`. See
 - Changing a flow's definition changes its digest. A checked flow refuses to
   resume after its definition changed.
 - A flow is sequential apart from read-only parallel groups and a delegate
-  step's workers. There is no parallel editing inside a flow. With
+  step's workers. Parallel editing is only a delegate step with `mode: edit`
+  ([Parallel editing](#parallel-editing)), off by default. With
   `flows.branching` on, a step may route to another step on its result
   ([Branch on a step result](#branch-on-a-step-result)).
 - A sign-off step waits for `garuda flow signoff` and `garuda flow resume`;

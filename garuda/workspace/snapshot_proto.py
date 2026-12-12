@@ -140,6 +140,25 @@ def _out(result: subprocess.CompletedProcess) -> str:
     return result.stdout.decode().strip()
 
 
+def _listed(repo: Path) -> list[str]:
+    """Every tracked and untracked non-ignored path, sorted, each a safe relative path.
+
+    Git lists what the index holds, and an index file can be written by hand: an
+    entry such as ``../x``, ``/etc/x`` or ``.git/config`` would make the capture
+    read a file outside the work tree. Git never stores such a path itself, so one
+    refuses the snapshot (``snapshot.unsafe_path``) before any file is read (#1136).
+    """
+    listed = git(repo, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
+    paths = sorted({p for p in listed.stdout.decode().split("\0") if p})
+    for rel in paths:
+        parts = rel.split("/")
+        if rel.startswith("/") or any(part in ("", ".", "..") or part.casefold() == ".git"
+                                      for part in parts):
+            raise SnapshotRefused("snapshot.unsafe_path",
+                                  f"the index lists a path outside the work tree: {rel[:200]!r}")
+    return paths
+
+
 def _refuse_unsupported(repo: Path) -> None:
     inside = git(repo, "rev-parse", "--is-inside-work-tree", check=False)
     if inside.returncode != 0 or _out(inside) != "true":
@@ -154,10 +173,7 @@ def _refuse_unsupported(repo: Path) -> None:
         raise SnapshotRefused("snapshot.sparse", "sparse checkouts are not supported in v1")
     git_dir = Path(_out(git(repo, "rev-parse", "--absolute-git-dir")))
     attribute_files = [git_dir / "info" / "attributes"]
-    listed = git(repo, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
-    attribute_files += [
-        repo / p for p in listed.stdout.decode().split("\0") if p.endswith(".gitattributes")
-    ]
+    attribute_files += [repo / p for p in _listed(repo) if p.endswith(".gitattributes")]
     for path in attribute_files:
         try:
             if path.is_file() and "filter=" in path.read_text(errors="replace"):
@@ -169,8 +185,7 @@ def _refuse_unsupported(repo: Path) -> None:
 
 
 def _manifest(repo: Path, limits: Limits) -> list[Entry]:
-    listed = git(repo, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
-    paths = sorted({p for p in listed.stdout.decode().split("\0") if p})
+    paths = _listed(repo)
     if len(paths) > limits.max_files:
         raise SnapshotRefused("snapshot.too_large", f"{len(paths)} files exceed {limits.max_files}")
     entries: list[Entry] = []
