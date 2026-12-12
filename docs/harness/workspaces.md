@@ -197,9 +197,9 @@ held rather than let a second run edit beside a possible leftover process:
 - `garuda runtime recover --session ID` releases both once it proves the owner
   is gone: its process has exited, its recorded child processes are stopped,
   and no process it started is still running (each carries the owner's
-  `GARUDA_OWNER_LINEAGE` token, checked through `/proc`). A running owner is
-  never evicted, and a lease or slot its owner quarantined stays held. Don't
-  delete lease or capacity records by hand.
+  `GARUDA_OWNER_LINEAGE` token, checked through `/proc` on Linux and `ps` on
+  macOS). A running owner is never evicted, and a lease or slot its owner
+  quarantined stays held. Don't delete lease or capacity records by hand.
 
 Stopping with ++ctrl+c++, `garuda sessions cancel` or the dashboard's Stop
 releases both. A hard kill, or closing the terminal under a running

@@ -20,8 +20,11 @@ child that started its own session survives the owner and may still write.
 So an owner stamps a lineage token into its environment (``GARUDA_OWNER_LINEAGE``)
 the moment it takes ownership, every process it launches afterwards inherits
 it, and :func:`reclaim_refusal` refuses while any live process still carries
-the dead owner's token (#676). A process launched with a scrubbed environment
-is outside that scan; Garuda's own ACP launches pass the token on explicitly.
+the dead owner's token (#676). Linux reads each process's start-time
+environment from ``/proc``; a host without ``/proc`` (macOS) reads it from one
+``ps -E`` snapshot, so an owner with a ``ps:`` identity can be proved gone there
+too (#1157). A process launched with a scrubbed environment is outside that
+scan; Garuda's own ACP launches pass the token on explicitly.
 """
 
 from __future__ import annotations
@@ -144,7 +147,11 @@ def _stamp_lineage(pid: int, identity: str) -> None:
 #: ``/proc/<pid>/stat`` states of a process that has exited and runs no code.
 _EXITED_STATES = frozenset({"Z", "X", "x"})
 
-_NO_SCAN = "needs /proc and a recorded Linux owner identity"
+#: Every refusal of the descendant scan names what to do next (#1157).
+_NEXT = ("stop any process left from that run yourself, then run "
+         "`garuda runtime recover` again; don't delete lease or capacity records by hand")
+_NO_SCAN = ("its owner has no recorded start identity this host can scan for "
+            f"(a /proc identity on Linux, a ps identity elsewhere); {_NEXT}")
 
 
 def surviving_descendants(owner: dict) -> list[int] | None:
@@ -169,10 +176,12 @@ def surviving_descendants(owner: dict) -> list[int] | None:
 
 def descendant_scan(owner: dict) -> tuple[list[int] | None, str | None]:
     """:func:`surviving_descendants` plus, when it is ``None``, the reason."""
-    from garuda.runtime.recovery import _linux_stat
+    from garuda.runtime.recovery import _linux_stat, _use_proc
 
     token = lineage_token(owner.get("pid"), owner.get("identity"))
     identity = owner.get("identity")
+    if token is not None and identity.startswith("ps:") and not _use_proc():
+        return _ps_descendant_scan(identity, token)
     if (token is None or not os.path.isfile("/proc/self/environ")
             or not identity.startswith("linux:") or identity.count(":") != 2):
         return None, _NO_SCAN
@@ -220,6 +229,123 @@ def descendant_scan(owner: dict) -> tuple[list[int] | None, str | None]:
                     "utf-8", "replace").split():
                 found.append(pid)
                 break
+    return sorted(found), None
+
+
+def _ps_start(fields: list[str]) -> int | None:
+    """Seconds since the epoch of a C-locale, UTC ``ps -o lstart`` value, or None."""
+    import calendar
+    import time
+
+    if len(fields) != 5:
+        return None
+    try:
+        return calendar.timegm(time.strptime(" ".join(fields), "%a %b %d %H:%M:%S %Y"))
+    except ValueError:
+        return None
+
+
+def _ps_snapshot() -> tuple[list[tuple[int, int, int, str, int, str]] | None, str | None]:
+    """Every process as ``(pid, ppid, uid, stat, start, command)``, or None and why.
+
+    One macOS ``ps -A -E -ww`` run under C/UTC, so ``command`` is the process's
+    arguments followed by its start-time environment. BSD ``ps`` prints
+    ``(name)`` instead when it cannot read them; :func:`_ps_descendant_scan`
+    treats that as unreadable. A line that is not a process row continues the
+    previous row's command (a value with a newline in it); one before any row,
+    or a pid listed twice, refuses. Other platforms' ``ps`` spell the
+    environment flag differently, so they are not scanned. Any failure is
+    None, never an empty table.
+    """
+    import subprocess
+    import sys
+
+    from garuda.runtime.recovery import _PS_CANDIDATES
+
+    if sys.platform != "darwin":
+        return None, f"this platform ({sys.platform}) has neither /proc nor a known ps environment listing"
+    ps = next((path for path in _PS_CANDIDATES if os.path.exists(path)), None)
+    if ps is None:
+        return None, "no system ps to list processes"
+    argv = [ps, "-A", "-E", "-ww"]
+    for column in ("pid", "ppid", "uid", "stat", "lstart", "command"):
+        argv += ["-o", f"{column}="]
+    try:
+        result = subprocess.run(argv, capture_output=True, text=True, errors="replace",
+                                timeout=30,
+                                env={"LC_ALL": "C", "TZ": "UTC", "PATH": "/usr/bin:/bin"})
+    except (OSError, subprocess.SubprocessError) as exc:
+        return None, f"ps could not list processes: {exc}"
+    if result.returncode != 0 or not result.stdout.strip():
+        return None, f"ps could not list processes (exit {result.returncode})"
+    rows: list[tuple[int, int, int, str, int, str]] = []
+    for number, line in enumerate(result.stdout.splitlines(), 1):
+        if not line.strip():
+            continue
+        parts = line.split(None, 9)
+        start = _ps_start(parts[4:9]) if len(parts) >= 9 else None
+        try:
+            pid, ppid, uid = int(parts[0]), int(parts[1]), int(parts[2])
+        except (ValueError, IndexError):
+            start = None
+        if start is None:
+            if not rows:
+                return None, (f"ps output line {number} is not a process row Garuda can "
+                              f"parse: {line[:80]!r}")
+            # An argument or environment value with a newline in it: the rest
+            # of the previous process's command, so its token is still seen.
+            *head, command = rows[-1]
+            rows[-1] = (*head, f"{command} {line.strip()}")
+            continue
+        if any(row[0] == pid for row in rows):
+            return None, f"ps listed process {pid} twice (output line {number})"
+        rows.append((pid, ppid, uid, parts[3], start, parts[9] if len(parts) > 9 else ""))
+    return rows, None
+
+
+def _ps_descendant_scan(identity: str, token: str) -> tuple[list[int] | None, str | None]:
+    """:func:`descendant_scan` from one ``ps`` snapshot, on a host without ``/proc`` (#1157).
+
+    Mirrors the ``/proc`` scan: same-user processes only, exited (zombie)
+    ones skipped, a process whose environment carries the owner's lineage
+    token is a survivor. A live same-user process whose arguments and
+    environment ps cannot show is ruled out only when it, or a live ancestor
+    of it below launchd, started strictly before the owner (``lstart`` has
+    one-second resolution, so the same second is not "before").
+    """
+    owner_start = _ps_start(identity[len("ps:"):].split()[:5])
+    if owner_start is None:
+        return None, f"its owner's recorded start time cannot be read; {_NEXT}"
+    rows, why = _ps_snapshot()
+    if rows is None:
+        return None, f"{why}; {_NEXT}"
+    table = {pid: (ppid, start) for pid, ppid, _uid, _stat, start, _command in rows}
+
+    def older(pid: int) -> bool:
+        for _depth in range(256):
+            if pid <= 1 or pid not in table:
+                return False
+            ppid, start = table[pid]
+            if start < owner_start:
+                return True
+            pid = ppid
+        return False
+
+    uid = os.getuid()
+    needle = f"{LINEAGE_ENV}="
+    found = []
+    for pid, _ppid, row_uid, stat, _start, command in rows:
+        if row_uid != uid or stat.startswith("Z"):
+            continue
+        text = command.strip()
+        if not text or (text.startswith("(") and text.endswith(")")):
+            if older(pid):
+                continue
+            return None, (f"live process {pid} has an unreadable environment and cannot be "
+                          f"ruled out as a descendant; {_NEXT}")
+        at = text.find(needle)
+        if at >= 0 and token in text[at + len(needle):].split():
+            found.append(pid)
     return sorted(found), None
 
 

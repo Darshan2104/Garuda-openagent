@@ -221,8 +221,11 @@ the fix. If you only have a code, search this page for it, or jump to
     A lease that a session **quarantined** (`lease.quarantined`) is kept on
     purpose until its cleanup is reconciled. Recovery can't release it, so use
     `--isolation worktree` (or `--no-edits` for read-only work) meanwhile.
-    The proof reads `/proc`, so on macOS recovery still refuses. Don't delete
-    lease records by hand.
+    On Linux the proof reads `/proc`; on macOS it reads one `ps -E` listing of
+    your processes and their start-time environments. If that listing fails,
+    or a process of yours that started no earlier than the dead owner hides
+    its environment, recovery refuses and says so: stop any process left from
+    that run, then run the command again. Don't delete lease records by hand.
 
     If a dashboard or flow step's role worker is killed, the run does not
     quarantine. Its supervisor proves that the worker's whole process tree,
@@ -965,7 +968,7 @@ the same place means the harness failed without a numbered error.
 | `approval.unavailable` | The session's approvals directory could not be used (it is not owner-only, or an OS error occurred). | Make the session store owner-only (`chmod 700`) and writable, then answer again. |
 | `lease.held` | `garuda doctor`: a running session holds the lease on that workspace. Informational. | Wait for that session, or stop it; start yours with `--isolation worktree` meanwhile. |
 | `lease.overdue` | The lease is past its expiry, but its owner process is still running. A warning. | Wait for the owner, or stop that session. |
-| `lease.stale` | The lease's owner is dead (for example killed with `kill -9`, or its terminal closed). | Run `garuda runtime recover --session S`; it releases the lease once it proves no descendant survives. For a flow, `garuda flow resume FLOW` does the same. |
+| `lease.stale` | The lease's owner is dead (for example killed with `kill -9`, or its terminal closed). | Run `garuda runtime recover --session S`; it releases the lease once it proves no descendant survives. If it refuses, do what its reason says (stop the process it names, or restore `ps`) and run it again. For a flow, `garuda flow resume FLOW` does the same. |
 | `lease.unknown` | Garuda cannot tell whether the lease's owner pid is alive. A warning. | Check that pid yourself; use `--isolation worktree` meanwhile. |
 | `lease.quarantined` | A session kept its lease on purpose because its cleanup or a phase was not reconciled. Recovery cannot release it. | See `garuda sessions show S`; use `--isolation worktree` (or `--no-edits`) meanwhile. |
 | `keep_awake.available` | `garuda doctor`: a sleep inhibitor for `flows.keep_awake` is on PATH; the message says whether the setting is on. Informational. | Nothing. |
@@ -974,7 +977,7 @@ the same place means the harness failed without a numbered error.
 | `tree_cleanup.unreadable` | `garuda doctor`: Garuda could not read the identity of a process left by a step, so it never signalled it; or a survivor record could not be read. A warning. | Check the pid with `ps -p PID`; stop it yourself if it is yours. |
 | `lease.unreadable` | A lease record could not be read; a corrupt lease blocks its workspace. A `garuda doctor` warning. | Do not delete lease records by hand; collect `garuda runtime support --session S` for the holding session and report it. |
 | `capacity.held` | `garuda doctor`: a running process holds a runtime capacity slot. Informational. | Nothing; the slot frees when its owner ends. |
-| `capacity.stale` | A capacity slot's owner is dead. | Run `garuda runtime recover --session S`; it releases the slot once no descendant survives. |
+| `capacity.stale` | A capacity slot's owner is dead. | Run `garuda runtime recover --session S`; it releases the slot once no descendant survives. If it refuses, do what its reason says (stop the process it names, or restore `ps`) and run it again. |
 | `capacity.retained` | A slot is not released automatically: its owner quarantined it, it is bound to a queued session or loaned, or its owner's liveness is unknown. A warning; the reason is in the message. | See `garuda sessions show S`; a queued session can be removed with `garuda sessions cancel S`. |
 | `capacity.unavailable` | A dashboard flow or role run was refused at start because its runtime had no free capacity slot; nothing was launched. | Wait for a running session to finish, or raise `capacity` in `~/.agent/settings.yaml`. |
 | `capacity.unreadable` | The capacity records could not be read; a corrupt record blocks its runtime. A `garuda doctor` warning. | Do not delete capacity records by hand; collect `garuda runtime support --session S` and report it. |
