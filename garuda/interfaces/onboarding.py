@@ -37,6 +37,10 @@ FLOW_INVOCATIONS = {
     "plan-only": {"scout": 1, "planner": 1},
     "pair": {"coder": 3, "reviewer": 3},
     "plan-build-review": {"planner": 1, "coder": 3, "reviewer": 3},
+    "scout-plan-build-review": {"scout": 1, "planner": 1, "coder": 3, "reviewer": 3},
+    "reviewed-plan": {"scout": 1, "planner": 3, "reviewer": 3},
+    # The plan, then once more for each of the two sign-off rejections (#1142).
+    "gated-build": {"planner": 3, "coder": 3, "reviewer": 3},
 }
 
 
@@ -109,7 +113,11 @@ def _global_settings_diagnostics() -> list[Diagnostic]:
     from garuda.flows.notify import parse_notify_settings
 
     check("notify", lambda: parse_notify_settings(settings.get("notify")))
-    check("flows", lambda: keep_awake.parse_settings(settings.get(keep_awake.SETTINGS_KEY)))
+    from garuda.flows.branching import parse_flows_settings
+
+    # One ``flows`` entry, two readers: each validates its own key and accepts the other's.
+    flows = settings.get(keep_awake.SETTINGS_KEY)
+    check("flows", lambda: (parse_flows_settings(flows), keep_awake.parse_settings(flows)))
     check("harnesses", lambda: managed_harnesses.parse_settings(
         settings.get(managed_harnesses.SETTINGS_KEY)))
     check("runtime", lambda: tree_cleanup.parse_settings(settings.get(tree_cleanup.SETTINGS_KEY)))
@@ -479,6 +487,8 @@ GUARDRAIL_ALLOW = ("git status", "git status --short", "git diff", "git diff --s
 CONFINEMENT_DOCS = ("https://darshan2104.github.io/Garuda-openagent/workflows/roles/"
                     "#read-only-roles-run-in-docker")
 _NO_EDITS_ROLES = ("scout", "planner", "reviewer")
+#: The roles ``garuda init`` proposes.
+_PROPOSED_ROLES = frozenset({*_NO_EDITS_ROLES, "coder"})
 
 
 def _guardrail_flows() -> dict:
@@ -488,17 +498,24 @@ def _guardrail_flows() -> dict:
     without an image those packaged flows could not start; these copies run the
     read-only roles under the ask-first guardrail instead. A packaged flow with
     no no-edits step (``research``, whose roles init does not propose) is not
-    copied: it needs no copy, and a copy naming undefined roles would make the
-    proposed file invalid.
+    copied: it needs no copy. Nor is one that names a role init does not propose
+    (``dual-review`` and ``team-build`` name ``second-reviewer``, ``qa`` or
+    ``lead``, #1135): a copy naming undefined roles would make the proposed
+    file invalid. Nor is one with a ``signoff`` step (``gated-build``, #1142):
+    a copy is refused while ``approvals.signoff_steps`` is off, its default
+    (``config.signoff_disabled``), so it too would make the proposed file
+    invalid.
     """
-    from garuda.flows.packaged import FLOWS
+    from garuda.flows.packaged import FLOWS, required_roles
 
     return {name: {**flow, "steps": [{k: v for k, v in step.items() if k != "write_policy"}
                                      for step in flow["steps"]],
                    "description": f"{flow['description']} Read-only steps are a guardrail here, "
                                   "not Docker confinement."}
             for name, flow in FLOWS.items()
-            if any(step.get("write_policy") == "no-edits" for step in flow["steps"])}
+            if any(step.get("write_policy") == "no-edits" for step in flow["steps"])
+            and set(required_roles(flow)) <= _PROPOSED_ROLES
+            and not any("signoff" in step for step in flow["steps"])}
 
 
 def init_proposal(catalog, *, models: dict[str, str] | None = None,

@@ -108,6 +108,7 @@ with the full path of the value before anything starts. A `version` other than
 |---|---|---|---|
 | `description` | flow | Shown in `garuda flow list` and the dashboard | [Defining a flow](defining-flows.md) |
 | `isolation` | flow | `shared` or `worktree` | [Isolation](defining-flows.md#isolation-shared-or-worktree) |
+| `infra_wait` | flow | `true` waits out network, provider and harness-crash failures (off by default) | [Infrastructure failures](recovery.md#infrastructure-failures-network-provider-harness-exit) |
 | `steps` | flow | 1 to 32 steps | [Steps](defining-flows.md#steps) |
 | `id` | step | The step's name | [Steps](defining-flows.md#steps) |
 | `role` / `parallel` | step | One role, or a group of read-only reviewers | [Parallel groups](defining-flows.md#parallel-groups) |
@@ -116,6 +117,8 @@ with the full path of the value before anything starts. A `version` other than
 | `prompt` | step | The step's own instructions | [The step prompt key](prompting.md#the-step-prompt-key) |
 | `review` (`by`, `max_rounds`, `gate`, `independent`) | step | A review loop with the last step | [Review loops](defining-flows.md#review-loops) |
 | `retries` | step | Extra attempts on failure | [Retries](defining-flows.md#retries) |
+| `on_result` | step | `{RESULT: STEP_ID}`: the step to run next on `done` or a step's own failure; needs `flows.branching` in `settings.yaml` | [Branch on a step result](defining-flows.md#branch-on-a-step-result) |
+| `max_hops` | step | 1 to 10: how many times a routing step's routes may be taken | [Branch on a step result](defining-flows.md#branch-on-a-step-result) |
 | `limits` (`deadline_min`, `silence_min`, `tool_silence_min`) | flow or step | Deadline and silence watchdog | [Step limits](long-running-steps.md#step-limits) |
 | `long_run` (`max_hours`, `session_turns`, `session_hours`, `max_turns`, `no_progress_turns`) | flow or step | A multi-turn loop for one step | [Long steps](long-running-steps.md#long-steps-the-turn-loop) |
 

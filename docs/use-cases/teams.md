@@ -182,7 +182,7 @@ The checked `plan-build-review` run adds the review and the check:
 {"flow_session": "a98619bc-89ab-4709-ab72-67bc224cb3d0", "state": "completed"}
 ```
 
-Four flows ship with Garuda:
+Nine flows ship with Garuda:
 
 | Flow | Steps | Changes the workspace? |
 |---|---|---|
@@ -190,6 +190,11 @@ Four flows ship with Garuda:
 | `pair` | coder, reviewed by reviewer (up to three rounds) | Yes (the coder) |
 | `plan-build-review` | planner → coder, reviewed by reviewer (who gets the plan and the patch) | Yes (the coder) |
 | `research` | one delegate step: a lead delegates web research to parallel researchers, then a citer adds citations ([Research flows](../workflows/research-flows.md)) | No, by a guardrail, not confinement |
+| `scout-plan-build-review` | scout → planner → coder, reviewed by reviewer (who gets the plan and the patch) | Yes (the coder) |
+| `reviewed-plan` | scout → planner, reviewed by reviewer (who gets the notes and the plan) | No |
+| `dual-review` | reviewer and second-reviewer in parallel, then a lead merges their findings ([Parallel review flows](../workflows/starters.md#parallel-review-flows)) | No |
+| `team-build` | planner → coder → qa and second-reviewer in parallel → coder fixes, and reviewer reviews the fix once ([Parallel review flows](../workflows/starters.md#parallel-review-flows)) | Yes (the coder) |
+| `gated-build` | planner → your sign-off on the plan → coder, reviewed by reviewer (who gets the plan and the patch); needs `approvals.signoff_steps: true` ([Gated build](../workflows/starters.md#gated-build)) | Yes (the coder) |
 
 ```mermaid
 sequenceDiagram

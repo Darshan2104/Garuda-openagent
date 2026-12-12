@@ -184,8 +184,9 @@ def test_a_broken_configuration_still_lists_the_packaged_flows(context):
     gy.user_path().write_text("version: 1\nflows:\n  bad:\n    steps: []\n")
     data = _body(_get(context, "/api/flows"))
     assert data["config_error"]["code"].startswith("config.")
-    assert {row["name"] for row in data["flows"]} == {"plan-only", "pair", "plan-build-review",
-                                                     "research"}
+    assert {row["name"] for row in data["flows"]} == {
+        "plan-only", "pair", "plan-build-review", "research", "scout-plan-build-review",
+        "reviewed-plan", "dual-review", "team-build", "gated-build"}
     assert all(row["error"] for row in data["flows"])  # no roles without a configuration
 
 

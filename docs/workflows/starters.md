@@ -1,6 +1,6 @@
 # Starters and ready-made workflows
 
-You do not have to write a flow to use one. Garuda ships four **packaged
+You do not have to write a flow to use one. Garuda ships nine **packaged
 flows** that run on the roles you define, and five **starters**: guided
 journeys (plan a change, build and review, ask a specialist…) that take
 structured fields, show a preview with readiness and the equivalent command,
@@ -28,6 +28,11 @@ garuda starter run plan-change --goal "Add reconnect status" --source client.py
 | `pair` | coder, reviewed by reviewer (up to three rounds) | Yes (the coder) |
 | `plan-build-review` | planner → coder, reviewed by reviewer, who gets the plan and the patch | Yes (the coder) |
 | `research` | one delegate step: a `lead` delegates web research to parallel `researcher` sessions and summarizes their notes; a `citer` adds citations | No, by a guardrail, not confinement (see below) |
+| `scout-plan-build-review` | scout → planner → coder, reviewed by reviewer, who gets the plan and the patch | Yes (the coder) |
+| `reviewed-plan` | scout → planner, reviewed by reviewer (up to three rounds), who gets the notes and the plan | No |
+| `dual-review` | `reviewer` and `second-reviewer` in parallel, each writing findings on the workspace; a `lead` merges them into a summary | No |
+| `team-build` | planner → coder → `qa` and `second-reviewer` in parallel → coder fixes their findings, reviewed once by reviewer, who gets the plan and the fix | Yes (the coder) |
+| `gated-build` | planner → your sign-off on the plan → coder, reviewed by reviewer, who gets the plan and the patch | Yes (the coder) |
 
 ```bash
 garuda flow list
@@ -35,8 +40,9 @@ garuda flow run plan-build-review -t "Add a --version flag"
 garuda config show --flow plan-build-review
 ```
 
-They use the roles `scout`, `planner`, `coder` and `reviewer`, which you
-define (`garuda init` proposes them). Their scout, planner and reviewer steps
+`plan-only`, `pair`, `plan-build-review`, `scout-plan-build-review`,
+`reviewed-plan` and `gated-build` use the roles `scout`, `planner`, `coder` and `reviewer`, which
+you define (`garuda init` proposes them). Their scout, planner and reviewer steps
 are `write_policy: no-edits`, so on an external harness they need a
 [confinement image](roles.md#read-only-roles-run-in-docker); without one, copy
 the flow into your `garuda.yaml` and adjust it, as
@@ -51,6 +57,77 @@ directory under a guardrail (requests denied except a researcher's public web
 fetches, and your workspace checked afterwards). That is a guardrail, not
 confinement. Run it from a terminal with `garuda flow run research`, without
 `--check`; a dashboard start refuses it. See [Research flows](research-flows.md).
+
+### Parallel review flows
+
+`dual-review` and `team-build` also use `second-reviewer`, and `team-build`
+uses `qa`; `dual-review` ends with a `lead`. `garuda init` does not propose
+these roles, and `garuda flow list` shows them as undefined until you add them,
+for example:
+
+```yaml
+roles:
+  reviewer:        {harness: claude, model_id: opus, permissions: readonly}
+  second-reviewer: {harness: codex, model_id: MODEL_ID, permissions: readonly}
+  qa:              {harness: claude, model_id: sonnet, permissions: readonly}
+  lead:            {harness: claude, model_id: opus, permissions: smart}
+```
+
+Each contains a [parallel group](defining-flows.md#parallel-groups):
+its members read one snapshot of the workspace at the same time. On an
+external harness every member must be a `permissions: readonly` role, which
+runs in Docker confinement, so it needs a
+[confinement image](roles.md#read-only-roles-run-in-docker)
+(`flow.parallel_reviewer_not_readonly` otherwise). In `dual-review` that
+includes `reviewer`. The `lead` step is `no-edits` and needs the image too.
+Run these two from a terminal with `garuda flow run NAME`: a checked run
+(`--check`) stops when it reaches the group
+(`flow.parallel_verification_unavailable`), and a dashboard start refuses them.
+
+`dual-review` changes nothing. Its reviewers get only your task, so say there
+what to review, for example
+`garuda flow run dual-review -t "Review the uncommitted retry changes in client.py"`.
+They see the workspace as it is, uncommitted changes included.
+
+In `team-build` the final reviewer reviews the fix once: if it asks for
+changes, the flow stops with `flow.review_changes_requested`. A second fix
+would have to read the QA and second-review findings after the first fix
+changed the workspace, and Garuda never hands a step findings about an
+earlier version of the workspace (`flow.input_stale`).
+
+The final reviewer's diff covers the `fix` step only: a read-only step cannot
+read the earlier `build` patch once the workspace has moved on. The build
+itself is reviewed by `qa` and `second-reviewer`.
+
+### Gated build
+
+`gated-build` is `plan-build-review` with a [sign-off step](defining-flows.md#sign-off-steps)
+after the plan: the flow stops and waits for you before the build spends any
+quota. Sign-off steps are off by default, so turn them on in your user
+`~/.agent/garuda.yaml` first:
+
+```yaml
+approvals:
+  signoff_steps: true
+```
+
+```bash
+garuda flow run gated-build -t "Add a --version flag"
+garuda flow signoff latest                    # shows the plan and the answer commands
+garuda flow signoff latest --approve --digest SHA256
+garuda flow resume latest                     # build and review run
+```
+
+To ask for another plan, run `garuda flow signoff latest --reject --note "..."`
+and then `garuda flow resume latest`: the planner runs again with your note,
+and the new plan waits for a new answer (up to two notes). The sign-off is not
+a review: the reviewer still reviews the build.
+
+While the setting is off, `garuda flow list` marks the flow
+`needs approvals.signoff_steps: true (off)`, and `garuda flow run gated-build`
+refuses before any session starts (`flow.signoff_disabled`). `garuda init`
+does not copy this flow into the file it proposes. Run it from a terminal: a
+dashboard start refuses a flow with a sign-off step (`flow.signoff_unsupported`).
 
 ## The starters
 

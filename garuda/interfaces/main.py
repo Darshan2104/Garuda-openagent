@@ -2279,6 +2279,8 @@ def _list_flows(args) -> int:
     for row in rows:
         missing = (f"; undefined roles: {', '.join(row['missing_roles'])}"
                    if row["missing_roles"] else "")
+        missing += "".join(f"; needs {name}: true ({'on' if on else 'off'})"
+                           for name, on in row.get("settings", {}).items())
         print(f"{row['name']:<{width}}  {row['source']:<8}  {row['steps']} step(s)  "
               f"roles: {', '.join(row['roles'])}{missing}")
     return 0
@@ -2483,6 +2485,10 @@ def run_flow(args) -> int:
             print(line)
         for line in _reported_model_lines(meta):
             print(line)
+        from garuda.flows.branching import path_line
+
+        if (branch_path := path_line(meta.get("flow_branch"))) is not None:
+            print(branch_path)  # the steps a branching flow took (#1054)
         from garuda.consult import view as consult_view
         from garuda.flows import measure
 
@@ -2533,6 +2539,13 @@ def run_flow(args) -> int:
     terminated: list[bool] = []
 
     def quota_waiting(pause) -> None:
+        if getattr(pause, "kind", None) == "infra":
+            # A flow with infra_wait waits out a network, provider or harness failure (#1051).
+            print(f"[garuda] {pause.step} (attempt {pause.attempt}): infrastructure failure; "
+                  f"this process waits {pause.delay_sec}s (wait {pause.n}) and then runs the "
+                  "step again. If it stops, `garuda flow resume "
+                  f"{pause.flow_session}` continues it.", file=sys.stderr, flush=True)
+            return
         # A checked flow waits out its Claude usage limit in this process.
         from garuda.acp.protocol import reset_time_text
 
@@ -2616,6 +2629,15 @@ def run_flow(args) -> int:
               "(a review, not verification"
               + ("; the reviewer ran separated on a throwaway copy, not confined"
                  if review.get("readonly_tier") == "separated" else "") + ")")
+    from garuda.flows.branching import path_line
+
+    # A branching flow's receipts print by step; the path says the order they ran in (#1054).
+    try:
+        branch_path = path_line(store.load_meta(result.flow_session).get("flow_branch"))
+    except (OSError, ValueError):
+        branch_path = None  # cosmetic: `garuda flow show` prints it too
+    if branch_path:
+        print("[garuda] " + branch_path.strip())
     if outcome.state:
         verification = outcome.state.get("verification") or {"status": "unavailable"}
         authority = f" ({verification['authority']})" if verification.get("authority") else ""

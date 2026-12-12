@@ -591,3 +591,70 @@ def test_the_runtime_refuses_separated_for_anything_but_a_readonly_role(tmp_path
         asyncio.run(run_acp_task("t", runtime_id="claude", workspace=str(tmp_path),
                                  role_plan=smart, separated=True))
     assert os.listdir(tmp_path) == []
+
+
+# --- a branching flow (#1054): every visit of a separated step gets its own copy ----------
+
+BRANCHED = [{"id": "build", "role": "coder", "outputs": ["patch"]},
+            {"id": "plan", "role": "scout", "write_policy": "no-edits", "inputs": ["patch"],
+             "outputs": ["plan"], "on_result": {"flow.step_failed": "fix"}, "max_hops": 2},
+            {"id": "fix", "role": "coder", "outputs": ["patch"], "on_result": {"done": "plan"}}]
+
+
+class BranchLauncher(Launcher):
+    """The separated ``plan`` step fails or passes per visit, as listed; ``edit``
+    makes it write into whatever workspace it was given."""
+
+    def __init__(self, *passes, edit=False):
+        super().__init__()
+        self.passes, self.edit = list(passes), edit
+
+    async def __call__(self, launch):
+        if launch.step_id == "fix":
+            self.launches.append(launch)
+            return StepResult(str(uuid.uuid4()), True, PATCH)
+        if launch.step_id != "plan":
+            return await super().__call__(launch)
+        self.launches.append(launch)
+        if self.edit:
+            (Path(launch.workspace) / "a.txt").write_text("x")
+        if self.passes.pop(0):
+            return StepResult(str(uuid.uuid4()), True, PLAN)
+        return StepResult(str(uuid.uuid4()), False, "")
+
+
+async def test_a_routed_separated_step_gets_a_fresh_copy_on_every_visit(repo):  # noqa: F811
+    Path(os.environ["GARUDA_GLOBAL_SETTINGS"]).write_text("flows:\n  branching: true\n")
+    launcher = BranchLauncher(False, True)
+    result = await _runner(repo, launcher, _config(BRANCHED, claude=COPY)).run()
+    assert result.completed, result.stopped
+    assert [(launch.step_id, launch.attempt, launch.separated)
+            for launch in launcher.launches] == [
+        ("build", 1, False), ("plan", 1, True), ("fix", 1, False), ("plan", 2, True)]
+    coder = [launch for launch in launcher.launches if not launch.separated]
+    assert {launch.workspace for launch in coder} == {str(repo)}  # the coder: as today
+    copies = [Path(launch.workspace) for launch in launcher.launches if launch.separated]
+    assert len(set(copies)) == 2 and repo not in copies and not any(c.exists() for c in copies)
+    plans = [r for r in result.receipts if r["step"] == "plan"]
+    assert [(r["attempt"], r["status"]) for r in plans] == [(1, "stopped"), (2, "done")]
+    for receipt in plans:  # the failed visit that routed is separated and cleaned up too
+        assert receipt["readonly_tier"] == "separated" and receipt["copy_removed"] is True
+        assert receipt["copy_check"]["result"] == "unchanged"
+        _no_docker_label(receipt)
+    path = SessionStore().load_meta(result.flow_session)["flow_branch"]["path"]
+    assert [(row["step"], row["attempt"], row["result"]) for row in path] == [
+        ("build", 1, "done"), ("plan", 1, "flow.step_failed"), ("fix", 1, "done"),
+        ("plan", 2, "done")]
+
+
+async def test_a_separated_step_that_edits_its_copy_is_never_routed(repo):  # noqa: F811
+    """Changing its copy fails closed with flow.no_edits_changed, which no route
+    takes, even though the step routes flow.step_failed to fix."""
+    Path(os.environ["GARUDA_GLOBAL_SETTINGS"]).write_text("flows:\n  branching: true\n")
+    launcher = BranchLauncher(True, edit=True)
+    result = await _runner(repo, launcher, _config(BRANCHED, claude=COPY)).run()
+    assert result.stopped.code == "flow.no_edits_changed"
+    assert [launch.step_id for launch in launcher.launches] == ["build", "plan"]  # no fix
+    (receipt,) = [r for r in result.receipts if r["step"] == "plan"]
+    assert receipt["copy_check"]["result"] == "changed" and receipt["outputs"] == []
+    assert receipt["copy_removed"] is True

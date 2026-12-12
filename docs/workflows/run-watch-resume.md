@@ -96,7 +96,15 @@ with a measure line under each. For a stopped flow it prints
 `stopped at step STEP: CODE: MESSAGE`; when a step failed it adds the step
 session's own `cause:` (for example a harness's `harness.limit_reached`).
 `garuda sessions` lists one session per step attempt, and
-`garuda sessions show ID` prints a step's full record.
+`garuda sessions show ID` prints a step's full record. A flow that
+[branches on step results](defining-flows.md#branch-on-a-step-result) adds a
+`path:` line with the steps it took and its hop counts, for example
+`path: build#1 -done-> check#1 -flow.step_failed-> fix#1 -done-> check#2 -done-> end (hops: check 1, fix 1)`.
+An attempt that stopped the flow reads
+`check#2 -flow.step_failed-> stopped (flow.max_hops_reached);`, followed by
+`next: check#3`, the attempt `garuda flow resume` runs.
+`garuda flow run` and `garuda flow resume` print the same line as
+`[garuda] path: ...` after the step lines, which list attempts by step.
 
 ### Delegate steps in flow show
 
@@ -184,6 +192,10 @@ in. It never runs a finished step again: the step that stopped runs again as a
 new attempt, from the workspace as that attempt left it, and the flow goes on.
 A checked flow resumes under its original checks. It prints the same lines as
 `flow run`, marking earlier attempts `(earlier run)`, and exits the same way.
+
+A branching flow resumes where its record says it is, with the same hop
+counts: an attempt that already settled is never run again, and after
+`flow.max_hops_reached` the stopped step runs once more.
 
 A delegate step resumes from its records: the new attempt reuses the lead
 turns and workers the latest earlier attempt settled, when the step, task,
@@ -284,6 +296,7 @@ is configured (`notify.configured` or `notify.off`), naming sinks only.
 | `flow.stopped` | The flow stopped or failed, or was interrupted (Ctrl-C, SIGTERM). | The stop code, for example `flow.step_failed` or `flow.interrupted` |
 | `flow.quarantined` | The flow was quarantined (a cleanup or evidence it could not prove). | The stop code, when one was recorded |
 | `flow.quota_wait` | A step hit its usage limit and the flow paused until the reset. | `flow.quota_wait` |
+| `flow.infra_wait` | A step of a flow with `infra_wait: true` failed on a network, provider or harness-crash error and the flow paused for its backoff (or its wait budget ran out). | `flow.infra_wait` |
 | `flow.signoff_wait` | The flow waits for you to sign off on an artifact (`garuda flow signoff`). | `flow.signoff_wait` |
 | `flow.approval_parked` | A flow step parked an approval and waits for an answer. | none |
 
@@ -312,7 +325,7 @@ How it behaves:
 - **Same everywhere.** `flow run`, `flow resume`, checked (`--check`) flows and
   dashboard-started flows all notify, because they share one flow engine.
 - **Waiting for a person.** Stop codes that mean the flow waits
-  (`flow.quota_wait` and `flow.signoff_wait`) are sent as their own event instead of `flow.stopped`; a
+  (`flow.quota_wait`, `flow.infra_wait` and `flow.signoff_wait`) are sent as their own event instead of `flow.stopped`; a
   later waiting stop is added to that list (`WAITING_STOPS` in
   `garuda/flows/notify.py`) and nothing else changes.
 
@@ -395,7 +408,8 @@ How it works:
   it. Several flows in one process share one inhibitor.
 - **Usage-limit waits hold it too.** A checked flow that waits out a Claude
   usage limit in its own process keeps the machine awake until the reset, because
-  the auto-resume timer only fires on an awake machine.
+  the auto-resume timer only fires on an awake machine. A flow with `infra_wait`
+  that waits out a network, provider or harness failure holds it the same way.
 - **Which tool.** On macOS, `caffeinate -i -w PID`. On Linux, `systemd-inhibit
   --what=idle:sleep --mode=block` around a shell loop that ends when the flow
   process ends. Other systems have no inhibitor. A missing tool is one info
