@@ -341,6 +341,10 @@ flows:
 While `approvals.signoff_steps` is off, a flow with a `signoff` step is refused
 when the configuration loads (`config.signoff_disabled`). A project
 `garuda.yaml` may turn it off but never on (`config.project_widening`).
+The packaged [`gated-build`](starters.md#gated-build) flow has a sign-off
+step; while the setting is off it does not make your file invalid, and
+`garuda flow run gated-build` refuses before any session starts
+(`flow.signoff_disabled`).
 
 ```console
 $ garuda flow run gated -t "Add a --json flag to the export command"

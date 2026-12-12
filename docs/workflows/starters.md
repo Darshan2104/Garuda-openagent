@@ -1,6 +1,6 @@
 # Starters and ready-made workflows
 
-You do not have to write a flow to use one. Garuda ships eight **packaged
+You do not have to write a flow to use one. Garuda ships nine **packaged
 flows** that run on the roles you define, and five **starters**: guided
 journeys (plan a change, build and review, ask a specialist…) that take
 structured fields, show a preview with readiness and the equivalent command,
@@ -32,6 +32,7 @@ garuda starter run plan-change --goal "Add reconnect status" --source client.py
 | `reviewed-plan` | scout → planner, reviewed by reviewer (up to three rounds), who gets the notes and the plan | No |
 | `dual-review` | `reviewer` and `second-reviewer` in parallel, each writing findings on the workspace; a `lead` merges them into a summary | No |
 | `team-build` | planner → coder → `qa` and `second-reviewer` in parallel → coder fixes their findings, reviewed once by reviewer, who gets the plan and the fix | Yes (the coder) |
+| `gated-build` | planner → your sign-off on the plan → coder, reviewed by reviewer, who gets the plan and the patch | Yes (the coder) |
 
 ```bash
 garuda flow list
@@ -39,8 +40,8 @@ garuda flow run plan-build-review -t "Add a --version flag"
 garuda config show --flow plan-build-review
 ```
 
-`plan-only`, `pair`, `plan-build-review`, `scout-plan-build-review` and
-`reviewed-plan` use the roles `scout`, `planner`, `coder` and `reviewer`, which
+`plan-only`, `pair`, `plan-build-review`, `scout-plan-build-review`,
+`reviewed-plan` and `gated-build` use the roles `scout`, `planner`, `coder` and `reviewer`, which
 you define (`garuda init` proposes them). Their scout, planner and reviewer steps
 are `write_policy: no-edits`, so on an external harness they need a
 [confinement image](roles.md#read-only-roles-run-in-docker); without one, copy
@@ -93,6 +94,40 @@ changes, the flow stops with `flow.review_changes_requested`. A second fix
 would have to read the QA and second-review findings after the first fix
 changed the workspace, and Garuda never hands a step findings about an
 earlier version of the workspace (`flow.input_stale`).
+
+The final reviewer's diff covers the `fix` step only: a read-only step cannot
+read the earlier `build` patch once the workspace has moved on. The build
+itself is reviewed by `qa` and `second-reviewer`.
+
+### Gated build
+
+`gated-build` is `plan-build-review` with a [sign-off step](defining-flows.md#sign-off-steps)
+after the plan: the flow stops and waits for you before the build spends any
+quota. Sign-off steps are off by default, so turn them on in your user
+`~/.agent/garuda.yaml` first:
+
+```yaml
+approvals:
+  signoff_steps: true
+```
+
+```bash
+garuda flow run gated-build -t "Add a --version flag"
+garuda flow signoff latest                    # shows the plan and the answer commands
+garuda flow signoff latest --approve --digest SHA256
+garuda flow resume latest                     # build and review run
+```
+
+To ask for another plan, run `garuda flow signoff latest --reject --note "..."`
+and then `garuda flow resume latest`: the planner runs again with your note,
+and the new plan waits for a new answer (up to two notes). The sign-off is not
+a review: the reviewer still reviews the build.
+
+While the setting is off, `garuda flow list` marks the flow
+`needs approvals.signoff_steps: true (off)`, and `garuda flow run gated-build`
+refuses before any session starts (`flow.signoff_disabled`). `garuda init`
+does not copy this flow into the file it proposes. Run it from a terminal: a
+dashboard start refuses a flow with a sign-off step (`flow.signoff_unsupported`).
 
 ## The starters
 

@@ -2277,6 +2277,8 @@ def _list_flows(args) -> int:
     for row in rows:
         missing = (f"; undefined roles: {', '.join(row['missing_roles'])}"
                    if row["missing_roles"] else "")
+        missing += "".join(f"; needs {name}: true ({'on' if on else 'off'})"
+                           for name, on in row.get("settings", {}).items())
         print(f"{row['name']:<{width}}  {row['source']:<8}  {row['steps']} step(s)  "
               f"roles: {', '.join(row['roles'])}{missing}")
     return 0
