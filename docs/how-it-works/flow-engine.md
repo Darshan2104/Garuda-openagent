@@ -45,7 +45,7 @@ Parsing is strict. A step has exactly one of `role`, `parallel` or `delegate`. A
 
 1. **Takes the workspace lease.** `WorkspaceLeaseGuard` (`garuda/interfaces/run_guard.py`) takes the lease once for the whole flow. Its mode is `read-only` when every step is `no-edits`, otherwise `mutating`. A heartbeat keeps it alive while the flow runs.
 2. **Creates the flow session.** The flow is itself a session, stored like any other under the sessions root (`~/.agent/sessions/` by default). Its `meta.json` gets `kind: flow`, the step ids and `flow_state: running`. The flow's own records go into a `flow/` directory inside it.
-3. **Checks what can be checked up front.** Confinement images for read-only external steps, and whether every review can be independent. A flow whose review could never be independent stops here, before any step launches.
+3. **Checks what can be checked up front.** Confinement images for read-only external steps (a step whose harness opted in to the separated tier, `readonly_without_docker: copy`, with no image needs none), and whether every review can be independent. A flow whose review could never be independent stops here, before any step launches.
 
 The flow directory ends up looking like this:
 
@@ -92,7 +92,7 @@ sequenceDiagram
     ```
 
 4. **Launch.** The engine asks the lease for a capability scoped to this one attempt (`lease.delegate`) and hands it to the launcher. `launch_step` in `garuda/flows/launch.py` runs a native step through the native agent loop and an external one over ACP. Either way the step is its own session with its own baseline and delta. When the attempt ends, the capability is revoked, so no step can keep the workspace.
-5. **Checks after the run.** A `no-edits` step is compared before and after with `NoEditsGuard`; any change stops the flow with `flow.no_edits_changed`. The workspace version is recorded again.
+5. **Checks after the run.** A `no-edits` step is compared before and after with `NoEditsGuard`; any change stops the flow with `flow.no_edits_changed`. A step in the separated tier (#1137) ran against a throwaway copy under `flow/snapshots/<step>-<n>` instead of the workspace: the workspace is compared whatever its write policy, a change to the copy also stops it with `flow.no_edits_changed`, and the copy is deleted (`copy_check`, `copy_removed` and `readonly_tier: separated` in the receipt). The workspace version is recorded again.
 6. **Outputs.** Declared outputs are read only from the structured `<garuda-artifact>` blocks at the end of the step's final output. Each one is redacted, bounded and stored once. A missing block stops the flow with `flow.output_missing`.
 7. **Receipt.** The receipt is written with exclusive create and owner-read-only mode (`0400`), then a `receipt` line is appended to the journal.
 
@@ -120,7 +120,7 @@ The workspace version is a short fingerprint of the Git state (`fingerprint` in 
 
 ## 4. Parallel groups
 
-A step with `parallel: [role-a, role-b]` is a review group (`_run_group`). The engine copies the workspace into a detached snapshot repository under `flow/snapshots/<step>-<n>`, and every member reviews that snapshot, not your workspace. External members must be `readonly` roles, and their Docker confinement is checked before any member launches. All members then launch at once with the same prompt.
+A step with `parallel: [role-a, role-b]` is a review group (`_run_group`). The engine copies the workspace into a detached snapshot repository under `flow/snapshots/<step>-<n>`, and every member reviews that snapshot, not your workspace. External members must be `readonly` roles, and their Docker confinement is checked before any member launches. A member whose harness opted in to the separated tier (no image, `readonly_without_docker: copy`) skips that proof and runs on the host against the same snapshot (`StepLaunch.separated`), which is deleted after the group; it is labelled `separated`, never confined. All members then launch at once with the same prompt.
 
 Afterwards both the source workspace and the snapshot must be unchanged, or the flow stops with `flow.parallel_changed`. Each member's outputs are stored under its own name (`<step>-<role>`), and the group writes one receipt with a `members` list. A dashboard-owned or checked flow refuses parallel groups (`flow.parallel_verification_unavailable`), because members run in-process, outside the owned worker supervision those flows need.
 
@@ -151,6 +151,8 @@ Attempt numbers come from the receipts on disk, so a retry gets the next free nu
 ### Branching (`on_result`)
 
 With `flows.branching` on in the user-level `settings.yaml`, a flow whose steps use `on_result` runs from `FlowRunner._run_branching` instead of the list-order loop; every other flow keeps the loop unchanged. One step is visited at a time. A plain step runs through `_run_with_retries`, a reviewed step through its whole review loop, so every visit is a new attempt with its own intent and receipt. Its result is `done`, or a retryable stop code from an attempt that launched and settled; that result's route, else the next main-line step (list order, skipping branch steps and the terminal reviewer), is where the flow goes. A route taken past the step's `max_hops` stops with `flow.max_hops_reached`. The cursor, hop counts and path are published as the flow-session meta `flow_branch` after each decision and before the next intent. On resume, an attempt that already settled for the cursor is decided again instead of run again, and a missing or mismatched record stops with `flow.branch_state_invalid`. At load, a step's inputs must come from a step that finished `done` on every path to it, so a branch step that may never run is never a reader's only producer. Checked, owned and quota-recovered runs refuse a branching flow (`flow.branching_unsupported`); with the setting off it is refused before the run starts (`flow.branching_disabled`).
+
+A check step (#1138, also behind `flows.check_steps`) makes a flow a branching flow. `_run_branching` hands it to `FlowRunner._run_check_step`, which journals an intent, runs the command through `garuda.flows.check_step` in the flow's workspace (its own process group, output to a temporary file, SIGTERM then SIGKILL on timeout, SIGKILL at once on cancellation; the output is redacted before its tail is cut) and writes one receipt with `kind: check` and no session. An attempt that reached an exit status settles `done` with `check.result` (`check.passed` or `check.failed`), which is what the branch decision reads, never the status; its declared `findings` are Garuda's redacted record. A timeout or a command that could not start settles `stopped` (`flow.check_timeout`, `flow.check_unavailable`) and never routes, and an unrouted `check.failed` stops with `flow.check_failed`; a resume runs the check again.
 
 ## 7. Review loops
 

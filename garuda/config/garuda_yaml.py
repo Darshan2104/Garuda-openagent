@@ -20,8 +20,11 @@ A step's ``on_result`` routes (#1054) name earlier or later step ids and
 the global ``flows.branching`` setting (:mod:`garuda.flows.branching`).
 ``write_policy: no-edits`` is its own field, never a permission mode, and a
 parallel group cannot be ``no-edits``. A step is a ``role``, a ``parallel``
-group or a ``delegate`` step (lead and worker roles, an optional citer role,
-1-16 tasks per round, 1-5 rounds, at most 30 worker sessions in all).
+group, a ``delegate`` step (lead and worker roles, an optional citer role,
+1-16 tasks per round, 1-5 rounds, at most 30 worker sessions in all), a
+``signoff`` step or a ``check`` step (#1138: a command Garuda runs, no agent;
+running it needs the global ``flows.check_steps`` and ``flows.branching``
+settings).
 
 **Layering** (:func:`resolve`) — package default < user < trusted project <
 CLI request:
@@ -48,7 +51,8 @@ CLI request:
 - ``harnesses``, ``sessions.keep_days``, ``fallback`` chains, ``consult``
   grants and a role's ``approvals.allow`` patterns (#861) are **user-only**: a
   project may keep a subset or remove them, never add
-  (``config.project_widening``);
+  (``config.project_widening``); so is ``harnesses.<name>.readonly_without_docker``
+  (the opt-in separated read-only tier, #1137);
 - a legacy settings key in a ``garuda.yaml``, a user ``max_parallel`` that
   disagrees with the legacy ``capacity`` setting (a project value may lower
   it), or a CLI runtime or model
@@ -103,7 +107,10 @@ DEFAULT_PARK_TIMEOUT_SEC = 300
 FLOW_ISOLATION = ("shared", "worktree")
 ARTIFACTS = ("plan", "patch", "review", "findings", "notes", "summary")
 #: A step's kind: exactly one of these keys.
-STEP_KINDS = ("role", "parallel", "delegate", "signoff")
+STEP_KINDS = ("role", "parallel", "delegate", "signoff", "check")
+#: A ``check`` step's ``timeout_min`` (#1138): bounds and the default when unset.
+CHECK_STEP_TIMEOUT_MIN = (1, 120)
+CHECK_STEP_DEFAULT_TIMEOUT_MIN = 15
 #: A ``signoff`` step (#1053): the artifact it shows, its wait in minutes (at most a
 #: week) and the rejection rounds it sends back to the producing step.
 SIGNOFF_ARTIFACTS = ("plan", "notes", "summary")
@@ -128,7 +135,7 @@ EDIT_OUTPUTS = ("notes", "patch")
 LEGACY_KEYS = ("runtimes", "disabled_runtimes", "runtime_refs", "routing", "models",
                "model_bindings", "model_bindings_default", "model_binding", "collection",
                "capacity", "agents", "hooks", "load_project_tools", "trust_project_hooks",
-               "mcp_merge", "browser", "notify")
+               "mcp_merge", "browser", "notify", "publish", "follow")
 
 USER, PROJECT, CLI, PACKAGE = "user-config", "trusted-project", "user-request", "package-default"
 
@@ -231,10 +238,14 @@ def _confinement(value, path) -> dict:
 def _harness(value, path) -> dict:
     # An empty entry (``claude:``) means no options; any other non-mapping refuses.
     data = _mapping({} if value is None else value, path, ("allowed_models", "max_parallel", "confinement",
-                                        "handshake_timeout_sec"))
+                                        "handshake_timeout_sec", "readonly_without_docker"))
     out: dict[str, Any] = {}
     if "confinement" in data:
         out["confinement"] = _confinement(data["confinement"], f"{path}.confinement")
+    if "readonly_without_docker" in data:
+        # The opt-in separated tier for read-only steps without an image (#1137).
+        out["readonly_without_docker"] = _choice(data["readonly_without_docker"],
+                                                 f"{path}.readonly_without_docker", ("copy",))
     if "allowed_models" in data:
         out["allowed_models"] = _strs(data["allowed_models"], f"{path}.allowed_models")
     if "max_parallel" in data:
@@ -365,14 +376,16 @@ def _inputs(value, path) -> list:
 def _step(value, path) -> dict:
     if isinstance(value, dict) and "flow" in value:
         _fail(f"{path}.flow", "a step cannot be a flow (nested flows are not supported)")
-    data = _mapping(value, path, ("id", "role", "parallel", "delegate", "signoff", "write_policy",
-                                  "inputs", "outputs", "retries", "review", "limits", "long_run",
-                                  "prompt", "on_result", "max_hops"))
+    data = _mapping(value, path, ("id", "role", "parallel", "delegate", "signoff", "check",
+                                  "write_policy", "inputs", "outputs", "retries", "review",
+                                  "limits", "long_run", "prompt", "on_result", "max_hops"))
     out: dict[str, Any] = {}
     if "id" in data:
         out["id"] = _name(data["id"], f"{path}.id")
     if sum(key in data for key in STEP_KINDS) != 1:
-        _fail(path, "a step has exactly one of role, parallel, delegate or signoff"
+        _fail(path, "a step has exactly one of role, parallel, delegate, signoff or check"
+              if "check" in data else
+              "a step has exactly one of role, parallel, delegate or signoff"
               if "signoff" in data else
               "a step has exactly one of role or parallel" if "delegate" not in data
               else "a step has exactly one of role, parallel or delegate")
@@ -380,6 +393,8 @@ def _step(value, path) -> dict:
         return _delegate_step(data, out, path)
     if "signoff" in data:
         return _signoff_step(data, out, path)
+    if "check" in data:
+        return _check_step(data, out, path)
     if "role" in data:
         out["role"] = _name(data["role"], f"{path}.role")
     else:
@@ -567,6 +582,47 @@ def _signoff_step(data: dict, out: dict, path: str) -> dict:
     return out
 
 
+def _check_step(data: dict, out: dict, path: str) -> dict:
+    """A ``check`` step (#1138): Garuda runs a command and launches no agent.
+
+    ``check`` takes what a ``checks:`` entry takes plus ``timeout_min``; only
+    the keys written are stored, so the definition digest covers exactly what
+    was asked for. ``mode: docker`` is refused in this version. The step may set
+    ``outputs: [findings]`` (Garuda's record of the run), ``on_result`` and
+    ``max_hops``; every other step key is refused.
+    """
+    for key in data:
+        if key not in ("id", "check", "outputs", "on_result", "max_hops"):
+            _fail(f"{path}.{key}", f"a check step cannot set {key}")
+    spec = data["check"]
+    timeout = None
+    if isinstance(spec, dict) and "timeout_min" in spec:
+        timeout = _int(spec["timeout_min"], f"{path}.check.timeout_min", *CHECK_STEP_TIMEOUT_MIN)
+        spec = {k: v for k, v in spec.items() if k != "timeout_min"}
+    settings = _check(spec, f"{path}.check")
+    if settings.get("mode") == "docker":
+        _fail(f"{path}.check.mode", "a check step runs on the host; mode: docker is not "
+              "supported in a check step yet")
+    if timeout is not None:
+        settings["timeout_min"] = timeout
+    out["check"] = settings
+    if "outputs" in data:
+        outputs = _artifacts(data["outputs"], f"{path}.outputs")
+        if outputs != ["findings"]:
+            _fail(f"{path}.outputs", "a check step outputs only findings (Garuda's record of "
+                  "the command's run)")
+        out["outputs"] = outputs
+    if "on_result" in data:
+        routes = data["on_result"]
+        if not isinstance(routes, dict) or not routes:
+            _fail(f"{path}.on_result", "must be a non-empty mapping of result to step id")
+        out["on_result"] = {_str(k, f"{path}.on_result"): _name(v, f"{path}.on_result.{k}")
+                            for k, v in routes.items()}
+    if "max_hops" in data:
+        out["max_hops"] = _int(data["max_hops"], f"{path}.max_hops", 1, MAX_HOPS)
+    return out
+
+
 def _workspace_bound() -> tuple[str, ...]:
     from garuda.flows.artifacts import WORKSPACE_BOUND
 
@@ -693,6 +749,8 @@ def auto_step_id(step: dict, index: int) -> str:
         return "delegate" + suffix
     if "signoff" in step:
         return "signoff" + suffix
+    if "check" in step:
+        return "check" + suffix
     return (step.get("role") or "group")[:NAME_MAX - len(suffix)] + suffix
 
 
@@ -1167,6 +1225,9 @@ def _narrow_harnesses(user: dict, project: dict, capacity: dict | None = None) -
             base["max_parallel"] = min(spec["max_parallel"], ceiling)
         if "confinement" in spec:
             _fail(f"{path}.confinement", "confinement is user-only",
+                  code="config.project_widening")
+        if "readonly_without_docker" in spec:
+            _fail(f"{path}.readonly_without_docker", "the separated read-only tier is user-only",
                   code="config.project_widening")
         if "handshake_timeout_sec" in spec:
             _fail(f"{path}.handshake_timeout_sec", "the ACP startup deadline is user-only",

@@ -18,14 +18,24 @@ Docker confinement, and only when a preflight proves it:
   host credential into the container.
 
 Otherwise the run refuses with ``workspace.readonly_unenforced``. There is no
-host substitution: a worktree or the no-edits guardrail is never offered in
-its place. The harness's image (and any read-only tool mounts) come only from
+silent host substitution: a worktree or the no-edits guardrail is never offered
+in its place. The harness's image (and any read-only tool mounts) come only from
 your user ``garuda.yaml``:
 
 .. code-block:: yaml
 
     harnesses:
       claude: {confinement: {image: my-claude-acp:latest}}
+
+The one exception is a weaker tier you choose yourself (#1137): with
+``harnesses.<id>.readonly_without_docker: copy`` in your user file and no image
+configured for that harness, a read-only *flow step or parallel member* runs on
+the host against a throwaway copy of the workspace snapshot, in the harness's
+read-only mode with every edit and execute ask denied, and the real workspace
+is compared afterwards (:func:`readonly_tier`). That is **separation, not
+confinement**: the agent can still read host files you can read and write
+outside the workspace. It is recorded as ``separated``, never as
+``confinement`` or Docker. With an image configured the setting has no effect.
 """
 
 from __future__ import annotations
@@ -72,6 +82,57 @@ class Confinement:
             return None
         return cls(image=spec["image"], command=tuple(spec.get("command", ())),
                    mounts=tuple(spec.get("mounts", ())))
+
+
+#: The harnesses the separated tier supports, and the harness mode each runs in:
+#: Claude Code's ask-first ``default`` and Codex's own ``read-only`` sandbox. OpenCode
+#: has no mode Garuda can classify as read-only (both of its modes are ``auto``),
+#: so denied asks would enforce nothing there; it is refused (#1137).
+SEPARATED_MODES = {"claude": "default", "codex": "read-only"}
+#: The only accepted value of ``harnesses.<id>.readonly_without_docker``.
+SEPARATED_METHOD = "copy"
+#: The harness tools a separated session asks its adapter to remove, where the
+#: adapter takes such a request. claude-agent-acp (0.110.1 checked) passes
+#: ``_meta.claudeCode.options`` on ``session/new`` and ``session/load`` to the Claude
+#: Agent SDK, whose ``disallowedTools`` removes these file-write and shell tools.
+#: Codex's adapter has no such option (its ``read-only`` mode is its OS sandbox),
+#: so it sends nothing (#1137).
+SEPARATED_DISALLOWED_TOOLS = {
+    "claude": ("Bash", "PowerShell", "Write", "Edit", "MultiEdit", "NotebookEdit"),
+}
+
+
+def separated_session_meta(runtime_id: str) -> dict | None:
+    """The ACP ``_meta`` a separated session on ``runtime_id`` sends, or ``None``."""
+    tools = SEPARATED_DISALLOWED_TOOLS.get(runtime_id)
+    if not tools:
+        return None
+    return {"claudeCode": {"options": {"disallowedTools": list(tools)}}}
+
+
+def readonly_tier(harness: dict | None, runtime_id: str) -> str | None:
+    """How a read-only step on ``runtime_id`` would run: ``"docker"`` when an
+    image is configured (the opt-in is then ignored), ``"separated"`` when the
+    user opted in with ``readonly_without_docker: copy`` on a supported harness,
+    otherwise ``None`` (refused, ``workspace.readonly_unenforced``)."""
+    harness = harness or {}
+    if Confinement.from_config(harness) is not None:
+        return "docker"
+    if harness.get("readonly_without_docker") == SEPARATED_METHOD and runtime_id in SEPARATED_MODES:
+        return "separated"
+    return None
+
+
+def separated_unsupported(harness: dict | None, runtime_id: str) -> str | None:
+    """Why an opted-in harness still cannot use the separated tier, or ``None``."""
+    harness = harness or {}
+    if (Confinement.from_config(harness) is None
+            and harness.get("readonly_without_docker") == SEPARATED_METHOD
+            and runtime_id not in SEPARATED_MODES):
+        return (f"readonly_without_docker is not supported on {runtime_id}: it has no "
+                "permission mode Garuda can classify as read-only, so denied asks would "
+                "enforce nothing; configure a confinement image")
+    return None
 
 
 def required_confinement(runtime_id: str, role: RolePlan | None) -> Confinement:

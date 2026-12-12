@@ -864,6 +864,27 @@ def build_parser():
     flow_rollback.add_argument("--workspace", default=".",
                                help="Project whose sessions a prefix, name or 'latest' is looked up in")
 
+    flow_publish = flow_sub.add_parser(
+        "publish", help="Push an approved worktree flow's branch and open a pull request with "
+                        "gh (off unless publish.enabled in your settings.yaml)")
+    flow_publish.add_argument("flow_session", help="Flow session id, unique prefix, name or 'latest'")
+    flow_publish.add_argument("--yes", action="store_true",
+                              help="Push without asking (the plan is still printed)")
+    flow_publish.add_argument("--title", default=None, help="Pull request title")
+    flow_publish.add_argument("--base", default=None,
+                              help="Branch to open the pull request into (default: the "
+                                   "checkout's current branch)")
+    flow_publish.add_argument("--workspace", default=".",
+                              help="Project whose sessions a prefix, name or 'latest' is looked up in")
+    flow_follow = flow_sub.add_parser(
+        "follow", help="Watch a published flow's pull request; a failing required check or a "
+                       "comment from an allowed author starts a reviewed round")
+    flow_follow.add_argument("flow_session", help="Flow session id, unique prefix, name or 'latest'")
+    flow_follow.add_argument("--once", action="store_true",
+                             help="Poll once (running at most one round) and exit")
+    flow_follow.add_argument("--workspace", default=".",
+                             help="Project whose sessions a prefix, name or 'latest' is looked up in")
+
     recovery_parser = subparsers.add_parser(
         "recovery", help="Automatically continue Codex flows after a quota reset")
     recovery_sub = recovery_parser.add_subparsers(dest="recovery_command")
@@ -1424,6 +1445,12 @@ def run_config_trust(args) -> int:
         run = check["run"] if isinstance(check["run"], str) else " ".join(check["run"])
         print(f"  check: {run}" + (f"  (in {check['cwd']})" if check.get("cwd") else ""),
               file=sys.stderr)
+    for name, flow in doc.get("flows", {}).items():
+        for i, step in enumerate(flow.get("steps", [])):
+            if f"flows.{name}.steps[{i}].check" in paths:
+                run = step["check"]["run"]
+                run = run if isinstance(run, str) else " ".join(run)
+                print(f"  check step in flow {name}: {run}", file=sys.stderr)
     for name, role in doc.get("roles", {}).items():
         if f"roles.{name}.model_id" in paths:
             print(f"  native model for role {name}: {role['model_id']}", file=sys.stderr)
@@ -2160,7 +2187,9 @@ def _review_approval_lines(meta: dict) -> list[str]:
                 "unknown": " (whether the review packet covered the whole change is unknown)"}
         lines.append(f"  review of {' '.join(str(step).split())[:80]}: approved"
                      + (f"; packet coverage: {coverage}{note.get(coverage, '')}"
-                        if coverage in ("complete", "partial", "unknown") else ""))
+                        if coverage in ("complete", "partial", "unknown") else "")
+                     + ("; reviewer ran separated on a throwaway copy, not confined"
+                        if approval.get("readonly_tier") == "separated" else ""))
     return lines
 
 
@@ -2391,9 +2420,13 @@ def _rollback_flow(store, flow_session: str, meta: dict, n: int) -> int:
 
 
 def run_flow(args) -> int:
-    """`garuda flow list|run|show|resume|export|rollback` (C.6a)."""
+    """`garuda flow list|run|show|resume|export|rollback|publish|follow` (C.6a)."""
     if args.flow_command == "list":
         return _list_flows(args)
+    if args.flow_command in ("publish", "follow"):
+        from garuda.interfaces.publish_cli import run_publish_command
+
+        return run_publish_command(args)
     import asyncio
     import json
     import sys
@@ -2489,6 +2522,7 @@ def run_flow(args) -> int:
             print(branch_path)  # the steps a branching flow took (#1054)
         from garuda.consult import view as consult_view
         from garuda.flows import measure
+        from garuda.flows.check_step import status_text
 
         measured_receipts: list[dict] = []
         for receipt in engine.receipts(store, args.flow_session):
@@ -2511,8 +2545,10 @@ def run_flow(args) -> int:
                                  + (f" at {receipt['last_turn_at']}"
                                     if isinstance(receipt.get("last_turn_at"), str) else "")
                                  if last else "") + ")")
-            print(f"  {receipt['step']} (attempt {receipt['attempt']}): {receipt['status']}; "
-                  f"outputs: {outs}{extra}")
+            if receipt.get("readonly_tier") == "separated":  # the opt-in tier (#1137)
+                extra += "; read-only: separated (a throwaway copy, not confined)"
+            print(f"  {receipt['step']} (attempt {receipt['attempt']}): "
+                  f"{status_text(receipt)}; outputs: {outs}{extra}")
             if receipt.get("kind") == "delegate":
                 from garuda.flows.delegate import round_lines
 
@@ -2610,17 +2646,23 @@ def run_flow(args) -> int:
     from garuda.consult import view as consult_view
 
     result = outcome.flow
+    from garuda.flows.check_step import status_text
+
     for receipt in result.receipts:
         mark = " (earlier run)" if (receipt.get("step"), receipt.get("attempt")) in earlier else ""
         print(f"[garuda] {receipt['step']} (attempt {receipt.get('attempt', '?')}){mark}: "
-              f"{receipt['status']}")
+              f"{status_text(receipt)}"
+              + (" (read-only: separated, not confined)"
+                 if receipt.get("readonly_tier") == "separated" else ""))
         for line in consult_view.step_exposure_lines(store, receipt):  # inert grant (#927)
             print(f"[garuda] {receipt['step']} (attempt {receipt.get('attempt', '?')}){mark}: "
                   f"{line}")
     review = outcome.review
     if review:
         print(f"[garuda] {review['status']} after {review['rounds']} round(s) "
-              "(a review, not verification)")
+              "(a review, not verification"
+              + ("; the reviewer ran separated on a throwaway copy, not confined"
+                 if review.get("readonly_tier") == "separated" else "") + ")")
     from garuda.flows.branching import path_line
 
     # A branching flow's receipts print by step; the path says the order they ran in (#1054).

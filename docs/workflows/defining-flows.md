@@ -603,8 +603,8 @@ same step again as its next attempt. `flow.step_failed` means the step's
 session itself did not complete (for example the harness exited with an
 error); an agent that ends its turn normally is `done` even when it writes
 that the tests failed, and `flow.output_missing` means it did not end with a
-declared output block after its repair turn. Routing on the exit status of a
-test command Garuda runs itself is not in this first version (see below).
+declared output block after its repair turn. To route on the exit status of a
+test command, use a [check step](#check-steps-run-a-command-and-branch-on-pass-or-fail).
 
 **Order.** Steps run in list order, except that a *branch step* (the target
 of a route other than `done`, here `fix`) runs only when routed to, and the
@@ -652,10 +652,127 @@ yet: a route could skip the sign-off or re-run the step it approved, and a
 rejection reruns its producer outside the branch path. It is refused when the
 configuration loads (`config.branching_signoff_unsupported`); split the work
 into two flows.
-Deferred to a later version: routing on the exit status of a test command
-Garuda runs itself (a check result), routing on a review verdict, branching in
+Deferred to a later version: routing on a review verdict, branching in
 checked and dashboard flows, and showing routes and the path on the dashboard
 (its flow pipeline still draws the steps in list order).
+
+### Check steps: run a command and branch on pass or fail
+
+A check step runs a command, such as your test suite, and launches no agent.
+Garuda measures its exit status and the flow routes on it, so "run the tests,
+fix what fails, run them again until they pass" is one flow. Check steps need
+their own setting as well as branching, both in your user-level
+`settings.yaml`:
+
+```yaml
+# ~/.agent/settings.yaml
+flows:
+  branching: true
+  check_steps: true
+```
+
+```yaml
+# ~/.agent/garuda.yaml
+flows:
+  fix-until-green:
+    steps:
+      - {id: build, role: coder, outputs: [patch]}
+      - id: test
+        check: {run: "python -m pytest -q", timeout_min: 20}
+        outputs: [findings]                # Garuda's record of the run
+        on_result: {check.failed: fix}
+        max_hops: 3
+      - id: fix
+        role: coder
+        inputs: [findings]
+        outputs: [patch]
+        on_result: {done: test}
+```
+
+```bash
+garuda flow run fix-until-green --task "make the tests pass"
+garuda flow show    # test (attempt 1): done (check.failed, exit 1); path: build#1 -done-> test#1 -check.failed-> fix#1 ...
+```
+
+`check` takes what a [`checks:`](../reference/configuration.md#checks) entry
+takes (`run` as a string or an argument list, `cwd`, `env`), plus
+`timeout_min` (1 to 120, default 15). A check step may also set `outputs:
+[findings]`, `on_result` and `max_hops`; every other step key is refused.
+
+| What happened | Result or stop | Routes? |
+| --- | --- | --- |
+| The command exited 0 | `check.passed` | yes; unrouted, the flow goes to the next step, as `done` does |
+| The command exited non-zero | `check.failed` | yes; unrouted, the flow stops with `flow.check_failed` |
+| It ran past `timeout_min` | `flow.check_timeout` | no, the flow stops |
+| It could not start: a spawn error, a missing `cwd`, or exit 126 or 127 (the shell's "cannot execute" and "not found") | `flow.check_unavailable` | no, the flow stops |
+
+Every stop above is resumable: `garuda flow resume` runs the check again as a
+new attempt. A test runner that itself exits 127 reads as
+`flow.check_unavailable`; Garuda fails closed there. On a check step,
+`on_result` takes only `check.passed` and `check.failed`; an agent step cannot
+route on them.
+
+**Findings.** The `findings` output is Garuda's own record: the command
+(secrets redacted), cwd, exit code, duration, whether the command changed
+files, and the last 8,000 characters of its combined output, redacted. Each
+output line starts with `> `, and the next step gets the record fenced like
+any input, so test names and messages are data, never instructions. The step
+routed to by `check.failed` is also told which check attempt sent it there.
+
+**A check step is not verification.** It never sets a flow's verification
+verdict and never satisfies a [checked flow's](checked-flows.md) checks; a
+flow with a check step cannot run checked at all (`flow.branching_unsupported`).
+
+**How it runs** (the short design):
+
+- *Where.* In the flow's workspace: its own worktree for `isolation: worktree`,
+  your checkout for `shared`, plus `cwd`. It runs on the host as you, with
+  your environment plus `env`, as a host `checks:` entry does. This is a
+  guardrail, not a sandbox: the command can do anything you can.
+- *One writer.* It runs under the flow's workspace lease while no agent session
+  is open, with one intent and one receipt per attempt (receipt `kind: check`,
+  no session).
+- *Process tree.* The command starts in its own process group with stdin from
+  `/dev/null`; its output goes to a temporary file, so a background process
+  that keeps it open cannot hang the flow. On a timeout Garuda sends SIGTERM to
+  the group, then SIGKILL after two seconds; on Ctrl-C or SIGTERM to Garuda it
+  sends SIGKILL at once. After a normal exit the group is sent SIGKILL as well,
+  so nothing it left behind keeps writing. The same calls on macOS and Linux.
+  A process that left the group (`setsid`) is not tracked yet.
+- *Output.* The findings keep the last 8,000 characters of the output. Garuda
+  redacts the last 128,000 bytes of the output first and cuts the tail after
+  that, dropping a partial first line, so a cut cannot split a secret into a
+  piece no pattern matches. The output file itself is not capped while the
+  command runs, so a very noisy command can fill the temporary filesystem.
+- *Changed files.* A check that changes the workspace (a build, a test cache)
+  is not refused: its receipt records `workspace_changed: true` with the
+  versions before and after, the findings say so, and a worktree flow's
+  checkpoint labels the change as the check's.
+- *Reviewed flows.* A flow with a reviewed step cannot have a check step yet
+  (refused when the configuration loads).
+- *Sign-off steps.* A check step makes the flow a branching flow, so a flow
+  with a check step and a `signoff` step is refused when the configuration
+  loads (`config.branching_signoff_unsupported`), even if no step routes.
+- *Infrastructure waits.* With `infra_wait: true` on the flow, a check step's
+  own stops never become `flow.infra_wait`: its command is yours, so a timeout
+  or a command that cannot start stops as in the table above. An agent step
+  that `check.failed` routed to waits on a network, provider or harness error
+  like any step; the wait never routes and takes no hop, and the resume runs
+  that step again, still told which check failed.
+- *Trust.* The command comes only from the flow definition. In a project
+  `garuda.yaml`, a flow with a check step needs trust like `checks:` do: until
+  you run `garuda config trust`, the whole flow is withheld and reported
+  (`flows.NAME.steps[i].check`). Nothing an agent writes can add or change a
+  command.
+
+With either setting off, a flow with a check step is refused before it starts
+(`flow.check_steps_disabled`, or `flow.branching_disabled`); every other flow
+runs as before. Deferred: `mode: docker` and `image` in a check step, a check
+step in a reviewed flow, check steps in checked flows, dashboard or owned
+starts, run parents and quota-recovered flows, parallel, delegate or sign-off
+steps in the same flow, ending processes that left the command's process
+group, capping the output file while the command runs, and streaming the
+check's output while it runs.
 
 ## Isolation: shared or worktree
 
@@ -707,7 +824,8 @@ no repair turn and cannot be `long_run`. See
   step's workers. Parallel editing is only a delegate step with `mode: edit`
   ([Parallel editing](#parallel-editing)), off by default. With
   `flows.branching` on, a step may route to another step on its result
-  ([Branch on a step result](#branch-on-a-step-result)).
+  ([Branch on a step result](#branch-on-a-step-result)), and with
+  `flows.check_steps` too, a check step routes on a command's exit status.
 - A sign-off step waits for `garuda flow signoff` and `garuda flow resume`;
   nothing resumes it for you, and the dashboard cannot start or answer it yet.
 - A delegate step runs only from a terminal without checks, only on `claude`

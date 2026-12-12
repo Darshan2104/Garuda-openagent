@@ -306,3 +306,30 @@ def test_config_trust_displays_native_models_named_through_aliases(repo, monkeyp
     assert code == 0
     assert "native model for role coder: openai/project-choice" in out
     assert not gy.load_effective(repo).withheld
+
+
+CHECK_FLOW = ("version: 1\nroles: {coder: {harness: native}}\nflows:\n  green:\n    steps:\n"
+              "      - {id: build, role: coder}\n"
+              "      - {id: test, check: {run: 'python -m pytest -q'}}\n")
+
+
+def test_config_trust_lists_a_check_step_and_trust_keeps_the_flow(repo, monkeypatch, capsys):
+    """#1138: the prompt names the check step's command; after the grant the flow is kept."""
+    import sys
+
+    from tests.test_runtime_cli import _main
+
+    (repo / "garuda.yaml").write_text(CHECK_FLOW)
+    untrusted = gy.load_effective(repo)
+    assert untrusted.withheld == ["flows.green.steps[1].check"]
+    assert "green" not in untrusted.config.get("flows", {})
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True, raising=False)
+    monkeypatch.setattr(sys.stderr, "isatty", lambda: True, raising=False)
+    monkeypatch.setattr("builtins.input", lambda *_: "y")
+    code, out = _main(monkeypatch, capsys, "config", "trust", "--workspace", str(repo))
+    assert code == 0
+    assert "check step in flow green: python -m pytest -q" in out
+    trusted = gy.load_effective(repo)
+    assert trusted.withheld == []
+    steps = trusted.config["flows"]["green"]["steps"]
+    assert steps[1]["check"] == {"run": "python -m pytest -q"}

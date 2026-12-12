@@ -153,6 +153,7 @@ records were proved (`committed`, `uncommitted`, `not_started`, `none` or
 | `flow.verification_unavailable` | Not Linux |
 | `flow.parallel_verification_unavailable` | The flow has a parallel group |
 | `flow.retries_unsupported` | A step sets `retries`; the checked flow accounts for every attempt itself |
+| `flow.branching_unsupported` | A step uses `on_result`, or the flow has a [check step](defining-flows.md#check-steps-run-a-command-and-branch-on-pass-or-fail). A check step is not verification: it never sets the verdict and never satisfies these checks |
 | `flow.step_backstop` (quarantine) | A step ran past one hour without `limits.deadline_min` ([Step limits](long-running-steps.md#step-limits)) |
 
 ## Merge a checked worktree flow

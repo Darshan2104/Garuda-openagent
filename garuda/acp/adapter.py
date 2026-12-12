@@ -105,10 +105,14 @@ class AcpRuntime:
         permission: str = "smart",
         declared_modes: dict[str, str] | None = None,
         discovered_version: str | None = None,
+        session_meta: dict | None = None,
     ):
         from garuda.observability.runtime_metrics import RuntimeMetrics
 
         self._argv = list(argv)
+        # ACP ``_meta`` for ``session/new`` and ``session/load``; ``None`` (every
+        # run but the separated read-only tier, #1137) sends none.
+        self._session_meta = dict(session_meta) if session_meta is not None else None
         # The agent's session root. `None` keeps the client's historical
         # default (Garuda's own cwd); launch paths pass the workspace.
         if cwd is not None and not os.path.isabs(cwd):
@@ -659,7 +663,8 @@ class AcpRuntime:
             servers = await self._consult_servers(handshake, process)
             self._note_session_request("session/new", self._cwd or os.getcwd(), servers)
             self._agent_session_id = await process.session_new(
-                cwd=self._cwd, mcp_servers=servers or None)
+                cwd=self._cwd, mcp_servers=servers or None,
+                **({"meta": self._session_meta} if self._session_meta is not None else {}))
             if self._store is None and self._prepared_recorder is None:
                 # No store means no persisted child record: a Garuda crash
                 # would leave this child unrecoverable by `recover()`.
@@ -871,8 +876,9 @@ class AcpRuntime:
                 self._authority = negotiate(self._policy, AgentCapabilities.from_dict(caps))
             servers = await self._consult_servers(handshake, process)
             self._note_session_request("session/load", self._cwd or os.getcwd(), servers)
-            await process.session_load(native_session_id, self._cwd or os.getcwd(),
-                                       servers or None)
+            await process.session_load(
+                native_session_id, self._cwd or os.getcwd(), servers or None,
+                **({"meta": self._session_meta} if self._session_meta is not None else {}))
             self._agent_session_id = native_session_id
             if self._store is not None:
                 self._persist_identity(process)

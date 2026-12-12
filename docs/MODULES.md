@@ -262,7 +262,7 @@ removal (runtime and project-key recovery refuse before changes),
 corrupt/symlinked/future-version leases fail
 closed, user files never touched; storage through `runtime/strict_store.py`:
 owner-only, no-follow lock, atomic fsynced writes) plus worktree isolation
-keys. `confined_acp.py` (C.8a) proves the boundary for readonly ACP runs before adapter launch.
+keys. `confined_acp.py` (C.8a) proves the boundary for readonly ACP runs before adapter launch, and decides the opt-in separated tier (`readonly_tier`, #1137: a throwaway copy on the host, not confinement).
 The preflight checks the selected workspace and `.git` are unwritable, scratch is writable,
 the user is not root (it is the invoking user, 65534 only for a root Garuda, so a private
 workspace stays readable; the probe lists it) and no socket, home or credential store is mounted. The adapter
@@ -948,7 +948,10 @@ branch-step rules shared by load-time validation (`validate`, called from
 `garuda_yaml.validate_flow_branches`) and `FlowRunner._run_branching`, and the
 versioned `flow_branch` record (cursor, hop counts, path) with `flow show`'s
 path line. The engine keeps its list-order loop for every flow without
-`on_result`.
+`on_result` or a check step. `check_step.py` (#1138) runs a check step's
+command (own process group, bounded output tail, group ended on timeout or
+cancellation) and builds Garuda's `findings` record and the receipt's `check`
+entry; the `flows.check_steps` setting is read in `branching.py`.
 
 `notify.py` (#1048) sends flow notifications. It reads only the global
 `notify` setting (a plain read, outside the configuration source capture, so
@@ -999,6 +1002,19 @@ expired wait, a second answer or a bad note, redacts the note and never writes
 `meta.json`. Nothing here is a receipt or a journal entry, so checked-flow
 evidence and resume checkpoints are unchanged; `flow.signoff_wait` is in
 `RESUMABLE_CHECKED_STOPS` and `notify.WAITING_STOPS`.
+
+`publish.py` (#1139) owns `garuda flow publish` and `garuda flow follow`. It
+reads only the global `publish` and `follow` settings (a plain read, like
+`notify`). `approved_candidate` re-derives the tree it may push from a flow id
+(completed, a valid `review_approved` record whose workspace version is the
+worktree's fingerprint now, passed checks for a checked flow); `_push` is its
+only caller that pushes. Records live under `<flow>/publish/`, never in the
+journal or receipts. A round is an ordinary new flow run through
+`FlowExecutionService.run(..., follow=...)` in the origin's worktree; the
+runner publishes `flow_follow` into its meta and `_review_loop` gives its
+reviewed step's first attempt the fenced `prompting.FollowFeedback`. The CLI
+handlers are in `interfaces/publish_cli.py`; `gh` is run as argv, never through
+a shell.
 
 `quota_recovery.py` owns private versioned continuation records for quota-stopped
 sequential CLI flows. This flow orchestration service may use the ACP quota

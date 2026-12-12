@@ -155,8 +155,13 @@ def _attempt(receipt: dict) -> dict:
         "inputs": [_ref(r) for r in receipt.get("inputs") or []],
         "outputs": [_ref(r) for r in receipt.get("outputs") or []],
         "members": [{**{k: m.get(k) for k in ("role", "session_id", "success")},
-                     **_ran(m.get("role_plan"))}
+                     **_ran(m.get("role_plan")),
+                     **({"readonly_tier": "separated"}
+                        if m.get("readonly_tier") == "separated" else {})}
                     for m in receipt.get("members") or []],
+        # The opt-in separated read-only tier (#1137): present only when it ran.
+        **({"readonly_tier": "separated"}
+           if receipt.get("readonly_tier") == "separated" else {}),
         "delta": None if before is None or after is None else before != after,
         "no_edits": no_edits.get("result"),
         "stop": receipt.get("stop"),
@@ -170,6 +175,9 @@ def _attempt(receipt: dict) -> dict:
         "measure": receipt.get("measure") if isinstance(receipt.get("measure"), dict) else None,
         # A delegate step's attempt: its rounds (lead decision, tasks, workers) and final turn.
         **(_delegate_attempt(receipt) if receipt.get("kind") == "delegate" else {}),
+        # A check step's attempt (#1138): its measured result, exit code and command.
+        **({"check": receipt["check"]} if receipt.get("kind") == "check"
+           and isinstance(receipt.get("check"), dict) else {}),
     }
 
 

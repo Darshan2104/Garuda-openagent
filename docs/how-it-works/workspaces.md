@@ -144,7 +144,7 @@ The result is a ref, `refs/garuda/integration/<session>`, plus the `git merge --
 ## Related guardrails
 
 - **`no-edits`** (`garuda/workspace/no_edits.py`) asks a step not to change files, denies its edit requests, and then compares the whole workspace with a manifest taken before the run. Any difference withholds the step's output. It is a guardrail, not confinement: nothing physically stops a write.
-- **Read-only external harnesses** (`garuda/workspace/confined_acp.py`) run only in Docker with the source mounted read-only, as a non-root user with no capabilities. If that cannot be proved, the run refuses with `workspace.readonly_unenforced`.
+- **Read-only external harnesses** (`garuda/workspace/confined_acp.py`) run only in Docker with the source mounted read-only, as a non-root user with no capabilities. If that cannot be proved, the run refuses with `workspace.readonly_unenforced`. The one exception is the user's opt-in separated tier for flow steps (`harnesses.<id>.readonly_without_docker: copy`, no image): the step runs on the host against a throwaway copy of the workspace snapshot and is labelled `separated`, never confined ([details](../workflows/roles.md#read-only-steps-without-docker-the-separated-tier)).
 
 ## Why it works this way
 

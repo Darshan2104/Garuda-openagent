@@ -4,6 +4,8 @@ A project file may narrow your roles freely. What it may **not** do without
 your explicit, interactive trust is make Garuda run something it chose:
 
 - its ``checks`` (project commands);
+- a flow's ``check`` step (#1138; also a project command): the whole flow is
+  withheld, since running it without the command would change what it means;
 - a model string for a role whose runtime resolves to native, which picks a
   provider and endpoint;
 - prompt templates (none in schema v1; any future one joins this list).
@@ -105,6 +107,7 @@ def needs_trust(doc: dict, *, registry=None) -> list[str]:
     from garuda.runtime.registry import RegistryError
 
     paths = [f"checks[{i}]" for i in range(len(doc.get("checks", [])))]
+    paths += check_step_paths(doc)
     for name, role in doc.get("roles", {}).items():
         if "model_id" not in role:
             continue
@@ -120,6 +123,14 @@ def needs_trust(doc: dict, *, registry=None) -> list[str]:
     return paths
 
 
+def check_step_paths(doc: dict) -> list[str]:
+    """``flows.NAME.steps[i].check`` for every check step (#1138) in ``doc``."""
+    return [f"flows.{name}.steps[{i}].check"
+            for name, flow in (doc.get("flows") or {}).items() if isinstance(flow, dict)
+            for i, step in enumerate(flow.get("steps") or [])
+            if isinstance(step, dict) and "check" in step]
+
+
 def withhold(doc: dict, *, registry=None) -> tuple[dict, list[str]]:
     """``doc`` without the values that need trust, and their paths."""
     paths = needs_trust(doc, registry=registry)
@@ -127,6 +138,12 @@ def withhold(doc: dict, *, registry=None) -> tuple[dict, list[str]]:
         return doc, []
     out = dict(doc)
     out.pop("checks", None)
+    if "flows" in doc:
+        # A flow with a check step is withheld whole: its command needs trust.
+        out["flows"] = {name: flow for name, flow in doc["flows"].items()
+                        if not any(p.startswith(f"flows.{name}.steps[") for p in paths)}
+        if not out["flows"]:
+            out.pop("flows")
     roles = {}
     for name, role in doc.get("roles", {}).items():
         if f"roles.{name}.model_id" in paths:
