@@ -244,11 +244,8 @@ async def test_chat_erases_interrupted_preview_and_releases_session(chat, rich, 
                                      "arguments": '{"path":"output.txt",'}),
         interruption,
     ]), ConnectionError("fallback failed")]
-    if ending == "cancelled":
-        with pytest.raises(asyncio.CancelledError):
-            await chat.run(responses, rich=rich)
-    else:
-        assert (await chat.run(responses, rich=rich))[0] == 0
+    # A cancelled turn ends the chat as a cancelled session (#1158); it no longer escapes.
+    assert (await chat.run(responses, rich=rich))[0] == (130 if ending == "cancelled" else 0)
 
     model, output = chat.model, chat.terminal.getvalue()
     assert model.previews and "Provisional text" in model.previews[0][1]
@@ -269,6 +266,7 @@ async def test_chat_erases_interrupted_preview_and_releases_session(chat, rich, 
     else:
         assert model.before_fallback is None
         assert chat.prompts == 1
+        assert SessionStore().load_meta(session_id)["status"] == "cancelled"
 
 
 @pytest.mark.parametrize("rich", [False, True])
@@ -869,3 +867,95 @@ async def test_real_pty_child_preview_has_no_leaks(command, monkeypatch):
     final = output.rfind(b"Parent answer.")
     assert last_child < final
     assert b"\x1b[2K" in output[last_child:final]
+
+
+class SigintOnSecondTurn(ObservedModel):
+    """Answers the first turn, then presses Ctrl-C while the second is generating."""
+
+    async def _interrupt(self):
+        import signal
+
+        os.kill(os.getpid(), signal.SIGINT)
+        await asyncio.Event().wait()
+
+    async def complete(self, *args, **kwargs):
+        if not self._responses:
+            await self._interrupt()
+        return await super().complete(*args, **kwargs)
+
+    async def stream(self, *args, **kwargs):
+        if not self._responses:
+            # Partial usage is reported before the press, as a provider would.
+            yield StreamDelta(content_delta="partial", usage={"prompt_tokens": 7})
+            await self._interrupt()
+        async for delta in super().stream(*args, **kwargs):
+            yield delta
+
+
+def _ctrl_c_mid_turn(monkeypatch):
+    def scenario(root):
+        """Ctrl-C during the second chat turn, through the real `asyncio.run` SIGINT path."""
+        from garuda.observability.ledger import Ledger
+        from garuda.workspace.lease import LeaseStore
+
+        workspace = root / "workspace"
+        workspace.mkdir()
+        definition = root / "chat.yaml"
+        definition.write_text(
+            "version: 1\nextends: garuda/build\n"
+            "completion: {verifier: false, acceptance_contract: false}\n"
+            "limits: {max_turns: 3}\ncontext: {three_step_summary: false}\n"
+        )
+        terminal = Terminal(tty=True)
+        monkeypatch.setattr(sys, "stdout", terminal)
+        prompts = iter(["first", "second"])
+        monkeypatch.setattr("builtins.input", lambda: next(prompts))
+        args = main.build_parser().parse_args([
+            "chat", "--workspace", str(workspace), "--permission-mode", "yolo",
+            "--agent-file", str(definition), "--no-collection",
+        ])
+        args.model = SigintOnSecondTurn([ModelResponse(content="first done", tool_calls=[])], terminal)
+        known = {s["session_id"] for s in SessionStore().list_sessions(limit=1000)}
+        try:
+            status = asyncio.run(asyncio.wait_for(cli.chat_loop(args), timeout=30))
+        except (KeyboardInterrupt, asyncio.CancelledError) as exc:
+            raise AssertionError(f"Ctrl-C escaped the chat as {type(exc).__name__}") from None
+        output = terminal.getvalue()
+        assert output.endswith("Bye.\n"), output[-200:]
+        assert status == 130
+        store = SessionStore()
+        [session_id] = {s["session_id"] for s in store.list_sessions(limit=1000)} - known
+        meta = store.load_meta(session_id)
+        assert (meta["status"], meta["state"]["outcome"]) == ("cancelled", "cancelled"), (
+            f"chat saved as status={meta['status']}")
+        assert meta["state"]["process"] == "exited"
+        events = [json.loads(line) for line in store.events_path(session_id).read_text().splitlines()]
+        # The interrupted call stays in the trail and the ledger; the earlier turn is kept.
+        failed = [e["payload"] for e in events if e["type"] == "model_call_failed"]
+        assert [(f["outcome"], f["usage"].get("prompt_tokens")) for f in failed] == [("interrupted", 7)]
+        assert any(r.get("session_id") == session_id for r in Ledger().records())
+        assert events[-1]["type"] == "session_end"
+        assert events[-1]["payload"]["reason"] == "cancelled"
+        messages = json.loads((store.session_dir(session_id) / "messages.json").read_text())
+        assert any("first done" in str(m.get("content")) for m in messages)
+        assert LeaseStore().holders_of(workspace) == []
+
+    return scenario
+
+
+def test_ctrl_c_mid_chat_turn_says_bye_and_saves_cancelled(terminal_environment, monkeypatch, tmp_path):
+    """#1158: no traceback, "Bye.", exit 130, session `cancelled`. Planted: chat
+    ignores the cancelled turn when it saves the session (the original bug)."""
+    from tests.planted_bugs import Fault, assert_catches
+
+    persist = cli._persist_chat_session
+
+    def ignore_cancel(mp):
+        async def saved_as_last_result(*args, cancelled=False, **kwargs):
+            return await persist(*args, **kwargs)
+
+        mp.setattr(cli, "_persist_chat_session", saved_as_last_result)
+
+    monkeypatch.setattr(tui, "rich_available", lambda: False)
+    assert_catches(_ctrl_c_mid_turn(monkeypatch), Fault(
+        "cancelled-chat-saved-as-last-result", ignore_cancel, r"status=success"), tmp_path)

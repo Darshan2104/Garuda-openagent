@@ -105,6 +105,9 @@ garuda chat --mode readonly --workspace .
   dashboard ([Sessions](sessions.md#answer-approvals-from-elsewhere)).
 - `@name` in a message attaches the brief of an earlier session named `name`.
 - Press ++enter++ on an empty line, or ++ctrl+d++, to finish.
+- Press ++ctrl+c++ while the agent is working to cancel that turn. The chat
+  prints `Bye.` and ends with exit code `130`; the session is saved as
+  `cancelled`, keeping the earlier turns and the usage already reported.
 
 `garuda chat` takes the model, agent, mode, permission, MCP and `--with`
 options of `garuda run`, and the workspace kinds `local`, `sandbox`, `tmux`,
