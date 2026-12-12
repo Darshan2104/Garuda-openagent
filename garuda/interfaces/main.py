@@ -1445,6 +1445,12 @@ def run_config_trust(args) -> int:
         run = check["run"] if isinstance(check["run"], str) else " ".join(check["run"])
         print(f"  check: {run}" + (f"  (in {check['cwd']})" if check.get("cwd") else ""),
               file=sys.stderr)
+    for name, flow in doc.get("flows", {}).items():
+        for i, step in enumerate(flow.get("steps", [])):
+            if f"flows.{name}.steps[{i}].check" in paths:
+                run = step["check"]["run"]
+                run = run if isinstance(run, str) else " ".join(run)
+                print(f"  check step in flow {name}: {run}", file=sys.stderr)
     for name, role in doc.get("roles", {}).items():
         if f"roles.{name}.model_id" in paths:
             print(f"  native model for role {name}: {role['model_id']}", file=sys.stderr)
@@ -2516,6 +2522,7 @@ def run_flow(args) -> int:
             print(branch_path)  # the steps a branching flow took (#1054)
         from garuda.consult import view as consult_view
         from garuda.flows import measure
+        from garuda.flows.check_step import status_text
 
         measured_receipts: list[dict] = []
         for receipt in engine.receipts(store, args.flow_session):
@@ -2540,8 +2547,8 @@ def run_flow(args) -> int:
                                  if last else "") + ")")
             if receipt.get("readonly_tier") == "separated":  # the opt-in tier (#1137)
                 extra += "; read-only: separated (a throwaway copy, not confined)"
-            print(f"  {receipt['step']} (attempt {receipt['attempt']}): {receipt['status']}; "
-                  f"outputs: {outs}{extra}")
+            print(f"  {receipt['step']} (attempt {receipt['attempt']}): "
+                  f"{status_text(receipt)}; outputs: {outs}{extra}")
             if receipt.get("kind") == "delegate":
                 from garuda.flows.delegate import round_lines
 
@@ -2639,10 +2646,12 @@ def run_flow(args) -> int:
     from garuda.consult import view as consult_view
 
     result = outcome.flow
+    from garuda.flows.check_step import status_text
+
     for receipt in result.receipts:
         mark = " (earlier run)" if (receipt.get("step"), receipt.get("attempt")) in earlier else ""
         print(f"[garuda] {receipt['step']} (attempt {receipt.get('attempt', '?')}){mark}: "
-              f"{receipt['status']}"
+              f"{status_text(receipt)}"
               + (" (read-only: separated, not confined)"
                  if receipt.get("readonly_tier") == "separated" else ""))
         for line in consult_view.step_exposure_lines(store, receipt):  # inert grant (#927)

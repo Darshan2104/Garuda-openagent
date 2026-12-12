@@ -791,10 +791,12 @@ class FlowExecutionService:
                 if candidate.records.settings().get("enabled") is True:
                     if request is not None or any("parallel" in step or "delegate" in step
                                                   or "signoff" in step or step.get("retries")
-                                                  or "on_result" in step
+                                                  or "on_result" in step or "check" in step
                                                   for step in flow["steps"]):
-                        # A branching flow (#1054) says so; every other flow keeps today's text.
-                        branching = any("on_result" in step for step in flow["steps"])
+                        # A branching flow (#1054, or with a check step, #1138) says so;
+                        # every other flow keeps today's text.
+                        branching = any("on_result" in step or "check" in step
+                                        for step in flow["steps"])
                         runner.quota_recovery_status = {"state": "unsupported", "reason":
                             "quota recovery does not support protected/check-enabled, parallel, "
                             + ("delegate, retrying or branching flows" if branching

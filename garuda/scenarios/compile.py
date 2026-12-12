@@ -74,6 +74,8 @@ def _limits(flow: dict | None) -> dict:
             invocations += 2 * (spec["max_rounds"] + 1) + spec["max_workers"] * spec["max_rounds"]
             invocations += 2 if spec.get("citer") else 0
             continue
+        if "check" in step:
+            continue  # a command Garuda runs (#1138); no agent of its own
         if "signoff" in step:
             # No agent of its own; each rejection round reruns the step before it.
             from garuda.config.garuda_yaml import SIGNOFF_DEFAULT_ROUNDS

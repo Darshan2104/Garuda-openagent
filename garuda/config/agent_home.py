@@ -242,8 +242,9 @@ def global_settings_path() -> Path:
 #: validates only its own value; an unknown key is one not in this set, so one
 #: feature's key never makes another feature's setting invalid. Vendor neutral.
 #: ``keep_awake``: garuda.runtime.keep_awake (#1050); ``branching``: on_result
-#: branching (#1054). ``infra_wait`` is per flow in ``garuda.yaml``, not here.
-FLOWS_SETTING_KEYS = frozenset({"keep_awake", "branching"})
+#: branching (#1054); ``check_steps``: check steps (#1138, read by
+#: garuda.flows.branching). ``infra_wait`` is per flow in ``garuda.yaml``, not here.
+FLOWS_SETTING_KEYS = frozenset({"keep_awake", "branching", "check_steps"})
 
 
 def read_global_settings() -> dict:

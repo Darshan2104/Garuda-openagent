@@ -20,8 +20,11 @@ A step's ``on_result`` routes (#1054) name earlier or later step ids and
 the global ``flows.branching`` setting (:mod:`garuda.flows.branching`).
 ``write_policy: no-edits`` is its own field, never a permission mode, and a
 parallel group cannot be ``no-edits``. A step is a ``role``, a ``parallel``
-group or a ``delegate`` step (lead and worker roles, an optional citer role,
-1-16 tasks per round, 1-5 rounds, at most 30 worker sessions in all).
+group, a ``delegate`` step (lead and worker roles, an optional citer role,
+1-16 tasks per round, 1-5 rounds, at most 30 worker sessions in all), a
+``signoff`` step or a ``check`` step (#1138: a command Garuda runs, no agent;
+running it needs the global ``flows.check_steps`` and ``flows.branching``
+settings).
 
 **Layering** (:func:`resolve`) — package default < user < trusted project <
 CLI request:
@@ -102,7 +105,10 @@ DEFAULT_PARK_TIMEOUT_SEC = 300
 FLOW_ISOLATION = ("shared", "worktree")
 ARTIFACTS = ("plan", "patch", "review", "findings", "notes", "summary")
 #: A step's kind: exactly one of these keys.
-STEP_KINDS = ("role", "parallel", "delegate", "signoff")
+STEP_KINDS = ("role", "parallel", "delegate", "signoff", "check")
+#: A ``check`` step's ``timeout_min`` (#1138): bounds and the default when unset.
+CHECK_STEP_TIMEOUT_MIN = (1, 120)
+CHECK_STEP_DEFAULT_TIMEOUT_MIN = 15
 #: A ``signoff`` step (#1053): the artifact it shows, its wait in minutes (at most a
 #: week) and the rejection rounds it sends back to the producing step.
 SIGNOFF_ARTIFACTS = ("plan", "notes", "summary")
@@ -361,14 +367,16 @@ def _inputs(value, path) -> list:
 def _step(value, path) -> dict:
     if isinstance(value, dict) and "flow" in value:
         _fail(f"{path}.flow", "a step cannot be a flow (nested flows are not supported)")
-    data = _mapping(value, path, ("id", "role", "parallel", "delegate", "signoff", "write_policy",
-                                  "inputs", "outputs", "retries", "review", "limits", "long_run",
-                                  "prompt", "on_result", "max_hops"))
+    data = _mapping(value, path, ("id", "role", "parallel", "delegate", "signoff", "check",
+                                  "write_policy", "inputs", "outputs", "retries", "review",
+                                  "limits", "long_run", "prompt", "on_result", "max_hops"))
     out: dict[str, Any] = {}
     if "id" in data:
         out["id"] = _name(data["id"], f"{path}.id")
     if sum(key in data for key in STEP_KINDS) != 1:
-        _fail(path, "a step has exactly one of role, parallel, delegate or signoff"
+        _fail(path, "a step has exactly one of role, parallel, delegate, signoff or check"
+              if "check" in data else
+              "a step has exactly one of role, parallel, delegate or signoff"
               if "signoff" in data else
               "a step has exactly one of role or parallel" if "delegate" not in data
               else "a step has exactly one of role, parallel or delegate")
@@ -376,6 +384,8 @@ def _step(value, path) -> dict:
         return _delegate_step(data, out, path)
     if "signoff" in data:
         return _signoff_step(data, out, path)
+    if "check" in data:
+        return _check_step(data, out, path)
     if "role" in data:
         out["role"] = _name(data["role"], f"{path}.role")
     else:
@@ -519,6 +529,47 @@ def _signoff_step(data: dict, out: dict, path: str) -> dict:
     return out
 
 
+def _check_step(data: dict, out: dict, path: str) -> dict:
+    """A ``check`` step (#1138): Garuda runs a command and launches no agent.
+
+    ``check`` takes what a ``checks:`` entry takes plus ``timeout_min``; only
+    the keys written are stored, so the definition digest covers exactly what
+    was asked for. ``mode: docker`` is refused in this version. The step may set
+    ``outputs: [findings]`` (Garuda's record of the run), ``on_result`` and
+    ``max_hops``; every other step key is refused.
+    """
+    for key in data:
+        if key not in ("id", "check", "outputs", "on_result", "max_hops"):
+            _fail(f"{path}.{key}", f"a check step cannot set {key}")
+    spec = data["check"]
+    timeout = None
+    if isinstance(spec, dict) and "timeout_min" in spec:
+        timeout = _int(spec["timeout_min"], f"{path}.check.timeout_min", *CHECK_STEP_TIMEOUT_MIN)
+        spec = {k: v for k, v in spec.items() if k != "timeout_min"}
+    settings = _check(spec, f"{path}.check")
+    if settings.get("mode") == "docker":
+        _fail(f"{path}.check.mode", "a check step runs on the host; mode: docker is not "
+              "supported in a check step yet")
+    if timeout is not None:
+        settings["timeout_min"] = timeout
+    out["check"] = settings
+    if "outputs" in data:
+        outputs = _artifacts(data["outputs"], f"{path}.outputs")
+        if outputs != ["findings"]:
+            _fail(f"{path}.outputs", "a check step outputs only findings (Garuda's record of "
+                  "the command's run)")
+        out["outputs"] = outputs
+    if "on_result" in data:
+        routes = data["on_result"]
+        if not isinstance(routes, dict) or not routes:
+            _fail(f"{path}.on_result", "must be a non-empty mapping of result to step id")
+        out["on_result"] = {_str(k, f"{path}.on_result"): _name(v, f"{path}.on_result.{k}")
+                            for k, v in routes.items()}
+    if "max_hops" in data:
+        out["max_hops"] = _int(data["max_hops"], f"{path}.max_hops", 1, MAX_HOPS)
+    return out
+
+
 def _workspace_bound() -> tuple[str, ...]:
     from garuda.flows.artifacts import WORKSPACE_BOUND
 
@@ -645,6 +696,8 @@ def auto_step_id(step: dict, index: int) -> str:
         return "delegate" + suffix
     if "signoff" in step:
         return "signoff" + suffix
+    if "check" in step:
+        return "check" + suffix
     return (step.get("role") or "group")[:NAME_MAX - len(suffix)] + suffix
 
 

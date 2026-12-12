@@ -195,7 +195,9 @@ A checked flow resumes under its original checks. It prints the same lines as
 
 A branching flow resumes where its record says it is, with the same hop
 counts: an attempt that already settled is never run again, and after
-`flow.max_hops_reached` the stopped step runs once more.
+`flow.max_hops_reached` the stopped step runs once more. A check step that
+stopped the flow (`flow.check_failed`, `flow.check_timeout`,
+`flow.check_unavailable`) runs its command again as a new attempt.
 
 A delegate step resumes from its records: the new attempt reuses the lead
 turns and workers the latest earlier attempt settled, when the step, task,

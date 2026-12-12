@@ -25,8 +25,15 @@ flow. Every cycle must pass through a step that declares it, and the end must
 be reachable from every step along ``done`` results; both are proved when the
 configuration loads (:func:`validate`).
 
-Off unless the user-level ``settings.yaml`` sets ``flows: {branching: true}``;
-read from the global settings file only, never from a project file.
+**Check steps** (#1138): a step ``{id, check: {run, ...}}`` runs a command and
+launches no agent. Its results are ``check.passed`` (exit 0) and
+``check.failed`` (any other exit), measured by Garuda; ``check.passed`` plays
+the part ``done`` plays for an agent step. A flow with a check step is a
+branching flow (:func:`uses_branching`).
+
+Off unless the user-level ``settings.yaml`` sets ``flows: {branching: true}``
+(and ``check_steps: true`` for a check step); read from the global settings
+file only, never from a project file.
 """
 
 from __future__ import annotations
@@ -37,6 +44,9 @@ from pathlib import Path
 logger = logging.getLogger(__name__)
 
 SETTINGS_KEY = "flows"
+#: The keys of the global ``flows`` entry this module validates (each must be in
+#: :data:`~garuda.config.agent_home.FLOWS_SETTING_KEYS`).
+_FIELDS = ("branching", "check_steps")
 #: The upper bound of a step's ``max_hops`` (as ``retries``).
 MAX_HOPS = 10
 DONE = "done"
@@ -45,6 +55,13 @@ DONE = "done"
 ROUTABLE_STOPS = frozenset({"flow.step_failed", "flow.output_missing", "flow.artifact_too_large",
                             "flow.artifact_malformed"})
 RESULTS = frozenset({DONE}) | ROUTABLE_STOPS
+#: A check step's results (#1138): its command's exit status, measured by Garuda.
+CHECK_PASSED = "check.passed"
+CHECK_FAILED = "check.failed"
+CHECK_RESULTS = frozenset({CHECK_PASSED, CHECK_FAILED})
+CHECK_DISABLED_STOP = "flow.check_steps_disabled"
+#: ``check.failed`` with no route: the flow stops after the attempt's receipt.
+CHECK_FAILED_STOP = "flow.check_failed"
 DISABLED_STOP = "flow.branching_disabled"
 UNSUPPORTED_STOP = "flow.branching_unsupported"
 MAX_HOPS_STOP = "flow.max_hops_reached"
@@ -57,30 +74,43 @@ UNSUPPORTED_MESSAGE = ("on_result branching is not supported in checked flows, d
                        "starts, run parents or quota-recovered flows (their evidence and "
                        "checkpoints assume steps run in list order); run the flow with "
                        "`garuda flow run` without checks")
+#: The same refusal for a flow with a check step (#1138).
+CHECK_UNSUPPORTED_MESSAGE = UNSUPPORTED_MESSAGE.replace(
+    "on_result branching is", "on_result branching and check steps are")
+
+
+def unsupported_message(steps) -> str:
+    """The ``flow.branching_unsupported`` text; #1054's wording unless a check step is present."""
+    return (CHECK_UNSUPPORTED_MESSAGE if any(is_check(s) for s in steps)
+            else UNSUPPORTED_MESSAGE)
 STATE_VERSION = 1
 
 
 def parse_flows_settings(raw) -> dict:
-    """Validate the global ``flows`` entry; absent or null is ``{"branching": False}``.
+    """Validate the global ``flows`` entry; absent or null is both settings off.
 
-    Only ``branching`` is checked here; other features' keys under the same entry
+    Only ``branching`` and ``check_steps`` (#1138) are checked here; other
+    features' keys under the same entry
     (:data:`~garuda.config.agent_home.FLOWS_SETTING_KEYS`) are left to them, and a
     key no feature reads is reported.
     """
     from garuda.config.agent_home import FLOWS_SETTING_KEYS
 
     if raw is None:
-        return {"branching": False}
+        return {"branching": False, "check_steps": False}
     if not isinstance(raw, dict):
         raise ValueError("must be a mapping, for example {branching: true}")
     unknown = sorted(str(k) for k in raw if k not in FLOWS_SETTING_KEYS)
     if unknown:
         known = ", ".join(sorted(FLOWS_SETTING_KEYS))
         raise ValueError(f"unknown key(s) {', '.join(unknown)}; known keys are {known}")
-    value = raw.get("branching", False)
-    if not isinstance(value, bool):
-        raise ValueError("branching must be true or false")
-    return {"branching": value}
+    out = {}
+    for name in _FIELDS:
+        value = raw.get(name, False)
+        if not isinstance(value, bool):
+            raise ValueError(f"{name} must be true or false")
+        out[name] = value
+    return out
 
 
 def _read_raw():
@@ -98,17 +128,40 @@ def _read_raw():
     return data.get(SETTINGS_KEY)
 
 
-def enabled() -> bool:
-    """Whether ``flows.branching`` is on. Unreadable or invalid is off (fail closed)."""
+def _setting(name: str) -> bool:
     try:
-        return parse_flows_settings(_read_raw())["branching"]
+        return parse_flows_settings(_read_raw())[name]
     except Exception as exc:  # noqa: BLE001 - an invalid setting is off, never a crash
         logger.warning("flows: ignored an invalid flows setting: %s", str(exc)[:200])
         return False
 
 
+def enabled() -> bool:
+    """Whether ``flows.branching`` is on. Unreadable or invalid is off (fail closed)."""
+    return _setting("branching")
+
+
+def check_steps_enabled() -> bool:
+    """Whether ``flows.check_steps`` is on (#1138). Unreadable or invalid is off."""
+    return _setting("check_steps")
+
+
+def is_check(step) -> bool:
+    return "check" in step
+
+
 def uses_branching(steps) -> bool:
-    return any("on_result" in step for step in steps)
+    """A flow that routes on results, or has a check step (always run as a branching flow)."""
+    return any("on_result" in step or "check" in step for step in steps)
+
+
+def success(step) -> str:
+    """The result that continues on the main line: ``check.passed`` for a check step."""
+    return CHECK_PASSED if is_check(step) else DONE
+
+
+def is_success(result) -> bool:
+    return result in (DONE, CHECK_PASSED)
 
 
 def terminal_reviewer(steps) -> str | None:
@@ -117,9 +170,10 @@ def terminal_reviewer(steps) -> str | None:
 
 
 def branch_steps(steps) -> set[str]:
-    """Steps that run only when routed to: the targets of a non-``done`` route."""
+    """Steps that run only when routed to: the targets of a non-success route."""
     return {target for step in steps
-            for result, target in (step.get("on_result") or {}).items() if result != DONE}
+            for result, target in (step.get("on_result") or {}).items()
+            if result != success(step)}
 
 
 def main_successor(steps, index: int) -> str | None:
@@ -134,10 +188,10 @@ def first_step(steps) -> str | None:
 
 
 def done_next(steps, step: dict) -> str | None:
-    """Where a ``done`` result goes: its ``done`` route, else the main-line successor."""
+    """Where a success result goes: its route, else the main-line successor."""
     routes = step.get("on_result") or {}
-    if DONE in routes:
-        return routes[DONE]
+    if success(step) in routes:
+        return routes[success(step)]
     return main_successor(steps, step["index"])
 
 
@@ -145,23 +199,28 @@ def validate(steps, *, path: str, fail) -> None:
     """Refuse a branch graph the engine could not run to an end (``fail(path, message)``).
 
     ``steps`` are effective steps (ids and indexes frozen). A no-op for a flow
-    without ``on_result`` or ``max_hops``.
+    without ``on_result``, ``max_hops`` or a check step.
     """
-    if not any("on_result" in s or "max_hops" in s for s in steps):
+    if not any("on_result" in s or "max_hops" in s or is_check(s) for s in steps):
         return
     ids = {s["id"]: s for s in steps}
     terminal = terminal_reviewer(steps)
     branched = uses_branching(steps)
+    reviewed = any(s.get("review") for s in steps)
+    # #1054's wording unless the flow has a check step.
+    uses = "on_result or check steps" if any(is_check(s) for s in steps) else "on_result"
     for i, step in enumerate(steps):
         at = f"{path}[{i}]"
         if "max_hops" in step and "on_result" not in step:
             fail(f"{at}.max_hops", "applies only to a step with on_result")
         if branched and ("parallel" in step or "delegate" in step):
-            fail(at, "a flow that uses on_result cannot have parallel or delegate steps yet")
+            fail(at, f"a flow that uses {uses} cannot have parallel or delegate steps yet")
         if branched and "signoff" in step:
-            fail(f"{at}.signoff", "a flow that uses on_result cannot have signoff steps yet (a "
+            fail(f"{at}.signoff", f"a flow that uses {uses} cannot have signoff steps yet (a "
                  "route could skip the sign-off or re-run the step it approved); use two flows",
                  code=SIGNOFF_UNSUPPORTED_CODE)
+        if is_check(step) and reviewed:
+            fail(f"{at}.check", "a reviewed flow cannot have a check step yet; use two flows")
         routes = step.get("on_result")
         if routes is None:
             continue
@@ -171,10 +230,13 @@ def validate(steps, *, path: str, fail) -> None:
             fail(f"{at}.on_result", "a reviewed step cannot route yet; route to it instead")
         if step["id"] == terminal:
             fail(f"{at}.on_result", "the terminal reviewer of a reviewed flow cannot route")
+        allowed = CHECK_RESULTS if is_check(step) else RESULTS
         for result, target in routes.items():
             where = f"{at}.on_result.{result}"
-            if result not in RESULTS:
-                fail(where, f"unknown result {result!r}; use one of {', '.join(sorted(RESULTS))}")
+            if result not in allowed:
+                fail(where, f"unknown result {result!r}"
+                     + (" for a check step" if is_check(step) else "")
+                     + f"; use one of {', '.join(sorted(allowed))}")
             if target not in ids:
                 fail(where, f"no step {target!r} in this flow (steps: {', '.join(ids)})")
             if target == step["id"]:
@@ -196,11 +258,12 @@ def validate(steps, *, path: str, fail) -> None:
     for step in nodes:
         routes = step.get("on_result") or {}
         on_done[step["id"]] = done_next(steps, step)
-        edges = {on_done[step["id"]]} | {t for r, t in routes.items() if r != DONE}
+        edges = {on_done[step["id"]]} | {t for r, t in routes.items() if r != success(step)}
         every[step["id"]] = edges
         # Routes of a step with max_hops are bounded; everything else must be acyclic.
-        counted[step["id"]] = (({main_successor(steps, step["index"])} if DONE not in routes
-                                else set()) if "max_hops" in step else edges)
+        counted[step["id"]] = (({main_successor(steps, step["index"])}
+                                if success(step) not in routes else set())
+                               if "max_hops" in step else edges)
     _acyclic(counted, path=path, fail=fail)
     seen, todo = set(), [steps[0]["id"]]
     while todo:
@@ -231,7 +294,8 @@ def _inputs_settled(steps, nodes, on_done, *, path: str, fail) -> None:
 
     A must-analysis over the branch graph: ``before[X]`` is the set of steps with a
     ``done`` attempt on every path from the first step to ``X``. A ``done`` edge adds
-    its source; a failure route does not (that attempt produced nothing usable).
+    its source; a failure route does not (that attempt produced nothing usable),
+    except out of a check step: both of its results settle ``done`` with its record.
     """
     from garuda.config.garuda_yaml import input_source
 
@@ -241,8 +305,8 @@ def _inputs_settled(steps, nodes, on_done, *, path: str, fail) -> None:
         if on_done[step["id"]] is not None:
             incoming[on_done[step["id"]]].append((step["id"], True))
         for result, target in (step.get("on_result") or {}).items():
-            if result != DONE:
-                incoming[target].append((step["id"], False))
+            if result != success(step):
+                incoming[target].append((step["id"], is_check(step)))
     first = steps[0]["id"]
     before: dict[str, set] = {i: set(ids) for i in ids}
     before[first] = set()
@@ -328,8 +392,13 @@ def route_note(state: dict, step_id: str) -> str:
                  if not (isinstance(row, dict) and row.get("stop")
                          and row.get("step") == step_id)), None)
     if not (isinstance(last, dict) and last.get("to") == step_id
-            and last.get("result") not in (None, DONE)):
+            and last.get("result") not in (None, DONE, CHECK_PASSED)):
         return ""
+    if last.get("result") == CHECK_FAILED:
+        return (f"[garuda] This step runs because the check step {last.get('step')} (attempt "
+                f"{last.get('attempt')}) gave {CHECK_FAILED}: its command exited non-zero, a "
+                "result Garuda measured. Its record is in your inputs as findings, when the "
+                "step declares them. Inspect the workspace before acting.")
     return (f"[garuda] This step runs because step {last.get('step')} (attempt "
             f"{last.get('attempt')}) stopped with {last.get('result')}, a result Garuda recorded. "
             "Inspect the workspace and that step's inputs before acting.")
