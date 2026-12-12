@@ -56,6 +56,10 @@ MAX_HOVER_CHARS = 20_000
 STDERR_TAIL_BYTES = 4096
 SHUTDOWN_TIMEOUT = 2.0
 WRITE_FAILURE_EXIT_GRACE = 1.0
+# After the server has exited, how long to wait for its stderr to reach EOF
+# before reporting the failure, so the crash reason is kept. Bounded because a
+# child of the server can hold the pipe open.
+STDERR_EXIT_GRACE = 1.0
 
 # Inherited by the server process; anything else (provider keys included) is
 # passed only when the trusted configuration names it under ``env``.
@@ -174,6 +178,7 @@ class StdioLanguageServer:
         self._root: str | None = None
         self._process: asyncio.subprocess.Process | None = None
         self._tasks: list[asyncio.Task] = []
+        self._stderr_task: asyncio.Task | None = None
         self._pending: dict[int, asyncio.Future] = {}
         self._next_id = 1
         self._capabilities: dict = {}
@@ -281,10 +286,8 @@ class StdioLanguageServer:
             )
         except OSError as exc:
             raise LanguageServiceError(f"cannot start {self.config.command}: {exc}") from exc
-        self._tasks = [
-            asyncio.create_task(self._read_loop()),
-            asyncio.create_task(self._drain_stderr()),
-        ]
+        self._stderr_task = asyncio.create_task(self._drain_stderr())
+        self._tasks = [asyncio.create_task(self._read_loop()), self._stderr_task]
         root_uri = path_to_uri(root)
         result = await self._request_raw("initialize", {
             "processId": os.getpid(),
@@ -346,6 +349,7 @@ class StdioLanguageServer:
             task.cancel()
         await asyncio.gather(*self._tasks, return_exceptions=True)
         self._tasks = []
+        self._stderr_task = None
 
     # -- transport ----------------------------------------------------------
 
@@ -356,6 +360,14 @@ class StdioLanguageServer:
             self._stderr_size += len(chunk)
             while self._stderr_size > STDERR_TAIL_BYTES and len(self._stderr_tail) > 1:
                 self._stderr_size -= len(self._stderr_tail.popleft())
+
+    async def _settle_stderr(self) -> None:
+        """Let the stderr drain reach EOF, bounded, after the server exited."""
+        task = self._stderr_task
+        if task is None or task.done():
+            return
+        # asyncio.wait, not wait_for: a timeout must not cancel the drain.
+        await asyncio.wait({task}, timeout=STDERR_EXIT_GRACE)
 
     async def _read_message(self) -> dict | None:
         stdout = self._process.stdout
@@ -401,6 +413,7 @@ class StdioLanguageServer:
             if self._process is not None:
                 with contextlib.suppress(Exception):
                     code = await asyncio.wait_for(self._process.wait(), SHUTDOWN_TIMEOUT)
+            await self._settle_stderr()
             self._fail(f"server exited (exit code {code})")
 
     async def _dispatch(self, message: dict) -> None:
@@ -480,7 +493,10 @@ class StdioLanguageServer:
                         code = await asyncio.wait_for(process.wait(), WRITE_FAILURE_EXIT_GRACE)
                 finally:
                     if code is not None:
-                        self._fail(f"server exited (exit code {code})")
+                        try:
+                            await self._settle_stderr()
+                        finally:
+                            self._fail(f"server exited (exit code {code})")
                     else:
                         self._fail(f"server stopped reading its input ({type(exc).__name__})")
                 raise self._unavailable() from exc

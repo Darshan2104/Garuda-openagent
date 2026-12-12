@@ -376,6 +376,99 @@ async def test_crash_moves_to_failed_and_is_not_restarted(ws, tmp_path, lsp):
     assert sum(m.get("method") == "initialize" for m in _log(tmp_path)) == 1
 
 
+def _delay_stderr(service, seconds=0.3):
+    """Make the service's stderr drain start only after the server has exited,
+    and late, as on a loaded machine."""
+    drain = service._drain_stderr
+
+    async def late():
+        await service._process.wait()
+        await asyncio.sleep(seconds)
+        await drain()
+
+    service._drain_stderr = late
+
+
+async def _crash_keeps_stderr(root):
+    (root / "lib.py").write_text(LIB, encoding="utf-8")
+    service = StdioLanguageServer(_config(root, "crash"))
+    _delay_stderr(service)
+    try:
+        crashed = await _call(LanguageServerTool([service]), root,
+                              action="definition", path="lib.py", line=2, column=1)
+        assert crashed.is_error
+        detail = service.status().detail
+        assert service.status().state is ServiceState.FAILED
+        assert "exit code 3" in detail
+        assert "crashing on purpose" in detail, f"stderr lost: {detail}"
+    finally:
+        await service.close()
+
+
+def test_exit_is_reported_after_stderr_is_read(tmp_path):
+    # The exit must not be reported before the stderr drain has read the
+    # crash reason, even when the drain is scheduled late (#1168).
+    from tests.planted_bugs import Fault, assert_catches
+
+    async def _no_settle(self):
+        return None
+
+    assert_catches(_crash_keeps_stderr, Fault(
+        "exit reported without waiting for stderr",
+        lambda mp: mp.setattr(StdioLanguageServer, "_settle_stderr", _no_settle),
+        "stderr lost"), tmp_path)
+
+
+async def test_stderr_held_open_does_not_hold_back_the_exit(ws, lsp, monkeypatch):
+    # A child of the server can keep stderr open after the server exits; the
+    # wait for EOF is bounded and the exit is still reported.
+    monkeypatch.setattr("garuda.lsp.client.STDERR_EXIT_GRACE", 0.1)
+    service, tool = lsp("crash")
+
+    async def never_ends():
+        await asyncio.Event().wait()
+
+    service._drain_stderr = never_ends
+    crashed = await asyncio.wait_for(
+        _call(tool, ws, action="definition", path="lib.py", line=2, column=1), 10)
+    assert crashed.is_error
+    status = service.status()
+    assert status.state is ServiceState.FAILED
+    assert "exit code 3" in status.detail
+
+
+async def test_crash_seen_by_a_write_keeps_the_stderr_tail(tmp_path):
+    # The writer path waits for stderr too, so the crash reason is kept (#1168).
+    service = StdioLanguageServer(_config(tmp_path, "normal"))
+
+    class _Stdin:
+        def write(self, data):
+            pass
+
+        async def drain(self):
+            raise BrokenPipeError
+
+    class _Process:
+        stdin = _Stdin()
+        returncode = 3
+        pid = -1
+
+        async def wait(self):
+            return 3
+
+    async def late_stderr():
+        await asyncio.sleep(0.2)
+        service._stderr_tail.append(b"fatal: out of memory\n")
+
+    service._process = _Process()
+    service._state = ServiceState.READY
+    service._stderr_task = asyncio.create_task(late_stderr())
+    with pytest.raises(LanguageServiceError):
+        await service._send({"jsonrpc": "2.0", "method": "initialized", "params": {}})
+    detail = service.status().detail
+    assert "exit code 3" in detail and "fatal: out of memory" in detail
+
+
 async def test_crash_seen_by_a_write_still_reports_the_exit_code(tmp_path):
     # The writer can notice a crash before the reader reaches EOF; the exit
     # code must survive either ordering (issue #623).

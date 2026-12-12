@@ -63,7 +63,8 @@ where its command resolves, and any ignored project entries.
 
 - The server starts on the first request, in the workspace root, and stops
   with the run. A server that is missing, too slow to start, or exits is
-  reported as failed and not restarted. A malformed diagnostic, location or
+  reported as failed and not restarted; when it exits, the status ends with
+  the last of its stderr output. A malformed diagnostic, location or
   symbol in a server's reply is dropped; the rest are reported and the server
   keeps running.
 - Diagnostics are tied to the file version Garuda last sent. Older ones are
