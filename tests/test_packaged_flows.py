@@ -1058,7 +1058,11 @@ def test_running_split_build_review_while_parallel_edits_are_off_refuses_before_
 
 def test_a_checked_run_of_split_build_review_refuses_with_the_delegate_refusal(
         repo, monkeypatch, capsys):
-    """A delegate step never runs checked: a typed refusal before any session."""
+    """A delegate step never runs checked: a typed refusal before any session. Off
+    Linux a checked run is refused earlier (owned flow checks need the Linux
+    supervisor), which is a typed refusal too."""
+    import sys
+
     gy.user_path().parent.mkdir(parents=True, exist_ok=True)
     gy.user_path().write_text(SPLIT_ON)
     launches = []
@@ -1071,8 +1075,13 @@ def test_a_checked_run_of_split_build_review_refuses_with_the_delegate_refusal(
     code, out = _main(monkeypatch, capsys, "flow", "run", "split-build-review", "-t", "x",
                       "--check", "true", "--workspace", str(repo))
     assert code == 2, out
-    assert engine.DELEGATE_OWNED_STOP in out and "Traceback" not in out
+    assert "Traceback" not in out
+    if sys.platform == "linux":
+        assert engine.DELEGATE_OWNED_STOP in out
+    else:
+        assert "flow.verification_unavailable" in out and engine.DELEGATE_OWNED_STOP not in out
     assert launches == []
+    assert SessionStore().list_sessions() == []
 
 
 def test_a_dashboard_start_of_split_build_review_refuses_with_the_delegate_refusal():
