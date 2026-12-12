@@ -356,7 +356,7 @@ values print as indented `key: value` lines; `--json` is the exact record.
 updates; it falls back to the model the agent confirmed selecting only when no
 usage update named one. `requested_model` is the model asked for. When Garuda
 set a model and the harness ran a different one, `model_mismatch` names both
-(`{requested, reported}`), and `garuda run` prints one line on stderr when the
+(`{requested, reported}`), and `garuda run` prints one line with the run summary (stdout, or stderr under `--json`) when the
 run ends:
 
 ```text
