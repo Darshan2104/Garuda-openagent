@@ -76,10 +76,18 @@ FAKE_GH = textwrap.dedent('''\
     elif args[:2] == ["api", "user"]:
         print(json.dumps({{"login": "me"}}))
     elif args[0] == "api":
-        endpoint = args[-1].split("?")[0]
+        endpoint, _, query = args[-1].partition("?")
         kind = ("issue" if "/issues/" in endpoint else
                 "reviews" if endpoint.endswith("/reviews") else "review_comments")
-        print(json.dumps(state.get(kind, [])))
+        rows = state.get(kind, [])
+        size = int(dict(p.split("=", 1) for p in query.split("&") if p).get("per_page", 30))
+        pages = [rows[i:i + size] for i in range(0, len(rows), size)] or [[]]
+        if "--paginate" not in args:
+            print(json.dumps(pages[0]))  # one page, as GitHub serves it
+        elif "--slurp" in args:
+            print(json.dumps(pages))
+        else:
+            print("".join(json.dumps(page) for page in pages))
     else:
         sys.exit(2)
 ''')
@@ -600,6 +608,116 @@ def test_a_gh_error_reading_checks_is_a_failure_not_nothing_new(repo, tmp_path, 
     fake_gh.set(checks_stderr="no required checks reported on the 'x' branch")
     code, out = _follow(monkeypatch, capsys, repo, flow_id)
     assert code == 0 and "nothing new" in out, out
+
+
+@pytest.mark.parametrize("stderr, no_checks", [
+    # gh 2.105.0's own lines (cli/cli pkg/cmd/pr/checks); the follow passes --required.
+    ("no required checks reported on the 'garuda/f-1' branch\n", True),
+    ("no checks reported on the 'garuda/f-1' branch\n", True),
+    ("HTTP 404: no required checks reported on the 'x' branch", False),
+    ("no required checks reported", False),
+    ("could not find pull request: no checks reported on the 'x' branch\nretry", False),
+])
+def test_only_gh_s_own_no_checks_line_reads_as_no_checks(monkeypatch, stderr, no_checks):
+    monkeypatch.setattr(pub, "_gh_run", lambda args, *, cwd: subprocess.CompletedProcess(
+        args, 1, "", stderr))
+    record = {"pr": {"number": 7}}
+    if no_checks:
+        assert pub._failed_checks(record, "h" * 40, ".") == []
+    else:
+        with pytest.raises(pub.PublishError, match="publish.gh_failed"):
+            pub._failed_checks(record, "h" * 40, ".")
+
+
+def test_a_comment_past_the_first_page_starts_a_round(repo, tmp_path, fake_gh, monkeypatch,
+                                                      capsys):
+    agents = Agents()
+    _settings("publish:\n  enabled: true\n  allowed_commenters: [me]\n")
+    flow_id = _approved_flow(monkeypatch, capsys, repo, agents)
+    assert _publish(monkeypatch, capsys, repo, flow_id, "--yes")[0] == 0
+    others = [{"id": n, "user": {"login": "someone"}, "body": f"note {n}"} for n in range(1, 251)]
+    fake_gh.set(issue=[*others, {"id": 251, "user": {"login": "me"},
+                                 "body": "y" * 9000 + " PAGE-3-MARKER"}],
+                review_comments=[{"id": 900 + n, "user": {"login": "someone"}, "body": "x",
+                                  "path": "a.txt"} for n in range(101)])
+
+    code, out = _follow(monkeypatch, capsys, repo, flow_id)
+
+    assert code == 0, out
+    assert [r["triggers"] for r in _follow_record(flow_id)["rounds"]] == [["issue_comment:251"]]
+    coder = agents.prompts("build")[-1]
+    assert "PAGE-3-MARKER" in coder and "y" * (pub.COMMENT_LIMIT + 1) not in coder  # bounded
+    reads = [c for c in fake_gh.calls() if c[0] == "api" and c[-1].startswith("repos/")]
+    assert len(reads) == 3 and all({"--paginate", "--slurp"} <= set(c) for c in reads)
+
+
+_CHECKED = {"publication_policy": {"kind": "flow-verification"}}
+
+
+@pytest.mark.parametrize("meta, resumable", [
+    ({"flow_state": "running"}, True),
+    # Without checks, `garuda flow resume` continues any interruption, a stop in
+    # RESUMABLE_CHECKED_STOPS and the stopped step's settled refusal.
+    ({"flow_state": "interrupted"}, True),
+    ({"flow_state": "interrupted", "flow_stop": {"code": "flow.owner_lost"}}, True),
+    ({"flow_state": "stopped", "flow_stop": {"code": "flow.step_failed"}}, True),
+    ({"flow_state": "stopped", "flow_stop": {"code": "role.denied", "refused": True}}, True),
+    ({"flow_state": "stopped", "flow_stop": {"code": "flow.review_changes_requested"}}, False),
+    ({"flow_state": "quarantined", "flow_stop": {"code": "flow.step_failed"}}, False),
+    ({"flow_state": "completed"}, False),
+    # A checked flow resumes only from its checkpoint, a crashed step or its check phase.
+    ({**_CHECKED, "flow_state": "stopped", "flow_stop": {"code": "flow.step_failed"},
+      "flow_resume_checkpoint": {"id": "c"}}, True),
+    ({**_CHECKED, "flow_state": "stopped", "flow_stop": {"code": "role.denied", "refused": True},
+      "flow_resume_checkpoint": {"id": "c"}}, True),
+    ({**_CHECKED, "flow_state": "stopped", "flow_stop": {"code": "flow.step_failed"}}, False),
+    ({**_CHECKED, "flow_state": "interrupted"}, False),
+    ({**_CHECKED, "flow_state": "interrupted", "flow_stop": {"code": "flow.owner_lost"}}, True),
+    ({**_CHECKED, "flow_state": "interrupted", "flow_verification_phase": {"id": "p"}}, True),
+])
+def test_a_round_is_resumable_as_garuda_flow_resume_takes_its_kind(meta, resumable):
+    assert pub._resumable(meta) is resumable
+
+
+class _FailingRoundBuild(Agents):
+    """The round's first build fails (``flow.step_failed``); every other launch works."""
+
+    def __init__(self):
+        super().__init__(contents=("b\n", "c\n"))
+        self.builds = 0
+
+    async def __call__(self, launch):
+        if launch.step_id == "build":
+            self.builds += 1
+            if self.builds == 2:
+                return StepResult(str(uuid.uuid4()), False, "", error="boom")
+        return await super().__call__(launch)
+
+
+def test_a_stopped_round_names_the_resume_that_continues_it(repo, tmp_path, fake_gh,
+                                                           monkeypatch, capsys):
+    flow_id = _published(monkeypatch, capsys, repo, _FailingRoundBuild())
+    pushed = _remote_head(tmp_path, f"garuda/{flow_id}")
+    _failing_check(fake_gh, "boom")
+
+    code, out = _follow(monkeypatch, capsys, repo, flow_id)
+
+    assert code == 2 and "follow.round_stopped" in out, out
+    entry = _follow_record(flow_id)["rounds"][0]
+    round_id = entry["flow"]
+    assert entry["status"] == "started" and f"`garuda flow resume {round_id}`" in out, out
+    assert SessionStore().load_meta(round_id)["flow_stop"]["code"] == "flow.step_failed"
+    assert _remote_head(tmp_path, f"garuda/{flow_id}") == pushed
+    # The command the hint names works, and the next follow pushes the approved round.
+    code, out = _run(monkeypatch, capsys, "flow", "resume", round_id, "--workspace", str(repo))
+    assert code == 0, out
+    fake_gh.set(checks=[])  # the pushed head passes
+    code, out = _follow(monkeypatch, capsys, repo, flow_id)
+    assert code == 0, out
+    assert [r["status"] for r in _follow_record(flow_id)["rounds"]] == ["published"]
+    head = _remote_head(tmp_path, f"garuda/{flow_id}")
+    assert _git_out(repo, "rev-parse", f"{head}^") == pushed
+    assert _git_out(repo, "show", f"{head}:a.txt") == "c"
 
 
 def test_a_head_someone_else_pushed_stops_the_follow(repo, tmp_path, fake_gh, monkeypatch,

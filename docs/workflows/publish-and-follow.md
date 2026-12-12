@@ -94,8 +94,8 @@ Each poll reads the pull request:
 - its head is not the commit Garuda pushed: it stops with `follow.head_changed`
   (Garuda only pushes on top of its own commit);
 - a required check failed on that head, or there is a new comment (issue
-  comment, review comment or review body) from an allowed author: a round
-  starts with all of them.
+  comment, review comment or review body, read across every page) from an
+  allowed author: a round starts with all of them.
 
 Comments from anyone not in `allowed_commenters` start nothing. A round is a
 new flow with the same name, task and checks, run in the published flow's
@@ -114,7 +114,7 @@ A follow stops (exit 2) with a code it records and tells you. Run
 |---|---|---|
 | `follow.max_rounds` | `follow.max_rounds` rounds ran. | Raise it, or take over by hand. |
 | `follow.no_change` | The round's approved tree is what was already pushed. | Look at the failure yourself. |
-| `follow.round_stopped` | The round flow did not complete with an approval. | If its stop is resumable, `garuda flow resume ROUND`; the next follow pushes it once it is approved. Otherwise (its review requested changes, it failed) the round is set aside as `abandoned`: nothing is pushed, its items stay handled, and the next follow goes on. |
+| `follow.round_stopped` | The round flow did not complete with an approval. | If `garuda flow resume ROUND` can continue it, the message names that command; the next follow pushes the round once it is approved. A round without checks continues after any interruption, a resumable step stop (a failed step, a missing output, a deadline, a usage limit) or its step's settled refusal; a checked round only from its resume checkpoint, a crashed step or an interrupted check phase. Otherwise (its review requested changes, it was quarantined) the round is set aside as `abandoned`: nothing is pushed, its items stay handled, and the next follow goes on. |
 | `follow.head_changed` | Someone else pushed to the branch. | Garuda won't push over it. |
 | `follow.workspace_changed` | The worktree is not the last pushed tree: edited by hand, or holding an abandoned round's changes. | Restore it as the message says (`git -C WORKTREE restore --source=COMMIT --staged --worktree :/`, then `git -C WORKTREE clean -fd`), then follow again. |
 

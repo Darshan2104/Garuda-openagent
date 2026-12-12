@@ -570,6 +570,12 @@ def _tail(text: str, limit: int) -> str:
     return clean[-limit:]
 
 
+#: What `gh pr checks` (2.105.0) prints on stderr, exiting 1, when a branch has no
+#: checks: "no checks reported on the '%s' branch", or with ``--required``
+#: "no required checks reported on the '%s' branch". Only that whole line is "no checks".
+_NO_CHECKS = re.compile(r"no (?:required )?checks reported on the '[^\n]*' branch")
+
+
 def _failed_checks(record: dict, head: str, cwd) -> list[Trigger]:
     number = str(record["pr"]["number"])
     args = ["pr", "checks", number, *_repo_flag(record), "--required", "--json",
@@ -585,8 +591,7 @@ def _failed_checks(record: dict, head: str, cwd) -> list[Trigger]:
         # or network error is a failure, never read as "nothing failed".
         empty = not result.stdout.strip()
         if empty and (result.returncode == 0 or (
-                result.returncode == 1
-                and re.search(r"no (required )?checks reported", result.stderr.lower()))):
+                result.returncode == 1 and _NO_CHECKS.fullmatch(result.stderr.strip()))):
             rows = []
         else:
             raise _gh_refused(args, result)
@@ -622,8 +627,12 @@ def _comments(record: dict, allowed: set[str], cwd) -> list[Trigger]:
     for kind, endpoint in (("issue_comment", f"{base}/issues/{number}/comments"),
                            ("review_comment", f"{base}/pulls/{number}/comments"),
                            ("review", f"{base}/pulls/{number}/reviews")):
-        rows = _gh_json(["api", *extra, endpoint + "?per_page=100"], cwd=cwd)
-        for row in rows if isinstance(rows, list) else []:
+        # Every page (gh follows the Link headers); --slurp makes it one array of pages.
+        pages = _gh_json(["api", *extra, "--paginate", "--slurp", endpoint + "?per_page=100"],
+                         cwd=cwd)
+        rows = [row for page in (pages if isinstance(pages, list) else [])
+                for row in (page if isinstance(page, list) else [])]
+        for row in rows:
             if not isinstance(row, dict):
                 continue
             login = str(((row.get("user") or {}).get("login")) or "")
@@ -800,13 +809,36 @@ def follow(store, origin: str, settings: Settings, *, once: bool = False, run_ro
 
 
 def _resumable(meta: dict) -> bool:
-    """A round flow ``garuda flow resume`` may still bring to an approval."""
+    """A round flow ``garuda flow resume`` may still bring to an approval.
+
+    A round runs from the CLI, so ``garuda flow resume`` (never the dashboard's
+    owned resume) continues it, by the kind of flow (as
+    :func:`garuda.flows.engine.owned_resume_check` states the CLI's rules):
+
+    - checked (``flow-verification``): a settled stop with its resume checkpoint
+      (the engine records one only for a stop in ``RESUMABLE_CHECKED_STOPS`` or the
+      stopped step's settled refusal, before its checks began), a crashed step
+      (``flow.owner_lost``) or an interrupted check phase;
+    - without checks: a stop in ``RESUMABLE_CHECKED_STOPS``, the stopped step's
+      settled refusal, or any interruption (with or without a stop code).
+
+    One still recorded ``running`` stays started for a later follow.
+    """
+    from garuda.flows.crash import OWNER_LOST
     from garuda.flows.engine import RESUMABLE_CHECKED_STOPS
 
     state = meta.get("flow_state")
     stop = meta.get("flow_stop") if isinstance(meta.get("flow_stop"), dict) else {}
-    return state == "running" or (state in {"stopped", "interrupted"}
-                                  and stop.get("code") in RESUMABLE_CHECKED_STOPS)
+    if state == "running":
+        return True
+    policy = meta.get("publication_policy")
+    if isinstance(policy, dict) and policy.get("kind") == "flow-verification":
+        return ((state == "stopped" and isinstance(meta.get("flow_resume_checkpoint"), dict))
+                or (state == "interrupted"
+                    and (stop.get("code") == OWNER_LOST
+                         or meta.get("flow_verification_phase") is not None)))
+    return state == "interrupted" or (state == "stopped" and (
+        stop.get("code") in RESUMABLE_CHECKED_STOPS or stop.get("refused") is True))
 
 
 def _origin_checks(store, origin: str, meta: dict) -> tuple[str, ...] | None:
