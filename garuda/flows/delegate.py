@@ -86,8 +86,10 @@ import json
 import os
 import re
 import time
-from dataclasses import replace
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field, replace
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any
 
 from garuda.config.garuda_yaml import ARTIFACTS
@@ -226,23 +228,52 @@ def session_plans(runner, step: dict):
     return plans[0], plans[1], (plans[2] if len(plans) > 2 else None)
 
 
-def tasks_block_limit(max_workers: int) -> int:
+@dataclass(frozen=True)
+class TaskSchema:
+    """The keys of one task in a ``tasks`` block and how :func:`validate_tasks` reads them.
+
+    ``fields`` lists every key in order, ``id`` first and ``objective`` second. A
+    key in ``readers`` is read by its function, which takes the parsed JSON value
+    and returns ``(value, None)`` or ``(None, why)`` (``why`` follows "task N", e.g.
+    "has an invalid paths entry"); it must not raise, and an exception counts as an
+    unreadable value. Every other key is a non-empty string, at most
+    :data:`OBJECTIVE_MAX` characters for ``objective`` and :data:`FIELD_MAX` for the
+    rest, stored redacted. ``check_list``, when given, judges the whole accepted
+    list and returns why it is invalid or ``None``. ``chars_per_task`` bounds the
+    raw block (:func:`tasks_block_limit`).
+    """
+
+    fields: tuple[str, ...]
+    readers: Mapping[str, Callable[[Any], tuple[Any, str | None]]] = \
+        field(default_factory=lambda: MappingProxyType({}))
+    check_list: Callable[[list[dict]], str | None] | None = None
+    chars_per_task: int = TASK_BLOCK_CHARS_PER_TASK
+
+
+#: The research mode's tasks: five strings (:data:`garuda.flows.prompting.TASK_FIELDS`).
+RESEARCH_TASKS = TaskSchema(prompting.TASK_FIELDS)
+
+
+def tasks_block_limit(max_workers: int, schema: TaskSchema = RESEARCH_TASKS) -> int:
     """The longest raw ``tasks`` block :func:`validate_tasks` reads."""
-    return min(art.MAX_ARTIFACT_CHARS, max_workers * TASK_BLOCK_CHARS_PER_TASK)
+    return min(art.MAX_ARTIFACT_CHARS, max_workers * schema.chars_per_task)
 
 
-def validate_tasks(text: str, max_workers: int) -> tuple[list[dict] | None, str | None]:
+def validate_tasks(text: str, max_workers: int,
+                   schema: TaskSchema = RESEARCH_TASKS) -> tuple[list[dict] | None, str | None]:
     """A ``tasks`` block as redacted tasks, or why it is invalid (Garuda's words only).
 
     Never raises on what the lead wrote: a block longer than
     :func:`tasks_block_limit` is refused before parsing, and any parse failure
-    (deep nesting included) is an invalid block.
+    (deep nesting included) is an invalid block. ``schema`` names the keys of a
+    task (:class:`TaskSchema`; the research mode's by default).
     """
     if not isinstance(text, str):
         return None, "the tasks block cannot be read"
-    if len(text) > tasks_block_limit(max_workers):
+    limit = tasks_block_limit(max_workers, schema)
+    if len(text) > limit:
         return None, (f"the tasks block is {len(text)} characters; at most "
-                      f"{tasks_block_limit(max_workers)} for {max_workers} tasks")
+                      f"{limit} for {max_workers} tasks")
     try:
         data = json.loads(text)
     except (ValueError, RecursionError, MemoryError):
@@ -252,16 +283,17 @@ def validate_tasks(text: str, max_workers: int) -> tuple[list[dict] | None, str 
     if len(data) > max_workers:
         return None, (f"the tasks block lists {len(data)} tasks; at most {max_workers} may run "
                       "in one round")
-    keys = set(prompting.TASK_FIELDS)
+    keys = set(schema.fields)
+    texts = [key for key in schema.fields if key not in schema.readers]
     seen: set[str] = set()
     out = []
     for number, item in enumerate(data, 1):
         if not isinstance(item, dict) or set(item) != keys:
             return None, (f"task {number} must be an object with exactly the keys "
-                          f"{', '.join(prompting.TASK_FIELDS)}")
-        if any(not isinstance(item[key], str) or not item[key].strip() for key in keys):
+                          f"{', '.join(schema.fields)}")
+        if any(not isinstance(item[key], str) or not item[key].strip() for key in texts):
             return None, f"task {number} has an empty or non-string value"
-        if not all(_encodable(item[key]) for key in keys):
+        if not all(_encodable(item[key]) for key in texts):
             return None, f"task {number} has text that is not valid Unicode (a lone surrogate)"
         if not TASK_ID.fullmatch(item["id"]):
             return None, (f"task {number} has an invalid id (lower-case letters, digits and "
@@ -271,11 +303,27 @@ def validate_tasks(text: str, max_workers: int) -> tuple[list[dict] | None, str 
         seen.add(item["id"])
         if len(item["objective"]) > OBJECTIVE_MAX:
             return None, f"task {number} has an objective longer than {OBJECTIVE_MAX} characters"
-        for key in prompting.TASK_FIELDS[2:]:
+        for key in texts[2:]:
             if len(item[key]) > FIELD_MAX:
                 return None, f"task {number} has a {key} longer than {FIELD_MAX} characters"
-        out.append({"id": item["id"], **{key: redact_text(item[key])[0]
-                                         for key in prompting.TASK_FIELDS[1:]}})
+        read: dict[str, Any] = {}
+        for key, reader in schema.readers.items():
+            try:
+                read[key], why = reader(item[key])
+            except Exception:  # a reader bug is an invalid block, never a raise
+                read[key], why = None, f"has a {key} that cannot be read"
+            if why:
+                return None, f"task {number} {why}"
+        out.append({"id": item["id"], **{key: read[key] if key in read
+                                         else redact_text(item[key])[0]
+                                         for key in schema.fields[1:]}})
+    if schema.check_list is not None:
+        try:
+            why = schema.check_list(out)
+        except Exception:
+            why = "the tasks block cannot be read"
+        if why:
+            return None, why
     return out, None
 
 
@@ -638,7 +686,7 @@ class _Delegate:
     async def _lead_reply(self, turn: int, tries: int, label: str, outcome, wrote: bool,
                           sessions: list):
         """One lead session's reply: ``("done", record, stop)`` or ``("repair", note)``."""
-        from garuda.flows.engine import _failed, _liveness_stop
+        from garuda.flows.engine import _failed, _liveness_stop, _settled_sync
 
         step_id = self.step["id"]
         repaired = bool(tries)
@@ -655,6 +703,8 @@ class _Delegate:
             else:
                 stop = _liveness_stop(what, outcome, self.limits, step_id, cause,
                                       self.runner._resume_hint()) \
+                    or await _settled_sync(self.runner._infra_stop, step_id,
+                                           _failed(what, outcome, cause), cause) \
                     or _stopped("flow.step_failed", _failed(what, outcome, cause), step_id,
                                 cause)
         elif wrote:
@@ -765,22 +815,26 @@ class _Delegate:
                                              "its reply could not be read")
 
     async def _worker_record(self, turn, task, digest, label, outcome, status, reason, *,
-                             ref=None, cause=None) -> dict:
+                             ref=None, cause=None, infra=False) -> dict:
         record = {"event": "worker", "round": turn, "task": task["id"], "label": label,
                   "digest": digest, "attempt": self.attempt,
                   "session_id": (outcome.session_id or None) if outcome is not None else None,
                   "status": status, "reason": reason, "output": ref}
         if status == "quota" and cause:
             record["cause"] = cause
+        if infra:
+            # A network, provider or harness-crash failure (#1051; only with infra_wait on).
+            record["infra"], record["cause"] = True, cause
         self._member(label, self.worker_plan, outcome, status=status, reason=reason,
                      outputs=[ref] if ref else [])
         await self._record_settled(record)
         return record
 
     async def _worker_reply(self, turn, task, digest, label, outcome, wrote) -> dict:
+        from garuda.flows import infra_wait
         from garuda.flows.engine import LIMIT_CAUSE_CODES
 
-        status, reason, ref, cause = "failed", None, None, None
+        status, reason, ref, cause, infra = "failed", None, None, None, False
         if not outcome.success:
             cause = await self._cause(outcome)
             if outcome.quota_wait or (cause or {}).get("code") in LIMIT_CAUSE_CODES:
@@ -794,13 +848,15 @@ class _Delegate:
                 reason = "no harness capacity became free"
             else:
                 reason = "its session failed"
+                infra = (infra_wait.enabled(self.runner.flow)
+                         and infra_wait.transient_cause(cause))
         elif wrote:
             reason = "it wrote to its scratch directory, so its notes are withheld"
         else:
             ref, reason = await self._notes(outcome, label)
             status = "done" if ref is not None else "failed"
         return await self._worker_record(turn, task, digest, label, outcome, status, reason,
-                                         ref=ref, cause=cause)
+                                         ref=ref, cause=cause, infra=infra)
 
     async def _notes(self, outcome, label: str) -> tuple[dict | None, str | None]:
         """The stored notes ref of a worker's reply, or why there is none."""
@@ -897,6 +953,16 @@ class _Delegate:
                             step_id, cause)
         if all(r["status"] == "failed" for r in results):
             detail = "; ".join(f"{r['label']}: {r['reason']}" for r in results)
+            if all(r.get("infra") for r in results):
+                # One shared cause (#1051): one infrastructure wait, not N worker failures.
+                from garuda.flows.engine import _settled_sync
+
+                stop = await _settled_sync(
+                    self.runner._infra_stop, step_id,
+                    f"every worker of round {turn} of step {step_id} failed ({detail})",
+                    next((r.get("cause") for r in results if r.get("cause")), None))
+                if stop is not None:
+                    return stop
             return _stopped("flow.step_failed", f"every worker of round {turn} of step "
                             f"{step_id} failed ({detail})", step_id,
                             {"code": "delegate.workers_failed", "detail": detail[:500]})
@@ -1038,6 +1104,8 @@ class _Delegate:
             else:
                 stop = _liveness_stop(what, outcome, self.limits, step_id, cause,
                                       self.runner._resume_hint()) \
+                    or await _settled_sync(self.runner._infra_stop, step_id,
+                                           _failed(what, outcome, cause), cause) \
                     or _stopped("flow.step_failed", _failed(what, outcome, cause), step_id,
                                 cause)
         elif wrote:

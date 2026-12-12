@@ -941,6 +941,15 @@ counts on a presentation snapshot, leaving parked requests unchanged.
 
 ## `flows/` — sequential role steps (C.6a)
 
+`branching.py` (#1054) holds `on_result` routing: the global `flows.branching`
+setting (a plain read like `notify`, off and warned when invalid), the
+routable results (`done` and the retryable stop codes), the main-line and
+branch-step rules shared by load-time validation (`validate`, called from
+`garuda_yaml.validate_flow_branches`) and `FlowRunner._run_branching`, and the
+versioned `flow_branch` record (cursor, hop counts, path) with `flow show`'s
+path line. The engine keeps its list-order loop for every flow without
+`on_result`.
+
 `notify.py` (#1048) sends flow notifications. It reads only the global
 `notify` setting (a plain read, outside the configuration source capture, so
 checked flows record the same sources with it off), maps each published flow
@@ -951,6 +960,17 @@ bounded timeout per sink, recording the outcome (at most once, never retried).
 states inside the same settled write, `engine.recover` for its quarantine, and
 `ApprovalBroker._wait_outcome` for an approval parked by a session linked to a
 flow step. It never raises into those callers.
+
+`combine.py` (#1136) is the Git layer for parallel editing workers, with no
+user surface yet: it captures the workspace once into a detached repository
+(`capture_base`), clones it per worker (`snapshot_proto.clone_detached`),
+captures each worker as a tree, binary patch and changed paths
+(`capture_worker`), refuses overlapping task `paths` and changes outside a
+task's paths, to Git metadata files or to symlinks, chains
+`worktrees.rebase_snapshot_patch` in task order to prove the patches disjoint,
+and makes one `apply_snapshot_patch` that writes the working tree only and
+refuses a changed workspace. Every refusal is a typed `CombineRefused`
+(`combine.*` code); nothing is applied unless every input is accepted.
 
 `signoff.py` (#1053) owns sign-off steps: write-once request, decision and
 "note returned" records under `<flow>/flow/signoffs/`, each named by step and
@@ -996,6 +1016,16 @@ evidence boundary, typed limit with a future reset) qualifies; the wait records
 `flow_quota_wait` with its owner, sleeps until the reset plus quota recovery's margin and
 continues through the checked resume path. `FlowExecutionService.run`/`resume` take
 `wait_for_quota` (the CLI passes it); a live waiter makes `resume` refuse.
+
+`infra_wait.py` (#1051, a flow's `infra_wait: true`) classifies a failed step's recorded
+cause as an infrastructure failure (`transient_cause`: `AcpExitError`, or `AcpRemoteError`
+whose detail matches `long_step.transient_text`) and plans the bounded wait from the
+step's trailing `flow.infra_wait` receipts (`plan`: backoff, cap, `capped`). The engine
+(`FlowRunner._infra_stop`) raises `flow.infra_wait` for a plain or review step, a group
+whose failed members all failed so, and a delegate lead, citer or wholly failed round;
+such attempts do not count against `retries` (`_infra_waits`). `pending`/`wait` mirror
+`checked_quota` for checked and unchecked CLI flows (record `flow_infra_wait`), and
+`FlowExecutionService._quota_waits` waits on either stop.
 
 `service.py::FlowExecutionService` is the shared in-process run/resume facade.
 It resolves effective packaged/configured flows, refuses unknown flows and

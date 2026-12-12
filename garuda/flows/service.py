@@ -462,11 +462,27 @@ class FlowExecutionService:
         original checks), marked as a quota continuation for its prompts. A stop that
         does not qualify (:func:`checked_quota.pending`) is returned as it is.
         """
-        from garuda.flows import checked_quota
+        from garuda.flows import checked_quota, infra_wait
         from garuda.runtime import keep_awake
 
         after = None
         while True:
+            if (outcome is not None and outcome.flow.stopped is not None
+                    and outcome.flow.stopped.code == infra_wait.STOP):
+                # A network, provider or harness-crash stop in a flow that turned the
+                # wait on (#1051): wait out its backoff, then continue as a resume does.
+                # A capped or unsettled stop is returned as it is.
+                waiting = await asyncio.to_thread(infra_wait.pending, self.store, flow_session)
+                if waiting is None:
+                    return outcome
+                # Like the usage-limit wait below, the backoff timer needs the machine
+                # awake, so it holds the flows.keep_awake inhibitor too (#1050).
+                with keep_awake.hold():
+                    waited = await infra_wait.wait(self.store, waiting, notify)
+                if not waited:
+                    return outcome
+                outcome = await self._resume(flow_session)
+                continue
             if outcome is not None and (outcome.flow.stopped is None
                                         or outcome.flow.stopped.code != checked_quota.QUOTA_STOP):
                 return outcome
@@ -775,10 +791,14 @@ class FlowExecutionService:
                 if candidate.records.settings().get("enabled") is True:
                     if request is not None or any("parallel" in step or "delegate" in step
                                                   or "signoff" in step or step.get("retries")
+                                                  or "on_result" in step
                                                   for step in flow["steps"]):
+                        # A branching flow (#1054) says so; every other flow keeps today's text.
+                        branching = any("on_result" in step for step in flow["steps"])
                         runner.quota_recovery_status = {"state": "unsupported", "reason":
                             "quota recovery does not support protected/check-enabled, parallel, "
-                            + ("delegate, signoff or retrying flows"
+                            + ("delegate, retrying or branching flows" if branching
+                               else "delegate, signoff or retrying flows"
                                if any("signoff" in step for step in flow["steps"])
                                else "delegate or retrying flows")}
                     else:
@@ -849,8 +869,20 @@ async def _refuse_missing_docker(request) -> None:
 
 def _refuse_beside_waiter(meta: dict) -> None:
     """Refuse a resume while another process waits to continue this flow itself."""
-    from garuda.flows import checked_quota
+    from garuda.flows import checked_quota, infra_wait
 
+    waiting = infra_wait.live_waiter(meta)
+    if waiting is not None:
+        import datetime as _dt
+
+        at = waiting.get("resume_at")
+        when = (_dt.datetime.fromtimestamp(at, _dt.timezone.utc).isoformat(timespec="seconds")
+                if isinstance(at, (int, float)) else "its next try")
+        raise engine.FlowStopped(
+            infra_wait.STOP,
+            f"process {waiting['owner'].get('pid')} is waiting out an infrastructure failure "
+            f"and runs the step again at {when}; stop that process to resume it now",
+            step=waiting.get("step") if isinstance(waiting.get("step"), str) else None)
     waiter = checked_quota.live_waiter(meta)
     if waiter is None:
         return

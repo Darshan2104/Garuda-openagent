@@ -16,7 +16,7 @@ The engine lives in `garuda/flows/engine.py` (the `FlowRunner` class). The CLI a
 
 A flow is a list of steps under `flows.<name>.steps` in `garuda.yaml`. Garuda reads two optional files: the user file (normally `~/.agent/garuda.yaml`) and the project file `garuda.yaml` at the repository root. They are layered by `garuda/config/garuda_yaml.py`: package defaults, then the user file, then the trusted project file, then the CLI request. A named flow in a later layer replaces the whole definition below it. Values in the project file that need trust (commands, models, prompts) are withheld until those exact bytes are trusted.
 
-Four flows ship with Garuda in `garuda/flows/packaged.py`: `plan-only`, `pair`, `plan-build-review` and `research`. A flow of the same name in your `garuda.yaml` replaces the packaged one. This is the packaged `plan-build-review`:
+Nine flows ship with Garuda in `garuda/flows/packaged.py`: `plan-only`, `pair`, `plan-build-review`, `research`, `scout-plan-build-review`, `reviewed-plan`, `dual-review`, `team-build` and `gated-build`. `gated-build` has a sign-off step, so it runs only with `approvals.signoff_steps: true` in your user `garuda.yaml`; while that is off, `garuda flow run gated-build` refuses before any session starts (`flow.signoff_disabled`), and the flow's presence never makes your own file invalid. A flow of the same name in your `garuda.yaml` replaces the packaged one. This is the packaged `plan-build-review`:
 
 ```yaml
 plan-build-review:
@@ -28,11 +28,12 @@ plan-build-review:
     - {id: review, role: reviewer, write_policy: no-edits, inputs: [plan, patch], outputs: [review]}
 ```
 
-Parsing is strict. A step has exactly one of `role`, `parallel` or `delegate`. A flow has at most 32 steps, a parallel group at most 16 members, a delegate step at most 16 tasks a round, 5 rounds and 30 worker sessions, and `retries` is at most 10. A step without an `id` gets one (`ROLE-N`, `group-N` for a parallel group, or `delegate-N` for a delegate step). Three checks then run over the whole step list:
+Parsing is strict. A step has exactly one of `role`, `parallel` or `delegate`. A flow has at most 32 steps, a parallel group at most 16 members, a delegate step at most 16 tasks a round, 5 rounds and 30 worker sessions, and `retries` is at most 10. A step without an `id` gets one (`ROLE-N`, `group-N` for a parallel group, or `delegate-N` for a delegate step). Four checks then run over the whole step list:
 
 - **Inputs** (`validate_flow_inputs`): every input must be an output of an earlier step. An input no earlier step can produce is a load error, not a mid-run failure.
 - **Reviews** (`validate_flow_reviews`): a reviewed step must name the role of the flow's last step as its reviewer, and that last step must output a `review`.
 - **Retries** (`validate_flow_retries`): `retries` applies to plain steps only. A parallel group, a reviewed step and the terminal reviewer of a reviewed flow cannot carry it.
+- **Branches** (`validate_flow_branches`, #1054): every `on_result` result and target is known, every loop passes through a step with `max_hops`, every step is reachable, and the end is reachable along `done` results. A no-op for a flow without `on_result`.
 
 `garuda flow list` shows every flow available in a project and where it came from; `garuda config show --flow plan-build-review` prints one to copy.
 
@@ -146,6 +147,10 @@ Attempt numbers come from the receipts on disk, so a retry gets the next free nu
 ```
 
 `retries` is refused for checked flows, run parents and quota-recovered flows (`flow.retries_unsupported`): their evidence and checkpoints assume a stopped attempt ends the run.
+
+### Branching (`on_result`)
+
+With `flows.branching` on in the user-level `settings.yaml`, a flow whose steps use `on_result` runs from `FlowRunner._run_branching` instead of the list-order loop; every other flow keeps the loop unchanged. One step is visited at a time. A plain step runs through `_run_with_retries`, a reviewed step through its whole review loop, so every visit is a new attempt with its own intent and receipt. Its result is `done`, or a retryable stop code from an attempt that launched and settled; that result's route, else the next main-line step (list order, skipping branch steps and the terminal reviewer), is where the flow goes. A route taken past the step's `max_hops` stops with `flow.max_hops_reached`. The cursor, hop counts and path are published as the flow-session meta `flow_branch` after each decision and before the next intent. On resume, an attempt that already settled for the cursor is decided again instead of run again, and a missing or mismatched record stops with `flow.branch_state_invalid`. At load, a step's inputs must come from a step that finished `done` on every path to it, so a branch step that may never run is never a reader's only producer. Checked, owned and quota-recovered runs refuse a branching flow (`flow.branching_unsupported`); with the setting off it is refused before the run starts (`flow.branching_disabled`).
 
 ## 7. Review loops
 

@@ -356,6 +356,7 @@ nothing besides the bounds enforces that.
 | `flow.step_failed` | Every worker of a round failed, or the lead's or the citer's session failed |
 | `flow.no_edits_changed` | Your workspace changed during the step |
 | `flow.quota_wait` | A session hit a usage limit on a harness that pauses for it |
+| `flow.infra_wait` | With `infra_wait: true`: the lead or citer, or every worker of a round, failed on a network, provider or harness-crash error; the flow waits and runs the step again (the round's workers run again in full) |
 
 Also:
 

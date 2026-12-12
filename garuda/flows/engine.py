@@ -20,6 +20,10 @@ For every step attempt:
 5. an immutable **receipt** records inputs, outputs, session, attempt,
    workspace versions and the result.
 
+A flow that routes on step results (``on_result``, #1054) runs its steps from
+:meth:`FlowRunner._run_branching` instead, each visit a new attempt through the
+same intent and receipt; :mod:`garuda.flows.branching` says which step is next.
+
 A step whose intent has no receipt — the worker died after launch — is
 **quarantined**, never replayed: :func:`recover` records it and the flow can
 only be resumed past steps that have receipts. A failed step, a missing
@@ -123,11 +127,16 @@ RESUMABLE_CHECKED_STOPS = {"workspace.readonly_unenforced", "flow.step_failed", 
                            "flow.artifact_malformed", "flow.artifact_too_large",
                            "flow.review_invalid", INTERRUPTED_STOP, DEADLINE_STOP, SILENT_STOP,
                            NO_PROGRESS_STOP, MAX_TURNS_STOP, REFUSED_STOP, "flow.quota_wait",
+                           "flow.infra_wait",
                            # A sign-off step's wait (#1053): no attempt, only its own records.
                            "flow.signoff_wait"}
 #: A Claude usage-limit pause (#834); a dashboard-owned flow resumes from it (through
 #: its owned gateway, never ``garuda flow resume``) only once its reset has passed.
 QUOTA_WAIT_STOP = "flow.quota_wait"
+#: A step whose session failed on a network, provider or harness-crash error, in a
+#: flow that set ``infra_wait: true`` (#1051, :mod:`garuda.flows.infra_wait`):
+#: resumable, never retried, and not counted against ``retries``.
+INFRA_WAIT_STOP = "flow.infra_wait"
 #: Stops after which an owned worker may still be live or a step's evidence is
 #: incomplete: the flow is quarantined and never resumed, and a dashboard operation
 #: that ended on one is never recorded as a proved refusal.
@@ -256,6 +265,9 @@ class FlowStopped(Exception):
         #: Why a failed step's session stopped (#749): ``{"code", "detail"}``, redacted
         #: and bounded, so the flow's stop says why without opening the step session.
         self.cause = cause
+        #: An infrastructure wait's plan (:func:`garuda.flows.infra_wait.plan`), kept
+        #: in the receipt's stop so the next wait and the cap are read from it.
+        self.wait: dict | None = None
 
 
 class StepCleanupUnproved(Exception):
@@ -294,10 +306,25 @@ def _reported_match_reason(independence: dict) -> str | None:
             f"{match['runtime']}")
 
 
+def _infra_continuation(flow: dict, meta: dict) -> dict | None:
+    """The review round an unchecked flow stopped in with ``flow.infra_wait`` (#1051), so
+    its resume runs the stopped step of that round again; ``None`` otherwise."""
+    from garuda.flows import infra_wait
+
+    stop = meta.get("flow_stop") if isinstance(meta.get("flow_stop"), dict) else {}
+    continuation = meta.get("flow_continuation")
+    if (infra_wait.enabled(flow) and stop.get("code") == INFRA_WAIT_STOP
+            and isinstance(continuation, dict)
+            and continuation.get("pending") == stop.get("step")):
+        return continuation
+    return None
+
+
 def _stop_record(stop: FlowStopped, **extra) -> dict:
     """A receipt's ``stop``: its code, message and, for a failed step, its cause."""
     return {"code": stop.code, "message": str(stop), **extra,
-            **({"cause": stop.cause} if stop.cause else {})}
+            **({"cause": stop.cause} if stop.cause else {}),
+            **({"wait": stop.wait} if getattr(stop, "wait", None) else {})}
 
 
 def _failed(what: str, outcome: StepResult, cause: dict | None, *,
@@ -834,6 +861,7 @@ class FlowRunner:
         self.name = name
         from garuda.config.garuda_yaml import (
             effective_flow_steps,
+            validate_flow_branches,
             validate_flow_retries,
             validate_flow_reviews,
         )
@@ -842,6 +870,20 @@ class FlowRunner:
         self.steps = effective_flow_steps(flow, path=steps_path)
         validate_flow_reviews(self.steps, path=steps_path)
         validate_flow_retries(self.steps, path=steps_path)
+        validate_flow_branches(self.steps, path=steps_path)
+        from garuda.flows import branching
+
+        #: Whether this flow routes on step results (#1054); refused unless enabled,
+        #: before any session, lease or step exists.
+        self.branching = branching.uses_branching(self.steps)
+        if self.branching and not branching.enabled():
+            from garuda.config.garuda_yaml import GarudaConfigError
+
+            first = next(i for i, step in enumerate(self.steps) if "on_result" in step)
+            raise GarudaConfigError(
+                branching.DISABLED_STOP, f"{steps_path}[{first}].on_result",
+                "this flow branches on step results, which is off; set `flows: {branching: "
+                "true}` in your user-level settings.yaml to run it")
         self.flow = flow
         self.resolved = resolved
         self.task = task
@@ -896,6 +938,9 @@ class FlowRunner:
         #: None for every other flow: nothing changes.
         self.flow_follow = None
         self.follow_feedback = None
+        #: An unchecked flow resumed from a review step's ``flow.infra_wait``: the
+        #: review round it stopped in (#1051).
+        self._infra_continuation = None
 
     def _step_cause(self, outcome: StepResult) -> dict | None:
         """Why a failed step stopped (#749): its session's recorded error code and detail.
@@ -1474,6 +1519,23 @@ class FlowRunner:
             return "`garuda flow resume`"
         return "the dashboard's Resume (`POST /api/scenarios/resume`)"
 
+    def _infra_stop(self, step_id: str, failed: str, cause: dict | None) -> FlowStopped | None:
+        """``flow.infra_wait`` for a step whose session failed on an infrastructure error,
+        in a flow that turned the wait on (#1051); ``None`` keeps today's stop."""
+        from garuda.flows import infra_wait
+
+        if not infra_wait.enabled(self.flow) or not infra_wait.transient_cause(cause):
+            return None
+        try:
+            rows = receipts(self.store, self.flow_session)
+        except (OSError, ValueError):
+            return None  # unclear: keep today's stop
+        wait = infra_wait.plan(rows, step_id)
+        stop = FlowStopped(INFRA_WAIT_STOP, infra_wait.message(failed, wait, self._resume_hint()),
+                           step=step_id, cause=cause)
+        stop.wait = wait
+        return stop
+
     async def _quarantine_unbound(self, exc: BaseException, lease) -> None:
         """Quarantine an owned resume that failed before its binding without proved cleanup.
 
@@ -1822,6 +1884,14 @@ class FlowRunner:
             # dashboard-owned flow without checks retries as `garuda flow run`
             # does: every attempt is its own proved-closed owned worker.
             raise FlowStopped(RETRIES_UNSUPPORTED, RETRIES_UNSUPPORTED_MESSAGE)
+        if self.branching and (self.verification_request is not None
+                               or self.operation_binding is not None
+                               or self.quota_recovery is not None):
+            # Checked evidence, owned resume and quota continuations assume steps
+            # run in list order; the first version of branching refuses them (#1054).
+            from garuda.flows.branching import UNSUPPORTED_MESSAGE, UNSUPPORTED_STOP
+
+            raise FlowStopped(UNSUPPORTED_STOP, UNSUPPORTED_MESSAGE)
         if self.require_owned and any("delegate" in step for step in self.steps):
             first = next(step for step in self.steps if "delegate" in step)
             raise FlowStopped(DELEGATE_OWNED_STOP,
@@ -1859,6 +1929,7 @@ class FlowRunner:
                 raise FlowStopped("flow.verification_reconciliation_required",
                                   "owned flow verification requires recovery from its durable phase; "
                                   "steps and checks are never replayed automatically")
+            self._infra_continuation = _infra_continuation(self.flow, prior)
             # No recovery decision before the flow is proved not live: a second
             # process resuming a flow that still runs would quarantine its running
             # attempt. Take the lease first; when it is held elsewhere, refuse if
@@ -2107,7 +2178,7 @@ class FlowRunner:
             prior_approvals = ((await _settled_sync(self.store.load_meta, self.flow_session))
                                .get("review_approvals") if resume else None)
             self._review_approvals = prior_approvals if isinstance(prior_approvals, dict) else {}
-            continuation = (prior or {}).get("flow_continuation")
+            continuation = (prior or {}).get("flow_continuation") or self._infra_continuation
             if resume:
                 # A resume refuses before its next step too; reviewed steps it
                 # will never run again (completed, not continued) are skipped.
@@ -2116,7 +2187,7 @@ class FlowRunner:
                             if self.quota_recovery is not None else None)}
                 await _settled_sync(self._check_review_independence,
                                     completed_steps - resumed)
-            for step in steps:
+            for step in ([] if self.branching else steps):
                 if step.get("review") and continuation and continuation.get("build") == step["id"]:
                     await self._review_loop(step, steps[-1], done, lease, tried, checkpoint=continuation)
                     completed_steps.add(steps[-1]["id"])
@@ -2155,6 +2226,8 @@ class FlowRunner:
                     continue
                 receipt = await self._run_with_retries(step, done, lease, tried)
                 done.append(receipt)
+            if self.branching:
+                await self._run_branching(done, tried, lease, resume=resume)
             if self.verification_request is not None:
                 try:
                     entries, attempts = await _settled_sync(self._checked_history)
@@ -2379,6 +2452,7 @@ class FlowRunner:
                               "from a terminal", step=step["id"])
         import asyncio
 
+        from garuda.flows import infra_wait
         from garuda.workspace import snapshot_proto as snap
         from garuda.workspace.no_edits import NoEditsGuard
 
@@ -2449,10 +2523,22 @@ class FlowRunner:
             stop = FlowStopped("flow.parallel_changed",
                                "a parallel reviewer changed the source or its snapshot",
                                step=step["id"])
+        # One shared cause (#1051): when every failed member failed on an infrastructure
+        # error, the group waits once instead of failing (see _infra_stop).
+        infra = stop is None and infra_wait.enabled(self.flow) and any(
+            not outcome.success for _, outcome in outcomes)
+        failed_members: list[str] = []
+        shared = None
         for role, outcome in outcomes:
             member = {"role": role, "session_id": outcome.session_id,
                       "success": outcome.success, "outputs": [],
                       "role_plan": plans[role].record() if plans[role] is not None else None}
+            if infra and not outcome.success:
+                cause = await _settled_sync(self._step_cause, outcome)
+                infra = (outcome.liveness is None and outcome.refusal is None
+                         and infra_wait.transient_cause(cause))
+                failed_members.append(f"reviewer {role}: {(cause or {}).get('detail') or 'failed'}")
+                shared = shared or cause
             if stop is None and not outcome.success:
                 cause = await _settled_sync(self._step_cause, outcome)
                 stop = _liveness_stop(f"reviewer {role}", outcome, limits, step["id"], cause,
@@ -2484,6 +2570,12 @@ class FlowRunner:
                     break
                 member["outputs"].append(ref.to_dict())
             receipt["members"].append(member)
+        if infra and stop is not None and stop.code == "flow.step_failed":
+            # Every failed member failed on an infrastructure error: one wait, not N failures.
+            stop = await _settled_sync(
+                self._infra_stop, step["id"],
+                f"group {step['id']} did not complete ({'; '.join(failed_members)})",
+                shared) or stop
         if stop is None:
             receipt["outputs"] = [o for m in receipt["members"] for o in m["outputs"]]
         receipt["workspace_version_after"] = await self._version_for_flow()
@@ -2627,7 +2719,7 @@ class FlowRunner:
                            tried: dict, *, checkpoint=None) -> None:
         """Run ``step`` and its terminal reviewer until approval or the rounds run out."""
         from garuda.context.redact import redact_text
-        from garuda.flows import memory
+        from garuda.flows import infra_wait, memory
         from garuda.flows import review as rv
 
         spec = step["review"]
@@ -2671,7 +2763,7 @@ class FlowRunner:
                 if pair == start and pending == terminal["id"] and target is step:
                     continue
                 if (self.quota_recovery is not None or self.verification_cli_checks is not None
-                        or self.owned_flow):
+                        or self.owned_flow or infra_wait.enabled(self.flow)):
                     await self._publish(self.flow_session, {"flow_continuation": {
                         "version": 1, "build": step["id"], "reviewer": terminal["id"],
                         "round": pair, "pending": target["id"], "history": history,
@@ -2740,7 +2832,7 @@ class FlowRunner:
                 if self.quota_recovery is not None:
                     self.quota_recovery.continuation = None
                 if (self.quota_recovery is not None or self.verification_cli_checks is not None
-                        or self.owned_flow):
+                        or self.owned_flow or infra_wait.enabled(self.flow)):
                     await self._publish(self.flow_session, {"flow_continuation": None})
                 return
             # The review artifact was redacted when stored; redact again so no
@@ -2993,7 +3085,8 @@ class FlowRunner:
             tried[producer["id"]] = attempt
             done.append(receipt)
 
-    async def _run_with_retries(self, step: dict, done: list[dict], lease, tried: dict) -> dict:
+    async def _run_with_retries(self, step: dict, done: list[dict], lease, tried: dict,
+                                *, extra: str = "") -> dict:
         """Run a plain step, again after a retryable stop, up to ``retries`` (#810).
 
         Attempts are numbered from the recorded receipts, and the budget is the
@@ -3001,7 +3094,6 @@ class FlowRunner:
         once more and never retries it again.
         """
         attempt = tried.get(step["id"], 0) + 1
-        extra = ""
         while True:
             try:
                 return await self._run_step(step, done, lease, attempt=attempt, prompt_extra=extra)
@@ -3010,11 +3102,166 @@ class FlowRunner:
                 # input error before launch is never retried.
                 launched = (self.dir / "receipts" / _receipt_name(step["id"], attempt)).exists()
                 if (stop.code not in RETRYABLE_STOPS or stop.settled_refusal or not launched
-                        or attempt > step.get("retries", 0)):
+                        or attempt - await _settled_sync(self._infra_waits, step["id"])
+                        > step.get("retries", 0)):
                     raise
             tried[step["id"]] = attempt
             attempt += 1
             extra = RETRY_NOTE
+
+    def _receipt_order(self) -> dict:
+        """``(step, attempt)`` -> the position of its receipt in the journal."""
+        order: dict = {}
+        for entry in journal(self.store, self.flow_session):
+            if entry.get("event") == "receipt":
+                order.setdefault((entry.get("step"), entry.get("attempt")), len(order))
+        return order
+
+    async def _run_branching(self, done: list[dict], tried: dict, lease, *, resume: bool) -> None:
+        """Run a flow that routes on step results (#1054), one visit at a time.
+
+        The cursor, the hop counts and the path taken live in the flow record
+        (``flow_branch``), published after every decision and before the next
+        intent, so a resume continues where the flow stopped with the same hop
+        counts. Every visit is a new attempt through :meth:`_run_step` (its own
+        intent, receipt and attempt number); a reviewed step runs its whole
+        review loop again, so its approval names the new candidate.
+
+        Results are Garuda's own: ``done`` or a :data:`branching.ROUTABLE_STOPS`
+        code from an attempt that launched and settled (never a refusal). A
+        route taken past the step's ``max_hops`` stops the flow with
+        ``flow.max_hops_reached``; any other stop without a route stops it as
+        before.
+        """
+        from garuda.flows import branching as br
+
+        steps = self.steps
+        by_id = {step["id"]: step for step in steps}
+        terminal = steps[-1]
+        state = br.initial_state(steps)
+        settled_rows: list[dict] = []
+        if resume:
+            meta = await _settled_sync(self.store.load_meta, self.flow_session)
+            settled_rows = await _settled_sync(receipts, self.store, self.flow_session)
+            # The order attempts settled in, not list order: inputs take the latest.
+            order = await _settled_sync(self._receipt_order)
+            done.sort(key=lambda r: order.get((r.get("step"), r.get("attempt")), len(order)))
+            if settled_rows or meta.get("flow_branch") is not None:
+                state = br.load_state(meta.get("flow_branch"), steps)
+                if state is None:
+                    raise FlowStopped(br.STATE_INVALID_STOP,
+                                      "the flow's branch record is missing or does not match its "
+                                      "definition; start a new flow")
+        await self._publish(self.flow_session, {"flow_branch": state})
+
+        async def publish():
+            await self._publish(self.flow_session, {"flow_branch": state})
+
+        while state["next"]["step"] is not None:
+            step = by_id[state["next"]["step"]]
+            sid = step["id"]
+            wanted = state["next"]["attempt"]
+            # Resume only: this visit's attempt may already have settled (the flow
+            # stopped between its receipt and the decision). Never run it again.
+            settled = next((r for r in reversed(settled_rows) if r.get("step") == sid
+                            and type(r.get("attempt")) is int and r["attempt"] >= wanted
+                            and (r.get("status") == "done" or not step.get("review"))), None)
+            settled_rows = []
+            result = failure = None
+            attempt = None
+            if settled is not None:
+                code = (settled.get("stop") or {}).get("code")
+                if step.get("review"):
+                    if not self._review_approved(step, terminal, done):
+                        raise FlowStopped(
+                            "flow.review_unresolved",
+                            f"{sid} has no approved review; a resume never treats it as "
+                            "reviewed, so start a new flow", step=terminal["id"])
+                    result, attempt = br.DONE, tried.get(sid, settled["attempt"])
+                elif settled.get("status") == "done":
+                    result, attempt = br.DONE, settled["attempt"]
+                elif (code in br.ROUTABLE_STOPS and code in (step.get("on_result") or {})
+                      and not (settled.get("stop") or {}).get("refused")):
+                    result, attempt = code, settled["attempt"]
+            if result is None:
+                if state["next"]["attempt"] != tried.get(sid, 0) + 1:
+                    state["next"] = {"step": sid, "attempt": tried.get(sid, 0) + 1}
+                    await publish()
+                if step.get("review"):
+                    await self._review_loop(step, terminal, done, lease, tried)
+                    result, attempt = br.DONE, tried[sid]
+                else:
+                    attempt = tried.get(sid, 0) + 1
+                    try:
+                        receipt = await self._run_with_retries(
+                            step, done, lease, tried, extra=br.route_note(state, sid))
+                    except FlowStopped as stop:
+                        launched = (self.dir / "receipts" / _receipt_name(sid, attempt)).exists()
+                        if not (stop.code in br.ROUTABLE_STOPS and not stop.settled_refusal
+                                and launched and stop.step == sid
+                                and stop.code in (step.get("on_result") or {})):
+                            if launched and stop.step == sid:
+                                # The path keeps the attempt that stopped the flow; a
+                                # resume runs the step again as the next attempt.
+                                state["path"].append({"step": sid, "attempt": attempt,
+                                                      "result": stop.code, "to": None,
+                                                      "stop": stop.code})
+                                state["next"] = {"step": sid, "attempt": attempt + 1}
+                                try:
+                                    await publish()
+                                except Exception:  # noqa: BLE001 - the step's stop wins
+                                    logging.getLogger(__name__).warning(
+                                        "flow %s: could not record the branch path",
+                                        self.flow_session)
+                            raise
+                        tried[sid] = attempt
+                        result, failure = stop.code, stop
+                    else:
+                        done.append(receipt)
+                        tried[sid] = attempt = receipt["attempt"]
+                        result = br.DONE
+            target = (step.get("on_result") or {}).get(result)
+            if target is None:
+                # Only a done result reaches here: an unrouted stop was raised above.
+                after = br.main_successor(steps, step["index"])
+                state["path"].append({"step": sid, "attempt": attempt, "result": result,
+                                      "to": after})
+                state["next"] = {"step": after,
+                                 "attempt": tried.get(after, 0) + 1 if after else 1}
+                await publish()
+                continue
+            hops = state["hops"].get(sid, 0)
+            if "max_hops" in step and hops >= step["max_hops"]:
+                # A failed attempt runs again on resume (the route stays exhausted); a
+                # done one is decided again, so raising max_hops lets it continue.
+                state["path"].append({"step": sid, "attempt": attempt, "result": result,
+                                      "to": None, "stop": br.MAX_HOPS_STOP})
+                state["next"] = {"step": sid,
+                                 "attempt": attempt + (0 if result == br.DONE else 1)}
+                await publish()
+                raise FlowStopped(
+                    br.MAX_HOPS_STOP,
+                    f"step {sid} (attempt {attempt}) gave {result}, which routes to {target}, "
+                    f"but its max_hops of {step['max_hops']} is used up. `garuda flow resume` "
+                    + ("runs it once more" if result != br.DONE
+                       else "continues once its max_hops is raised"),
+                    step=sid, cause=failure.cause if failure is not None else None)
+            state["hops"][sid] = hops + 1
+            state["path"].append({"step": sid, "attempt": attempt, "result": result,
+                                  "to": target, "hop": hops + 1})
+            state["next"] = {"step": target, "attempt": tried.get(target, 0) + 1}
+            await publish()
+
+    def _infra_waits(self, step_id: str) -> int:
+        """The step's attempts that stopped for an infrastructure wait (#1051): they
+        never count against its ``retries``. Always 0 with the wait off."""
+        from garuda.flows import infra_wait
+
+        if not infra_wait.enabled(self.flow):
+            return 0
+        return sum(1 for r in receipts(self.store, self.flow_session)
+                   if r.get("step") == step_id
+                   and (r.get("stop") or {}).get("code") == INFRA_WAIT_STOP)
 
     async def _turn_spec(self, step: dict, plan, attempt: int, long, done: list[dict],
                          prompt_extra=None) -> dict | None:
@@ -3453,12 +3700,13 @@ class FlowRunner:
             # unchecked launches alike; the stop code is unchanged (#749).
             cause = await _settled_sync(self._step_cause, outcome)
             paused = outcome.quota_wait or self._limit_pause(plan, cause)
+            failed = _failed(f"step {step['id']}", outcome, cause,
+                             no_edits=self._read_only(step, role))
             stop = (None if paused
                     else _liveness_stop(f"step {step['id']}", outcome, limits, step["id"], cause,
-                                        self._resume_hint())) \
-                or FlowStopped("flow.quota_wait" if paused else "flow.step_failed",
-                               _failed(f"step {step['id']}", outcome, cause,
-                                       no_edits=self._read_only(step, role)),
+                                        self._resume_hint())
+                    or await _settled_sync(self._infra_stop, step["id"], failed, cause)) \
+                or FlowStopped("flow.quota_wait" if paused else "flow.step_failed", failed,
                                step=step["id"], cause=cause)
         if stop is None:
             try:
