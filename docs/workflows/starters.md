@@ -1,6 +1,6 @@
 # Starters and ready-made workflows
 
-You do not have to write a flow to use one. Garuda ships nine **packaged
+You do not have to write a flow to use one. Garuda ships ten **packaged
 flows** that run on the roles you define, and five **starters**: guided
 journeys (plan a change, build and review, ask a specialist…) that take
 structured fields, show a preview with readiness and the equivalent command,
@@ -33,6 +33,7 @@ garuda starter run plan-change --goal "Add reconnect status" --source client.py
 | `dual-review` | `reviewer` and `second-reviewer` in parallel, each writing findings on the workspace; a `lead` merges them into a summary | No |
 | `team-build` | planner → coder → `qa` and `second-reviewer` in parallel → coder fixes their findings, reviewed once by reviewer, who gets the plan and the fix | Yes (the coder) |
 | `gated-build` | planner → your sign-off on the plan → coder, reviewed by reviewer, who gets the plan and the patch | Yes (the coder) |
+| `split-build-review` | a `lead` splits the task, up to three coders each edit their own part at the same time, Garuda combines their changes → reviewer, who gets the combined change | Yes (the coders) |
 
 ```bash
 garuda flow list
@@ -129,6 +130,56 @@ refuses before any session starts (`flow.signoff_disabled`). `garuda init`
 does not copy this flow into the file it proposes. Run it from a terminal: a
 dashboard start refuses a flow with a sign-off step (`flow.signoff_unsupported`).
 
+### Split build and review
+
+`split-build-review` gives one task to several coders at once. A `lead` splits
+the task into parts, and each part lists the files or folders it may change.
+Up to three `coder` sessions each work on one part, at the same time, in their
+own copy of your workspace. Garuda then writes all their changes into your
+workspace together, and `reviewer` reviews the combined change. See
+[Parallel editing](defining-flows.md#parallel-editing) for the details.
+
+Use it when a task splits into parts that touch separate files, such as an API
+change, its web page and its docs. Prefer `plan-build-review` when the change
+is small or its parts touch the same files: one coder works through it, and
+the reviewer can send it back for fixes. Prefer `team-build` when you want
+more checking (QA and a second reviewer) rather than more speed.
+
+The parts must touch separate paths. No two parts may share a file or folder.
+A coder that changes a file outside its part fails, and then nothing is
+applied. Every coder is a separate agent session, and so is each of the lead's
+two turns, so a run costs more than one coder doing the whole task: the build
+step alone can start up to seven sessions.
+
+Parallel editing is off by default. Turn it on in your user
+`~/.agent/garuda.yaml`, and define a `lead` role, which `garuda init` does not
+propose. The lead and the coder must not be read-only:
+
+```yaml
+approvals:
+  parallel_edits: true
+roles:
+  lead: {harness: claude, model_id: opus, permissions: smart}
+```
+
+```bash
+garuda flow run split-build-review -t "Add a --json flag to export, with tests and docs"
+```
+
+The reviewer reviews once. There is no fix loop: a `verdict: changes` review
+does not stop the flow or change anything, so read the review when the flow
+ends. The reviewer step is `no-edits`, so on an external harness it needs a
+[confinement image](roles.md#read-only-roles-run-in-docker), as in the other
+packaged flows.
+
+While the setting is off, `garuda flow list` marks the flow
+`needs approvals.parallel_edits: true (off)`, and
+`garuda flow run split-build-review` refuses before any session starts
+(`flow.parallel_edits_disabled`). `garuda init` does not copy this flow into
+the file it proposes. It runs from the CLI only: a checked run (`--check`) and
+a dashboard start refuse a delegate step
+(`flow.delegate_verification_unavailable`).
+
 ## The starters
 
 | Starter | Runs | Changes files? |
@@ -214,8 +265,8 @@ Choose **Starters**, fill the fields, then **Preview command** and **Copy
 command**. On Linux, a write-mode dashboard
 (`garuda web --allow-workspace . --max-permission smart`) also shows **Start
 flow** when the flow is ready and fits the permission ceiling. The dashboard
-refuses flows it cannot own: a `worktree` isolation, parallel groups, and a
-`long_run` step on a native role. See
+refuses flows it cannot own: a `worktree` isolation, parallel groups, delegate
+steps (`research`, `split-build-review`), and a `long_run` step on a native role. See
 [Web dashboard → Starters](../guides/web-dashboard.md#starters).
 
 ## With the native harness

@@ -54,15 +54,16 @@ PINS = {
         # configuration.flows listing; with that row removed every pin is unchanged.
         # Then the four packaged flows of #1135 add four rows the same way; with them
         # removed every pin is unchanged. Then gated-build (#1142) adds one row the
-        # same way; with it removed every pin is unchanged.
-        "ask-role": "da72d2d6a98fdc4a6e972f85344ee38f58c69ab74ae8df024c2d022d219406da",
-        "build-review": "09766cd1044059836883905f2cf8768680d32095eb8d2d3f028c0a013c0dea31",
-        "plan-change": "b643c47486742443e6c52cc75c2818b659f0af78123028ba269caeed7c57e270",
-        "plan-feedback": "eedf5a33601b73e9414538703286ed77294a2601cc3afdb72700bdcf84f6e3bc",
+        # same way; with it removed every pin is unchanged. Then split-build-review
+        # (#1136) adds one row the same way; with it removed every pin is unchanged.
+        "ask-role": "7b4ec5d1051866ccc2cad20e2afa9c55b0e012c867e3e993116628c4a6e5c947",
+        "build-review": "f7aed164b020b56a66e89a92a083d81b19aacbd685471cd09254bea33fe31d89",
+        "plan-change": "7fe23d2c3524df054de14ac0608df4a7edc32a551b151c224cb40e4cfd2369c6",
+        "plan-feedback": "2844e7032e875c31d3bcebf84e3330361c8f1f0e519411f6efaa7e0c06725aa4",
         "refusals": "299630589b6938fd618ec74c8ba70e8e2b156acb96fc706180223486b150be5e",
         # Moved on purpose: the session is named after the user's task (#886),
         # then the configuration_digest moves above.
-        "run-with-role": "a2448b8644427d8342fc453850e2936dd9e32745d32a62a1fdae61e68cdc6e8f",
+        "run-with-role": "a1af18e21a1e0d5d4d8243f38595b66ddf79defd595dc4a2a5ed48abf15eb2c6",
     },
     "checked": {
         # Moved on purpose (#651/#654, then #932, then the Claude login hint): the
@@ -74,15 +75,16 @@ PINS = {
         # configuration.flows listing; with that row removed every pin is unchanged.
         # Then the four packaged flows of #1135 add four rows the same way; with them
         # removed every pin is unchanged. Then gated-build (#1142) adds one row the
-        # same way; with it removed every pin is unchanged.
-        "ask-role": "e7214de99eeeed299fb7c331579e7e27e27a080560d1298afc74e6c674d417ac",
-        "build-review": "ec3306837529b93412573eaf679afb74c9143f964bcbc476b352a3dbda7e2e10",
-        "plan-change": "803c0653b080462920180b33972b9b39b079ff00358a81b3278b23f5ac8d4fed",
-        "plan-feedback": "b5b1db7ba965adaaca569076e3956800ca00d05b6c8ada665cc0008ca9152228",
+        # same way; with it removed every pin is unchanged. Then split-build-review
+        # (#1136) adds one row the same way; with it removed every pin is unchanged.
+        "ask-role": "5ffc7d22c7164ed7e6115cab426fb57505afd54e9ec6601c99d2f75447296aa0",
+        "build-review": "838114e54780cccc8db8d1ab440143d548f84de65b54098c513bb6589c702e34",
+        "plan-change": "4045bd8f776066e8b872d18f58d1127f99bc24e3546ea84a7c173b92d02a1dfb",
+        "plan-feedback": "12b6f23e9dc803f60c03e37f21ebb76fa6cd39557530c15b874cd41e397bbfd1",
         "refusals": "299630589b6938fd618ec74c8ba70e8e2b156acb96fc706180223486b150be5e",
         # Moved on purpose: the session is named after the user's task (#886),
         # then the configuration_digest moves above.
-        "run-with-role": "bd6854fd19c4d9beec3a8dc47c96d8bec5eef6c680bc79c6a3d49290635468d0",
+        "run-with-role": "f49ec1137d6709ed6b8290cb8646e5ef5ad81594e0972afb06ec252fae48c57c",
     },
 }
 
