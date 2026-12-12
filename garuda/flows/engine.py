@@ -404,6 +404,9 @@ class StepLaunch:
     #: The harness permission mode this session runs in, whatever its role names
     #: (a delegate session's ask-before-change mode); ``None`` keeps the role's.
     harness_mode: str | None = None
+    #: Run this read-only ACP step on the host in the separated tier (#1137): the
+    #: user opted in and no image is configured; ``workspace`` is a throwaway copy.
+    separated: bool = False
 
 
 @dataclass
@@ -1138,14 +1141,57 @@ class FlowRunner:
         spec = self.resolved.config.get("roles", {}).get(role, {})
         return "no-edits" in (step.get("write_policy"), spec.get("write_policy"))
 
+    def _separated(self, plan, *, no_edits: bool) -> bool:
+        """Whether this read-only ACP step runs in the opt-in separated tier (#1137):
+        the user's ``readonly_without_docker: copy``, no image for the harness, a
+        supported harness, and a flow that is neither checked nor owned (those keep
+        requiring Docker)."""
+        from garuda.runtime.roles import acp_permission
+        from garuda.workspace.confined_acp import readonly_tier
+
+        if self.require_owned or plan is None or plan.kind != "acp":
+            return False
+        if not (plan.harness or {}).get("readonly_without_docker"):
+            return False  # flag off: never touch anything beyond today's checks
+        return (acp_permission(plan, no_edits=no_edits) == "readonly"
+                and readonly_tier(plan.harness, plan.runtime_id) == "separated")
+
     def _check_confinement_image(self, step: dict, plan, *, no_edits: bool) -> None:
         from garuda.runtime.roles import acp_permission
+        from garuda.workspace.confined_acp import separated_unsupported
 
         if plan is not None and plan.kind == "acp" and acp_permission(plan, no_edits=no_edits) == "readonly":
+            if self._separated(plan, no_edits=no_edits):
+                return
             try:
                 require_image(Confinement.from_config(plan.harness))
             except ConfinementRefused as exc:
-                raise FlowStopped(exc.code, exc.message, step=step["id"]) from exc
+                message = exc.message
+                if (plan.harness or {}).get("readonly_without_docker"):
+                    message = separated_unsupported(plan.harness, plan.runtime_id) or message
+                if self.require_owned and (plan.harness or {}).get("readonly_without_docker"):
+                    message += ("; a checked or owned flow requires Docker confinement for "
+                                "read-only steps, so readonly_without_docker does not apply")
+                raise FlowStopped(exc.code, message, step=step["id"]) from exc
+
+    async def _separated_copy(self, step: dict, attempt: int):
+        """A throwaway detached copy of the workspace snapshot for a separated step
+        (#1137), and a guard on it; refuses like a parallel group's snapshot."""
+        import asyncio
+
+        from garuda.workspace import snapshot_proto as snap
+        from garuda.workspace.no_edits import NoEditsGuard
+
+        target = self.dir / "snapshots" / f"{step['id']}-{attempt}"
+        target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if target.exists():  # a leftover of an interrupted run of this same attempt
+            await asyncio.to_thread(_remove_copy, target)
+        try:
+            await asyncio.to_thread(snap.detached_repository, self.workspace, target)
+        except snap.SnapshotRefused as exc:
+            await asyncio.to_thread(_remove_copy, target)
+            raise FlowStopped("flow.snapshot_unavailable", str(exc), step=step["id"]) from exc
+        return target, await _settled_sync(NoEditsGuard, target)
 
     def _check_confinement_images(self) -> None:
         for step in self.steps:
@@ -2484,16 +2530,27 @@ class FlowRunner:
         except snap.SnapshotRefused as exc:
             raise FlowStopped("flow.snapshot_unavailable", str(exc), step=step["id"]) from exc
         # The same refusal contract as a standalone or sequential reviewer:
-        # every external member's confinement is proven before any launches.
+        # every external member's confinement is proven before any launches. A
+        # member in the opt-in separated tier (#1137) has no image to prove; it
+        # runs on the host against this snapshot instead.
         from garuda.workspace.confined_acp import preflight
 
+        separated = {role for role, plan in plans.items()
+                     if self._separated(plan, no_edits=True)}
         for role, plan in plans.items():
             if plan is not None and plan.kind == "acp":
+                if role in separated:
+                    continue
                 try:
                     await asyncio.to_thread(preflight, target,
                                             Confinement.from_config(plan.harness))
                 except ConfinementRefused as exc:
-                    raise FlowStopped(exc.code, f"{role}: {exc.message}", step=step["id"]) from exc
+                    from garuda.workspace.confined_acp import separated_unsupported
+
+                    why = exc.message
+                    if (plan.harness or {}).get("readonly_without_docker"):
+                        why = separated_unsupported(plan.harness, plan.runtime_id) or why
+                    raise FlowStopped(exc.code, f"{role}: {why}", step=step["id"]) from exc
         _append(self.dir / JOURNAL, {"event": "intent", "index": step["index"],
                                      "step": step["id"], "attempt": attempt, "at": _now()})
         started = (_stamp(), time.monotonic())
@@ -2508,7 +2565,8 @@ class FlowRunner:
             return role, await self.launcher(StepLaunch(
                 flow_session=self.flow_session, step_id=f"{step['id']}:{role}", role=role,
                 role_plan=plans[role], prompt=prompt, workspace=str(target), capability=None,
-                attempt=attempt, no_edits=True, store=self.store, limits=limits))
+                attempt=attempt, no_edits=True, store=self.store, limits=limits,
+                **({"separated": True} if role in separated else {})))
 
         results = await asyncio.gather(*(one(role) for role in members), return_exceptions=True)
         outcomes = []
@@ -2543,7 +2601,8 @@ class FlowRunner:
         for role, outcome in outcomes:
             member = {"role": role, "session_id": outcome.session_id,
                       "success": outcome.success, "outputs": [],
-                      "role_plan": plans[role].record() if plans[role] is not None else None}
+                      "role_plan": plans[role].record() if plans[role] is not None else None,
+                      **({"readonly_tier": "separated"} if role in separated else {})}
             if infra and not outcome.success:
                 cause = await _settled_sync(self._step_cause, outcome)
                 infra = (outcome.liveness is None and outcome.refusal is None
@@ -2590,6 +2649,11 @@ class FlowRunner:
         if stop is None:
             receipt["outputs"] = [o for m in receipt["members"] for o in m["outputs"]]
         receipt["workspace_version_after"] = await self._version_for_flow()
+        if separated:
+            # A separated member ran on the host against this snapshot: it is a
+            # throwaway copy, removed now that both checks are recorded (#1137).
+            receipt["readonly_tier"] = "separated"
+            receipt["copy_removed"] = await asyncio.to_thread(_remove_copy, target)
         receipt["status"] = "done" if stop is None else "stopped"
         if stop is not None:
             receipt["stop"] = _stop_record(stop)
@@ -2769,6 +2833,7 @@ class FlowRunner:
                     "was consulted for the reviewed step")
                 raise FlowStopped("flow.review_not_independent", why, step=terminal["id"])
 
+        tier: dict = {}
         for pair in range(start, rounds + 1):
             for target in (step, terminal):
                 if pair == start and pending == terminal["id"] and target is step:
@@ -2829,15 +2894,18 @@ class FlowRunner:
                     "the reviewer shares an identity with what actually ran or "
                     "was consulted for the reviewed step")
                 raise FlowStopped("flow.review_not_independent", why, step=terminal["id"])
+            # A reviewer in the opt-in separated tier says so (#1137); never "confined".
+            tier = ({"readonly_tier": "separated"}
+                    if receipt.get("readonly_tier") == "separated" else {})
             if parsed.approved:
                 review = {"status": "review_approved", "rounds": pair + 1, "history": history,
-                          "independence": independence}
+                          "independence": independence, **tier}
                 self._review_approvals[step["id"]] = {
                     **review, "candidate": packet["candidate"], "packet_digest": packet["digest"],
                     "coverage": rv.packet_coverage(packet),
                     "policy": dict(spec), "reviewer": {
                         "step": terminal["id"], "session_id": receipt["session_id"],
-                        "attempt": receipt["attempt"]}}
+                        "attempt": receipt["attempt"], **tier}}
                 await self._publish(self.flow_session, {
                     "review": review, "review_approvals": dict(self._review_approvals)})
                 if self.quota_recovery is not None:
@@ -2852,7 +2920,7 @@ class FlowRunner:
             extra = prompting.Findings(findings)
         await self._publish(self.flow_session, {"review": {
             "status": "review_changes_requested", "rounds": rounds + 1, "history": history,
-            "independence": independence}})
+            "independence": independence, **tier}})
         raise FlowStopped("flow.review_changes_requested",
                           f"the reviewer still requests changes after {rounds + 1} rounds",
                           step=terminal["id"])
@@ -3610,6 +3678,10 @@ class FlowRunner:
         capability = lease.delegate(f"{self.flow_session}:{step['id']}:{attempt}")
         started: tuple[str, float] | None = None
         interrupted: StepInterrupted | None = None
+        #: The separated tier's throwaway copy, its guard, and what became of it (#1137).
+        copy = copy_guard = None
+        copy_record: dict | None = None
+        copy_removed: bool | None = None
         try:
             if role in self.prepared_fallbacks:
                 from garuda.agents.fallback_probe import select_owned
@@ -3622,6 +3694,13 @@ class FlowRunner:
                                           self.workspace, lease, no_edits=no_edits, publish=publish)
                 self.prepared_roles[role] = plan
             self._check_confinement_image(step, plan, no_edits=no_edits)
+            if self._separated(plan, no_edits=no_edits):
+                # The opt-in separated tier (#1137): the step runs against a throwaway
+                # copy of the workspace snapshot, never in the workspace, which is
+                # compared afterwards whatever the step's write policy.
+                copy, copy_guard = await self._separated_copy(step, attempt)
+                if guard is None:
+                    guard = await _settled_sync(NoEditsGuard, self.workspace)
             if review_admission is not None:
                 await review_admission(plan)
             if self.quota_recovery is not None:
@@ -3639,7 +3718,8 @@ class FlowRunner:
             started = (_stamp(), time.monotonic())
             outcome = await self.launcher(StepLaunch(
                 flow_session=self.flow_session, step_id=step["id"], role=role, role_plan=plan,
-                prompt=prompt, workspace=self.workspace, capability=capability,
+                prompt=prompt, workspace=self.workspace if copy is None else str(copy),
+                capability=capability if copy is None else None,
                 attempt=attempt, no_edits=no_edits, store=self.store,
                 require_owned=self.require_owned, runtime_catalog=self.runtime_catalog,
                 approval_handler=self.approval_handler,
@@ -3657,7 +3737,8 @@ class FlowRunner:
                              else None),
                 limits=limits,
                 turns=await self._turn_spec(step, plan, attempt, long, done, prompt_extra),
-                status_path=self._status_path(step, plan, attempt, limits)))
+                status_path=self._status_path(step, plan, attempt, limits),
+                **({"separated": True} if copy is not None else {})))
         except ConfinementRefused as exc:
             stop = FlowStopped(exc.code, exc.message, step=step["id"])
             # This refusal precedes agent start. Settle the intent so recovery
@@ -3721,6 +3802,14 @@ class FlowRunner:
                 task.uncancel()  # settled here; nothing else is cancelled
         finally:
             lease.revoke(capability)
+            if copy is not None:
+                # The launch is over (finished, failed or refused): the copy's state
+                # is final. Record whether the step changed it, then delete it.
+                try:
+                    copy_record = copy_guard.check().record()
+                except Exception as exc:  # never read as unchanged
+                    copy_record = {"result": "changed", "error": type(exc).__name__}
+                copy_removed = _remove_copy(copy)
         closure = None
         if self.quota_recovery is not None:
             closure = outcome.closure
@@ -3780,11 +3869,22 @@ class FlowRunner:
                                f"step {step['id']} was interrupted (SIGTERM or Ctrl-C) after its "
                                f"worker and every descendant were proved closed; {again}",
                                step=step["id"])
+        if copy is not None:
+            receipt["readonly_tier"] = "separated"
+            receipt["copy_check"] = copy_record
+            receipt["copy_removed"] = copy_removed
         if guard is not None:
             check = await _settled_sync(guard.check)
             receipt["no_edits"] = check.record()
             if not check.unchanged:
                 stop = FlowStopped("flow.no_edits_changed", check.summary(), step=step["id"])
+        if stop is None and copy is not None and (copy_record or {}).get("result") != "unchanged":
+            # A separated step that changed its own copy fails closed like a parallel
+            # member that changed its snapshot: its output is withheld (#1137).
+            stop = FlowStopped("flow.no_edits_changed",
+                               "the separated step changed its throwaway copy of the workspace "
+                               "(the workspace itself is unchanged); its output is withheld",
+                               step=step["id"])
         version_after = await self._version_for_flow()
         receipt["workspace_version_after"] = version_after
         receipt.update(long_step.receipt_fields(outcome.turns))
@@ -3857,6 +3957,15 @@ class FlowRunner:
         if stop is not None:
             raise stop
         return receipt
+
+
+def _remove_copy(path) -> bool:
+    """Delete a separated step's throwaway copy (#1137); whether it is gone."""
+    import shutil
+
+    path = Path(path)
+    shutil.rmtree(path, ignore_errors=True)
+    return not path.exists()
 
 
 def _input_refs(done: list[dict], kind: str, source: str | None,

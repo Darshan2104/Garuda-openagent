@@ -926,6 +926,7 @@ async def run_acp_task(
     approvals_allow=(),
     consult_unattached=(),
     approvals_allow_kinds=(),
+    separated: bool = False,
 ) -> dict[str, Any]:
     """Run one task on an ACP runtime under the same invariants as native.
 
@@ -990,6 +991,17 @@ async def run_acp_task(
     caller attaches no ``consult_host``: the grant is inert, so the session records
     ``consult_exposure`` (``consult.transport_unsupported``) once, after start, and prints
     nothing; the flow CLI reports it from the step session. It never enables consulting.
+
+    ``separated`` (flow steps only, #1137) runs a readonly role on the host instead of
+    in Docker, for a harness whose user ``garuda.yaml`` opted in with
+    ``readonly_without_docker: copy`` and configures no image
+    (:func:`garuda.workspace.confined_acp.readonly_tier`). The caller passes a
+    throwaway copy as ``workspace``; the harness runs in its read-only mode, which
+    must be confirmed, with every ask denied; on Claude Code ``session/new`` also asks
+    the adapter to remove its write and shell tools
+    (:func:`~garuda.workspace.confined_acp.separated_session_meta`). The session
+    records ``readonly_tier`` (``kind: separated`` and the confirmed mode), never
+    ``confinement``. Without it nothing changes.
     """
     import time
 
@@ -1020,7 +1032,12 @@ async def run_acp_task(
     permission = acp_permission(role_plan, mode=mode, no_edits=no_edits,
                                 ceiling=permission_ceiling, requested=permission)
     readonly = permission == "readonly"
-    # Readonly ACP runs use the adapter in the confinement image.
+    if separated and (not readonly or role_plan is None or owned_container is not None
+                      or owned_docker is not None or admitted_runtime is not None
+                      or consult_host is not None):
+        raise ValueError("a separated run is a readonly role's flow step on the host only")
+    # Readonly ACP runs use the adapter in the confinement image (or, opted in, the
+    # separated tier on the host).
     confinement = None
     if owned_container is not None or owned_docker is not None:
         import re
@@ -1033,7 +1050,7 @@ async def run_acp_task(
                 or re.fullmatch(r"[0-9a-f]{64}", owned_container) is None
                 or role_plan is None or role_plan.kind != "acp" or role_plan.permissions != "readonly"):
             raise ValueError("owned confinement requires the parent's role control and readonly role")
-    if readonly:
+    if readonly and not separated:
         from garuda.acp.catalog import DiscoveredRuntime
         from garuda.runtime.protocol import RuntimeKind
         from garuda.workspace.confined_acp import ConfinementRefused, required_confinement
@@ -1059,6 +1076,18 @@ async def run_acp_task(
         record = DiscoveredRuntime(runtime_id=runtime_id, kind="acp", available=True,
                                    executable=admitted_runtime["executable"], version=admitted_runtime["version"])
     else:
+        if separated:
+            from garuda.workspace.confined_acp import (
+                ConfinementRefused,
+                readonly_tier,
+                separated_unsupported,
+            )
+
+            if readonly_tier(role_plan.harness, runtime_id) != "separated":
+                raise ConfinementRefused(
+                    separated_unsupported(role_plan.harness, runtime_id)
+                    or "the separated read-only tier needs readonly_without_docker: copy "
+                       "and no confinement image in your user garuda.yaml")
         manifest, record = acp_launch_target(catalog, runtime_id)
     option_plan = role_plan
     if option_plan is None:
@@ -1071,7 +1100,7 @@ async def run_acp_task(
     # every harness (#700, #732).
     try:
         required = required_authority(option_plan, ceiling=permission)
-        if readonly:
+        if confinement is not None:
             check_provable(option_plan)
         else:
             options = acp_options(option_plan, adapter_version, ceiling=permission)
@@ -1156,6 +1185,18 @@ async def run_acp_task(
         if confinement is not None:
             store.update_meta(session_id, {"confinement": {
                 "kind": "docker", "image": confinement.image, "source": "read-only"}})
+        separated_meta = separated_tier = None
+        if separated:
+            # Separation, not confinement: never recorded as `confinement` (#1137).
+            # The mode is added once the agent has confirmed it; the tools are the
+            # ones asked to be removed (the adapter does not echo the request).
+            from garuda.workspace.confined_acp import SEPARATED_DISALLOWED_TOOLS, separated_session_meta
+
+            separated_meta = separated_session_meta(runtime_id)
+            separated_tier = {"kind": "separated", "method": "copy",
+                              **({"disallowed_tools": list(SEPARATED_DISALLOWED_TOOLS[runtime_id])}
+                                 if separated_meta is not None else {})}
+            store.update_meta(session_id, {"readonly_tier": separated_tier})
         if resume_plan is not None:
             store.update_meta(session_id, resume_plan.record())
         if attached is not None:
@@ -1245,6 +1286,7 @@ async def run_acp_task(
                 persist_dir=str(store.session_dir(session_id)),
                 agent_definition=definition,
                 **({"extra_env": {"CODEX_PATH": codex_executable}} if codex_executable else {}),
+                **({"session_meta": separated_meta} if separated_meta is not None else {}),
             )
 
         runtime = make_runtime()
@@ -1321,7 +1363,7 @@ async def run_acp_task(
         # What the agent offered, before any of it is applied: a run refused while its
         # role is applied still shows the options and modes on offer (#691).
         _record_negotiated(store, session_id, runtime)
-        if readonly:
+        if confinement is not None:
             # The image's adapter version comes from its own handshake.
             adapter_version = runtime.reported_adapter_version
             options = acp_options(option_plan, adapter_version, ceiling=permission)
@@ -1330,10 +1372,15 @@ async def run_acp_task(
         if role_plan is None and applied:
             store.update_meta(session_id, {"acp_options": applied})
         # Whatever was set, the agent must now report a mode the run allows.
-        # A readonly run is always confined: the read-only mount stops writes.
+        # A confined readonly run: the read-only mount stops writes. A separated
+        # one is not confined, so its mode itself must be one known to be readonly.
         effective_mode = runtime.confirm_mode(required, permission=permission,
-                                              confined=readonly)
+                                              confined=confinement is not None)
         store.update_meta(session_id, {"acp_mode": effective_mode})
+        if separated:
+            # The mode the agent actually confirmed, not the one asked for (#1137).
+            store.update_meta(session_id, {"readonly_tier": {
+                **separated_tier, "mode": (effective_mode or {}).get("mode")}})
         if role_plan is not None:
             store.update_meta(session_id, {"role": role_plan.record(
                 adapter={"runtime_id": manifest.runtime_id,
@@ -1407,7 +1454,8 @@ async def run_acp_task(
                     confined=confinement is not None),
                 configure=lambda fresh: _configure_rotated(
                     store, session_id, fresh, options, adapter_version, required,
-                    permission, readonly),
+                    permission, confinement is not None,
+                    separated_tier=separated_tier),
                 first_message=lambda text: prompt_with(attached, with_instructions(role_plan, text)),
                 emit=show)
         show(events)
@@ -1574,12 +1622,15 @@ def _turn_context(events) -> tuple[int | None, int | None]:
 
 
 async def _configure_rotated(store, session_id, runtime, options, adapter_version, required,
-                             permission, readonly) -> None:
+                             permission, confined, *, separated_tier=None) -> None:
     """A rotated harness session gets the role's options and mode check again."""
     _record_negotiated(store, session_id, runtime)
     await runtime.set_config_options(options, adapter_version=adapter_version)
-    store.update_meta(session_id, {"acp_mode": runtime.confirm_mode(
-        required, permission=permission, confined=readonly)})
+    mode = runtime.confirm_mode(required, permission=permission, confined=confined)
+    store.update_meta(session_id, {"acp_mode": mode})
+    if separated_tier is not None:  # the rotated session's confirmed mode (#1137)
+        store.update_meta(session_id, {"readonly_tier": {
+            **separated_tier, "mode": (mode or {}).get("mode")}})
 
 
 async def _turn_loop(after_turn, runtime, info, one_turn, first_prompt, *, swap, make_runtime,

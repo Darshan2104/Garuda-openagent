@@ -30,6 +30,13 @@ REGISTRY: dict[str, str] = {
                               "`flows.keep_awake` off.",
     "harness.path_differs_from_pin": "Nothing to do for flows, which launch the pinned {version}; "
                                       "remove or upgrade the PATH copy if other tools should agree.",
+    "readonly.separated": "Nothing to do; read-only flow steps on {harness} run on a throwaway "
+                          "copy, not confined. Configure harnesses.{harness}.confinement.image "
+                          "for Docker confinement.",
+    "readonly.docker": "Nothing to do; harnesses.{harness}.readonly_without_docker has no effect "
+                       "while a confinement image is configured.",
+    "readonly.separated_unsupported": "Configure harnesses.{harness}.confinement.image; "
+                                      "{harness} cannot use readonly_without_docker.",
     "harness.unpinned": "Optional: pin a version with `garuda runtime install {runtime} VERSION`.",
     "tree_cleanup.survivor": "Pid {pid} outlived `runtime.tree_cleanup` for session {session}; "
                              "check what it is (`ps -p {pid}`) and stop it if it is yours.",

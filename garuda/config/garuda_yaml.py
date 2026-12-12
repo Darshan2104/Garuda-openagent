@@ -49,7 +49,8 @@ CLI request:
 - ``harnesses``, ``sessions.keep_days``, ``fallback`` chains, ``consult``
   grants and a role's ``approvals.allow`` patterns (#861) are **user-only**: a
   project may keep a subset or remove them, never add
-  (``config.project_widening``);
+  (``config.project_widening``); so is ``harnesses.<name>.readonly_without_docker``
+  (the opt-in separated read-only tier, #1137);
 - a legacy settings key in a ``garuda.yaml``, a user ``max_parallel`` that
   disagrees with the legacy ``capacity`` setting (a project value may lower
   it), or a CLI runtime or model
@@ -228,10 +229,14 @@ def _confinement(value, path) -> dict:
 def _harness(value, path) -> dict:
     # An empty entry (``claude:``) means no options; any other non-mapping refuses.
     data = _mapping({} if value is None else value, path, ("allowed_models", "max_parallel", "confinement",
-                                        "handshake_timeout_sec"))
+                                        "handshake_timeout_sec", "readonly_without_docker"))
     out: dict[str, Any] = {}
     if "confinement" in data:
         out["confinement"] = _confinement(data["confinement"], f"{path}.confinement")
+    if "readonly_without_docker" in data:
+        # The opt-in separated tier for read-only steps without an image (#1137).
+        out["readonly_without_docker"] = _choice(data["readonly_without_docker"],
+                                                 f"{path}.readonly_without_docker", ("copy",))
     if "allowed_models" in data:
         out["allowed_models"] = _strs(data["allowed_models"], f"{path}.allowed_models")
     if "max_parallel" in data:
@@ -1162,6 +1167,9 @@ def _narrow_harnesses(user: dict, project: dict, capacity: dict | None = None) -
             base["max_parallel"] = min(spec["max_parallel"], ceiling)
         if "confinement" in spec:
             _fail(f"{path}.confinement", "confinement is user-only",
+                  code="config.project_widening")
+        if "readonly_without_docker" in spec:
+            _fail(f"{path}.readonly_without_docker", "the separated read-only tier is user-only",
                   code="config.project_widening")
         if "handshake_timeout_sec" in spec:
             _fail(f"{path}.handshake_timeout_sec", "the ACP startup deadline is user-only",

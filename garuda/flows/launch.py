@@ -128,6 +128,7 @@ async def _acp(launch: StepLaunch) -> StepResult:
                 **({"approvals_allow_kinds": tuple(launch.approve_kinds)}
                    if launch.approve_kinds else {}),
                 **consult_grant(plan),
+                **({"separated": True} if launch.separated else {}),
             )
     except RecoveryWaiting as exc:
         return StepResult(session_id, False, "", error=_redacted(exc), quota_wait=True,
