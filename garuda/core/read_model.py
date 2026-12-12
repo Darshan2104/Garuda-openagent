@@ -112,7 +112,58 @@ def _ran(role_plan) -> dict:
 
 
 def reported_model(meta: dict) -> str | None:
-    """The model an ACP agent reported running a session with (#752), or ``None``.
+    """The model an ACP agent reported running a session with (#752, #1149), or ``None``.
+
+    The model its last ACP usage update named (:func:`usage_model`), which is the
+    one that actually ran; a harness may run a different model than the one asked
+    for (Claude Code swaps ``haiku`` for sonnet in plan mode). An agent that sent
+    no model in a usage update falls back to :func:`requested_model`.
+    """
+    return usage_model(meta) or requested_model(meta)
+
+
+def usage_model(meta: dict) -> str | None:
+    """The last model an ACP usage update named, per ``usage_summary`` segment (#1149)."""
+    summary = meta.get("usage_summary") if isinstance(meta, dict) else None
+    rows = summary.get("segments") if isinstance(summary, dict) else None
+    found = None
+    for row in rows if isinstance(rows, list) else []:
+        if isinstance(row, dict) and isinstance(row.get("model"), str) and row["model"]:
+            found = row["model"][:200]
+    return found
+
+
+def _applied_model(meta: dict) -> str | None:
+    role = meta.get("role") if isinstance(meta.get("role"), dict) else {}
+    for applied in (role.get("acp_options"), meta.get("acp_options")):
+        if isinstance(applied, dict) and isinstance(applied.get("model"), str) and applied["model"]:
+            return applied["model"][:200]
+    return None
+
+
+def model_mismatch(meta: dict) -> dict | None:
+    """``{"requested", "reported"}`` when the harness ran another model than Garuda set (#1149).
+
+    Only a model Garuda set (an applied ``acp_options`` model) is compared, and only
+    against a model a usage update named; names are compared with
+    :func:`garuda.flows.review.same_model`, so an alias of the model that ran is no
+    mismatch. ``None`` otherwise; never raises.
+    """
+    if not isinstance(meta, dict):
+        return None
+    try:
+        requested, ran = _applied_model(meta), usage_model(meta)
+        if not requested or not ran:
+            return None
+        from garuda.flows.review import same_model
+
+        return None if same_model(requested, ran) else {"requested": requested, "reported": ran}
+    except Exception:
+        return None
+
+
+def requested_model(meta: dict) -> str | None:
+    """The model a session asked for and the agent confirmed selecting (#752), or ``None``.
 
     A model Garuda set is the one the agent confirmed selecting (the applied
     ``acp_options``); otherwise the ``model`` option's current value the agent
@@ -120,10 +171,8 @@ def reported_model(meta: dict) -> str | None:
     """
     if not isinstance(meta, dict):
         return None
-    role = meta.get("role") if isinstance(meta.get("role"), dict) else {}
-    for applied in (role.get("acp_options"), meta.get("acp_options")):
-        if isinstance(applied, dict) and isinstance(applied.get("model"), str) and applied["model"]:
-            return applied["model"][:200]
+    if (applied := _applied_model(meta)) is not None:
+        return applied
     acp = meta.get("acp_session")
     options = acp.get("config_options") if isinstance(acp, dict) else None
     for option in options if isinstance(options, list) else []:
@@ -953,7 +1002,11 @@ def session_row(store, meta: dict, *, queue_index: dict | None = None, liveness=
         "model": meta.get("model"),
         # What the agent reported running, beside ``model`` (``acp:<harness>`` for an
         # ACP session); ``None`` for a native session or an agent that did not say (#752).
+        # The model a usage update named when there is one (#1149), beside the model
+        # asked for; ``model_mismatch`` is set when the two name different models.
         "reported_model": reported_model(meta),
+        "requested_model": requested_model(meta),
+        "model_mismatch": model_mismatch(meta),
         "runtime": runtime or ("flow" if meta.get("kind") == "flow" else "native"),
         "role": meta.get("role"),
         "status": meta.get("status"),

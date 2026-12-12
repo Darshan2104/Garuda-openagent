@@ -3687,8 +3687,27 @@ async def run_acp_command(args, task: str, catalog) -> int:
 
     if (denied := approval_summary_line(summary.get("approvals"))) is not None:
         print(f"[garuda] warning: {denied}", file=summary_output)
+    if (ran := _model_mismatch_line(getattr(args, "_store", None), summary.get("session_id"),
+                                    args.runtime)) is not None:
+        print(f"[garuda] warning: {ran}", file=summary_output)
     _accept_session(args, summary.get("session_id"))
     return 0 if summary["status"] == "completed" else 1
+
+
+def _model_mismatch_line(store, session_id, runtime_id) -> str | None:
+    """``<harness> ran <model>, not the requested <model>`` when they differ (#1149)."""
+    from garuda.core.read_model import model_mismatch
+    from garuda.core.sessions import SessionStore
+
+    try:
+        found = model_mismatch((store or SessionStore()).load_meta(session_id))
+    except Exception:
+        return None
+    if not found:
+        return None
+    return (f"{_one_line(runtime_id, 60) or 'the harness'} ran "
+            f"{_one_line(found['reported'], 200)}, not the requested "
+            f"{_one_line(found['requested'], 200)}")
 
 
 async def run_task(args) -> int:
