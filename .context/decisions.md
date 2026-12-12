@@ -6863,3 +6863,824 @@ sessions are never confined). A role with an unconfined use needs its host CLI
 (`harness.cli_missing` otherwise); one with a confined use needs the image and
 Docker (`workspace.readonly_unenforced` otherwise); a role with both needs both.
 A role with no step use (a role run, a reviewer) keeps the earlier single check.
+
+## 2026-12-11 — Price keys match the full model id or a path suffix, not a substring
+
+#1008. The pricing snapshot and `GARUDA_TOKEN_PRICES` matched keys as
+substrings, so a variant (`gemini-2.5-flash-lite`, `o4-mini-deep-research`,
+`gpt-4o-mini-realtime-preview`) was priced at its base model's rates.
+`pricing.match_price_key` now accepts a key only when it equals the model id or
+the id ends with `/` + key (longest key wins), and both tables use it. No
+date/version suffix is accepted: a dated id such as `gpt-4o-mini-2024-07-18`
+falls through to litellm's bundled table or gets no figure, which is preferred
+to a wrong one. Family-wide override keys (`minimax`) no longer match.
+
+## 2026-12-11: A `null` collection budget in a profile or project overlay inherits the global value (#1009)
+
+`narrow_collection_policy` treats an overlay budget key set to `null` the same
+as an absent key: the value from the policy being narrowed stays. Before this,
+`null` skipped the ceiling comparison and replaced the global
+`max_cost_usd_per_run` or `max_total_tokens_per_run`, so a workspace
+`.agent/settings.yaml` could make a run's collection budget unlimited. We chose
+inherit over refusing with `ConfigError` because `null` reads as "not set" in
+YAML, and inheriting can only keep the user's ceiling, never widen it. A `null`
+where the global value is itself unset stays unset. The same rule covers the
+always-numeric budget fields, which used to be refused as "must be positive"
+and now inherit too.
+
+## 2026-12-11: forced compaction keeps the summary its condenser wrote (#1010)
+
+`ContextManager.force_compact` still always runs the recent-window fallback after
+the configured condenser, but when the condenser wrote a new summary, that summary
+and the inherited compaction summaries it carried are re-inserted after the task,
+ahead of the halved recent window. Before, the window pass discarded the summary the
+run had just paid for. A prune-only pass is unchanged, `RecentWindowCondenser`
+itself is unchanged, and `last_compaction["action"]` still reports `window`.
+
+## 2026-12-11: A project consult limit compares against the user's value or the default (#1011)
+
+`resolve` took the first `consults:` value from any layer, so a project file
+(which needs no trust for `consults`) could raise limits above the built-in
+defaults when the user set none. A project value is now kept only when it is
+below the user's value, else below `garuda.consult.limits.DEFAULTS`; a higher
+value is ignored rather than refused, as the configuration reference already
+promised and as `approvals.park_timeout_sec` does. The user file may still
+raise any limit up to the schema maximum.
+
+## 2026-12-11: the permission engine refuses malformed screened arguments (#1013)
+
+`PermissionEngine.decide` and `decide_acceptance` run before a tool validates
+its own arguments, and a model-sent non-string `command`/`cwd`/`path` or a NUL
+byte used to raise out of the screen and end the run. The engine now checks
+those arguments first and returns DENY with a reason naming the argument, in
+every mode (fail closed; `auto`/`yolo` crashed too, and such a call cannot run).
+`null` `command`/`cwd` keep meaning absent; a present `path: null` is refused.
+Search-tool arguments keep their `str()` cast and only a NUL is refused.
+`path_forms` is total: a path `realpath` cannot resolve keeps its lexical
+absolute form, so deny rules still match it. No catch-all was added around
+`ToolRunner._authorize`.
+
+## 2026-12-11: a bash launch is any unquoted single `&`, not only a trailing one (#1014)
+
+`side_effects.is_backgrounding` — the one gate for launch instrumentation, the
+side-effect sweep and the action memo's `untracked_writer` (which the repeat
+guard's `volatile` check and collection's `background_writer` read) — now walks
+the command with `shell_syntax.scan_shell` and counts any `&` outside quotes,
+escapes and comments that is not part of `&&`, `&>`, `>&`, `<&`, `|&` or a `case`
+terminator. Heredoc bodies are blanked first, both for this check and for the
+#1015 pattern lexer, so writing a script with `cat <<EOF` neither counts as a
+launch nor gives the name sweep a pattern for a process the run never started.
+The detacher/daemoniser checks are unchanged. Known limits, both lexical: an
+unquoted `&` in `$((a & b))` counts (errs toward instrumenting; the group handle
+is exact), and a shell fed a heredoc (`bash <<EOF … & … EOF`) is not seen as a
+launch, as before. With several `&` launches in one command the name fallback
+covers only the last; the others share the launching shell's process group,
+which is the primary handle.
+
+## 2026-12-11: the sweep's fallback pattern is the literal argv prefix
+
+For a launch that leaves its process group (`setsid`, `nohup`, a daemoniser),
+`process_pattern` is the sweep's only handle. It used to join the program with
+its first non-flag argument, so `python3 -m http.server 8000` became
+`python3 http.server`, which no argv contains (#1015). The pattern is now every
+literal word of the command left running, flags included, from the program
+basename up to the first redirection, pipe or shell-expanded word. Words are
+split quote-aware and escaped for POSIX ERE only. `re.escape` was not used,
+because it also escapes space and `-`, which ERE (what `pgrep` uses) leaves
+undefined. The whole prefix is used, not just the first operand, so that
+`http.server 8000` does not also match an unrelated server on another port. A
+launch that no probe ever saw is rendered "not found", not "already stopped",
+because a pattern that cannot match looks the same as an exited process.
+The launch is the last command sent to the background with `&` (commands end
+at `;`, `&&`, `||`, `&` and an unquoted newline), so a foreground command after
+it (`... & echo started`) is never taken for the server. Reports
+(`processes_killed`, `processes_surviving`, the transcript) show the launch's
+command words (`process_label`, shell-quoted), never the escaped pattern; the
+escaped form is only ever handed to `pgrep`.
+
+## 2026-12-11: Path rules screen values attached to options and keys (#1016)
+
+`command_path_tokens` keeps skipping flag tokens but now also yields attached
+values as extra candidates: the text after every `=` in a token (`--file=PATH`,
+`if=PATH`, `--mount=type=bind,source=PATH` tails) and, for a single-dash token,
+each suffix after a leading run of option letters (`-aPATH`, `-rfPATH`). The
+suffixes start after the first option letter so `-name` does not yield `name`.
+Extra candidates only make deny and ask rules stricter, and the screen stays a
+guardrail, not a shell parser: comma- or colon-separated value lists and expanded
+wildcards or variables are still not screened.
+Attached tails longer than PATH_MAX (4096) or with a component longer than
+NAME_MAX (255) are dropped: no OS opens such a path, and keeping them made a
+long `=`- or letter-heavy token cost quadratic time and memory.
+
+## 2026-12-11: the end of background work re-arms the repeat guard (#1017)
+
+`RepeatFailureGuard` keeps counting identical failures while live background
+work or the detached-launch window suspends blocking, but it treats the end of
+that suspension as a workspace change: the first `check` or `observe` that sees
+it re-arms every recorded failure, resets the blocked count and cancels a
+pending stop, exactly as a successful mutating call does. Counts are kept
+rather than skipped, so a call that fails identically again after the re-arm is
+blocked on the next attempt; the bound is one extra attempt per suspension
+episode. While suspended, a call that is not itself time-dependent gets its own
+steer note: it is not refused for now, the model should wait once with
+`task_output`, and after the work ends one attempt is left before refusal. It
+does not reuse the poll note, which says the call is never refused.
+
+## 2026-12-11: code-cell nested calls get memo hits verbatim (#1018)
+
+A `tool()` call from inside a `code_cell` still goes through the action memo, but
+`ActionMemo.lookup_result(..., annotate=False)` returns the cached body as-is: no
+`[unchanged]` pointer, no `[cached]` note, no context probe. A program cannot look
+"above" and has no way to tell harness prose from tool output (`is_error` is false).
+Counts, hits and invalidation are unchanged, and a nested hit never becomes the
+entry's live copy, since it never enters the transcript. The model-facing memo
+behaviour is unchanged.
+
+## 2026-12-11: `buffer_list` is never answered from the action memo (#1019)
+
+Oversized results of read-only tools, the completion gate's feedback and
+archived context are spilled to new buffers without passing through the memo,
+so a memoized `buffer_list` hid buffers created after it first ran. It is now
+outside `CACHEABLE_TOOLS` and always executes (a cheap local call). It stays in
+`NON_MUTATING_TOOLS`, so running it does not invalidate cached reads. The
+id-keyed buffer reads (`buffer_grep`, `buffer_slice`, `buffer_query`) keep their
+cache, since a buffer's stored content never changes. Invalidating the memo on
+every `buffer.store` was rejected: it needs wiring at each store site.
+
+## 2026-12-11: zombie-only process groups count as finished background tasks (#1020)
+
+In a container whose PID 1 does not reap, the orphaned capture owner of a
+`bash_background` task stays a zombie, `killpg(pid, 0)` keeps succeeding, and
+the task read as running forever. The probe now scans `/proc` when `killpg`
+succeeds and treats the group as gone only when it is visible and every member
+is `Z`/`X` on two consecutive scans; the completion receipt then yields
+`EXITED`. The receipt alone is never trusted (a group mate with redirected
+output may still run), and any ambiguity (no procfs, unreadable entry, no
+visible member) keeps `RUNNING`. Owned `docker` and `remote` containers also
+start with `--init` so orphans are reaped.
+
+## 2026-12-11: local exec returns on shell exit, not pipe EOF (#1021)
+
+`LocalEnvironment.execute` waited on `Process.wait()`, which also waits for the
+pipes to reach EOF, so `cmd &` without a redirect blocked to the timeout and then
+killed the background process it had just started. It now polls the shell's
+`returncode` beside `wait()`, drains both pipes under one shared 5 s bound (the
+existing `_PIPE_DRAIN_TIMEOUT`, not a shorter one for this path) into sinks that
+keep partial output, and does not kill the group after a clean shell exit; the
+launch record and pre-completion sweep own surviving processes. The parent keeps
+the read ends open after returning, as it already did after a drain timeout.
+
+## 2026-12-11: persistent-shell commands cannot read the control stream (#1022)
+
+The persistent shell's stdin is Garuda's control channel, so a command that
+read stdin (`tee`, `cat`, `read`) swallowed the end marker and every later
+command. Each command is now `eval`'d as one shell-quoted word with stdin at
+`/dev/null` (state still persists; a malformed command is a contained syntax
+error), and completion is accepted only as a whole `<marker> <int>` line, so
+echoed framing text is output, not completion. This is framing integrity, not a
+sandbox boundary.
+
+## 2026-12-11: consult request ids are validated, not hashed (#1024)
+
+A consult `request_id` names its receipt file (`receipts/<request_id>.json`), so a
+model-supplied `../state` could overwrite files outside the receipts directory.
+`ConsultService.consult` now refuses any id that is not 1-128 letters, digits,
+`.`, `_` or `-` starting with a letter or digit (`consult.invalid`), after
+authorization and before admission, so nothing is reserved or written; this one
+check covers the tool and the ACP broker. `_write_receipt` repeats the check as
+defence in depth. The file name stays `<request_id>.json` rather than a digest:
+validation already confines it, and existing receipts and tests use the id as the
+name.
+
+## 2026-12-11: a malformed hook guard refuses the run (#1025)
+
+A wrong-shaped `hooks:` section used to raise mid-load, and
+`build_hook_registry` logged it and carried on, so guards after the bad entry
+were dropped and the tool calls they blocked ran. The file is now parsed and
+checked before anything is registered. A malformed `hooks` mapping,
+`before_tool` list or guard entry (non-mapping, missing or non-string
+`command`, non-string `match`) raises `HookConfigError` (a `ConfigError`)
+naming the file and entry, and `run`, `chat` and `recipe run` refuse to start.
+Malformed `after_tool` and session entries cannot block, so they are skipped
+with a warning and the rest of the file still loads. Unparseable or unreadable
+settings files keep the earlier warn-and-skip behaviour (pinned by the
+reminders tests); a settings document that is not a mapping declares no hooks
+and is ignored with a warning.
+
+## 2026-12-11: an unreadable skill file is skipped and reported, not raised (#1026)
+
+Skills are third-party Markdown, so one `SKILL.md` whose front matter is invalid
+YAML, is not a mapping, or has a non-string `name` used to raise out of skill
+discovery and break `garuda agent check`, `garuda agent prompt` and every run in
+the workspace. `skill_from_text` (`garuda/skills/loader.py`) now refuses such a
+file with `SkillFormatError`. `sources.select` logs a warning naming the file,
+skips it and lists it in `Selection.invalid`, and `garuda agent check` reports
+it as the warning `skill.invalid_frontmatter`. An absent or empty `name` still
+falls back to the directory name. Any other non-string `name` is refused rather
+than coerced, so `123` does not quietly become a skill called `"123"`. A
+non-string `description` is coerced to text. `load_skill` raises
+`SkillFormatError` naming the path (its `-> Skill` contract stays), and
+`discover_skills` skips such a file with the same warning.
+
+## 2026-12-11: legacy profile fields are type-checked like version 1 (#1027)
+
+A legacy profile (no `version:`) used to be translated to version 1 paths
+without the field table check, so a wrong-typed value crashed prompt assembly
+with a traceback, sometimes after `agent check` had reported `agent.ok`.
+`translate_legacy` now runs each value through `spec._check_value` with the
+field it maps to and reports the legacy key (`agent.invalid_value: <file>:
+max_context_tokens: ...`). Leniencies kept on purpose: a null for a
+non-nullable field drops the leaf (the default applies; nullable fields keep
+their null, as migration expects); a single string for `tools`, `skills`,
+`skills_dirs` and `mcp_servers` is a one-item list; an empty `system_prompt`
+is unset. Permission rules stay with `_validate_security_fields`, which knows
+the legacy rule spelling.
+
+## 2026-12-11: approval allow-lists refuse parentheses (#1028)
+
+The allow-list's refused characters were bash metacharacters, but the command
+text reaches whatever shell the harness uses. zsh runs a command from one word
+with `=(cmd)` and the glob qualifier `*(e:'cmd':)`, and fish with `(cmd)`, so
+`python -m pytest =(touch x)` matched `python -m pytest*`. `(` and `)` now join
+`FORBIDDEN`, without quote parsing: quoted parentheses (`-k "a and (b or c)"`,
+node ids like `t[a(b)]`) are denied too, and a pattern holding one is a config
+error. A leading `=` (zsh path lookup), braces and brackets were left allowed:
+they expand to words or file names without running a command, and refusing `[`
+would deny ordinary pytest node ids. Removing `zsh` from `SHELLS` would not help,
+since a plain string command reaches the same shell.
+
+## 2026-12-11: an ACP exit is read from the exit status, not pipe closure (#1029)
+
+A harness that exits while a process it started still holds its stderr used to
+leave calls and turns waiting forever: the exit error waited for stderr EOF
+without a bound, and the stdout-EOF path used asyncio's `process.wait()`, which
+also waits for the pipes. The client now decides "exited" from the child's exit
+status, and waits for stderr after an exit for at most `PIPE_DRAIN_TIMEOUT`
+(or the call's own shorter deadline). The reported stderr tail may then be
+incomplete; `close()` still reaps the leftover child through the process group.
+
+## 2026-12-11: ACP incomplete frames have their own signal (#1030)
+
+`decode_frame` used a bare `ValueError` to mean "no complete line yet", and
+`json.loads` also raises a plain `ValueError` (an integer past Python's
+4300-digit limit), so one such line wedged the client and server readers. The
+incomplete case now raises `AcpIncompleteFrame` (a `ValueError` subclass, so
+older `except ValueError` callers keep working), and readers catch only that.
+Any failure to decode a complete line, including `ValueError` and
+`RecursionError`, is an `AcpProtocolError`: the client fails pending calls and
+`garuda.acp.server` exits 2 at once (fail closed).
+
+## 2026-12-11: ACP cancel() and close() are bounded when the harness stops reading stdin (#1031)
+
+`AcpRuntime.cancel()` used to await `session/cancel` with no bound. With a
+large prompt still queued in the harness's stdin, the drain never finished, so
+`cancel()` and `close()` (which cancels a running turn first) hung with the
+child alive. `cancel()` now sends the notice through the 2 s bounded
+`_notify_cancel()`, as the deadline, silence and task-cancellation paths do.
+When the notice is not delivered during a running turn, `cancel()` reaps the
+process group itself: the in-flight prompt is stuck writing to stdin, so
+failing its pending call cannot end it, but closing the pipe does. Answering
+open permission requests on cancel is bounded the same way. A `session/prompt`
+whose write breaks after the caller cancelled it raises the cancellation, so
+the turn ends `cancelled`/CLOSED rather than FAILED.
+
+## 2026-12-11: artifact text that is not valid Unicode is a malformed block (#1032)
+
+A block with a lone surrogate made `artifacts.store` raise `UnicodeEncodeError`
+after the attempt's intent was journalled, so the flow ended `interrupted` and
+resume quarantined it. `store` now refuses such text with `ArtifactError`
+(`flow.artifact_malformed`, already retryable and resumable), so every caller
+(plain, reviewed and parallel member steps) settles it as a stop with a
+receipt, and `long_step.output_problem` reports it so an ACP step's repair turn
+asks for the block again. The check is not in `extract`: the delegate step
+relies on `extract` succeeding and keeps its own stop codes for such text.
+
+## 2026-12-11: rollback saves an ignored file the checkpoint replaces (#1033)
+
+`flow rollback` left ignored files out of its "before" checkpoint, so a file
+the target checkpoint holds but a later `.gitignore` ignores was overwritten
+and then deleted by the undo, its content in no checkpoint. Before the switch,
+rollback now lists the ignored files the target would replace (paths it adds,
+files under a directory it makes a file, a file where it needs a directory)
+and force-adds just those to the "before" checkpoint and the scratch index, so
+the undo restores them. Saving was chosen over refusing
+(`flow.rollback_would_overwrite_ignored`): nothing is lost and rollback stays
+usable for `dist/` or `.env` that became ignored. Other ignored files stay out
+of every checkpoint and untouched. This amends "ignored files stay" in the
+2026-11-27 checkpoints entry.
+
+## 2026-12-11: SDK flow async `on_event` is delivered in order and drained before the result (#1034)
+
+`FlowRun` chains each async `on_event` call after the previous one, so events
+arrive one at a time in event order, and a flow that ends awaits every pending
+delivery (`finished` included) before `wait()` / `Flows.run()` return. There is
+no timeout: delivery is the promise, a blocking sync callback already holds the
+flow the same way, and cancelling `wait()` still breaks out. The drain runs only
+on the normal end of a flow; a refusal or a cancelled flow is not held by its
+consumer. A callback that raises is detached; deliveries queued behind it are
+dropped.
+
+## 2026-12-11: cancelling `Flows.start()` cancels the flow it was starting (#1035)
+
+`Flows.start()`, `run()` and `resume()` cancelled before they return (an
+`asyncio.wait_for` timeout, a cancelled handler) cancel the flow task and wait
+for it to settle before re-raising. The caller has no `FlowRun` to cancel it with
+later, so it must not run on. This applies even if admission finished in the same
+loop tick: the flow is then recorded `interrupted`. A `FlowRun` dropped after
+`start()` returned keeps running. The engine now also records a flow session
+cancelled right after `_begin` created it as `interrupted`, not left `running`.
+That window applied equally to `garuda flow run` under SIGTERM.
+
+## 2026-12-11: runtime recover, reclaim and handoff refuse an unreadable session record up front
+
+`garuda runtime recover|reclaim|handoff` load the session's `meta.json` and
+validate it as a unified record before doing anything (#1037). A missing,
+torn or non-record file refuses with one `Error: session.unreadable: ...` line on
+stderr and exit 2, instead of a traceback. The check runs before the command
+rather than as a broad `except` around it, so an OS or lease error raised
+mid-recovery is not mislabelled as an unreadable record. Genuine
+`recovery refused` / `reclaim refused` refusals keep exit 1 but now print on
+stderr, so `runtime recover --json` stdout is only ever the JSON report.
+
+## 2026-12-11: handoff target refusals are typed errors, in the preview and `--confirm` (#1038)
+
+`cmd_handoff_confirm` returned its two target refusals as ordinary output, so the
+CLI exited 0 and JSON-RPC answered `acknowledged: true` for a handoff that never
+happened; the preview never checked the target at all. Both now go through
+`_require_external_target`: `native` raises `HandoffRefused`
+(`runtime.handoff_native_target`), an unknown or disabled id raises the
+registry's `RegistryError`, and a resolved non-ACP runtime raises
+`runtime.handoff_not_external`. The CLI exits 2 with the reason on stderr; the
+server returns an error with `data.code`. The preview resolves the target
+through the configured catalog (the `--workspace` given, else the session's
+absolute workspace, else `.`) but does not discover the executable; a missing
+binary is still refused by `--confirm` before anything moves.
+
+## 2026-12-11: `config migrate` reads settings.yaml strictly; the lenient loader warns once
+
+`garuda config migrate` now reads `settings.yaml` with the strict
+`load_trusted_runtime_settings` loader, so an unparseable or non-mapping file
+(or `runtimes` that is not a list) is a `config.invalid` refusal with exit 2
+and nothing written, instead of migrating from an empty mapping. `garuda init`
+refuses the same file like `garuda run` (`runtime selection refused`, exit 2).
+The lenient `agent_home._load_global_settings` still returns defaults for
+read-only consumers, but logs one line per process per file (no traceback),
+pointing at `garuda doctor`; it no longer repeats a traceback per consumer.
+
+## 2026-12-11: flow notifications are global-only, claimed before sending, identifiers only (#1048)
+
+`notify` (a command and/or a webhook) is read only from the global
+`settings.yaml`, refused in `garuda.yaml` (`LEGACY_KEYS`) and ignored in a
+project settings file, so a repository cannot point notifications elsewhere.
+The read is plain, outside `config_sources` capture, so a checked flow's
+recorded configuration is the same with notify on or off. Each event is
+claimed by exclusively creating `<flow>/flow/notify/<event>--<digest>.json`
+before delivery, keyed by flow, event, step, attempt, stop code (approval id for
+a parked approval) and the number of launched attempts, so a resume or restart
+that republishes the same state sends nothing: at most once, a failed delivery
+is recorded and not retried. Delivery runs on a non-daemon thread bounded by
+`timeout_sec` per sink and never changes the flow. Payloads carry identifiers
+only (the usage ledger's rule); the webhook URL is a secret and is never
+written to records, payloads or logs. Interrupted flows are sent as
+`flow.stopped` with `flow.interrupted`; "waiting for a person" stops are the
+`WAITING_STOPS` set (today `flow.quota_wait`).
+
+## 2026-12-11: review independence can use the model the harness reported (#1049)
+
+`review.verify_reported_model` (off by default) lets a reviewer whose harness
+reported a model that an attempt of the reviewed step also reported, on the same
+runtime, make the review `not_independent`. "Reported" is the per-segment model
+of the session's `usage_summary` plus `read_model.reported_model`. Unknown never
+matches or blocks. One normalisation rule, `review.same_model` (token-run
+containment), errs toward "same" so a match fails closed and an alias is never a
+`model_mismatch`. The facts live on the review independence record
+(`review.independence.reported`), not the write-once step receipts, and are
+recorded with the flag off; the flag stays out of the packet and its digest.
+
+## 2026-12-11: flows.keep_awake is a global, best-effort sleep inhibitor (#1050)
+
+`flows.keep_awake` (off by default) lives in the global `settings.yaml`, not
+`garuda.yaml` (where `flows` is the map of flow definitions): it is a machine
+preference, and a repository cannot turn it on. It is held at three points
+only: `FlowRunner.run` (every flow run and resume, whatever started it),
+`FlowRunner.rerun_checks` (a resume that re-runs an interrupted check phase),
+and the in-process checked usage-limit wait (its timer needs the machine awake).
+Every public `FlowRunner` coroutine must hold it; a test enforces that. One
+refcounted inhibitor per process (`caffeinate -i -w PID`, or `systemd-inhibit`
+around a pid-watching shell loop), released on every exit path. A missing tool
+or an invalid setting is never a flow failure. It is a convenience, not a
+guarantee: lid close and polkit refusals are not handled. Step time limits use
+the monotonic clock, which does not count sleep, so no limit was changed.
+
+## 2026-12-11: infrastructure waits are a per-flow key, waited out in-process, capped from receipts (#1051)
+
+`flows.<name>.infra_wait: true` (off by default, emitted only when written so
+other flows keep their digest), not a literal `flows.infra_wait`, which would
+name a flow in the named-flows map. With it, a failed session whose recorded
+cause is `AcpExitError`, or `AcpRemoteError` whose detail matches the long
+step's `_TRANSIENT` text, stops with the resumable `flow.infra_wait` (listed in
+`RESUMABLE_CHECKED_STOPS`, not in `RETRYABLE_STOPS`); anything unclear keeps
+today's stop, and quarantine is unchanged. A group or delegate round converts
+only when every failed member failed so (one shared wait). The wait plan is in
+the receipt's `stop.wait` and the cap is derived from the step's trailing
+`flow.infra_wait` receipts, so it survives a restarted process; a capped
+receipt ends the run, so a person's `flow resume` gets a fresh budget. The
+CLI/SDK process waits in-process (`FlowExecutionService._quota_waits`), for
+checked flows only on a settled stop with the closure proof, as for usage
+limits; quota recovery's tick does not continue it. Attempts that waited do not
+count against `retries`. Unchecked review steps publish `flow_continuation`
+with the key on, so the reviewer reruns in the same round on resume.
+
+## 2026-12-11: guarantee tests carry a planted-bug run (#1052)
+
+`tests/planted_bugs.py` (`Fault`, `assert_catches`) runs a guarantee scenario
+healthy, then with a named fault planted through a `pytest.MonkeyPatch` that is
+undone afterwards. The planted run counts as caught only when it fails with an
+`AssertionError` matching the fault's expected text; still passing is a test
+failure, and any other exception propagates. Each run gets a fresh root. No
+fault switch ships in `garuda/` or `garuda/acp/fake_agent.py`. The rule is a
+documented review rule (docs/development/development.md), not a CI check.
+
+## 2026-12-11: sign-off steps are records beside the flow, off by default (#1053)
+
+A `signoff` flow step waits for a person to approve an artifact. The setting is
+`approvals.signoff_steps`, not the issue's example `flows.signoff_steps`:
+`flows` maps user-chosen flow names, so `signoff_steps` would be a flow name.
+It is off by default. A project file may turn it off, never on
+(`config.project_widening`), because a sign-off changes when a flow stops and
+which text reaches a producing step. A flow with a sign-off step is refused at
+load while the setting is off.
+
+The request, the answer and the "note returned" mark are write-once files
+named by step and artifact sha256 under `<flow>/flow/signoffs/`. They are not
+receipts or journal entries, so checked-flow evidence coverage and resume
+checkpoints are unchanged. The checked flow's definition digest still covers
+the step's settings. The gate reads only the answer for the producer's current
+digest, which makes an answer for any other version stale. A rejection note is
+redacted, bounded and fenced as untrusted text. A time limit only ever stops
+the flow. `by` is an unauthenticated label, and a sign-off never counts as a
+review. Deferred: the dashboard inbox and dashboard-started flows,
+workspace-bound artifacts (patch, review, findings), a producer other than the
+step just before it, a live expiry clock, quota recovery and an authenticated
+`by`.
+
+## 2026-12-11 — Flow steps branch on Garuda's own results, behind a global flag (#1054)
+
+A step's `on_result` maps a result to a step id; results are only `done` and
+the stop codes `retries` would retry (`flow.step_failed`, `flow.output_missing`,
+`flow.artifact_malformed`, `flow.artifact_too_large`) of an attempt that
+launched and settled, never anything the agent claims and never a refusal.
+`max_hops` is per routing step (routes taken from it in one flow, 1 to 10);
+load-time validation requires every cycle to pass through a step with it and
+the end to be reachable along `done` results. Targets of non-`done` routes are
+branch steps the main line skips. Every visit is a new attempt through the
+ordinary `_run_step` (two journal entries each); the cursor, hop counts and
+path are the flow-session meta `flow_branch`, published after each decision
+and before the next intent, so resume keeps the counts and decides an attempt
+that settled before its decision was recorded instead of re-running it. The
+flag is `flows.branching` in the user-level `settings.yaml` only (a project
+cannot turn it on); off, `FlowRunner` refuses a flow using `on_result` with
+`flow.branching_disabled` before any session or lease, while `garuda.yaml`
+still parses it. First version refuses branching in checked, owned/dashboard,
+run-parent and quota-recovered runs (`flow.branching_unsupported`), with
+parallel or delegate steps, with `retries` on the routing step, and on reviewed
+steps; routing on a review verdict and a Garuda-run command check step are
+deferred. A route back into a reviewed step runs its whole review loop, so the
+approval is bound to the new candidate.
+
+## 2026-12-11: optional process-tree cleanup at ACP close is a guardrail (#1055)
+
+`runtime.tree_cleanup` in the global `settings.yaml` (off by default) makes
+`AcpProcess.close` walk the harness root's descendants by parent pid, SIGSTOP
+the whole tree (re-reading up to three passes), SIGKILL only the processes
+outside the owned process group, and confirm within two seconds. The owned
+group is frozen too, then resumed with SIGTERM already pending so its existing
+SIGTERM/grace/SIGKILL/verify path is unchanged. Identity is pid plus start time
+(`recovery._process_identity`): a changed identity is never signalled, an
+unreadable one is never signalled nor counted as gone. Survivors do not fail
+the step; they go on the receipt (via the step session's meta) and into an
+owner-only record beside the global settings that `garuda doctor` re-checks.
+It is not platform-gated, and checked-flow closure and crash continuation do
+not read it. If the recorded harness pid now names another process, its group id may be
+foreign, so nothing is signalled (fail closed). Survivor records keep a
+session's earlier survivors that may still run.
+
+## 2026-12-11: managed harness versions are opt-in, flow-admitted and fail closed (#1056)
+
+`harnesses.managed_versions` lives in the global `settings.yaml` only (the
+runtime trust anchor; `garuda.yaml`'s `harnesses:` is keyed by harness id), off
+by default; off, launch resolution is exactly `_resolve_executable`. The pin is
+the store's `<id>/current` file, written only by the explicit user command
+`garuda runtime install` (Garuda's first `npm install`; discovery still never
+installs, and no login is touched). A new flow snapshots every pin into its
+`harness_admission` and a hold file; its launches resolve admitted copy, then
+(only for a harness with no admitted pin) `PATH`. A gone admitted copy refuses;
+nothing else is substituted. Holds end only when the flow completes or its
+session is gone; stopped and paused flows keep theirs. The Codex quota version
+check is unchanged: recording the pinned `codex-cli` path is what keeps it
+passing.
+
+## 2026-12-11: recursive `rm` approval is decided from tokenized argv (#1084)
+
+In `smart` mode a recursive `rm` asks wherever its flag sits (`rm ./build -r`,
+`rm dir1 -rf`, `rm -v dir1 --recursive`), because GNU `rm` permutes options.
+`check_command` now asks when the shared `_rm_invocations` token walk (also used
+by the root/home deny) finds a recursive option before `--`. The check runs at
+ask-pattern precedence, after allow prefixes, so a user's `allow_prefixes` entry
+still wins as documented. The old text pattern stays on as an additive,
+fail-closed fallback for text the walk cannot see (`bash -c 'rm -r x'`), which
+also keeps `rm -- -r` at ask. A flag after an operand inside a nested shell
+string (`bash -c 'rm ./b -r'`) is still not detected.
+
+## 2026-12-11: download-to-interpreter ask rule resolves the pipe target by token (#1085)
+
+`smart` asked for `curl x | sh` only when the bare interpreter name followed the
+pipe, so `| /bin/sh`, `| env sh` and `bash <(curl x)` ran unasked. The rule now
+tokenizes pipelines: once a stage runs curl/wget, any later stage of the same
+pipeline whose command (basename, past `NAME=value` and the wrappers `sudo`,
+`env`, `command`, `exec`, `nohup` with their options) is sh, bash, zsh, dash,
+ksh, fish or python[2|3][.N] asks. An interpreter whose arguments run curl/wget
+through `<(…)`, `$(…)` or backticks asks too, matched on raw text, so
+`python3 s.py "$(curl x)"` asks although the download is data (fail-closed).
+The old regexes stay as a fallback. `eval`, `source`/`.`, `xargs`, `time`,
+`nice` and `busybox sh` are not covered. A guardrail heuristic, not a sandbox.
+
+## 2026-12-11: format-disk deny matches the command word (#1086)
+
+The built-in deny for formatting a disk was the literal `mkfs\.`, so only the
+`mkfs.<type>` spelling was refused and `mkfs -t ext4 /dev/sda`, `/sbin/mkfs` and
+`mke2fs` were allowed in `smart`. The pattern now matches `mkfs` and `mke2fs` as a
+word (not preceded or followed by a word character or `-`; any other neighbour,
+such as `=`, `{`, an operator, a quote or `/`, is a word edge) and keeps the old
+`mkfs.` match anywhere, so it is a strict superset of the previous deny. It sits
+in place at the same deny index. `mkswap` and `wipefs` are a new ask pattern, not a deny: a swap file
+and a listing-only `wipefs` are legitimate. It stays a text match on purpose so
+`bash -c 'mkfs …'` and `xargs mkfs` are caught; the accepted cost is that a
+mention such as `man mkfs` or `echo mkfs` is refused too.
+
+## 2026-12-11: indentation-flexible edits keep per-line endings (#1087)
+
+The indentation-flexible layer of `resolve_edit` used to re-serialize the whole
+file with one "dominant" ending, so a small edit to a mixed-EOL file rewrote
+every line. It now splits the file keeping each line's terminator and splices
+only the matched window. Replacement lines take the first matched line's
+terminator (or the nearest preceding one); the last replacement line keeps the
+last matched line's terminator, including its absence at end of file. The
+ending typed in `new_string` is not honoured, matching the EOL-normalized layer.
+
+## 2026-12-11: edit's line-number-prefix recovery is anchored to the named lines (#1088)
+
+`resolve_edit` used to strip any leading `<digits><TAB>` from `old_string` and
+match the rest anywhere, so a TSV row that did not exist edited a different row
+that held the remaining text. The layer now accepts a paste only when every line
+carries a `read_file`-style prefix (space padding, digits, TAB), the numbers are
+consecutive, and the stripped text starts at the beginning of the file line the
+first number names. It replaces that one occurrence (also under `replace_all`)
+and strips `new_string` only on that match; anything else falls through to the
+later layers or the not-found error. In `multi_edit`, a pasted later edit whose
+numbers were shifted by an earlier edit fails closed and atomically.
+
+## 2026-12-11: one exec-wait helper for every container backend (#1089)
+
+`DockerEnvironment`, `RemoteEnvironment` and (by inheritance)
+`AttachedContainerEnvironment` finish a `bash` exec through
+`garuda/workspace/exec_wait.py:wait_for_exec`, so a timeout reads the same on
+every backend: exit 124, `truncated=True`, a `Command timed out after Ns` note,
+and the output printed before the kill. A 124/137 exit is relabelled a timeout
+only when Garuda's in-container coreutils `timeout` wrapped the command and it
+ran for its whole budget; under the busybox pidfile path only the client
+timeout (after the process-group kill) counts. Remote/attached execs now also
+kill the local client on cancellation, as Docker already did; cancellation does
+not run the in-container group kill.
+
+## 2026-12-11: JSON-RPC `events` cursor is strictly validated (#1090)
+
+`params.cursor` must be an `int` >= 0; absent or `null` means 0. Strings
+(including numeric ones), floats (including `3.0`), bools and negatives are
+refused with `-32602` / `params.invalid` instead of being coerced or clamped.
+Clamping hid a mismatch between the start index used and the returned cursor,
+so a client re-polling with it received events twice. `EventStore.get_since`
+still clamps negatives for its internal callers.
+
+## 2026-12-11: JSON-RPC vets launch-field types; `sessions` skips damaged records (#1091)
+
+`_vet` now refuses a wrong-typed `agents_dir`, `mcp_config`, `docker_host`
+(each a non-empty string or null) or `docker_image` (a non-empty string) with
+`-32602 params.invalid`, before a job is queued. An empty string is refused too,
+not read as "unset"; null is how a request leaves an optional field unset. The
+check runs after the restricted-server override check, so a restricted server
+still answers `serve.launch_override_refused` first. The `sessions` method keeps
+its raw meta rows and adds `unreadable_sessions: {count, ids}`, the shape
+`garuda sessions --json` prints; a damaged record is skipped, never fatal.
+
+## 2026-12-11: a session record with no `session_id` is left out of listings (#1092)
+
+`garuda sessions` showed a `meta.json` of `{}` as a row with a blank ID. Display
+callers of `SessionStore.list_sessions` (those passing `unreadable=`: the CLI,
+JSON-RPC `sessions`, the web lists) now skip a record whose `session_id` is not a
+non-empty string and count it as unreadable. Strict callers (`latest`, recovery)
+are unchanged, so existing records without an id keep their old treatment there.
+`config show --flow NAME --json` prints `{"name", "source", "roles", "flow"}`.
+
+## 2026-12-11: an unusable incremental summary falls back to a compact transcript (#1093)
+
+`summarize_incremental` raises `SummaryUnusable` when the model reply is cut off
+(`finish_reason: length`) or empty, instead of returning the prior state, which
+was `""` on a first compaction and erased the dropped history. The microcompact
+condenser then uses `compact_summary` of the segment, after the earlier notes
+when there are any. The running notes are not advanced on that path: a partial
+or empty reply is never stored as state.
+
+## 2026-12-11: a judged credential is redacted whole, and `-u user:pass` is a credential (#1094)
+
+`redact_text` still judges a `credential` match on the prefix its pattern cuts
+(so every #870 negative and the rejected-match rescan are unchanged), then
+`_credential_end` redacts the rest of an unquoted value: `=` tails (base64
+padding, generated passwords) and `,`/`;` segments that do not start a new
+`key=` pair. A value holding `&` is a query string, so its next `=` is a new
+pair. Only `password`/`passwd`/`passphrase` keys with `:` redact to the end of
+the line (a passphrase); other strong words stay single-token so evidence such as
+`OPENAI_API_KEY: x pytest ...` keeps its command (#483). A `-u`/`--user
+user:pass` flag redacts the part after the first `:` as `basic-auth`; a numeric
+`uid:gid`, a `$` reference and an already-redacted value are left alone. Known
+gaps: a secret containing brackets or quotes, an attached `-uuser:pass`, and a
+weak-word value whose cut prefix is not secret-shaped.
+
+## 2026-12-11: orchestration scalars are type-checked, not coerced (#1095)
+
+`collection.enabled` used `bool()`, so a quoted `"false"` turned collection on;
+it now must be a YAML boolean, and an explicit `null` is refused too (an absent
+key keeps the default or the global value). `collection.profile`, `handoff` and
+`fallback.*` must be strings. A profile/project budget value is type-checked
+before the global-ceiling comparison, so a quoted number is a `ConfigError`, not
+a `TypeError`. `ModelSpec.validate` refuses bools; token counts and
+`max_attempts` are ints, `timeout_sec` a finite positive number (an
+integer-valued float token count such as `1000.0` is now refused), `api_base` a
+non-empty string, and `reasoning_effort` any string — not restricted to the
+four documented efforts, so a provider-specific value in an existing global
+file keeps loading.
+
+## 2026-12-11: identifier validators anchor with `\Z`, not `$` (#1096)
+
+In Python `$` also matches before a final `\n`, so `^[A-Za-z0-9._-]+$` with
+`.match` accepted `abc\n` and `..\n` as session ids and wrote a second session
+directory beside the real one. Regexes that validate an id or file name (session
+refs, static asset names, dashboard route patterns, approval ids and digests,
+ledger tokens, agent and project names, tag session UUIDs, transport test
+nodeids) now end in `\Z`, so the anchor holds at every call site, including
+imports of the pattern. Line parsers that read multi-line text keep `$`.
+
+## 2026-12-11: detachers and daemonisers count only in command position (#1097)
+
+`is_backgrounding` used to search the raw command for `nohup|setsid|disown` and
+daemon names, so `cat nohup.out` or `git commit -m "... nohup ..."` was
+recorded as a launch, swept, and made read caching volatile for the session.
+It now splits the command into shell segments (unquoted operators, comments,
+heredoc bodies and backticks respected) and checks only the command word after
+`VAR=` assignments, compound keywords, leading redirections and non-detaching
+wrappers (`sudo`, `env`, `nice`, `timeout`, ...; value-taking options such as
+`sudo -u www`/`sudo --user www` are skipped). A backslash-newline joins lines,
+and the `&`/`|` of `>&`, `<&`, `>|` does not start a command. `systemctl [opts]
+start` and `service x start` still count. To avoid failing open, the `-c` string
+of `sh`/`bash`/`zsh`/`su`/... and the arguments of `eval` are checked
+recursively. The `&` detection is unchanged.
+Accepted misses (all matched by the old word search): a substitution inside
+double quotes (`echo "$(nohup x)"`); launchers run by a command outside the
+wrapper and shell lists, such as `xargs nohup x` and `find -exec nohup x`; and
+launches in another host or container (`ssh host 'setsid x'`,
+`docker exec c nginx`), which the local sweep could not find or signal anyway.
+
+## 2026-12-11: buffer ids are unique per stored output, not per call id (#1098)
+
+Tool-call ids are passed through from providers and are not unique across turns
+for all of them (per-response numbering such as `call_0`, replayed scripts).
+`buffer_id_for` (in `garuda/core/buffer.py`) keeps `buf_<sha1(call id)[:10]>`
+for the first use and, when the buffer already `holds` that id (in memory or on
+disk, so it also covers resumed sessions), probes `sha1("<id>:1")`,
+`sha1("<id>:2")`, ... until one is free. The tool runner's stubs and the
+condenser's prune-time archives both use it. `ToolOutputBuffer.store` keeps its
+replace-with-rollback semantics; callers that mint ids avoid collisions instead.
+A buffer whose files were removed by retention counts as free again.
+
+## 2026-12-11: `FlowNotResumable` covers every never-resumed flow (#1099)
+
+`Flows.resume` raises `FlowNotResumable` for `flow.already_completed`,
+`flow.stop_not_resumable`, `flow.quarantined` and `flow.interrupted_unsettled`:
+a launched step that never settled is never replayed, so a program following
+the documented `except FlowNotResumable` starts a new flow instead of dying on
+a bare `FlowRefused`. Transient or actionable refusals
+(`flow.resume_quota_wait`, `flow.recovery_required`, `flow.operation_managed`)
+stay plain `FlowRefused`. The one `flow.interrupted_unsettled` that names a
+still-running step process (wait, then resume) keeps that code and type; its
+message says what to do.
+
+## 2026-12-11: library code does not write the worktree choice to the host's terminal (#1100)
+
+`choose_workspace` logged its routine "Session … works in worktree …" notice at
+WARNING. Garuda configures no logging, so in a host that had not configured it
+either (an SDK embedder, and the CLI) Python's last-resort handler wrote it to
+stderr. The record is now INFO. CLI surfaces print their own end-of-run
+`[garuda] worked in worktree …` / `[garuda] flow worked in worktree …` note from
+session meta (including the dirty-source line); SDK callers read the worktree
+from the flow result and session meta. No package-level `NullHandler` was added:
+it would also hide every other `garuda.*` warning the CLI shows on stderr today.
+
+## 2026-12-11: ACP server refuses a non-string method as Invalid Request (#1101)
+
+`AcpServer.handle` checks that `method` is a string before the dispatch lookup.
+A request with a non-string method (list, object, number, null) gets JSON-RPC
+-32600 "invalid request: method must be a string" for its id, and the server keeps
+serving. A notification with one is ignored. Before this, a list or object method
+raised `TypeError` outside the handler's `try` and killed the server with a
+traceback. Numbers and null used to get -32000 "unsupported method ..."; they
+now get -32600 too. Unknown string methods keep -32000, so that behaviour does not change.
+
+## 2026-12-11: MCP config shape validation (#1103)
+
+An unreadable MCP config (missing, not UTF-8, other `OSError`) is a
+`ConfigError` like an unparseable one, so `mcp list`/`mcp trust` exit 2. A list
+`command` is split (first item is the command, the rest precede `args`) rather
+than refused, matching Claude Desktop / VS Code configs; any other non-string
+command is a malformed entry. A `null` `env`/`headers` value drops that key with
+a warning rather than becoming `"None"`; a nested value is malformed. A
+non-string server name (YAML `on:`, `123:`) is malformed. The bearer shorthand
+never overrides an explicit `Authorization` header in any letter case.
+
+## 2026-12-11: an opt-in separated read-only tier without Docker (#1137)
+
+`harnesses.<id>.readonly_without_docker: copy` (user file only; a project file is
+`config.project_widening`) lets a read-only flow step, terminal reviewer or
+`parallel:` member on Claude Code or Codex run without a confinement image. It is
+separation, not confinement, and is never a silent fallback: unset, every refusal is
+unchanged; with an image configured the setting has no effect; checked and
+dashboard-owned flows (`require_owned`) keep requiring Docker and the owned launcher
+still refuses. The step runs on the host against a throwaway detached copy of the
+workspace snapshot (`snapshot_proto.detached_repository`; a group's members share the
+group's snapshot), with no lease capability, in the harness's readonly mode
+(`default` on Claude, `read-only` on Codex) confirmed with `confined=False` (so the
+mode itself must classify as readonly), with every ask denied (`deny_all`), no
+allow-list and no consult host. The real workspace is always compared afterwards,
+even for a `permissions: readonly` role without `no-edits`; a change stops with
+`flow.no_edits_changed` and withholds the output. A change to the step's own copy
+also fails closed (`flow.no_edits_changed`; a group's stays `flow.parallel_changed`)
+rather than being accepted because the copy is thrown away. The copy is deleted
+afterwards. Records say `readonly_tier: separated` (session: `{kind: separated,
+method: copy, mode}`) and never write `confinement`. Codex is accepted although its
+read-only mode runs read-only commands without asking (the reason the delegate step
+refuses it): here the guarantee is the copy plus the workspace comparison, not the
+asks. OpenCode is refused: none of its modes classifies as readonly, so denied asks
+enforce nothing. The adapters' sources were checked (2026-12-11, re-checked
+2026-12-12). claude-agent-acp 0.110.1 spreads `_meta.claudeCode.options` from
+`session/new` and `session/load` into the Claude Agent SDK options and appends
+its `disallowedTools` (v1 `acp-agent.js` `createSession`, v2 `setup.js`
+`clientOptions`), so a separated Claude session sends
+`_meta.claudeCode.options.disallowedTools: [Bash, PowerShell, Write, Edit,
+MultiEdit, NotebookEdit]` (`SEPARATED_DISALLOWED_TOOLS`). Only that session sends
+`_meta`; every other `session/new` and `session/load` is byte-identical. The adapter
+does not echo the request, so the session records the tools asked
+(`readonly_tier.disallowed_tools`) and the copy plus comparison stay the
+guarantee. `readonly_tier.mode` is the mode the agent confirmed. Codex's
+`read-only` mode is its own OS sandbox and is already used; codex-acp has no
+option that removes its shell or `apply_patch` tools.
+OpenCode has no read-only mode or OS sandbox. `garuda run`, consults and
+scenarios still require Docker for read-only ACP runs.
+
+## 2026-12-11: check steps are branching steps with a measured result (#1138)
+
+A `check` step runs a command from the flow definition and launches no agent.
+A flow with one is always a branching flow, so it needs `flows.branching` and
+`flows.check_steps` (user `settings.yaml`, both off by default) and inherits
+the #1054 refusals: no checked, dashboard, owned, run-parent or quota-recovered
+start, no parallel, delegate or sign-off steps; and no reviewed flow yet. A
+check step therefore never meets verification and never writes a verdict. An
+attempt that reached an exit settles `done` for both results, with the routed
+result in `receipt.check.result`, so its `findings` (Garuda's redacted,
+line-prefixed record) reach the fix step and resume needs no new rule; a
+timeout, a command that could not start (spawn error, missing cwd, exit 126 or
+127) and a cancellation settle `stopped` and never route. A check that changes
+the workspace is recorded (`workspace_changed`), not refused. The command runs
+on the host in the flow's workspace in its own process group (a guardrail, not
+a sandbox). In a project `garuda.yaml` a flow with a check step needs trust
+and is withheld whole until trusted. The output is redacted before its tail
+is cut (a window of the last 128,000 bytes, its partial first line and any
+orphan private-key body dropped), so a cut never leaves an unmatchable piece
+of a secret. Deferred: docker mode, reviewed flows, processes that leave the
+group, a cap on the output file while the command runs.
+
+## 2026-12-11: publishing a flow is a command a person runs, bound to its approval (#1139)
+
+`garuda flow publish` and `garuda flow follow` are the first outward-facing
+actions: a push and a pull request others can see. Both are off unless the
+user-level `publish.enabled` is `true` (a project file can never turn it on),
+each is run by a person for one flow, neither is ever a flow step, and Garuda
+never merges. Every push re-derives its tree from the flow id: the flow
+completed, a valid review approval's workspace version is the worktree's
+fingerprint now, and a checked flow's checks passed; otherwise it refuses and
+pushes nothing. Pushes are fast-forward only, as `garuda/<flow id>`, with the
+user's own `gh` login, credential helper and hooks; no token is read or stored.
+A follow round is a new flow linked to the first (`flow_follow`), run in the
+same worktree, so review, packet, checks and approval are the ordinary engine's
+and a completed flow's journal is never reopened. CI logs and comments are
+untrusted: filtered by author, bounded, redacted and fenced to the reviewed
+step's first attempt only; the reviewer never sees them. Rounds are capped and
+each must change the pushed tree. This is a guardrail, not a sandbox.
