@@ -505,9 +505,10 @@ async def test_an_earlier_attempt_that_reached_applying_refuses_a_new_attempt(re
 
 
 async def test_oversized_changed_paths_are_listed_bounded_before_the_apply(repo):
-    names = [f"src/api/{i:02d}-" + "n" * 230 + "/" + "m" * 230 + "/" + "o" * 230 + "/" + "p" * 230
+    # About 700 characters each: long, yet within macOS's 1,024-byte path limit.
+    names = [f"src/api/{i:02d}-" + "n" * 230 + "/" + "m" * 230 + "/" + "o" * 230
              for i in range(50)]
-    web = [f"src/web/{i:02d}-" + "/".join(["q" * 230] * 4) for i in range(50)]
+    web = [f"src/web/{i:02d}-" + "/".join(["q" * 230] * 3) for i in range(50)]
 
     def many(paths):
         async def work(launch):
@@ -527,7 +528,7 @@ async def test_oversized_changed_paths_are_listed_bounded_before_the_apply(repo)
     assert result.completed, result.stopped
     receipt = _receipt(result)
     assert receipt["combine"]["status"] == "applied" and receipt["combine"]["paths"] == 100
-    assert all(len(p) > 900 for p in names + web)
+    assert all(len(p) > 690 for p in names + web)
     patch = next(o for o in receipt["outputs"] if o["type"] == "patch")
     assert patch["workspace_version"] == receipt["workspace_version_after"]
     text = (engine.flow_dir(SessionStore(), result.flow_session) / patch["path"]).read_text()
@@ -1239,7 +1240,14 @@ def test_every_name_git_lists_is_captured_as_before(tmp_path, tracked):
         _git(path, "-c", "maintenance.auto=false", "commit", "-qm", "names")
         assert snap.git(path, "ls-files").stdout
     shot = snap.capture(path)
-    assert sorted(e.path for e in shot.entries) == sorted(created)
+    listed = snap.git(path, "ls-files", "-z", "--cached", "--others",
+                      "--exclude-standard").stdout.decode().split("\0")
+    # Everything Git lists is captured; on a case-insensitive disk Git itself skips
+    # notes/.GIT as a Git directory.
+    assert sorted(e.path for e in shot.entries) == sorted(p for p in set(listed) if p)
+    assert set(created) - {"notes/.GIT/f"} <= {e.path for e in shot.entries}
+    if not (path / ".GIT").exists():  # a case-sensitive disk
+        assert "notes/.GIT/f" in {e.path for e in shot.entries}
 
 
 def test_a_nested_repository_stays_an_unsupported_type(tmp_path):
@@ -1268,8 +1276,11 @@ def test_the_unsafe_path_rule(tmp_path, entry, safe):
 
 def test_a_top_level_git_in_another_case_is_unsafe_only_when_it_is_the_git_directory(tmp_path):
     (tmp_path / ".git").mkdir()
-    (tmp_path / ".GIT").mkdir()
-    assert snap._unsafe(tmp_path, ".GIT/config") is False  # another directory here
+    if (tmp_path / ".GIT").exists():  # a case-insensitive disk: it is the Git directory
+        assert snap._unsafe(tmp_path, ".GIT/config") is True
+    else:
+        (tmp_path / ".GIT").mkdir()
+        assert snap._unsafe(tmp_path, ".GIT/config") is False  # another directory here
     other = tmp_path / "ci"
     other.mkdir()
     (other / ".git").mkdir()
