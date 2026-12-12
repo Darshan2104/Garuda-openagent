@@ -570,3 +570,23 @@ def test_init_names_the_next_step_and_the_roles_that_need_confinement(
     # refused at launch without a confinement image, so init says so first.
     assert ("note: scout, planner, reviewer are no-edits roles; on fakea they run only with a "
             "Docker confinement image (harnesses.fakea.confinement.image)") in out
+
+
+def test_doctor_reports_the_read_only_tier_only_when_the_setting_is_used(two_harnesses):
+    """#1137: `garuda doctor` names the tier a harness that sets
+    readonly_without_docker would use; without the setting nothing new appears."""
+    login = lambda argv, t: (0, "Logged in")  # noqa: E731
+    gy.user_path().write_text("version: 1\nroles: {coder: {harness: fakea}}\n")
+    report = onboarding.doctor_report(two_harnesses, login_run=login)
+    assert not [d for d in report if d.code.startswith("readonly.")]
+
+    gy.user_path().write_text(
+        "version: 1\nroles: {coder: {harness: fakea}}\n"
+        "harnesses:\n  claude: {readonly_without_docker: copy}\n"
+        "  codex: {readonly_without_docker: copy, confinement: {image: 'x:1'}}\n")
+    report = onboarding.doctor_report(two_harnesses, login_run=login)
+    tiers = {d.code: d for d in report if d.code.startswith("readonly.")}
+    assert set(tiers) == {"readonly.separated", "readonly.docker"}
+    assert tiers["readonly.separated"].message.startswith("claude:")
+    assert "not confined" in tiers["readonly.separated"].message
+    assert tiers["readonly.docker"].message.startswith("codex:")

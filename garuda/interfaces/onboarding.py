@@ -392,9 +392,36 @@ def doctor_report(workspace, *, runtimes=(), login_run=None) -> list[Diagnostic]
     out += unknown
     out += _harness_diagnostics(catalog, targets, login_run=login_run,
                                 fallback_only=frozenset(fallbacks))
+    if resolved is not None:
+        out += readonly_tier_diagnostics(resolved.config.get("harnesses", {}))
     out += _notify_diagnostics()
     out.append(_keep_awake_diagnostic())
     out += _state_diagnostics()
+    return out
+
+
+def readonly_tier_diagnostics(harnesses: dict) -> list[Diagnostic]:
+    """Which read-only tier each harness that sets ``readonly_without_docker`` would
+    use (#1137); a harness without the setting reports nothing new."""
+    from garuda.workspace.confined_acp import readonly_tier
+
+    out = []
+    for name, spec in sorted((harnesses or {}).items()):
+        if not isinstance(spec, dict) or "readonly_without_docker" not in spec:
+            continue
+        tier = readonly_tier(spec, name)
+        if tier == "docker":
+            out.append(diagnostic("readonly.docker", f"{name}: read-only steps run in Docker "
+                                  "confinement (readonly_without_docker is ignored)", harness=name))
+        elif tier == "separated":
+            out.append(diagnostic("readonly.separated", f"{name}: read-only flow steps run "
+                                  "separated on a throwaway copy of the workspace, not confined",
+                                  harness=name))
+        else:
+            out.append(diagnostic("readonly.separated_unsupported",
+                                  f"{name}: readonly_without_docker is not supported; read-only "
+                                  "steps refuse without a confinement image", level="warning",
+                                  harness=name))
     return out
 
 

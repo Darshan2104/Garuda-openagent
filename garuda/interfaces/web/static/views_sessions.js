@@ -673,6 +673,8 @@ function attemptHtml(attempt, flowPause, link, replacedBy, ranAs) {
     " " + chip("workspace", delta, "chip-off") +
     ranAsHtml(ranAs, attempt.attempt) +
     (attempt.no_edits ? " " + chip("no-edits", attempt.no_edits, attempt.no_edits === "unchanged" ? "chip-on" : "chip-bad") : "") +
+    /* The opt-in separated read-only tier (#1137): a throwaway copy, never confinement. */
+    (attempt.readonly_tier === "separated" ? " " + chip("read-only", "separated (copy, not confined)", "chip-off") : "") +
     ' <span class="stat-sub">' + esc(attempt.duration_ms === null || attempt.duration_ms === undefined ? "duration unknown" : fmt.duration(attempt.duration_ms)) + "</span>" +
     (attempt.session_id ? ' <a class="btn btn-small attempt-trace" href="#/runs/' + encodeURIComponent(attempt.session_id) + '">Open trace</a>' +
       ' · <a href="#/sessions/' + encodeURIComponent(attempt.session_id) + '">session</a>' : "") + "</div>" +
@@ -681,7 +683,7 @@ function attemptHtml(attempt, flowPause, link, replacedBy, ranAs) {
     ((attempt.inputs || []).length ? '<div class="stat-sub">in: ' + attempt.inputs.map(function (r) { return esc(artifactText(r)); }).join(", ") + "</div>" : "") +
     ((attempt.outputs || []).length ? '<div class="stat-sub">out: ' + attempt.outputs.map(function (r) { return esc(artifactText(r)); }).join(", ") + "</div>" : "") +
     (attempt.kind === "delegate" ? delegateAttemptHtml(attempt) :
-      ((attempt.members || []).length ? '<div class="stat-sub">reviewers: ' + attempt.members.map(function (m) { return esc(m.role) + (m.success ? " ✓" : " ✗"); }).join(", ") + "</div>" : "")) +
+      ((attempt.members || []).length ? '<div class="stat-sub">reviewers: ' + attempt.members.map(function (m) { return esc(m.role) + (m.success ? " ✓" : " ✗") + (m.readonly_tier === "separated" ? " (separated)" : ""); }).join(", ") + "</div>" : "")) +
     "</li>"
   );
 }

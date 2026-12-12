@@ -262,7 +262,7 @@ removal (runtime and project-key recovery refuse before changes),
 corrupt/symlinked/future-version leases fail
 closed, user files never touched; storage through `runtime/strict_store.py`:
 owner-only, no-follow lock, atomic fsynced writes) plus worktree isolation
-keys. `confined_acp.py` (C.8a) proves the boundary for readonly ACP runs before adapter launch.
+keys. `confined_acp.py` (C.8a) proves the boundary for readonly ACP runs before adapter launch, and decides the opt-in separated tier (`readonly_tier`, #1137: a throwaway copy on the host, not confinement).
 The preflight checks the selected workspace and `.git` are unwritable, scratch is writable,
 the user is not root (it is the invoking user, 65534 only for a root Garuda, so a private
 workspace stays readable; the probe lists it) and no socket, home or credential store is mounted. The adapter
