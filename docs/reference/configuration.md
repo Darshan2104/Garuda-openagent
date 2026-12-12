@@ -504,6 +504,8 @@ project) each one is refused with `config.conflict` and a pointer to
 | `mcp_merge` | Refused; stays in `settings.yaml`. |
 | `browser` | Refused; stays in the global `settings.yaml` (see [browser](#browser-in-settingsyaml)). |
 | `notify` | Refused; stays in the global `settings.yaml` (see [notify](#notify-in-settingsyaml)). |
+| `publish` | Refused; stays in the global `settings.yaml` (see [publish and follow](#publish-and-follow-in-settingsyaml)). |
+| `follow` | Refused; stays in the global `settings.yaml` (see [publish and follow](#publish-and-follow-in-settingsyaml)). |
 
 `garuda config migrate` previews the user `garuda.yaml` built from your
 `settings.yaml`; `--write` writes it and keeps a backup of an existing file. It
@@ -570,6 +572,41 @@ notify:
   is ignored, and in a `garuda.yaml` it is refused with `config.conflict`.
 - An invalid entry is reported by `garuda doctor` as `settings.invalid`; a flow
   treats it as off (with a warning) and is never stopped by it.
+
+## publish and follow (in settings.yaml)
+
+Lets `garuda flow publish` push an approved worktree flow and open a pull
+request with `gh`, and `garuda flow follow` send failing CI checks and review
+comments back to a reviewed round. Off by default; only the global settings
+file (`~/.agent/settings.yaml`, or `GARUDA_GLOBAL_SETTINGS`) can turn it on.
+With it off, both commands refuse with `publish.disabled` and flows behave
+exactly as before. How to use it:
+[Publish a flow and follow its pull request](../workflows/publish-and-follow.md).
+
+```yaml
+# ~/.agent/settings.yaml
+publish:
+  enabled: true
+  remote: origin
+  allowed_commenters: [octocat]
+follow:
+  max_rounds: 3
+  poll_sec: 60
+```
+
+| Key | Meaning |
+|---|---|
+| `publish.enabled` | `true` turns both commands on (default `false`). Must be a boolean. |
+| `publish.remote` | The Git remote the branch `garuda/<flow id>` is pushed to (default `origin`). |
+| `publish.allowed_commenters` | GitHub logins whose comments (issue comments, review comments, review bodies) start a round; compared case-insensitively. Default: only the user `gh` is logged in as. Anyone else's comment starts nothing. |
+| `follow.max_rounds` | Rounds per pull request (default 3, 1 to 10). At the cap the follow stops with `follow.max_rounds`. |
+| `follow.poll_sec` | Seconds between polls (default 60, 10 to 3600). |
+
+- Unknown keys are refused, and an invalid entry refuses both commands with
+  `publish.invalid_setting`; it is never read as on.
+- Only the global file counts. A `publish` or `follow` key in a project's
+  `settings.yaml` is not read, and in a `garuda.yaml` it is refused with
+  `config.conflict`.
 
 ## flows.branching (in settings.yaml)
 

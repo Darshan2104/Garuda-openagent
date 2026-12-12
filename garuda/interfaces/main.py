@@ -864,6 +864,27 @@ def build_parser():
     flow_rollback.add_argument("--workspace", default=".",
                                help="Project whose sessions a prefix, name or 'latest' is looked up in")
 
+    flow_publish = flow_sub.add_parser(
+        "publish", help="Push an approved worktree flow's branch and open a pull request with "
+                        "gh (off unless publish.enabled in your settings.yaml)")
+    flow_publish.add_argument("flow_session", help="Flow session id, unique prefix, name or 'latest'")
+    flow_publish.add_argument("--yes", action="store_true",
+                              help="Push without asking (the plan is still printed)")
+    flow_publish.add_argument("--title", default=None, help="Pull request title")
+    flow_publish.add_argument("--base", default=None,
+                              help="Branch to open the pull request into (default: the "
+                                   "checkout's current branch)")
+    flow_publish.add_argument("--workspace", default=".",
+                              help="Project whose sessions a prefix, name or 'latest' is looked up in")
+    flow_follow = flow_sub.add_parser(
+        "follow", help="Watch a published flow's pull request; a failing required check or a "
+                       "comment from an allowed author starts a reviewed round")
+    flow_follow.add_argument("flow_session", help="Flow session id, unique prefix, name or 'latest'")
+    flow_follow.add_argument("--once", action="store_true",
+                             help="Poll once (running at most one round) and exit")
+    flow_follow.add_argument("--workspace", default=".",
+                             help="Project whose sessions a prefix, name or 'latest' is looked up in")
+
     recovery_parser = subparsers.add_parser(
         "recovery", help="Automatically continue Codex flows after a quota reset")
     recovery_sub = recovery_parser.add_subparsers(dest="recovery_command")
@@ -2391,9 +2412,13 @@ def _rollback_flow(store, flow_session: str, meta: dict, n: int) -> int:
 
 
 def run_flow(args) -> int:
-    """`garuda flow list|run|show|resume|export|rollback` (C.6a)."""
+    """`garuda flow list|run|show|resume|export|rollback|publish|follow` (C.6a)."""
     if args.flow_command == "list":
         return _list_flows(args)
+    if args.flow_command in ("publish", "follow"):
+        from garuda.interfaces.publish_cli import run_publish_command
+
+        return run_publish_command(args)
     import asyncio
     import json
     import sys

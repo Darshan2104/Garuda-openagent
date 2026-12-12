@@ -668,6 +668,52 @@ garuda flow rollback latest --to 2
 | `--to N` | Checkpoint number, as `garuda flow show` lists it (required) |
 | `--workspace DIR` | Project whose sessions a prefix, name or `latest` is looked up in |
 
+### `garuda flow publish`
+
+Push an approved worktree flow's work as the branch `garuda/<flow id>` and open
+a pull request with `gh`. Off unless `publish.enabled: true` is in your user
+`settings.yaml` (`publish.disabled`). It prints what it will push and where,
+then asks; it refuses when the flow is not approved, a checked flow's checks
+did not pass, or the worktree changed after the approval. See
+[Publish a flow and follow its pull request](../workflows/publish-and-follow.md).
+
+```bash
+garuda flow publish latest --yes
+```
+
+| Flag | Use |
+|---|---|
+| `FLOW` | Flow session id, unique prefix, name or `latest` |
+| `--yes` | Push without asking (the plan is still printed); required without a terminal |
+| `--title TEXT` | Pull request title |
+| `--base BRANCH` | Branch to open the pull request into (default: the checkout's current branch) |
+| `--workspace DIR` | Project whose sessions a prefix, name or `latest` is looked up in |
+
+Exit: `0` pushed and opened, `1` you declined, `2` refused (nothing pushed).
+If `gh` fails after the push, run it again: it finishes the same publish with
+the same commit.
+
+### `garuda flow follow`
+
+Watch a published flow's pull request. A failing required check, or a new
+comment from an author in `publish.allowed_commenters`, starts a reviewed
+round; only a fresh approval is pushed. Garuda never merges.
+
+```bash
+garuda flow follow latest --once
+```
+
+| Flag | Use |
+|---|---|
+| `FLOW` | The published flow's session id, unique prefix, name or `latest`; a round flow stands for the flow it is a round of |
+| `--once` | Poll once, run at most one round, then exit |
+| `--workspace DIR` | Project whose sessions a prefix, name or `latest` is looked up in |
+
+Exit: `0` the pull request was merged or closed (or `--once` finished), `2` a
+refusal or a stop (`follow.max_rounds`, `follow.no_change`,
+`follow.round_stopped`, `follow.head_changed`, `follow.workspace_changed`);
+run it again to continue.
+
 ### `garuda notify test`
 
 Send a `notify.test` event to every sink of the `notify` entry in your global
