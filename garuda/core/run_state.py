@@ -37,6 +37,7 @@ from garuda.types import (
     Role,
 )
 from garuda.workspace.health import EnvironmentUnavailableError, monitored
+from garuda.workspace.paths import workspace_relative
 from garuda.workspace.protocol import Environment
 
 logger = logging.getLogger(__name__)
@@ -455,6 +456,12 @@ class RunState:
         # Union, not overwrite: the ledger only knows this process's writes.
         merged = set(state.files_modified or [])
         merged.update(self.ledger.files_written or [])
+        # A write tool may be given an absolute in-workspace path; the pack's
+        # changed_files must be workspace-relative or its safety check rejects
+        # the whole sync (#1155). Paths outside the workspace keep their spelling.
+        root = getattr(getattr(self.runner, "env", None), "workspace_root", None)
+        if isinstance(root, str) and root:
+            merged = {workspace_relative(root, path) or path for path in merged}
         state.files_modified = sorted(merged)
         return state
 

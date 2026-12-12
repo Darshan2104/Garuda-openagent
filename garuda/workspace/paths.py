@@ -68,6 +68,36 @@ def resolve_workspace_path(workspace_root: Path, path: str, confine: bool) -> Pa
     return full
 
 
+def workspace_relative(workspace_root: str, path: str) -> str | None:
+    """``path`` as a posix workspace-relative path, or ``None`` if it is outside.
+
+    For reporting (the changed-files list, the context pack), not for access
+    control: a relative path is normalised and kept unless ``..`` climbs out;
+    an absolute path is made relative when it sits under the root, lexically or
+    through a symlinked alias of the root (macOS ``/tmp`` -> ``/private/tmp``).
+    Never raises.
+    """
+    try:
+        if not path or not workspace_root:
+            return None
+        if not os.path.isabs(path):
+            rel = os.path.normpath(path)
+            if rel == "." or rel == ".." or rel.startswith("../"):
+                return None
+            return Path(rel).as_posix()
+        root = os.path.normpath(workspace_root)
+        full = os.path.normpath(path)
+        if Path(full).is_relative_to(root) and full != root:
+            return Path(os.path.relpath(full, root)).as_posix()
+        real_root = os.path.realpath(root)
+        real_full = os.path.realpath(full)
+        if Path(real_full).is_relative_to(real_root) and real_full != real_root:
+            return Path(os.path.relpath(real_full, real_root)).as_posix()
+    except (OSError, ValueError):
+        return None
+    return None
+
+
 def read_path_bytes(path: Path, max_bytes: int | None = None) -> bytes:
     if max_bytes is None:
         return path.read_bytes()
