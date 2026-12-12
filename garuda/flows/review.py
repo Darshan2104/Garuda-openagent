@@ -397,6 +397,15 @@ def identities(config: dict, role: str, plan) -> set[tuple[str, str | None]]:
     return found
 
 
+def reviewed_role(step: dict) -> str:
+    """The role a review reviews: a role step's role, or an editing delegate step's
+    lead and worker roles (``"lead, worker"``, #1136)."""
+    if "role" in step:
+        return step["role"]
+    spec = step.get("delegate") or {}
+    return ", ".join(dict.fromkeys(r for r in (spec.get("lead"), spec.get("worker")) if r))
+
+
 def check_independent(config: dict, reviewed: str, reviewed_plan, reviewer: str,
                       reviewer_plan) -> str | None:
     """``None`` when independent, else a collision or unresolved-evidence reason."""
@@ -645,7 +654,7 @@ def build_packet(*, task: str, step: dict, reviewer: dict, spec: dict, candidate
     packet = {
         "version": PACKET_VERSION,
         "task": task[:4000],
-        "criteria": {"reviewed_step": step["id"], "reviewed_role": step["role"],
+        "criteria": {"reviewed_step": step["id"], "reviewed_role": reviewed_role(step),
                      "max_rounds": spec.get("max_rounds", 1),
                      "independent": spec.get("independent", True)},
         "candidate": candidate,

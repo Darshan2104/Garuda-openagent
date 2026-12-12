@@ -868,7 +868,6 @@ def test_the_mode_is_stored_only_when_written():
     ({"delegate": {"citer": "lead"}}, "delegate.citer"),
     ({"outputs": ["notes"]}, "outputs"),
     ({"outputs": ["patch", "summary"]}, "outputs"),
-    ({"review": {"by": "reviewer"}}, "review"),
     ({"retries": 1}, "retries"),
     ({"long_run": {"max_hours": 1}}, "long_run"),
     ({"write_policy": "edits"}, "write_policy"),

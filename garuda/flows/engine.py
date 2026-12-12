@@ -295,6 +295,15 @@ def _cleanup_record(text) -> dict:
     return {"message": message[:MAX_REFUSAL_MESSAGE]}
 
 
+def _reviewed_roles(step: dict, reviewed_plan) -> list[tuple[str, Any]]:
+    """``(role, plan)`` for what a review reviews: a role step's role, or an editing
+    delegate step's lead and worker (``reviewed_plan`` is then their pair, #1136)."""
+    if "delegate" in step:
+        lead_plan, worker_plan = reviewed_plan
+        return [(step["delegate"]["lead"], lead_plan), (step["delegate"]["worker"], worker_plan)]
+    return [(step["role"], reviewed_plan)]
+
+
 def _reported_match_reason(independence: dict) -> str | None:
     """Why a reported-model match refused the review (#1049), or ``None``."""
     reported = independence.get("reported") or {}
@@ -318,6 +327,21 @@ def _infra_continuation(flow: dict, meta: dict) -> dict | None:
             and continuation.get("pending") == stop.get("step")):
         return continuation
     return None
+
+
+def _edit_review_continuation(steps: list[dict], meta: dict) -> dict | None:
+    """The review checkpoint of an editing delegate step with ``review`` (#1136): a
+    plain resume continues its review loop where it stopped (its reviewer, or the
+    next review round), never by running the step again; ``None`` otherwise."""
+    from garuda.config.garuda_yaml import is_edit_delegate
+
+    continuation = meta.get("flow_continuation")
+    if not isinstance(continuation, dict):
+        return None
+    build = next((s for s in steps if s["id"] == continuation.get("build")), None)
+    if build is None or not build.get("review") or not is_edit_delegate(build):
+        return None
+    return continuation
 
 
 def _stop_record(stop: FlowStopped, **extra) -> dict:
@@ -1225,14 +1249,24 @@ class FlowRunner:
         """
         from garuda.flows import review as rv
 
-        reviewed_plan = self._role_plan(step["role"], step=step["id"], no_edits=self._no_edits(step, step["role"]))
+        if "delegate" in step:
+            # An editing delegate step (#1136): the reviewer must be independent of
+            # both its lead and its worker; ``reviewed_plan`` is the pair.
+            from garuda.flows import delegate_edit
+
+            lead_plan, worker_plan, _ = delegate_edit.session_plans(self, step)
+            reviewed_plan = (lead_plan, worker_plan)
+        else:
+            reviewed_plan = self._role_plan(step["role"], step=step["id"],
+                                            no_edits=self._no_edits(step, step["role"]))
         reviewer_plan = self._role_plan(terminal["role"], step=terminal["id"],
                                          no_edits=self._no_edits(terminal, terminal["role"]))
         if step["review"].get("independent", True):
-            why = rv.check_independent(self.resolved.config, step["role"], reviewed_plan,
-                                       terminal["role"], reviewer_plan)
-            if why:
-                raise FlowStopped("flow.review_not_independent", why, step=terminal["id"])
+            for role, plan in _reviewed_roles(step, reviewed_plan):
+                why = rv.check_independent(self.resolved.config, role, plan,
+                                           terminal["role"], reviewer_plan)
+                if why:
+                    raise FlowStopped("flow.review_not_independent", why, step=terminal["id"])
         return reviewed_plan, reviewer_plan
 
     def _check_review_independence(self, settled: set | frozenset = frozenset()) -> None:
@@ -2000,7 +2034,8 @@ class FlowRunner:
                 raise FlowStopped("flow.verification_reconciliation_required",
                                   "owned flow verification requires recovery from its durable phase; "
                                   "steps and checks are never replayed automatically")
-            self._infra_continuation = _infra_continuation(self.flow, prior)
+            self._infra_continuation = (_infra_continuation(self.flow, prior)
+                                        or _edit_review_continuation(self.steps, prior))
             # No recovery decision before the flow is proved not live: a second
             # process resuming a flow that still runs would quarantine its running
             # attempt. Take the lease first; when it is held elsewhere, refuse if
@@ -2284,6 +2319,11 @@ class FlowRunner:
                 if "signoff" in step:
                     # Re-read on every run and resume; it writes no receipt (#1053).
                     await self._signoff_gate(step, done, lease, tried)
+                    continue
+                if "delegate" in step and step.get("review"):
+                    # An editing delegate step with review rounds (#1136).
+                    await self._review_loop(step, steps[-1], done, lease, tried)
+                    completed_steps.add(steps[-1]["id"])
                     continue
                 if "delegate" in step:
                     from garuda.config.garuda_yaml import is_edit_delegate
@@ -2703,6 +2743,13 @@ class FlowRunner:
         reviewer = reviewer_receipt.get("role_plan") or {}
         mine = (reviewer.get("runtime_id"), reviewer.get("model_id"))
         attempts = [r for r in done if r.get("step") == step["id"]]
+        if "delegate" in step:
+            # An editing delegate step (#1136): every session of every attempt (its
+            # lead turns and workers) is what ran for the reviewed step.
+            attempts = [{"attempt": a.get("attempt"), "role_plan": m.get("role_plan"),
+                         "session_id": m.get("session_id")}
+                        for a in attempts for m in a.get("members") or []
+                        if isinstance(m, dict)]
         launched = set()
         consults: list[dict] = []
         for attempt in attempts:
@@ -2715,7 +2762,9 @@ class FlowRunner:
         identity_error = (None if mine[0] else
                           "cannot prove review independence: reviewer launch identity is missing")
         try:
-            configured = rv.identities(config, step["role"], reviewed_plan)
+            configured = set()
+            for role, plan in _reviewed_roles(step, reviewed_plan):
+                configured |= rv.identities(config, role, plan)
         except rv.IdentityUnresolved as exc:
             configured, identity_error = set(), str(exc)
         shared = mine in configured or mine in launched or mine in consulted
@@ -2734,7 +2783,7 @@ class FlowRunner:
                 "decision": "not_independent" if shared else "unknown" if identity_error else "independent",
                 **({"identity_error": identity_error} if identity_error else {}),
                 "reviewer": {"role": terminal["role"], **ident(mine)},
-                "reviewed": {"role": step["role"], "configured": None if identity_error else ordered(configured),
+                "reviewed": {"role": rv.reviewed_role(step), "configured": None if identity_error else ordered(configured),
                              "launched": ordered(launched), "consulted": ordered(consulted)},
                 "consults": len(consults), "reported": reported}
 
@@ -2850,13 +2899,25 @@ class FlowRunner:
                     "was consulted for the reviewed step")
                 raise FlowStopped("flow.review_not_independent", why, step=terminal["id"])
 
+        edit = "delegate" in step
+        if edit and pending == step["id"]:
+            # An editing delegate step's round is never run twice (#1136): when this
+            # round's attempt already has a done receipt (the flow stopped after it,
+            # before the reviewer's checkpoint), the resume goes on to the reviewer.
+            finished = sum(1 for r in done if r.get("step") == step["id"])
+            if finished > len(history):
+                pending = terminal["id"]
+        # An editing delegate step always keeps its checkpoint: a resume must know
+        # whether the next thing to run is its reviewer or a new review round.
+        keep_checkpoint = (self.quota_recovery is not None
+                           or self.verification_cli_checks is not None
+                           or self.owned_flow or infra_wait.enabled(self.flow) or edit)
         tier: dict = {}
         for pair in range(start, rounds + 1):
             for target in (step, terminal):
                 if pair == start and pending == terminal["id"] and target is step:
                     continue
-                if (self.quota_recovery is not None or self.verification_cli_checks is not None
-                        or self.owned_flow or infra_wait.enabled(self.flow)):
+                if keep_checkpoint:
                     await self._publish(self.flow_session, {"flow_continuation": {
                         "version": 1, "build": step["id"], "reviewer": terminal["id"],
                         "round": pair, "pending": target["id"], "history": history,
@@ -2871,10 +2932,21 @@ class FlowRunner:
                     # Round 2+: what Garuda recorded of the earlier rounds (#816).
                     prompt_extra = await self._round_brief(step, done, history, extra, rounds)
                 tried[target["id"]] = tried.get(target["id"], 0) + 1
-                receipt = await self._run_step(
-                    target, done, lease, attempt=tried[target["id"]],
-                    prompt_extra=prompt_extra,
-                    review_admission=admit_reviewer if target is terminal else None)
+                if edit and target is step:
+                    from garuda.flows.delegate_edit import run_edit
+
+                    # A new round only on the recorded changes-requested review of the
+                    # previous round's exact candidate (``history[-1]``), never otherwise.
+                    receipt = await run_edit(
+                        self, step, done, lease, attempt=tried[step["id"]],
+                        prompt_extra=prompt_extra,
+                        review_round={"round": pair + 1, "history": history,
+                                      "max_rounds": rounds})
+                else:
+                    receipt = await self._run_step(
+                        target, done, lease, attempt=tried[target["id"]],
+                        prompt_extra=prompt_extra,
+                        review_admission=admit_reviewer if target is terminal else None)
                 done.append(receipt)
             ref = next(art.ArtifactRef.from_dict(o) for o in receipt["outputs"]
                        if o["type"] == "review")
@@ -2927,8 +2999,7 @@ class FlowRunner:
                     "review": review, "review_approvals": dict(self._review_approvals)})
                 if self.quota_recovery is not None:
                     self.quota_recovery.continuation = None
-                if (self.quota_recovery is not None or self.verification_cli_checks is not None
-                        or self.owned_flow or infra_wait.enabled(self.flow)):
+                if keep_checkpoint:
                     await self._publish(self.flow_session, {"flow_continuation": None})
                 return
             # The review artifact was redacted when stored; redact again so no
@@ -2937,7 +3008,9 @@ class FlowRunner:
             extra = prompting.Findings(findings)
         await self._publish(self.flow_session, {"review": {
             "status": "review_changes_requested", "rounds": rounds + 1, "history": history,
-            "independence": independence, **tier}})
+            "independence": independence, **tier},
+            # An editing delegate step's rounds are spent: no resume continues them.
+            **({"flow_continuation": None} if edit else {})})
         raise FlowStopped("flow.review_changes_requested",
                           f"the reviewer still requests changes after {rounds + 1} rounds",
                           step=terminal["id"])
