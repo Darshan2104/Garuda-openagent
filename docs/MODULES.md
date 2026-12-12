@@ -992,6 +992,20 @@ work. `snapshot_proto._listed` refuses an index entry that is absolute, has a
 `..` or empty part, or is in the repository's own `.git`
 (`snapshot.unsafe_path`), and a name that is not UTF-8
 (`snapshot.unsupported_name`), before any file is read.
+With `review` on the step (#1136, part 3), `FlowRunner._review_loop` runs the
+step through `run_edit` as each review round's attempt: the lead gets the
+findings through the round brief (`findings_block`, fenced), workers only their
+tasks. `earlier_combine` lets an attempt follow an earlier one that may have
+applied only when that attempt's receipt is `done` with `combine.status:
+applied` and the loop's recorded changes-requested history binds this round to
+exactly it (`_round_candidates`); it reads the receipts and progress files,
+which `cleanup` keeps. `load_earlier` and the context digest never reuse
+another review round's lead turns, tasks or patches. The review checkpoint stays
+published for the step, so a plain resume after a done round goes on to the
+reviewer (`_edit_review_continuation`), and is cleared when the rounds are
+spent. Independence is checked against the lead and the worker
+(`_reviewed_roles`) before the first session and against every member session
+after each review.
 
 `signoff.py` (#1053) owns sign-off steps: write-once request, decision and
 "note returned" records under `<flow>/flow/signoffs/`, each named by step and

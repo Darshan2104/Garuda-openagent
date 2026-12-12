@@ -300,8 +300,8 @@ receives every worker's notes. The packaged `research` flow is this step.
 `max_workers` is 1 to 16 (default 4), `max_rounds` 1 to 5 (default 2), and
 their product at most 30. `outputs` is `[notes, summary]` (the default) or
 `[summary]`. `inputs` and `prompt` go to the lead on every turn; `limits` apply
-to each session. A delegate step cannot set `write_policy`, `review`, `retries`
-or `long_run`, and a later step cannot name one of its sessions with
+to each session. A research delegate step cannot set `write_policy`, `review`,
+`retries` or `long_run`, and a later step cannot name one of its sessions with
 `from: "STEP:MEMBER"`.
 
 Its sessions run on the host, not in Docker, each in an empty scratch
@@ -401,12 +401,13 @@ everything the workers changed. `notes` (optional) are the workers' notes.
 | `mode` | `edit`. Leave it out for a research step |
 | `lead`, `worker` | Required role names |
 | `max_workers` | 1 to 8, default 3: the most tasks the lead may write |
-| `max_rounds` | Only 1: one round of workers |
+| `max_rounds` | Only 1: one round of workers per attempt. This is not the number of review rounds, which is `review.max_rounds` |
 
 `outputs` is `[notes, patch]` (the default) or `[patch]`. `inputs`, `prompt`
 and `limits` work as on a research step; a worker that runs past its limit is
-a failed worker. The step cannot set `review`, `retries`, `long_run`,
-`write_policy`, `on_result` or a `citer`. A resume reuses the lead's tasks
+a failed worker. The step may set `review` ([Review rounds](#review-rounds-on-a-parallel-editing-step)).
+It cannot set `retries`, `long_run`, `write_policy`, `on_result` or a `citer`.
+A resume reuses the lead's tasks
 and the finished workers only when the task, the settings and your workspace
 are unchanged and each stored change still applies to it; otherwise the step
 runs again from the start.
@@ -444,6 +445,55 @@ Limits:
   `flow.delegate_combine_recorded`): inspect your workspace (`git status`),
   then start a new flow. What Garuda keeps on disk is listed in
   [Recovery](recovery.md#parallel-editing-leftovers).
+
+### Review rounds on a parallel editing step
+
+Put `review` on the step to have the last step review the merged work, as for
+a role step ([Review loops](#review-loops)):
+
+```yaml
+      - id: build
+        delegate: {mode: edit, lead: lead, worker: coder, max_workers: 3}
+        outputs: [notes, patch]
+        review: {by: reviewer, max_rounds: 2}
+      - {id: review, role: reviewer, write_policy: no-edits, inputs: [patch], outputs: [review]}
+```
+
+When the reviewer requests changes, the whole step runs again as the next
+round, on top of the work already applied:
+
+1. The lead plans again. It gets the reviewer's findings, fenced as data, and
+   your workspace as it now is, with the earlier rounds' changes in it.
+2. New workers run on the lead's new tasks, each in a fresh copy of the
+   workspace. A worker sees only the task the lead gives it, never the
+   findings.
+3. Garuda combines and applies their changes as in round 1, all or nothing.
+4. The reviewer reviews again. Its packet covers every round's changes from
+   before round 1, not only the last round's.
+
+Nothing from an earlier round is reused: not the lead's tasks, not a worker's
+changes. A round costs a full attempt: up to `max_workers + 4` sessions for
+the lead and workers, then one reviewer session. With `max_workers: 3` and
+`max_rounds: 2`, that is at most 21 step sessions and 3 reviewer sessions.
+
+The `review` keys are those of a role step. `by` may not be the lead's or
+the worker's role (a step cannot review itself), and `independent: true` (the
+default) refuses a reviewer on the same harness and model as the lead, the
+worker, one of their fallbacks or a role they may consult
+(`flow.review_not_independent`), before the first session and again after
+each review from what actually ran.
+
+Two different "rounds": `delegate.max_rounds` is how many rounds of workers
+one attempt runs (only 1); `review.max_rounds` is how many times the whole
+step may run again after a review asks for changes (0 to 10, default 1).
+
+A round's work is applied once. `garuda flow resume` after a round was applied
+goes on to the reviewer and never runs that round again. A new round starts
+only on the reviewer's recorded request for changes to exactly the previous
+round's work; an attempt interrupted while writing its changes is quarantined
+and blocks every later round (`flow.delegate_combine_recorded`). After the
+last round the flow stops with `flow.review_changes_requested`, and a resume
+refuses (`flow.review_unresolved`): start a new flow.
 
 ## Sign-off steps
 

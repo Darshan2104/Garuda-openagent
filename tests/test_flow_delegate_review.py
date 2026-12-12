@@ -9,6 +9,7 @@ its first round. The engine runs with the scripted launcher of
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -306,7 +307,24 @@ async def _docs_ok(launch):
     return _ok(_block("notes", "docs fixed"))
 
 
-async def test_round_2_never_reuses_round_1_even_when_round_1_changed_nothing(repo):
+@pytest.mark.parametrize("guard", ["all", "round rule"])
+async def test_round_2_never_reuses_round_1_even_when_round_1_changed_nothing(
+        repo, monkeypatch, guard):
+    # Three guards keep round 1's work out of round 2: the context digest names the
+    # round, an attempt that reached applying is never reused, and the reuse rule
+    # refuses another round's attempt. "round rule" removes the first two.
+    runner = None
+    if guard == "round rule":
+        monkeypatch.setattr(delegate_edit._EditDelegate, "context_digest",
+                            lambda self: "sha256:same")
+
+    def forget_round_1_combine():
+        from garuda.flows.delegate import progress_path, read_progress
+
+        path = progress_path(engine.flow_dir(SessionStore(), runner.flow_session), STEP, 1)
+        rows = [row for row in read_progress(path) if row.get("event") != "combine"]
+        path.write_text("".join(json.dumps(row) + "\n" for row in rows))
+
     async def lead1(launch):
         return _ok(_tasks(_task("ask", [])) if launch.attempt == 1 else ROUND2_TASKS)
 
@@ -317,12 +335,15 @@ async def test_round_2_never_reuses_round_1_even_when_round_1_changed_nothing(re
     reviews = [CHANGES, APPROVE]
 
     async def review(launch):
+        if guard == "round rule" and len(reviews) == 2:
+            forget_round_1_combine()
         return _ok(_block("review", reviews.pop(0)))
 
     script = Script({f"{STEP}:lead-1": lead1, f"{STEP}:r1-ask": _block("notes", "an answer"),
                      f"{STEP}:r1-api": api, f"{STEP}:lead-2": _block("summary", "done"),
                      "review": review})
-    result = await _runner(repo, script).run()
+    runner = _runner(repo, script)
+    result = await runner.run()
     assert result.completed, result.stopped
     # Round 1 changed no file, so the base tree is the same, yet round 2 planned again.
     assert [i for i, _ in _ids(script, 2)] == [
@@ -365,6 +386,23 @@ async def test_the_gate_lets_only_a_bound_next_round_follow_a_done_round(repo):
         path.unlink()
     assert later.earlier_combine(_changes(1)) is None
     assert later.earlier_combine(None) == 1
+
+
+async def test_the_gate_binds_round_3_to_both_earlier_rounds_in_order(repo):
+    script = _two_rounds(reviews=(CHANGES, APPROVE))
+    runner = _runner(repo, script)
+    result = await runner.run()
+    assert result.completed, result.stopped
+    later = _later(runner, attempt=3, review_round=3)
+
+    def history(*attempts):
+        return {"round": 3, "max_rounds": 2, "history": [
+            {"round": n, "approved": False, "candidate": {"attempt": a}}
+            for n, a in enumerate(attempts, 1)]}
+
+    assert later.earlier_combine(history(1, 2)) is None
+    assert later.earlier_combine(history(2, 2)) == 1  # attempt 1 was never reviewed
+    assert later.earlier_combine(history(2, 1)) == 2  # attempt 2 is not the latest review
 
 
 async def test_an_attempt_that_reached_applying_without_a_done_receipt_blocks_for_good(
@@ -427,15 +465,22 @@ def test_independence_after_the_fact_reads_every_session_of_the_step(repo):
     runner = _runner(repo, Script({}))
     step = runner.steps[0]
     lead_plan, worker_plan, _ = delegate_edit.session_plans(runner, step)
+    # One worker ran on an identity no role configures (as a fallback would): only
+    # the step's member sessions show it, and the reviewer shares it.
+    ran = {"runtime_id": "native", "model_id": "fallback/1"}
     attempt = {"step": STEP, "attempt": 1, "session_id": "combine", "members": [
         {"role": "lead-1", "session_id": None, "role_plan": lead_plan.record()},
-        {"role": "r1-api", "session_id": None, "role_plan": worker_plan.record()}]}
-    codex = {"role_plan": {"runtime_id": worker_plan.runtime_id,
-                           "model_id": worker_plan.model_id}, "session_id": None}
+        {"role": "r1-api", "session_id": None, "role_plan": ran}]}
+    reviewer = {"role_plan": ran, "session_id": None}
     decision = runner._independence(step, runner.steps[-1], [attempt], step["review"],
-                                    (lead_plan, worker_plan), codex)
+                                    (lead_plan, worker_plan), reviewer)
     assert decision["decision"] == "not_independent"
     assert decision["reviewed"]["role"] == "lead, coder"
+    # Without that session the same reviewer is independent.
+    attempt["members"].pop()
+    decision = runner._independence(step, runner.steps[-1], [attempt], step["review"],
+                                    (lead_plan, worker_plan), reviewer)
+    assert decision["decision"] == "independent"
 
 
 def test_research_mode_still_refuses_review():

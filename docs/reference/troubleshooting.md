@@ -631,7 +631,9 @@ the fix. If you only have a code, search this page for it, or jump to
 ??? question "A flow stops with `flow.review_not_independent`"
 
     The reviewer would run as the same harness and model as the role it
-    reviews, one of that role's fallbacks, or a role it may consult. Give the
+    reviews, one of that role's fallbacks, or a role it may consult. For a
+    delegate step with `mode: edit`, both the lead and the worker count as
+    reviewed roles. Give the
     reviewer a different model, or remove the reviewer from the reviewed role's
     `consult:` list. When the configured roles already collide, the flow stops
     before its first step (nothing ran); otherwise it stops when the reviewer is
@@ -1007,7 +1009,7 @@ These refusals come before a flow's first step. The CLI prints `Error: CODE: mes
 | `delegate.workers_failed` | The cause of `flow.step_failed` from a delegate step with `mode: edit`: at least one worker gave no notes, changed a file outside its `paths` (`combine.out_of_scope`), changed `.gitignore`, `.gitattributes` or `.gitmodules` (`combine.metadata_path`) or a symlink (`combine.link_entry`), or left a copy Garuda could not read (`combine.worker_unreadable`). Nothing was applied. | `garuda flow resume FLOW` runs only the failed workers again. |
 | `combine.stale_base` | The cause of `flow.step_failed` from a delegate step with `mode: edit`: your workspace (its files, index or `HEAD`) changed while the workers ran, so Garuda applied nothing. | Resume when nothing else edits the workspace; the step runs again from the start. |
 | `combine.base_tampered` | The cause of `flow.step_failed` (or a worker's refusal under `delegate.workers_failed`) from a delegate step with `mode: edit`: Garuda's own copy of your workspace under the flow's folder was changed while the sessions ran (its config, its snapshot, a `refs/replace` ref, alternates or an object). Nothing was applied. | Check what the lead and worker roles may write, then resume; the step runs again. |
-| `flow.delegate_combine_recorded` | An earlier attempt of a delegate step with `mode: edit` started writing its workers' changes into your workspace, so Garuda never runs the step again. No session started. | Inspect the workspace (`git status`), then start a new flow. |
+| `flow.delegate_combine_recorded` | An earlier attempt of a delegate step with `mode: edit` started writing its workers' changes into your workspace, so Garuda never runs the step again. No session started. With `review` on the step, only the next review round may follow an earlier attempt, and only when that attempt finished applying and the reviewer requested changes to exactly it; an interrupted attempt blocks for good. | Inspect the workspace (`git status`), then start a new flow. |
 | `flow.workspace_uncheckable` | A delegate step could not take the workspace baseline it compares against afterwards (for example an unreadable path), so it starts no session. | Fix the reason the message names (`git status` shows the workspace), then `garuda flow resume FLOW`. |
 | `flow.retries_unsupported` | A step sets `retries`, but the flow runs checked (`--check` or a checked dashboard start), as a dashboard run parent or queued run, or under quota recovery. Their evidence assumes a stopped attempt ends the run. | Remove `retries` from the flow, or run it without `--check`. |
 | `flow.branching_disabled` | The flow uses `on_result`, but `flows.branching` is not `true` in your user-level `settings.yaml`. Refused before any session or step. | Set `flows: {branching: true}` in `~/.agent/settings.yaml`, or remove `on_result` from the flow. |
@@ -1076,7 +1078,7 @@ A step stop ends the run with `[garuda] flow stopped: ...`, exit 3 (143 after SI
 |---|---|---|
 | `flow.review_invalid` | The reviewer's review block did not parse (it must be `verdict:` and `findings:` lines). | A checked flow: `garuda flow resume FLOW` runs the reviewer again on the same candidate. Otherwise start a new flow. |
 | `flow.review_changes_requested` | The reviewer still asked for changes after `review.max_rounds`. | Not resumable. Read the findings in `garuda flow show FLOW`, then start a new flow or raise `review.max_rounds`. |
-| `flow.review_not_independent` | The reviewer would run as the same harness and model as the reviewed role, one of its fallbacks, or a role it may consult. | Give the reviewer a different model, or remove it from the reviewed role's `consult:` list. |
+| `flow.review_not_independent` | The reviewer would run as the same harness and model as the reviewed role (for a delegate step with `mode: edit`, its lead or its worker), one of its fallbacks, or a role it may consult. | Give the reviewer a different model, or remove it from the reviewed role's `consult:` list. |
 | `flow.review_candidate_unknown` | The reviewed step's workspace version cannot tell candidates apart, usually because the workspace is not a Git work tree. | Run the flow in a Git repository, or set `independent: false` on the review. |
 | `flow.review_unresolved` | On resume, a reviewed step had finished but its reviewer never approved it. | Start a new flow. |
 | `flow.review_stale_candidate` | The workspace changed after the reviewed step finished, or while the reviewer ran, so the review does not describe the current candidate. Never counted as an approval. | Do not edit the workspace during a review. Start a new flow. |
