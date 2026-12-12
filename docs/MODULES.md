@@ -962,6 +962,19 @@ expired wait, a second answer or a bad note, redacts the note and never writes
 evidence and resume checkpoints are unchanged; `flow.signoff_wait` is in
 `RESUMABLE_CHECKED_STOPS` and `notify.WAITING_STOPS`.
 
+`publish.py` (#1139) owns `garuda flow publish` and `garuda flow follow`. It
+reads only the global `publish` and `follow` settings (a plain read, like
+`notify`). `approved_candidate` re-derives the tree it may push from a flow id
+(completed, a valid `review_approved` record whose workspace version is the
+worktree's fingerprint now, passed checks for a checked flow); `_push` is its
+only caller that pushes. Records live under `<flow>/publish/`, never in the
+journal or receipts. A round is an ordinary new flow run through
+`FlowExecutionService.run(..., follow=...)` in the origin's worktree; the
+runner publishes `flow_follow` into its meta and `_review_loop` gives its
+reviewed step's first attempt the fenced `prompting.FollowFeedback`. The CLI
+handlers are in `interfaces/publish_cli.py`; `gh` is run as argv, never through
+a shell.
+
 `quota_recovery.py` owns private versioned continuation records for quota-stopped
 sequential CLI flows. This flow orchestration service may use the ACP quota
 reader; the generic runtime contract stays independent of ACP transports.

@@ -105,16 +105,21 @@ class FlowExecutionService:
                   starter_record: dict | None = None,
                   checks: tuple[str, ...] | None = None,
                   isolation: str | None = None, wait_for_quota: bool = False,
-                  on_quota_wait=None) -> FlowExecutionResult:
+                  on_quota_wait=None, follow: dict | None = None) -> FlowExecutionResult:
         """Run a flow; ``isolation`` overrides the flow's own (default ``shared``).
 
         With ``wait_for_quota`` (the CLI's checked runs), a checked flow stopped by a
         Claude usage limit waits here for the reported reset and then continues under
         its original checks (:mod:`garuda.flows.checked_quota`); ``on_quota_wait`` is
         called with each :class:`~garuda.flows.checked_quota.Pause` before it waits.
+
+        ``follow`` (``garuda flow follow`` only, #1139) is ``{"origin", "round",
+        "feedback"}``: the new flow records its link and its reviewed step's first
+        attempt gets the fenced feedback. None is every other run, unchanged.
         """
         outcome = await self._execute(name, task, workspace, starter_record=starter_record,
-                                      checks=checks, isolation=isolation)
+                                      checks=checks, isolation=isolation,
+                                      **({"follow": follow} if follow is not None else {}))
         if not wait_for_quota:
             return outcome
         return await self._quota_waits(outcome.flow.flow_session, outcome, on_quota_wait)
@@ -688,7 +693,8 @@ class FlowExecutionService:
                        recovery=None, checked_checkpoint=None,
                        saved_request=None, rerun_checks: bool = False,
                        isolation: str | None = None, crash: dict | None = None,
-                       quota_continued: bool = False) -> FlowExecutionResult:
+                       quota_continued: bool = False,
+                       follow: dict | None = None) -> FlowExecutionResult:
         from garuda.config_sources import SourceCapture
         from garuda.flows.launch import launch_step
         from garuda.flows.quota_recovery import FlowRecovery
@@ -759,6 +765,9 @@ class FlowExecutionService:
             # carry the quota note or brief, as a quota recovery continuation's do.
             runner.quota_continued = quota_continued
             runner.on_started = self.on_started
+            if follow is not None and not resumed:
+                runner.flow_follow = {"origin": follow["origin"], "round": follow["round"]}
+                runner.follow_feedback = follow["feedback"]
             if recovery is not None:
                 runner.quota_recovery = recovery
             elif not resumed:

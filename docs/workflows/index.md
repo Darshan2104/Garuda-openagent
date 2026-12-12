@@ -97,6 +97,7 @@ plan → build → review example line by line.
 | [Long-running steps](long-running-steps.md) | Let one step work for hours with deadlines, watchdogs, fresh sessions and checkpoints |
 | [Run, watch and resume](run-watch-resume.md) | Start a flow, follow it, read its record, answer approvals and resume it |
 | [Recovery](recovery.md) | Know what to do after an interruption, a crash or a usage limit |
+| [Publish and follow a pull request](publish-and-follow.md) | Push an approved worktree flow and send failing CI and review comments back to a reviewed round |
 | [Research flows](research-flows.md) | Answer a question from the web with a lead that delegates to parallel subagents, then cite the sources |
 | [Starters and ready-made workflows](starters.md) | Run packaged flows and starters without writing a flow |
 | [Examples](examples.md) | Copy a runnable example for a common workflow shape |
