@@ -86,8 +86,10 @@ import json
 import os
 import re
 import time
-from dataclasses import replace
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field, replace
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any
 
 from garuda.config.garuda_yaml import ARTIFACTS
@@ -226,23 +228,52 @@ def session_plans(runner, step: dict):
     return plans[0], plans[1], (plans[2] if len(plans) > 2 else None)
 
 
-def tasks_block_limit(max_workers: int) -> int:
+@dataclass(frozen=True)
+class TaskSchema:
+    """The keys of one task in a ``tasks`` block and how :func:`validate_tasks` reads them.
+
+    ``fields`` lists every key in order, ``id`` first and ``objective`` second. A
+    key in ``readers`` is read by its function, which takes the parsed JSON value
+    and returns ``(value, None)`` or ``(None, why)`` (``why`` follows "task N", e.g.
+    "has an invalid paths entry"); it must not raise, and an exception counts as an
+    unreadable value. Every other key is a non-empty string, at most
+    :data:`OBJECTIVE_MAX` characters for ``objective`` and :data:`FIELD_MAX` for the
+    rest, stored redacted. ``check_list``, when given, judges the whole accepted
+    list and returns why it is invalid or ``None``. ``chars_per_task`` bounds the
+    raw block (:func:`tasks_block_limit`).
+    """
+
+    fields: tuple[str, ...]
+    readers: Mapping[str, Callable[[Any], tuple[Any, str | None]]] = \
+        field(default_factory=lambda: MappingProxyType({}))
+    check_list: Callable[[list[dict]], str | None] | None = None
+    chars_per_task: int = TASK_BLOCK_CHARS_PER_TASK
+
+
+#: The research mode's tasks: five strings (:data:`garuda.flows.prompting.TASK_FIELDS`).
+RESEARCH_TASKS = TaskSchema(prompting.TASK_FIELDS)
+
+
+def tasks_block_limit(max_workers: int, schema: TaskSchema = RESEARCH_TASKS) -> int:
     """The longest raw ``tasks`` block :func:`validate_tasks` reads."""
-    return min(art.MAX_ARTIFACT_CHARS, max_workers * TASK_BLOCK_CHARS_PER_TASK)
+    return min(art.MAX_ARTIFACT_CHARS, max_workers * schema.chars_per_task)
 
 
-def validate_tasks(text: str, max_workers: int) -> tuple[list[dict] | None, str | None]:
+def validate_tasks(text: str, max_workers: int,
+                   schema: TaskSchema = RESEARCH_TASKS) -> tuple[list[dict] | None, str | None]:
     """A ``tasks`` block as redacted tasks, or why it is invalid (Garuda's words only).
 
     Never raises on what the lead wrote: a block longer than
     :func:`tasks_block_limit` is refused before parsing, and any parse failure
-    (deep nesting included) is an invalid block.
+    (deep nesting included) is an invalid block. ``schema`` names the keys of a
+    task (:class:`TaskSchema`; the research mode's by default).
     """
     if not isinstance(text, str):
         return None, "the tasks block cannot be read"
-    if len(text) > tasks_block_limit(max_workers):
+    limit = tasks_block_limit(max_workers, schema)
+    if len(text) > limit:
         return None, (f"the tasks block is {len(text)} characters; at most "
-                      f"{tasks_block_limit(max_workers)} for {max_workers} tasks")
+                      f"{limit} for {max_workers} tasks")
     try:
         data = json.loads(text)
     except (ValueError, RecursionError, MemoryError):
@@ -252,16 +283,17 @@ def validate_tasks(text: str, max_workers: int) -> tuple[list[dict] | None, str 
     if len(data) > max_workers:
         return None, (f"the tasks block lists {len(data)} tasks; at most {max_workers} may run "
                       "in one round")
-    keys = set(prompting.TASK_FIELDS)
+    keys = set(schema.fields)
+    texts = [key for key in schema.fields if key not in schema.readers]
     seen: set[str] = set()
     out = []
     for number, item in enumerate(data, 1):
         if not isinstance(item, dict) or set(item) != keys:
             return None, (f"task {number} must be an object with exactly the keys "
-                          f"{', '.join(prompting.TASK_FIELDS)}")
-        if any(not isinstance(item[key], str) or not item[key].strip() for key in keys):
+                          f"{', '.join(schema.fields)}")
+        if any(not isinstance(item[key], str) or not item[key].strip() for key in texts):
             return None, f"task {number} has an empty or non-string value"
-        if not all(_encodable(item[key]) for key in keys):
+        if not all(_encodable(item[key]) for key in texts):
             return None, f"task {number} has text that is not valid Unicode (a lone surrogate)"
         if not TASK_ID.fullmatch(item["id"]):
             return None, (f"task {number} has an invalid id (lower-case letters, digits and "
@@ -271,11 +303,27 @@ def validate_tasks(text: str, max_workers: int) -> tuple[list[dict] | None, str 
         seen.add(item["id"])
         if len(item["objective"]) > OBJECTIVE_MAX:
             return None, f"task {number} has an objective longer than {OBJECTIVE_MAX} characters"
-        for key in prompting.TASK_FIELDS[2:]:
+        for key in texts[2:]:
             if len(item[key]) > FIELD_MAX:
                 return None, f"task {number} has a {key} longer than {FIELD_MAX} characters"
-        out.append({"id": item["id"], **{key: redact_text(item[key])[0]
-                                         for key in prompting.TASK_FIELDS[1:]}})
+        read: dict[str, Any] = {}
+        for key, reader in schema.readers.items():
+            try:
+                read[key], why = reader(item[key])
+            except Exception:  # a reader bug is an invalid block, never a raise
+                read[key], why = None, f"has a {key} that cannot be read"
+            if why:
+                return None, f"task {number} {why}"
+        out.append({"id": item["id"], **{key: read[key] if key in read
+                                         else redact_text(item[key])[0]
+                                         for key in schema.fields[1:]}})
+    if schema.check_list is not None:
+        try:
+            why = schema.check_list(out)
+        except Exception:
+            why = "the tasks block cannot be read"
+        if why:
+            return None, why
     return out, None
 
 
