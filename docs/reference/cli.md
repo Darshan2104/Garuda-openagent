@@ -67,7 +67,7 @@ garuda run --resume retry-fix --as codex -t "Review what the last session change
     | `-f, --file PATH` | Read the task from a file (`task.file_unreadable` if it cannot be read) |
     | `--resume SESSION` | Continue a saved session. A native session continues from its transcript; an ACP session through the harness's own reload where proven for the adapter version, otherwise through a new linked session started from its brief. A session whose owner is still running refuses with `session.live_owner` |
     | `--as RUNTIME` | With `--resume`, continue on another runtime: a new linked session started from the resumed session's brief. Without `--resume` it refuses with `session.as_needs_resume`. It does not apply `defaults.role`; pass `--role` for a role whose harness is that runtime (a role on another harness refuses with `config.conflict`) |
-    | `--fork SESSION` | Fork a saved native session's context into a new session (context only: no files or processes are restored). ACP and flow sessions refuse with `fork.source_not_native` |
+    | `--fork SESSION` | Fork a saved native session's context into a new session (context only: no files or processes are restored). ACP and flow sessions refuse with `fork.source_not_native`; a `--role` on a non-native harness refuses with `fork.role_not_native` |
     | `--fork-at INDEX` | With `--fork`, keep messages through this zero-based index (inclusive); complete tool batches only. See [example](../use-cases/advanced.md#fork-an-earlier-conversation-context) |
     | `--all-projects` | With `--resume latest` or `--fork latest`, take the newest session from any project |
     | `--name NAME` | Name the session (unique in the project, else `session.name_taken`); defaults to a slug of the task |

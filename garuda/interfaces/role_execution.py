@@ -126,9 +126,33 @@ def _settle_background_refusal(args, refusal: str,
         store.update_meta(session_id, update)
 
 
+def _fork_role_refusal(args):
+    """The refusal for ``--fork`` with a role whose harness is not native (#1150).
+
+    ``--fork`` continues on the native runtime, so the config resolver sees
+    ``--runtime native`` and reports a conflict on a flag the user never typed.
+    Name ``--fork`` instead, as ``fork.source_not_native`` does.
+    """
+    from garuda.config.garuda_yaml import GarudaConfigError, load_effective
+
+    role = getattr(args, "role", None)
+    harness = None
+    try:
+        resolved = load_effective(getattr(args, "workspace", "."), cli_role=role)
+        harness = ((resolved.config.get("roles") or {}).get(role) or {}).get("harness")
+    except GarudaConfigError:
+        pass
+    named = f"role {role} ({harness})" if harness else f"role {role}"
+    return GarudaConfigError(
+        "fork.role_not_native", "--fork",
+        f"{named} runs a coding harness, and context forks work on native sessions only "
+        "and continue on the native runtime; use a native role or drop --role")
+
+
 async def run_task(args) -> int:
     import sys
 
+    from garuda.config.garuda_yaml import GarudaConfigError
     from garuda.core.session_fork import validate_fork_request
     from garuda.interfaces.main import (
         TASK_REQUIRED,
@@ -157,6 +181,7 @@ async def run_task(args) -> int:
     validate_fork_request(fork=fork, fork_at=getattr(args, "fork_at", None),
                           resume=getattr(args, "resume", None),
                           isolation=getattr(args, "isolation", None) or "shared")
+    runtime_typed = getattr(args, "runtime", None) is not None
     if fork is not None:
         if getattr(args, "as_runtime", None) or getattr(args, "runtime", None) not in (None, "native"):
             raise ValueError("context fork requires the native runtime")
@@ -195,7 +220,12 @@ async def run_task(args) -> int:
             return 2
     # garuda.yaml is validated — a conflict or invalid file refuses — before
     # tags, runtimes, models or the workspace are touched (C.1).
-    resolved_config = check_garuda_config(args)
+    try:
+        resolved_config = check_garuda_config(args)
+    except GarudaConfigError as exc:
+        if fork is not None and not runtime_typed and exc.path == "--runtime":
+            raise _fork_role_refusal(args) from exc
+        raise
     args._config = resolved_config
     # Its `mode: docker` checks run after the agent: refuse now, before any quota
     # is spent, when Docker or a check image is missing (each check asks again).
