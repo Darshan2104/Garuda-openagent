@@ -941,7 +941,10 @@ branch-step rules shared by load-time validation (`validate`, called from
 `garuda_yaml.validate_flow_branches`) and `FlowRunner._run_branching`, and the
 versioned `flow_branch` record (cursor, hop counts, path) with `flow show`'s
 path line. The engine keeps its list-order loop for every flow without
-`on_result`.
+`on_result` or a check step. `check_step.py` (#1138) runs a check step's
+command (own process group, bounded output tail, group ended on timeout or
+cancellation) and builds Garuda's `findings` record and the receipt's `check`
+entry; the `flows.check_steps` setting is read in `branching.py`.
 
 `notify.py` (#1048) sends flow notifications. It reads only the global
 `notify` setting (a plain read, outside the configuration source capture, so

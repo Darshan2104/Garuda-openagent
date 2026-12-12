@@ -853,12 +853,23 @@ class FlowRunner:
         #: Whether this flow routes on step results (#1054); refused unless enabled,
         #: before any session, lease or step exists.
         self.branching = branching.uses_branching(self.steps)
+        checks = [i for i, step in enumerate(self.steps) if branching.is_check(step)]
+        if checks and not branching.check_steps_enabled():
+            # A check step (#1138) runs a command: refused unless its own setting is on.
+            from garuda.config.garuda_yaml import GarudaConfigError
+
+            raise GarudaConfigError(
+                branching.CHECK_DISABLED_STOP, f"{steps_path}[{checks[0]}].check",
+                "this flow has a check step, which is off; set `flows: {branching: true, "
+                "check_steps: true}` in your user-level settings.yaml to run it")
         if self.branching and not branching.enabled():
             from garuda.config.garuda_yaml import GarudaConfigError
 
-            first = next(i for i, step in enumerate(self.steps) if "on_result" in step)
+            first = next(i for i, step in enumerate(self.steps)
+                         if "on_result" in step or branching.is_check(step))
+            key = "on_result" if "on_result" in self.steps[first] else "check"
             raise GarudaConfigError(
-                branching.DISABLED_STOP, f"{steps_path}[{first}].on_result",
+                branching.DISABLED_STOP, f"{steps_path}[{first}].{key}",
                 "this flow branches on step results, which is off; set `flows: {branching: "
                 "true}` in your user-level settings.yaml to run it")
         self.flow = flow
@@ -1088,7 +1099,7 @@ class FlowRunner:
                 continue  # owned execution cannot launch parallel groups
             if "delegate" in step:
                 continue  # never confined: its roles are checked by _check_delegate_roles
-            if "signoff" in step:
+            if "signoff" in step or "check" in step:
                 continue  # launches no agent
             for role in step.get("parallel") or (step["role"],):
                 no_edits = self._no_edits(step, role)
@@ -1817,9 +1828,9 @@ class FlowRunner:
                                or self.quota_recovery is not None):
             # Checked evidence, owned resume and quota continuations assume steps
             # run in list order; the first version of branching refuses them (#1054).
-            from garuda.flows.branching import UNSUPPORTED_MESSAGE, UNSUPPORTED_STOP
+            from garuda.flows.branching import UNSUPPORTED_STOP, unsupported_message
 
-            raise FlowStopped(UNSUPPORTED_STOP, UNSUPPORTED_MESSAGE)
+            raise FlowStopped(UNSUPPORTED_STOP, unsupported_message(self.steps))
         if self.require_owned and any("delegate" in step for step in self.steps):
             first = next(step for step in self.steps if "delegate" in step)
             raise FlowStopped(DELEGATE_OWNED_STOP,
@@ -3076,6 +3087,14 @@ class FlowRunner:
                             f"{sid} has no approved review; a resume never treats it as "
                             "reviewed, so start a new flow", step=terminal["id"])
                     result, attempt = br.DONE, tried.get(sid, settled["attempt"])
+                elif settled.get("status") == "done" and br.is_check(step):
+                    # A check attempt's result is what Garuda measured, never its status.
+                    result = (settled.get("check") or {}).get("result")
+                    if result not in br.CHECK_RESULTS:
+                        raise FlowStopped(br.STATE_INVALID_STOP,
+                                          f"check step {sid} (attempt {settled['attempt']}) has "
+                                          "no recorded result; start a new flow", step=sid)
+                    attempt = settled["attempt"]
                 elif settled.get("status") == "done":
                     result, attempt = br.DONE, settled["attempt"]
                 elif (code in br.ROUTABLE_STOPS and code in (step.get("on_result") or {})
@@ -3091,8 +3110,11 @@ class FlowRunner:
                 else:
                     attempt = tried.get(sid, 0) + 1
                     try:
-                        receipt = await self._run_with_retries(
-                            step, done, lease, tried, extra=br.route_note(state, sid))
+                        if br.is_check(step):
+                            receipt = await self._run_check_step(step, done, attempt=attempt)
+                        else:
+                            receipt = await self._run_with_retries(
+                                step, done, lease, tried, extra=br.route_note(state, sid))
                     except FlowStopped as stop:
                         launched = (self.dir / "receipts" / _receipt_name(sid, attempt)).exists()
                         if not (stop.code in br.ROUTABLE_STOPS and not stop.settled_refusal
@@ -3117,10 +3139,21 @@ class FlowRunner:
                     else:
                         done.append(receipt)
                         tried[sid] = attempt = receipt["attempt"]
-                        result = br.DONE
+                        result = (receipt["check"]["result"] if br.is_check(step) else br.DONE)
             target = (step.get("on_result") or {}).get(result)
+            if target is None and result == br.CHECK_FAILED:
+                # A failed check with no route stops the flow after its receipt (#1138);
+                # a resume runs the check again as its next attempt.
+                state["path"].append({"step": sid, "attempt": attempt, "result": result,
+                                      "to": None, "stop": br.CHECK_FAILED_STOP})
+                state["next"] = {"step": sid, "attempt": attempt + 1}
+                await publish()
+                raise FlowStopped(
+                    br.CHECK_FAILED_STOP,
+                    f"check step {sid} (attempt {attempt}) gave {result} and has no route for "
+                    "it; `garuda flow resume` runs the check again", step=sid)
             if target is None:
-                # Only a done result reaches here: an unrouted stop was raised above.
+                # Only a success result reaches here: an unrouted stop was raised above.
                 after = br.main_successor(steps, step["index"])
                 state["path"].append({"step": sid, "attempt": attempt, "result": result,
                                       "to": after})
@@ -3135,13 +3168,13 @@ class FlowRunner:
                 state["path"].append({"step": sid, "attempt": attempt, "result": result,
                                       "to": None, "stop": br.MAX_HOPS_STOP})
                 state["next"] = {"step": sid,
-                                 "attempt": attempt + (0 if result == br.DONE else 1)}
+                                 "attempt": attempt + (0 if br.is_success(result) else 1)}
                 await publish()
                 raise FlowStopped(
                     br.MAX_HOPS_STOP,
                     f"step {sid} (attempt {attempt}) gave {result}, which routes to {target}, "
                     f"but its max_hops of {step['max_hops']} is used up. `garuda flow resume` "
-                    + ("runs it once more" if result != br.DONE
+                    + ("runs it once more" if not br.is_success(result)
                        else "continues once its max_hops is raised"),
                     step=sid, cause=failure.cause if failure is not None else None)
             state["hops"][sid] = hops + 1
@@ -3149,6 +3182,88 @@ class FlowRunner:
                                   "to": target, "hop": hops + 1})
             state["next"] = {"step": target, "attempt": tried.get(target, 0) + 1}
             await publish()
+
+    async def _run_check_step(self, step: dict, done: list[dict], *, attempt: int) -> dict:
+        """Run a check step's command (#1138): one intent, one receipt, no agent session.
+
+        It runs under the flow's workspace lease, which the runner holds for the
+        whole flow, while no agent session is open. An attempt that reached an exit
+        status settles ``done`` with its measured result in ``receipt["check"]``
+        (``check.passed`` or ``check.failed``) and, when declared, Garuda's own
+        ``findings`` record. A timeout or a command that could not start settles
+        ``stopped`` with ``flow.check_timeout`` or ``flow.check_unavailable``; a
+        cancellation ends the process group and settles ``flow.interrupted``.
+        None of them is a result a flow routes on. A check never writes a
+        verification record.
+        """
+        from garuda.config.garuda_yaml import CHECK_STEP_DEFAULT_TIMEOUT_MIN
+        from garuda.flows import check_step
+
+        self._validate_operation_workspace()
+        spec = step["check"]
+        timeout_min = spec.get("timeout_min", CHECK_STEP_DEFAULT_TIMEOUT_MIN)
+        version_before = await self._version_for_flow()
+        await _settled_sync(_append, self.dir / JOURNAL,
+                            {"event": "intent", "index": step["index"],
+                             "step": step["id"], "attempt": attempt, "at": _now()})
+        started = (_stamp(), time.monotonic())
+        receipt: dict[str, Any] = {
+            "index": step["index"], "step": step["id"], "kind": "check", "attempt": attempt,
+            "session_id": None, "inputs": [], "outputs": [],
+            "workspace_version_before": version_before}
+        try:
+            outcome = await check_step.run(
+                spec, self.workspace, timeout_s=timeout_min * check_step.SECONDS_PER_MINUTE)
+        except asyncio.CancelledError:
+            # The process group is already ended; settle the intent before propagating.
+            stop = FlowStopped(INTERRUPTED_STOP,
+                               f"check step {step['id']} was interrupted (SIGTERM or Ctrl-C); its "
+                               "command's process group was ended. `garuda flow resume` runs it "
+                               "again", step=step["id"])
+            receipt.update({"status": "stopped", "success": False, "recorded_at": _now(),
+                            "check": {"command": check_step.command_text(spec["run"]),
+                                      "cwd": spec.get("cwd", "."), "timeout_min": timeout_min,
+                                      "result": None},
+                            "stop": _stop_record(stop), **_timing(started)})
+            await self._record_step_receipt(receipt)
+            raise
+        version_after = await self._version_for_flow()
+        changed = version_before != version_after
+        receipt["workspace_version_after"] = version_after
+        receipt["check"] = check_step.record(spec, outcome, timeout_min=timeout_min,
+                                             changed=changed)
+        stop: FlowStopped | None = None
+        if outcome.timed_out:
+            stop = FlowStopped(check_step.TIMEOUT_STOP,
+                               f"check step {step['id']} (attempt {attempt}) ran past its "
+                               f"timeout_min of {timeout_min}; its process group was ended. "
+                               "`garuda flow resume` runs it again", step=step["id"])
+        elif outcome.unavailable is not None:
+            stop = FlowStopped(check_step.UNAVAILABLE_STOP,
+                               f"check step {step['id']} (attempt {attempt}) could not run its "
+                               f"command: {outcome.unavailable}. Fix the command or its cwd, "
+                               "then `garuda flow resume` runs it again", step=step["id"])
+        elif "findings" in step.get("outputs", []):
+            text = check_step.findings_text(step["id"], attempt, spec, outcome, changed=changed)
+            try:
+                ref = await _settled_sync(
+                    art.store, self.dir, type="findings", content=text, step=step["id"],
+                    session_id="", attempt=attempt, workspace_version=version_after)
+            except art.ArtifactError as exc:
+                stop = FlowStopped(exc.code, str(exc), step=step["id"])
+            else:
+                receipt["outputs"].append(ref.to_dict())
+        receipt["status"] = "done" if stop is None else "stopped"
+        receipt["success"] = stop is None and outcome.exit_code == 0
+        receipt["recorded_at"] = _now()
+        if stop is not None:
+            receipt["stop"] = _stop_record(stop)
+            receipt["outputs"] = []
+        receipt.update(_timing(started))
+        await self._record_step_receipt(receipt)
+        if stop is not None:
+            raise stop
+        return receipt
 
     async def _turn_spec(self, step: dict, plan, attempt: int, long, done: list[dict],
                          prompt_extra=None) -> dict | None:

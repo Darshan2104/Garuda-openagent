@@ -128,12 +128,15 @@ def _owned_shape_blockers(name: str, flow: dict, block, *, checked: bool) -> Non
                   "ends the run.",
                   f"Remove the step's retries or the checks; `garuda flow run {name}` without "
                   "--check runs them.")
-    if any("on_result" in step for step in flow.get("steps", [])):
+    if any("on_result" in step or "check" in step for step in flow.get("steps", [])):
         from garuda.flows.branching import UNSUPPORTED_STOP
 
         block(UNSUPPORTED_STOP,
-              f"Flow {name} routes on step results (on_result), which a dashboard start does "
-              "not run yet: owned evidence and resume assume steps run in list order.",
+              f"Flow {name} routes on step results ("
+              + ("on_result or a check step" if any("check" in step for step in flow.get("steps", []))
+                 else "on_result")
+              + "), which a dashboard start does not run yet: owned evidence and resume "
+              "assume steps run in list order.",
               f"Run `garuda flow run {name}` from a terminal without checks.")
     isolation = flow.get("isolation", "shared")
     if isolation != "shared":
@@ -238,6 +241,8 @@ def flow_authority(plan, context, *, max_permission: str, server_epoch: str,
                   f"Run `garuda flow run {plan.target}` from a terminal, which runs delegate "
                   "steps.")
             continue
+        if step.get("check"):
+            continue  # launches no agent; the flow is blocked as a branching flow above
         if step.get("signoff"):
             from garuda.flows.signoff import UNSUPPORTED_STOP
 

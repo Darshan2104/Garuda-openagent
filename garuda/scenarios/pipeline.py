@@ -26,7 +26,7 @@ reason; nothing is guessed. Shape (``version`` 1)::
      "unknown": [{"path": "steps[1].members[0].model_id", "reason": str}, ...]}
 
     STEP = {"id": str,                       # the engine's effective id (role-N when unset)
-            "index": int, "kind": "role" | "parallel" | "delegate" | "signoff",
+            "index": int, "kind": "role" | "parallel" | "delegate" | "signoff" | "check",
             "delegate": {"lead", "worker", "max_workers", "max_rounds",
                          "citer"?},                               # delegate only
             "signoff": {"artifact", "timeout_min"?, "max_rounds"?},  # signoff only (no members)
@@ -143,12 +143,20 @@ def _effective_steps(flow: dict, unknown: list) -> list[dict]:
                 for i, step in enumerate(flow.get("steps", []))]
 
 
+def _check_display(check: dict) -> dict:
+    """A check step's command (secrets redacted), cwd and timeout; env values never shown."""
+    from garuda.flows.check_step import command_text
+
+    return {"command": command_text(check.get("run", "")), "cwd": check.get("cwd", "."),
+            **({"timeout_min": check["timeout_min"]} if "timeout_min" in check else {})}
+
+
 def _step(flow, step, roles, role_plans, fallback_plans, context, unknown, path) -> dict:
     delegate = step.get("delegate")
     parts = (("lead", "worker") + (("citer",) if delegate.get("citer") else ())
              if delegate else ())
     members = ([delegate[part] for part in parts] if delegate
-               else [] if "signoff" in step
+               else [] if "signoff" in step or "check" in step
                else list(step.get("parallel") or [step.get("role")]))
     rows = [_member(step, role, roles, role_plans, fallback_plans, context, unknown,
                     f"{path}.members[{j}]") for j, role in enumerate(members)]
@@ -162,9 +170,11 @@ def _step(flow, step, roles, role_plans, fallback_plans, context, unknown, path)
         effective = _with_long_run(effective, long_run)
     return {"id": step.get("id"), "index": step.get("index"),
             "kind": ("parallel" if "parallel" in step
-                     else "delegate" if delegate else "signoff" if "signoff" in step else "role"),
+                     else "delegate" if delegate else "signoff" if "signoff" in step
+                     else "check" if "check" in step else "role"),
             **({"delegate": dict(delegate)} if delegate else {}),
             **({"signoff": dict(step["signoff"])} if "signoff" in step else {}),
+            **({"check": _check_display(step["check"])} if "check" in step else {}),
             "write_policy": step.get("write_policy"),
             "members": rows,
             "inputs": [_input(entry, step, flow) for entry in step.get("inputs", [])],
@@ -348,6 +358,7 @@ def _long_run(flow, step, members, unknown, path) -> dict | None:
     # The engine runs a step's turn loop on an ACP role only; a parallel group never.
     kind = members[0]["kind"] if members else None
     applies = (False if "parallel" in step or "delegate" in step or "signoff" in step
+               or "check" in step
                else None if kind is None else kind == "acp")
     if applies is None:
         unknown.append({"path": f"{path}.long_run.applies",

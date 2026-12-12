@@ -170,6 +170,9 @@ def _attempt(receipt: dict) -> dict:
         "measure": receipt.get("measure") if isinstance(receipt.get("measure"), dict) else None,
         # A delegate step's attempt: its rounds (lead decision, tasks, workers) and final turn.
         **(_delegate_attempt(receipt) if receipt.get("kind") == "delegate" else {}),
+        # A check step's attempt (#1138): its measured result, exit code and command.
+        **({"check": receipt["check"]} if receipt.get("kind") == "check"
+           and isinstance(receipt.get("check"), dict) else {}),
     }
 
 

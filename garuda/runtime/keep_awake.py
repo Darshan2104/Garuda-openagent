@@ -29,9 +29,9 @@ from collections.abc import Iterator, Mapping
 from typing import Any
 
 SETTINGS_KEY = "flows"
-#: Keys the global ``flows`` entry may hold; ``branching`` is validated by
-#: :mod:`garuda.flows.branching` (#1054).
-_KEYS = frozenset({"keep_awake", "branching"})
+#: Keys the global ``flows`` entry may hold; ``branching`` and ``check_steps`` are
+#: validated by :mod:`garuda.flows.branching` (#1054, #1138).
+_KEYS = frozenset({"keep_awake", "branching", "check_steps"})
 #: Seconds between the Linux watcher's checks that the flow process is alive.
 _WATCH_INTERVAL = 5
 #: Seconds release waits for the inhibitor to exit on SIGTERM before SIGKILL;
@@ -56,7 +56,7 @@ def parse_settings(value: object) -> bool:
         raise ValueError("flows must be a mapping")
     unknown = sorted(str(k) for k in value if k not in _KEYS)
     if unknown:
-        raise ValueError(f"unknown key(s) {', '.join(unknown)}; use branching, keep_awake")
+        raise ValueError(f"unknown key(s) {', '.join(unknown)}; use branching, check_steps, keep_awake")
     flag = value.get("keep_awake", False)
     if not isinstance(flag, bool):
         raise ValueError("keep_awake must be true or false")
