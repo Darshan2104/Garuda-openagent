@@ -232,6 +232,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--quota-json", default=None)
     parser.add_argument("--agent-info", default=None,
                         help="JSON agentInfo to report at initialize (adapter identity tests).")
+    parser.add_argument("--record-meta", default=None,
+                        help="Append each session/new and session/load's parameter names "
+                             "and its _meta here (#1137).")
     parser.add_argument("--record-mcp", default=None,
                         help="Append each session/new and session/load mcpServers list here.")
     parser.add_argument(
@@ -282,6 +285,10 @@ def main(argv: list[str] | None = None) -> int:
             method = request.get("method", "")
             call_id = request.get("id")
             params = request.get("params", {})
+            if args.record_meta and method in ("session/new", "session/load"):
+                with open(args.record_meta, "a", encoding="utf-8") as handle:
+                    handle.write(json.dumps({"method": method, "keys": sorted(params),
+                                             "_meta": params.get("_meta")}) + "\n")
             if method == "initialize":
                 if profile == "slow-initialize":
                     import time

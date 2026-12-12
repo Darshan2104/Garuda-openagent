@@ -347,6 +347,10 @@ denied. The decision, kind and reason appear in `garuda sessions show` and
 the trace.
 
 [Read-only external harnesses run in Docker](../workflows/roles.md#read-only-roles-run-in-docker).
+For flow steps only, Claude Code and Codex can opt in to a weaker tier without
+an image (`harnesses.<id>.readonly_without_docker: copy`): the step runs on a
+throwaway copy of the workspace, labelled `separated`, never confined. See
+[the separated tier](../workflows/roles.md#read-only-steps-without-docker-the-separated-tier).
 
 ## Route the initial runtime
 

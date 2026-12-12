@@ -200,7 +200,78 @@ Garuda never pulls the image. Inside the container it approves `execute`,
 container runs as your uid and can read every workspace file you can, so keep
 secrets out of a workspace you review this way. Without an image, use the
 guardrail shape `garuda init` proposes (`permissions: smart`,
-`harness_mode: default`).
+`harness_mode: default`), or opt in to the weaker tier below.
+
+### Read-only steps without Docker: the separated tier
+
+If you have no image, you can choose a second, clearly weaker tier for one
+harness in your **user** file (a project file that sets it is refused with
+`config.project_widening`):
+
+```yaml
+harnesses:
+  claude:
+    readonly_without_docker: copy    # default: unset (refuse, as above)
+```
+
+With it set and **no** `confinement` image for that harness, a read-only flow
+step, a terminal reviewer or a parallel review member on that harness:
+
+1. runs on the host against a throwaway detached copy of the workspace snapshot
+   (a parallel group's members share the group's one snapshot), never in your
+   checkout;
+2. runs in the harness's read-only mode with every edit and execute request
+   denied (Claude Code `default`, Codex `read-only`), and the mode is confirmed
+   before the prompt. On Claude Code the session also asks the adapter to
+   remove its file-write and shell tools (`Bash`, `PowerShell`, `Write`,
+   `Edit`, `MultiEdit`, `NotebookEdit`) through
+   `_meta.claudeCode.options.disallowedTools`; reading and search tools stay;
+3. has your workspace compared before and after: a change, even one made by an
+   absolute path, stops the flow with `flow.no_edits_changed` and withholds the
+   output. A step that changes its own copy fails closed the same way (a group:
+   `flow.parallel_changed`). The copy is deleted afterwards;
+4. is labelled `separated`, never `confined` or Docker: the step session
+   records `readonly_tier: {kind: separated, method: copy, mode}` (the mode
+   the agent confirmed, and on Claude Code the `disallowed_tools` it asked to
+   remove), the step receipt and review
+   record carry `readonly_tier: separated`, `garuda flow show` prints
+   `read-only: separated (a throwaway copy, not confined)`, the review approval
+   line says the reviewer ran separated, and the dashboard shows a
+   `read-only: separated` chip.
+
+```bash
+garuda doctor          # readonly.separated: claude: read-only flow steps run separated ...
+garuda flow run plan-only "map the auth module"
+garuda flow show       # plan (attempt 1): done; ...; read-only: separated (a throwaway copy, not confined)
+```
+
+This is **separation, not confinement**. The agent can still read any host file
+your user can read, and could write outside the workspace (for example in your
+home directory). Your workspace is protected only because the step never runs
+in it and is compared afterwards. The copy holds tracked files and untracked,
+non-ignored files; ignored files (`.env`, build output) are absent, and a
+workspace Garuda cannot snapshot (not Git, submodules, sparse checkout) refuses
+with `flow.snapshot_unavailable`.
+
+What each harness can do. This was checked against the installed adapters'
+own sources (claude-agent-acp 0.110.1, codex-acp 2.9.0, OpenCode 2.3.2) on
+2026-12-11; no harness was run live:
+
+| Harness | Tier with the setting | Mode | What the adapter offers beyond it |
+| --- | --- | --- | --- |
+| Claude Code | copy + write and shell tools removed + ask-first mode + denied requests | `default` | The adapter passes `_meta.claudeCode.options` on `session/new` and `session/load` to the Claude Agent SDK. A separated session sends `disallowedTools` for `Bash`, `PowerShell`, `Write`, `Edit`, `MultiEdit` and `NotebookEdit`; no other session sends `_meta`. The adapter does not echo the request, so the session records what was asked, and the copy and the comparison stay the guarantee. Claude Code's own sandbox covers Bash only and has no single read-only switch. |
+| Codex | copy + Codex's own read-only sandbox + denied requests | `read-only` | `read-only` is Codex's OS sandbox (`readOnly`, no network). Its approval policy stays `on-request`, so escalation requests are asked and Garuda denies them. No option removes the shell or `apply_patch` tools. |
+| OpenCode | refused (`workspace.readonly_unenforced`) | none | `opencode acp` offers its primary agents as modes. The built-in `plan` agent denies edits but not shell, and there is no OS sandbox. A custom agent in config that denies edit and shell could work, but Garuda cannot classify one yet. |
+
+With an image configured the setting has no effect: Docker is used exactly as
+above. A checked flow (`--check`) or a dashboard-started flow keeps requiring
+Docker for read-only steps and refuses this tier. `garuda doctor` says which
+tier each harness that sets it would use.
+
+Not in this version (deferred): `garuda run --mode readonly`, consults and
+scenarios still require Docker; OpenCode is refused (a config-defined agent
+that denies edit and shell is a candidate); `garuda init` still writes its
+guardrail flow copies.
 
 ## A role's agent
 

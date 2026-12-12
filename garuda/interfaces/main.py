@@ -2160,7 +2160,9 @@ def _review_approval_lines(meta: dict) -> list[str]:
                 "unknown": " (whether the review packet covered the whole change is unknown)"}
         lines.append(f"  review of {' '.join(str(step).split())[:80]}: approved"
                      + (f"; packet coverage: {coverage}{note.get(coverage, '')}"
-                        if coverage in ("complete", "partial", "unknown") else ""))
+                        if coverage in ("complete", "partial", "unknown") else "")
+                     + ("; reviewer ran separated on a throwaway copy, not confined"
+                        if approval.get("readonly_tier") == "separated" else ""))
     return lines
 
 
@@ -2505,6 +2507,8 @@ def run_flow(args) -> int:
                                  + (f" at {receipt['last_turn_at']}"
                                     if isinstance(receipt.get("last_turn_at"), str) else "")
                                  if last else "") + ")")
+            if receipt.get("readonly_tier") == "separated":  # the opt-in tier (#1137)
+                extra += "; read-only: separated (a throwaway copy, not confined)"
             print(f"  {receipt['step']} (attempt {receipt['attempt']}): {receipt['status']}; "
                   f"outputs: {outs}{extra}")
             if receipt.get("kind") == "delegate":
@@ -2600,14 +2604,18 @@ def run_flow(args) -> int:
     for receipt in result.receipts:
         mark = " (earlier run)" if (receipt.get("step"), receipt.get("attempt")) in earlier else ""
         print(f"[garuda] {receipt['step']} (attempt {receipt.get('attempt', '?')}){mark}: "
-              f"{receipt['status']}")
+              f"{receipt['status']}"
+              + (" (read-only: separated, not confined)"
+                 if receipt.get("readonly_tier") == "separated" else ""))
         for line in consult_view.step_exposure_lines(store, receipt):  # inert grant (#927)
             print(f"[garuda] {receipt['step']} (attempt {receipt.get('attempt', '?')}){mark}: "
                   f"{line}")
     review = outcome.review
     if review:
         print(f"[garuda] {review['status']} after {review['rounds']} round(s) "
-              "(a review, not verification)")
+              "(a review, not verification"
+              + ("; the reviewer ran separated on a throwaway copy, not confined"
+                 if review.get("readonly_tier") == "separated" else "") + ")")
     if outcome.state:
         verification = outcome.state.get("verification") or {"status": "unavailable"}
         authority = f" ({verification['authority']})" if verification.get("authority") else ""

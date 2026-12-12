@@ -583,7 +583,10 @@ class AcpProcess:
         mcp_servers: list[dict[str, Any]] | None = None,
         *,
         timeout: float | None = None,
+        meta: dict[str, Any] | None = None,
     ) -> str:
+        """Open an agent session. ``meta`` (ACP's ``_meta`` extension point) is sent
+        only when given, so every other session's request is unchanged (#1137)."""
         if cwd is None:
             cwd = os.getcwd()
         if not os.path.isabs(cwd):
@@ -594,7 +597,8 @@ class AcpProcess:
             raise AcpProtocolError("session/new mcpServers must contain objects")
         result = await self._handshake_call(
             "session/new",
-            {"cwd": cwd, "mcpServers": list(mcp_servers or [])},
+            {"cwd": cwd, "mcpServers": list(mcp_servers or []),
+             **({"_meta": meta} if meta is not None else {})},
             timeout=timeout,
         )
         session_id = result.get("sessionId") if isinstance(result, dict) else None
@@ -633,13 +637,16 @@ class AcpProcess:
         mcp_servers: list[dict[str, Any]] | None = None,
         *,
         timeout: float | None = None,
+        meta: dict[str, Any] | None = None,
     ) -> None:
-        """Reload an agent session this agent persisted (`session/load`)."""
+        """Reload an agent session this agent persisted (`session/load`); ``meta`` as
+        in :meth:`session_new`."""
         if not os.path.isabs(cwd):
             raise AcpProtocolError("session/load cwd must be absolute")
         result = await self._handshake_call(
             "session/load",
-            {"sessionId": session_id, "cwd": cwd, "mcpServers": list(mcp_servers or [])},
+            {"sessionId": session_id, "cwd": cwd, "mcpServers": list(mcp_servers or []),
+             **({"_meta": meta} if meta is not None else {})},
             timeout=timeout,
         )
         self._remember_session_state(result, replace=True)

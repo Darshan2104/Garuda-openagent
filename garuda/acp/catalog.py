@@ -656,6 +656,7 @@ def adapter_for_manifest(
     extra_env: dict[str, str] | None = None,
     permission: str = "smart",
     discovered_version: str | None = None,
+    session_meta: dict | None = None,
 ) -> AcpRuntime:
     """Build the generic adapter using the exact executable discovery accepted.
 
@@ -695,6 +696,7 @@ def adapter_for_manifest(
         permission=permission,
         declared_modes=dict(getattr(manifest, "modes", ()) or ()) or None,
         discovered_version=discovered_version,
+        **({"session_meta": session_meta} if session_meta is not None else {}),
     )
 
 
@@ -765,12 +767,14 @@ def adapter_for_discovered(
     metrics=None,
     agent_definition: dict | None = None,
     extra_env: dict[str, str] | None = None,
+    session_meta: dict | None = None,
 ) -> AcpRuntime:
     """Launch exactly what a discovery record accepted — the production factory.
 
     The record must describe this manifest and be available; its resolved
     executable is bound into the argv, so what `discover()` reported is what
-    starts.
+    starts. ``session_meta`` is ACP ``_meta`` for ``session/new`` and
+    ``session/load`` (only the separated read-only tier sends one, #1137).
     """
     if discovered.runtime_id != manifest.runtime_id:
         raise AcpUnavailableError(
@@ -792,6 +796,7 @@ def adapter_for_discovered(
         metrics=metrics,
         agent_definition=agent_definition,
         extra_env=extra_env,
+        **({"session_meta": session_meta} if session_meta is not None else {}),
     )
 
 

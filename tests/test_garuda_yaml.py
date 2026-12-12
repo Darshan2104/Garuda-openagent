@@ -173,6 +173,9 @@ def test_project_permissions_within_ceiling_when_user_role_sets_none(ceiling, pe
      "harnesses.codex.allowed_models"),
     ({"sessions": {"keep_days": 999}}, "sessions.keep_days"),
     ({"harnesses": {"codex": {"handshake_timeout_sec": 60}}}, "harnesses.codex.handshake_timeout_sec"),
+    # The separated read-only tier is user-only (#1137).
+    ({"harnesses": {"codex": {"readonly_without_docker": "copy"}}},
+     "harnesses.codex.readonly_without_docker"),
 ])
 def test_a_project_cannot_widen_user_only_settings(project, path):
     user = _user(roles=ROLES, harnesses={"codex": {"allowed_models": ["gpt-x"], "max_parallel": 4},
