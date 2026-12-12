@@ -299,6 +299,7 @@ async def chat_loop(args) -> int:
 
     await hooks.on_session_start(task="(interactive chat)", session_id=session.events.session_id)
     last_result: AgentResult | None = None
+    cancelled = False
     offset = len(session.events.get_all())
     try:
         while True:
@@ -363,13 +364,14 @@ async def chat_loop(args) -> int:
                 )
                 renderer.discard_assistant()
                 # A failed turn is not a failed session. Ctrl-C and cancellation
-                # still propagate (the user meant those); an ordinary error — a
-                # provider 500, a bad tool argument — is reported and the prompt
-                # comes back, because losing the whole conversation to one bad turn
-                # is a worse outcome than the error itself.
+                # end the chat as a cancelled session (the user meant those); an
+                # ordinary error — a provider 500, a bad tool argument — is reported
+                # and the prompt comes back, because losing the whole conversation
+                # to one bad turn is a worse outcome than the error itself.
                 if isinstance(exc, Exception):
                     renderer.on_error(f"{type(exc).__name__}: {exc}")
                     continue
+                cancelled = True
                 raise
             offset = _drain_events(
                 renderer, session.events, offset, render=render,
@@ -378,7 +380,13 @@ async def chat_loop(args) -> int:
             renderer.discard_assistant()
             last_result = result
             renderer.on_done(result.final_message)
-    except KeyboardInterrupt:
+    except (KeyboardInterrupt, asyncio.CancelledError) as exc:
+        # Under `asyncio.run` Ctrl-C arrives as a cancellation of this task. Take
+        # it back so the cleanup below runs and the chat ends with "Bye." and a
+        # saved session instead of a traceback (#1158).
+        task = asyncio.current_task()
+        if isinstance(exc, asyncio.CancelledError) and task is not None and task.cancelling():
+            task.uncancel()
         print(file=human)
     finally:
         active = False
@@ -386,7 +394,8 @@ async def chat_loop(args) -> int:
         await session.close()
 
         async def finish() -> None:
-            persisted = await _persist_chat_session(store, session, last_result, live.workspace)
+            persisted = await _persist_chat_session(store, session, last_result, live.workspace,
+                                                    cancelled=cancelled)
             await hooks.on_session_end(
                 {
                     "session_id": session.events.session_id,
@@ -399,7 +408,8 @@ async def chat_loop(args) -> int:
         # session, then releases the lease last (or quarantines).
         await live.close(finish)
     print("Bye.", file=human)
-    return 0
+    # 130 like `garuda run`: a turn interrupted by Ctrl-C leaves a cancelled session.
+    return 130 if cancelled else 0
 
 
 async def _persist_chat_session(
@@ -407,11 +417,15 @@ async def _persist_chat_session(
     session: AgentSession,
     last_result: AgentResult | None,
     workspace: str,
+    *,
+    cancelled: bool = False,
 ) -> AgentResult:
     """Save the chat conversation so it can be listed and resumed later.
 
     The final workspace delta is persisted first, from the baseline recorded
     when the chat opened; if it cannot be, the session is saved as failed.
+    A chat whose last turn was cancelled is saved as ``cancelled``, keeping the
+    earlier turns' messages and the usage already recorded.
     """
     if last_result is not None:
         result = last_result
@@ -427,11 +441,15 @@ async def _persist_chat_session(
     else:
         messages = session.context.get_messages() if session.context else []
         result = AgentResult(success=True, final_message="", messages=messages, turns=0)
+    if cancelled:
+        result.success = False
+    evidence_failed = False
     try:
         result.metadata["workspace_delta"] = await asyncio.to_thread(
             evidence.finish_session_evidence, store, session.events.session_id, workspace
         )
     except Exception as exc:
+        evidence_failed = True
         result.success = False
         result.final_message = (
             "Chat failed: authoritative workspace delta could not be recorded "
@@ -440,6 +458,12 @@ async def _persist_chat_session(
         result.metadata["workspace_delta_error"] = type(exc).__name__
     try:
         store.finish(session.events.session_id, result)
+        if cancelled and not evidence_failed:
+            # As for a cancelled SDK or dashboard conversation (ConversationRecord).
+            from garuda.runtime.session_state import interrupted
+
+            store.update_meta(session.events.session_id,
+                              {"status": "cancelled", "state": interrupted(cancelled=True)})
     except OSError:
         pass
     # Records the ledger observer could not write are taken from the persisted log,
@@ -447,4 +471,11 @@ async def _persist_chat_session(
     from garuda.observability import usage as usage_ledger
 
     await asyncio.to_thread(usage_ledger.settle, store, session.events.session_id)
+    if cancelled:
+        # The cancelled turn wrote no terminal event; without one the trail's last
+        # `session_end` is the earlier turn's success, which traces would report.
+        from garuda.core.events import EventType
+
+        session.events.append(EventType.SESSION_END, {
+            "success": False, "turns": result.turns, "reason": "cancelled"})
     return result
