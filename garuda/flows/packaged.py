@@ -31,9 +31,14 @@ harness, as do the external members of a parallel group, which must be
 - ``split-build-review`` — one ``delegate`` step with ``mode: edit``
   (:mod:`garuda.flows.delegate_edit`): a ``lead`` splits the task into parts
   with separate paths, up to three ``coder`` workers edit their own copies at
-  once and Garuda combines their changes; then reviewer, directly after it, gets
-  Garuda's diff of every worker's files (a read-only step may not read a
-  ``patch`` from before the workspace moved on, so nothing comes between).
+  once and Garuda combines their changes; reviewed by reviewer (up to two
+  rounds, ``max_rounds: 1``). A request for changes reruns the whole step on
+  top of the applied work: the lead plans again with the findings and new
+  workers edit. The reviewer must be independent of both the lead and the
+  worker (``flow.review_not_independent``). Its packet covers every round's
+  changes. One fix round, not two as in ``pair``: a round reruns the lead and
+  every worker, up to ``max_workers + 4`` sessions, so the step runs at most
+  14 sessions and the reviewer 2.
 
 ``dual-review`` and ``team-build`` contain a parallel group, and ``research``
 and ``split-build-review`` a delegate step, so they cannot run checked or from
@@ -127,10 +132,11 @@ flows:
          review: {by: reviewer, max_rounds: 2}}
       - {id: review, role: reviewer, write_policy: no-edits, inputs: [plan, patch], outputs: [review]}
   split-build-review:
-    description: A lead splits the task into parts with separate paths, coders edit them at once, then an independent review.
+    description: A lead splits the task into parts with separate paths, coders edit them at once, and an independent reviewer reviews the result (up to two rounds).
     steps:
       - {id: build, outputs: [notes, patch],
-         delegate: {mode: edit, lead: lead, worker: coder, max_workers: 3}}
+         delegate: {mode: edit, lead: lead, worker: coder, max_workers: 3},
+         review: {by: reviewer, max_rounds: 1}}
       - {id: review, role: reviewer, write_policy: no-edits, inputs: [patch], outputs: [review]}
 """
 

@@ -33,7 +33,7 @@ garuda starter run plan-change --goal "Add reconnect status" --source client.py
 | `dual-review` | `reviewer` and `second-reviewer` in parallel, each writing findings on the workspace; a `lead` merges them into a summary | No |
 | `team-build` | planner → coder → `qa` and `second-reviewer` in parallel → coder fixes their findings, reviewed once by reviewer, who gets the plan and the fix | Yes (the coder) |
 | `gated-build` | planner → your sign-off on the plan → coder, reviewed by reviewer, who gets the plan and the patch | Yes (the coder) |
-| `split-build-review` | a `lead` splits the task, up to three coders each edit their own part at the same time, Garuda combines their changes → reviewer, who gets the combined change | Yes (the coders) |
+| `split-build-review` | a `lead` splits the task, up to three coders each edit their own part at the same time, Garuda combines their changes, reviewed by reviewer (up to two rounds), who gets the combined change | Yes (the coders) |
 
 ```bash
 garuda flow list
@@ -136,20 +136,23 @@ dashboard start refuses a flow with a sign-off step (`flow.signoff_unsupported`)
 the task into parts, and each part lists the files or folders it may change.
 Up to three `coder` sessions each work on one part, at the same time, in their
 own copy of your workspace. Garuda then writes all their changes into your
-workspace together, and `reviewer` reviews the combined change. See
-[Parallel editing](defining-flows.md#parallel-editing) for the details.
+workspace together, and `reviewer` reviews the combined change. If the
+reviewer asks for changes, the whole step runs once more on top of that work.
+See [Parallel editing](defining-flows.md#parallel-editing) and
+[Review rounds on a parallel editing step](defining-flows.md#review-rounds-on-a-parallel-editing-step)
+for the details.
 
 Use it when a task splits into parts that touch separate files, such as an API
 change, its web page and its docs. Prefer `plan-build-review` when the change
 is small or its parts touch the same files: one coder works through it, and
-the reviewer can send it back for fixes. Prefer `team-build` when you want
+a fix round is much cheaper. Prefer `team-build` when you want
 more checking (QA and a second reviewer) rather than more speed.
 
 The parts must touch separate paths. No two parts may share a file or folder.
 A coder that changes a file outside its part fails, and then nothing is
 applied. Every coder is a separate agent session, and so is each of the lead's
-two turns, so a run costs more than one coder doing the whole task: the build
-step alone can start up to seven sessions.
+two turns, so a run costs more than one coder doing the whole task: one round
+of the build step can start up to seven sessions.
 
 Parallel editing is off by default. Turn it on in your user
 `~/.agent/garuda.yaml`, and define a `lead` role, which `garuda init` does not
@@ -160,15 +163,37 @@ approvals:
   parallel_edits: true
 roles:
   lead: {harness: claude, model_id: opus, permissions: smart}
+  coder: {harness: claude, model_id: sonnet, permissions: smart}
+  reviewer: {harness: codex, model_id: MODEL_ID, write_policy: no-edits}
 ```
 
 ```bash
 garuda flow run split-build-review -t "Add a --json flag to export, with tests and docs"
 ```
 
-The reviewer reviews once. There is no fix loop: a `verdict: changes` review
-does not stop the flow or change anything, so read the review when the flow
-ends. The reviewer step is `no-edits`, so on an external harness it needs a
+The review loop works as in `pair`, with one fix round instead of two. When
+the reviewer asks for changes, the lead plans again with the findings and the
+workspace as it now is, new coders edit their own copies, and Garuda applies
+their work on top of the first round's. The reviewer then reviews every change
+from both rounds. A round reruns the lead and every coder, so the flow runs
+at most 14 sessions for the build and 2 for the reviewer. If the reviewer
+still asks for changes after the second round, the flow stops with
+`flow.review_changes_requested`, as `pair` does when its rounds run out. Both
+rounds' changes stay in your workspace. Start a new flow to go on: a resume
+refuses (`flow.review_unresolved`).
+
+The reviewer must be independent of the lead and the coder: a different
+harness or model from both, from their fallbacks and from any role they
+consult. Otherwise the flow stops before any session with
+`flow.review_not_independent`, for example
+`role "reviewer" would run as claude · opus, the same identity role "lead"
+runs, falls back to or consults`. Give the reviewer, the lead or the coder
+another model. To run every role on one harness and model anyway, copy the
+flow into your `garuda.yaml` (`garuda config show --flow split-build-review`)
+and set `review: {by: reviewer, max_rounds: 1, independent: false}` on the
+`build` step; the flow is then labelled as not independent.
+
+The reviewer step is `no-edits`, so on an external harness it needs a
 [confinement image](roles.md#read-only-roles-run-in-docker), as in the other
 packaged flows.
 

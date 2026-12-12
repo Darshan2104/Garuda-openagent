@@ -973,11 +973,18 @@ SPLIT_ON = SPLIT_ROLES + "approvals:\n  parallel_edits: true\n"
 
 
 def test_split_build_review_is_an_edit_delegate_step_then_an_independent_reviewer():
+    from garuda.scenarios.compile import _limits
+
     flow = packaged.FLOWS["split-build-review"]
     build, review = flow["steps"]
+    # One fix round (#1136): each round reruns the lead and every worker.
     assert build == {"id": "build", "outputs": ["notes", "patch"],
                      "delegate": {"mode": "edit", "lead": "lead", "worker": "coder",
-                                  "max_workers": 3, "max_rounds": 1}}
+                                  "max_workers": 3, "max_rounds": 1},
+                     "review": {"by": "reviewer", "max_rounds": 1}}
+    # (3 workers + 4 lead sessions) x 2 rounds + 1 more review + the reviewer step.
+    assert _limits(flow)["max_role_invocations"] == 7 * 2 + 1 + 1
+    assert _limits(flow)["review_pairs"] == 2
     # Directly after the delegate step: a read-only step may not read a patch from
     # before the workspace moved on (flow.input_stale).
     assert review == {"id": "review", "role": "reviewer", "write_policy": "no-edits",
@@ -1101,47 +1108,129 @@ def test_a_dashboard_start_of_split_build_review_refuses_with_the_delegate_refus
     assert "garuda flow run split-build-review" in json.dumps(refusal)
 
 
-async def test_split_build_review_combines_two_workers_and_the_reviewer_approves(repo):
-    """#1136 end to end on the delegate-edit tests' scripted launcher: two workers'
-    files land in the workspace and the reviewer, directly after, sees both and approves."""
+#: Roles for running ``split-build-review`` on the scripted launcher: the reviewer is
+#: independent of both the lead and the worker.
+SPLIT_SCRIPTED = {"lead": {"harness": "claude", "permissions": "smart"},
+                  "coder": {"harness": "codex", "permissions": "auto"},
+                  "reviewer": {"harness": "native", "model_id": "r/1",
+                               "write_policy": "no-edits"}}
+
+
+def _split_runner(repo, launcher, roles=None, harnesses=None):
     from garuda.flows.engine import FlowRunner
-    from tests.test_flow_delegate import Script, _block, _git
-    from tests.test_flow_delegate_edit import _files, _task, _tasks, _work
+
+    name = "split-build-review"
+    config = {"version": 1, "approvals": {"parallel_edits": True},
+              "roles": roles or SPLIT_SCRIPTED}
+    if harnesses:
+        config["harnesses"] = harnesses
+    resolved = gy.resolve(gy.parse(config), None)
+    return FlowRunner(SessionStore(), repo, name, packaged.FLOWS[name], resolved,
+                      task="Change api and web", launcher=launcher)
+
+
+def _split_script(repo, reviews):
+    """Round 1: two workers change api and web. Round 2 (after a request for
+    changes): the lead plans one api task, whose worker builds on round 1's file."""
+    from tests.test_flow_delegate import Script, _block, _git, _ok
+    from tests.test_flow_delegate_edit import _task, _tasks
 
     for rel in ("src/api/a.py", "src/web/b.py"):
         (repo / rel).parent.mkdir(parents=True, exist_ok=True)
         (repo / rel).write_text(f"{rel}\n")
     _git(repo, "add", "-A")
     _git(repo, "commit", "-qm", "two areas")
-    name = "split-build-review"
-    resolved = gy.resolve(gy.parse({
-        "version": 1, "approvals": {"parallel_edits": True},
-        "roles": {"lead": {"harness": "claude", "permissions": "smart"},
-                  "coder": {"harness": "codex", "permissions": "auto"},
-                  "reviewer": {"harness": "native", "model_id": "r/1",
-                               "write_policy": "no-edits"}}}), None)
-    script = Script({
-        "build:lead-1": _tasks(_task("api", ["src/api"]), _task("web", ["src/web"])),
-        "build:r1-api": _work(("src/api/a.py", "a = 2\n")),
-        "build:r1-web": _work(("src/web/b.py", "b = 2\n"), ("src/web/new.py", "n = 1\n")),
-        "build:lead-2": _block("summary", "api and web changed"),
-        "review": _block("review", APPROVE)})
-    result = await FlowRunner(SessionStore(), repo, name, packaged.FLOWS[name], resolved,
-                              task="Change api and web", launcher=script).run()
+    reviews = list(reviews)
+
+    async def lead(launch):
+        if launch.attempt == 1:
+            return _ok(_tasks(_task("api", ["src/api"]), _task("web", ["src/web"])))
+        return _ok(_tasks(_task("api", ["src/api"])))
+
+    async def api(launch):
+        path = Path(launch.workspace) / "src/api/a.py"
+        path.write_text(path.read_text() + f"round{launch.attempt} = True\n")
+        return _ok(_block("notes", f"api, round {launch.attempt}"))
+
+    async def web(launch):
+        (Path(launch.workspace) / "src/web/b.py").write_text("b = 2\n")
+        (Path(launch.workspace) / "src/web/new.py").write_text("n = 1\n")
+        return _ok(_block("notes", "web"))
+
+    async def review(launch):
+        return _ok(_block("review", reviews.pop(0)))
+
+    return Script({"build:lead-1": lead, "build:r1-api": api, "build:r1-web": web,
+                   "build:lead-2": _block("summary", "done"), "review": review})
+
+
+async def test_split_build_review_combines_two_workers_and_the_reviewer_approves(repo):
+    """#1136 end to end on the delegate-edit tests' scripted launcher: round 1's two
+    workers land, the reviewer asks for changes, round 2 runs on top of round 1, and
+    the reviewer, seeing both rounds' changes, approves."""
+    from tests.test_flow_delegate_edit import _files
+
+    script = _split_script(repo, [CHANGES, APPROVE])
+    result = await _split_runner(repo, script).run()
     assert result.completed, result.stopped
     files = _files(repo)
-    assert files["src/api/a.py"] == "a = 2\n"
+    assert files["src/api/a.py"] == "src/api/a.py\nround1 = True\nround2 = True\n"
     assert files["src/web/b.py"] == "b = 2\n" and files["src/web/new.py"] == "n = 1\n"
     assert files["a.txt"] == "a\n"
-    assert script.ids()[0] == "build:lead-1" and script.ids()[-2:] == ["build:lead-2", "review"]
-    assert sorted(script.ids()[1:3]) == ["build:r1-api", "build:r1-web"]
-    build = next(r for r in result.receipts if r["step"] == "build")
-    assert build["combine"]["status"] == "applied" and build["combine"]["paths"] == 3
-    # The reviewer gets Garuda's diff of every worker's files.
-    prompt = script.launch("review").prompt
+    launches = [(launch.step_id, launch.attempt) for launch in script.launches]
+    assert launches[0] == ("build:lead-1", 1)
+    assert sorted(launches[1:3]) == [("build:r1-api", 1), ("build:r1-web", 1)]
+    # Round 2: the lead plans again with the findings, one worker, the summary, the review.
+    assert launches[3:] == [("build:lead-2", 1), ("review", 1), ("build:lead-1", 2),
+                            ("build:r1-api", 2), ("build:lead-2", 2), ("review", 2)]
+    lead2 = next(launch.prompt for launch in script.launches
+                 if launch.step_id == "build:lead-1" and launch.attempt == 2)
+    assert "the plan misses the error path" in lead2
+    builds = [r for r in result.receipts if r["step"] == "build"]
+    assert [(r["attempt"], r["review_round"], r["combine"]["status"]) for r in builds] == [
+        (1, 1, "applied"), (2, 2, "applied")]
+    # The round-2 reviewer gets Garuda's diff of every file both rounds changed.
+    prompt = next(launch.prompt for launch in script.launches
+                  if launch.step_id == "review" and launch.attempt == 2)
     for path in ("src/api/a.py", "src/web/b.py", "src/web/new.py"):
-        assert f"| === {path}" in prompt, path
-    review = next(r for r in result.receipts if r["step"] == "review")
-    (output,) = review["outputs"]
-    text = (engine.flow_dir(SessionStore(), result.flow_session) / output["path"]).read_text()
-    assert text.startswith("verdict: approve")
+        assert path in prompt, path
+    meta = SessionStore().load_meta(result.flow_session)
+    assert meta["review_packet"]["changed_total"] == 3
+    approval = meta["review_approvals"]["build"]
+    assert approval["status"] == "review_approved" and approval["rounds"] == 2
+    assert meta["review"]["independence"]["decision"] == "independent"
+
+
+async def test_split_build_review_stops_when_its_review_rounds_run_out(repo):
+    """Two requests for changes: both rounds are applied, then the flow stops as a
+    reviewed role step does (``flow.review_changes_requested``)."""
+    from tests.test_flow_delegate_edit import _files
+
+    script = _split_script(repo, [CHANGES, CHANGES])
+    result = await _split_runner(repo, script).run()
+    assert result.stopped.code == "flow.review_changes_requested"
+    assert "after 2 rounds" in str(result.stopped)
+    assert [(r["attempt"], r["status"]) for r in result.receipts if r["step"] == "build"] == [
+        (1, "done"), (2, "done")]
+    assert _files(repo)["src/api/a.py"] == "src/api/a.py\nround1 = True\nround2 = True\n"
+    assert [launch.step_id for launch in script.launches].count("build:lead-1") == 2
+    meta = SessionStore().load_meta(result.flow_session)
+    assert meta["review"]["status"] == "review_changes_requested"
+
+
+@pytest.mark.parametrize("shared", ["lead", "coder"])
+async def test_split_build_review_refuses_a_reviewer_that_shares_the_lead_or_coder_identity(
+        repo, shared):
+    """The reviewer runs as the lead's or the coder's harness and model: refused before
+    any session, naming the role it collides with."""
+    script = _split_script(repo, [APPROVE])
+    roles = {**SPLIT_SCRIPTED, "reviewer": dict(SPLIT_SCRIPTED[shared])}
+    # The no-edits reviewer on an external harness needs a confinement image or
+    # the separated tier before anything else; the separated tier needs neither.
+    harness = SPLIT_SCRIPTED[shared]["harness"]
+    result = await _split_runner(repo, script, roles,
+                                 {harness: {"readonly_without_docker": "copy"}}).run()
+    assert result.stopped.code == "flow.review_not_independent", result.stopped
+    assert (f'role "reviewer" would run as {harness}, the same identity role "{shared}" '
+            "runs, falls back to or consults") in str(result.stopped)
+    assert script.launches == []
