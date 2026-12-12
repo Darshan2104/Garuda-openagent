@@ -500,13 +500,16 @@ def _guardrail_flows() -> dict:
     no no-edits step (``research``, whose roles init does not propose) is not
     copied: it needs no copy. Nor is one that names a role init does not propose
     (``dual-review`` and ``team-build`` name ``second-reviewer``, ``qa`` or
-    ``lead``, #1135): a copy naming undefined roles would make the proposed
-    file invalid. Nor is one with a ``signoff`` step (``gated-build``, #1142):
-    a copy is refused while ``approvals.signoff_steps`` is off, its default
-    (``config.signoff_disabled``), so it too would make the proposed file
-    invalid.
+    ``lead``, #1135, and ``split-build-review`` names ``lead``): a copy naming
+    undefined roles would make the proposed file invalid. Nor is one that needs
+    a setting that is off by default (:func:`garuda.flows.packaged.needed_settings`):
+    a ``signoff`` step (``gated-build``, #1142) or a ``delegate`` step with
+    ``mode: edit`` (``split-build-review``, #1136). A copy is refused while
+    ``approvals.signoff_steps`` or ``approvals.parallel_edits`` is off
+    (``config.signoff_disabled``, ``config.parallel_edits_disabled``), so it too
+    would make the proposed file invalid.
     """
-    from garuda.flows.packaged import FLOWS, required_roles
+    from garuda.flows.packaged import FLOWS, needed_settings, required_roles
 
     return {name: {**flow, "steps": [{k: v for k, v in step.items() if k != "write_policy"}
                                      for step in flow["steps"]],
@@ -515,7 +518,7 @@ def _guardrail_flows() -> dict:
             for name, flow in FLOWS.items()
             if any(step.get("write_policy") == "no-edits" for step in flow["steps"])
             and set(required_roles(flow)) <= _PROPOSED_ROLES
-            and not any("signoff" in step for step in flow["steps"])}
+            and not needed_settings(flow, None)}
 
 
 def init_proposal(catalog, *, models: dict[str, str] | None = None,

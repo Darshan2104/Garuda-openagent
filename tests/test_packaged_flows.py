@@ -71,13 +71,15 @@ roles:
 def test_the_packaged_flows_validate_and_keep_readers_read_only():
     assert set(packaged.FLOWS) == {"plan-only", "pair", "plan-build-review", "research",
                                    "scout-plan-build-review", "reviewed-plan", "dual-review",
-                                   "team-build", "gated-build"}
+                                   "team-build", "gated-build", "split-build-review"}
     roles = gy.parse(gy.load_text(TEAM_ROLES))
     research_roles = gy.parse(gy.load_text(RESEARCH_ROLES))
     for name, flow in packaged.FLOWS.items():
         defined = research_roles if name == "research" else roles
         if name == "gated-build":  # its sign-off step needs the setting (#1142)
             defined = {**defined, "approvals": {"signoff_steps": True}}
+        if name == "split-build-review":  # its edit delegate step needs the setting (#1136)
+            defined = {**defined, "approvals": {"parallel_edits": True}}
         gy.resolve(gy.parse({**defined, "flows": {name: flow}}), None)  # references resolve
         for step in flow["steps"]:
             if step.get("role") in ("scout", "planner", "reviewer", "lead"):
@@ -736,7 +738,8 @@ def test_gated_build_is_plan_build_review_with_a_signoff_on_the_plan():
     on = gy.resolve(gy.parse(gy.load_text(GATED_ROLES)), None)
     assert packaged.needed_settings(flow, on) == {"approvals.signoff_steps": True}
     assert all(packaged.needed_settings(other, None) == {}
-               for name, other in packaged.FLOWS.items() if name != "gated-build")
+               for name, other in packaged.FLOWS.items()
+               if name not in ("gated-build", "split-build-review"))
     assert packaged.PREVIOUS.get("gated-build") is None
 
 
@@ -778,7 +781,8 @@ def test_flow_list_says_gated_build_needs_signoff_steps(repo, monkeypatch, capsy
     rows = {row["name"]: row for row in json.loads(out)}
     assert rows["gated-build"]["settings"] == {"approvals.signoff_steps": setting}
     assert rows["gated-build"]["missing_roles"] == []
-    assert all("settings" not in row for name, row in rows.items() if name != "gated-build")
+    assert all("settings" not in row for name, row in rows.items()
+               if name not in ("gated-build", "split-build-review"))
     code, out = _main(monkeypatch, capsys, "config", "show", "--flow", "gated-build",
                       "--workspace", str(repo))
     assert code == 0, out
@@ -957,4 +961,178 @@ def test_adding_gated_build_changes_no_earlier_packaged_digest():
 
     assert {name: digest(packaged.FLOWS[name]) for name in BEFORE_GATED_BUILD} == (
         BEFORE_GATED_BUILD)
-    assert set(packaged.FLOWS) == {*BEFORE_GATED_BUILD, "gated-build"}
+    assert set(packaged.FLOWS) == {*BEFORE_GATED_BUILD, "gated-build", "split-build-review"}
+
+
+# --- split-build-review (#1136) -----------------------------------------------------
+
+#: ``ROLES`` with a ``lead`` that may lead an editing delegate step (not read-only).
+SPLIT_ROLES = ROLES + "  lead: {harness: fakea, permissions: smart}\n"
+#: ``SPLIT_ROLES`` with the setting a delegate step with ``mode: edit`` needs.
+SPLIT_ON = SPLIT_ROLES + "approvals:\n  parallel_edits: true\n"
+
+
+def test_split_build_review_is_an_edit_delegate_step_then_an_independent_reviewer():
+    flow = packaged.FLOWS["split-build-review"]
+    build, review = flow["steps"]
+    assert build == {"id": "build", "outputs": ["notes", "patch"],
+                     "delegate": {"mode": "edit", "lead": "lead", "worker": "coder",
+                                  "max_workers": 3, "max_rounds": 1}}
+    # Directly after the delegate step: a read-only step may not read a patch from
+    # before the workspace moved on (flow.input_stale).
+    assert review == {"id": "review", "role": "reviewer", "write_policy": "no-edits",
+                      "inputs": ["patch"], "outputs": ["review"]}
+    assert packaged.required_roles(flow) == ["lead", "coder", "reviewer"]
+    assert packaged.needed_settings(flow, None) == {"approvals.parallel_edits": False}
+    on = gy.resolve(gy.parse(gy.load_text(SPLIT_ON)), None)
+    assert packaged.needed_settings(flow, on) == {"approvals.parallel_edits": True}
+    assert packaged.PREVIOUS.get("split-build-review") is None
+    # A copy in a user file resolves with the setting on and is refused with it off.
+    copy = {**gy.load_text(SPLIT_ROLES), "flows": {"split-build-review": flow}}
+    resolved = gy.resolve(gy.parse({**copy, "approvals": {"parallel_edits": True}}), None)
+    assert resolved.config["flows"]["split-build-review"] == flow
+    with pytest.raises(gy.GarudaConfigError) as refused:
+        gy.resolve(gy.parse(copy), None)
+    assert refused.value.code == "config.parallel_edits_disabled"
+
+
+def test_a_flow_that_needs_both_settings_reports_both():
+    flow = {"steps": [*packaged.FLOWS["gated-build"]["steps"][:2],
+                      packaged.FLOWS["split-build-review"]["steps"][0]]}
+    assert packaged.needed_settings(flow, None) == {"approvals.signoff_steps": False,
+                                                    "approvals.parallel_edits": False}
+    both = gy.resolve(gy.parse({"version": 1, "approvals": {
+        "signoff_steps": True, "parallel_edits": True}}), None)
+    assert packaged.needed_settings(flow, both) == {"approvals.signoff_steps": True,
+                                                    "approvals.parallel_edits": True}
+
+
+@pytest.mark.parametrize("setting, shown", [(False, "off"), (True, "on")])
+def test_flow_list_says_split_build_review_needs_parallel_edits(repo, monkeypatch, capsys,
+                                                                setting, shown):
+    gy.user_path().parent.mkdir(parents=True, exist_ok=True)
+    gy.user_path().write_text(SPLIT_ON if setting else SPLIT_ROLES)
+    code, out = _main(monkeypatch, capsys, "flow", "list", "--workspace", str(repo))
+    assert code == 0, out
+    lines = {row.split()[0]: row for row in out.splitlines() if row.split()[:1]}
+    assert lines["split-build-review"].endswith(
+        f"2 step(s)  roles: lead, coder, reviewer; needs approvals.parallel_edits: true "
+        f"({shown})")
+    assert all("approvals.parallel_edits" not in line
+               for name, line in lines.items() if name != "split-build-review")
+    code, out = _main(monkeypatch, capsys, "flow", "list", "--workspace", str(repo), "--json")
+    assert code == 0, out
+    rows = {row["name"]: row for row in json.loads(out)}
+    assert rows["split-build-review"]["settings"] == {"approvals.parallel_edits": setting}
+    assert rows["split-build-review"]["missing_roles"] == []
+    # Without a lead role the line names it, then the setting.
+    gy.user_path().write_text(ROLES)
+    code, out = _main(monkeypatch, capsys, "flow", "list", "--workspace", str(repo))
+    assert code == 0, out
+    (line,) = [row for row in out.splitlines() if row.split()[:1] == ["split-build-review"]]
+    assert line.endswith("; undefined roles: lead; needs approvals.parallel_edits: true (off)")
+
+
+@pytest.mark.parametrize("isolation", [[], ["--isolation", "worktree"]])
+def test_running_split_build_review_while_parallel_edits_are_off_refuses_before_any_session(
+        repo, monkeypatch, capsys, isolation):
+    from garuda.flows import delegate_edit
+
+    gy.user_path().parent.mkdir(parents=True, exist_ok=True)
+    gy.user_path().write_text(SPLIT_ROLES)
+    launches = []
+
+    async def launcher(launch):
+        launches.append(launch.step_id)
+        raise AssertionError("a step was launched")
+
+    monkeypatch.setattr("garuda.flows.launch.launch_step", launcher)
+    code, out = _main(monkeypatch, capsys, "flow", "run", "split-build-review", "-t", "x",
+                      "--workspace", str(repo), *isolation)
+    assert code == 2, out
+    assert delegate_edit.DISABLED_STOP in out and "approvals.parallel_edits: true" in out
+    assert "Traceback" not in out
+    assert launches == []
+    assert SessionStore().list_sessions() == []
+
+
+def test_a_checked_run_of_split_build_review_refuses_with_the_delegate_refusal(
+        repo, monkeypatch, capsys):
+    """A delegate step never runs checked: a typed refusal before any session."""
+    gy.user_path().parent.mkdir(parents=True, exist_ok=True)
+    gy.user_path().write_text(SPLIT_ON)
+    launches = []
+
+    async def launcher(launch):
+        launches.append(launch.step_id)
+        raise AssertionError("a step was launched")
+
+    monkeypatch.setattr("garuda.flows.launch.launch_step", launcher)
+    code, out = _main(monkeypatch, capsys, "flow", "run", "split-build-review", "-t", "x",
+                      "--check", "true", "--workspace", str(repo))
+    assert code == 2, out
+    assert engine.DELEGATE_OWNED_STOP in out and "Traceback" not in out
+    assert launches == []
+
+
+def test_a_dashboard_start_of_split_build_review_refuses_with_the_delegate_refusal():
+    from types import SimpleNamespace
+
+    from garuda.scenarios import authority
+
+    flow = packaged.FLOWS["split-build-review"]
+    plan = SimpleNamespace(kind="flow", target="split-build-review", checks=(), workspace="/w",
+                           provenance={})
+    context = SimpleNamespace(kind="flow", flow=flow, role_plans={})
+    envelope = authority.flow_authority(plan, context, max_permission="smart",
+                                        server_epoch="e", backend_available=True,
+                                        approval_available=True)
+    assert not envelope["can_start"]
+    refusal = next(b for b in envelope["diagnostics"] if b["code"] == engine.DELEGATE_OWNED_STOP)
+    assert "garuda flow run split-build-review" in json.dumps(refusal)
+
+
+async def test_split_build_review_combines_two_workers_and_the_reviewer_approves(repo):
+    """#1136 end to end on the delegate-edit tests' scripted launcher: two workers'
+    files land in the workspace and the reviewer, directly after, sees both and approves."""
+    from garuda.flows.engine import FlowRunner
+    from tests.test_flow_delegate import Script, _block, _git
+    from tests.test_flow_delegate_edit import _files, _task, _tasks, _work
+
+    for rel in ("src/api/a.py", "src/web/b.py"):
+        (repo / rel).parent.mkdir(parents=True, exist_ok=True)
+        (repo / rel).write_text(f"{rel}\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "two areas")
+    name = "split-build-review"
+    resolved = gy.resolve(gy.parse({
+        "version": 1, "approvals": {"parallel_edits": True},
+        "roles": {"lead": {"harness": "claude", "permissions": "smart"},
+                  "coder": {"harness": "codex", "permissions": "auto"},
+                  "reviewer": {"harness": "native", "model_id": "r/1",
+                               "write_policy": "no-edits"}}}), None)
+    script = Script({
+        "build:lead-1": _tasks(_task("api", ["src/api"]), _task("web", ["src/web"])),
+        "build:r1-api": _work(("src/api/a.py", "a = 2\n")),
+        "build:r1-web": _work(("src/web/b.py", "b = 2\n"), ("src/web/new.py", "n = 1\n")),
+        "build:lead-2": _block("summary", "api and web changed"),
+        "review": _block("review", APPROVE)})
+    result = await FlowRunner(SessionStore(), repo, name, packaged.FLOWS[name], resolved,
+                              task="Change api and web", launcher=script).run()
+    assert result.completed, result.stopped
+    files = _files(repo)
+    assert files["src/api/a.py"] == "a = 2\n"
+    assert files["src/web/b.py"] == "b = 2\n" and files["src/web/new.py"] == "n = 1\n"
+    assert files["a.txt"] == "a\n"
+    assert script.ids()[0] == "build:lead-1" and script.ids()[-2:] == ["build:lead-2", "review"]
+    assert sorted(script.ids()[1:3]) == ["build:r1-api", "build:r1-web"]
+    build = next(r for r in result.receipts if r["step"] == "build")
+    assert build["combine"]["status"] == "applied" and build["combine"]["paths"] == 3
+    # The reviewer gets Garuda's diff of every worker's files.
+    prompt = script.launch("review").prompt
+    for path in ("src/api/a.py", "src/web/b.py", "src/web/new.py"):
+        assert f"| === {path}" in prompt, path
+    review = next(r for r in result.receipts if r["step"] == "review")
+    (output,) = review["outputs"]
+    text = (engine.flow_dir(SessionStore(), result.flow_session) / output["path"]).read_text()
+    assert text.startswith("verdict: approve")
