@@ -489,6 +489,79 @@ async def test_a_failure_after_the_apply_never_applies_twice_on_resume(repo, mon
     assert all(_files(repo)[rel] == text for rel, text in APPENDED.items())
 
 
+def _failing_real_apply(monkeypatch, *, write_first: bool):
+    """Make the real ``git apply`` of the combine fail: after writing one file of the
+    patch (a read-only file or a full disk stops Git partway, with no rollback), or
+    before writing anything."""
+    from garuda.workspace import worktrees
+
+    real_git = worktrees.git
+
+    def git(repo, *args, **kw):
+        if args[:1] == ("apply",) and "--check" not in args and "--cached" not in args:
+            if write_first:
+                (Path(repo) / "docs/guide.md").write_text("guide, half written\n")
+            raise snap.SnapshotRefused("git.failed", "git apply: error: unable to write file")
+        return real_git(repo, *args, **kw)
+
+    monkeypatch.setattr(worktrees, "git", git)
+
+
+async def test_an_apply_that_fails_after_writing_is_quarantined_never_a_refusal(
+        repo, monkeypatch):
+    _failing_real_apply(monkeypatch, write_first=True)
+    runner = _runner(repo, _script())
+    from garuda.workspace import worktrees
+
+    with pytest.raises(combine.CombinePartial):
+        await runner.run()
+    monkeypatch.setattr(worktrees, "git", snap.git)
+    store = SessionStore()
+    # No receipt: not a settled, resumable refusal; the last combine record is `applying`.
+    assert [(e["event"], e["step"]) for e in engine.journal(store, runner.flow_session)] == [
+        ("intent", STEP)]
+    rows = delegate.read_progress(engine.flow_dir(store, runner.flow_session) / "progress"
+                                  / f"{STEP}-1{delegate.PROGRESS_SUFFIX}")
+    assert [r["status"] for r in rows if r["event"] == "combine"] == ["applying"]
+    code, launched = await _resume_stop(repo, runner.flow_session)
+    assert code == "flow.quarantined" and launched == []
+    (receipt,) = engine.receipts(store, runner.flow_session)
+    assert receipt["status"] == "quarantined"
+    # And any later attempt of the step is refused before a session.
+    later = delegate_edit._EditDelegate.__new__(delegate_edit._EditDelegate)
+    later.runner, later.step, later.attempt = runner, {"id": STEP}, 2
+    assert later.earlier_combine() == 1
+    assert (repo / "docs/guide.md").read_text() == "guide, half written\n"
+
+
+async def test_an_apply_that_fails_before_writing_settles_with_nothing_applied(
+        repo, monkeypatch):
+    _failing_real_apply(monkeypatch, write_first=False)
+    files = _files(repo)
+    result = await _runner(repo, _script()).run()
+    assert result.stopped.code == "flow.step_failed"
+    assert result.stopped.cause["code"] == combine.DESTINATION_UNREADABLE
+    assert _files(repo) == files
+    receipt = _receipt(result)
+    assert receipt["combine"]["status"] == "refused"
+    assert "nothing was applied" in receipt["combine"]["message"]
+
+
+def test_apply_combination_tells_a_partial_write_from_none(repo, base, tmp_path, monkeypatch):
+    worker = _worker(base, tmp_path)
+    (worker / "docs/guide.md").write_text("guide, new\n")
+    result = combine.capture_worker(worker, base, task="docs")
+    combination = combine.prove_combination(base, [combine.DoneWorker("docs", ["docs"], result)])
+    _failing_real_apply(monkeypatch, write_first=False)
+    with pytest.raises(combine.CombineRefused) as refused:
+        combine.apply_combination(repo, base, combination)
+    assert refused.value.code == combine.DESTINATION_UNREADABLE
+    _failing_real_apply(monkeypatch, write_first=True)
+    with pytest.raises(combine.CombinePartial):
+        combine.apply_combination(repo, base, combination)
+    assert not issubclass(combine.CombinePartial, combine.CombineRefused)
+
+
 async def test_an_earlier_attempt_that_reached_applying_refuses_a_new_attempt(repo):
     # Belt and braces: even if an attempt recorded `applying` and later settled a
     # stopped receipt, the step never runs again.

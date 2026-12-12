@@ -387,7 +387,10 @@ How one attempt runs:
    or its own copy of it (`combine.base_tampered`), saves the `patch` output,
    then writes all the workers' changes into your working tree at once. It
    makes no commit, branch or index change. If your workspace changed in the
-   meantime, nothing is applied (`combine.stale_base`).
+   meantime, nothing is applied (`combine.stale_base`). If writing fails, Garuda
+   copies your workspace again: when it is unchanged, nothing was applied and
+   the step stops like any refusal; when part of the work was written, the
+   attempt is quarantined and never run again.
 
 The step's `patch` output lists each task's changed files and the lead's
 summary. A later step that takes `patch` also gets Garuda's own diff of
@@ -434,8 +437,9 @@ Limits:
   work. A read-only step may not read a `patch` from before the workspace moved
   on (`flow.input_stale`), and a review loop on a later editing step reviews
   that step's own changes only.
-- An interrupted combine (a crash, Ctrl-C or a failure while Garuda writes the
-  changes or its record of them) leaves the attempt quarantined, never
+- An interrupted combine (a crash, Ctrl-C, or a write that fails partway, such
+  as a read-only file or a full disk, while Garuda writes the changes or its
+  record of them) leaves the attempt quarantined, never
   replayed, and the step is never run again (`flow.quarantined`,
   `flow.delegate_combine_recorded`): inspect your workspace (`git status`),
   then start a new flow. What Garuda keeps on disk is listed in
