@@ -261,3 +261,140 @@ async def test_pack_syncs_through_production_run_path(tmp_path):
     # 5. Single-writer guard still holds at the integration point.
     with pytest.raises(PackError, match="only"):
         manager._publish("../../AGENTS.md", "x")
+
+
+async def _run_absolute_write(workspace, written_path, session_id, pack_root):
+    from garuda.core.events import EventStore
+    from garuda.core.loop import DefaultAgent
+    from garuda.core.permissions import PermissionEngine
+    from garuda.model.protocol import ModelResponse
+    from garuda.model.script_model import ScriptModel
+    from garuda.tools import tools_for_names
+    from garuda.types import AgentConfig, ToolCall
+    from garuda.workspace.local import LocalEnvironment
+
+    manager = ContextPackManager(pack_root)
+    model = ScriptModel(
+        responses=[
+            ModelResponse(
+                content=None,
+                tool_calls=[
+                    ToolCall(
+                        id="1",
+                        name="write_file",
+                        arguments={"path": str(written_path), "content": "hello\n"},
+                    )
+                ],
+            ),
+            ModelResponse(
+                content=None,
+                tool_calls=[
+                    ToolCall(id="2", name="task_complete", arguments={"summary": "done"})
+                ],
+            ),
+        ]
+    )
+    result = await DefaultAgent().run(
+        task="write note.txt",
+        model=model,
+        env=LocalEnvironment(workspace_root=workspace),
+        tools=tools_for_names(["write_file", "task_complete"]),
+        config=AgentConfig(max_turns=5, enable_verifier=False, permission_mode="yolo"),
+        events=EventStore(session_id=session_id),
+        permissions=PermissionEngine(mode="yolo"),
+        state_checkpoint=lambda s: None,
+        pack_manager=manager,
+        pack_source_runtime="native",
+        pack_git_evidence="",
+    )
+    return result, manager
+
+
+@pytest.mark.parametrize("alias", ["none", "root_via_symlink"])
+async def test_absolute_in_workspace_write_keeps_pack_in_sync(tmp_path, caplog, alias):
+    """#1155: a write tool given an absolute in-workspace path must not break
+    the context-pack sync; the pack lists the file workspace-relative.
+
+    The symlink case simulates macOS (`/tmp` -> `/private/tmp`) on Linux: the
+    workspace is given through a symlinked ancestor and the model writes the
+    physical path.
+    """
+    import logging
+
+    from garuda.context.schemas import parse_current_task, parse_handoff
+
+    real_ws = tmp_path / "real" / "ws"
+    real_ws.mkdir(parents=True)
+    link = tmp_path / "link"
+    link.symlink_to(tmp_path / "real")
+    alias_ws = link / "ws"
+    workspace, written_dir = {
+        "none": (real_ws, real_ws),
+        "root_via_symlink": (alias_ws, real_ws),
+    }[alias]
+
+    caplog.set_level(logging.WARNING, logger="garuda")
+    result, manager = await _run_absolute_write(
+        workspace, written_dir / "note.txt", f"abs-{alias}", tmp_path / "pack"
+    )
+    assert result.success
+    assert (real_ws / "note.txt").read_text() == "hello\n"
+    assert not [r for r in caplog.records if "Context pack sync failed" in r.getMessage()]
+    current_doc, _ = parse_current_task(
+        manager.current_task_path.read_text(encoding="utf-8")
+    )
+    handoff_doc, _ = parse_handoff(manager.handoff_path.read_text(encoding="utf-8"))
+    assert current_doc.changed_files == ("note.txt",)
+    assert handoff_doc.changed_files == ("note.txt",)
+
+
+def test_workspace_relative_normalises_and_rejects_outside(tmp_path):
+    from garuda.workspace.paths import workspace_relative
+
+    root = str(tmp_path / "ws")
+    assert workspace_relative(root, "a/b.txt") == "a/b.txt"
+    assert workspace_relative(root, "./a/../b.txt") == "b.txt"
+    assert workspace_relative(root, f"{root}/sub/c.py") == "sub/c.py"
+    assert workspace_relative(root, f"{root}/../ws/d.py") == "d.py"
+    assert workspace_relative(root, "../escape.txt") is None
+    assert workspace_relative(root, "/etc/passwd") is None
+    assert workspace_relative(root, root) is None
+    assert workspace_relative(root, "") is None
+    assert workspace_relative(root, "bad\0path") in (None, "bad\0path")
+
+    # Symlinked ancestor (macOS /tmp -> /private/tmp), simulated on Linux.
+    real_ws = tmp_path / "real" / "ws"
+    real_ws.mkdir(parents=True)
+    (tmp_path / "link").symlink_to(tmp_path / "real")
+    alias_ws = tmp_path / "link" / "ws"
+    assert workspace_relative(str(real_ws), f"{alias_ws}/note.txt") == "note.txt"
+    assert workspace_relative(str(alias_ws), f"{real_ws}/note.txt") == "note.txt"
+
+
+async def _absolute_write_scenario(root):
+    from garuda.context.schemas import parse_current_task
+
+    workspace = root / "ws"
+    workspace.mkdir()
+    result, manager = await _run_absolute_write(
+        workspace, workspace / "note.txt", f"abs-planted-{root.name}", root / "pack"
+    )
+    assert result.success, f"run failed: {result}"
+    assert manager.current_task_path.exists(), "pack not synced: no current-task.md"
+    doc, _ = parse_current_task(manager.current_task_path.read_text(encoding="utf-8"))
+    assert doc.changed_files == ("note.txt",), f"changed_files={doc.changed_files!r}"
+
+
+def test_absolute_write_scenario_catches_unnormalised_paths(tmp_path):
+    """Planted-bug run for #1155: with normalisation off, the scenario fails."""
+    from garuda.core import run_state
+    from tests.planted_bugs import Fault, assert_catches
+
+    def _no_normalisation(mp):
+        mp.setattr(run_state, "workspace_relative", lambda root, path: None)
+
+    assert_catches(
+        _absolute_write_scenario,
+        Fault("paths-not-normalised", _no_normalisation, r"pack not synced|changed_files="),
+        tmp_path,
+    )

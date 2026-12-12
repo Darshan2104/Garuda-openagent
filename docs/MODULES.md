@@ -496,7 +496,10 @@ credential assignments, whose value `_credential_value` screens so prose and
 code such as `tests pass:` or `password: str` stay; #870) recursively over every string and key; the writer
 scrubs automatically, rebuilds from the scrubbed map, and blocks unsafe
 handoffs, while durable repository files are unreachable by construction
-(strings in, never paths).
+(strings in, never paths). `RunState.refresh_state` makes an absolute
+in-workspace written path (including one through a symlinked root alias)
+workspace-relative before it reaches the pack (`workspace/paths.py`
+`workspace_relative`; #1155); the side-effect ledger keeps the raw spelling.
 
 `brief.py` (B.7) builds a bounded, redacted brief of one session — task,
 state, changed files, checks (fingerprinted against the tree they ran on and
