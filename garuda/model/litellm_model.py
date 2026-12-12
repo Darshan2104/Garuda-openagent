@@ -277,6 +277,20 @@ def _provider_cost(response, raw_usage) -> float | None:
     return None
 
 
+def _stream_provider_cost(response_stream) -> float | None:
+    """The billed cost from a finished stream's raw chunks.
+
+    LiteLLM rebuilds the final streamed usage from token counts only, dropping
+    the provider's ``usage.cost``; the raw chunks it retains still carry it.
+    """
+    chunks = getattr(response_stream, "chunks", None)
+    for chunk in reversed(chunks if isinstance(chunks, list) else []):
+        cost = _provider_cost(chunk, _field(chunk, "usage"))
+        if cost is not None:
+            return cost
+    return None
+
+
 def _extract_usage(response) -> dict[str, int | float]:
     usage: dict[str, int | float] = {}
     raw = _field(response, "usage")
@@ -704,6 +718,7 @@ class LitellmModel:
         usage: dict = {}
         terminal = False
         received_anything = False
+        recovered_cost = False
         response_stream = None
         try:
             async with AsyncExitStack() as stream_scope:
@@ -728,6 +743,9 @@ class LitellmModel:
                 if hasattr(response_stream, "received_finish_reason"):
                     terminal = terminal and bool(response_stream.received_finish_reason
                                                  or getattr(response_stream, "intermittent_finish_reason", None))
+                if "cost_usd" not in usage and (cost := _stream_provider_cost(response_stream)) is not None:
+                    usage["cost_usd"] = cost
+                    recovered_cost = True
         except asyncio.CancelledError as exc:
             if response_stream is not None:
                 attach_usage(exc, attempts + [{**usage_attempt(usage, "interrupted"), "rejected": False}])
@@ -741,7 +759,8 @@ class LitellmModel:
         current = attempts + [usage_attempt(usage, "success")]
         # Without a terminal chunk the stream ends without ``done``: a connection
         # closed cleanly mid-answer is incomplete, not an answer.
-        yield StreamDelta(done=terminal, usage=sum_usage(current) if not usage and attempts else None,
+        yield StreamDelta(done=terminal,
+                          usage=sum_usage(current) if recovered_cost or (not usage and attempts) else None,
                           attempt_usage=current)
 
     async def complete_streaming(
