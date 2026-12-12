@@ -103,16 +103,18 @@ REGISTRY: dict[str, str] = {
     # sessions and workspaces
     "lease.unreadable": "Inspect the leases directory; a corrupt lease blocks its workspace.",
     "lease.held": "Wait for session {session} to finish, or stop it.",
-    "lease.stale": "Its owner is dead; `garuda runtime recover --session {session}` checks that "
-                   "no descendant survives and releases it.",
+    "lease.stale": "Its owner is dead; `garuda runtime recover --session {session}` releases it "
+                   "once it proves no process the run started survives. If it refuses, do what its "
+                   "reason says (stop the process it names, or restore `ps`) and run it again.",
     "lease.overdue": "Its owner (pid {pid}) is still running; wait for it or stop session {session}.",
     "lease.unknown": "Garuda cannot tell whether its owner (pid {pid}) is alive; check that pid, "
                      "and use `--isolation worktree` meanwhile.",
     "lease.quarantined": "Session {session} kept it on purpose (cleanup or a phase was not reconciled); "
                          "see `garuda sessions show {session}` and use `--isolation worktree` meanwhile.",
     "capacity.unreadable": "Inspect the capacity directory; a corrupt record blocks its runtime.",
-    "capacity.stale": "Its owner is dead; `garuda runtime recover --session {session}` checks that "
-                      "no descendant survives and releases it.",
+    "capacity.stale": "Its owner is dead; `garuda runtime recover --session {session}` releases it "
+                      "once it proves no process the run started survives. If it refuses, do what its "
+                      "reason says (stop the process it names, or restore `ps`) and run it again.",
     "capacity.held": "Its owner (pid {pid}) is still running; the slot frees when it ends.",
     "capacity.retained": "The slot is not released automatically ({reason}); see "
                          "`garuda sessions show {session}`.",

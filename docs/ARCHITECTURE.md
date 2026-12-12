@@ -1416,9 +1416,17 @@ verification independently.
   `LeaseStore.reclaim_dead` and `CapacityStore.reclaim_dead` remove a holder
   only under their lock and only when four things hold: the record is
   unchanged, the owner is confirmed dead by identity (and the group it led is
-  empty), the holder is not quarantined, and no same-user process in `/proc`
-  carries the token. Queue and loan slots stay with their coordinators.
-  Without `/proc` the scan cannot run, so recovery refuses. A process that
+  empty), the holder is not quarantined, and no same-user process carries the
+  token. Queue and loan slots stay with their coordinators. On Linux the scan
+  reads `/proc`. On macOS (#1157) it reads one `ps -A -E -ww` snapshot under
+  C/UTC for an owner with a `ps:` identity: same-user rows only, zombies
+  skipped, a line that is not a row continues the previous row's command. It
+  refuses when `ps` is missing or fails, when output starts with an
+  unparseable line or lists a pid twice, when the owner's start time cannot
+  be read, and when a live process shown as `(name)` did not start (nor a
+  live ancestor below launchd) strictly before the owner's start second.
+  Other platforms without `/proc`, and an identity recorded on the other
+  kind of host, refuse; every refusal names the next step. A process that
   has wholly exited (a zombie or dead process whose every thread has exited)
   runs no code and is skipped (#731). A live same-user process whose
   environment is unreadable (non-dumpable) is ruled out only when it, or a
