@@ -195,6 +195,9 @@ class _EditDelegate(_Delegate):
 
     task_schema = combine.EDIT_TASKS
     worker_kinds = ()
+    # The review round this attempt runs (#1136): 1 unless the review loop says so.
+    review_round = 1
+    findings = None
 
     def __init__(self, runner, step: dict, done: list[dict], *, attempt: int, plans):
         super().__init__(runner, step, done, attempt=attempt, plans=plans)
