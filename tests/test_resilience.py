@@ -518,3 +518,76 @@ async def test_reused_transport_error_does_not_reconsume_its_accounting(monkeypa
         await LitellmModel("openai/gpt-4o-mini", max_retries=3).complete([])
     assert raised.value.usage == {"prompt_tokens": 30, "cost_usd": pytest.approx(0.3)}
     assert len(raised.value.attempt_usage) == 3
+
+
+_STUB_USAGE = {"prompt_tokens": 12, "completion_tokens": 3, "total_tokens": 15, "cost": 0.000123}
+
+
+@pytest.fixture
+def cost_reporting_provider():
+    """An OpenAI-compatible endpoint that reports the billed cost in ``usage.cost``."""
+    import json
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    class Endpoint(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_POST(self):
+            request = json.loads(self.rfile.read(int(self.headers["content-length"])))
+            base = {"id": "x", "created": 0, "model": "stub"}
+            if request.get("stream"):
+                self.send_response(200)
+                self.send_header("content-type", "text/event-stream")
+                self.end_headers()
+                chunk = {**base, "object": "chat.completion.chunk"}
+                for data in (
+                    {**chunk, "choices": [{"index": 0, "delta": {"role": "assistant", "content": "hi"},
+                                           "finish_reason": None}]},
+                    {**chunk, "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]},
+                    {**chunk, "choices": [], "usage": _STUB_USAGE},
+                ):
+                    self.wfile.write(b"data: " + json.dumps(data).encode() + b"\n\n")
+                self.wfile.write(b"data: [DONE]\n\n")
+                return
+            body = json.dumps({**base, "object": "chat.completion", "usage": _STUB_USAGE, "choices": [
+                {"index": 0, "message": {"role": "assistant", "content": "hi"}, "finish_reason": "stop"}]}).encode()
+            self.send_response(200)
+            self.send_header("content-type", "application/json")
+            self.send_header("content-length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Endpoint)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield f"http://127.0.0.1:{server.server_address[1]}/v1"
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+
+
+@pytest.mark.parametrize("name", ["openai/stub", "openrouter/stub"])
+async def test_streamed_call_keeps_provider_reported_cost(cost_reporting_provider, name):
+    """LiteLLM rebuilds a stream's final usage from token counts; the billed cost
+    must survive so a dollar cap behaves the same in a terminal (streaming) and not."""
+    from garuda.core.spend import SpendGate
+    from garuda.model import accounting
+
+    model = LitellmModel(name, api_key="not-a-key", api_base=cost_reporting_provider, max_retries=1)
+    messages = [Message(role=Role.USER, content="hi")]
+    complete = await model.complete(messages, max_tokens=5)
+    streamed = await model.complete_streaming(messages, max_tokens=5)
+
+    assert streamed.usage["cost_usd"] == pytest.approx(0.000123) == complete.usage["cost_usd"]
+    assert [attempt["usage"].get("cost_usd") for attempt in streamed.attempt_usage] == [
+        pytest.approx(0.000123)]
+
+    gate = SpendGate(max_cost_usd=1.0)
+    await accounting.settle(gate, await gate.admit("main", estimate_tokens=20), response=streamed)
+    assert gate.cost_unknown_calls == 0
+    assert gate.settled_cost_usd == pytest.approx(0.000123)
+    await gate.admit("main", estimate_tokens=20)

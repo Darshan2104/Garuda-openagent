@@ -377,12 +377,15 @@ def test_init_puts_every_role_on_claude_with_the_unconfined_guardrail(claude_and
     # The packaged flows, minus the no-edits steps that need confinement. The research
     # flow has none and names roles init does not propose, so it is not copied; nor are
     # dual-review and team-build, which name roles init does not propose (#1135), nor
-    # gated-build, whose sign-off step is refused while signoff steps are off (#1142).
+    # gated-build, whose sign-off step is refused while signoff steps are off (#1142),
+    # nor split-build-review, whose edit delegate step is refused while parallel edits
+    # are off (#1136).
     from garuda.flows.packaged import FLOWS
 
     assert set(doc["flows"]) == {"plan-only", "pair", "plan-build-review",
                                  "scout-plan-build-review", "reviewed-plan"}
-    assert {"research", "dual-review", "team-build", "gated-build"} <= set(FLOWS)
+    assert {"research", "dual-review", "team-build", "gated-build",
+            "split-build-review"} <= set(FLOWS)
     assert not {"lead", "qa", "second-reviewer"} & set(doc["roles"])
     for name, flow in doc["flows"].items():
         assert [s["role"] for s in flow["steps"]] == [s["role"] for s in FLOWS[name]["steps"]]
@@ -391,6 +394,28 @@ def test_init_puts_every_role_on_claude_with_the_unconfined_guardrail(claude_and
     assert "harnesses.claude.confinement.image" in note and onboarding.CONFINEMENT_DOCS in note
     assert not any("not found on PATH" in line for line in lines)
     assert gy.load_text(gy.dump(doc)) == doc
+
+
+def test_init_does_not_copy_a_flow_that_needs_parallel_edits(claude_and_codex, monkeypatch):
+    """#1136: a copy of split-build-review would make the proposed file invalid while
+    approvals.parallel_edits is off, its default; so would one whose roles are all
+    roles init proposes (lead: coder here), so the setting alone keeps it out."""
+    from garuda.flows import packaged
+
+    flow = packaged.FLOWS["split-build-review"]
+    doc, _ = onboarding.init_proposal(_catalog(claude_and_codex))
+    assert "split-build-review" not in doc["flows"] and "lead" not in doc["roles"]
+    proposed_roles = {**flow, "steps": [
+        {**step, "delegate": {**step["delegate"], "lead": "coder"}} if "delegate" in step
+        else step for step in flow["steps"]]}
+    assert set(packaged.required_roles(proposed_roles)) <= onboarding._PROPOSED_ROLES
+    monkeypatch.setattr(packaged, "FLOWS", {**packaged.FLOWS,
+                                            "split-build-review": proposed_roles})
+    doc, _ = onboarding.init_proposal(_catalog(claude_and_codex))
+    assert "split-build-review" not in doc["flows"]
+    assert "parallel_edits" not in gy.dump(doc)
+    gy.resolve(gy.parse(doc), None)  # the proposed file loads with the setting off
+    assert "split-build-review" not in onboarding.FLOW_INVOCATIONS
 
 
 def test_init_keeps_confined_no_edits_roles_when_an_image_is_configured(claude_and_codex):

@@ -186,8 +186,10 @@ TRANSPORTS: tuple[TransportRecord, ...] = (
         capabilities=("streaming", "tool-calling", "reasoning", "prompt-caching", "retries"),
         test_double="garuda.model.script_model.ScriptModel",
         integration_test="tests/test_model_transports.py::test_live_transport_opt_in",
-        cost_semantics="Provider-reported cost first, then explicit overrides, "
-        "then the versioned in-repo price snapshot; unknown stays unknown.",
+        cost_semantics="Cost figures in reports use provider-reported cost first, then "
+        "explicit overrides, then the versioned in-repo price snapshot. The live "
+        "--max-run-cost-usd cap counts provider-reported cost only (streamed or not); "
+        "unknown stays unknown.",
         migration_notes="Default transport since v1. New transports add a record "
         "here; nothing migrates away unless the vendor withdraws support.",
     ),
