@@ -352,6 +352,21 @@ One session in full: state, queue, pending approvals, flow, and what it ran as
 `acp_mode`, `initial_selection`, and `reported_model` beside `model`). Nested
 values print as indented `key: value` lines; `--json` is the exact record.
 
+`reported_model` is the model the harness reported running in its ACP usage
+updates; it falls back to the model the agent confirmed selecting only when no
+usage update named one. `requested_model` is the model asked for. When Garuda
+set a model and the harness ran a different one, `model_mismatch` names both
+(`{requested, reported}`), and `garuda run` prints one line on stderr when the
+run ends:
+
+```text
+[garuda] warning: claude ran claude-sonnet-5-5, not the requested haiku
+```
+
+Claude Code, for example, swaps the `haiku` alias for sonnet in plan mode.
+Names are compared like [reported models](../workflows/defining-flows.md#reported-models),
+so an alias of the model that ran is no mismatch. The warning does not stop the run.
+
 ```bash
 garuda sessions show retry-fix --json
 ```
