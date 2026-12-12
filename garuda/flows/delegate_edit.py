@@ -19,53 +19,76 @@ One attempt, in order:
    drivers, over 50,000 files or 512 MB), its no-edits manifest is taken, and the
    step's own session record gets the workspace baseline (the reviewer's diff,
    below).
-2. Lead turn 1 in its own detached repository must end with a ``tasks`` block
-   (:data:`garuda.flows.combine.EDIT_TASKS`). Each worker then runs in its own
-   detached repository (:func:`garuda.flows.combine.worker_repository`) with its
-   role's own plan, permissions and harness mode (the research mode's forced
-   ask mode and Claude-only rule do not apply), its own lease on that directory
+2. Lead turn 1 in its own copy must end with a ``tasks`` block
+   (:data:`garuda.flows.combine.EDIT_TASKS`). Each session's copy is a detached
+   repository (:func:`garuda.flows.combine.worker_repository`) at
+   ``<flow>/copies/<32 random hex digits>/work``, recorded in the progress file
+   (``copy``) before it is made: no copy is a sibling of another, of the base
+   repository (``<flow>/delegate/<step>-<attempt>/base``), of the stored patches
+   or of the progress file. Each worker runs with its role's own plan,
+   permissions and harness mode (the research mode's forced ask mode and
+   Claude-only rule do not apply), its own lease on its copy
    (``capability=None``: the session takes it, under
    ``harnesses.<name>.max_parallel``) and the one repair turn for its ``notes``
-   block. When it settles with notes, its repository is captured and its scope
-   checked (:func:`garuda.flows.combine.capture_worker`,
+   block. No approval handler is passed: an ask its role's ``approvals.allow``
+   does not approve is denied and recorded. When a worker settles with notes,
+   the base repository is checked (:func:`garuda.flows.combine.verify_base`), its
+   copy captured and its scope checked (:func:`garuda.flows.combine.capture_worker`,
    :func:`~garuda.flows.combine.check_scope`); the binary patch is stored under
-   the attempt's ``patches/`` and the repository deleted. A worker without
-   notes, out of scope or uncapturable is a failed worker.
+   the attempt's ``patches/`` with a random name and the copy deleted. A worker
+   without notes, out of scope or uncapturable is a failed worker.
 3. Any failed worker: nothing is applied and the step stops ``flow.step_failed``
    (cause ``delegate.workers_failed``, with the first ``CombineRefused`` code and
    message). A usage limit stops it as the research mode does.
-4. Lead turn 2 (its own repository) must end with a ``summary`` block.
+4. Lead turn 2 (its own copy) must end with a ``summary`` block.
 5. The flow workspace must be unchanged since step 1 (``flow.no_edits_changed``,
-   the attempt withdrawn, nothing applied). Then
-   :func:`garuda.flows.combine.prove_combination` in the lead's task order, a
-   ``combine: applying`` progress record, one
-   :func:`garuda.flows.combine.apply_combination` (``combine.stale_base`` if the
-   workspace moved since step 1) and a ``combine: applied`` record. A crash,
-   Ctrl-C or any error other than a typed refusal between the two leaves the
-   intent without a receipt, which recovery quarantines and never replays.
+   the attempt withdrawn, nothing applied). Then the base repository is checked
+   again, with ``git fsck``, :func:`garuda.flows.combine.prove_combination` runs in
+   the lead's task order, and the ``patch`` output (bounded:
+   :meth:`_EditDelegate.patch_text`) is stored. Only then the ``combine:
+   applying`` progress record, one :func:`garuda.flows.combine.apply_combination`
+   (``combine.stale_base`` if the workspace moved since step 1) and a ``combine:
+   applied`` record. The apply is the last action that can fail in an ordinary
+   way; after it only the receipt is written. A crash, Ctrl-C or any error other
+   than a typed refusal between ``applying`` and the receipt leaves the intent
+   without a receipt, which recovery quarantines and never replays; and a later
+   attempt of a step whose earlier attempt's last combine record is
+   ``applying`` or ``applied`` is refused before any session
+   (``flow.delegate_combine_recorded``).
 6. The receipt: ``session_id`` is the step's own session record, whose baseline
    was taken in step 1, so a later step's ``patch`` input (and a review packet)
    carries Garuda's diff of everything the workers changed. The ``patch``
    output is Garuda's own list of each task's changed files plus the lead's
-   summary; ``notes`` (optional) are the workers' notes. Every repository is
-   deleted at the receipt; a quarantined attempt keeps its repositories.
+   summary; ``notes`` (optional) are the workers' notes.
+
+**Cleanup.** On every exit (a receipt, a quarantine, an error, Ctrl-C) every copy
+and the base repository are deleted. The stored patches stay for a resume or for
+inspection, and are deleted with the attempt's directory when the step is done
+(then earlier attempts' directories go too). Whatever stays goes with the flow's
+session. A killed process leaves everything until then.
 
 **Resume.** A new attempt reuses the latest earlier attempt's settled lead turns
 and done workers only when its context (settings, prompt, roles, task, inputs
 and the base tree) is the same and each stored patch proves again against the
 new base (:func:`garuda.flows.combine.restore_worker`); failed and
-quota-stopped workers run again. An attempt that was withdrawn or reached
-``combine: applying`` is never reused.
+quota-stopped workers run again. An attempt that was withdrawn is never reused.
 
-**Separation, not confinement.** A worker's session can still write anywhere
-on the host; only writes to the flow workspace are detected (step 5).
+**Separation, not confinement.** A worker's session runs on the host with its
+role's permissions and can write anywhere the user can, including another copy
+(whose name it can find by listing ``<flow>/copies`` or reading the progress
+file) and Garuda's records. Garuda detects writes to the flow workspace (step 5)
+and to the base repository (:func:`garuda.flows.combine.verify_base`), not
+elsewhere.
 """
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import json
 import os
+import re
+import secrets
 import shutil
 import time
 from pathlib import Path
@@ -89,8 +112,16 @@ DISABLED_STOP = "flow.parallel_edits_disabled"
 WORKSPACE_STOP = "flow.delegate_workspace_unsupported"
 #: The cause of a step stopped because a worker failed: nothing was applied.
 WORKERS_FAILED = "delegate.workers_failed"
-#: How many changed paths per task the ``patch`` output lists by name.
-LISTED_PATHS = 50
+#: An earlier attempt of the step reached ``combine: applying``: never run again.
+COMBINE_RECORDED = "flow.delegate_combine_recorded"
+#: The ``patch`` output's bounds: names listed per task, characters per task and in
+#: all for the listing, and characters of the lead's summary.
+LISTED_PATHS = 20
+LISTED_CHARS_PER_TASK = 2_000
+LISTED_CHARS = 16_000
+SUMMARY_CHARS = 24_000
+#: A copy's directory name under ``<flow>/copies/``: 32 random hex digits.
+_COPY_NAME = re.compile(r"[0-9a-f]{32}")
 DISABLED_MESSAGE = ("parallel edits are off; set approvals.parallel_edits: true in your user "
                     "garuda.yaml to run a delegate step with mode: edit")
 
@@ -154,6 +185,14 @@ class _EditDelegate(_Delegate):
         self.restored: dict[tuple[int, str], combine.WorkerResult] = {}
         #: What the combine did, for the receipt.
         self.combine_record: dict | None = None
+        #: Each session's copy: ``<flow>/copies/<random>/work``, by label. A copy is
+        #: no sibling of another copy, of the base repository or of the records.
+        self.copies_root = runner.dir / "copies"
+        self.copies: dict[str, Path] = {}
+        #: The stored ``patch`` output, built before the apply.
+        self.patch_ref: art.ArtifactRef | None = None
+        #: The attempt's stop once its receipt is written (None when done).
+        self.final_stop = None
 
     # -- records -----------------------------------------------------------------------
 
@@ -213,22 +252,37 @@ class _EditDelegate(_Delegate):
 
     # -- sessions ----------------------------------------------------------------------
 
-    def _repository(self, label: str) -> Path:
-        return combine.worker_repository(self.base, self.root / label)
+    def _holder(self, label: str) -> Path:
+        """A new directory with an unpredictable name for one session's copy."""
+        (self.runner.dir / "copies").mkdir(mode=0o700, exist_ok=True)
+        holder = self.copies_root / secrets.token_hex(16)
+        holder.mkdir(mode=0o700)
+        self.copies[label] = holder
+        return holder
+
+    def _repository(self, holder: Path) -> Path:
+        return combine.worker_repository(self.base, holder / "work")
 
     async def session(self, label: str, plan, prompt: str, *, approve: tuple, turns=None,
                       wait=None, slots=None):
         """Run one session in its own detached repository of the base: ``(outcome,
         False)``. The role's own plan, permissions and harness mode; no lease
-        capability, so the session takes its own lease on its own directory."""
+        capability, so the session takes its own lease on its own directory. As in
+        the research mode no approval handler is passed: an ask its role's
+        ``approvals.allow`` does not approve is denied and recorded, in a terminal
+        and unattended alike (``launch._acp`` passes no answerer)."""
         from garuda.flows.engine import StepLaunch, _settled_sync
 
-        repo = await _settled_sync(self._repository, label)
+        holder = await _settled_sync(self._holder, label)
+        # Recorded before the copy exists, so cleanup finds it after any stop.
+        await self._record({"event": "copy", "attempt": self.attempt, "label": label,
+                            "dir": holder.name})
+        repo = await _settled_sync(self._repository, holder)
         launch = StepLaunch(
             flow_session=self.runner.flow_session, step_id=f"{self.step['id']}:{label}",
             role=plan.role, role_plan=plan, prompt=prompt, workspace=str(repo),
             capability=None, attempt=self.attempt, no_edits=False, store=self.runner.store,
-            approval_handler=self.runner.approval_handler, limits=self.limits, turns=turns)
+            limits=self.limits, turns=turns)
         outcome = await self._launch(launch, wait=wait or self.capacity_wait(), slots=slots)
         self.outcomes.append(outcome)
         return outcome, False
@@ -252,22 +306,27 @@ class _EditDelegate(_Delegate):
     # -- the workers -------------------------------------------------------------------
 
     def _capture(self, label: str, task: dict) -> dict:
-        """Capture and scope-check a worker's repository, store its patch, delete the
-        repository: the progress record's ``patch``. Raises ``CombineRefused`` only."""
-        repo = self.root / label
-        result = combine.capture_worker(repo, self.base, task=task["id"])
+        """Check the base, capture and scope-check a worker's repository, store its
+        patch under a random name, delete the repository: the progress record's
+        ``patch``. Raises ``CombineRefused`` only."""
+        holder = self.copies.get(label)
+        if holder is None:
+            raise combine.CombineRefused(combine.WORKER_UNREADABLE, "the worker has no copy",
+                                         task=task["id"])
+        combine.verify_base(self.base)
+        result = combine.capture_worker(holder / "work", self.base, task=task["id"])
         combine.check_scope(result, task.get("paths"), task=task["id"])
         try:
             patches = self.root / "patches"
             patches.mkdir(mode=0o700, exist_ok=True)
-            path = patches / f"{label}.patch"
+            path = patches / f"{secrets.token_hex(16)}.patch"
             _write_new(path, result.patch)
         except OSError as exc:
             raise combine.CombineRefused(combine.WORKER_UNREADABLE, "its patch could not be "
                                          f"stored ({type(exc).__name__})",
                                          task=task["id"]) from exc
         self.results[task["id"]] = result
-        _remove(repo)  # proved: its objects are in the base repository, its patch stored
+        _remove(holder)  # proved: its objects are in the base repository, its patch stored
         return {"file": path.relative_to(self.runner.dir).as_posix(),
                 "digest": result.patch_digest, "base_tree": result.base_tree,
                 "tree": result.tree, "paths": list(result.paths)}
@@ -331,9 +390,12 @@ class _EditDelegate(_Delegate):
         return [combine.DoneWorker(t["id"], t["paths"], self.results[t["id"]]) for t in tasks]
 
     def _prove(self) -> combine.Combination:
-        """The proved combination; anything but a typed refusal is one too (the proof
-        writes nothing outside the base repository, so it always settles)."""
+        """The proved combination, after :func:`garuda.flows.combine.verify_base`
+        (a session may have written into the base repository); anything but a typed
+        refusal is one too (the proof writes nothing outside the base repository,
+        so it always settles)."""
         try:
+            combine.verify_base(self.base, objects=True)
             return combine.prove_combination(self.base, self._done_workers())
         except combine.CombineRefused:
             raise
@@ -353,9 +415,14 @@ class _EditDelegate(_Delegate):
                         f"{self.step['id']}: {exc.message}", self.step["id"],
                         {"code": exc.code, "detail": exc.message[:500]})
 
-    async def combine_all(self):
-        """Prove, then apply once: ``(stop, combination)``. Only a typed refusal is
-        settled; anything else between ``applying`` and ``applied`` propagates and
+    async def combine_all(self, *, store_patch):
+        """Prove, store the ``patch`` output, then apply once: ``(stop, combination)``.
+
+        Everything that can fail in an ordinary way (the proof, the bounded
+        ``patch`` output, its artifact) happens before ``combine: applying``, so
+        the apply is the last fallible action and only the ``applied`` record and
+        the receipt follow it. A typed refusal of the apply settles with nothing
+        applied; anything else between ``applying`` and ``applied`` propagates and
         leaves the intent without a receipt (quarantined, never replayed)."""
         from garuda.flows.engine import _settled_sync
 
@@ -363,6 +430,14 @@ class _EditDelegate(_Delegate):
             combination = await _settled_sync(self._prove)
         except combine.CombineRefused as exc:
             return await self._refused(exc), None
+        try:
+            self.patch_ref = await _settled_sync(store_patch, self.patch_text(combination))
+        except Exception as exc:  # noqa: BLE001 - nothing is applied yet: a settled stop
+            _reraise_cancellation()
+            return await self._refused(combine.CombineRefused(
+                getattr(exc, "code", None) or "flow.step_failed",
+                f"the patch output could not be stored ({type(exc).__name__}); nothing was "
+                "applied")), None
         summary = {"patch_digest": combination.patch_digest, "tree": combination.tree,
                    "paths": len(combination.paths)}
         await self._record({"event": "combine", "status": "applying", "attempt": self.attempt,
@@ -381,35 +456,93 @@ class _EditDelegate(_Delegate):
 
     def patch_text(self, combination: combine.Combination) -> str:
         """The ``patch`` output: Garuda's own list of each task's changed files, then
-        the lead's summary (bounded)."""
+        the lead's summary. Bounded whatever the workers named their files: at most
+        :data:`LISTED_PATHS` names and :data:`LISTED_CHARS_PER_TASK` characters per
+        task, :data:`LISTED_CHARS` for the whole list (each name shown quoted and cut
+        to 120 characters, the rest counted as "and N more") and
+        :data:`SUMMARY_CHARS` of the summary, so it always fits an artifact."""
         labels = {w["task"]: w["label"] for w in self.workers}
         lines = [f"Garuda combined the work of {len(combination.workers)} subagent(s) of step "
                  f"{self.step['id']} into the workspace ({len(combination.paths)} file(s) "
                  "changed). Changed files, by task:"]
+        room = LISTED_CHARS
         for task, paths in combination.workers:
-            shown = ", ".join(json.dumps(p, ensure_ascii=False) for p in paths[:LISTED_PATHS])
-            more = f" and {len(paths) - LISTED_PATHS} more" if len(paths) > LISTED_PATHS else ""
-            lines.append(f"- task {task} ({labels.get(task, task)}): "
-                         + (shown + more if paths else "no file changed"))
+            head = f"- task {task} ({labels.get(task, task)}): "
+            if not paths:
+                line = head + "no file changed"
+            else:
+                shown: list[str] = []
+                used = 0
+                for path in paths:
+                    name = combine._show(path)
+                    if (len(shown) >= LISTED_PATHS
+                            or used + len(name) + 2 > min(LISTED_CHARS_PER_TASK, room)):
+                        break
+                    shown.append(name)
+                    used += len(name) + 2
+                rest = len(paths) - len(shown)
+                line = head + (", ".join(shown) if shown else "")
+                if rest:
+                    line += f"{' and' if shown else ''} {rest} more"
+            room = max(0, room - len(line))
+            lines.append(line)
         summary = self._load(self.summary_ref) if self.summary_ref else ""
-        room = art.MAX_ARTIFACT_CHARS // 2
-        if len(summary) > room:
-            summary = summary[:room] + "\n[garuda] (the summary was cut here)"
+        if len(summary) > SUMMARY_CHARS:
+            summary = summary[:SUMMARY_CHARS] + "\n[garuda] (the summary was cut here)"
         if summary:
             lines += ["", "The lead's summary:", summary]
         return "\n".join(lines)
 
-    def cleanup(self) -> None:
-        """Delete every repository of the attempt (the stored patches stay); never raises."""
+    def _recorded_copies(self, attempt: int) -> list[Path]:
+        """The copies an attempt's progress file records (names checked: only
+        ``<flow>/copies/<32 hex digits>``)."""
+        rows = read_progress(progress_path(self.runner.dir, self.step["id"], attempt))
+        return [self.copies_root / row["dir"] for row in rows
+                if row.get("event") == "copy" and isinstance(row.get("dir"), str)
+                and _COPY_NAME.fullmatch(row["dir"])]
+
+    def cleanup(self, *, done: bool) -> None:
+        """Delete what the attempt no longer needs; never raises.
+
+        Always: every copy (the lead's and the workers') and the base repository.
+        The stored worker patches stay for a resume or for inspection, unless the
+        step is ``done``: then they go too, with every earlier attempt's directory
+        and copies (a quarantined attempt never reaches a later ``done``)."""
         try:
-            for entry in self.root.iterdir():
-                if entry.name != "patches":
+            holders = set(self.copies.values()) | set(self._recorded_copies(self.attempt))
+            for holder in holders:
+                _remove(holder)
+            if done:
+                _remove(self.root)
+                for earlier in range(1, self.attempt):
+                    for holder in self._recorded_copies(earlier):
+                        _remove(holder)
+                    _remove(self.runner.dir / "delegate" / f"{self.step['id']}-{earlier}")
+            else:
+                for entry in (self.root.iterdir() if self.root.is_dir() else ()):
+                    if entry.name == "patches":
+                        continue
                     if entry.is_dir() and not entry.is_symlink():
                         _remove(entry)
                     else:
                         entry.unlink(missing_ok=True)
-        except OSError:
+            try:
+                self.copies_root.rmdir()  # only when no other attempt's copy is left
+            except OSError:
+                pass
+        except Exception:  # noqa: BLE001 - cleanup never unsettles the step
             pass
+
+    def earlier_combine(self) -> int | None:
+        """The latest earlier attempt whose last combine record is ``applying`` or
+        ``applied`` (its work may be in the workspace), or None."""
+        for earlier in range(self.attempt - 1, 0, -1):
+            rows = [row for row in read_progress(progress_path(self.runner.dir,
+                                                               self.step["id"], earlier))
+                    if row.get("event") == "combine"]
+            if rows and rows[-1].get("status") in ("applying", "applied"):
+                return earlier
+        return None
 
 
 def _begin_session(runner, step: dict, attempt: int) -> str:
@@ -459,9 +592,6 @@ async def run_edit(runner, step: dict, done: list[dict], lease, *, attempt: int)
         _append,
         _now,
         _settled_sync,
-        _stamp,
-        _stop_record,
-        _timing,
     )
     from garuda.workspace.no_edits import NoEditsGuard
 
@@ -479,12 +609,20 @@ async def run_edit(runner, step: dict, done: list[dict], lease, *, attempt: int)
     if guard.before is None:
         raise _stopped(UNCHECKABLE_STOP, "the workspace cannot be compared before and after "
                        f"the delegate step ({guard.error}); no session was started", step["id"])
+    earlier = await _settled_sync(run.earlier_combine)
+    if earlier is not None:
+        raise _stopped(COMBINE_RECORDED, f"attempt {earlier} of step {step['id']} started "
+                       "writing its workers' work into the workspace, so the step is never run "
+                       "again; inspect the workspace (`git status`), then start a new flow: "
+                       f"`garuda flow run {runner.name}`", step["id"])
     try:
         run.base = await _settled_sync(run.capture_base)
-    except combine.CombineRefused as exc:
+    except Exception as exc:  # noqa: BLE001 - whatever the workspace holds, a typed stop
+        _reraise_cancellation()
         await _settled_sync(_remove, run.root)
+        message = exc.message if isinstance(exc, combine.CombineRefused) else type(exc).__name__
         raise _stopped(WORKSPACE_STOP, "the workspace cannot be copied for parallel editing: "
-                       f"{exc.message}; no session was started", step["id"]) from exc
+                       f"{message}; no session was started", step["id"]) from exc
     try:
         session_id = await _settled_sync(_begin_session, runner, step, attempt)
     except Exception as exc:  # noqa: BLE001 - without a baseline no reviewer sees the work
@@ -493,10 +631,29 @@ async def run_edit(runner, step: dict, done: list[dict], lease, *, attempt: int)
         raise _stopped(UNCHECKABLE_STOP, "the workspace baseline for the step's session record "
                        f"could not be recorded ({type(exc).__name__}); no session was started",
                        step["id"]) from exc
-    await _settled_sync(run.load_earlier)
-    await _settled_sync(_append, runner.dir / JOURNAL,
-                        {"event": "intent", "index": step["index"], "step": step["id"],
-                         "attempt": attempt, "at": _now()})
+    receipted = False
+    try:
+        await _settled_sync(run.load_earlier)
+        await _settled_sync(_append, runner.dir / JOURNAL,
+                            {"event": "intent", "index": step["index"], "step": step["id"],
+                             "attempt": attempt, "at": _now()})
+        receipt = await _attempt(runner, step, run, guard, session_id, version_before, attempt)
+        receipted = True
+    finally:
+        # Every exit: the copies and the base repository go; the stored patches stay
+        # unless the step is done (a resume, or a person inspecting a stop, uses them).
+        run.cleanup(done=receipted and receipt.get("status") == "done")
+    if receipt.get("status") != "done":
+        raise run.final_stop
+    return receipt
+
+
+async def _attempt(runner, step: dict, run: _EditDelegate, guard, session_id: str,
+                   version_before, attempt: int) -> dict:
+    """The attempt after its intent: the sessions, the combine and the receipt. Raises
+    only for a quarantine or what leaves the intent without a receipt."""
+    from garuda.flows.engine import _now, _settled_sync, _stamp, _stop_record, _timing
+
     started = (_stamp(), time.monotonic())
     await run._record({"event": "start", "attempt": attempt, "context": run.context_digest()})
     await run._record({"event": "base", "attempt": attempt, "tree": run.base.tree,
@@ -529,26 +686,27 @@ async def run_edit(runner, step: dict, done: list[dict], lease, *, attempt: int)
         run.combine_record = {"status": "not_applied", "reason": "flow.no_edits_changed"}
         await run._record({"event": "withdrawn", "attempt": attempt,
                            "reason": "flow.no_edits_changed"})
-    combination = None
+
+    def store_patch(text: str) -> art.ArtifactRef:
+        # Its workspace version is the one after the apply, set below; the file
+        # does not hold it.
+        return art.store(runner.dir, type="patch", content=text, step=step["id"],
+                         session_id=session_id, attempt=attempt, workspace_version=None)
+
     if stop is None:
-        stop, combination = await run.combine_all()
-    version_after = await runner._version_for_flow()
+        stop, _combination = await run.combine_all(store_patch=store_patch)
+    # From here on nothing may fail in an ordinary way: the work may be applied.
+    try:
+        version_after = await runner._version_for_flow()
+    except Exception:  # noqa: BLE001 - a version is only a freshness check
+        _reraise_cancellation()
+        version_after = None
     outputs: list = []
     if stop is None:
         if "notes" in step.get("outputs", []):
             outputs += [w["output"] for w in run.workers if w["status"] == "done"]
-        try:
-            ref = await _settled_sync(
-                art.store, runner.dir, type="patch", content=run.patch_text(combination),
-                step=step["id"], session_id=session_id, attempt=attempt,
-                workspace_version=version_after)
-            outputs.append(ref.to_dict())
-        except Exception as exc:  # noqa: BLE001 - the combine is applied; the stop says so
-            _reraise_cancellation()
-            outputs = []
-            stop = _stopped(getattr(exc, "code", "flow.step_failed"),
-                            "the work was combined into the workspace, but the patch output "
-                            f"could not be stored ({type(exc).__name__})", step["id"])
+        outputs.append(dataclasses.replace(run.patch_ref,
+                                           workspace_version=version_after).to_dict())
     if not check.unchanged:
         for member in run.members:
             member["outputs"] = []
@@ -573,14 +731,17 @@ async def run_edit(runner, step: dict, done: list[dict], lease, *, attempt: int)
                                                 if stop.settled_refusal else {}))
     receipt.update(_timing(started))
     prompt, sizes = run.first_prompt or ("", [])
-    receipt["measure"] = await _settled_sync(
-        measure.attempt, runner.store, prompt=prompt, parts=sizes,
-        session_ids=[o.session_id for o in run.outcomes if o.session_id],
-        duration_ms=receipt.get("duration_ms"), outcomes=run.outcomes)
+    try:
+        receipt["measure"] = await _settled_sync(
+            measure.attempt, runner.store, prompt=prompt, parts=sizes,
+            session_ids=[o.session_id for o in run.outcomes if o.session_id],
+            duration_ms=receipt.get("duration_ms"), outcomes=run.outcomes)
+    except Exception:  # noqa: BLE001 - a measurement never unsettles an applied combine
+        _reraise_cancellation()
+    # The one write after the apply: if it fails the intent has no receipt, which
+    # recovery quarantines and never replays.
     await runner._record_step_receipt(receipt)
-    await _settled_sync(run.cleanup)
-    if stop is not None:
-        raise stop
+    run.final_stop = stop
     return receipt
 
 

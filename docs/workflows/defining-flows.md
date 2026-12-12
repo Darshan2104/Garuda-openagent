@@ -359,8 +359,8 @@ How one attempt runs:
 
 1. Garuda copies your workspace once: committed, changed and untracked files,
    but not files Git ignores. The lead and every worker each get their own copy
-   in a fresh Git repository under the flow's folder, with no link back to your
-   repository.
+   in a fresh Git repository, in a folder with a random name under the flow's
+   folder, with no link back to your repository.
 2. The lead reads its copy and ends with a `tasks` block. Each task has the
    keys `id`, `objective`, `output_format`, `paths` and `boundaries`. `paths` is
    a JSON list of 0 to 16 relative files or folders that task may change: no
@@ -374,14 +374,17 @@ How one attempt runs:
    one repair turn for a missing block).
 4. Garuda checks each worker's copy. A worker fails when it gave no notes,
    changed a file outside its paths, changed `.gitignore`, `.gitattributes`,
-   `.gitmodules` or a symlink, or left a copy Garuda cannot read. If any worker
+   `.gitmodules` or a symlink, or left a copy Garuda cannot read, or when
+   Garuda's own copy of your workspace was changed (`combine.base_tampered`).
+   If any worker
    failed, nothing is applied and the step stops with `flow.step_failed` (cause
    `delegate.workers_failed`, with the reason, such as `combine.out_of_scope`).
    `garuda flow resume` runs only the failed workers again and keeps the
    finished ones.
 5. The lead writes a `summary` block from the workers' notes.
 6. Garuda checks that no session changed your workspace (otherwise
-   `flow.no_edits_changed`: the attempt is withdrawn and nothing is applied),
+   `flow.no_edits_changed`: the attempt is withdrawn and nothing is applied)
+   or its own copy of it (`combine.base_tampered`), saves the `patch` output,
    then writes all the workers' changes into your working tree at once. It
    makes no commit, branch or index change. If your workspace changed in the
    meantime, nothing is applied (`combine.stale_base`).
@@ -414,21 +417,29 @@ Limits:
   copied, so a worker may be unable to build or run tests in its copy.
 - Two tasks can never change the same file. Wiring the pieces together is the
   job of a later ordinary step.
-- This is separation, not confinement. A worker's session can still write
-  anywhere else on your machine; only changes to your workspace are detected.
+- This is separation, not confinement. A worker runs on your machine with its
+  role's permissions and can write anywhere your user can, including another
+  worker's copy (it can find it by listing the flow's folder) and Garuda's
+  records. Garuda detects changes to your workspace and to its own copy of it,
+  not to other places.
 - Lead and worker must be external harness roles (not the native harness) and
-  not read-only (`flow.delegate_role_unsupported`). A worker in a flow has no
-  person to answer its approval requests, so give it a permissions mode or
-  `approvals.allow` that lets it edit.
+  not read-only (`flow.delegate_role_unsupported`).
+- Nobody answers the lead's or a worker's approval requests, whether you run
+  the flow in a terminal or unattended: a request its role's `approvals.allow`
+  does not approve is denied and recorded. Give the worker role a permissions
+  mode or `approvals.allow` that lets it edit.
 - A checked flow (`--check`) and a dashboard start refuse it
   (`flow.delegate_verification_unavailable`).
 - Put the reviewer directly after the step, as above, to review all the merged
   work. A read-only step may not read a `patch` from before the workspace moved
   on (`flow.input_stale`), and a review loop on a later editing step reviews
   that step's own changes only.
-- An interrupted combine (a crash or Ctrl-C while Garuda writes the changes)
-  leaves the attempt quarantined, never replayed: inspect your workspace before
-  you resume.
+- An interrupted combine (a crash, Ctrl-C or a failure while Garuda writes the
+  changes or its record of them) leaves the attempt quarantined, never
+  replayed, and the step is never run again (`flow.quarantined`,
+  `flow.delegate_combine_recorded`): inspect your workspace (`git status`),
+  then start a new flow. What Garuda keeps on disk is listed in
+  [Recovery](recovery.md#parallel-editing-leftovers).
 
 ## Sign-off steps
 

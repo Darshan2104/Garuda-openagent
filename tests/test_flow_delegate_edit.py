@@ -11,7 +11,9 @@ import asyncio
 import hashlib
 import json
 import os
+import re
 import struct
+import subprocess
 import uuid
 from pathlib import Path
 
@@ -141,6 +143,10 @@ def _attempt_dir(flow_session, attempt=1) -> Path:
     return engine.flow_dir(SessionStore(), flow_session) / "delegate" / f"{STEP}-{attempt}"
 
 
+def _copies(flow_session) -> Path:
+    return engine.flow_dir(SessionStore(), flow_session) / "copies"
+
+
 # --- end to end ---------------------------------------------------------------------------
 
 
@@ -162,10 +168,16 @@ async def test_three_workers_edit_their_own_copies_and_garuda_combines_them(repo
     root = _attempt_dir(result.flow_session)
     delegate_launches = [launch for launch in script.launches if launch.step_id != "review"]
     assert len({launch.workspace for launch in delegate_launches}) == 5
+    holders = {os.path.dirname(launch.workspace) for launch in delegate_launches}
+    assert len(holders) == 5  # no copy is a sibling of another
     for launch in delegate_launches:
-        assert os.path.dirname(launch.workspace) == str(root)
+        work = Path(launch.workspace)
+        assert work.name == "work" and work.parent.parent == _copies(result.flow_session)
+        assert re.fullmatch(r"[0-9a-f]{32}", work.parent.name)
+        assert not work.is_relative_to(root)
         assert launch.capability is None and launch.no_edits is False
         assert launch.harness_mode is None and launch.approve_kinds == ()
+        assert launch.approval_handler is None
     worker = script.launch(f"{STEP}:r1-api")
     assert worker.role_plan.runtime_id == "codex" and worker.role_plan.permissions == "auto"
     assert worker.turns is not None  # the one repair turn for a missing notes block
@@ -182,12 +194,14 @@ async def test_three_workers_edit_their_own_copies_and_garuda_combines_them(repo
     # The progress file: base, each worker's patch record, applying then applied.
     rows = _progress(result, receipt)
     assert [r["event"] for r in rows if r["event"] in ("start", "base")] == ["start", "base"]
+    assert sorted(r["label"] for r in rows if r["event"] == "copy") == [
+        "lead-1", "lead-2", "r1-api", "r1-docs", "r1-web"]
     workers = {r["task"]: r for r in rows if r["event"] == "worker"}
     assert workers["api"]["patch"]["paths"] == ["src/api/a.py", "src/api/new.py"]
     assert all(r["patch"]["digest"].startswith("sha256:") for r in workers.values())
     assert [r["status"] for r in rows if r["event"] == "combine"] == ["applying", "applied"]
-    # Every repository is gone; the stored patches stay.
-    assert [p.name for p in root.iterdir()] == ["patches"]
+    # The step is done: every copy, the base repository and the stored patches are gone.
+    assert not root.exists() and not _copies(result.flow_session).exists()
     # The step's own session record holds the baseline from before any worker.
     meta = SessionStore().load_meta(receipt["session_id"])
     assert meta["baseline_state"] == "captured" and meta["kind"] == "delegate-combine"
@@ -278,6 +292,10 @@ async def test_a_failed_worker_applies_nothing_and_resume_reruns_only_it(repo, f
     else:
         assert "it gave no notes block" in receipt["stop"]["cause"]["detail"]
     assert "review" not in script.ids()
+    # A stopped attempt keeps only its stored patches (for the resume): no copy, no base.
+    root = _attempt_dir(result.flow_session)
+    assert [p.name for p in root.iterdir()] == ["patches"]
+    assert not _copies(result.flow_session).exists()
     # Resume: only the failed worker runs again; then everything is applied.
     again = Script({f"{STEP}:r1-web": _work(("src/web/b.py", "b = 2\n")),
                     f"{STEP}:lead-2": _block("summary", "done"),
@@ -293,6 +311,9 @@ async def test_a_failed_worker_applies_nothing_and_resume_reruns_only_it(repo, f
     assert workers["api"]["reused_from"] == 1 and "reused_from" not in workers["web"]
     for path in ("src/api/a.py", "src/web/b.py", "docs/guide.md"):
         assert f"| === {path}" in again.launch("review").prompt
+    # Done: both attempts' directories, their patches and every copy are gone.
+    assert not root.exists() and not _attempt_dir(result.flow_session, 2).exists()
+    assert not _copies(result.flow_session).exists()
 
 
 async def test_a_reused_worker_whose_stored_patch_no_longer_proves_runs_again(repo):
@@ -380,32 +401,188 @@ async def test_a_workspace_that_moved_after_the_check_is_a_stale_base(repo, monk
             if r["event"] == "combine"] == ["applying", "refused"]
 
 
-async def test_an_error_inside_the_apply_leaves_an_intent_that_recovery_quarantines(
+async def _resume_stop(repo, flow_session):
+    """Resume a flow and return its stop code, whether it is raised or returned, and
+    the launches it made."""
+    script = Script({})
+    try:
+        resumed = await _runner(repo, script, flow_session=flow_session).run(resume=True)
+    except FlowStopped as exc:
+        return exc.code, script.ids()
+    assert resumed.stopped is not None, "the resume ran the step again"
+    return resumed.stopped.code, script.ids()
+
+
+def _appending_workers():
+    """Workers that append, so a second apply of their work would show twice."""
+    async def append(launch, rel, extra):
+        path = Path(launch.workspace) / rel
+        path.write_text(path.read_text() + extra)
+        return _ok(_block("notes", f"notes of {_label(launch)}"))
+
+    return {f"{STEP}:r1-api": lambda launch: append(launch, "src/api/a.py", "x = 1\n"),
+            f"{STEP}:r1-web": lambda launch: append(launch, "src/web/b.py", "y = 1\n"),
+            f"{STEP}:r1-docs": lambda launch: append(launch, "docs/guide.md", "more\n")}
+
+
+APPENDED = {"src/api/a.py": "a = 1\nx = 1\n", "src/web/b.py": "b = 1\ny = 1\n",
+            "docs/guide.md": "guide\nmore\n"}
+
+
+async def test_an_error_inside_the_apply_is_quarantined_and_a_real_resume_runs_nothing(
         repo, monkeypatch):
-    def boom(destination, base, combination):
+    real = combine.apply_combination
+
+    def apply_then_die(destination, base, combination):
+        real(destination, base, combination)
         raise RuntimeError("the process died here")
 
-    monkeypatch.setattr(combine, "apply_combination", boom)
-    runner = _runner(repo, _script())
+    monkeypatch.setattr(combine, "apply_combination", apply_then_die)
+    script = Script({f"{STEP}:lead-1": _tasks(*THREE), **_appending_workers(),
+                     f"{STEP}:lead-2": _block("summary", "done")})
+    runner = _runner(repo, script)
     with pytest.raises(RuntimeError):
         await runner.run()
+    monkeypatch.setattr(combine, "apply_combination", real)
     store = SessionStore()
-    journal = engine.journal(store, runner.flow_session)
-    assert [(e["event"], e["step"]) for e in journal] == [("intent", STEP)]
-    progress = engine.flow_dir(store, runner.flow_session) / "progress" / \
+    assert [(e["event"], e["step"]) for e in engine.journal(store, runner.flow_session)] == [
+        ("intent", STEP)]
+    rows = delegate.read_progress(engine.flow_dir(store, runner.flow_session) / "progress"
+                                  / f"{STEP}-1{delegate.PROGRESS_SUFFIX}")
+    assert [r["status"] for r in rows if r["event"] == "combine"] == ["applying"]
+    assert all(_files(repo)[rel] == text for rel, text in APPENDED.items())
+    # What stays for inspection: the stored patches only; no copy, no base repository.
+    root = _attempt_dir(runner.flow_session)
+    assert [p.name for p in root.iterdir()] == ["patches"]
+    assert len(list((root / "patches").iterdir())) == 3
+    assert not _copies(runner.flow_session).exists()
+    # The real resume: recovery quarantines the intent, nothing runs, nothing twice.
+    code, launched = await _resume_stop(repo, runner.flow_session)
+    assert code == "flow.quarantined" and launched == []
+    assert all(_files(repo)[rel] == text for rel, text in APPENDED.items())
+    (receipt,) = engine.receipts(store, runner.flow_session)
+    assert receipt["status"] == "quarantined"
+    code, launched = await _resume_stop(repo, runner.flow_session)
+    assert code == "flow.quarantined" and launched == []
+
+
+async def test_a_failure_after_the_apply_never_applies_twice_on_resume(repo, monkeypatch):
+    calls = []
+    real = engine.FlowRunner._record_step_receipt
+
+    async def fail_once(self, receipt):
+        if receipt["step"] == STEP and not calls:
+            calls.append(receipt["status"])
+            raise OSError("disk full")
+        return await real(self, receipt)
+
+    monkeypatch.setattr(engine.FlowRunner, "_record_step_receipt", fail_once)
+    script = Script({f"{STEP}:lead-1": _tasks(*THREE), **_appending_workers(),
+                     f"{STEP}:lead-2": _block("summary", "done")})
+    runner = _runner(repo, script, _config(review=False))
+    with pytest.raises(OSError):
+        await runner.run()
+    assert calls == ["done"]
+    assert all(_files(repo)[rel] == text for rel, text in APPENDED.items())
+    code, launched = await _resume_stop(repo, runner.flow_session)
+    assert code == "flow.quarantined" and launched == []
+    assert all(_files(repo)[rel] == text for rel, text in APPENDED.items())
+
+
+async def test_an_earlier_attempt_that_reached_applying_refuses_a_new_attempt(repo):
+    # Belt and braces: even if an attempt recorded `applying` and later settled a
+    # stopped receipt, the step never runs again.
+    result = await _runner(repo, _script(**{f"{STEP}:r1-web": _work(notes=False)})).run()
+    assert result.stopped.code == "flow.step_failed"
+    progress = engine.flow_dir(SessionStore(), result.flow_session) / "progress" / \
         f"{STEP}-1{delegate.PROGRESS_SUFFIX}"
-    combines = [r["status"] for r in delegate.read_progress(progress) if r["event"] == "combine"]
-    assert combines == ["applying"]
-    assert engine.recover(store, runner.flow_session) == [STEP]
-    # The quarantined attempt keeps its base repository for inspection.
-    assert (_attempt_dir(runner.flow_session) / "base" / ".git").is_dir()
-    # A later attempt never reuses an attempt that reached `applying`.
-    later = delegate_edit._EditDelegate.__new__(delegate_edit._EditDelegate)
-    later.runner, later.step, later.attempt = runner, {"id": STEP}, 2
-    later.reuse_leads, later.reuse_workers, later.restored = {1: {}}, {(1, "api"): {}}, {}
-    monkeypatch.setattr(delegate._Delegate, "load_earlier", lambda self: None)
-    later.load_earlier()
-    assert later.reuse_leads == {} and later.reuse_workers == {}
+    with progress.open("a") as handle:
+        handle.write(json.dumps({"event": "combine", "status": "applying", "attempt": 1}) + "\n")
+    files = _files(repo)
+    code, launched = await _resume_stop(repo, result.flow_session)
+    assert code == delegate_edit.COMBINE_RECORDED and launched == []
+    assert _files(repo) == files
+
+
+async def test_oversized_changed_paths_are_listed_bounded_before_the_apply(repo):
+    names = [f"src/api/{i:02d}-" + "n" * 230 + "/" + "m" * 230 + "/" + "o" * 230 + "/" + "p" * 230
+             for i in range(50)]
+    web = [f"src/web/{i:02d}-" + "/".join(["q" * 230] * 4) for i in range(50)]
+
+    def many(paths):
+        async def work(launch):
+            for rel in paths:
+                path = Path(launch.workspace) / rel
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text("x\n")
+            return _ok(_block("notes", "many files"))
+        return work
+
+    script = Script({f"{STEP}:lead-1": _tasks(_task("api", ["src/api"]),
+                                              _task("web", ["src/web"])),
+                     f"{STEP}:r1-api": many(names), f"{STEP}:r1-web": many(web),
+                     f"{STEP}:lead-2": _block("summary", "s" * 60_000),
+                     "review": _block("review", "verdict: approve")})
+    result = await _runner(repo, script).run()
+    assert result.completed, result.stopped
+    receipt = _receipt(result)
+    assert receipt["combine"]["status"] == "applied" and receipt["combine"]["paths"] == 100
+    assert all(len(p) > 900 for p in names + web)
+    patch = next(o for o in receipt["outputs"] if o["type"] == "patch")
+    assert patch["workspace_version"] == receipt["workspace_version_after"]
+    text = (engine.flow_dir(SessionStore(), result.flow_session) / patch["path"]).read_text()
+    assert len(text) < 45_000
+    lines = text.splitlines()
+    api = next(line for line in lines if line.startswith("- task api "))
+    assert api.endswith(" more") and len(api) <= delegate_edit.LISTED_CHARS_PER_TASK + 200
+    assert "(the summary was cut here)" in text
+
+
+def test_the_patch_listing_is_bounded_in_names_and_characters():
+    run = delegate_edit._EditDelegate.__new__(delegate_edit._EditDelegate)
+    run.workers, run.step, run.summary_ref = [], {"id": STEP}, None
+    tasks = tuple((f"t{i}", tuple(f"d/{i}/{n:04d}-" + "z" * 300 for n in range(500)))
+                  for i in range(8))
+    combination = combine.Combination("a", "b", b"", tuple(p for _, ps in tasks for p in ps),
+                                      tasks)
+    text = run.patch_text(combination)
+    assert len(text) <= delegate_edit.LISTED_CHARS + 2_000
+    for line in text.splitlines()[1:]:
+        assert line.endswith(" more"), line[-40:]
+        assert line.count('"d/') <= delegate_edit.LISTED_PATHS
+    few = combine.Combination("a", "b", b"", ("x",), (("t", ("x",)),))
+    assert text != run.patch_text(few) and run.patch_text(few).endswith('"x"')
+
+
+async def test_a_patch_output_that_cannot_be_stored_applies_nothing_and_resume_applies_once(
+        repo, monkeypatch):
+    real = delegate_edit.art.store
+
+    def refuse_patch(*args, **kw):
+        if kw.get("type") == "patch":
+            raise delegate_edit.art.ArtifactError("flow.artifact_too_large", "too large")
+        return real(*args, **kw)
+
+    monkeypatch.setattr(delegate_edit.art, "store", refuse_patch)
+    files = _files(repo)
+    script = Script({f"{STEP}:lead-1": _tasks(*THREE), **_appending_workers(),
+                     f"{STEP}:lead-2": _block("summary", "done")})
+    result = await _runner(repo, script, _config(review=False)).run()
+    assert result.stopped.code == "flow.step_failed"
+    assert result.stopped.cause["code"] == "flow.artifact_too_large"
+    assert _files(repo) == files
+    receipt = _receipt(result)
+    assert receipt["combine"]["status"] == "refused"
+    assert not any(r["event"] == "combine" and r["status"] == "applying"
+                   for r in _progress(result, receipt))
+    # The resume reuses every worker and the lead, and applies their work once.
+    monkeypatch.setattr(delegate_edit.art, "store", real)
+    again = Script({})
+    resumed = await _runner(repo, again, _config(review=False),
+                            flow_session=result.flow_session).run(resume=True)
+    assert resumed.completed, resumed.stopped
+    assert again.ids() == []
+    assert all(_files(repo)[rel] == text for rel, text in APPENDED.items())
 
 
 # --- what a lead may write -------------------------------------------------------------------
@@ -610,6 +787,8 @@ def test_the_mode_is_stored_only_when_written():
 @pytest.mark.parametrize("change, path", [
     ({"delegate": {"mode": "research"}}, "delegate.mode"),
     ({"delegate": {"max_rounds": 2}}, "delegate.max_rounds"),
+    ({"delegate": {"max_rounds": True}}, "delegate.max_rounds"),
+    ({"delegate": {"max_rounds": 1.0}}, "delegate.max_rounds"),
     ({"delegate": {"max_workers": 9}}, "delegate.max_workers"),
     ({"delegate": {"max_workers": 0}}, "delegate.max_workers"),
     ({"delegate": {"citer": "lead"}}, "delegate.citer"),
@@ -659,8 +838,8 @@ def _index(worker: Path, path: str) -> None:
     (worker / ".git" / "index").write_bytes(body + hashlib.sha1(body).digest())
 
 
-@pytest.mark.parametrize("entry", ["../secret.txt", "{secret}", ".git/config",
-                                   "src/../../secret.txt", ".GIT/config"])
+@pytest.mark.parametrize("entry", ["../secret.txt", "{secret}", ".git/config", ".git",
+                                   "src/../../secret.txt", "src//a.py"])
 def test_an_index_naming_a_path_outside_the_copy_is_refused_before_any_read(
         base, tmp_path, monkeypatch, entry):
     secret = tmp_path / "flow" / "secret.txt"
@@ -777,6 +956,362 @@ async def test_a_worker_that_crafts_its_index_fails_and_nothing_is_applied(repo,
     assert result.stopped.code == "flow.step_failed"
     assert result.stopped.cause["refusal"]["code"] == combine.WORKER_UNREADABLE
     assert (repo / "src/api/a.py").read_text() == "a = 1\n"
+
+
+# --- workers interfering with each other and with Garuda's records ------------------------------
+
+
+def _base_of(launch) -> Path:
+    return engine.flow_dir(SessionStore(), launch.flow_session) / "delegate" / f"{STEP}-1" / "base"
+
+
+async def test_a_worker_writing_beside_its_copy_reaches_no_other_copy_or_record(repo):
+    web_started, wrote = asyncio.Event(), asyncio.Event()
+
+    async def neighbour(launch):
+        await asyncio.wait_for(web_started.wait(), 30)  # the web copy exists by now
+        root = Path(launch.workspace)
+        (root / "src/api/a.py").write_text("a = 2\n")
+        # Where a sibling copy, the stored patches and the base used to be.
+        for rel in ("../r1-web/src/web/b.py", "../patches/r1-web.patch",
+                    "../base/src/web/b.py"):
+            path = root / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("hijacked\n")
+        wrote.set()
+        return _ok(_block("notes", "api done"))
+
+    async def web(launch):
+        web_started.set()
+        await asyncio.wait_for(wrote.wait(), 30)
+        target = Path(launch.workspace) / "src/web/b.py"
+        assert target.read_text() == "b = 1\n"
+        target.write_text("b = 2\n")
+        return _ok(_block("notes", "web done"))
+
+    result = await _runner(repo, _script(**{f"{STEP}:r1-api": neighbour,
+                                            f"{STEP}:r1-web": web})).run()
+    assert result.completed, result.stopped
+    assert (repo / "src/web/b.py").read_text() == "b = 2\n"
+    assert (repo / "src/api/a.py").read_text() == "a = 2\n"
+
+
+async def test_any_error_while_copying_the_workspace_is_a_typed_stop(repo, monkeypatch):
+    def broken(destination, base_repo, **kw):
+        Path(base_repo).mkdir(parents=True)
+        raise UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte")
+
+    monkeypatch.setattr(combine, "capture_base", broken)
+    script = _script()
+    result = await _runner(repo, script).run()
+    assert result.stopped.code == delegate_edit.WORKSPACE_STOP
+    assert "UnicodeDecodeError" in str(result.stopped)
+    assert script.launches == []
+    assert not _attempt_dir(result.flow_session).exists()
+
+
+def _tamper_config(base: Path) -> None:
+    with open(base / ".git" / "config", "a") as handle:
+        handle.write("[core]\n\tabbrev = 12\n")
+
+
+def _tamper_ref(base: Path) -> None:
+    head = snap.git(base, "rev-parse", "refs/garuda/snapshot").stdout.decode().strip()
+    tree = snap.git(base, "rev-parse", f"{head}^{{tree}}").stdout.decode().strip()
+    other = snap.git(base, "commit-tree", tree, "-m", "other").stdout.decode().strip()
+    snap.git(base, "update-ref", "refs/garuda/snapshot", other)
+
+
+def _tamper_replace(base: Path) -> None:
+    head = snap.git(base, "rev-parse", "refs/garuda/snapshot").stdout.decode().strip()
+    tree = snap.git(base, "rev-parse", f"{head}^{{tree}}").stdout.decode().strip()
+    other = snap.git(base, "commit-tree", tree, "-m", "other").stdout.decode().strip()
+    snap.git(base, "update-ref", f"refs/replace/{head}", other)
+
+
+def _tamper_alternates(base: Path) -> None:
+    (base / ".git" / "objects" / "info" / "alternates").write_text("/nonexistent/objects\n")
+
+
+def _tamper_object(base: Path) -> None:
+    import zlib
+
+    blob = snap.git(base, "rev-parse", "refs/garuda/snapshot:src/api/a.py").stdout.decode().strip()
+    path = base / ".git" / "objects" / blob[:2] / blob[2:]
+    if not path.exists():
+        pytest.skip("the blob is packed here")
+    path.chmod(0o644)
+    path.write_bytes(zlib.compress(b"blob 6\0a = 9\n"))
+
+
+TAMPERS = {"config": _tamper_config, "snapshot ref": _tamper_ref,
+           "replace ref": _tamper_replace, "alternates": _tamper_alternates}
+
+
+@pytest.mark.parametrize("how", sorted(TAMPERS))
+def test_a_tampered_base_repository_is_refused(base, how):
+    combine.verify_base(base, objects=True)
+    TAMPERS[how](Path(base.repo))
+    with pytest.raises(combine.CombineRefused) as refused:
+        combine.verify_base(base)
+    assert refused.value.code == combine.BASE_TAMPERED
+
+
+def test_a_corrupted_base_object_is_refused_by_the_full_check(base):
+    combine.verify_base(base)
+    _tamper_object(Path(base.repo))
+    combine.verify_base(base)  # the quick check reads no object
+    with pytest.raises(combine.CombineRefused) as refused:
+        combine.verify_base(base, objects=True)
+    assert refused.value.code == combine.BASE_TAMPERED
+
+
+@pytest.mark.parametrize("how", sorted(TAMPERS))
+async def test_a_worker_that_tampers_with_the_base_applies_nothing(repo, how):
+    async def tamper(launch):
+        (Path(launch.workspace) / "src/web/b.py").write_text("b = 2\n")
+        TAMPERS[how](_base_of(launch))
+        return _ok(_block("notes", "done"))
+
+    files = _files(repo)
+    result = await _runner(repo, _script(**{f"{STEP}:r1-web": tamper})).run()
+    assert result.stopped.code == "flow.step_failed"
+    receipt = _receipt(result)
+    assert combine.BASE_TAMPERED in json.dumps(receipt["stop"]) + json.dumps(receipt["combine"])
+    assert receipt["combine"]["status"] in ("not_applied", "refused")
+    assert _files(repo) == files
+
+
+async def test_a_lead_that_tampers_with_the_base_before_the_combine_applies_nothing(repo):
+    async def lead(launch):
+        _tamper_ref(_base_of(launch))
+        return _ok(_block("summary", "done"))
+
+    files = _files(repo)
+    result = await _runner(repo, _script(**{f"{STEP}:lead-2": lead})).run()
+    assert result.stopped.code == "flow.step_failed"
+    assert result.stopped.cause["code"] == combine.BASE_TAMPERED
+    assert _receipt(result)["combine"]["status"] == "refused"
+    assert _files(repo) == files
+
+
+# --- what is left behind ------------------------------------------------------------------------
+
+
+async def test_a_launcher_error_removes_every_copy_and_the_base(repo):
+    async def broken(launch):
+        raise RuntimeError("the launcher broke")
+
+    runner = _runner(repo, _script(**{f"{STEP}:r1-web": broken}))
+    with pytest.raises(RuntimeError):
+        await runner.run()
+    root = _attempt_dir(runner.flow_session)
+    assert not (root / "base").exists()
+    assert not _copies(runner.flow_session).exists()
+    assert {p.name for p in root.iterdir()} <= {"patches"}
+
+
+# --- approvals ----------------------------------------------------------------------------------
+
+
+async def test_a_workers_approval_request_is_denied_whoever_runs_the_flow(repo, monkeypatch):
+    from types import SimpleNamespace
+
+    from garuda.flows import launch as launch_mod
+    from garuda.interfaces import run_guard, runtime_cli
+
+    asked = []
+
+    async def person(action):
+        asked.append(action)
+        return True
+
+    # The edit-mode sessions pass no approval handler, even when the flow has one.
+    script = _script()
+    result = await _runner(repo, script, approval_handler=person).run()
+    assert result.completed, result.stopped
+    assert all(launch.approval_handler is None for launch in script.launches
+               if launch.step_id.startswith(f"{STEP}:"))
+    # And the ACP launch answers a worker's asks with nobody: denied (and audited by
+    # the broker), in a terminal run and an unattended one alike.
+    seen = []
+
+    async def fake_run_acp_task(prompt, **kw):
+        seen.append(kw)
+        return {"session_id": kw["session_id"], "status": "completed",
+                "reply": _block("notes", "n")}
+
+    monkeypatch.setattr(runtime_cli, "run_acp_task", fake_run_acp_task)
+    runner = _runner(repo, Script({}), approval_handler=person)
+    plan = runner._role_plan("coder", step=STEP)
+    for handler in (person, None):
+        await launch_mod._acp(engine.StepLaunch(
+            flow_session=runner.flow_session, step_id=f"{STEP}:r1-api", role="coder",
+            role_plan=plan, prompt="p", workspace=str(repo), capability=None, attempt=1,
+            no_edits=False, store=SessionStore(), approval_handler=handler))
+    for kw in seen:
+        assert kw["approval"] is None and not kw.get("external_approvals")
+        answer = run_guard.approval_answerer(kw["approval"])
+        assert await answer(SimpleNamespace(action="edit src/api/a.py")) is False
+    assert asked == []
+
+
+# --- stored patches -----------------------------------------------------------------------------
+
+
+def test_a_stored_patch_is_restored_only_when_it_proves_against_the_base(repo, base, tmp_path):
+    worker = _worker(base, tmp_path)
+    (worker / "src/api/a.py").write_text("a = 7\n")
+    result = combine.capture_worker(worker, base, task="api")
+    restored = combine.restore_worker(base, result.patch, tree=result.tree,
+                                      paths=list(result.paths), task="api")
+    assert (restored.tree, restored.paths, restored.patch) == (result.tree, result.paths,
+                                                               result.patch)
+    # A patch whose digest the record matches but made against another base.
+    (repo / "src/api/a.py").write_text("a = 3\n")
+    other_base = combine.capture_base(repo, tmp_path / "flow" / "other-base")
+    other = _worker(other_base, tmp_path, "w2")
+    (other / "src/api/a.py").write_text("a = 8\n")
+    foreign = combine.capture_worker(other, other_base, task="api")
+    for patch, tree, paths in ((foreign.patch, foreign.tree, list(foreign.paths)),
+                               (result.patch, foreign.tree, list(result.paths)),
+                               (result.patch, result.tree, ["src/api/a.py", "README.md"]),
+                               (b"not a patch", result.tree, list(result.paths))):
+        with pytest.raises(combine.CombineRefused) as refused:
+            combine.restore_worker(base, patch, tree=tree, paths=paths, task="api")
+        assert refused.value.code == combine.WORKER_UNREADABLE
+
+
+async def test_a_foreign_patch_with_a_matching_digest_is_not_reused(repo, tmp_path):
+    script = _script(**{f"{STEP}:r1-web": _work(notes=False)})
+    result = await _runner(repo, script).run()
+    assert result.stopped.code == "flow.step_failed"
+    # Replace api's stored patch with one made against another base, and its record's
+    # digest with the new file's: the digest matches, the proof does not.
+    other_repo = tmp_path / "other"
+    _git(tmp_path, "clone", "-q", str(repo), str(other_repo))
+    (other_repo / "src/api/a.py").write_text("something else\n")
+    other_base = combine.capture_base(other_repo, tmp_path / "ob")
+    other = combine.worker_repository(other_base, tmp_path / "ow")
+    (other / "src/api/a.py").write_text("a = 2\n")
+    foreign = combine.capture_worker(other, other_base, task="api")
+    progress = engine.flow_dir(SessionStore(), result.flow_session) / "progress" / \
+        f"{STEP}-1{delegate.PROGRESS_SUFFIX}"
+    rows = [json.loads(line) for line in progress.read_text().splitlines()]
+    for row in rows:
+        if row.get("event") == "worker" and row.get("task") == "api":
+            stored = engine.flow_dir(SessionStore(), result.flow_session) / row["patch"]["file"]
+            stored.chmod(0o600)
+            stored.write_bytes(foreign.patch)
+            row["patch"]["digest"] = foreign.patch_digest
+    progress.write_text("".join(json.dumps(row) + "\n" for row in rows))
+    again = Script({**_workers(), f"{STEP}:lead-2": _block("summary", "done"),
+                    "review": _block("review", "verdict: approve")})
+    resumed = await _runner(repo, again, flow_session=result.flow_session).run(resume=True)
+    assert resumed.completed, resumed.stopped
+    assert f"{STEP}:r1-api" in again.ids() and f"{STEP}:r1-docs" not in again.ids()
+    assert (repo / "src/api/a.py").read_text() == "a = 2\n"
+
+
+# --- names Git lists ------------------------------------------------------------------------------
+
+
+NAMES = ["new\nline.txt", "tab\there.txt", 'quo"te.txt', "...", "x..y", "-dash",
+         "ünïcödé.txt", "a/.git-keep", "notes/.GIT/f", ".gitx", "dir/./skip"]
+
+
+@pytest.mark.parametrize("tracked", [False, True])
+def test_every_name_git_lists_is_captured_as_before(tmp_path, tracked):
+    path = tmp_path / "names"
+    path.mkdir()
+    _git(path, "init", "-q", "-b", "main")
+    created = []
+    for rel in NAMES:
+        if rel == "dir/./skip":
+            continue
+        target = path / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(rel + "\n")
+        created.append(rel)
+    if tracked:
+        for rel in created:  # Git itself refuses to track some (notes/.GIT/f): untracked
+            snap.git(path, "add", "--", rel, check=False)
+        _git(path, "-c", "maintenance.auto=false", "commit", "-qm", "names")
+        assert snap.git(path, "ls-files").stdout
+    shot = snap.capture(path)
+    assert sorted(e.path for e in shot.entries) == sorted(created)
+
+
+def test_a_nested_repository_stays_an_unsupported_type(tmp_path):
+    path = tmp_path / "outer"
+    path.mkdir()
+    _git(path, "init", "-q", "-b", "main")
+    (path / "a.txt").write_text("a\n")
+    (path / "vendor").mkdir()
+    _git(path / "vendor", "init", "-q")
+    (path / "vendor" / "v.txt").write_text("v\n")
+    with pytest.raises(snap.SnapshotRefused) as refused:
+        snap.capture(path)
+    assert refused.value.code == "snapshot.unsupported_type"
+
+
+@pytest.mark.parametrize("entry, safe", [
+    ("../x", False), ("/etc/x", False), ("a/../../x", False), ("a//b", False),
+    (".git", False), (".git/config", False), ("vendor/", True), (".", True),
+    ("a/./b", True), ("notes/.GIT/f", True), ("a/.git/config", True), (".gitx", True),
+    ("x..y", True), ("...", True),
+])
+def test_the_unsafe_path_rule(tmp_path, entry, safe):
+    (tmp_path / ".git").mkdir()
+    assert snap._unsafe(tmp_path, entry) is (not safe)
+
+
+def test_a_top_level_git_in_another_case_is_unsafe_only_when_it_is_the_git_directory(tmp_path):
+    (tmp_path / ".git").mkdir()
+    (tmp_path / ".GIT").mkdir()
+    assert snap._unsafe(tmp_path, ".GIT/config") is False  # another directory here
+    other = tmp_path / "ci"
+    other.mkdir()
+    (other / ".git").mkdir()
+    (other / ".Git").symlink_to(other / ".git")  # what a case-insensitive disk would give
+    assert snap._unsafe(other, ".Git/config") is True
+
+
+def test_garudas_git_reads_the_objects_themselves_not_a_replace_ref(tmp_path):
+    path = tmp_path / "r"
+    path.mkdir()
+    _git(path, "init", "-q", "-b", "main")
+    (path / "a.txt").write_text("one\n")
+    _git(path, "add", "-A")
+    _git(path, "commit", "-qm", "one")
+    one = _git_out(path, "rev-parse", "HEAD").strip()
+    tree = _git_out(path, "rev-parse", "HEAD^{tree}").strip()
+    (path / "a.txt").write_text("two\n")
+    _git(path, "commit", "-qam", "two")
+    two = _git_out(path, "rev-parse", "HEAD").strip()
+    _git(path, "replace", one, two)
+    plain = subprocess.run(["git", "-C", str(path), "rev-parse", f"{one}^{{tree}}"],
+                           capture_output=True, text=True).stdout.strip()
+    assert plain != tree  # Git itself follows the replace ref
+    assert _git_out(path, "rev-parse", f"{one}^{{tree}}").strip() == tree
+
+
+async def test_a_file_name_that_is_not_utf8_is_a_typed_refusal_with_nothing_left(repo):
+    try:
+        fd = os.open(bytes(repo) + b"/bad\xff.txt", os.O_WRONLY | os.O_CREAT, 0o644)
+    except OSError as exc:
+        pytest.skip(f"this file system refuses such names: {exc}")
+    os.close(fd)
+    with pytest.raises(snap.SnapshotRefused) as refused:
+        snap.capture(repo)
+    assert refused.value.code == "snapshot.unsupported_name"
+    script = _script()
+    result = await _runner(repo, script).run()
+    assert result.stopped.code == delegate_edit.WORKSPACE_STOP
+    assert "unsupported_name" in str(result.stopped)
+    assert script.launches == []
+    assert [e["event"] for e in engine.journal(SessionStore(), result.flow_session)] == []
+    assert not _attempt_dir(result.flow_session).exists()
 
 
 # --- workspaces ---------------------------------------------------------------------------------

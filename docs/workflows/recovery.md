@@ -35,6 +35,7 @@ says what happened.
 | A sign-off was rejected with no note or no rounds left, or its `timeout_min` passed | `flow.signoff_rejected`, `flow.signoff_expired` | Resume stops again and never approves; start a new flow |
 | A sign-off flow was started while `approvals.signoff_steps` is off, or its sign-off records under the flow's `signoffs/` folder cannot be read | `flow.signoff_disabled`, `flow.signoff_unreadable` | Turn the setting on in your user config, or inspect the records; nothing was approved. Start a new flow if a record is damaged |
 | A worker of a parallel editing step failed (no notes, outside its paths, unreadable copy) | `flow.step_failed` with cause `delegate.workers_failed`; nothing applied | `garuda flow resume FLOW_ID` runs only the failed workers again |
+| A parallel editing step was interrupted after it started writing the workers' changes | `flow.quarantined`, or `flow.delegate_combine_recorded` for a later attempt | Resume refuses: inspect the workspace (`git status`), then start a new flow |
 | The reviewer still requested changes after the last round | `flow.review_changes_requested` | Resume refuses; start a new flow, perhaps with a higher `max_rounds` |
 | The flow was started from the dashboard | any stop | Resume it on the dashboard; `garuda flow resume` refuses with `flow.operation_managed` |
 
@@ -59,6 +60,24 @@ step still runs, inspect the workspace (`git status`), then start a new flow.
   resume runs the step again.
 - If closing a step's harness failed, the flow stops quarantined
   (`flow.cleanup_unproved`) and resume refuses, naming both failures.
+
+### Parallel editing leftovers
+
+A [parallel editing step](defining-flows.md#parallel-editing) keeps its files in
+the flow's folder inside its session (`garuda flow show FLOW_ID` names the
+session):
+
+- `flow/copies/<random>/work`: one copy of your workspace per lead turn and
+  worker. Deleted when the attempt ends, however it ends.
+- `flow/delegate/<step>-<attempt>/base`: Garuda's copy of your workspace as
+  the attempt started. Deleted when the attempt ends, however it ends.
+- `flow/delegate/<step>-<attempt>/patches/`: each finished worker's change, as
+  a binary Git patch. Kept while the step is stopped or quarantined (a resume
+  reuses them; you can read them with `git apply --stat`), deleted with every
+  earlier attempt's folder once the step is done.
+
+If the `garuda` process itself was killed, nothing is deleted. Whatever is
+left goes with the flow's session when the session is deleted.
 
 A **checked** flow runs each step in a supervised worker, so it can settle an
 interrupted step itself: once the worker tree (and any confinement container)

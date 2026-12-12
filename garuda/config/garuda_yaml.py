@@ -507,7 +507,7 @@ def _edit_delegate_step(data: dict, spec: dict, out: dict, path: str) -> dict:
         _fail(f"{path}.delegate.mode", "must be edit (leave mode out for a research step)")
     if "citer" in spec:
         _fail(f"{path}.delegate.citer", "a delegate step with mode: edit has no citer")
-    if "max_rounds" in spec and spec["max_rounds"] != 1:
+    if "max_rounds" in spec and (type(spec["max_rounds"]) is not int or spec["max_rounds"] != 1):
         _fail(f"{path}.delegate.max_rounds", "a delegate step with mode: edit runs one round of "
               "workers; leave max_rounds out or set it to 1")
     out["delegate"] = {

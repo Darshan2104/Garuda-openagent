@@ -28,7 +28,9 @@ calls these functions in this order:
    the destination's tree, manifest, index and ``HEAD`` still equal the base,
    then writes the working tree only (no commit, branch, ref or index change).
 
-:func:`combine` is steps 5 and 6. All or nothing: any refusal is raised before
+:func:`verify_base` (before each capture and, with ``git fsck``, before the
+proof) refuses a base repository a session changed; :func:`restore_worker`
+rebuilds a stored result for a resume. :func:`combine` is steps 5 and 6. All or nothing: any refusal is raised before
 the single apply. Every refusal is a :class:`CombineRefused` with a short
 ``code`` and a one-line message; a worker may do anything in its own
 repository, and nothing it does there raises anything else.
@@ -42,6 +44,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import tempfile
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
@@ -74,6 +77,7 @@ PATHS_INVALID = "combine.paths_invalid"
 SCOPES_OVERLAP = "combine.scopes_overlap"
 BASE_UNSUPPORTED = "combine.base_unsupported"
 BASE_CHANGED = "combine.base_changed"
+BASE_TAMPERED = "combine.base_tampered"
 WORKER_SETUP_FAILED = "combine.worker_setup_failed"
 WORKER_UNREADABLE = "combine.worker_unreadable"
 FOREIGN_RESULT = "combine.foreign_result"
@@ -214,6 +218,9 @@ class Base:
     repo: str
     index_digest: str  # sha256 hex of the destination's ``ls-files -s -z``
     head_ref: bytes  # the destination's ``symbolic-ref -q HEAD`` output (empty when detached)
+    #: sha256 hex of the base repository's ``.git/config`` as Garuda wrote it
+    #: (:func:`verify_base`); empty skips that check.
+    config_digest: str = ""
 
     @property
     def tree(self) -> str:
@@ -239,13 +246,74 @@ def capture_base(destination: str | Path, base_repo: str | Path, *,
         before = _index_and_ref(destination)
         snapshot = snap.detached_repository(destination, base_repo, limits=limits)
         after = _index_and_ref(destination)
+        config = _file_digest(Path(snapshot.object_repo) / ".git" / "config")
     except SnapshotRefused as exc:
         raise CombineRefused(BASE_UNSUPPORTED, f"the workspace cannot be captured: {exc}") from exc
     except OSError as exc:
         raise CombineRefused(BASE_UNSUPPORTED, f"the workspace cannot be captured: {exc}") from exc
+    except Exception as exc:  # e.g. a name Git prints that is not text: refused, typed
+        raise CombineRefused(BASE_UNSUPPORTED, "the workspace cannot be captured "
+                             f"({type(exc).__name__})") from exc
     if before != after:
         raise CombineRefused(BASE_CHANGED, "the workspace's index or HEAD changed while it was captured")
-    return Base(snapshot, snapshot.object_repo, *before)
+    return Base(snapshot, snapshot.object_repo, *before, config_digest=config)
+
+
+def _file_digest(path: Path) -> str:
+    fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+    with os.fdopen(fd, "rb") as handle:
+        return hashlib.sha256(handle.read()).hexdigest()
+
+
+#: Files in the base repository's ``.git`` that would make Git read objects or
+#: history from elsewhere; Garuda never writes them.
+_FOREIGN_GIT_FILES = ("objects/info/alternates", "objects/info/http-alternates", "info/grafts",
+                      "shallow", "commondir")
+
+
+def verify_base(base: Base, *, objects: bool = False) -> None:
+    """Refuse :data:`BASE_TAMPERED` unless the base repository still holds exactly the
+    captured base.
+
+    A worker's session runs on the host and could write into the base repository
+    (separation, not confinement). Before its work is trusted, the base repository's
+    ``.git/config`` must be the one Garuda wrote (checked before Git runs there),
+    nothing may point Git at other objects or history (alternates, grafts, a
+    shallow file, a ``commondir``, any ``refs/replace``), and
+    ``refs/garuda/snapshot`` must still name the captured commit and tree. With
+    ``objects``, ``git fsck`` also proves every object matches its id.
+    """
+    repo = Path(base.repo)
+    try:
+        dot_git = repo / ".git"
+        if repo.is_symlink() or dot_git.is_symlink() or not dot_git.is_dir():
+            raise CombineRefused(BASE_TAMPERED, "the base repository's .git was replaced")
+        if base.config_digest and _file_digest(dot_git / "config") != base.config_digest:
+            raise CombineRefused(BASE_TAMPERED, "the base repository's .git/config changed")
+        for name in _FOREIGN_GIT_FILES:
+            if os.path.lexists(dot_git / name):
+                raise CombineRefused(BASE_TAMPERED, f"the base repository has a .git/{name}")
+        if git(repo, "for-each-ref", "--format=%(refname)", "refs/replace/").stdout.strip():
+            raise CombineRefused(BASE_TAMPERED, "the base repository has a refs/replace ref")
+        commit = git(repo, "rev-parse", "--verify", "-q", "refs/garuda/snapshot^{commit}",
+                     check=False).stdout.decode().strip()
+        if commit != base.snapshot.commit:
+            raise CombineRefused(BASE_TAMPERED, "the base repository's snapshot ref moved")
+        tree = git(repo, "rev-parse", "--verify", "-q", f"{commit}^{{tree}}",
+                   check=False).stdout.decode().strip()
+        if tree != base.tree:
+            raise CombineRefused(BASE_TAMPERED, "the base repository's snapshot has another tree")
+        if objects:
+            checked = git(repo, "fsck", "--no-dangling", "--no-reflogs", "--no-progress",
+                          check=False)
+            if checked.returncode != 0:
+                raise CombineRefused(BASE_TAMPERED, "the base repository's objects do not "
+                                     "match their ids (git fsck failed)")
+    except CombineRefused:
+        raise
+    except Exception as exc:
+        raise CombineRefused(BASE_TAMPERED, "the base repository cannot be checked "
+                             f"({type(exc).__name__})") from exc
 
 
 def worker_repository(base: Base, dest: str | Path) -> Path:

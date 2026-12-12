@@ -105,6 +105,8 @@ def _env(extra: dict[str, str] | None = None) -> dict[str, str]:
         "GIT_CONFIG_NOSYSTEM": "1",
         "GIT_CONFIG_GLOBAL": os.devnull,
         "GIT_TERMINAL_PROMPT": "0",
+        # Read the objects Garuda wrote, never a ``refs/replace`` substitute.
+        "GIT_NO_REPLACE_OBJECTS": "1",
         **IDENTITY,
     }
     env.update(extra or {})
@@ -145,18 +147,46 @@ def _listed(repo: Path) -> list[str]:
 
     Git lists what the index holds, and an index file can be written by hand: an
     entry such as ``../x``, ``/etc/x`` or ``.git/config`` would make the capture
-    read a file outside the work tree. Git never stores such a path itself, so one
-    refuses the snapshot (``snapshot.unsafe_path``) before any file is read (#1136).
+    read a file outside the work tree or the repository's own Git directory. Git
+    never stores such a path itself, so one refuses the snapshot
+    (``snapshot.unsafe_path``) before any file is read: an absolute path, a ``..``
+    part, an empty part other than the trailing ``/`` Git gives a nested
+    repository, or a first part that is the repository's ``.git`` (#1136). Every
+    other name is listed as before; a nested repository is left to
+    ``snapshot.unsupported_type``. A name that is not UTF-8 is refused
+    (``snapshot.unsupported_name``) instead of failing with a decoding error.
     """
     listed = git(repo, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
-    paths = sorted({p for p in listed.stdout.decode().split("\0") if p})
+    try:
+        names = listed.stdout.decode()
+    except UnicodeDecodeError as exc:
+        raw = listed.stdout[max(0, exc.start - 60):exc.end + 20].split(b"\0")[-1]
+        raise SnapshotRefused("snapshot.unsupported_name",
+                              f"a file name is not UTF-8: {raw[:200]!r}") from exc
+    paths = sorted({p for p in names.split("\0") if p})
     for rel in paths:
-        parts = rel.split("/")
-        if rel.startswith("/") or any(part in ("", ".", "..") or part.casefold() == ".git"
-                                      for part in parts):
+        if _unsafe(repo, rel):
             raise SnapshotRefused("snapshot.unsafe_path",
-                                  f"the index lists a path outside the work tree: {rel[:200]!r}")
+                                  "the index or the work tree lists a path outside the work "
+                                  f"tree or inside its .git: {rel[:200]!r}")
     return paths
+
+
+def _unsafe(repo: Path, rel: str) -> bool:
+    """Whether ``rel`` (as Git listed it) reaches outside ``repo`` or into its ``.git``."""
+    parts = (rel[:-1] if rel.endswith("/") else rel).split("/")
+    if rel.startswith("/") or any(part in ("", "..") for part in parts):
+        return True
+    first = parts[0]
+    if first == ".git":
+        return True
+    if first.casefold() == ".git":
+        # Only a case-insensitive file system makes ``.GIT`` the Git directory itself.
+        try:
+            return os.path.samefile(repo / first, repo / ".git")
+        except OSError:
+            return False
+    return False
 
 
 def _refuse_unsupported(repo: Path) -> None:
