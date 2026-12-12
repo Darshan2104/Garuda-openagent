@@ -71,8 +71,16 @@ def _limits(flow: dict | None) -> dict:
             # Every lead turn may take a repair session; every round its full task list;
             # a citation pass, one session and its repair.
             spec = step["delegate"]
-            invocations += 2 * (spec["max_rounds"] + 1) + spec["max_workers"] * spec["max_rounds"]
-            invocations += 2 if spec.get("citer") else 0
+            sessions = 2 * (spec["max_rounds"] + 1) + spec["max_workers"] * spec["max_rounds"]
+            sessions += 2 if spec.get("citer") else 0
+            if "review" in step:
+                # Each review round (mode: edit, #1136) reruns the whole step and the
+                # terminal reviewer once more.
+                rounds = step["review"].get("max_rounds", 1)
+                pairs += rounds + 1
+                invocations += sessions * (rounds + 1) + rounds
+            else:
+                invocations += sessions
             continue
         if "check" in step:
             continue  # a command Garuda runs (#1138); no agent of its own

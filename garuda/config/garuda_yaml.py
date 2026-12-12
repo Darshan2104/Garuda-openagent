@@ -439,26 +439,31 @@ def _step(value, path) -> dict:
                   "its own role step, or put shared instructions in the task")
         out["prompt"] = step_prompt(data["prompt"], f"{path}.prompt")
     if "review" in data:
-        review = _mapping(data["review"], f"{path}.review",
-                          ("by", "max_rounds", "independent", "gate", "verify_reported_model"))
-        out["review"] = {"by": _name(review.get("by"), f"{path}.review.by")}
-        if "max_rounds" in review:
-            out["review"]["max_rounds"] = _int(review["max_rounds"], f"{path}.review.max_rounds",
-                                               0, MAX_RETRIES)
-        if "independent" in review:
-            if not isinstance(review["independent"], bool):
-                _fail(f"{path}.review.independent", "must be true or false")
-            out["review"]["independent"] = review["independent"]
-        if "gate" in review:
-            # strict (the default) derives severity from what a finding says (#988).
-            if review["gate"] not in ("strict", "labels"):
-                _fail(f"{path}.review.gate", "must be strict or labels")
-            out["review"]["gate"] = review["gate"]
-        if "verify_reported_model" in review:
-            # off by default: reported models are recorded but only decide when on (#1049)
-            if not isinstance(review["verify_reported_model"], bool):
-                _fail(f"{path}.review.verify_reported_model", "must be true or false")
-            out["review"]["verify_reported_model"] = review["verify_reported_model"]
+        out["review"] = _review(data["review"], f"{path}.review")
+    return out
+
+
+def _review(value, path: str) -> dict:
+    """A step's ``review`` mapping (a role step's, or an editing delegate step's)."""
+    review = _mapping(value, path,
+                      ("by", "max_rounds", "independent", "gate", "verify_reported_model"))
+    out = {"by": _name(review.get("by"), f"{path}.by")}
+    if "max_rounds" in review:
+        out["max_rounds"] = _int(review["max_rounds"], f"{path}.max_rounds", 0, MAX_RETRIES)
+    if "independent" in review:
+        if not isinstance(review["independent"], bool):
+            _fail(f"{path}.independent", "must be true or false")
+        out["independent"] = review["independent"]
+    if "gate" in review:
+        # strict (the default) derives severity from what a finding says (#988).
+        if review["gate"] not in ("strict", "labels"):
+            _fail(f"{path}.gate", "must be strict or labels")
+        out["gate"] = review["gate"]
+    if "verify_reported_model" in review:
+        # off by default: reported models are recorded but only decide when on (#1049)
+        if not isinstance(review["verify_reported_model"], bool):
+            _fail(f"{path}.verify_reported_model", "must be true or false")
+        out["verify_reported_model"] = review["verify_reported_model"]
     return out
 
 
@@ -475,12 +480,17 @@ def _delegate_step(data: dict, out: dict, path: str) -> dict:
 
     ``mode: edit`` (#1136) is stored only when written, so every other definition
     keeps its digest: ``max_workers`` 1 to 8 (default 3), one worker round
-    (``max_rounds`` other than 1 refused), no ``citer``, and ``outputs`` of
-    ``patch`` and optionally ``notes`` (default both).
+    (``delegate.max_rounds`` other than 1 refused), no ``citer``, and ``outputs``
+    of ``patch`` and optionally ``notes`` (default both). Only that mode may set
+    ``review`` (review rounds, ``review.max_rounds``; each reruns the whole step).
     """
+    spec = data["delegate"]
+    edit = isinstance(spec, dict) and "mode" in spec
     for key in ("write_policy", "review", "retries", "long_run", "on_result", "max_hops"):
-        if key in data:
-            _fail(f"{path}.{key}", f"a delegate step cannot set {key}")
+        if key in data and not (edit and key == "review"):
+            _fail(f"{path}.{key}", f"a delegate step cannot set {key}"
+                  + (" (only a delegate step with mode: edit can be reviewed)"
+                     if key == "review" else ""))
     spec = _mapping(data["delegate"], f"{path}.delegate",
                     ("mode", "lead", "worker", "citer", "max_workers", "max_rounds"))
     for key in ("lead", "worker"):
@@ -524,7 +534,8 @@ def _edit_delegate_step(data: dict, spec: dict, out: dict, path: str) -> dict:
         _fail(f"{path}.delegate.citer", "a delegate step with mode: edit has no citer")
     if "max_rounds" in spec and (type(spec["max_rounds"]) is not int or spec["max_rounds"] != 1):
         _fail(f"{path}.delegate.max_rounds", "a delegate step with mode: edit runs one round of "
-              "workers; leave max_rounds out or set it to 1")
+              "workers; leave delegate.max_rounds out or set it to 1 (review rounds are "
+              "review.max_rounds)")
     out["delegate"] = {
         "mode": spec["mode"],
         "lead": _name(spec.get("lead"), f"{path}.delegate.lead"),
@@ -545,6 +556,8 @@ def _edit_delegate_step(data: dict, spec: dict, out: dict, path: str) -> dict:
         out["limits"] = _limits(data["limits"], f"{path}.limits")
     if "prompt" in data:
         out["prompt"] = step_prompt(data["prompt"], f"{path}.prompt")
+    if "review" in data:
+        out["review"] = _review(data["review"], f"{path}.review")
     return out
 
 
@@ -835,6 +848,10 @@ def validate_flow_reviews(steps: list[dict], *, path: str) -> None:
             _fail(f"{path}[{i}].review", "a parallel group cannot be reviewed")
         if review["by"] == step.get("role"):
             _fail(f"{path}[{i}].review.by", "a step cannot review itself")
+        for key in ("lead", "worker"):
+            if review["by"] == (step.get("delegate") or {}).get(key):
+                _fail(f"{path}[{i}].review.by", f"a step cannot review itself: {review['by']} "
+                      f"is its {key}")
         terminal = steps[-1]
         if i == len(steps) - 1 or terminal.get("role") != review["by"]:
             _fail(f"{path}[{i}].review.by",
