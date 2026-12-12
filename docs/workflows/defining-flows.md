@@ -443,11 +443,18 @@ Limits:
   that step's own changes only.
 - An interrupted combine (a crash, Ctrl-C, or a write that fails partway, such
   as a read-only file or a full disk, while Garuda writes the changes or its
-  record of them) leaves the attempt quarantined, never
-  replayed, and the step is never run again (`flow.quarantined`,
-  `flow.delegate_combine_recorded`): inspect your workspace (`git status`),
-  then start a new flow. What Garuda keeps on disk is listed in
+  record of them) leaves the attempt quarantined, never replayed, and the
+  step is never run again: `garuda flow resume` stops with
+  `flow.quarantined`. Inspect your workspace (`git status`), then start a new
+  flow. What Garuda keeps on disk is listed in
   [Recovery](recovery.md#parallel-editing-leftovers).
+- A second guard backs this up: before any session of a new attempt, Garuda
+  checks the step's records for an earlier attempt that may have written its
+  changes. If one exists (and, with `review`, the reviewer did not ask for
+  changes to exactly that attempt), the step stops with
+  `flow.delegate_combine_recorded` and no session starts. You only see this
+  code when Garuda's records disagree with each other, for example a review
+  checkpoint that does not match the step's receipts.
 
 ### Review rounds on a parallel editing step
 
@@ -486,6 +493,11 @@ worker, one of their fallbacks or a role they may consult
 (`flow.review_not_independent`), before the first session and again after
 each review from what actually ran.
 
+With [`garuda flow follow`](publish-and-follow.md), a round started by failing
+CI checks or pull request comments is a new flow in the same worktree: its
+lead gets the checks and comments fenced as data, and its workers and the
+reviewer do not.
+
 Two different "rounds": `delegate.max_rounds` is how many rounds of workers
 one attempt runs (only 1); `review.max_rounds` is how many times the whole
 step may run again after a review asks for changes (0 to 10, default 1).
@@ -493,8 +505,8 @@ step may run again after a review asks for changes (0 to 10, default 1).
 A round's work is applied once. `garuda flow resume` after a round was applied
 goes on to the reviewer and never runs that round again. A new round starts
 only on the reviewer's recorded request for changes to exactly the previous
-round's work; an attempt interrupted while writing its changes is quarantined
-and blocks every later round (`flow.delegate_combine_recorded`). After the
+round's work. An attempt interrupted while writing its changes is quarantined,
+so a resume stops with `flow.quarantined` and no later round runs. After the
 last round the flow stops with `flow.review_changes_requested`, and a resume
 refuses (`flow.review_unresolved`): start a new flow.
 

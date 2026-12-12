@@ -101,8 +101,10 @@ Comments from anyone not in `allowed_commenters` start nothing. A round is a
 new flow with the same name, task and checks, run in the published flow's
 worktree. Its reviewed step's first attempt gets the failing check's name and
 the last 4,000 characters of its failed-step log, or the comments, redacted and
-fenced as `pull-request-feedback`. The whole block is at most 16,000
-characters. The reviewer never sees it. It reviews the new candidate from a
+fenced as `pull-request-feedback`. When the reviewed step is a
+[parallel editing](defining-flows.md#review-rounds-on-a-parallel-editing-step)
+step, its lead gets the feedback and its workers get only the lead's tasks.
+The whole block is at most 16,000 characters. The reviewer never sees it. It reviews the new candidate from a
 fresh review packet as in any flow, and a checked flow runs its checks again.
 Only a round that completes with a fresh approval (and passing checks) is
 committed on top of the last pushed commit and pushed.
