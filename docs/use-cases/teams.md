@@ -195,7 +195,7 @@ Ten flows ship with Garuda:
 | `dual-review` | reviewer and second-reviewer in parallel, then a lead merges their findings ([Parallel review flows](../workflows/starters.md#parallel-review-flows)) | No |
 | `team-build` | planner → coder → qa and second-reviewer in parallel → coder fixes, and reviewer reviews the fix once ([Parallel review flows](../workflows/starters.md#parallel-review-flows)) | Yes (the coder) |
 | `gated-build` | planner → your sign-off on the plan → coder, reviewed by reviewer (who gets the plan and the patch); needs `approvals.signoff_steps: true` ([Gated build](../workflows/starters.md#gated-build)) | Yes (the coder) |
-| `split-build-review` | a lead splits the task, up to three coders edit their own parts at the same time and Garuda combines their changes → reviewer; needs `approvals.parallel_edits: true` and a `lead` role, CLI only ([Split build and review](../workflows/starters.md#split-build-and-review)) | Yes (the coders) |
+| `split-build-review` | a lead splits the task, up to three coders edit their own parts at the same time and Garuda combines their changes, reviewed by reviewer (up to two rounds); needs `approvals.parallel_edits: true` and a `lead` role, CLI only ([Split build and review](../workflows/starters.md#split-build-and-review)) | Yes (the coders) |
 
 ```mermaid
 sequenceDiagram
