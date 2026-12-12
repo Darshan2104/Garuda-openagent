@@ -1281,11 +1281,11 @@ def test_a_top_level_git_in_another_case_is_unsafe_only_when_it_is_the_git_direc
     else:
         (tmp_path / ".GIT").mkdir()
         assert snap._unsafe(tmp_path, ".GIT/config") is False  # another directory here
-    other = tmp_path / "ci"
-    other.mkdir()
-    (other / ".git").mkdir()
-    (other / ".Git").symlink_to(other / ".git")  # what a case-insensitive disk would give
-    assert snap._unsafe(other, ".Git/config") is True
+        other = tmp_path / "ci"
+        other.mkdir()
+        (other / ".git").mkdir()
+        (other / ".Git").symlink_to(other / ".git")  # what a case-insensitive disk gives
+        assert snap._unsafe(other, ".Git/config") is True
 
 
 def test_garudas_git_reads_the_objects_themselves_not_a_replace_ref(tmp_path):
