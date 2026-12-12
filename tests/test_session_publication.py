@@ -292,16 +292,29 @@ def test_validation_failures_are_identical_in_both_modes(protected, fault):
 def test_same_process_writers_take_turns_instead_of_starving(protected, monkeypatch):
     """Polling ``flock`` is unfair: with slow cycles, a thread can lose every poll until its
     deadline. Same-process writers now queue in arrival order, and a waiter's patience
-    restarts whenever a writer ahead of it takes the lock."""
-    real_monotonic = time.monotonic
-    # The lock deadline passes five times faster: one real second, not five.
+    restarts whenever a writer ahead of it takes the lock.
+
+    The lock clock is virtual and moves only while a cycle holds the lock, one
+    ``LOCK_WAIT / 5`` per cycle, so eight cycles in a row outlast one wait however fast
+    or slow the runner is (#1163)."""
+    writers = 8
+    clock = [1000.0]
     monkeypatch.setattr(publication, "time", type("Clock", (), {
-        "monotonic": staticmethod(lambda: real_monotonic() * 5),
+        "monotonic": staticmethod(lambda: clock[0]),
         "sleep": staticmethod(time.sleep)}))
     real_write = publication.MetadataCycle.write
+    first, longest = threading.Lock(), []
+
+    def queued() -> int:
+        return sum(len(turnstile.queue) for turnstile in list(publication._TURNSTILES.values()))
 
     def slow_write(self, document):
-        time.sleep(0.2)  # a cycle under load: eight in a row outlast one deadline
+        if first.acquire(blocking=False):  # the first holder waits until everyone is in line
+            limit = time.monotonic() + 30
+            while queued() < writers and time.monotonic() < limit:
+                time.sleep(0.005)
+            longest.append(queued())
+        clock[0] += publication.LOCK_WAIT / 5  # a slow cycle, in lock time
         return real_write(self, document)
 
     monkeypatch.setattr(publication.MetadataCycle, "write", slow_write)
@@ -313,14 +326,17 @@ def test_same_process_writers_take_turns_instead_of_starving(protected, monkeypa
         except BaseException as exc:  # noqa: BLE001 - collected, then asserted
             errors.append(exc)
 
-    threads = [threading.Thread(target=writer, args=(i,)) for i in range(8)]
+    threads = [threading.Thread(target=writer, args=(i,)) for i in range(writers)]
     for thread in threads:
         thread.start()
     for thread in threads:
         thread.join()
     assert errors == []
+    assert longest == [writers], f"only {longest} writers were queued behind the first holder"
+    # The last writer waited (writers - 1) * LOCK_WAIT / 5 lock seconds, more than LOCK_WAIT.
+    assert clock[0] - 1000.0 == pytest.approx(writers * publication.LOCK_WAIT / 5)
     meta = protected.load_meta("flow")
-    assert all(meta.get(f"field_{i}") == i for i in range(8))
+    assert all(meta.get(f"field_{i}") == i for i in range(writers))
     assert publication._TURNSTILES == {}
 
 

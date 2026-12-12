@@ -369,6 +369,7 @@ async def test_quiescence_timeout_stops_or_retains_the_actual_work(world, monkey
 
     async def quiesce():
         callback_tasks.append(asyncio.current_task())
+        began.append(time.monotonic())
         entered.set()
         ticks = 0
         try:
@@ -383,12 +384,43 @@ async def test_quiescence_timeout_stops_or_retains_the_actual_work(world, monkey
         finally:
             exited.set()
 
-    consult = asyncio.create_task(ConsultService(world.store, resolved, runner=runner).consult(
+    # The bounds the service puts on its own waits, recorded instead of timed: a loaded
+    # runner stretches wall time, not these (#1163). Elsewhere asyncio is unchanged.
+    bounds = []
+
+    def wait_for(awaitable, timeout):
+        bounds.append(("wait_for", timeout))
+        return asyncio.wait_for(awaitable, timeout)
+
+    def wait(tasks, *, timeout=None, **kwargs):
+        bounds.append(("wait", timeout))
+        return asyncio.wait(tasks, timeout=timeout, **kwargs)
+
+    monkeypatch.setattr(svc, "asyncio", type("Asyncio", (), {
+        "wait_for": staticmethod(wait_for), "wait": staticmethod(wait),
+        "__getattr__": lambda self, name: getattr(asyncio, name)})())
+    # The service's clock stands still until quiescence starts, so admission and the
+    # capacity reservation (file I/O) on a loaded runner cannot spend the 1 s deadline
+    # before the callback runs; from then on it is real time (#1163).
+    base, began = time.time(), []
+
+    def clock():
+        return base + (time.monotonic() - began[0] if began else 0.0)
+
+    started = time.monotonic()
+    engine = ConsultService(world.store, resolved, runner=runner, clock=clock)
+    consult = asyncio.create_task(engine.consult(
         request(world, request_id="quiescence-timeout"), quiesce=quiesce))
     try:
-        await asyncio.wait_for(entered.wait(), timeout=1)
-        done, _ = await asyncio.wait({consult}, timeout=1.8)
+        await asyncio.wait_for(entered.wait(), timeout=30)
+        # Only a hang guard in wall time; the deadline itself is checked through `bounds`.
+        done, _ = await asyncio.wait({consult}, timeout=30)
         assert consult in done, "quiescence exceeded the deadline and reap grace"
+        elapsed = time.monotonic() - started
+        (kind, deadline), reap = bounds[0], bounds[1:]
+        assert kind == "wait_for" and deadline == pytest.approx(1), f"quiescence waited with {bounds}"
+        assert reap == [("wait", 0.2)], f"the reap waited with {bounds}"
+        assert elapsed >= 0.9, f"stopped waiting early, after {elapsed:.2f}s"  # event-loop timer granularity
         with pytest.raises(ConsultRefused) as caught:
             await consult
         assert caught.value.code == "consult.timeout"
@@ -398,7 +430,10 @@ async def test_quiescence_timeout_stops_or_retains_the_actual_work(world, monkey
         if stubborn:
             assert not exited.is_set() and not callback_tasks[0].done()
             before = int(marker.read_text())
-            await asyncio.sleep(0.05)
+            for _ in range(3000):  # up to 30 s on a stalled runner; one tick normally
+                await asyncio.sleep(0.01)
+                if int(marker.read_text()) > before:
+                    break
             assert int(marker.read_text()) > before  # work is still physically advancing
             assert state["active"] == "quiescence-timeout" and state["count"] == 1
             assert state["requests"]["quiescence-timeout"]["state"] == "quarantined"

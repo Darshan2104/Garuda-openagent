@@ -158,18 +158,44 @@ def _guard(tmp_path, ttl=0.6):
     return guard
 
 
-def _failing_writes(guard, monkeypatch, failures):
+def _failing_writes(guard, monkeypatch, failures, clock=time.monotonic):
     calls = []
     publish = guard.leases._publish_all
 
     def flaky(path, holders):
-        calls.append(time.monotonic())
+        calls.append(clock())
         if len(calls) <= failures:
             raise OSError(5, "Input/output error")
         return publish(path, holders)
 
     monkeypatch.setattr(guard.leases, "_publish_all", flaky)
     return calls
+
+
+class _HeartbeatClock:
+    """The heartbeat's own clock, controlled: ``sleep(d)`` moves it ``d + overshoot``
+    seconds and only yields to the loop, so retries land where the schedule (plus a
+    chosen stall) puts them, not where the runner's speed does (#1163)."""
+
+    def __init__(self, monkeypatch, overshoot=0.0):
+        from garuda.interfaces import run_guard
+
+        self.now, self.overshoot = 1000.0, overshoot
+        real_sleep = asyncio.sleep
+
+        async def sleep(delay, result=None):
+            self.now += delay + self.overshoot
+            return await real_sleep(0, result)
+
+        clock = self
+        monkeypatch.setattr(run_guard, "time", type("Time", (), {
+            "monotonic": staticmethod(lambda: clock.now)}))
+        monkeypatch.setattr(run_guard, "asyncio", type("Asyncio", (), {
+            "sleep": staticmethod(sleep), "__getattr__": lambda self, name: getattr(asyncio, name),
+        })())
+
+    def __call__(self):
+        return self.now
 
 
 async def test_a_transient_heartbeat_failure_recovers_and_the_step_finishes(tmp_path, monkeypatch):
@@ -188,8 +214,9 @@ async def test_a_persistent_heartbeat_failure_cancels_before_the_ttl(tmp_path, m
     from garuda.workspace.lease import LeaseError
 
     guard = _guard(tmp_path)
-    calls = _failing_writes(guard, monkeypatch, failures=10**6)
-    started = time.monotonic()
+    clock = _HeartbeatClock(monkeypatch)
+    calls = _failing_writes(guard, monkeypatch, failures=10**6, clock=clock)
+    started = clock()
     guard.start_heartbeat()
     try:
         with pytest.raises(LeaseError, match="heartbeat failed"):
@@ -198,6 +225,58 @@ async def test_a_persistent_heartbeat_failure_cancels_before_the_ttl(tmp_path, m
         assert calls[-1] - started < 0.6  # every attempt lay inside the TTL of the last write
     finally:
         await guard.release()
+
+
+async def _stalled_heartbeat(root):
+    """A stalled runner: every sleep overshoots, so fewer retries fit before the TTL. The
+    heartbeat gives up early rather than write, or wait, past the last write's TTL."""
+    from garuda.interfaces.run_guard import HEARTBEAT_RETRIES
+    from garuda.workspace.lease import LeaseError
+
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        guard = _guard(root)
+        clock = _HeartbeatClock(monkeypatch, overshoot=0.16)
+        calls = _failing_writes(guard, monkeypatch, failures=10**6, clock=clock)
+        started = clock()
+        guard.start_heartbeat()
+        try:
+            with pytest.raises(LeaseError, match="heartbeat failed"):
+                await guard.race(asyncio.sleep(10))
+            attempts = [round(at - started, 3) for at in calls]  # before release writes
+        finally:
+            await guard.release()
+    late = [at for at in attempts if at >= 0.6]
+    assert not late, f"heartbeat attempts at or past the TTL: {late}"
+    # 0.2 + 0.16, then 0.05 + 0.16 later; a third would be due at 0.62, past the TTL. Each
+    # value sits clear of a boundary, so float rounding cannot move it (#1163).
+    assert attempts == [0.36, 0.57], f"attempts={attempts}"  # fewer than HEARTBEAT_RETRIES + 1
+    assert len(attempts) < HEARTBEAT_RETRIES + 1
+
+
+def _retry_past_the_ttl(monkeypatch):
+    from garuda.interfaces import run_guard
+    from garuda.workspace.lease import LeaseError
+
+    async def renew(self, renewed):  # every retry, however late
+        delay = self._ttl * run_guard.HEARTBEAT_RETRY_FRACTION
+        for retry in range(run_guard.HEARTBEAT_RETRIES + 1):
+            try:
+                self.leases.heartbeat(self.workspace, self.session_id, epoch=self._epoch)
+                return run_guard.time.monotonic()
+            except Exception as exc:
+                if retry == run_guard.HEARTBEAT_RETRIES:
+                    raise LeaseError("lease heartbeat failed") from exc
+            await run_guard.asyncio.sleep(delay)
+
+    monkeypatch.setattr(run_guard.WorkspaceLeaseGuard, "_renew", renew)
+
+
+def test_a_stalled_heartbeat_stops_retrying_before_the_ttl(tmp_path):
+    from tests.planted_bugs import Fault, assert_catches
+
+    assert_catches(_stalled_heartbeat,
+                   Fault("retry-past-the-ttl", _retry_past_the_ttl, r"at or past the TTL"),
+                   tmp_path)
 
 
 async def test_a_lost_lease_stops_at_once_without_retrying(tmp_path, monkeypatch):
