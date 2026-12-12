@@ -37,6 +37,10 @@ FLOW_INVOCATIONS = {
     "plan-only": {"scout": 1, "planner": 1},
     "pair": {"coder": 3, "reviewer": 3},
     "plan-build-review": {"planner": 1, "coder": 3, "reviewer": 3},
+    "scout-plan-build-review": {"scout": 1, "planner": 1, "coder": 3, "reviewer": 3},
+    "reviewed-plan": {"scout": 1, "planner": 3, "reviewer": 3},
+    # The plan, then once more for each of the two sign-off rejections (#1142).
+    "gated-build": {"planner": 3, "coder": 3, "reviewer": 3},
 }
 
 
@@ -53,7 +57,7 @@ def _global_settings_diagnostics() -> list[Diagnostic]:
     from garuda.model.config import parse_collection_policy
     from garuda.plugins.hooks import HookRegistry
     from garuda.plugins.reminders import load_reminders
-    from garuda.runtime import keep_awake, tree_cleanup
+    from garuda.runtime import keep_awake, managed_harnesses, tree_cleanup
     from garuda.runtime.capacity import CapacityError, configured_ceiling
     from garuda.runtime.registry import RegistryError, parse_global_manifests
     from garuda.runtime.selection.scoring import parse_global_selection
@@ -114,6 +118,8 @@ def _global_settings_diagnostics() -> list[Diagnostic]:
     # One ``flows`` entry, two readers: each validates its own key and accepts the other's.
     flows = settings.get(keep_awake.SETTINGS_KEY)
     check("flows", lambda: (parse_flows_settings(flows), keep_awake.parse_settings(flows)))
+    check("harnesses", lambda: managed_harnesses.parse_settings(
+        settings.get(managed_harnesses.SETTINGS_KEY)))
     check("runtime", lambda: tree_cleanup.parse_settings(settings.get(tree_cleanup.SETTINGS_KEY)))
     # These loaders only construct rules and hook callbacks; they never fire
     # commands. Omit the workspace so project hooks/reminders are not loaded.
@@ -155,8 +161,11 @@ def _harness_diagnostics(catalog, targets: set[str], *, login_run=None,
     warning (that fallback can never be taken), not an error, because the
     role itself can still start.
     """
+    from garuda.acp.catalog import probe_version
     from garuda.acp.login_probe import LoginState, probe_login
+    from garuda.runtime import managed_harnesses
 
+    managed = managed_harnesses.enabled()
     out = []
     for manifest in catalog.registry.manifests:
         rid = manifest.runtime_id
@@ -201,6 +210,9 @@ def _harness_diagnostics(catalog, targets: set[str], *, login_run=None,
         else:
             out.append(diagnostic("harness.login_unknown",
                                   f"{head}; no documented login check"))
+        if managed and (note_line := managed_harnesses.path_diagnostic(
+                manifest, record, probe_version)):
+            out.append(note_line)  # which copy launches vs. the PATH copy (#1056)
     return out
 
 
@@ -448,6 +460,8 @@ GUARDRAIL_ALLOW = ("git status", "git status --short", "git diff", "git diff --s
 CONFINEMENT_DOCS = ("https://darshan2104.github.io/Garuda-openagent/workflows/roles/"
                     "#read-only-roles-run-in-docker")
 _NO_EDITS_ROLES = ("scout", "planner", "reviewer")
+#: The roles ``garuda init`` proposes.
+_PROPOSED_ROLES = frozenset({*_NO_EDITS_ROLES, "coder"})
 
 
 def _guardrail_flows() -> dict:
@@ -457,17 +471,24 @@ def _guardrail_flows() -> dict:
     without an image those packaged flows could not start; these copies run the
     read-only roles under the ask-first guardrail instead. A packaged flow with
     no no-edits step (``research``, whose roles init does not propose) is not
-    copied: it needs no copy, and a copy naming undefined roles would make the
-    proposed file invalid.
+    copied: it needs no copy. Nor is one that names a role init does not propose
+    (``dual-review`` and ``team-build`` name ``second-reviewer``, ``qa`` or
+    ``lead``, #1135): a copy naming undefined roles would make the proposed
+    file invalid. Nor is one with a ``signoff`` step (``gated-build``, #1142):
+    a copy is refused while ``approvals.signoff_steps`` is off, its default
+    (``config.signoff_disabled``), so it too would make the proposed file
+    invalid.
     """
-    from garuda.flows.packaged import FLOWS
+    from garuda.flows.packaged import FLOWS, required_roles
 
     return {name: {**flow, "steps": [{k: v for k, v in step.items() if k != "write_policy"}
                                      for step in flow["steps"]],
                    "description": f"{flow['description']} Read-only steps are a guardrail here, "
                                   "not Docker confinement."}
             for name, flow in FLOWS.items()
-            if any(step.get("write_policy") == "no-edits" for step in flow["steps"])}
+            if any(step.get("write_policy") == "no-edits" for step in flow["steps"])
+            and set(required_roles(flow)) <= _PROPOSED_ROLES
+            and not any("signoff" in step for step in flow["steps"])}
 
 
 def init_proposal(catalog, *, models: dict[str, str] | None = None,

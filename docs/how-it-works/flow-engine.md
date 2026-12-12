@@ -16,7 +16,7 @@ The engine lives in `garuda/flows/engine.py` (the `FlowRunner` class). The CLI a
 
 A flow is a list of steps under `flows.<name>.steps` in `garuda.yaml`. Garuda reads two optional files: the user file (normally `~/.agent/garuda.yaml`) and the project file `garuda.yaml` at the repository root. They are layered by `garuda/config/garuda_yaml.py`: package defaults, then the user file, then the trusted project file, then the CLI request. A named flow in a later layer replaces the whole definition below it. Values in the project file that need trust (commands, models, prompts) are withheld until those exact bytes are trusted.
 
-Four flows ship with Garuda in `garuda/flows/packaged.py`: `plan-only`, `pair`, `plan-build-review` and `research`. A flow of the same name in your `garuda.yaml` replaces the packaged one. This is the packaged `plan-build-review`:
+Nine flows ship with Garuda in `garuda/flows/packaged.py`: `plan-only`, `pair`, `plan-build-review`, `research`, `scout-plan-build-review`, `reviewed-plan`, `dual-review`, `team-build` and `gated-build`. `gated-build` has a sign-off step, so it runs only with `approvals.signoff_steps: true` in your user `garuda.yaml`; while that is off, `garuda flow run gated-build` refuses before any session starts (`flow.signoff_disabled`), and the flow's presence never makes your own file invalid. A flow of the same name in your `garuda.yaml` replaces the packaged one. This is the packaged `plan-build-review`:
 
 ```yaml
 plan-build-review:

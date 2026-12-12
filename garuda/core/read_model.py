@@ -222,13 +222,19 @@ def pause_kinds() -> dict[str, str]:
     worker and every descendant were proved closed), each kept only while the engine lists
     it in ``RESUMABLE_CHECKED_STOPS`` (so ``flow resume`` runs the step again). An ordinary
     failed step is resumable too, but it is a failure, not a pause."""
-    from garuda.flows.engine import INTERRUPTED_STOP, LIVENESS_STOPS, RESUMABLE_CHECKED_STOPS
+    from garuda.flows.engine import (
+        INFRA_WAIT_STOP,
+        INTERRUPTED_STOP,
+        LIVENESS_STOPS,
+        RESUMABLE_CHECKED_STOPS,
+    )
     from garuda.flows.long_step import LOOP_STOPS
 
     kinds = {code: kind for kind, code in LIVENESS_STOPS.items()}
     for code in LOOP_STOPS:
         kinds.setdefault(code, code.removeprefix("flow.step_"))
     kinds[INTERRUPTED_STOP] = "interrupted"
+    kinds[INFRA_WAIT_STOP] = "infra"
     return {code: kind for code, kind in kinds.items() if code in RESUMABLE_CHECKED_STOPS}
 
 
@@ -324,6 +330,17 @@ def flow_pause(meta: dict) -> dict | None:
                 "resume": "manual",
                 "action": _quota_action(flow, limit["reset_at"], automatic=False)}
     kinds = pause_kinds()
+    if meta.get("flow_state") == "stopped" and kinds.get(code) == "infra":
+        # A network, provider or harness-crash wait (#1051): automatic while the process
+        # that stopped waits to run the step again, else `garuda flow resume`.
+        from garuda.flows.infra_wait import live_waiter
+
+        waiter = live_waiter(meta)
+        at = (waiter or {}).get("resume_at")
+        return {"kind": "infra", "resume": "automatic" if waiter else "manual",
+                **({"resume_at": at} if isinstance(at, (int, float)) else {}),
+                "action": ("runs the step again after its wait" if waiter
+                           else f"run `garuda flow resume {flow}`")}
     if meta.get("flow_state") == "stopped" and code in kinds:
         return {"kind": kinds[code]}
     return None

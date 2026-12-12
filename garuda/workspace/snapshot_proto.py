@@ -37,7 +37,7 @@ import shlex
 import stat
 import subprocess
 import tempfile
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 ZERO_OID = "0" * 40
@@ -286,6 +286,43 @@ def detached_repository(repo: str | Path, dest: str | Path, *, limits: Limits = 
     git(dest, "update-ref", "refs/garuda/snapshot", snapshot.commit)
     git(dest, "read-tree", "-u", "--reset", snapshot.commit)
     return snapshot
+
+
+def clone_detached(snapshot: Snapshot, dest: str | Path) -> Snapshot:
+    """Another detached repository holding ``snapshot``, without capturing it again.
+
+    ``snapshot`` must live in a repository Garuda made (its ``object_repo``, e.g.
+    from :func:`detached_repository`). Its commit's objects are copied as one
+    pack (``pack-objects`` into ``index-pack``: no transport, no alternates, no
+    hardlinks) into a fresh ``git init`` at ``dest``, which is then laid out as
+    :func:`detached_repository` lays out its own. Costs one pack, not one
+    ``hash-object`` per file. Returns the same snapshot, its ``object_repo`` the
+    new repository.
+    """
+    source = Path(snapshot.object_repo)
+    dest = Path(dest)
+    dest.mkdir(parents=True, exist_ok=False)
+    git(dest, "init", "-q")
+    base = ["git", *SANITIZED_CONFIG]
+    with tempfile.TemporaryFile() as pack:
+        packed = subprocess.run(
+            base + ["-C", str(source), "pack-objects", "--stdout", "--revs", "-q"],
+            input=f"{snapshot.commit}\n".encode(), stdout=pack, stderr=subprocess.PIPE, env=_env(),
+        )
+        if packed.returncode != 0:
+            raise SnapshotRefused("git.failed", "git pack-objects: "
+                                  + packed.stderr.decode(errors="replace").strip())
+        pack.seek(0)
+        indexed = subprocess.run(
+            base + ["-C", str(dest), "index-pack", "--stdin"],
+            stdin=pack, capture_output=True, env=_env(),
+        )
+        if indexed.returncode != 0:
+            raise SnapshotRefused("git.failed", "git index-pack: "
+                                  + indexed.stderr.decode(errors="replace").strip())
+    git(dest, "update-ref", "refs/garuda/snapshot", snapshot.commit)
+    git(dest, "read-tree", "-u", "--reset", snapshot.commit)
+    return replace(snapshot, object_repo=str(dest.resolve()))
 
 
 def allocate_branch(repo: str | Path, name: str, commit: str) -> bool:

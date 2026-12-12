@@ -3,7 +3,7 @@
 A best-effort sleep inhibitor, never a guarantee: when the global
 ``settings.yaml`` sets ``flows.keep_awake: true``, :func:`hold` starts one
 inhibitor process tied to this process's pid for as long as any flow (or a
-usage-limit wait) is active here:
+usage-limit or infrastructure wait) is active here:
 
 - macOS: ``caffeinate -i -w PID``, which also ends by itself when PID dies;
 - Linux: ``systemd-inhibit`` around a shell loop that ends when PID dies.
@@ -29,9 +29,6 @@ from collections.abc import Iterator, Mapping
 from typing import Any
 
 SETTINGS_KEY = "flows"
-#: Keys the global ``flows`` entry may hold; ``branching`` and ``check_steps`` are
-#: validated by :mod:`garuda.flows.branching` (#1054, #1138).
-_KEYS = frozenset({"keep_awake", "branching", "check_steps"})
 #: Seconds between the Linux watcher's checks that the flow process is alive.
 _WATCH_INTERVAL = 5
 #: Seconds release waits for the inhibitor to exit on SIGTERM before SIGKILL;
@@ -47,16 +44,21 @@ _warned: set[str] = set()
 def parse_settings(value: object) -> bool:
     """``flows.keep_awake`` from the ``flows`` value of the global settings.
 
-    Absent means off. A non-mapping ``flows``, an unknown key under it, or a
-    non-boolean ``keep_awake`` raises ``ValueError``.
+    Absent means off. A non-mapping ``flows``, a key under it that no feature
+    reads (:data:`~garuda.config.agent_home.FLOWS_SETTING_KEYS`), or a
+    non-boolean ``keep_awake`` raises ``ValueError``. Other features' keys are
+    left to the features that read them.
     """
+    from garuda.config.agent_home import FLOWS_SETTING_KEYS
+
     if value is None:
         return False
     if not isinstance(value, Mapping):
         raise ValueError("flows must be a mapping")
-    unknown = sorted(str(k) for k in value if k not in _KEYS)
+    unknown = sorted(str(k) for k in value if k not in FLOWS_SETTING_KEYS)
     if unknown:
-        raise ValueError(f"unknown key(s) {', '.join(unknown)}; use branching, check_steps, keep_awake")
+        known = ", ".join(sorted(FLOWS_SETTING_KEYS))
+        raise ValueError(f"unknown key(s) {', '.join(unknown)}; known keys are {known}")
     flag = value.get("keep_awake", False)
     if not isinstance(flag, bool):
         raise ValueError("keep_awake must be true or false")

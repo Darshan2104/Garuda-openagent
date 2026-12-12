@@ -226,9 +226,10 @@ may not be shorter than the flow's `silence_min`).
 | Key | Type | Default | Allowed values | Notes |
 |---|---|---|---|---|
 | `flows` | mapping | none | flow name to flow | Flows for `garuda flow run NAME`. |
-| `flows.<name>` | mapping | none | `steps`, `description`, `limits`, `long_run`, `isolation` | One flow; a later layer's flow of the same name replaces it whole. |
+| `flows.<name>` | mapping | none | `steps`, `description`, `limits`, `long_run`, `isolation`, `infra_wait` | One flow; a later layer's flow of the same name replaces it whole. |
 | `flows.<name>.description` | string | none | non-empty text | Shown in flow listings and on the dashboard. |
 | `flows.<name>.isolation` | string | `shared` | `shared`, `worktree` | `worktree` runs the flow in its own Git worktree from your checkout's `HEAD`. `garuda flow run NAME --isolation MODE` overrides it for one run; dashboard starts refuse `worktree` (`flow.isolation_unsupported`). Leaving the key out keeps the flow's definition digest. |
+| `flows.<name>.infra_wait` | boolean | `false` | `true`, `false` | `true` makes a step whose session failed on a network, provider or harness-crash error stop with the resumable `flow.infra_wait` instead of `flow.step_failed`; the `garuda flow run` or `garuda flow resume` process waits a bounded backoff (30 s, 2, 5, 10, then 15 min, at most 1 h in total) and runs the step again, without using its `retries`. Leaving the key out keeps today's behaviour and the flow's definition digest. See [Infrastructure failures](../workflows/recovery.md#infrastructure-failures-network-provider-harness-exit). |
 | `flows.<name>.limits` | mapping | none (no deadline and no silence watchdog) | at least one of `deadline_min`, `silence_min`, `tool_silence_min` | Default liveness limits for every step, in whole minutes. |
 | `flows.<name>.limits.deadline_min` | integer | none | 1 to 10080 (7 days) | A step's wall-clock budget; it stops with `flow.step_deadline`. A native step stops at its next turn boundary. |
 | `flows.<name>.limits.silence_min` | integer | none | 1 to 1440 | *ACP only.* How long the harness may send nothing while no tool call runs and no approval waits; it stops with `flow.step_silent`. |
@@ -592,8 +593,8 @@ flows:
 | `flows.check_steps` | `true` lets a flow have a `check` step, a command Garuda runs whose exit status the flow routes on ([Check steps](../workflows/defining-flows.md#check-steps-run-a-command-and-branch-on-pass-or-fail)); it also needs `branching: true`. Default `false`: a flow with a check step is refused before it starts with `flow.check_steps_disabled`. |
 
 - `branching`, `check_steps` and [`keep_awake`](#flowskeep_awake-in-settingsyaml)
-  are the only keys under `flows`; they can be set together. Any other key, or a value that
-  is not `true` or `false`, is reported by `garuda doctor` as
+  are the keys read under `flows`; they can be set together. Any other key, or a
+  value that is not `true` or `false`, is reported by `garuda doctor` as
   `settings.invalid`; a flow treats it as off (with a warning).
 - `garuda.yaml` still parses and checks `on_result` and `check` steps with the
   settings off, so a branching flow never breaks the rest of the file.
@@ -616,13 +617,44 @@ flows:
 | `flows.keep_awake` | `true` or `false` (default `false`). When `true`, a flow holds a sleep inhibitor: `caffeinate -i -w PID` on macOS, `systemd-inhibit` on Linux. When the tool is missing, Garuda prints one info line and the flow runs normally. |
 
 - `keep_awake`, [`branching` and `check_steps`](#flowsbranching-in-settingsyaml)
-  are the only keys under `flows`; they can be set together. Any other key, or a value that
-  is not `true`/`false`, is reported by `garuda doctor` as `settings.invalid`.
-  A flow treats an invalid value as off and never fails because of it.
+  are the keys read under `flows`; they can be set together. Each feature checks
+  only its own value, so setting them together never makes any of them invalid.
+  A key no feature reads, or a value that is not `true`/`false`, is reported by
+  `garuda doctor` as `settings.invalid`. A flow treats an invalid value as off
+  and never fails because of it.
+- `infra_wait` is not a key here: it is set per flow in `garuda.yaml`
+  (`flows.<name>.infra_wait`), and under this `flows` entry it is reported as
+  unknown.
 - `garuda doctor` reports `keep_awake.available` or `keep_awake.unavailable`
   (both informational).
 - What holds the inhibitor and when it is released:
   [Keep the machine awake](../workflows/run-watch-resume.md#keep-the-machine-awake).
+
+## harnesses.managed_versions (in settings.yaml)
+
+Lets Garuda install harness versions side by side and keep the version each
+flow started with until that flow ends. It is off by default and is read only
+from the global settings file (`~/.agent/settings.yaml`, or
+`GARUDA_GLOBAL_SETTINGS`). This is not the `harnesses:` map in `garuda.yaml`;
+a `harnesses` key in a project's `settings.yaml` is not read.
+
+```yaml
+# ~/.agent/settings.yaml
+harnesses:
+  managed_versions: true
+```
+
+| Key | Meaning |
+|---|---|
+| `harnesses.managed_versions` | `true` or `false` (default `false`). When `true`, `garuda runtime install ID VERSION` installs and pins a version under `~/.agent/harnesses/`, launches run the pinned copy, and a flow keeps the copies it started with. When `false` or absent, harness lookup is the first copy on `PATH`, as before. |
+
+- Any other key under `harnesses`, or a value that is not `true`/`false`, is
+  reported by `garuda doctor` as `settings.invalid`. An invalid value is
+  treated as off.
+- With it on, `garuda doctor` adds `harness.path_differs_from_pin` (warning)
+  or `harness.unpinned` (info) for each checked harness.
+- How to use it, and what is not covered yet:
+  [Keep the harness version a flow started with](../workflows/recovery.md#keep-the-harness-version-a-flow-started-with).
 
 ## runtime.tree_cleanup (in settings.yaml)
 

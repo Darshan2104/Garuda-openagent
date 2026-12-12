@@ -1,8 +1,9 @@
-"""Packaged flows (plan task C.6b, #158).
+"""Packaged flows (plan task C.6b, #158; #1135; #1142).
 
-Four flows ship with Garuda and run by name. The first three's scout, planner
-and reviewer steps are ``no-edits`` and require Docker confinement when run by
-an external harness:
+Nine flows ship with Garuda and run by name. Outside ``research``, their scout,
+planner, reviewer and lead steps are ``no-edits`` and require Docker confinement
+when run by an external harness, as do the external members of a parallel group,
+which must be ``permissions: readonly`` roles:
 
 - ``plan-only`` — scout, then planner: a plan, no changes;
 - ``pair`` — coder, reviewed by reviewer (up to three rounds);
@@ -12,7 +13,33 @@ an external harness:
   to parallel ``researcher`` sessions and summarizes their notes, then a ``citer``
   session adds citations from the notes to the summary. Every session runs on the
   host under the delegate step's guardrail (:mod:`garuda.flows.delegate`), never in
-  Docker.
+  Docker;
+- ``scout-plan-build-review`` — scout, planner, then coder reviewed by reviewer;
+  the reviewer receives the plan and the patch;
+- ``reviewed-plan`` — scout, then planner reviewed by reviewer (up to three
+  rounds); changes nothing;
+- ``dual-review`` — ``reviewer`` and ``second-reviewer`` in parallel on one
+  snapshot of the workspace, then ``lead`` merges their findings; changes nothing;
+- ``team-build`` — planner, coder, ``qa`` and ``second-reviewer`` in parallel,
+  then the coder fixes their findings, reviewed by reviewer once
+  (``max_rounds: 0``): a second fix would read findings about an earlier
+  workspace, which inputs refuse (``flow.input_stale``);
+- ``gated-build`` — planner, a person signs off on the plan (a ``signoff``
+  step, :mod:`garuda.flows.signoff`), then coder reviewed by reviewer; the
+  reviewer receives the plan and the patch.
+
+``dual-review`` and ``team-build`` contain a parallel group, so they cannot run
+checked or from the dashboard. ``garuda init`` proposes none of ``lead``,
+``second-reviewer`` and ``qa``.
+
+``gated-build`` runs only with ``approvals.signoff_steps: true``, which is off
+unless set. The packaged definition is never part of the loaded configuration,
+so its ``signoff`` step does not make a user file invalid while the setting is
+off (``config.signoff_disabled`` checks configured flows only); instead
+``garuda flow run gated-build`` refuses before any session starts
+(``flow.signoff_disabled``), ``garuda flow list`` says it needs the setting
+(:func:`needed_settings`), ``garuda init`` does not copy it, and a dashboard
+start refuses it (``flow.signoff_unsupported``).
 
 A flow of the same name in your ``garuda.yaml`` replaces a packaged one.
 ``garuda flow list`` lists them all; ``garuda config show --flow NAME`` prints one
@@ -49,6 +76,44 @@ flows:
     steps:
       - {id: research, outputs: [notes, summary],
          delegate: {lead: lead, worker: researcher, citer: citer, max_workers: 4, max_rounds: 2}}
+  scout-plan-build-review:
+    description: A read-only look, a plan, an implementation, and an independent review.
+    steps:
+      - {id: scout, role: scout, write_policy: no-edits, outputs: [notes]}
+      - {id: plan, role: planner, write_policy: no-edits, inputs: [notes], outputs: [plan]}
+      - {id: build, role: coder, inputs: [plan], outputs: [patch],
+         review: {by: reviewer, max_rounds: 2}}
+      - {id: review, role: reviewer, write_policy: no-edits, inputs: [plan, patch], outputs: [review]}
+  reviewed-plan:
+    description: A read-only look, then a plan that an independent reviewer checks. Changes nothing.
+    steps:
+      - {id: scout, role: scout, write_policy: no-edits, outputs: [notes]}
+      - {id: plan, role: planner, write_policy: no-edits, inputs: [notes], outputs: [plan],
+         review: {by: reviewer, max_rounds: 2}}
+      - {id: review, role: reviewer, write_policy: no-edits, inputs: [notes, plan], outputs: [review]}
+  dual-review:
+    description: Two independent reviewers read the workspace at once; a lead merges their findings. Changes nothing.
+    steps:
+      - {id: reviews, parallel: [reviewer, second-reviewer], outputs: [findings]}
+      - {id: merge, role: lead, write_policy: no-edits, inputs: [findings], outputs: [summary]}
+  team-build:
+    description: A plan, an implementation, a parallel QA and second review, fixes, and a final independent review.
+    steps:
+      - {id: plan, role: planner, write_policy: no-edits, outputs: [plan]}
+      - {id: build, role: coder, inputs: [plan], outputs: [patch]}
+      - {id: audit, parallel: [qa, second-reviewer], inputs: [plan, patch], outputs: [findings]}
+      - {id: fix, role: coder, inputs: [plan, patch, findings], outputs: [patch],
+         review: {by: reviewer, max_rounds: 0}}
+      - {id: review, role: reviewer, write_policy: no-edits,
+         inputs: [plan, {type: patch, from: fix}], outputs: [review]}
+  gated-build:
+    description: A plan you sign off on, then an implementation and an independent review.
+    steps:
+      - {id: plan, role: planner, write_policy: no-edits, outputs: [plan]}
+      - {id: approve, signoff: {artifact: plan, timeout_min: 1440, max_rounds: 2}}
+      - {id: build, role: coder, inputs: [plan], outputs: [patch],
+         review: {by: reviewer, max_rounds: 2}}
+      - {id: review, role: reviewer, write_policy: no-edits, inputs: [plan, patch], outputs: [review]}
 """
 
 FLOWS: dict[str, dict] = gy.load_text(TEXT)["flows"]
@@ -94,7 +159,23 @@ def listing(resolved) -> list[dict]:
                      "steps": len(flow.get("steps", [])),
                      "roles": required_roles(flow),
                      "missing_roles": missing_roles(flow, resolved)})
+        settings = needed_settings(flow, resolved)
+        if settings:
+            rows[-1]["settings"] = settings
     return rows
+
+
+def needed_settings(flow: dict, resolved) -> dict[str, bool]:
+    """``{setting: on}`` for the settings ``flow`` needs beyond its roles (#1142).
+
+    A ``signoff`` step runs only with ``approvals.signoff_steps: true`` in the
+    user ``garuda.yaml``; it is off unless set, and ``garuda flow run`` refuses
+    the flow while it is off (``flow.signoff_disabled``) before any session.
+    """
+    if not any("signoff" in step for step in flow.get("steps", [])):
+        return {}
+    return {"approvals.signoff_steps":
+            gy.signoff_steps_enabled(resolved.config if resolved else None)}
 
 
 def required_roles(flow: dict) -> list[str]:

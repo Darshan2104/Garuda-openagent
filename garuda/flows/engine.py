@@ -127,11 +127,16 @@ RESUMABLE_CHECKED_STOPS = {"workspace.readonly_unenforced", "flow.step_failed", 
                            "flow.artifact_malformed", "flow.artifact_too_large",
                            "flow.review_invalid", INTERRUPTED_STOP, DEADLINE_STOP, SILENT_STOP,
                            NO_PROGRESS_STOP, MAX_TURNS_STOP, REFUSED_STOP, "flow.quota_wait",
+                           "flow.infra_wait",
                            # A sign-off step's wait (#1053): no attempt, only its own records.
                            "flow.signoff_wait"}
 #: A Claude usage-limit pause (#834); a dashboard-owned flow resumes from it (through
 #: its owned gateway, never ``garuda flow resume``) only once its reset has passed.
 QUOTA_WAIT_STOP = "flow.quota_wait"
+#: A step whose session failed on a network, provider or harness-crash error, in a
+#: flow that set ``infra_wait: true`` (#1051, :mod:`garuda.flows.infra_wait`):
+#: resumable, never retried, and not counted against ``retries``.
+INFRA_WAIT_STOP = "flow.infra_wait"
 #: Stops after which an owned worker may still be live or a step's evidence is
 #: incomplete: the flow is quarantined and never resumed, and a dashboard operation
 #: that ended on one is never recorded as a proved refusal.
@@ -260,6 +265,9 @@ class FlowStopped(Exception):
         #: Why a failed step's session stopped (#749): ``{"code", "detail"}``, redacted
         #: and bounded, so the flow's stop says why without opening the step session.
         self.cause = cause
+        #: An infrastructure wait's plan (:func:`garuda.flows.infra_wait.plan`), kept
+        #: in the receipt's stop so the next wait and the cap are read from it.
+        self.wait: dict | None = None
 
 
 class StepCleanupUnproved(Exception):
@@ -298,10 +306,25 @@ def _reported_match_reason(independence: dict) -> str | None:
             f"{match['runtime']}")
 
 
+def _infra_continuation(flow: dict, meta: dict) -> dict | None:
+    """The review round an unchecked flow stopped in with ``flow.infra_wait`` (#1051), so
+    its resume runs the stopped step of that round again; ``None`` otherwise."""
+    from garuda.flows import infra_wait
+
+    stop = meta.get("flow_stop") if isinstance(meta.get("flow_stop"), dict) else {}
+    continuation = meta.get("flow_continuation")
+    if (infra_wait.enabled(flow) and stop.get("code") == INFRA_WAIT_STOP
+            and isinstance(continuation, dict)
+            and continuation.get("pending") == stop.get("step")):
+        return continuation
+    return None
+
+
 def _stop_record(stop: FlowStopped, **extra) -> dict:
     """A receipt's ``stop``: its code, message and, for a failed step, its cause."""
     return {"code": stop.code, "message": str(stop), **extra,
-            **({"cause": stop.cause} if stop.cause else {})}
+            **({"cause": stop.cause} if stop.cause else {}),
+            **({"wait": stop.wait} if getattr(stop, "wait", None) else {})}
 
 
 def _failed(what: str, outcome: StepResult, cause: dict | None, *,
@@ -920,6 +943,9 @@ class FlowRunner:
         #: A checked flow continued after its in-process quota wait
         #: (:mod:`garuda.flows.checked_quota`): its steps get the quota note or brief.
         self.quota_continued = False
+        #: An unchecked flow resumed from a review step's ``flow.infra_wait``: the
+        #: review round it stopped in (#1051).
+        self._infra_continuation = None
 
     def _step_cause(self, outcome: StepResult) -> dict | None:
         """Why a failed step stopped (#749): its session's recorded error code and detail.
@@ -984,6 +1010,28 @@ class FlowRunner:
             return value
 
         return await _settled_sync(publish_and_notify, complete_on_cancel=terminal)
+
+    async def _admit_harnesses(self) -> None:
+        """Record the managed harness copies a new flow runs on and hold them (#1056).
+
+        Nothing with ``harnesses.managed_versions`` off. A failure stops the flow
+        before its first step rather than run it on copies it cannot keep.
+        """
+        from garuda.runtime import managed_harnesses
+
+        if not await _settled_sync(managed_harnesses.enabled):
+            return
+        try:
+            admission = await _settled_sync(managed_harnesses.admit, self.store, self.flow_session)
+        except (OSError, ValueError) as exc:
+            raise FlowStopped("flow.harness_admission_failed", str(exc)) from exc
+        await self._publish(self.flow_session, {"harness_admission": admission})
+
+    async def _release_harnesses(self) -> None:
+        """End a completed flow's hold on its managed harness copies (never raises)."""
+        from garuda.runtime import managed_harnesses
+
+        await _settled_sync(managed_harnesses.release, self.flow_session)
 
     async def _touch(self) -> None:
         """Advance the flow session's `updated_at` after a step receipt (#763).
@@ -1295,6 +1343,7 @@ class FlowRunner:
                 "state": finished(success=True, verification=result.verification),
                 "acceptance_receipts": result.receipts,
                 "flow_verification_commit": commitment}, terminal=True)
+            await self._release_harnesses()
         except asyncio.CancelledError:
             # Cancellation before launch authorization, or after a terminal
             # cancellation receipt, leaves no possible writer. Ambiguous
@@ -1474,6 +1523,23 @@ class FlowRunner:
         if self.operation_binding is None:
             return "`garuda flow resume`"
         return "the dashboard's Resume (`POST /api/scenarios/resume`)"
+
+    def _infra_stop(self, step_id: str, failed: str, cause: dict | None) -> FlowStopped | None:
+        """``flow.infra_wait`` for a step whose session failed on an infrastructure error,
+        in a flow that turned the wait on (#1051); ``None`` keeps today's stop."""
+        from garuda.flows import infra_wait
+
+        if not infra_wait.enabled(self.flow) or not infra_wait.transient_cause(cause):
+            return None
+        try:
+            rows = receipts(self.store, self.flow_session)
+        except (OSError, ValueError):
+            return None  # unclear: keep today's stop
+        wait = infra_wait.plan(rows, step_id)
+        stop = FlowStopped(INFRA_WAIT_STOP, infra_wait.message(failed, wait, self._resume_hint()),
+                           step=step_id, cause=cause)
+        stop.wait = wait
+        return stop
 
     async def _quarantine_unbound(self, exc: BaseException, lease) -> None:
         """Quarantine an owned resume that failed before its binding without proved cleanup.
@@ -1868,6 +1934,7 @@ class FlowRunner:
                 raise FlowStopped("flow.verification_reconciliation_required",
                                   "owned flow verification requires recovery from its durable phase; "
                                   "steps and checks are never replayed automatically")
+            self._infra_continuation = _infra_continuation(self.flow, prior)
             # No recovery decision before the flow is proved not live: a second
             # process resuming a flow that still runs would quarantine its running
             # attempt. Take the lease first; when it is held elsewhere, refuse if
@@ -1980,6 +2047,8 @@ class FlowRunner:
                     raise FlowStopped("flow.quota_wait", str(exc)) from exc
                 except (OSError, ValueError) as exc:
                     raise FlowStopped("flow.recovery_changed", str(exc)) from exc
+            if not resume:
+                await self._admit_harnesses()
             if resume and not checked_resume and not crash_resume and not owned_resume:
                 from garuda.runtime.ownership import current_owner
                 from garuda.runtime.session_state import started
@@ -2111,7 +2180,7 @@ class FlowRunner:
             prior_approvals = ((await _settled_sync(self.store.load_meta, self.flow_session))
                                .get("review_approvals") if resume else None)
             self._review_approvals = prior_approvals if isinstance(prior_approvals, dict) else {}
-            continuation = (prior or {}).get("flow_continuation")
+            continuation = (prior or {}).get("flow_continuation") or self._infra_continuation
             if resume:
                 # A resume refuses before its next step too; reviewed steps it
                 # will never run again (completed, not continued) are skipped.
@@ -2190,6 +2259,7 @@ class FlowRunner:
             await self._publish(self.flow_session, {
                 "flow_state": "completed", "status": "completed",
                 "state": finished(success=True)})
+            await self._release_harnesses()
             if self.quota_recovery is not None:
                 await self.quota_recovery.completed(self)
         except FlowStopped as stop:
@@ -2384,6 +2454,7 @@ class FlowRunner:
                               "from a terminal", step=step["id"])
         import asyncio
 
+        from garuda.flows import infra_wait
         from garuda.workspace import snapshot_proto as snap
         from garuda.workspace.no_edits import NoEditsGuard
 
@@ -2454,10 +2525,22 @@ class FlowRunner:
             stop = FlowStopped("flow.parallel_changed",
                                "a parallel reviewer changed the source or its snapshot",
                                step=step["id"])
+        # One shared cause (#1051): when every failed member failed on an infrastructure
+        # error, the group waits once instead of failing (see _infra_stop).
+        infra = stop is None and infra_wait.enabled(self.flow) and any(
+            not outcome.success for _, outcome in outcomes)
+        failed_members: list[str] = []
+        shared = None
         for role, outcome in outcomes:
             member = {"role": role, "session_id": outcome.session_id,
                       "success": outcome.success, "outputs": [],
                       "role_plan": plans[role].record() if plans[role] is not None else None}
+            if infra and not outcome.success:
+                cause = await _settled_sync(self._step_cause, outcome)
+                infra = (outcome.liveness is None and outcome.refusal is None
+                         and infra_wait.transient_cause(cause))
+                failed_members.append(f"reviewer {role}: {(cause or {}).get('detail') or 'failed'}")
+                shared = shared or cause
             if stop is None and not outcome.success:
                 cause = await _settled_sync(self._step_cause, outcome)
                 stop = _liveness_stop(f"reviewer {role}", outcome, limits, step["id"], cause,
@@ -2489,6 +2572,12 @@ class FlowRunner:
                     break
                 member["outputs"].append(ref.to_dict())
             receipt["members"].append(member)
+        if infra and stop is not None and stop.code == "flow.step_failed":
+            # Every failed member failed on an infrastructure error: one wait, not N failures.
+            stop = await _settled_sync(
+                self._infra_stop, step["id"],
+                f"group {step['id']} did not complete ({'; '.join(failed_members)})",
+                shared) or stop
         if stop is None:
             receipt["outputs"] = [o for m in receipt["members"] for o in m["outputs"]]
         receipt["workspace_version_after"] = await self._version_for_flow()
@@ -2632,7 +2721,7 @@ class FlowRunner:
                            tried: dict, *, checkpoint=None) -> None:
         """Run ``step`` and its terminal reviewer until approval or the rounds run out."""
         from garuda.context.redact import redact_text
-        from garuda.flows import memory
+        from garuda.flows import infra_wait, memory
         from garuda.flows import review as rv
 
         spec = step["review"]
@@ -2673,7 +2762,7 @@ class FlowRunner:
                 if pair == start and pending == terminal["id"] and target is step:
                     continue
                 if (self.quota_recovery is not None or self.verification_cli_checks is not None
-                        or self.owned_flow):
+                        or self.owned_flow or infra_wait.enabled(self.flow)):
                     await self._publish(self.flow_session, {"flow_continuation": {
                         "version": 1, "build": step["id"], "reviewer": terminal["id"],
                         "round": pair, "pending": target["id"], "history": history,
@@ -2742,7 +2831,7 @@ class FlowRunner:
                 if self.quota_recovery is not None:
                     self.quota_recovery.continuation = None
                 if (self.quota_recovery is not None or self.verification_cli_checks is not None
-                        or self.owned_flow):
+                        or self.owned_flow or infra_wait.enabled(self.flow)):
                     await self._publish(self.flow_session, {"flow_continuation": None})
                 return
             # The review artifact was redacted when stored; redact again so no
@@ -3012,7 +3101,8 @@ class FlowRunner:
                 # input error before launch is never retried.
                 launched = (self.dir / "receipts" / _receipt_name(step["id"], attempt)).exists()
                 if (stop.code not in RETRYABLE_STOPS or stop.settled_refusal or not launched
-                        or attempt > step.get("retries", 0)):
+                        or attempt - await _settled_sync(self._infra_waits, step["id"])
+                        > step.get("retries", 0)):
                     raise
             tried[step["id"]] = attempt
             attempt += 1
@@ -3264,6 +3354,17 @@ class FlowRunner:
         if stop is not None:
             raise stop
         return receipt
+
+    def _infra_waits(self, step_id: str) -> int:
+        """The step's attempts that stopped for an infrastructure wait (#1051): they
+        never count against its ``retries``. Always 0 with the wait off."""
+        from garuda.flows import infra_wait
+
+        if not infra_wait.enabled(self.flow):
+            return 0
+        return sum(1 for r in receipts(self.store, self.flow_session)
+                   if r.get("step") == step_id
+                   and (r.get("stop") or {}).get("code") == INFRA_WAIT_STOP)
 
     async def _turn_spec(self, step: dict, plan, attempt: int, long, done: list[dict],
                          prompt_extra=None) -> dict | None:
@@ -3702,12 +3803,13 @@ class FlowRunner:
             # unchecked launches alike; the stop code is unchanged (#749).
             cause = await _settled_sync(self._step_cause, outcome)
             paused = outcome.quota_wait or self._limit_pause(plan, cause)
+            failed = _failed(f"step {step['id']}", outcome, cause,
+                             no_edits=self._read_only(step, role))
             stop = (None if paused
                     else _liveness_stop(f"step {step['id']}", outcome, limits, step["id"], cause,
-                                        self._resume_hint())) \
-                or FlowStopped("flow.quota_wait" if paused else "flow.step_failed",
-                               _failed(f"step {step['id']}", outcome, cause,
-                                       no_edits=self._read_only(step, role)),
+                                        self._resume_hint())
+                    or await _settled_sync(self._infra_stop, step["id"], failed, cause)) \
+                or FlowStopped("flow.quota_wait" if paused else "flow.step_failed", failed,
                                step=step["id"], cause=cause)
         if stop is None:
             try:

@@ -6,8 +6,7 @@ workers) as its own session, takes typed artifacts from earlier steps and
 produces its own. Steps run in order,
 in one workspace that nothing else can edit while the flow runs.
 
-Write your own flow when the four packaged flows (`plan-only`, `pair`,
-`plan-build-review`, `research`) do not fit: you want a different sequence, extra
+Write your own flow when the [packaged flows](starters.md#packaged-flows) do not fit: you want a different sequence, extra
 reviewers, a step's own instructions, retries, limits or a worktree.
 
 ## Quick example
@@ -342,6 +341,10 @@ flows:
 While `approvals.signoff_steps` is off, a flow with a `signoff` step is refused
 when the configuration loads (`config.signoff_disabled`). A project
 `garuda.yaml` may turn it off but never on (`config.project_widening`).
+The packaged [`gated-build`](starters.md#gated-build) flow has a sign-off
+step; while the setting is off it does not make your file invalid, and
+`garuda flow run gated-build` refuses before any session starts
+(`flow.signoff_disabled`).
 
 ```console
 $ garuda flow run gated -t "Add a --json flag to the export command"
@@ -420,7 +423,10 @@ failed (`flow.step_failed`), gave no required artifact
 attempt has its own number and receipt, and a retried attempt's prompt says an
 earlier attempt failed and its edits may already be in the workspace.
 Refusals, `flow.no_edits_changed`, interruptions, `flow.quota_wait` and
-limit stops are never retried.
+limit stops are never retried. With `infra_wait: true` on the flow, an attempt
+that stopped with `flow.infra_wait` (a network, provider or harness-crash
+failure, see [Infrastructure failures](recovery.md#infrastructure-failures-network-provider-harness-exit))
+does not count against `retries`.
 
 `retries` is refused on a parallel group, a reviewed step (use
 `review.max_rounds`) and the terminal reviewer of a reviewed flow. A checked
@@ -469,7 +475,10 @@ one of the stops `retries` would retry: `flow.step_failed`,
 `flow.output_missing`, `flow.artifact_malformed`, `flow.artifact_too_large`.
 A stop routes only from an attempt that launched and settled with a receipt.
 Refusals, `flow.no_edits_changed`, interruptions, quota waits and limit stops
-never route; they stop the flow as before. `flow.step_failed` means the step's
+never route; they stop the flow as before. So does `flow.infra_wait` in a flow
+with `infra_wait: true`: a step's network, provider or harness failure waits
+like any step's, takes no hop, and the wait or `garuda flow resume` runs the
+same step again as its next attempt. `flow.step_failed` means the step's
 session itself did not complete (for example the harness exited with an
 error); an agent that ends its turn normally is `done` even when it writes
 that the tests failed, and `flow.output_missing` means it did not end with a
@@ -620,6 +629,15 @@ flow with a check step cannot run checked at all (`flow.branching_unsupported`).
   checkpoint labels the change as the check's.
 - *Reviewed flows.* A flow with a reviewed step cannot have a check step yet
   (refused when the configuration loads).
+- *Sign-off steps.* A check step makes the flow a branching flow, so a flow
+  with a check step and a `signoff` step is refused when the configuration
+  loads (`config.branching_signoff_unsupported`), even if no step routes.
+- *Infrastructure waits.* With `infra_wait: true` on the flow, a check step's
+  own stops never become `flow.infra_wait`: its command is yours, so a timeout
+  or a command that cannot start stops as in the table above. An agent step
+  that `check.failed` routed to waits on a network, provider or harness error
+  like any step; the wait never routes and takes no hop, and the resume runs
+  that step again, still told which check failed.
 - *Trust.* The command comes only from the flow definition. In a project
   `garuda.yaml`, a flow with a check step needs trust like `checks:` do: until
   you run `garuda config trust`, the whole flow is withheld and reported

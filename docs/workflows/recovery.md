@@ -160,6 +160,138 @@ garuda recovery status
 garuda recovery cancel FLOW_ID
 ```
 
+### Keep the harness version a flow started with
+
+A global `npm` upgrade during a long pause changes the harness a resumed step
+launches. For Codex, quota recovery then refuses (`quota account or CLI
+version changed since admission`). With `harnesses.managed_versions` on in
+`~/.agent/settings.yaml` (see the
+[configuration reference](../reference/configuration.md#harnessesmanaged_versions-in-settingsyaml)),
+Garuda can install harness versions side by side and keep the one each flow
+started with until that flow ends:
+
+```yaml
+# ~/.agent/settings.yaml
+harnesses:
+  managed_versions: true
+```
+
+```bash
+garuda runtime install claude 0.110.1        # @agentclientprotocol/claude-agent-acp
+garuda runtime install codex 2.9.0           # @agentclientprotocol/codex-acp
+garuda runtime install codex-cli 0.163.0     # @openai/codex, for Codex quota recovery
+garuda recovery enable                       # records the pinned Codex CLI
+garuda doctor                                # which copy each harness launches
+garuda flow show FLOW_ID                     # harness claude: 0.110.1 at ... (managed)
+```
+
+- `runtime install ID VERSION` runs `npm install --prefix` into
+  `~/.agent/harnesses/ID/VERSION/` and pins that version. Use an exact
+  version. For a harness Garuda knows no package for, add `--package NAME`.
+  Garuda does not touch your login; the harness keeps using your own CLI login.
+- A new flow records the pinned copies (path and version) when it starts and
+  holds them. Every step of that flow, including a resume after a usage-limit
+  pause, runs those copies, even after you install a newer version. Only new
+  flows get the new pin.
+- A version is removed only when nothing needs it: it is not pinned, no
+  running, stopped or paused flow holds it, and quota recovery does not record
+  it. A hold ends when its flow completes or its session is deleted.
+- If an admitted copy is gone (removed by hand), the step refuses and names
+  the version to reinstall. It never falls back to another copy.
+- A harness with no pin keeps today's lookup: the first copy on `PATH`.
+  `flow show` lists the path and version an in-process step launched; a step
+  run by an owned worker (checked and dashboard flows) is not listed.
+- `garuda doctor` warns with `harness.path_differs_from_pin` when the copy on
+  `PATH` reports another version than the pin, and notes `harness.unpinned`
+  for a harness without a pin.
+
+Design: the pin is the store's `current` file; a flow's admission is the
+`harness_admission` record in its session plus a hold file under
+`~/.agent/harnesses/holds/`. Launch resolution reads the admission first, then
+the pin, then `PATH`. The Codex quota check on resume is unchanged; it passes
+because the recorded Codex CLI path is a versioned copy that an upgrade does
+not rewrite.
+
+Not in this version:
+
+- No `runtime versions`, `runtime use` or manual prune command; `install` sets
+  the pin and pruning is automatic.
+- No automatic install or upgrade.
+- Docker-confined (`no-edits`) steps are unchanged; the image owns its
+  adapter version.
+- A dashboard flow's owned fallback probe chooses its harness without the
+  admission. Plain owned steps use it.
+- `garuda run --runtime ID`, chat and handoff use the current pin but take no hold.
+- A stopped flow you never resume keeps its hold until its session is deleted.
+- Running `garuda recovery enable` again after installing a newer `codex-cli`
+  records the new copy, and paused Codex flows then refuse as before.
+
+## Infrastructure failures (network, provider, harness exit)
+
+Off by default. Turn it on per flow in `garuda.yaml`:
+
+```yaml
+flows:
+  overnight:
+    infra_wait: true
+    steps:
+      - {id: build, role: coder, retries: 1}
+```
+
+A step whose harness session failed because the harness exited mid-turn, or
+because its agent error names an overload, a 5xx or a dropped connection
+(`connection reset`, `socket hang up`, `network error`, ...), then stops with
+the resumable `flow.infra_wait` instead of `flow.step_failed`. The rule is
+the one long steps already use between their turns. It covers plain steps,
+a reviewed step and its reviewer (the reviewer runs again on the same
+candidate, in the same round), a parallel group when every member that failed
+failed this way (one wait for the group, not one failure per member), and a
+delegate step's lead, its citer, or a round where every worker failed this way.
+
+The `garuda flow run` or `garuda flow resume` process (and the SDK's
+`start`/`resume`) waits, then continues the flow exactly as `garuda flow
+resume` does, with the next attempt of the same step. While it waits it prints:
+
+```text
+[garuda] build (attempt 1): infrastructure failure; this process waits 30s (wait 1) and then runs the step again. If it stops, `garuda flow resume FLOW_ID` continues it.
+```
+
+- **Bounded.** The waits are 30 s, 2 min, 5 min, 10 min, then 15 min each,
+  and one step's run of such failures waits at most 1 hour in total. Past
+  that the flow stops with `flow.infra_wait` marked `capped`, whose message
+  says the wait budget is used; `garuda flow resume FLOW_ID` runs the step
+  again with a fresh budget.
+- **Not a retry.** An attempt that stopped with `flow.infra_wait` does not
+  use up the step's `retries`.
+- **Unclear is a failure.** A usage limit, a deadline or silence stop, a
+  refusal, a guard stop, an agent error that names none of the above, or a
+  group or round where any failed member failed otherwise keeps today's
+  stop. Quarantine rules are unchanged: an attempt whose process tree was
+  not proved gone is never replayed.
+- **Checked flows** (`--check`) wait only on a settled stop: the attempt's
+  worker and every descendant proved closed and the resume checkpoint taken
+  (Linux), as for usage limits. The continuation runs under the original
+  checks.
+- **One writer.** The flow is stopped and its workspace lease released while
+  it waits; `garuda flow resume` refuses with `flow.infra_wait` while the
+  waiting process is alive. If you change the workspace meanwhile, the next
+  attempt starts from what is there.
+- **Killed while waiting**, the flow keeps its settled `flow.infra_wait` stop;
+  `garuda flow resume FLOW_ID` runs the step at once.
+- `garuda flow show`, the dashboard and [notifications](run-watch-resume.md#get-told-when-a-flow-stops-or-waits)
+  show the stop as a pause (kind `infra`).
+
+Not in this version:
+
+- The schedule and the cap are fixed; there is no setting for them.
+- A dashboard-started or queued (`--bg`) flow gets the resumable stop and its
+  Resume, but no process waits for it.
+- Quota recovery's scheduled job does not continue an unchecked flow whose
+  waiting process died; run `garuda flow resume`.
+- There is no global default; the key is set per flow.
+- No failure breaker across different flows.
+- A parallel group runs again in full, also the members that succeeded.
+
 ## Dashboard-started flows
 
 A flow started from the dashboard is resumed only through the dashboard's own

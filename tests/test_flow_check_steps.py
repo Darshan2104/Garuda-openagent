@@ -714,3 +714,72 @@ def test_a_short_output_is_kept_whole_and_redacted(tmp_path):
     text, truncated, size = check_step._read_tail(path)
     assert not truncated and size == path.stat().st_size
     assert "line one" in text and SECRET not in text and "[REDACTED" in text
+
+
+# --- merge with #1051 infra wait and #1053 sign-off ---------------------------------
+
+
+def test_a_flow_with_a_check_step_and_a_signoff_step_is_refused_at_load():
+    """A check step makes a branching flow, and branching refuses sign-off steps (#1053 x
+    #1054): a route could skip the sign-off or re-run the step it approved. Even an
+    unrouted check step is refused next to a sign-off; the code is #1054's."""
+    plan = {"id": "plan", "role": "coder", "outputs": ["plan"]}
+    gate = {"id": "approve", "signoff": {"artifact": "plan"}}
+    check = {"id": "test", "check": {"run": "x"}}
+    with pytest.raises(gy.GarudaConfigError) as refused:
+        gy.parse(_config(plan, gate, BUILD, check))
+    assert refused.value.code == branching.SIGNOFF_UNSUPPORTED_CODE
+    assert refused.value.path == "flows.fix-until-green.steps[1].signoff"
+    assert "on_result or check steps" in str(refused.value)
+    gy.parse(_config(plan, gate, BUILD))
+
+
+async def test_a_check_step_never_waits_for_infrastructure(repo, checks_on):
+    """With ``infra_wait: true`` (#1051) a check step's own stops are not infrastructure:
+    its command is the user's, so a command that cannot start stops with
+    ``flow.check_unavailable`` exactly as with the wait off, and never waits."""
+    config = _config(BUILD, {**_test("x"), "check": {"run": ["/nonexistent/garuda-check"]}}, FIX)
+    config["flows"]["fix-until-green"]["infra_wait"] = True
+    fake = Fake(repo, {"build": _patch, "fix": _patch})
+    result = await _runner(repo, fake, flow="fix-until-green", config=config).run()
+    assert result.stopped.code == check_step.UNAVAILABLE_STOP, result.stopped
+    row = next(r for r in result.receipts if r["step"] == "test")
+    assert "wait" not in row["stop"], row["stop"]
+    assert _branch(result.flow_session)["next"] == {"step": "test", "attempt": 2}
+
+
+async def test_an_infrastructure_failure_in_a_step_a_failed_check_routed_to_waits(
+        tmp_path, checks_on):
+    """A fix step routed to by ``check.failed`` that fails on a provider error stops with
+    the resumable ``flow.infra_wait`` (#1051): never a route result, no hop. A resume runs
+    the fix step again, still told which check failed, and the check then passes."""
+    repo = _new_repo(tmp_path)
+    config = _config(BUILD, _test(_script(tmp_path, "check.py", UNTIL_FIXED)), FIX)
+    config["flows"]["fix-until-green"]["infra_wait"] = True
+
+    async def overloaded(launch):
+        return StepResult(str(uuid.uuid4()), False, "", error="agent error: 529 overloaded",
+                          error_code="AcpRemoteError")
+
+    fake = Fake(repo, {"build": _patch, "fix": overloaded})
+    result = await _runner(repo, fake, flow="fix-until-green", config=config).run()
+    assert result.stopped.code == engine.INFRA_WAIT_STOP, result.stopped
+    assert result.stopped.step == "fix"
+    assert _rows(result) == [
+        ("build", 1, "done", None, None), ("test", 1, "done", "check.failed", None),
+        ("fix", 1, "stopped", None, engine.INFRA_WAIT_STOP)]
+    state = _branch(result.flow_session)
+    assert state["hops"] == {"test": 1}
+    assert state["path"][-1] == {"step": "fix", "attempt": 1, "result": engine.INFRA_WAIT_STOP,
+                                 "to": None, "stop": engine.INFRA_WAIT_STOP}
+    assert state["next"] == {"step": "fix", "attempt": 2}
+
+    fake = Fake(repo, {"fix": _fixer(repo)})
+    resumed = await _runner(repo, fake, flow="fix-until-green", config=config,
+                            flow_session=result.flow_session).run(resume=True)
+    assert resumed.completed, resumed.stopped
+    assert _launched(fake) == [("fix", 2)]
+    assert "the check step test (attempt 1) gave check.failed" in fake.launches[0].prompt
+    state = _branch(result.flow_session)
+    assert state["hops"] == {"test": 1, "fix": 1}
+    assert state["path"][-1]["result"] == branching.CHECK_PASSED
