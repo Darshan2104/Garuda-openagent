@@ -561,6 +561,9 @@ class LocalEditingWorkers:
                        "code": getattr(exc, "code", "integration.failed"), "message": str(exc)}
             if isinstance(exc, RebaseRefused):
                 outcome["rebase"] = {"reason": exc.reason}
+            if isinstance(getattr(exc, "check", None), dict):
+                # Why the check failed: exit code and redacted, bounded output tail.
+                outcome["check"] = exc.check
             if owns_integration and worker is not None:
                 self._record(worker, outcome["state"], integration=outcome)
             return outcome

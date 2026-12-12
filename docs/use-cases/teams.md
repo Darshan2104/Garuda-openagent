@@ -721,7 +721,12 @@ calls omit the flag. Children cannot receive this integration tool.
 
 Checks run in Docker against the exact candidate mounted read-only without
 network or host home. Missing checks, Docker or a passing check refuse
-integration. The captured parent files, staged index and HEAD must still match admission;
+integration. A failed check's refusal carries `check`: its exit code (or
+`timed_out`) and its output tail, redacted and at most 2000 characters, in the
+integration result, the `editing_worker` event and the worker's receipt. The
+candidate is written for the check under the global worktrees directory
+(`worktrees/.checks`), not the system temporary directory, so a Docker VM that
+shares only your home directory (Colima on macOS) can mount it. The captured parent files, staged index and HEAD must still match admission;
 even nonconflicting parent edits make a sibling candidate stale. Integration
 applies the patch without merging, staging, or moving refs. Existing parent dirt
 is part of the child's base.

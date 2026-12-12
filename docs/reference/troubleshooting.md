@@ -328,7 +328,23 @@ the fix. If you only have a code, search this page for it, or jump to
     `-p no:cacheprovider` stops pytest from trying to write its cache to the
     read-only mount. Below the error, `garuda sessions merge` prints the failed
     check's exit code (or that it timed out) and the last 2000 characters of
-    its output, with secrets redacted. Other codes: `integration.no_confined_checker` (Docker
+    its output, with secrets redacted. An editing worker's integration result,
+    `editing_worker` event and receipt carry the same as `check`.
+
+    If every check fails as though the project were missing (`No module named
+    ...`, `ls /src` empty), Docker cannot see the checked tree. Garuda writes
+    it under its home (`<home>/worktrees/.checks`, under your home directory by default), not
+    the system temporary directory, because a Docker VM such as Colima on macOS
+    shares only your home directory. If your Garuda home
+    (`GARUDA_GLOBAL_SETTINGS`) is outside the paths your Docker VM shares,
+    move it or add a mount for it.
+
+    Garuda removes each check tree when the check ends. One left by a killed
+    process stays as a dot-named directory under `<home>/worktrees/.checks`;
+    nothing sweeps it. When no merge or integration is running, you can delete
+    those directories.
+
+    Other codes: `integration.no_confined_checker` (Docker
     isn't available; a host check is never used instead), and a merge conflict
     refuses before any check runs.
 
@@ -1213,7 +1229,8 @@ These come from the dashboard's owned flow gateway (start, preview or Resume but
 | `integration.no_destination` | No branch to merge into: `HEAD` is detached, the `--into` name is not a branch name, or that branch does not exist. | Pass `--into BRANCH` with an existing branch. |
 | `integration.conflicts` | The session's work conflicts with the destination branch (the message lists files), or an editing worker's patch does not apply cleanly. Nothing was checked or published. | Resolve the conflict in the worktree or the destination branch, then merge again. |
 | `integration.preview_failed` | Git's `merge-tree` preview of the merge failed; the message is Git's error. | Check the repository with Git (Git 2.38 or later has `merge-tree --write-tree`), then merge again. |
-| `integration.check_failed` | A merge check failed in its Docker container (no network, read-only, non-root). `garuda sessions merge` prints its exit code and its redacted, bounded output tail; the command is shown redacted too. | Fix the code, or build an image with your test tools and pass `--image`. |
+| `integration.check_failed` | A merge or editing-worker integration check failed in its Docker container (no network, read-only, non-root). `garuda sessions merge` prints its exit code and its redacted, bounded output tail; an editing worker's result, event and receipt carry them as `check`. The command is shown redacted too. | Fix the code, or build an image with your test tools and pass `--image`. If the tree looks empty in the container, make sure Docker can mount your Garuda home (`<home>/worktrees/.checks`). |
+| `integration.check_dir_unavailable` | The directory a merge or editing-worker check tree is written to, `<home>/worktrees/.checks`, could not be created privately (for example it is a symlink or not writable). Nothing was checked or published. | Fix or remove that path, then merge or integrate again. |
 | `integration.no_confined_checker` | Docker is not available, so merge checks cannot run; a host check is never used instead. | Start Docker (`docker info`), then merge again. |
 | `integration.no_trusted_check` | `garuda sessions merge` was run without `--check`, or editing-worker integration (SDK) has no checks or image configured. A merge never publishes unchecked work. | Pass at least one `--check COMMAND` to `sessions merge` (configure `checks` and `image` for editing workers). |
 | `integration.check_changed_tree` | A merge or integration check changed the tree it was checking. | Make the check write outside the source tree, then merge again. |

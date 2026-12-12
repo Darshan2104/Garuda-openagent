@@ -173,7 +173,10 @@ async def test_changed_or_unverified_candidates_never_apply(editing, monkeypatch
         if change == "authority":
             ownership = workers.parent_guard.snapshot_ownership()["lease"]
             workers.parent_guard.leases.release(repo, runner.events.session_id, epoch=ownership["epoch"])
-        return {"passed": change != "check-fails", "exit_code": 1 if change == "check-fails" else 0}
+        if change == "check-fails":
+            return {"command": "x", "passed": False, "exit_code": 1,
+                    "output_tail": "ModuleNotFoundError: No module named 'pkg'"}
+        return {"passed": True, "exit_code": 0}
 
     monkeypatch.setattr("garuda.workspace.worktrees._run_check", check)
     outcome = await _integrate(runner, workers, receipt)
@@ -188,6 +191,15 @@ async def test_changed_or_unverified_candidates_never_apply(editing, monkeypatch
         "authority": "integration.failed",
     }
     assert outcome["code"] == expected[change]
+    if change == "check-fails":
+        # Why the check failed reaches the caller, the receipt and the event (#1160).
+        tail = "ModuleNotFoundError: No module named 'pkg'"
+        assert outcome["check"]["output_tail"] == tail
+        assert outcome["check"]["exit_code"] == 1
+        stored = json.loads((Path(receipt["workspace"]).parent / "receipt.json").read_text())
+        assert stored["integration"]["check"]["output_tail"] == tail
+        events = [e["payload"] for e in runner.events.get_all() if e["type"] == "editing_worker"]
+        assert events[-1]["integration"]["check"]["output_tail"] == tail
 
 
 async def test_siblings_share_budget_and_stale_sibling_cannot_overwrite_winner(editing, monkeypatch):
@@ -2225,6 +2237,35 @@ async def test_fanout_integration_tool_refusal_preserves_ready_candidate(editing
         assert entry["candidate_id"] in asks[0] and entry["provenance_digest"] in asks[0]
     else:
         assert asks == []
+
+
+@pytest.mark.parametrize("budget", [16_000, 1_500])
+async def test_fanout_failing_check_reports_its_tail_within_budget(editing, monkeypatch, budget):  # #1160
+    from garuda.core.editing_fanout import _size, run_fanout
+
+    runner, workers, repo = _concurrent_workers(editing, TaskScriptModel())
+    tail = "ModuleNotFoundError: No module named 'pkg'\n" + "x" * 1_800
+    monkeypatch.setattr("garuda.workspace.worktrees._run_check", lambda *a: {
+        "command": "pytest -q", "passed": False, "exit_code": 1, "output_tail": tail,
+    })
+    payload, error = await run_fanout(
+        runner, {"tasks": [{"profile": "editor", "task": "alpha"}], "integrate": "in_order"},
+        env=runner.env, session_id=runner.events.session_id,
+        permissions=runner.parent_permissions, output_budget=budget,
+    )
+    entry, = payload["workers"]
+    assert error and entry["outcome"] == "integration_refused"
+    assert entry["integration"]["code"] == "integration.check_failed"
+    assert _size(payload) <= budget
+    if budget == 16_000:
+        assert entry["integration"]["check"]["output_tail"] == tail
+        assert entry["integration"]["check"]["exit_code"] == 1
+    else:
+        # Over budget, the check is dropped with the message; the receipt keeps it.
+        assert "check" not in entry["integration"]
+        saved = json.loads(next(workers.root.glob("worker-*/receipt.json")).read_text())
+        assert saved["integration"]["check"]["output_tail"] == tail
+    assert not (repo / "a.txt").exists()
 
 
 async def test_model_fanout_runs_workers_concurrently_and_returns_ordered_receipts(editing):
