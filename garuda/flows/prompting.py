@@ -379,7 +379,8 @@ def assemble(*, task: str, flow: str, step: dict, role: str, inputs, read_only: 
                     render_diff(ref.producer_step, added.diff, marker,
                                 moved_on=added.moved_on))
         _add_requirements(add, inputs, attached)
-        rules = art.instructions(step.get("outputs", []), ledger="parallel" in step)
+        rules = art.instructions(step.get("outputs", []), ledger="parallel" in step,
+                                 plan=any(ref.type == "plan" for ref, _ in inputs))
         if rules:
             add(("output_instructions",), "", rules)
     if isinstance(extra, Findings):

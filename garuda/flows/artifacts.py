@@ -120,6 +120,13 @@ FINDINGS_LEDGER = ("Start the findings block with `requirements:` and one line p
                    "evidence`, then your findings. Take the requirements from the task text "
                    "yourself and check each against the workspace; one you could not check is "
                    "unverified, not met. Garuda combines every reviewer's ledger into one table.")
+#: A parallel group member that reads a plan (#1174): its ledger uses the plan's
+#: ids, so every member's R1 is the same requirement and the table can join them.
+PLAN_IDS_LEDGER = ("Number your requirements ledger with the plan's requirement ids exactly "
+                   "(its R1, R2, ...), one line for each of them, so every reviewer's R1 is the "
+                   "same requirement. Still check each against the task text and the workspace "
+                   "yourself. A requirement the task states that the plan does not number gets "
+                   "an id after the plan's last one; Garuda lists it apart.")
 #: An opening (group 1: its attributes) or closing envelope tag.
 _TAG = re.compile(r"<garuda-artifact(\s[^<>]*)?>|</garuda-artifact\s*>")
 _TYPE = re.compile(r'\btype\s*=\s*"([a-z]+)"')
@@ -193,9 +200,10 @@ def extract(output: str, *, types: tuple[str, ...] = ARTIFACTS) -> dict[str, str
     return found
 
 
-def instructions(outputs: list[str], *, ledger: bool = False) -> str:
+def instructions(outputs: list[str], *, ledger: bool = False, plan: bool = False) -> str:
     """The output instructions for ``outputs``; ``ledger``: a parallel group
-    member's, whose ``findings`` start with a requirements ledger (#1174)."""
+    member's, whose ``findings`` start with a requirements ledger (#1174), numbered
+    with the plan's ids when it reads a ``plan``."""
     if not outputs:
         return ""
     lines = ["End your answer with one block per output, exactly like this:"]
@@ -216,6 +224,8 @@ def instructions(outputs: list[str], *, ledger: bool = False) -> str:
         lines.append(FORMAT)
     elif ledger and "findings" in outputs:
         lines.append(FINDINGS_LEDGER)
+    if ledger and plan and ("review" in outputs or "findings" in outputs):
+        lines.append(PLAN_IDS_LEDGER)
     return "\n".join(lines)
 
 

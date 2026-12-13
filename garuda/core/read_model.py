@@ -233,7 +233,7 @@ def _attempt(receipt: dict) -> dict:
 
 
 def _requirements(receipt: dict) -> dict:
-    if not isinstance(receipt.get("requirements"), dict):
+    if not isinstance(receipt.get("requirements"), dict) and not receipt.get("requirements_gate"):
         return {}
     from garuda.flows.requirements import attempt_view
 

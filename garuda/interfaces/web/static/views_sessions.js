@@ -690,8 +690,10 @@ function attemptHtml(attempt, flowPause, link, replacedBy, ranAs) {
 }
 
 /* A parallel group's combined requirements table (#1174), as Garuda built it from the
- * reviewers' ledgers: each requirement, each reviewer's status and the strictest one.
- * Nothing when the group has none. Every value is escaped: the records are data. */
+ * reviewers' ledgers: each requirement, each reviewer's status (with its own requirement
+ * text) and the strictest one. Its basis says whether the ids are the plan's (shared) or
+ * chosen by each reviewer (the same id may name different requirements). Nothing when the
+ * group has none. Every value is escaped: the records are data. */
 var REQUIREMENT_CLASS = { met: "chip-on", unverified: "chip-off", missing: "chip-off" };
 
 function requirementClass(status) {
@@ -703,22 +705,37 @@ function requirementsHtml(table) {
   if (table.verified === false) {
     return '<div class="stat-sub requirements">requirements: the recorded table does not match its digest; not shown</div>';
   }
+  var gate = table.gate ? " " + chip("gate", table.gate, table.gate === "passed" ? "chip-on" : (table.gate === "stopped" ? "chip-bad" : "chip-off")) +
+    (table.gate_reason ? ' <span class="stat-sub">' + esc(table.gate_reason) + "</span>" : "") : "";
+  if (table.ledgers === false) {
+    return '<div class="stat-sub requirements">requirements: no ledger' + gate + "</div>";
+  }
   var counts = table.counts || {};
   var reviewers = Array.isArray(table.reviewers) ? table.reviewers : [];
-  var head = '<div class="stat-sub requirements">requirements (strictest wins): ' +
-    esc(counts.met || 0) + " met, " + esc(counts.unmet || 0) + " unmet, " + esc(counts.unverified || 0) + " unverified" +
-    (table.gate ? " " + chip("gate", table.gate, table.gate === "passed" ? "chip-on" : "chip-bad") : "") + "</div>";
-  if (!table.rows.length) return head;
+  var basis = table.basis === "plan"
+    ? "ids from the plan"
+    : "ids chosen independently by each reviewer: the same id may name different requirements";
+  var head = '<div class="stat-sub requirements" data-basis="' + esc(table.basis || "independent") + '">requirements (strictest wins; ' + esc(basis) + "): " +
+    esc(counts.met || 0) + " met, " + esc(counts.unmet || 0) + " unmet, " + esc(counts.unverified || 0) + " unverified" + gate + "</div>";
+  var unknown = Array.isArray(table.unknown) && table.unknown.length
+    ? '<div class="stat-sub requirements-unknown">not in the plan, not combined: ' + table.unknown.map(function (u) {
+        return esc(u.role) + " " + esc(u.id) + " " + esc(u.status) + (u.text ? " (" + esc(u.text) + ")" : "");
+      }).join("; ") + "</div>"
+    : "";
+  if (!table.rows.length) return head + unknown;
   var rows = table.rows.map(function (row) {
     var statuses = row.statuses || {};
+    var texts = row.texts || {};
     return '<tr data-requirement="' + esc(row.id) + '"' + (row.agree ? "" : ' data-disagree="true"') + "><td>" + esc(row.id) + "</td><td>" +
       chip("combined", row.combined, requirementClass(row.combined)) + "</td>" +
-      reviewers.map(function (role) { return "<td>" + esc(statuses[role] || "missing") + "</td>"; }).join("") +
+      reviewers.map(function (role) {
+        return "<td>" + esc(statuses[role] || "missing") + (texts[role] ? ' <span class="stat-sub">' + esc(texts[role]) + "</span>" : "") + "</td>";
+      }).join("") +
       "<td>" + (row.agree ? "" : "disagree") + "</td></tr>";
   }).join("");
   return head + '<table class="requirements-table"><thead><tr><th>id</th><th>combined</th>' +
     reviewers.map(function (role) { return "<th>" + esc(role) + "</th>"; }).join("") +
-    "<th></th></tr></thead><tbody>" + rows + "</tbody></table>";
+    "<th></th></tr></thead><tbody>" + rows + "</tbody></table>" + unknown;
 }
 
 /* A delegate step's attempt (#1001), as its receipt recorded it: the lead and worker roles,

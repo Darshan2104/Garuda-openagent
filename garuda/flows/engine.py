@@ -2711,7 +2711,7 @@ class FlowRunner:
                 shared) or stop
         if stop is None:
             # The members' ledgers, combined by Garuda, and the opt-in gate (#1174).
-            stop = self._group_requirements(step, receipt, version)
+            stop = self._group_requirements(step, receipt, version, inputs)
         if stop is None:
             receipt["outputs"] = [o for m in receipt["members"] for o in m["outputs"]]
         receipt["workspace_version_after"] = await self._version_for_flow()
@@ -2738,20 +2738,30 @@ class FlowRunner:
             raise stop
         return receipt
 
-    def _group_requirements(self, step: dict, receipt: dict,
-                            version: str | None) -> FlowStopped | None:
+    def _group_requirements(self, step: dict, receipt: dict, version: str | None,
+                            inputs) -> FlowStopped | None:
         """The group's combined requirements table into ``receipt`` (#1174), and the
-        stop of its ``requirements_gate`` when one is on and a requirement is unmet.
+        result of its ``requirements_gate`` when one is on.
 
         Read from each member's stored (redacted) ``review`` or ``findings``
-        artifact (:mod:`garuda.flows.requirements`); a group whose members wrote no
-        ledger gets no table and its receipt is unchanged.
+        artifact (:mod:`garuda.flows.requirements`). The rows are the ids of the
+        ``plan`` the group reads, when it numbers its requirements; otherwise each
+        member chose its own ids and the table says so. A group whose members wrote
+        no ledger gets no table; without a gate its receipt is unchanged.
         """
         from garuda.flows import requirements as rq
 
         kinds = [kind for kind in rq.LEDGER_TYPES if kind in step.get("outputs", [])]
         if not kinds:
             return None
+        plans = [(ref, content) for ref, content in inputs if ref.type == "plan"]
+        plan = None
+        if plans:
+            ids: list[str] = []
+            for _, content in plans:
+                ids += [rid for rid in rq.plan_ids(content) if rid not in ids]
+            plan = {"sources": [{"step": ref.producer_step, "digest": ref.digest}
+                                for ref, _ in plans], "ids": ids}
         members = []
         for member in receipt["members"]:
             source, entries = None, None
@@ -2770,14 +2780,17 @@ class FlowRunner:
                     source, entries = ref, found
                     break
             members.append((member["role"], source, entries))
-        table = rq.combine(members)
-        if table is None:
-            return None
-        receipt["requirements"] = table
+        table = rq.combine(members, plan)
+        if table is not None:
+            receipt["requirements"] = table
         if not step.get("requirements_gate"):
             return None
-        receipt["requirements_gate"] = "stopped" if rq.unmet(table) else "passed"
-        if receipt["requirements_gate"] == "passed":
+        result, reason = rq.gate(table, plan)
+        receipt["requirements_gate"] = result
+        if reason is not None:
+            # The gate could not judge (no numbered plan, no ledger): said, never a stop.
+            receipt["requirements_gate_reason"] = reason
+        if result != "stopped":
             return None
         return FlowStopped(rq.GATE_STOP, rq.gate_message(step["id"], table, self.flow_session),
                            step=step["id"])
@@ -2802,9 +2815,12 @@ class FlowRunner:
                 continue
             table = group["requirements"]
             recorded = {o.get("digest") for o in group.get("outputs") or []}
+            read = {i.get("digest") for i in group.get("inputs") or []}
             if not rq.verify(table) or any(
                     s.get("digest") not in recorded for s in table.get("sources") or []
-                    if s.get("digest") is not None):
+                    if s.get("digest") is not None) or any(
+                    s.get("digest") not in read
+                    for s in (table.get("plan") or {}).get("sources") or []):
                 raise FlowStopped("flow.input_forged",
                                   f"the requirements table of step {group['step']} does not "
                                   "match its digest or its reviewers' artifacts")

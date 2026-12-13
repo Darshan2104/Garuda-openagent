@@ -144,12 +144,13 @@ workspace as it is, uncommitted changes included. See
 [Roles for the parallel flows](#roles-for-the-parallel-flows).
 
 Each reviewer starts its findings with a requirements ledger. Garuda combines
-the two into one table: each requirement, both reviewers' statuses and the
-strictest one (`unmet` over `unverified` over `met`). `garuda flow show`
-prints it, and the `lead` receives it as a fact beside the findings. To stop
-the flow when a requirement is unmet, copy the flow into your `garuda.yaml`
-and add `requirements_gate: true` to the `reviews` group (off by default;
-`flow.requirements_unmet`, then `garuda flow resume` reviews again). See
+the two into one table: each requirement, both reviewers' statuses and text,
+and the strictest status (`unmet` over `unverified` over `met`). `garuda flow
+show` prints it, and the `lead` receives it as a fact beside the findings.
+`dual-review` has no plan, so each reviewer numbers the requirements itself and
+the same id may name different requirements; the table says so. For shared
+ids, and for `requirements_gate`, which stops the flow on an unmet
+requirement, use a flow with a plan step before the group. See
 [Combined requirements](defining-flows.md#combined-requirements).
 
 ### `research`
@@ -339,6 +340,7 @@ itself is reviewed by `qa` and `second-reviewer`.
 Garuda combines the requirements ledgers of `qa` and `second-reviewer` into
 one table (see [Combined requirements](defining-flows.md#combined-requirements)),
 which `garuda flow show` prints and the `fix` step receives as a fact. The
+`audit` group reads the plan, so both use the plan's requirement ids. The
 `audit` group cannot take `requirements_gate`: it reviews the build's patch,
 which a resumed group would refuse as stale once you change the workspace.
 

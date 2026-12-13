@@ -452,8 +452,13 @@ def _step(value, path) -> dict:
         if gate and not set(out.get("outputs", [])) & {"review", "findings"}:
             _fail(f"{path}.requirements_gate", "the gate reads the members' requirement "
                   "ledgers, which only a review or findings output carries; add one to outputs")
-        bound = sorted({input_source(e)[0] for e in out.get("inputs", [])}
-                       & {"patch", "review", "findings"})
+        read = {input_source(e)[0] for e in out.get("inputs", [])}
+        if gate and "plan" not in read:
+            _fail(f"{path}.requirements_gate", "the gate needs the group to read a plan "
+                  "(inputs: [plan]) whose requirements are numbered R1, R2, ...: without one, "
+                  "each reviewer picks its own ids and the same id may name different "
+                  "requirements, so an unmet row could be a numbering mismatch")
+        bound = sorted(read & {"patch", "review", "findings"})
         if gate and bound:
             # artifacts.WORKSPACE_BOUND: after a fix, a resumed group would refuse them as stale.
             _fail(f"{path}.requirements_gate", f"a gated group reviews the workspace itself; it "

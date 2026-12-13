@@ -88,7 +88,7 @@ run as a [checked flow](checked-flows.md), because it has a parallel group and
 | `retries` | 0 to 10 extra attempts on failure ([Retries](#retries)) |
 | `on_result` | The step to run next for a result Garuda measured ([Branch on a step result](#branch-on-a-step-result)) |
 | `max_hops` | 1 to 10: how many times this step's routes may be taken ([Branch on a step result](#branch-on-a-step-result)) |
-| `requirements_gate` | A parallel group only. `true` stops the flow when the group's combined requirements table has an unmet requirement; off by default ([Combined requirements](#combined-requirements)) |
+| `requirements_gate` | A parallel group that reads a `plan` only. `true` stops the flow when a plan requirement is unmet in the group's combined requirements table; off by default ([Combined requirements](#combined-requirements)) |
 | `limits`, `long_run` | Deadlines, silence watchdog and a multi-turn loop ([Long-running steps](long-running-steps.md)) |
 
 A flow has 1 to 32 steps and may also set `description`, `isolation`, and
@@ -299,57 +299,83 @@ findings:
 ```
 
 After the group, Garuda reads each member's stored artifact and builds one
-table itself; no agent writes it. It has one row per requirement id any member
-listed, the status each member gave it, and a combined status by the strictest
-rule: `unmet` over `unverified` over `met`. A requirement a member did not
-list is `missing` for that member and counts as `unverified`. The table is
-kept in the group's receipt with the digest of every artifact it was read from
-and its own digest. `garuda flow show` prints it under the group:
+table itself; no agent writes it. A row joins the members' entries by
+requirement id, so what an id means matters:
+
+- **With a plan** (`basis: plan`). When the group reads a `plan` whose
+  `requirements:` section numbers R1, R2, ... (as every plan is asked to),
+  each member is told to number its ledger with the plan's ids. The rows are
+  exactly the plan's ids, in its order. An id a member gives that the plan does
+  not number is listed apart as an unknown id and never combined.
+- **Without one** (`basis: independent`). No plan, or a plan that numbers no
+  requirement: each member chose its own ids from the task, so reviewer A's R2
+  may be reviewer B's R3. The rows are every id any member listed, and
+  `flow show`, the dashboard and the fact all say the ids are independent.
+  Compare each reviewer's requirement text before trusting a row.
+
+For each row the table keeps the status each member gave it, that member's
+requirement text (cut to 80 characters), and a combined status by the
+strictest rule: `unmet` over `unverified` over `met`. A requirement a member
+did not list is `missing` for that member and counts as `unverified`. The table
+is kept in the group's receipt with the digest of every artifact it was read
+from (the plan's too) and its own digest. `garuda flow show` prints it under
+the group:
 
 ```text
   reviews (attempt 1): done; outputs: findings, findings; 4.2s
-    requirements (combined from 2 reviewers' ledgers, strictest wins): 1 met, 1 unmet, 1 unverified
-      R1  met         reviewer met, second-reviewer met
-      R2  unmet       reviewer unmet, second-reviewer met  (disagree)
-      R3  unverified  reviewer met, second-reviewer missing  (disagree)
+    requirements (combined from 2 reviewers' ledgers, strictest wins; ids from the plan (step plan)): 1 met, 1 unmet, 1 unverified
+      R1  met         reviewer met "the endpoint exists; curl returns 200", second-reviewer met "the endpoint exists; checked the route"
+      R2  unmet       reviewer unmet "errors are logged; nothing is logged on 500", second-reviewer met "errors are logged; logger.error in handler"  (disagree)
+      R3  unverified  reviewer met "docs updated; README section present", second-reviewer missing  (disagree)
+      unknown id: second-reviewer R9 unmet "rate limiting; not in the plan" (not in the plan; not combined)
 ```
 
 `garuda flow show --json` and `garuda flow export` carry it as the attempt's
-`requirements` (`reviewers`, `sources`, `rows`, `counts`, `digest`, `verified`
-and `gate`), and the dashboard draws it under the attempt. A later step that
-reads the group's `findings` or `review` (the `lead` of `dual-review`) gets the
-table as a `[garuda]` fact after the fenced artifacts: requirement ids,
-statuses and role names only, never the ledgers' text. A table that does not
-match its digest or its group's artifacts refuses that step
-(`flow.input_forged`). A group whose members wrote no ledger has no table, and
-nothing about it changes.
+`requirements` (`basis`, `plan`, `reviewers`, `sources`, `rows`, `unknown`,
+`counts`, `digest`, `verified`, `gate` and `gate_reason`), and the dashboard
+draws it under the attempt. A later step that reads the group's `findings` or
+`review` (the `lead` of `dual-review`) gets the table as a `[garuda]` fact after
+the fenced artifacts, with its basis: requirement ids, statuses and role names
+only, never the ledgers' text. A table that does not match its digest or its
+group's artifacts refuses that step (`flow.input_forged`). A group whose members
+wrote no ledger has no table, and nothing about it changes.
 
 **The gate.** `requirements_gate: true` on the group stops the flow right after
-it when a combined requirement is `unmet`, with `flow.requirements_unmet`; the
-message names each unmet requirement and every member's status. The stopped
-attempt keeps its table and its gate result (`passed` or `stopped`). Fix the
-workspace, then `garuda flow resume FLOW` runs the group again on a new
-snapshot; the next step only ever reads the new attempt's artifacts. A missing
-or `unverified` requirement does not stop the flow, and neither does a group
-without a ledger. The gate is off unless set:
+it when a plan requirement's combined status is `unmet`, with
+`flow.requirements_unmet`; the message names each one and every member's
+status. Off unless set. It needs shared ids, so it is refused when the
+configuration loads (`config.invalid`) unless the group reads a `plan`, and
+also on a step that is not a parallel group, on a group without a `review` or
+`findings` output, and on a group that reads a `patch`, `review` or `findings`
+from an earlier step (after you fix the workspace, a resumed group would refuse
+that input as stale, `flow.input_stale`).
+
+At run time the gate never stops on data it cannot judge: when the plan numbers
+no requirement, or no member wrote a ledger, it records `not_run` with the
+reason (`gate not_run (...)` in `flow show`) and the flow continues. An unknown
+id, a `missing` or an `unverified` requirement does not stop the flow either.
+The stopped attempt keeps its table and its gate result. Fix the workspace, then
+`garuda flow resume FLOW`: the group runs again on a new snapshot and reads the
+same plan (a plan describes the task, so it is not stale when the workspace
+changes), and the next step only reads the new attempt's artifacts.
+
+The packaged `dual-review` has no plan, so it cannot take the gate; add a plan
+step before the group in your own flow:
 
 ```yaml
 flows:
-  dual-review:   # a copy of the packaged flow, gated
+  planned-review:
     steps:
-      - {id: reviews, parallel: [reviewer, second-reviewer], outputs: [findings],
-         requirements_gate: true}
+      - {id: plan, role: planner, write_policy: no-edits, outputs: [plan]}
+      - {id: reviews, parallel: [reviewer, second-reviewer], inputs: [plan],
+         outputs: [findings], requirements_gate: true}
       - {id: merge, role: lead, write_policy: no-edits, inputs: [findings], outputs: [summary]}
 ```
 
 The gate is a key of the group, not of `review`, because `review` names the
-flow's last step reviewing a step, and a group cannot be reviewed. It is
-refused when the configuration loads (`config.invalid`) on a step that is not a
-parallel group, on a group without a `review` or `findings` output, and on a
-group that reads a `patch`, `review` or `findings` from an earlier step:
-after you fix the workspace, a resumed group would refuse that input as stale
-(`flow.input_stale`). So `team-build`'s `audit` group, which reviews the
-build's patch, cannot be gated; its fix step receives the table instead.
+flow's last step reviewing a step, and a group cannot be reviewed.
+`team-build`'s `audit` group reviews the build's patch, so it cannot be gated;
+its fix step receives the table instead.
 
 ## Delegate steps
 
