@@ -166,7 +166,8 @@ def surviving_descendants(owner: dict) -> list[int] | None:
     only when it, or a live ancestor of it below init, started before the
     owner; an orphan reparented to init has no such ancestor. (A non-dumpable
     orphan reparented to an older subreaper, such as ``systemd --user``, is
-    outside the scan.) ``None`` means the scan is impossible or inconclusive
+    outside the scan.) A process caught inside ``execve`` is read once its new
+    environment is in place (:func:`_start_environ`). ``None`` means the scan is impossible or inconclusive
     (no ``/proc``, no Linux owner identity, or an unexplained unreadable live
     process), so descendant cleanup stays unproved; :func:`descendant_scan`
     also says why.
@@ -210,8 +211,7 @@ def descendant_scan(owner: dict) -> tuple[list[int] | None, str | None]:
                 continue
             if _exited(pid, _linux_stat):
                 continue  # a zombie runs no code and cannot write (#731)
-            with open(f"/proc/{pid}/environ", "rb") as handle:
-                environ = handle.read()
+            environ = _start_environ(pid, _linux_stat)
         except (FileNotFoundError, ProcessLookupError):
             continue  # exited while scanning
         except OSError:
@@ -230,6 +230,52 @@ def descendant_scan(owner: dict) -> tuple[list[int] | None, str | None]:
                 found.append(pid)
                 break
     return sorted(found), None
+
+
+#: How long an empty ``/proc/<pid>/environ`` of a live process is re-read
+#: before it is believed (#1176).
+_EXEC_SETTLE_SEC = 2.0
+#: ``PF_KTHREAD`` in the flags field of ``/proc/<pid>/stat``.
+_PF_KTHREAD = 0x00200000
+
+
+def _start_environ(pid: int, stat) -> bytes:
+    """``/proc/<pid>/environ``, waiting out an ``execve`` still in progress (#1176).
+
+    Until ``execve`` has laid out the new image's stack, the kernel serves an
+    empty environment for it, so a descendant launched a moment ago reads as
+    one without the lineage token and a dead owner's lease or slot could be
+    reclaimed under it. (Before the new image is installed the process still
+    shows its parent's start-time environment, which carries the token
+    whenever that parent was launched with it.) A running user process almost
+    never has an empty environment, so an empty read is re-read until it is
+    not, the process has exited, or it is a kernel thread (which has none);
+    only after :data:`_EXEC_SETTLE_SEC` is an empty environment believed.
+    Errors reading the file propagate to the caller.
+    """
+    import time
+
+    deadline = time.monotonic() + _EXEC_SETTLE_SEC
+    delay = 0.001
+    while True:
+        with open(f"/proc/{pid}/environ", "rb") as handle:
+            environ = handle.read()
+        if environ or _without_environ(pid, stat) or time.monotonic() >= deadline:
+            return environ
+        time.sleep(delay)
+        delay = min(delay * 2, 0.05)
+
+
+def _without_environ(pid: int, stat) -> bool:
+    """Whether ``pid`` has no environment to wait for: it exited, or is a kernel thread."""
+    from garuda.runtime.recovery import RecoveryError
+
+    if _exited(pid, stat):
+        return True
+    try:
+        return bool(int(stat(pid)[7]) & _PF_KTHREAD)
+    except (RecoveryError, OSError, TypeError, ValueError, IndexError):
+        return False
 
 
 def _ps_start(fields: list[str]) -> int | None:
