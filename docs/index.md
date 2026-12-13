@@ -40,7 +40,8 @@ You can use either one alone, or both together.
 
 </div>
 
-[Quick start](overview/quickstart.md){ .md-button .md-button--primary }
+[What Garuda offers](overview/key-features.md){ .md-button .md-button--primary }
+[Quick start](overview/quickstart.md){ .md-button }
 [How Garuda works](guides/how-garuda-works.md){ .md-button }
 [Harness and workflows together](guides/harness-and-workflows.md){ .md-button }
 
@@ -52,7 +53,7 @@ You can use either one alone, or both together.
 | Control exactly what an agent may read, write and run | The harness | [Permissions](harness/permissions.md) |
 | Give an agent your project's rules, skills and extra tools | The harness | [Project instructions](harness/project-instructions.md), [Skills](harness/skills.md), [MCP servers](harness/mcp.md) |
 | Use the Claude Code or Codex subscription you already pay for | Workflows | [Connecting harnesses over ACP](guides/external-harnesses.md) |
-| Have one model plan, another build and a third review | Workflows | [Your first flow](workflows/first-flow.md) |
+| Have one model plan, another build and a third review | Workflows | [Your first flow](workflows/first-flow.md), [Packaged flows](workflows/starters.md#packaged-flows) |
 | Let a step run for hours and recover from limits and crashes | Workflows | [Long-running steps](workflows/long-running-steps.md), [Recovery](workflows/recovery.md) |
 | Run Garuda's own agent as one role inside a team | Both | [Harness and workflows together](guides/harness-and-workflows.md) |
 | Call Garuda from Python | SDK | [Python SDK](sdk/index.md) |
@@ -101,6 +102,7 @@ session you can inspect, resume or hand on.
 
 | Section | What it covers |
 |---|---|
+| [What Garuda offers](overview/key-features.md) | Every feature on one page, as cards that link to the details, and what is not supported yet |
 | [Harness](harness/index.md) | Running one agent: models, modes, permissions, tools, workspaces, `AGENTS.md`, agent definitions, skills, MCP, hooks, memory, sessions |
 | [Workflows](workflows/index.md) | Roles, connecting harnesses over ACP, defining flows, prompting, checked flows, long-running steps, recovery, starters |
 | [More features](features/index.md) | Web dashboard, scheduled recovery (cron), CI and scripts, recipes, HTTP and ACP servers, routing, usage, benchmarks |

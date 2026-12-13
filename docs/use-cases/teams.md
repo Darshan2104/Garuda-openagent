@@ -49,7 +49,10 @@ garuda config check --probe
   (the `research` flow has none and is not copied). With
   `harnesses.claude.confinement.image` set, rerun `garuda init` for confined
   `no-edits` roles. It shows the file and writes it only after you say yes.
-  Pass `--model HARNESS=ID` to fill in exact model IDs.
+  Pass `--model HARNESS=ID` to fill in exact model IDs, and `--flows NAME,...`
+  (or `--flows all`) to also propose the roles and opt-in settings those
+  packaged flows need, with independent reviewers
+  ([details](../workflows/roles.md#roles-and-opt-in-settings-for-packaged-flows)).
 - `garuda doctor` checks the configuration and, for each harness your roles
   use, that it is installed and logged in. Every problem comes with a fix. It
   exits `1` on an error, so you can use it in scripts.
@@ -182,7 +185,8 @@ The checked `plan-build-review` run adds the review and the check:
 {"flow_session": "a98619bc-89ab-4709-ab72-67bc224cb3d0", "state": "completed"}
 ```
 
-Ten flows ship with Garuda:
+Ten flows ship with Garuda. [Packaged flows](../workflows/starters.md#packaged-flows)
+has a diagram of each one and a table to help you pick:
 
 | Flow | Steps | Changes the workspace? |
 |---|---|---|
@@ -192,10 +196,10 @@ Ten flows ship with Garuda:
 | `research` | one delegate step: a lead delegates web research to parallel researchers, then a citer adds citations ([Research flows](../workflows/research-flows.md)) | No, by a guardrail, not confinement |
 | `scout-plan-build-review` | scout → planner → coder, reviewed by reviewer (who gets the plan and the patch) | Yes (the coder) |
 | `reviewed-plan` | scout → planner, reviewed by reviewer (who gets the notes and the plan) | No |
-| `dual-review` | reviewer and second-reviewer in parallel, then a lead merges their findings ([Parallel review flows](../workflows/starters.md#parallel-review-flows)) | No |
-| `team-build` | planner → coder → qa and second-reviewer in parallel → coder fixes, and reviewer reviews the fix once ([Parallel review flows](../workflows/starters.md#parallel-review-flows)) | Yes (the coder) |
+| `dual-review` | reviewer and second-reviewer in parallel, then a lead merges their findings ([diagram](../workflows/starters.md#dual-review)) | No |
+| `team-build` | planner → coder → qa and second-reviewer in parallel → coder fixes, and reviewer reviews the fix once ([diagram](../workflows/starters.md#team-build)) | Yes (the coder) |
 | `gated-build` | planner → your sign-off on the plan → coder, reviewed by reviewer (who gets the plan and the patch); needs `approvals.signoff_steps: true` ([Gated build](../workflows/starters.md#gated-build)) | Yes (the coder) |
-| `split-build-review` | a lead splits the task, up to three coders edit their own parts at the same time and Garuda combines their changes, reviewed by reviewer (up to two rounds); needs `approvals.parallel_edits: true` and a `lead` role, CLI only ([Split build and review](../workflows/starters.md#split-build-and-review)) | Yes (the coders) |
+| `split-build-review` | a lead splits the task, up to three coders edit their own parts at the same time and Garuda combines their changes, reviewed by reviewer (up to two rounds); needs `approvals.parallel_edits: true` and a `lead` role, CLI only ([Split build and review](../workflows/starters.md#split-build-review)) | Yes (the coders) |
 
 ```mermaid
 sequenceDiagram
