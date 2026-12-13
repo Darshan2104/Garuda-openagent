@@ -37,6 +37,7 @@ import datetime as _dt
 import json
 import logging
 import os
+import re
 import time
 import uuid
 from collections.abc import Awaitable, Callable
@@ -245,6 +246,43 @@ def _settled_refusal(receipt: dict) -> bool:
         return _unstarted_refusal(receipt)
     return isinstance(receipt.get("session_id"), str) and (
         refusal_code(stop.get("code")) or stop.get("code") in PARENT_REFUSALS)
+
+
+def _delegate_label_role(step: dict, label: str) -> str | None:
+    """The role a delegate session's label names (#1172): ``lead-<k>`` (and its
+    repair) the lead, ``r<k>-<task>`` a worker, ``citer`` (and its repair) the citer."""
+    spec = step.get("delegate") or {}
+    if re.fullmatch(r"lead-\d+(-repair)?", label):
+        return spec.get("lead")
+    if re.fullmatch(r"r\d+-.+", label):
+        return spec.get("worker")
+    if label in ("citer", "citer-repair"):
+        return spec.get("citer")
+    return None
+
+
+def _delegate_reused(history: dict, step_id: str, attempt: int, member: dict,
+                     depth: int = 0) -> bool:
+    """Whether a reused delegate member's session closed provably in the earlier
+    attempt it names (#1172): that receipt lists its closure under the same label
+    (or that label's repair session), or reused it in turn from a still earlier
+    attempt."""
+    earlier, session, label = member.get("reused_from"), member.get("session_id"), member["role"]
+    if (type(earlier) is not int or not 1 <= earlier < attempt or depth > 512
+            or not isinstance(session, str) or not session):
+        return False
+    receipt = history.get((step_id, earlier))
+    if not isinstance(receipt, dict) or receipt.get("kind") != "delegate":
+        return False
+    for entry in receipt.get("closures") or ():
+        if isinstance(entry, dict) and entry.get("session_id") == session:
+            # A reused lead turn or citation pass names its last session: its repair.
+            return entry.get("label") in (label, f"{label}-repair")
+    for prior in receipt.get("members") or ():
+        if (isinstance(prior, dict) and prior.get("session_id") == session
+                and prior.get("role") == label and prior.get("reused_from") is not None):
+            return _delegate_reused(history, step_id, earlier, prior, depth + 1)
+    return False
 
 
 def _delegate_refusal(receipt: dict) -> bool:
@@ -1381,6 +1419,7 @@ class FlowRunner:
         from garuda.core.acceptance_request import is_digest
 
         by_attempt = {(row["step"], row["attempt"]): row for row in attempts}
+        history = dict(by_attempt)  # every attempt's receipt, for a delegate's reuse
         if (len(by_attempt) != len(attempts) or len(entries) != 2 * len(attempts)
                 or len(attempts) > 512):
             raise FlowStopped("flow.evidence_incomplete", "step attempt coverage is incomplete")
@@ -1418,7 +1457,8 @@ class FlowRunner:
                     raise FlowStopped("flow.evidence_incomplete", "a settled step receipt changed")
             elif delegate:
                 self._delegate_closures(receipt, by_id[key[0]], key[1],
-                                        interrupted=stopped and receipt["stop"]["code"] == INTERRUPTED_STOP)
+                                        interrupted=stopped and receipt["stop"]["code"] == INTERRUPTED_STOP,
+                                        history=history)
             else:
                 self._closed_step(StepResult(receipt["session_id"], True, "",
                                              receipt.get("closure")), by_id[key[0]], key[1], receipt.get("role_plan"),
@@ -1428,15 +1468,20 @@ class FlowRunner:
         return coverage
 
     def _delegate_closures(self, receipt: dict, step: dict, attempt: int, *,
-                           interrupted: bool) -> None:
+                           interrupted: bool, history: dict | None = None) -> None:
         """Every session an owned delegate attempt launched has its bound closure (#1172).
 
         A delegate receipt has no single step session: its ``closures`` list one
         proved closure per session the attempt launched (lead, worker, citer, repair),
-        each bound to its ``step:label`` launch id. Every session a member names
-        (except one reused from an earlier attempt, whose own receipt holds it) must
-        be among them. Only an interrupted attempt's sessions may have closed as
-        ``cancelled``, and only those it marks so.
+        each bound to its ``step:label`` launch id. Each member is bound to its own
+        session's closure: the closure's label is the member's label, and the
+        label's kind (lead, worker, citer) names the member's role. A member reused
+        from an earlier attempt of the same step must be found, under the same
+        label, among that attempt's closures (following its own reuse);
+        ``history`` holds the flow's receipts by ``(step, attempt)``. A member
+        without a session is only a failed one with no outputs (a session refused
+        before it started). Only an interrupted attempt's sessions may have closed
+        as ``cancelled``, and only those it marks so.
         """
         closures = receipt.get("closures")
         members = receipt.get("members")
@@ -1446,7 +1491,7 @@ class FlowRunner:
             raise FlowStopped("flow.evidence_incomplete",
                               "a delegate attempt does not list its sessions' closures",
                               step=step["id"])
-        closed = set()
+        closed: dict[str, str] = {}
         for entry in closures:
             if (not isinstance(entry, dict) or not isinstance(entry.get("label"), str)
                     or not isinstance(entry.get("session_id"), str)
@@ -1457,14 +1502,28 @@ class FlowRunner:
             self._closed_step(StepResult(entry["session_id"], True, "", entry.get("closure")),
                               step, attempt, interrupted=entry.get("interrupted") is True,
                               session_step=f"{step['id']}:{entry['label']}")
-            closed.add(entry["session_id"])
+            closed[entry["session_id"]] = entry["label"]
         for member in members:
-            if not isinstance(member, dict):
+            if not isinstance(member, dict) or not isinstance(member.get("role"), str):
                 raise FlowStopped("flow.evidence_incomplete",
                                   "a delegate member is malformed", step=step["id"])
-            if member.get("reused_from") is not None or not member.get("session_id"):
+            label, session = member["role"], member.get("session_id")
+            if member.get("role_name") != _delegate_label_role(step, label):
+                raise FlowStopped("flow.evidence_incomplete",
+                                  "a delegate member's label does not name its role",
+                                  step=step["id"])
+            if member.get("reused_from") is not None:
+                if not _delegate_reused(history or {}, step["id"], attempt, member):
+                    raise FlowStopped("flow.evidence_incomplete",
+                                      "a reused delegate session has no proved closure in an "
+                                      "earlier attempt", step=step["id"])
                 continue
-            if member["session_id"] not in closed:
+            if not session:
+                if member.get("status") != "failed" or member.get("outputs"):
+                    raise FlowStopped("flow.evidence_incomplete",
+                                      "a delegate member names no session", step=step["id"])
+                continue  # refused before its session started: nothing to close
+            if closed.get(session) != label:
                 raise FlowStopped("flow.evidence_incomplete",
                                   "a delegate session has no proved closure", step=step["id"])
 

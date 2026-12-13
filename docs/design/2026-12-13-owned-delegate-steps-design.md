@@ -58,8 +58,10 @@ with three differences:
   it `delegate_session`; the parent's role control keeps the lent workspace as
   its authority but gives the worker the scratch directory as its lease
   workspace. `execute_owned_role` refuses a delegate session whose directory is
-  not strictly inside its own flow's private directory, or that is not an ACP
-  session without `no-edits`.
+  not exactly its own scratch directory
+  (`<flow>/delegate/<step>-<attempt>/<label>` for the launch `<step>:<label>`
+  of that attempt: never the flow's receipts, evidence or another session's
+  scratch), or that is not an ACP session without `no-edits`.
 - **Its guardrail.** The forced ask-before-change mode, no `approvals.allow`,
   no approval handler (every ask is denied) and, for a worker, the approved
   `fetch` kind travel in the owned request (`approve_kinds`). The workspace
@@ -85,15 +87,22 @@ records that (or catches a session that did, which also stops the step
 Closures are **per session**. The receipt adds `closures`: one entry per
 launched session, `{label, session_id, closure}` (and `interrupted: true` for
 a session closed under a signal). Coverage (`_evidence_coverage`) verifies
-every entry against the parent's ownership snapshot and requires every member
-session of the attempt (except one reused from an earlier attempt, whose own
-receipt holds its closure) to have one. A lead's or citer's typed refusal and
+every entry against the parent's ownership snapshot and binds every member to
+its own session's closure: the closure's label is the member's label, and the
+label's kind (`lead-<k>`, `r<k>-<task>`, `citer`, each with its repair) names
+the member's role. A member reused from an earlier attempt must name an earlier
+attempt of the same step whose receipt holds that session's closure under the
+same label (or its repair's), following that attempt's own reuse. A member
+without a session is accepted only as a failed one with no outputs (a session
+refused before it started); a forged or emptied session id is refused. A lead's or citer's typed refusal and
 `flow.tasks_invalid` are resumable checked stops like a plain step's.
 
 ## Interrupts, resume and crashes
 
 - **SIGTERM or Ctrl-C.** Each running session's owned worker closes its tree and
-  reports a cancelled closure. When every session the attempt launched has a
+  reports a cancelled closure; each session whose closure is proved has its
+  step-session record settled `cancelled` (as a plain owned step's is), whether
+  or not the attempt then settles. When every session the attempt launched has a
   proved closure, the attempt settles as a stopped `flow.interrupted` receipt
   with its closures and boundary; the flow records its resume checkpoint and
   `garuda flow resume` runs a new attempt, which reuses the settled lead turns

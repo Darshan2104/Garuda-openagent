@@ -678,6 +678,15 @@ class _Delegate:
         self.closures.append({"label": launch.step_id.partition(":")[2],
                               "session_id": outcome.session_id, "closure": closure,
                               **({"interrupted": True} if interrupted else {})})
+        if interrupted:
+            # Its worker and every descendant are proved closed: its session record
+            # reads cancelled, not running, whether the attempt then settles as
+            # ``flow.interrupted`` or the cancellation stands (as a plain owned
+            # step's does, :func:`garuda.flows.engine._settle_interrupted_step`).
+            from garuda.flows.engine import _settle_interrupted_step, _settled_sync
+
+            await _settled_sync(_settle_interrupted_step, self.runner.store,
+                                outcome.session_id, complete_on_cancel=True)
 
     async def session(self, label: str, plan, prompt: str, *, approve: tuple, turns=None,
                       wait: _CapacityWait | None = None, slots=None):
