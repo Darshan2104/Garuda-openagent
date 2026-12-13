@@ -119,6 +119,10 @@ async def _execute(payload, control):
                     **_status_report(request.get("status_path")),
                     **({"approvals_allow": allow} if (allow := step_allow_list(
                         role, no_edits=request["no_edits"])) else {}),
+                    # An owned delegate worker's approved tool kinds (#1172): its fetches.
+                    **({"approvals_allow_kinds": tuple(request["approve_kinds"])}
+                       if request.get("delegate_session") and request.get("approve_kinds")
+                       else {}),
                     # The role's consult grant is inert here: recorded, never attached (#927).
                     **({"consult_unattached": grant} if (grant := tuple(
                         getattr(role, "consult_targets", ()) or ())) else {}))

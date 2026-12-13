@@ -99,7 +99,7 @@ class RoleControl:
     """
 
     def __init__(self, capability, workspace, capacity_key, *, approval=None, capacity_policy=None,
-                 readonly=False):
+                 readonly=False, session_workspace=None):
         if type(capability) is not LeaseCapability:
             raise LeaseError("owned roles require an issued parent capability")
         if capability._parent._mode != "mutating" and not readonly:
@@ -113,6 +113,10 @@ class RoleControl:
             raise LeaseError("owned role posture disagrees with its retained issuance")
         self.capacity_key = capacity_key
         self.workspace = os.path.realpath(workspace)
+        #: Where an owned delegate session runs (#1172): its scratch directory, which the
+        #: worker's own lease checks name, while the parent keeps the lent workspace.
+        self.session_workspace = (os.path.realpath(session_workspace)
+                                  if session_workspace is not None else None)
         self.approval = approval
         self.nonce = secrets.token_hex(32)
         self.result = None
@@ -143,7 +147,8 @@ class RoleControl:
             if self._directory is not None:
                 self._directory.cleanup()
             raise
-        return {"path": self.path, "nonce": self.nonce, "workspace": self.workspace,
+        return {"path": self.path, "nonce": self.nonce,
+                "workspace": self.session_workspace or self.workspace,
                 "capacity_key": self.capacity_key}
 
     def activated(self):

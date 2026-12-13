@@ -311,9 +311,11 @@ Its sessions run on the host, not in Docker, each in an empty scratch
 directory under a guardrail: the lead's and the citer's requests are denied,
 a worker may only search the web and fetch public pages, and your workspace
 must be unchanged afterwards. The lead, worker and citer must be `claude` roles
-with `permissions: smart` (`flow.delegate_role_unsupported`). A checked flow and a
-dashboard start refuse a delegate step
-(`flow.delegate_verification_unavailable`). How a round works, what each
+with `permissions: smart` (`flow.delegate_role_unsupported`). A dashboard start
+refuses a delegate step, and so does a checked flow unless you set
+`approvals.owned_delegate: true` in your user `garuda.yaml`
+(`flow.delegate_verification_unavailable`;
+[delegate steps in a checked flow](checked-flows.md#delegate-steps-in-a-checked-flow)). How a round works, what each
 session is told, the guardrail's limits and the cost are in
 [Research flows](research-flows.md).
 
@@ -436,7 +438,8 @@ Limits:
   does not approve is denied and recorded. Give the worker role a permissions
   mode or `approvals.allow` that lets it edit.
 - A checked flow (`--check`) and a dashboard start refuse it
-  (`flow.delegate_verification_unavailable`).
+  (`flow.delegate_verification_unavailable`), even with `approvals.owned_delegate`
+  on: that setting covers research delegate steps only, for now.
 - Put the reviewer directly after the step, as above, to review all the merged
   work. A read-only step may not read a `patch` from before the workspace moved
   on (`flow.input_stale`), and a review loop on a later editing step reviews

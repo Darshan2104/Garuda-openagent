@@ -164,6 +164,12 @@ def _prepare_owned_step(launch, *, timeout) -> OwnedRoleRequest:
         payload["turns"] = launch.turns
     if getattr(launch, "status_path", None) is not None:  # its live status file (#856)
         payload["status_path"] = launch.status_path
+    if getattr(launch, "delegate_session", False):
+        # An owned delegate session (#1172): it runs in its scratch directory, not the
+        # workspace its capability lends, with the delegate's approved tool kinds.
+        payload["delegate_session"] = True
+        if launch.approve_kinds:
+            payload["approve_kinds"] = list(launch.approve_kinds)
     if launch.worktree_plan is not None:
         from garuda.interfaces.session_service import plan_meta
 
@@ -214,9 +220,12 @@ async def execute_owned_role(request: OwnedRoleRequest, capability, *, approval=
             Confinement.from_config(payload["role"]["harness"]), payload["manifest"]["command"])
     readonly = confinement is not None or (payload.get("kind") == "native" and payload.get("no_edits") is True
                 and payload.get("native", {}).get("config", {}).get("permission_mode") == "readonly")
-    control = RoleControl(capability, request.workspace, request.capacity_key, approval=approval,
-                          capacity_policy=request.capacity_policy, readonly=readonly)
     flow = payload["flow"]
+    session_workspace = _delegate_scratch(payload, request) if payload.get("delegate_session") else None
+    control = RoleControl(capability, capability.workspace if session_workspace else request.workspace,
+                          request.capacity_key, approval=approval,
+                          capacity_policy=request.capacity_policy, readonly=readonly,
+                          session_workspace=session_workspace)
 
     def bound_closure(terminal) -> dict:
         """The closure the parent verifies: this request, step and parent owner, and
@@ -378,6 +387,21 @@ async def execute_owned_role(request: OwnedRoleRequest, capability, *, approval=
         raise StepInterrupted(StepResult(
             request.session_id, False, "", closure=closure,
             error="the step was interrupted before it finished")) from exc
+
+
+def _delegate_scratch(payload, request) -> str:
+    """An owned delegate session's directory (#1172): only a directory strictly inside
+    its own flow's private directory, never the workspace its capability lends."""
+    from garuda.core.sessions import SessionStore
+
+    if payload.get("kind") != "acp" or payload.get("no_edits") is not False or "workspace_plan" in payload:
+        raise ValueError("an owned delegate session is an ACP session without no-edits or a worktree")
+    flow_root = Path(os.path.realpath(
+        SessionStore(payload["sessions_root"]).session_dir(payload["flow"]["flow_session"]) / "flow"))
+    scratch = Path(os.path.realpath(request.workspace))
+    if scratch == flow_root or not scratch.is_relative_to(flow_root) or not scratch.is_dir():
+        raise ValueError("an owned delegate session runs only inside its flow's private directory")
+    return str(scratch)
 
 
 def _launch_recorder(payload, request, control):

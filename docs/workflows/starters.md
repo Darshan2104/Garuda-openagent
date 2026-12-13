@@ -56,8 +56,10 @@ does not propose: define them as `claude` roles with `permissions: smart`
 image: its one delegate step runs every session on the host, in an empty scratch
 directory under a guardrail (requests denied except a researcher's public web
 fetches, and your workspace checked afterwards). That is a guardrail, not
-confinement. Run it from a terminal with `garuda flow run research`, without
-`--check`; a dashboard start refuses it. See [Research flows](research-flows.md).
+confinement. Run it from a terminal with `garuda flow run research`. A
+checked run (`--check`, Linux) needs `approvals.owned_delegate: true` in your
+user `garuda.yaml` ([Checked flows](checked-flows.md#delegate-steps-in-a-checked-flow));
+a dashboard start refuses it. See [Research flows](research-flows.md).
 
 ### Parallel review flows
 
@@ -202,8 +204,9 @@ While the setting is off, `garuda flow list` marks the flow
 `garuda flow run split-build-review` refuses before any session starts
 (`flow.parallel_edits_disabled`). `garuda init` does not copy this flow into
 the file it proposes. It runs from the CLI only: a checked run (`--check`) and
-a dashboard start refuse a delegate step
-(`flow.delegate_verification_unavailable`).
+a dashboard start refuse its edit-mode delegate step
+(`flow.delegate_verification_unavailable`), even with
+`approvals.owned_delegate: true`, which covers research-mode steps only.
 
 ## The starters
 
