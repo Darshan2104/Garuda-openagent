@@ -128,6 +128,8 @@ class Owned:
     def __init__(self, table):
         self.table = table
         self.launches = []
+        #: The labels whose session returned (its closure is then recorded at once).
+        self.returned = []
 
     async def __call__(self, launch):
         self.launches.append(launch)
@@ -138,8 +140,11 @@ class Owned:
         if answer is None and label.startswith("r"):
             answer = _notes(label)
         if callable(answer):
-            return await answer(launch, session)
-        return StepResult(session, True, answer, _closure(launch, session))
+            result = await answer(launch, session)
+        else:
+            result = StepResult(session, True, answer, _closure(launch, session))
+        self.returned.append(label)
+        return result
 
     def labels(self):
         return [launch.step_id.partition(":")[2] for launch in self.launches]
@@ -479,10 +484,11 @@ async def _stopped_mid_worker(ctx, monkeypatch, *, checked=False):
     operation_id, response = await _start(ctx, preview)
     assert response.status in {201, 202}, _body(response)
     await asyncio.wait_for(started.wait(), 30)
-    for _ in range(200):  # until the round's other worker settled
-        if "r1-eu" in launcher.labels():
+    for _ in range(3000):  # until the round's other worker returned (and its closure recorded)
+        if "r1-eu" in launcher.returned:
             break
         await asyncio.sleep(.01)
+    assert "r1-eu" in launcher.returned
     await asyncio.sleep(.2)
     old = ctx.flow_starts
     await old.aclose()  # the dashboard stops: its running operations are cancelled

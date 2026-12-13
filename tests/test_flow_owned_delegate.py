@@ -791,7 +791,10 @@ def _bound_runner(repo, config=None):
 def _bound_closure(runner, label, sid, *, attempt=1, outcome="exited"):
     return {"version": 1, "request_digest": "a" * 64, "session_id": sid,
             "parent_id": runner.flow_session, "step_id": f"research:{label}",
-            "attempt": attempt, "workspace_identity": [1, 2], "parent_owner": dict(OWNER),
+            "attempt": attempt, "parent_owner": dict(OWNER),
+            # Part 3 binding: the flow workspace it lent, and the session scratch directory.
+            "workspace_identity": [os.stat(runner.workspace).st_dev, os.stat(runner.workspace).st_ino],
+            "session_workspace_identity": [1, 2],
             "process": {"cleanup": {"backend": "linux-subreaper", "echild": True},
                         "outcome": outcome, "supervisor": {}, "command": {}, "exit_code": 0}}
 
@@ -912,7 +915,8 @@ def test_a_part_one_receipt_of_an_editing_step_is_refused(repo):
 
 def _scratch_payload(store, flow, *, step="research:lead-1", attempt=1, **extra):
     return {"kind": "acp", "no_edits": False, "sessions_root": str(store.root),
-            "flow": {"flow_session": flow, "step": step, "attempt": attempt}, **extra}
+            "flow": {"flow_session": flow, "step": step, "attempt": attempt},
+            "session_workspace_identity": [1, 2], **extra}
 
 
 def _scratch_dir(store, flow, label="lead-1", attempt=1):
