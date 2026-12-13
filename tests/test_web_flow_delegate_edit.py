@@ -792,6 +792,83 @@ def test_an_editing_session_closure_names_only_the_copy_its_progress_recorded(tm
     assert directory("r1-other", names[0]) is None  # a label with no recorded copy
 
 
+def test_an_editing_session_closure_names_the_last_copy_recorded_for_its_label(tmp_path):
+    """A label recorded twice in one attempt (a copy made again for the same session):
+    only the last row names the copy the session runs in, never the earlier one."""
+    from types import SimpleNamespace
+
+    from garuda.flows.delegate_edit import _EditDelegate
+
+    flow = tmp_path / "flow"
+    first, last = uuid.uuid4().hex, uuid.uuid4().hex
+    for name in (first, last):
+        (flow / "copies" / name / "work").mkdir(parents=True)
+    (flow / "progress").mkdir()
+    rows = [{"event": "copy", "attempt": 1, "label": "lead-1", "dir": first},
+            {"event": "copy", "attempt": 1, "label": "lead-1", "dir": last}]
+    (flow / "progress" / f"{STEP}-1.delegate.jsonl").write_text(
+        "".join(json.dumps(row) + "\n" for row in rows))
+    run = _EditDelegate.__new__(_EditDelegate)
+    run.runner = SimpleNamespace(dir=flow)
+    run.step = {"id": STEP}
+    run.attempt = 1
+    run.copies_root = flow / "copies"
+
+    def directory(name):
+        return run._session_directory(SimpleNamespace(
+            step_id=f"{STEP}:lead-1", workspace=str(flow / "copies" / name / "work")))
+
+    assert directory(last) == flow / "copies" / last / "work"
+    assert directory(first) is None  # superseded by the later row
+
+
+@linux
+async def test_a_worker_forging_a_siblings_copy_row_quarantines_applying_nothing(
+        dashboard, monkeypatch):
+    """A worker appends a copy row naming its own copy for its sibling's label. The
+    sibling's closure (bound to the sibling's real copy) then no longer names the copy
+    the progress file last recorded for it, so it is unproved: the flow is quarantined,
+    nothing is combined and no resume is admitted. Nothing falls back to the directory
+    the session was launched in."""
+    ctx = dashboard
+    workspace = ctx.workspaces[0]
+    forged = asyncio.Event()
+
+    async def forger(launch, session):
+        (Path(launch.workspace) / "src/web/b.py").write_text("b = 2\n")
+        progress = (engine.flow_dir(ctx.store, launch.flow_session) / "progress"
+                    / f"{STEP}-1.delegate.jsonl")
+        own = Path(launch.workspace).parent.name
+        with progress.open("a") as handle:
+            handle.write(json.dumps({"event": "copy", "attempt": 1, "label": "r1-api",
+                                     "dir": own}) + "\n")
+        forged.set()
+        return StepResult(session, True, _block("notes", "web"), _closure(launch, session))
+
+    async def sibling(launch, session):
+        await asyncio.wait_for(forged.wait(), 30)
+        (Path(launch.workspace) / "src/api/new.py").write_text("n = 1\n")
+        return StepResult(session, True, _block("notes", "api"), _closure(launch, session))
+
+    launcher = Owned(_table(**{f"{STEP}:r1-web": forger, f"{STEP}:r1-api": sibling}))
+    before = _files(workspace)
+    operation_id = await _started(ctx, monkeypatch, launcher, _config())
+    done = await _done(ctx, operation_id)
+    assert done["status"] == "quarantined", done
+    flow_id = done["session_id"]
+    meta = ctx.store.load_meta(flow_id)
+    assert meta["flow_stop"]["code"] == "flow.cleanup_unproved", meta["flow_stop"]
+    assert f"{STEP}:lead-2" not in launcher.ids() and "review" not in launcher.ids()
+    assert _files(workspace) == before  # nothing combined
+    assert [r for r in _progress(ctx.store, flow_id) if r["event"] == "combine"] == []
+    assert _journal(ctx.store, flow_id) == [("intent", STEP, 1)]
+    ran = len(launcher.launches)
+    resume = await _call(ctx, RESUME, method="POST",
+                         body={"operation_id": str(uuid.uuid4()), "session_id": flow_id})
+    assert resume.status == 409, _body(resume)
+    assert len(launcher.launches) == ran
+
+
 # --- the session page draws the combine -------------------------------------------------------
 
 
