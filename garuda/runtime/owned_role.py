@@ -392,8 +392,10 @@ async def execute_owned_role(request: OwnedRoleRequest, capability, *, approval=
 def _delegate_scratch(payload, request) -> str:
     """An owned delegate session's directory (#1172): only its own scratch directory,
     ``<flow>/delegate/<step>-<attempt>/<label>`` for the launch ``<step>:<label>``
-    of that attempt, never the workspace its capability lends nor another of the
-    flow's directories (its receipts, evidence or another session's scratch)."""
+    of that attempt, or, for an editing step's session, its own copy
+    ``<flow>/copies/<32 hex>/work`` that the attempt's progress file records for that
+    session; never the workspace its capability lends nor another of the flow's
+    directories (its receipts, evidence or another session's directory)."""
     from garuda.core.sessions import SessionStore
 
     if payload.get("kind") != "acp" or payload.get("no_edits") is not False or "workspace_plan" in payload:
@@ -405,10 +407,40 @@ def _delegate_scratch(payload, request) -> str:
     attempt = payload["flow"].get("attempt")
     expected = (flow_root / "delegate" / f"{step}-{attempt}" / label
                 if step and label and type(attempt) is int else None)
+    if expected is not None and scratch != expected:
+        expected = _delegate_copy(flow_root, scratch, step, label, attempt)
     if expected is None or scratch != expected or not scratch.is_dir():
         raise ValueError("an owned delegate session runs only in its own scratch directory "
                          "inside its flow's private directory")
     return str(scratch)
+
+
+def _delegate_copy(flow_root: Path, scratch: Path, step: str, label: str, attempt: int):
+    """An editing step's session copy, ``<flow>/copies/<name>/work``, when the attempt's
+    progress file records ``<name>`` as that session's copy; else None."""
+    import re as _re
+
+    copies = flow_root / "copies"
+    if (scratch.name != "work" or scratch.parent.parent != copies
+            or not _re.fullmatch(r"[0-9a-f]{32}", scratch.parent.name)):
+        return None
+    progress = flow_root / "progress" / f"{step}-{attempt}.delegate.jsonl"
+    try:
+        with open(progress, "rb") as handle:
+            raw = handle.read(16 * 1024 * 1024 + 1)
+    except OSError:
+        return None
+    if len(raw) > 16 * 1024 * 1024:
+        return None
+    for line in raw.decode("utf-8", "replace").splitlines():
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if (isinstance(row, dict) and row.get("event") == "copy" and row.get("label") == label
+                and row.get("attempt") == attempt and row.get("dir") == scratch.parent.name):
+            return copies / scratch.parent.name / "work"
+    return None
 
 
 def _launch_recorder(payload, request, control):

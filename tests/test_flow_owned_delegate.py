@@ -859,9 +859,14 @@ def test_a_reused_member_needs_its_closure_in_the_earlier_attempt(repo):
         _covers(runner, second, 2, history=history)
 
 
-def test_a_part_one_receipt_of_an_editing_step_is_refused(repo):
-    runner = _bound_runner(repo, _config(edit=True))
-    _, receipt = _bound_receipt(runner)
+def test_an_editing_steps_receipt_binds_its_members_the_same_way(repo):
+    """Part 2: an editing step's receipt is covered like a research step's (its worker
+    role is the step's own), and refused when a member is not bound."""
+    config = _config(edit=True)
+    runner = _bound_runner(repo, config)
+    sessions, receipt = _bound_receipt(runner)
+    _covers(runner, receipt)
+    _tamper(runner, receipt, sessions, "other-label")
     with pytest.raises(FlowStopped):
         _covers(runner, receipt)
 

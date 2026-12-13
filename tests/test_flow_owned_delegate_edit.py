@@ -384,6 +384,20 @@ async def test_an_unproved_worker_closure_quarantines_and_applies_nothing(repo, 
     assert len(launcher.launches) == ran
 
 
+def _captured(launcher, label):
+    """Whether worker ``label`` has its settled, captured record in the progress file."""
+    if not launcher.launches:
+        return False
+    path = (engine.flow_dir(SessionStore(), launcher.launches[0].flow_session) / "progress"
+            / f"{STEP}-1.delegate.jsonl")
+    try:
+        rows = [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
+    except (OSError, ValueError):
+        return False
+    return any(row.get("event") == "worker" and row.get("label") == label
+               and row.get("status") == "done" for row in rows)
+
+
 def _interrupting(started: asyncio.Event):
     """A worker that runs until cancelled, then reports its tree closed."""
     from garuda.runtime.owned_role import StepInterrupted
@@ -409,11 +423,11 @@ async def test_an_interrupt_mid_worker_settles_and_resume_combines_once(repo, mo
     before = _files(repo)
     task = asyncio.create_task(_run(repo))
     await asyncio.wait_for(started.wait(), 30)
-    for _ in range(200):  # until the other worker has settled and been captured
-        if f"{STEP}:r1-api" in launcher.ids():
+    for _ in range(3000):  # until the other worker has settled and been captured (30 s)
+        if _captured(launcher, "r1-api"):
             break
         await asyncio.sleep(.01)
-    await asyncio.sleep(.3)
+    await asyncio.sleep(.1)
     task.cancel()
     outcome = await task  # settled, not cancelled
     assert outcome.flow.stopped.code == engine.INTERRUPTED_STOP
@@ -497,3 +511,43 @@ def test_a_crashed_editing_attempt_is_never_continued(tmp_path):
     assert stopped.value.code == crash.UNSETTLED
     assert "delegate step's attempt" in str(stopped.value)
     assert "stays quarantined and is never replayed" in str(stopped.value)
+
+
+# --- the owned worker's copy ------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("case", [None, "unrecorded", "other-label", "other-attempt",
+                                  "not-work", "bad-name", "copies-root", "no-progress"])
+def test_an_editing_session_runs_only_in_the_copy_recorded_for_it(case):
+    from types import SimpleNamespace
+
+    from garuda.runtime.owned_role import _delegate_scratch
+
+    store, flow = SessionStore(), str(uuid.uuid4())
+    root = engine.flow_dir(store, flow)
+    name = uuid.uuid4().hex
+    work = root / "copies" / name / "work"
+    work.mkdir(parents=True)
+    (root / "progress").mkdir()
+    rows = [{"event": "copy", "attempt": 1, "label": "r1-api", "dir": name}]
+    if case == "unrecorded":
+        rows = []
+    elif case == "other-label":
+        rows[0]["label"] = "r1-web"
+    elif case == "other-attempt":
+        rows[0]["attempt"] = 2
+    if case != "no-progress":
+        (root / "progress" / f"{STEP}-1.delegate.jsonl").write_text(
+            "".join(json.dumps(row) + "\n" for row in rows))
+    where = {"not-work": work.parent, "copies-root": root / "copies"}.get(case, work)
+    if case == "bad-name":
+        where = root / "copies" / "not-a-copy" / "work"
+        where.mkdir(parents=True)
+    payload = {"kind": "acp", "no_edits": False, "sessions_root": str(store.root),
+               "flow": {"flow_session": flow, "step": f"{STEP}:r1-api", "attempt": 1}}
+    request = SimpleNamespace(workspace=str(where))
+    if case is None:
+        assert _delegate_scratch(payload, request) == str(work.resolve())
+    else:
+        with pytest.raises(ValueError):
+            _delegate_scratch(payload, request)
