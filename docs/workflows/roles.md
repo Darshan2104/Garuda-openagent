@@ -69,6 +69,50 @@ garuda doctor
 - `garuda doctor` then checks that each harness your roles use is installed
   and logged in, and prints a fix for every problem.
 
+### Roles and opt-in settings for packaged flows
+
+The four standard roles do not cover every [packaged flow](starters.md#packaged-flows).
+`garuda init --flows NAME[,NAME...]` (or `--flows all`) also proposes what the
+flows you name need, so `garuda flow run NAME` does not stop on a missing role,
+a missing setting or a reviewer that is not independent:
+
+```bash
+garuda init --flows split-build-review,research
+garuda init --flows all --model claude=sonnet --model claude=opus
+```
+
+- **Roles.** `lead`, `researcher` and `citer` for `research` (Claude Code roles
+  with `permissions: smart`; without Claude Code, init refuses
+  `init.flow_unsupported`), `lead` for `dual-review` and `split-build-review`,
+  and `second-reviewer` and `qa` for the parallel groups of `dual-review` and
+  `team-build`, as `permissions: readonly` roles.
+- **Independent reviewers.** A reviewer must run as another harness or model
+  than every role it reviews (`flow.review_not_independent`). When you give a
+  second model for the reviewer's harness (`--model claude=sonnet --model
+  claude=opus`), the reviewer gets the second one and every role stays on that
+  harness. Otherwise the roles it reviews (`coder`, `planner` for
+  `reviewed-plan`, `lead` for `split-build-review`) move to another harness
+  init found, such as Codex; when one of them must stay on Claude Code
+  (`research`'s `lead`), the reviewer moves instead. The output names each
+  reviewer's harness and model and the roles it reviews.
+- **No independent reviewer possible.** With one harness and one model, init
+  says so plainly (`NOT INDEPENDENT`), and those flows still stop before any
+  session. The documented `independent: false` waiver appears only as a
+  commented-out hint at the end of the file; nothing is waived unless you add
+  it yourself.
+- **Opt-in settings.** `approvals.signoff_steps: true` for `gated-build` and
+  `approvals.parallel_edits: true` for `split-build-review`, each with a comment
+  saying what it turns on. Both are user-only, which is why `--flows` does not
+  apply to `--project`.
+- **Read-only roles.** A role that ends up read-only on a harness without a
+  [confinement image](#read-only-roles-run-in-docker) is named in a note: a flow
+  that uses it is refused before any session (`workspace.readonly_unenforced`).
+  The parallel members of `dual-review` and `team-build` always need an image,
+  so set `harnesses.claude.confinement.image` and run init again with the
+  same `--flows` before running them.
+
+`garuda init` without `--flows` proposes exactly what it did before.
+
 ## Role keys
 
 | Key | What it sets |

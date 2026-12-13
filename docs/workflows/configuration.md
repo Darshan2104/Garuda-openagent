@@ -45,8 +45,11 @@ garuda config show --json
 - A **project** file `garuda.yaml` at the repository root may add checks and
   flows and narrow your roles. What it would *run* (its checks, a native model
   string) waits for `garuda config trust`.
-- `garuda init` proposes a user file; `garuda init --project` proposes a
-  project file with checks from marker files.
+- `garuda init` proposes a user file; `garuda init --flows NAME,...` adds the
+  roles and user-only opt-in settings (`approvals.signoff_steps`,
+  `approvals.parallel_edits`) those packaged flows need
+  ([details](roles.md#roles-and-opt-in-settings-for-packaged-flows));
+  `garuda init --project` proposes a project file with checks from marker files.
 
 Nothing needs the file: without it, `garuda run` works as before and only the
 packaged flows exist (with no roles to run them).

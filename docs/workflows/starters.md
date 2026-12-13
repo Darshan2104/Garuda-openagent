@@ -50,9 +50,11 @@ Running a flow whose roles are missing refuses and lists them.
 | Speed: several coders on parts that touch separate files | [`split-build-review`](#split-build-review) | Yes | `lead` role and `approvals.parallel_edits: true` |
 
 `garuda init` proposes the roles `scout`, `planner`, `coder` and `reviewer`.
-It does not propose `lead`, `second-reviewer`, `qa`, `researcher` or `citer`,
-and it does not turn on the opt-in settings
-([#1173](https://github.com/Darshan2104/Garuda-openagent/issues/1173)).
+`garuda init --flows NAME[,NAME...]` (or `--flows all`) also proposes every
+other role the flows you name need, turns on their opt-in settings, and puts
+each reviewer on another harness or model than the roles it reviews where what
+is installed allows it; see
+[Roles and opt-in settings for packaged flows](roles.md#roles-and-opt-in-settings-for-packaged-flows).
 
 ### How to read the diagrams
 
@@ -284,8 +286,9 @@ review: the reviewer still reviews the build.
 
 While the setting is off, `garuda flow list` marks the flow
 `needs approvals.signoff_steps: true (off)`, and `garuda flow run gated-build`
-refuses before any session starts (`flow.signoff_disabled`). `garuda init`
-does not copy this flow into the file it proposes.
+refuses before any session starts (`flow.signoff_disabled`). Plain `garuda init`
+does not copy this flow into the file it proposes; `garuda init --flows gated-build`
+turns the setting on, with a comment, and does.
 
 ### `team-build`
 
@@ -406,8 +409,10 @@ and set `review: {by: reviewer, max_rounds: 1, independent: false}` on the
 While the setting is off, `garuda flow list` marks the flow
 `needs approvals.parallel_edits: true (off)`, and
 `garuda flow run split-build-review` refuses before any session starts
-(`flow.parallel_edits_disabled`). `garuda init` does not copy this flow into
-the file it proposes. See [Parallel editing](defining-flows.md#parallel-editing)
+(`flow.parallel_edits_disabled`). Plain `garuda init` does not copy this flow into
+the file it proposes; `garuda init --flows split-build-review` turns the setting
+on, proposes a `lead`, and places the reviewer apart from the lead and the coder.
+See [Parallel editing](defining-flows.md#parallel-editing)
 and
 [Review rounds on a parallel editing step](defining-flows.md#review-rounds-on-a-parallel-editing-step)
 for the details.
@@ -415,8 +420,8 @@ for the details.
 ### Roles for the parallel flows
 
 `dual-review` and `team-build` use `second-reviewer`, `team-build` uses `qa`,
-and `dual-review` ends with a `lead`. `garuda init` does not propose these
-roles, and `garuda flow list` shows them as undefined until you add them, for
+and `dual-review` ends with a `lead`. Plain `garuda init` does not propose these
+roles (`garuda init --flows dual-review,team-build` does), and `garuda flow list` shows them as undefined until you add them, for
 example:
 
 ```yaml
