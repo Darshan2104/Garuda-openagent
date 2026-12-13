@@ -676,12 +676,13 @@ async def test_an_interrupt_with_an_unproved_closure_never_settles(repo, monkeyp
 
 
 @linux
-@pytest.mark.parametrize("sibling", ["launcher", "record"])
+@pytest.mark.parametrize("sibling", ["launcher", "record", "lease"])
 async def test_an_unproved_closure_decides_even_when_a_sibling_worker_fails_first(
         repo, monkeypatch, sibling):
-    """r1-web ends without a closure; r1-api, first in task order, then fails with a
-    launcher error (a launch error) or while its record is written (any other error).
-    The unproved closure still decides the attempt."""
+    """r1-web ends without a closure, which quarantines the lease; r1-api, first in task
+    order, then fails: its launcher errs, its record cannot be written, or it returns
+    on the quarantined lease (whose release is a launch error). The unproved closure
+    still decides the attempt."""
     from garuda.flows.delegate_edit import _EditDelegate
 
     proved = asyncio.Event()
@@ -695,8 +696,11 @@ async def test_an_unproved_closure_decides_even_when_a_sibling_worker_fails_firs
 
     async def after_unproved(launch, session):
         await proved.wait()
-        for _ in range(50):  # until r1-web's unproved closure is recorded
+        for _ in range(3000):  # until r1-web's unproved closure quarantined the lease
+            if any(held.quarantined for held in _held(launch.flow_session)):
+                break
             await asyncio.sleep(.01)
+        await asyncio.sleep(.05)
         if sibling == "launcher":
             raise RuntimeError("the launcher failed")
         return StepResult(session, True, _block("notes", "api"), _closure(launch, session))
