@@ -49,8 +49,9 @@ CLI request:
 - ``approvals.parallel_edits`` (#1136) follows the same pattern for a
   ``delegate`` step with ``mode: edit`` (``config.parallel_edits_disabled``);
 - ``approvals.owned_delegate`` (#1172) is off unless set and a project may turn
-  it off, never on; while it is off a checked flow with a ``delegate`` step is
-  refused before anything starts (``flow.delegate_verification_unavailable``);
+  it off, never on; while it is off a checked or dashboard-started flow with a
+  ``delegate`` step is refused before anything starts
+  (``flow.delegate_verification_unavailable``);
 - ``harnesses``, ``sessions.keep_days``, ``fallback`` chains, ``consult``
   grants and a role's ``approvals.allow`` patterns (#861) are **user-only**: a
   project may keep a subset or remove them, never add
@@ -1531,9 +1532,10 @@ def parallel_edits_enabled(config: dict | None) -> bool:
 def owned_delegate_enabled(config: dict | None) -> bool:
     """``approvals.owned_delegate`` of a resolved configuration: off unless set true (#1172).
 
-    On, a checked CLI flow (``garuda flow run --check``) runs a ``delegate`` step
-    with ``mode: research``: each of its lead, worker and citer sessions is an
-    owned worker whose process tree is proved closed (:mod:`garuda.flows.delegate`).
+    On, a checked CLI flow (``garuda flow run --check``) and a dashboard flow start
+    or owned resume run a ``delegate`` step with ``mode: research``: each of its
+    lead, worker and citer sessions is an owned worker whose process tree is proved
+    closed (:mod:`garuda.flows.delegate`).
     """
     return ((config or {}).get("approvals") or {}).get("owned_delegate") is True
 

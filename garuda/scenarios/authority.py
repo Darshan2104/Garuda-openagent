@@ -221,6 +221,8 @@ def flow_authority(plan, context, *, max_permission: str, server_epoch: str,
 
     roles = {}
     steps = []
+    #: Whether an owned delegate step is admitted (``approvals.owned_delegate``, #1172).
+    delegated = False
     flow = context.flow or {"steps": []}
     _owned_shape_blockers(plan.target, flow, block, checked=_checked(plan))
     for index, step in enumerate(flow.get("steps", [])):
@@ -233,13 +235,9 @@ def flow_authority(plan, context, *, max_permission: str, server_epoch: str,
                   f"Run `garuda flow run {plan.target}` from a terminal, which runs parallel "
                   "groups, or make the step sequential for one-click Start.")
         if step.get("delegate"):
-            from garuda.flows.engine import DELEGATE_OWNED_REASON, DELEGATE_OWNED_STOP
-
-            block(DELEGATE_OWNED_STOP,
-                  f"Step {step.get('id')} is a delegate step, which a dashboard start never "
-                  f"runs: {DELEGATE_OWNED_REASON}.",
-                  f"Run `garuda flow run {plan.target}` from a terminal, which runs delegate "
-                  "steps.")
+            owned = _delegate_scope(plan, context, step, index, roles, steps,
+                                    max_permission=max_permission, block=block)
+            delegated = delegated or owned
             continue
         if step.get("check"):
             continue  # launches no agent; the flow is blocked as a branching flow above
@@ -275,8 +273,59 @@ def flow_authority(plan, context, *, max_permission: str, server_epoch: str,
         "flow": {"target": plan.target,
                  "source": plan.provenance.get("flow_source"),
                  "roles": {name: roles[name] for name in sorted(roles)},
-                 "steps": steps},
+                 "steps": steps,
+                 # Bound into the digest only when admitted, so a start or resume
+                 # refuses once the setting changed (#1172); unchanged otherwise.
+                 **({"owned_delegate": True} if delegated else {})},
         "capabilities": _capabilities(backend_available, approval_available),
     }
     return {"digest": digest(envelope), "can_start": not blockers,
             "envelope": envelope, "diagnostics": blockers}
+
+
+def _delegate_scope(plan, context, step: dict, index: int, roles: dict, steps: list, *,
+                    max_permission: str, block) -> bool:
+    """A delegate step of a dashboard start: admitted, or refused before admission.
+
+    With ``approvals.owned_delegate: true`` in the user ``garuda.yaml`` (#1172 part 3)
+    a ``mode: research`` step runs as owned workers (the engine's
+    ``FlowRunner._owned_delegate_gate`` admits it): its lead, worker and citer roles
+    are scoped against the dashboard ceiling like any role's, and the step is listed
+    with them. Otherwise, and for ``mode: edit``, the start is refused with the
+    engine's own code; with the setting off the refusal is exactly today's.
+    """
+    from garuda.config.garuda_yaml import is_edit_delegate, owned_delegate_enabled
+    from garuda.flows.engine import (
+        DELEGATE_OWNED_EDIT_REASON,
+        DELEGATE_OWNED_REASON,
+        DELEGATE_OWNED_STOP,
+    )
+
+    resolved = getattr(context, "resolved", None)
+    if not owned_delegate_enabled(getattr(resolved, "config", None)):
+        block(DELEGATE_OWNED_STOP,
+              f"Step {step.get('id')} is a delegate step, which a dashboard start never "
+              f"runs: {DELEGATE_OWNED_REASON}.",
+              f"Run `garuda flow run {plan.target}` from a terminal, which runs delegate "
+              "steps.")
+        return False
+    if is_edit_delegate(step):
+        block(DELEGATE_OWNED_STOP,
+              f"Step {step.get('id')} is a delegate step with mode: edit, which a dashboard "
+              f"start does not run yet: {DELEGATE_OWNED_EDIT_REASON}.",
+              f"Run `garuda flow run {plan.target}` from a terminal without --check, which "
+              "runs it.")
+        return False
+    spec = step["delegate"]
+    parts = [("lead", spec.get("lead")), ("worker", spec.get("worker"))]
+    if spec.get("citer"):
+        parts.append(("citer", spec["citer"]))
+    for part, role in parts:
+        if not role or role not in context.role_plans:
+            continue
+        roles[role] = _role_scope(context, role, no_edits=False,
+                                  max_permission=max_permission, block=block)
+        steps.append({"index": index, "id": step.get("id"), "role": role,
+                      "permission": roles[role]["permission"], "no_edits": False,
+                      "delegate": {"part": part, "mode": "research"}})
+    return True

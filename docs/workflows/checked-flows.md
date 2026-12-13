@@ -143,8 +143,13 @@ start a new flow.
 
 Without the setting, or for a delegate step with `mode: edit` (such as
 `split-build-review`), a checked flow refuses before anything starts with
-`flow.delegate_verification_unavailable`. A dashboard start refuses delegate
-steps either way. A project file may turn the setting off, never on.
+`flow.delegate_verification_unavailable`. A project file may turn the setting
+off, never on.
+
+The same setting lets the dashboard start a research flow, with or without
+checks, with the same supervised sessions; each session's record is also tied
+to the dashboard operation that started or resumed it
+([Flows in the dashboard](../guides/web-dashboard.md#flows)).
 
 ## Review approval is bound to the candidate
 

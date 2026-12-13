@@ -136,6 +136,16 @@ def _prepare_owned_step(launch, *, timeout) -> OwnedRoleRequest:
     authority_workspace = launch.authority_workspace or workspace
     info = os.stat(workspace)
     identity = [info.st_dev, info.st_ino]
+    delegate = bool(getattr(launch, "delegate_session", False))
+    session_identity = None
+    if delegate:
+        # An owned delegate session (#1172) runs in its scratch directory, but its
+        # request and closure are bound to the workspace its capability lends (for a
+        # dashboard flow, the operation's admitted workspace): a scratch directory
+        # has no admitted identity. The scratch's own identity is bound beside it.
+        session_identity = identity
+        lent = os.stat(os.path.realpath(launch.capability.workspace))
+        identity = [lent.st_dev, lent.st_ino]
     if launch.workspace_identity is not None and identity != launch.workspace_identity:
         raise roles.RoleRefused(
             "flow.workspace_changed",
@@ -164,10 +174,13 @@ def _prepare_owned_step(launch, *, timeout) -> OwnedRoleRequest:
         payload["turns"] = launch.turns
     if getattr(launch, "status_path", None) is not None:  # its live status file (#856)
         payload["status_path"] = launch.status_path
-    if getattr(launch, "delegate_session", False):
+    if delegate:
         # An owned delegate session (#1172): it runs in its scratch directory, not the
         # workspace its capability lends, with the delegate's approved tool kinds.
         payload["delegate_session"] = True
+        payload["session_workspace_identity"] = session_identity
+        if getattr(launch, "operation_id", None) is not None:
+            payload["operation_id"] = launch.operation_id
         if launch.approve_kinds:
             payload["approve_kinds"] = list(launch.approve_kinds)
     if launch.worktree_plan is not None:
@@ -236,7 +249,13 @@ async def execute_owned_role(request: OwnedRoleRequest, capability, *, approval=
                 "workspace_identity": payload["workspace_identity"],
                 "parent_owner": {key: control.parent_snapshot["lease"][key]
                                  for key in ("pid", "identity", "pgid", "epoch")},
-                "process": asdict(terminal)}
+                "process": asdict(terminal),
+                # An owned delegate session (#1172 part 3): its scratch directory and
+                # the dashboard operation it ran under, beside the lent workspace.
+                **({"session_workspace_identity": payload["session_workspace_identity"],
+                    **({"operation_id": payload["operation_id"]}
+                       if "operation_id" in payload else {})}
+                   if session_workspace else {})}
 
     expected_child = f"{flow['flow_session']}:{flow['step']}:{flow['attempt']}"
     if flow["flow_session"] != capability._parent.session_id or expected_child != capability.session_id:
@@ -246,7 +265,14 @@ async def execute_owned_role(request: OwnedRoleRequest, capability, *, approval=
 
     async def validate_sources():
         info = os.stat(request.workspace)
-        if [info.st_dev, info.st_ino] != payload["workspace_identity"]:
+        if session_workspace:
+            # A delegate session: its scratch directory, and the workspace its
+            # capability lends, are both the ones its request was bound to.
+            lent = os.stat(capability.workspace)
+            if ([info.st_dev, info.st_ino] != payload["session_workspace_identity"]
+                    or [lent.st_dev, lent.st_ino] != payload["workspace_identity"]):
+                raise ValueError("owned delegate session workspace identity changed")
+        elif [info.st_dev, info.st_ino] != payload["workspace_identity"]:
             raise ValueError("owned role workspace identity changed")
         await owned_call("admitted-sources", {"sources": [asdict(source) for source in request.sources]})
 
@@ -398,6 +424,11 @@ def _delegate_scratch(payload, request) -> str:
 
     if payload.get("kind") != "acp" or payload.get("no_edits") is not False or "workspace_plan" in payload:
         raise ValueError("an owned delegate session is an ACP session without no-edits or a worktree")
+    identity = payload.get("session_workspace_identity")
+    if (not isinstance(identity, list) or len(identity) != 2
+            or any(type(value) is not int or value < 0 for value in identity)
+            or not isinstance(payload.get("operation_id", ""), str)):
+        raise ValueError("an owned delegate session request is not bound to its scratch directory")
     flow_root = Path(os.path.realpath(
         SessionStore(payload["sessions_root"]).session_dir(payload["flow"]["flow_session"]) / "flow"))
     scratch = Path(os.path.realpath(request.workspace))

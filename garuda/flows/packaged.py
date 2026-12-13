@@ -42,7 +42,8 @@ harness, as do the external members of a parallel group, which must be
 
 ``dual-review`` and ``team-build`` contain a parallel group, and ``research``
 and ``split-build-review`` a delegate step, so they cannot run checked or from
-the dashboard (``flow.delegate_verification_unavailable`` for a delegate step).
+the dashboard (``flow.delegate_verification_unavailable`` for a delegate step),
+except ``research`` with ``approvals.owned_delegate: true`` (#1172).
 ``garuda init`` proposes none of ``lead``, ``second-reviewer`` and ``qa``;
 ``garuda init --flows NAME,...`` proposes them, and the settings below, for
 the flows named (#1173).
