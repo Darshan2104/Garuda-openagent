@@ -143,6 +143,15 @@ The reviewers get only your task, so say there what to review. They see the
 workspace as it is, uncommitted changes included. See
 [Roles for the parallel flows](#roles-for-the-parallel-flows).
 
+Each reviewer starts its findings with a requirements ledger. Garuda combines
+the two into one table: each requirement, both reviewers' statuses and the
+strictest one (`unmet` over `unverified` over `met`). `garuda flow show`
+prints it, and the `lead` receives it as a fact beside the findings. To stop
+the flow when a requirement is unmet, copy the flow into your `garuda.yaml`
+and add `requirements_gate: true` to the `reviews` group (off by default;
+`flow.requirements_unmet`, then `garuda flow resume` reviews again). See
+[Combined requirements](defining-flows.md#combined-requirements).
+
 ### `research`
 
 One [delegate step](research-flows.md) in research mode. A `lead` splits your
@@ -327,6 +336,12 @@ The final reviewer's diff covers the `fix` step only: a read-only step cannot
 read the earlier `build` patch once the workspace has moved on. The build
 itself is reviewed by `qa` and `second-reviewer`.
 
+Garuda combines the requirements ledgers of `qa` and `second-reviewer` into
+one table (see [Combined requirements](defining-flows.md#combined-requirements)),
+which `garuda flow show` prints and the `fix` step receives as a fact. The
+`audit` group cannot take `requirements_gate`: it reviews the build's patch,
+which a resumed group would refuse as stale once you change the workspace.
+
 ### `split-build-review`
 
 One task, several coders at once. A `lead` splits the task into parts, and
@@ -434,9 +449,9 @@ confinement, so it needs a
 [confinement image](roles.md#read-only-roles-run-in-docker)
 (`flow.parallel_reviewer_not_readonly` otherwise). In `dual-review` that
 includes `reviewer`. The `lead` step is `no-edits` and needs the image too.
-Each reviewer's findings reach the next step as text; Garuda does not yet
-combine their per-requirement verdicts
-([#1174](https://github.com/Darshan2104/Garuda-openagent/issues/1174)).
+Each reviewer's findings reach the next step as fenced text, and Garuda adds
+the [combined requirements table](defining-flows.md#combined-requirements) it
+built from their ledgers as a fact.
 
 ## The starters
 
