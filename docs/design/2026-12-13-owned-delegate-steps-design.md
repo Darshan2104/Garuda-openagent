@@ -1,11 +1,11 @@
 # Owned delegate steps (checked flows and dashboard starts)
 
-**Status: parts 1, 2 and 3 implemented, 2026-12-13.** Design record for
+**Status: implemented (parts 1 to 4), 2026-12-13.** Design record for
 [#1172](https://github.com/Darshan2104/Garuda-openagent/issues/1172). Part 1
 runs a `delegate` step with `mode: research` in a checked CLI flow; part 2 runs
 one with `mode: edit` (`split-build-review`) there too; part 3 starts and
-resumes a research flow from the dashboard. A dashboard start of an editing
-delegate step still keeps today's refusal (see "Later parts").
+resumes a research flow from the dashboard; part 4 starts and resumes an
+editing one from the dashboard.
 
 ## Problem and constraints
 
@@ -164,17 +164,6 @@ wrapper as research mode:
   after the combine is `flow.review_stale_candidate`, and the reviewer must be
   independent of the lead and the worker (`flow.review_not_independent`). A
   checked resume additionally refuses a workspace changed between steps.
-
-## Later parts
-
-- **Edit mode from the dashboard.** A dashboard start or owned resume of a
-  flow with a `mode: edit` delegate step still refuses before its lease, with
-  the engine's code and the edit-mode message
-  (`FlowRunner._owned_delegate_gate`, `flow_authority`). It would combine the
-  part 2 sessions under the part 3 operation binding: each copy session's
-  closure already binds its copy as `session_workspace_identity`, so what is
-  left is admission, the authority envelope and the dashboard's view of the
-  combine.
 
 ## Part 3: dashboard starts
 
