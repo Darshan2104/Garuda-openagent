@@ -154,6 +154,23 @@ def _journal(store, flow_id):
     return [(e["event"], e["step"], e["attempt"]) for e in engine.journal(store, flow_id)]
 
 
+@pytest.fixture(autouse=True)
+def claude_cli(tmp_path, monkeypatch):
+    """The claude ACP adapter's executable, present on PATH whatever the host has: the
+    starter readiness only looks it up (``harness.cli_missing`` otherwise), and no test
+    here runs it (sessions are scripted, or a fixture runtime)."""
+    from garuda.agents.setup import prepare_runtime_catalog
+
+    (command,) = prepare_runtime_catalog(str(tmp_path)).registry.manifest_for("claude").command[:1]
+    bin_dir = tmp_path / "fake-bin"
+    bin_dir.mkdir()
+    fake = bin_dir / command
+    fake.write_text("#!/bin/sh\necho 'fake harness CLI: never run by these tests' >&2\nexit 1\n")
+    fake.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}")
+    return fake
+
+
 @pytest.fixture
 async def dashboard(tmp_path, monkeypatch):
     """A write-mode dashboard on (pretend) Linux over one committed workspace."""
