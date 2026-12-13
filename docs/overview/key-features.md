@@ -416,11 +416,9 @@ command to try for every feature, see the
 
 These are known gaps. Each one is an open issue.
 
-- **Edit-mode delegate steps in checked flows, and delegate steps in
-  dashboard starts.** `split-build-review` runs from a terminal only, without
-  `--check`, and a dashboard start refuses `research` and
-  `split-build-review` (`flow.delegate_verification_unavailable`). A checked
-  `research` run works from a terminal on Linux with
+- **Delegate steps in dashboard starts.** A dashboard start refuses
+  `research` and `split-build-review` (`flow.delegate_verification_unavailable`).
+  Both run checked (`--check`) from a terminal on Linux with
   `approvals.owned_delegate: true`.
   [#1172](https://github.com/Darshan2104/Garuda-openagent/issues/1172)
 - **`garuda init` for every packaged flow.** It proposes only `scout`,

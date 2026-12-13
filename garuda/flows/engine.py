@@ -89,13 +89,9 @@ DELEGATE_OWNED_REASON = ("a delegate step runs its lead and worker sessions in-p
                          "dashboard approval broker that every checked or dashboard-owned step "
                          "attempt needs")
 #: With ``approvals.owned_delegate: true`` (#1172) a checked CLI flow runs a delegate
-#: step with ``mode: research``, each session an owned worker; everything else that
-#: is owned (an editing delegate step, a dashboard start or resume, a run parent, a
+#: step (``mode: research`` or ``mode: edit``), each session an owned worker;
+#: everything else that is owned (a dashboard start or resume, a run parent, a
 #: queued run, a quota recovery) still refuses with :data:`DELEGATE_OWNED_STOP`.
-DELEGATE_OWNED_EDIT_REASON = ("with approvals.owned_delegate a checked flow runs only a delegate "
-                              "step with mode: research in this version; a delegate step with "
-                              "mode: edit combines its workers' copies outside the owned "
-                              "evidence a checked flow needs")
 
 
 def retries_refused(*, verification: bool, owned_parent: bool = False,
@@ -1441,8 +1437,7 @@ class FlowRunner:
         closures = receipt.get("closures")
         members = receipt.get("members")
         if (not isinstance(closures, list) or not isinstance(members, list)
-                or step.get("delegate", {}).get("mode", "research") != "research"
-                or len(closures) > 512):
+                or not isinstance(step.get("delegate"), dict) or len(closures) > 512):
             raise FlowStopped("flow.evidence_incomplete",
                               "a delegate attempt does not list its sessions' closures",
                               step=step["id"])
@@ -2002,10 +1997,11 @@ class FlowRunner:
         """Admit an owned flow's delegate step, or refuse it before the lease (#1172).
 
         Only a checked CLI flow (``garuda flow run --check`` and its ``flow resume``)
-        with ``approvals.owned_delegate: true`` runs one, and only ``mode: research``.
-        Anything else refuses exactly as before the setting existed.
+        with ``approvals.owned_delegate: true`` runs one, in either mode (an editing
+        step also needs ``approvals.parallel_edits``). Anything else refuses exactly
+        as before the setting existed.
         """
-        from garuda.config.garuda_yaml import is_edit_delegate, owned_delegate_enabled
+        from garuda.config.garuda_yaml import owned_delegate_enabled
 
         first = next(step for step in self.steps if "delegate" in step)
         checked_cli = (self.verification_cli_checks is not None and self.operation_binding is None
@@ -2015,11 +2011,6 @@ class FlowRunner:
             raise FlowStopped(DELEGATE_OWNED_STOP,
                               DELEGATE_OWNED_REASON + f"; run `garuda flow run {self.name}` "
                               "from a terminal without --check", step=first["id"])
-        edit = next((step for step in self.steps if is_edit_delegate(step)), None)
-        if edit is not None:
-            raise FlowStopped(DELEGATE_OWNED_STOP,
-                              DELEGATE_OWNED_EDIT_REASON + f"; run `garuda flow run {self.name}` "
-                              "from a terminal without --check", step=edit["id"])
         self.owned_delegate = True
 
     def _lease_mode(self) -> str:

@@ -543,8 +543,8 @@ With `--check`, the checks run under the flow's retained workspace owner
 before the workspace is released (Linux only). A flow with a
 [delegate step](../workflows/research-flows.md), such as the packaged
 `research`, refuses `--check` before any step (`flow.delegate_verification_unavailable`)
-unless `approvals.owned_delegate: true` is in your user `garuda.yaml` and the step has
-`mode: research` ([delegate steps in a checked flow](../workflows/checked-flows.md#delegate-steps-in-a-checked-flow)).
+unless `approvals.owned_delegate: true` is in your user `garuda.yaml`
+([delegate steps in a checked flow](../workflows/checked-flows.md#delegate-steps-in-a-checked-flow)).
 
 ```bash
 garuda flow run plan-build-review -t "Add bounded retry handling" --check "pytest -q"

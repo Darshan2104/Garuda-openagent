@@ -120,8 +120,8 @@ Ctrl-C or a crash, and resume it safely ([Recovery](recovery.md)).
 ## Delegate steps in a checked flow
 
 A [delegate step](research-flows.md), such as the one in the packaged
-`research` flow, runs in a checked flow only when you turn it on in your user
-`~/.agent/garuda.yaml`:
+`research` or `split-build-review` flow, runs in a checked flow only when you
+turn it on in your user `~/.agent/garuda.yaml`:
 
 ```yaml
 approvals:
@@ -141,8 +141,24 @@ runs the step again and keeps the lead turns and workers that had finished. If
 the flow's process itself dies during the step, the flow is never continued;
 start a new flow.
 
-Without the setting, or for a delegate step with `mode: edit` (such as
-`split-build-review`), a checked flow refuses before anything starts with
+A delegate step with `mode: edit` (such as `split-build-review`) also needs
+`approvals.parallel_edits: true`:
+
+```bash
+garuda flow run split-build-review -t "Add a --json flag to export, with tests and docs" --check "python -m pytest -q"
+```
+
+Each lead and coder session runs in its own supervised worker in its own copy
+of the workspace. Garuda combines their changes into your workspace once, all
+or nothing, and only then records the step's evidence, so your checks run on
+the combined change. Review rounds run the whole step again the same way, and
+the reviewer's approval stays bound to the combined change it reviewed. After a
+Ctrl-C or `SIGTERM` while the sessions run, `garuda flow resume` keeps the
+finished lead turns and the coders whose changes still apply. If the stop
+comes while Garuda is combining, the step is never run again: inspect the
+workspace (`git status`) and start a new flow.
+
+Without the setting a checked flow refuses before anything starts with
 `flow.delegate_verification_unavailable`. A dashboard start refuses delegate
 steps either way. A project file may turn the setting off, never on.
 
@@ -182,7 +198,7 @@ records were proved (`committed`, `uncommitted`, `not_started`, `none` or
 | `flow.verification_unavailable` | Not Linux |
 | `flow.parallel_verification_unavailable` | The flow has a parallel group |
 | `flow.retries_unsupported` | A step sets `retries`; the checked flow accounts for every attempt itself |
-| `flow.delegate_verification_unavailable` | The flow has a delegate step and `approvals.owned_delegate` is off, or the step has `mode: edit` ([Delegate steps](#delegate-steps-in-a-checked-flow)) |
+| `flow.delegate_verification_unavailable` | The flow has a delegate step and `approvals.owned_delegate` is off ([Delegate steps](#delegate-steps-in-a-checked-flow)) |
 | `flow.branching_unsupported` | A step uses `on_result`, or the flow has a [check step](defining-flows.md#check-steps-run-a-command-and-branch-on-pass-or-fail). A check step is not verification: it never sets the verdict and never satisfies these checks |
 | `flow.step_backstop` (quarantine) | A step ran past one hour without `limits.deadline_min` ([Step limits](long-running-steps.md#step-limits)) |
 

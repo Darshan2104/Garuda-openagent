@@ -437,9 +437,11 @@ Limits:
   the flow in a terminal or unattended: a request its role's `approvals.allow`
   does not approve is denied and recorded. Give the worker role a permissions
   mode or `approvals.allow` that lets it edit.
-- A checked flow (`--check`) and a dashboard start refuse it
-  (`flow.delegate_verification_unavailable`), even with `approvals.owned_delegate`
-  on: that setting covers research delegate steps only, for now.
+- A dashboard start refuses it (`flow.delegate_verification_unavailable`). A
+  checked flow (`--check`, Linux) runs it only with `approvals.owned_delegate:
+  true` in your user `garuda.yaml`: each session is then a supervised worker in
+  its own copy, and the step's evidence is taken after the combine
+  ([delegate steps in a checked flow](checked-flows.md#delegate-steps-in-a-checked-flow)).
 - Put the reviewer directly after the step, as above, to review all the merged
   work. A read-only step may not read a `patch` from before the workspace moved
   on (`flow.input_stale`), and a review loop on a later editing step reviews

@@ -1,10 +1,11 @@
 # Owned delegate steps (checked flows and dashboard starts)
 
-**Status: part 1 implemented, 2026-12-13.** Design record for
+**Status: parts 1 and 2 implemented, 2026-12-13.** Design record for
 [#1172](https://github.com/Darshan2104/Garuda-openagent/issues/1172). Part 1
-(this change) runs a `delegate` step with `mode: research` in a checked CLI
-flow. Parts 2 and 3 are planned below; until they land, an editing delegate
-step and every dashboard start keep today's refusal.
+runs a `delegate` step with `mode: research` in a checked CLI flow; part 2 runs
+one with `mode: edit` (`split-build-review`) there too. Part 3 (dashboard
+starts) is planned below; until it lands, every dashboard start keeps today's
+refusal.
 
 ## Problem and constraints
 
@@ -114,14 +115,49 @@ Unchanged: after every step, under the same lease, on the final candidate
 (`_finalize_verification`). In edit mode (part 2) the combined patch is applied
 inside the step, so the checks run after the combine, on the combined result.
 
+## Part 2: edit mode, checked from the CLI
+
+The gate admits an editing delegate step on the same terms (a checked CLI flow
+with the flag on; `approvals.parallel_edits` is still needed and still checked
+first, at load). `run_edit` launches each session through the same owned
+wrapper as research mode:
+
+- **Sessions.** Every lead, worker and repair session is an owned worker with
+  its role's own plan (permissions, harness mode, `approvals.allow`; no
+  approval handler, so an ask the role does not approve is denied), borrowing
+  the flow's lease through its own capability, revoked on every exit. Its
+  directory is its own copy, `<flow>/copies/<32 hex>/work`, which the attempt's
+  progress file records for that session (`copy` row: label, attempt, name)
+  before the copy exists; `execute_owned_role` accepts the copy only when that
+  record names it. A session's closure is verified before its reply is read or
+  its copy captured.
+- **One writer.** Sessions write only their copies. The combine stays the
+  parent's own work under the flow's mutating lease: proved
+  (`prove_combination`), then one `combine: applying` record, one
+  `apply_combination`, one `combine: applied` record (`garuda.flows.combine`,
+  unchanged, including `CombinePartial`).
+- **Evidence.** Still one intent, one receipt and one evidence boundary per
+  attempt; the boundary is taken after the apply, so its segment and the
+  flow's checks cover the combined change. The receipt adds `closures` as in
+  research mode, and coverage binds them to the members the same way.
+- **Interrupts.** A provably closed interrupt while the sessions run settles
+  as `flow.interrupted` with `combine.status: not_applied`; a resume reuses the
+  settled lead turns and the done workers whose stored patches prove again. A
+  cancellation after the sessions settled (the workspace check, the proof, the
+  apply) leaves the intent without a receipt (`flow.interrupted_unsettled` on
+  resume), and `flow.delegate_combine_recorded` refuses any later attempt
+  after `applying`. A failure to publish the boundary after the apply stops the
+  heartbeat and leaves the intent without a receipt: quarantined, never rerun.
+  A crashed attempt is never continued (as in part 1).
+- **Review rounds.** The review loop is unchanged: each round runs `run_edit`
+  again (all owned sessions), the reviewer is an ordinary owned step, its
+  approval is bound to the round's `packet_digest`, a workspace that moved
+  after the combine is `flow.review_stale_candidate`, and the reviewer must be
+  independent of the lead and the worker (`flow.review_not_independent`). A
+  checked resume additionally refuses a workspace changed between steps.
+
 ## Later parts
 
-- **Part 2: edit mode, checked from the CLI.** Each session's copy is a private
-  directory like the scratch; the combine stays the parent's own write under its
-  mutating lease, proved and applied once (`garuda.flows.combine`), with the
-  attempt's boundary after the apply. A crash or interrupt between `combine:
-  applying` and the receipt stays quarantined, never rerun. The review loop of
-  `split-build-review` keeps `packet_digest` binding and reviewer independence.
 - **Part 3: dashboard starts.** The authority check (`scenarios/authority.py`)
   and the web listing stop reporting the shape refusal when the flag is on;
   the owned gateway passes its approval broker (denying the lead's asks as

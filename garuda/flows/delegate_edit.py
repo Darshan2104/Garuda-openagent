@@ -73,6 +73,21 @@ and the base tree) is the same and each stored patch proves again against the
 new base (:func:`garuda.flows.combine.restore_worker`); failed and
 quota-stopped workers run again. An attempt that was withdrawn is never reused.
 
+**Checked flows (#1172).** With ``approvals.owned_delegate: true`` a checked CLI
+flow (``garuda flow run --check``) runs this step too. Every lead, worker and
+repair session is an owned worker under the Linux subreaper in its own copy,
+borrowing the flow's lease through its own capability (revoked on every exit),
+with its role's own plan; its bound closure is proved before its reply is read
+and listed in the receipt's ``closures``. The attempt keeps its one intent and
+one receipt; its one evidence boundary is taken after the combine, so it holds
+the combined change, and the flow's checks then run on it. An unproved closure
+quarantines the flow (``flow.cleanup_unproved``). A SIGTERM or Ctrl-C before the
+combine whose sessions all closed provably settles as ``flow.interrupted`` (a
+resume reuses its settled lead turns and the done workers whose patches prove
+again); one after the sessions settled (the check, the proof, the apply) leaves
+the intent without a receipt, never replayed. A crashed attempt is never
+continued (:mod:`garuda.flows.crash`).
+
 **Separation, not confinement.** A worker's session runs on the host with its
 role's permissions and can write anywhere the user can, including another copy
 (whose name it can find by listing ``<flow>/copies`` or reading the progress
@@ -312,7 +327,9 @@ class _EditDelegate(_Delegate):
         capability, so the session takes its own lease on its own directory. As in
         the research mode no approval handler is passed: an ask its role's
         ``approvals.allow`` does not approve is denied and recorded, in a terminal
-        and unattended alike (``launch._acp`` passes no answerer)."""
+        and unattended alike (``launch._acp`` passes no answerer). In an owned
+        attempt (#1172) it is an owned worker in the same copy, borrowing the
+        flow's lease (:meth:`~garuda.flows.delegate._Delegate._owned_launch`)."""
         from garuda.flows.engine import StepLaunch, _settled_sync
 
         holder = await _settled_sync(self._holder, label)
@@ -325,7 +342,7 @@ class _EditDelegate(_Delegate):
             role=plan.role, role_plan=plan, prompt=prompt, workspace=str(repo),
             capability=None, attempt=self.attempt, no_edits=False, store=self.runner.store,
             limits=self.limits, turns=turns)
-        outcome = await self._launch(launch, wait=wait or self.capacity_wait(), slots=slots)
+        outcome = await self._owned_launch(launch, wait=wait, slots=slots)
         self.outcomes.append(outcome)
         return outcome, False
 
@@ -718,13 +735,14 @@ async def run_edit(runner, step: dict, done: list[dict], lease, *, attempt: int,
     )
     from garuda.workspace.no_edits import NoEditsGuard
 
-    if runner.require_owned:
+    if runner.require_owned and not getattr(runner, "owned_delegate", False):
         raise _stopped(DELEGATE_OWNED_STOP, DELEGATE_OWNED_REASON, step["id"])
     if not parallel_edits_enabled(runner.resolved.config):
         raise _stopped(DISABLED_STOP, DISABLED_MESSAGE, step["id"])
     runner._validate_operation_workspace()
     plans = session_plans(runner, step)
     run = _EditDelegate(runner, step, done, attempt=attempt, plans=plans)
+    run.lease = lease
     if isinstance(review_round, dict) and type(review_round.get("round")) is int:
         run.review_round = review_round["round"]
     if run.review_round > 1 and isinstance(prompt_extra, prompting.Findings):
@@ -766,7 +784,8 @@ async def run_edit(runner, step: dict, done: list[dict], lease, *, attempt: int,
         await _settled_sync(_append, runner.dir / JOURNAL,
                             {"event": "intent", "index": step["index"], "step": step["id"],
                              "attempt": attempt, "at": _now()})
-        receipt = await _attempt(runner, step, run, guard, session_id, version_before, attempt)
+        receipt = await _attempt(runner, step, run, guard, session_id, version_before, attempt,
+                                 lease)
         receipted = True
     finally:
         # Every exit: the copies and the base repository go; the stored patches stay
@@ -778,9 +797,12 @@ async def run_edit(runner, step: dict, done: list[dict], lease, *, attempt: int,
 
 
 async def _attempt(runner, step: dict, run: _EditDelegate, guard, session_id: str,
-                   version_before, attempt: int) -> dict:
+                   version_before, attempt: int, lease=None) -> dict:
     """The attempt after its intent: the sessions, the combine and the receipt. Raises
     only for a quarantine or what leaves the intent without a receipt."""
+    import asyncio
+
+    from garuda.flows.delegate import _owned_boundary, _settles_interruption
     from garuda.flows.engine import _now, _settled_sync, _stamp, _stop_record, _timing
 
     started = (_stamp(), time.monotonic())
@@ -795,13 +817,39 @@ async def _attempt(runner, step: dict, run: _EditDelegate, guard, session_id: st
             raise
         except Exception as exc:  # noqa: BLE001 - nothing a session wrote unsettles the step
             _reraise_cancellation()
+            if run.unproved_stop is not None:
+                raise _LaunchError(run.unproved_stop) from exc  # an unproved session decides
             stop = _stopped("flow.step_failed", "Garuda could not complete the delegate step "
                             f"({type(exc).__name__}); its records so far are kept", step["id"])
+    except asyncio.CancelledError:
+        # SIGTERM or Ctrl-C of a checked flow (#1172) while its sessions ran, before
+        # anything was combined: every session it launched closed with a proved
+        # closure, so it settles as a resumable stop with nothing applied;
+        # otherwise the cancellation stands and the intent stays unsettled.
+        if not run.owned or run.unproved or not _settles_interruption(runner):
+            raise
+        from garuda.flows.engine import INTERRUPTED_STOP
+
+        task = asyncio.current_task()
+        if task is not None:
+            task.uncancel()  # settled here; nothing else is cancelled
+        stop = _stopped(INTERRUPTED_STOP, f"step {step['id']} was interrupted (SIGTERM or "
+                        "Ctrl-C) after every session it launched and every descendant were "
+                        "proved closed, before anything was combined; `garuda flow resume` "
+                        "runs it again under the original checks, reusing its settled lead "
+                        "turns and the done workers whose patches prove again", step["id"])
+        run.combine_record = {"status": "not_applied", "reason": INTERRUPTED_STOP}
     except _LaunchError as exc:
+        # A session whose closure was not proved decides the attempt, whichever
+        # worker of its round failed first (#1172).
+        if run.unproved_stop is not None and exc.exc is not run.unproved_stop:
+            raise run.unproved_stop from exc.exc
         raise exc.exc from exc.exc.__cause__
     except _Quarantine as exc:
         from garuda.flows.engine import StepCleanupUnproved
 
+        if run.owned:
+            await lease.stop_heartbeat()  # nothing proves that harness gone
         if isinstance(exc.exc, StepCleanupUnproved):
             stopped = await runner._quarantine_failed_turn(step, attempt, exc.role, exc.exc,
                                                            started)
@@ -840,6 +888,10 @@ async def _attempt(runner, step: dict, run: _EditDelegate, guard, session_id: st
     if not check.unchanged:
         for member in run.members:
             member["outputs"] = []
+    # An owned attempt's one evidence boundary (#1172): after the combine, so it holds
+    # the combined change. If it cannot be published the intent keeps no receipt
+    # and the flow's lease is quarantined: whatever was applied is never replayed.
+    boundary = await _owned_boundary(runner, lease, step["id"], attempt) if run.owned else None
     await _settled_sync(_finish_session, runner, session_id, stop is None)
     receipt: dict[str, Any] = {
         "index": step["index"], "step": step["id"], "kind": "delegate",
@@ -854,6 +906,10 @@ async def _attempt(runner, step: dict, run: _EditDelegate, guard, session_id: st
         **({"review_round": run.review_round} if step.get("review") else {}),
         "progress": f"progress/{run.progress.name}",
         **({"limits": run.limits.record()} if run.limits is not None else {}),
+        # An owned attempt (#1172): each launched session's proved closure, and the
+        # attempt's one evidence boundary.
+        **({"closures": run.closures} if run.owned else {}),
+        **({"evidence_boundary": boundary} if boundary is not None else {}),
     }
     receipt["workspace_version_after"] = version_after
     receipt["status"] = "done" if stop is None else "stopped"
