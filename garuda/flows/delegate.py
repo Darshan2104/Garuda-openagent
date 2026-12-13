@@ -481,6 +481,9 @@ class _Delegate:
         self.lease = None
         self.closures: list[dict] = []
         self.unproved = False
+        #: The stop of the first session whose closure was not proved: it decides the
+        #: attempt even when a sibling worker of the round fails on the quarantined lease.
+        self.unproved_stop = None
 
     # -- records -----------------------------------------------------------------------
 
@@ -666,6 +669,8 @@ class _Delegate:
                                                session_step=launch.step_id)
         except FlowStopped as stop:
             self.unproved = True
+            if self.unproved_stop is None:
+                self.unproved_stop = stop
             await self.lease.stop_heartbeat()
             if interrupted:
                 return
@@ -1363,6 +1368,8 @@ async def run_delegate(runner, step: dict, done: list[dict], lease, *, attempt: 
             raise
         except Exception as exc:  # noqa: BLE001 - nothing a session wrote unsettles the step
             _reraise_cancellation()
+            if run.unproved_stop is not None:
+                raise _LaunchError(run.unproved_stop) from exc  # an unproved session decides
             stop = _stopped("flow.step_failed", "Garuda could not complete the delegate step "
                             f"({type(exc).__name__}); its records so far are kept", step["id"])
     except asyncio.CancelledError:
@@ -1382,7 +1389,10 @@ async def run_delegate(runner, step: dict, done: list[dict], lease, *, attempt: 
                         "checks, reusing its settled lead turns and workers", step["id"])
     except _LaunchError as exc:
         # The launcher itself failed: as for any step, the attempt keeps its intent
-        # without a receipt and a resume quarantines it.
+        # without a receipt and a resume quarantines it. A session whose closure was
+        # not proved decides it, whichever worker of its round failed first.
+        if run.unproved_stop is not None and exc.exc is not run.unproved_stop:
+            raise run.unproved_stop from exc.exc
         raise exc.exc from exc.exc.__cause__
     except _Quarantine as exc:
         from garuda.flows.engine import StepCleanupUnproved
