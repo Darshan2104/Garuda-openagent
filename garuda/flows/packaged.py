@@ -40,10 +40,11 @@ harness, as do the external members of a parallel group, which must be
   every worker, up to ``max_workers + 4`` sessions, so the step runs at most
   14 sessions and the reviewer 2.
 
-``dual-review`` and ``team-build`` contain a parallel group, and ``research``
-and ``split-build-review`` a delegate step, so they cannot run checked or from
-the dashboard (``flow.delegate_verification_unavailable`` for a delegate step),
-except ``research`` with ``approvals.owned_delegate: true`` (#1172).
+``dual-review`` and ``team-build`` contain a parallel group, so they cannot run
+checked or from the dashboard. ``research`` and ``split-build-review`` contain a
+delegate step, which runs checked or from the dashboard only with
+``approvals.owned_delegate: true`` (#1172; ``flow.delegate_verification_unavailable``
+otherwise), ``split-build-review`` also needing ``approvals.parallel_edits``.
 ``garuda init`` proposes none of ``lead``, ``second-reviewer`` and ``qa``;
 ``garuda init --flows NAME,...`` proposes them, and the settings below, for
 the flows named (#1173).

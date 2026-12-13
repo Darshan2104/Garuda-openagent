@@ -258,7 +258,14 @@ def _delegate_attempt(receipt: dict) -> dict:
                 if isinstance(m, dict) and str(m.get("role") or "").startswith(prefix)]
 
     citation = receipt.get("citation")
+    combined = receipt.get("combine")
     return {"kind": "delegate",
+            # An editing step (#1136): its mode and what the combine did (applied,
+            # refused with Garuda's code, or not applied and why), as recorded.
+            "mode": "edit" if settings.get("mode") == "edit" else "research",
+            "combine": ({k: combined.get(k) for k in ("status", "reason", "code", "message",
+                                                       "paths")}
+                        if isinstance(combined, dict) else None),
             "delegate": {k: settings.get(k) for k in ("lead", "worker", "citer", "max_workers",
                                                        "max_rounds")},
             "worker_role": (worker.get("name") if isinstance(worker, dict) else None)

@@ -418,12 +418,13 @@ command to try for every feature, see the
 
 These are known gaps. Each one is an open issue.
 
-- **Edit-mode delegate steps in dashboard starts.** A dashboard start refuses
-  `split-build-review` (`flow.delegate_verification_unavailable`). With
-  `approvals.owned_delegate: true` it runs checked (`--check`) from a terminal
-  on Linux, and `research` runs checked from a terminal and starts from the
-  dashboard.
-  [#1172](https://github.com/Darshan2104/Garuda-openagent/issues/1172)
+- **Delegate workers locked to their own copies.** In a `mode: edit` delegate
+  step (such as `split-build-review`) each worker edits its own copy of the
+  workspace, but copies are separated, not locked: a running worker could still
+  write into another worker's copy or the step's progress records. Path scopes,
+  Garuda's checks on your workspace and its own base copy, your checks and the
+  reviewer still stand between such a write and your workspace.
+  [#1183](https://github.com/Darshan2104/Garuda-openagent/issues/1183)
 
 Parallel groups (`dual-review`, `team-build`) also cannot run in a checked
 flow or from the dashboard (`flow.parallel_verification_unavailable`).

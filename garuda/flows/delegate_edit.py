@@ -88,6 +88,19 @@ again); one after the sessions settled (the check, the proof, the apply) leaves
 the intent without a receipt, never replayed. A crashed attempt is never
 continued (:mod:`garuda.flows.crash`).
 
+**Dashboard starts (#1172 part 4).** The same settings admit a dashboard flow start
+or owned resume of this step, checked or not, always in the shared checkout (a
+dashboard flow never runs in a worktree). Each session's closure is bound to the
+operation as a research session's is, with its copy as
+``session_workspace_identity``: the copy this attempt's progress file recorded for
+that session (:meth:`_EditDelegate._session_directory`), never another. The
+dashboard's approval broker is never attached. The combine applies into the
+operation's admitted workspace only: its identity is checked last before
+``combine: applying`` and one replaced at the same path stops the step
+(``flow.workspace_changed``, nothing applied). A stop of the dashboard mid-worker
+settles as ``flow.interrupted`` (nothing combined) for its owned resume, which
+reuses the done workers; one during the combine is never replayed.
+
 **Separation, not confinement.** A worker's session runs on the host with its
 role's permissions and can write anywhere the user can, including another copy
 (whose name it can find by listing ``<flow>/copies`` or reading the progress
@@ -317,6 +330,29 @@ class _EditDelegate(_Delegate):
         self.copies[label] = holder
         return holder
 
+    def _session_directory(self, launch):
+        """The copy this attempt's progress file last recorded for the session's label
+        (``<flow>/copies/<32 hex>/work``), when it is the directory the session ran in;
+        else None, so its closure is never proved (#1172 part 4). An owned closure's
+        ``session_workspace_identity`` must name exactly this copy."""
+        label = launch.step_id.partition(":")[2]
+        try:
+            rows = read_progress(progress_path(self.runner.dir, self.step["id"], self.attempt))
+        except (OSError, ValueError):
+            return None
+        names = [row.get("dir") for row in rows
+                 if row.get("event") == "copy" and row.get("label") == label
+                 and row.get("attempt") == self.attempt]
+        if not names or not isinstance(names[-1], str) or not _COPY_NAME.fullmatch(names[-1]):
+            return None
+        recorded = self.copies_root / names[-1] / "work"
+        try:
+            if os.path.realpath(recorded) != os.path.realpath(launch.workspace):
+                return None
+        except (OSError, ValueError):
+            return None
+        return recorded
+
     def _repository(self, holder: Path) -> Path:
         return combine.worker_repository(self.base, holder / "work")
 
@@ -524,8 +560,10 @@ class _EditDelegate(_Delegate):
         the apply is the last fallible action and only the ``applied`` record and
         the receipt follow it. A typed refusal of the apply settles with nothing
         applied; anything else between ``applying`` and ``applied`` propagates and
-        leaves the intent without a receipt (quarantined, never replayed)."""
-        from garuda.flows.engine import _settled_sync
+        leaves the intent without a receipt (quarantined, never replayed). A
+        dashboard flow's admitted workspace is checked last before ``applying``
+        (``flow.workspace_changed``: nothing applied)."""
+        from garuda.flows.engine import FlowStopped, _settled_sync
 
         try:
             combination = await _settled_sync(self._prove)
@@ -541,6 +579,19 @@ class _EditDelegate(_Delegate):
                 "applied")), None
         summary = {"patch_digest": combination.patch_digest, "tree": combination.tree,
                    "paths": len(combination.paths)}
+        try:
+            # A dashboard flow (#1172 part 4) applies only into its operation's admitted
+            # workspace: one replaced at the same path since admission (even with the
+            # same content) is refused before anything is applied.
+            await _settled_sync(self.runner._validate_operation_workspace)
+        except FlowStopped as exc:
+            message = str(exc).removeprefix(f"{exc.code}: ")
+            self.combine_record = {"status": "refused", "code": exc.code, "message": message}
+            await self._record_settled({"event": "combine", "attempt": self.attempt,
+                                        **self.combine_record})
+            return _stopped(exc.code, f"Garuda did not combine the work of step "
+                            f"{self.step['id']}: {message}; nothing was applied",
+                            self.step["id"]), None
         await self._record({"event": "combine", "status": "applying", "attempt": self.attempt,
                             **summary})
         try:
@@ -822,10 +873,11 @@ async def _attempt(runner, step: dict, run: _EditDelegate, guard, session_id: st
             stop = _stopped("flow.step_failed", "Garuda could not complete the delegate step "
                             f"({type(exc).__name__}); its records so far are kept", step["id"])
     except asyncio.CancelledError:
-        # SIGTERM or Ctrl-C of a checked flow (#1172) while its sessions ran, before
-        # anything was combined: every session it launched closed with a proved
-        # closure, so it settles as a resumable stop with nothing applied;
-        # otherwise the cancellation stands and the intent stays unsettled.
+        # SIGTERM or Ctrl-C of a checked flow (#1172), or a stop of the dashboard
+        # running it (part 4), while its sessions ran, before anything was combined:
+        # every session it launched closed with a proved closure, so it settles as a
+        # resumable stop with nothing applied; otherwise the cancellation stands and
+        # the intent stays unsettled.
         if not run.owned or run.unproved or not _settles_interruption(runner):
             raise
         from garuda.flows.engine import INTERRUPTED_STOP
@@ -833,11 +885,12 @@ async def _attempt(runner, step: dict, run: _EditDelegate, guard, session_id: st
         task = asyncio.current_task()
         if task is not None:
             task.uncancel()  # settled here; nothing else is cancelled
+        checks = " under the original checks" if runner.verification_request is not None else ""
         stop = _stopped(INTERRUPTED_STOP, f"step {step['id']} was interrupted (SIGTERM or "
                         "Ctrl-C) after every session it launched and every descendant were "
-                        "proved closed, before anything was combined; `garuda flow resume` "
-                        "runs it again under the original checks, reusing its settled lead "
-                        "turns and the done workers whose patches prove again", step["id"])
+                        "proved closed, before anything was combined; "
+                        f"{runner._resume_hint()} runs it again{checks}, reusing its settled "
+                        "lead turns and the done workers whose patches prove again", step["id"])
         run.combine_record = {"status": "not_applied", "reason": INTERRUPTED_STOP}
     except _LaunchError as exc:
         # A session whose closure was not proved decides the attempt, whichever

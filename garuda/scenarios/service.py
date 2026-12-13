@@ -166,20 +166,28 @@ def readiness(context: LaunchContext, *, starter_id: str, owned: bool = False) -
     for step in (context.flow or {}).get("steps", []):
         if "review" not in step:
             continue
-        spec, reviewed = step["review"], step["role"]
+        spec = step["review"]
         reviewer = spec["by"]
-        reason = review.check_independent(context.resolved.config, reviewed, context.role_plans[reviewed],
-                                          reviewer, context.role_plans[reviewer])
-        required = spec.get("independent", True)
-        reviews.append({"reviewed": reviewed, "reviewer": reviewer,
-                        "policy": "required" if required else "waived",
-                        "decision": "not_independent" if reason else "independent", "reason": reason,
-                        "label": "review not independent" if not required else "review needs setup" if reason else "independent review configured",
-                        "scope": INDEPENDENCE_LIMIT})
-        if required and reason:
-            blockers.append("flow.review_not_independent")
-            diagnostics.append(_diagnostic("flow.review_not_independent", reason,
-                                           "Connect a second harness, use Build and check, or author an explicit flow override.", level="error"))
+        # An editing delegate step (#1136) has no role: its reviewer must be independent
+        # of its lead and its worker, as the engine checks (#1172 part 4).
+        delegate = step.get("delegate") if isinstance(step.get("delegate"), dict) else None
+        reviewed_roles = ([delegate.get("lead"), delegate.get("worker")] if delegate
+                          else [step["role"]])
+        for reviewed in dict.fromkeys(reviewed_roles):
+            if reviewed not in context.role_plans or reviewer not in context.role_plans:
+                continue
+            reason = review.check_independent(context.resolved.config, reviewed, context.role_plans[reviewed],
+                                              reviewer, context.role_plans[reviewer])
+            required = spec.get("independent", True)
+            reviews.append({"reviewed": reviewed, "reviewer": reviewer,
+                            "policy": "required" if required else "waived",
+                            "decision": "not_independent" if reason else "independent", "reason": reason,
+                            "label": "review not independent" if not required else "review needs setup" if reason else "independent review configured",
+                            "scope": INDEPENDENCE_LIMIT})
+            if required and reason:
+                blockers.append("flow.review_not_independent")
+                diagnostics.append(_diagnostic("flow.review_not_independent", reason,
+                                               "Connect a second harness, use Build and check, or author an explicit flow override.", level="error"))
     label = "review not independent" if any(r["policy"] == "waived" for r in reviews) else (
         "review needs setup" if any(r["decision"] == "not_independent" for r in reviews) else
         "independent review configured" if reviews else "no review")

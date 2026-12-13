@@ -335,17 +335,6 @@ async def test_with_the_setting_on_the_flows_page_and_preview_admit_a_research_f
     assert ctx.store.list_sessions() == []
 
 
-async def test_an_editing_delegate_flow_still_refuses_a_dashboard_start_with_the_setting_on(
-        dashboard):
-    ctx = dashboard
-    _write(_config(edit=True))
-    preview = await _preview(ctx)
-    (row,) = [r for r in preview["authority"]["diagnostics"]
-              if r["code"] == engine.DELEGATE_OWNED_STOP]
-    assert "mode: edit" in row["message"] and "approvals.owned_delegate" in row["message"]
-    assert preview["authority"]["can_start"] is False
-
-
 async def test_a_read_only_dashboard_names_the_shape_only_while_the_setting_is_off(tmp_path):
     workspace = tmp_path / "ws"
     workspace.mkdir()
