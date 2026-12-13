@@ -100,9 +100,11 @@ def _closure(launch, session, *, outcome="exited"):
     """The bound closure a real owned worker publishes for this session's launch."""
     lease = launch.capability._parent.snapshot_ownership()["lease"]
     info = Path(launch.workspace).stat()
+    lent = Path(launch.capability.workspace).stat()
     return {"version": 1, "request_digest": "a" * 64, "session_id": session,
             "parent_id": launch.flow_session, "step_id": launch.step_id,
-            "attempt": launch.attempt, "workspace_identity": [info.st_dev, info.st_ino],
+            "attempt": launch.attempt, "workspace_identity": [lent.st_dev, lent.st_ino],
+            "session_workspace_identity": [info.st_dev, info.st_ino],
             "parent_owner": {key: lease[key] for key in ("pid", "identity", "pgid", "epoch")},
             "process": {"cleanup": {"backend": "linux-subreaper", "echild": True},
                         "outcome": outcome, "supervisor": {}, "command": {}, "exit_code": 0}}
@@ -184,16 +186,17 @@ async def test_with_the_setting_off_a_checked_delegate_flow_refuses_exactly_as_b
     assert launcher.launches == [] and SessionStore().list_sessions() == []
 
 
-@pytest.mark.parametrize("owned", ["dashboard", "checked-unadmitted"])
+@pytest.mark.parametrize("owned", ["operation-bound-unadmitted", "checked-unadmitted"])
 async def test_owned_flows_part_one_does_not_cover_refuse_exactly_as_before(repo, owned):
-    """A dashboard start (an owned operation) or an owned run that is not a checked CLI
-    flow refuses with today's code and message even with the setting on."""
+    """An owned run that is neither a checked CLI flow nor a dashboard flow start
+    refuses with today's code and message even with the setting on. (Dashboard flow
+    starts, part 3, are covered in ``tests/test_web_flow_delegate.py``.)"""
     resolved = gy.resolve(gy.parse(_config()), None)
     launcher = Owned({})
     runner = FlowRunner(SessionStore(), repo, "research", resolved.config["flows"]["research"],
                         resolved, task="go", launcher=launcher)
     runner.require_owned = True
-    if owned == "dashboard":
+    if owned == "operation-bound-unadmitted":
         runner.operation_binding = {"workspace_identity": [0, 0]}
     with pytest.raises(FlowStopped) as stopped:
         await runner.run()
@@ -251,6 +254,29 @@ async def test_a_checked_research_flow_runs_owned_sessions_and_the_check_decides
     manifest = json.loads((flow_dir / "evidence" / "manifest.json").read_text())
     assert [(row["step"], row["attempt"]) for row in manifest["segments"]] == [("research", 1)]
     assert manifest["changed"] == []
+
+
+@linux
+@pytest.mark.parametrize("bound", ["another-workspace", "scratch-as-workspace"])
+async def test_a_cli_closure_bound_to_another_workspace_quarantines_the_flow(
+        repo, monkeypatch, bound):
+    """A checked CLI flow has no operation: a delegate session's closure must still name
+    the flow's own workspace (its current identity), never another one or its scratch."""
+    async def misbound(launch, session):
+        closure = _closure(launch, session)
+        closure["workspace_identity"] = ([1, 2] if bound == "another-workspace"
+                                         else closure["session_workspace_identity"])
+        return StepResult(session, True, _notes("r1-us"), closure)
+
+    launcher = Owned({"lead-1": TASKS, "lead-2": SUMMARY, "r1-us": misbound})
+    _install(monkeypatch, launcher)
+    _write(_config())
+    outcome = await _run(repo)
+    assert outcome.flow.stopped.code == "flow.cleanup_unproved"
+    flow_id = outcome.flow.flow_session
+    assert SessionStore().load_meta(flow_id)["flow_state"] == "quarantined"
+    assert "lead-2" not in launcher.labels()
+    assert _journal(flow_id) == [("intent", "research", 1)]
 
 
 @linux
@@ -504,8 +530,10 @@ async def test_a_real_owned_delegate_session_runs_in_its_scratch_and_proves_clos
         assert result.closure["step_id"] == "research:lead-1" and result.closure["attempt"] == 1
         assert result.closure["process"]["cleanup"] == {"backend": "linux-subreaper",
                                                         "echild": True}
-        info = scratch.stat()
-        assert result.closure["workspace_identity"] == [info.st_dev, info.st_ino]
+        info, lent = scratch.stat(), workspace.stat()
+        # Bound to the workspace its capability lends, its scratch directory beside it.
+        assert result.closure["workspace_identity"] == [lent.st_dev, lent.st_ino]
+        assert result.closure["session_workspace_identity"] == [info.st_dev, info.st_ino]
         meta = store.load_meta(result.session_id)
         assert Path(meta["workspace"]).resolve() == scratch.resolve()
         assert not parent._quarantined
@@ -750,7 +778,10 @@ def _bound_runner(repo, config=None):
 def _bound_closure(runner, label, sid, *, attempt=1, outcome="exited"):
     return {"version": 1, "request_digest": "a" * 64, "session_id": sid,
             "parent_id": runner.flow_session, "step_id": f"research:{label}",
-            "attempt": attempt, "workspace_identity": [1, 2], "parent_owner": dict(OWNER),
+            "attempt": attempt, "parent_owner": dict(OWNER),
+            # Part 3 binding: the flow workspace it lent, and the session scratch directory.
+            "workspace_identity": [os.stat(runner.workspace).st_dev, os.stat(runner.workspace).st_ino],
+            "session_workspace_identity": [1, 2],
             "process": {"cleanup": {"backend": "linux-subreaper", "echild": True},
                         "outcome": outcome, "supervisor": {}, "command": {}, "exit_code": 0}}
 
@@ -876,7 +907,8 @@ def test_an_editing_steps_receipt_binds_its_members_the_same_way(repo):
 
 def _scratch_payload(store, flow, *, step="research:lead-1", attempt=1, **extra):
     return {"kind": "acp", "no_edits": False, "sessions_root": str(store.root),
-            "flow": {"flow_session": flow, "step": step, "attempt": attempt}, **extra}
+            "flow": {"flow_session": flow, "step": step, "attempt": attempt},
+            "session_workspace_identity": [1, 2], **extra}
 
 
 def _scratch_dir(store, flow, label="lead-1", attempt=1):

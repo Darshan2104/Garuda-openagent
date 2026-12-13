@@ -75,7 +75,9 @@ Layers apply in order: package default, user file, project file, command line.
 - `approvals.owned_delegate` (off by default) lets a
   [checked flow](checked-flows.md#delegate-steps-in-a-checked-flow) run a
   delegate step, such as the packaged `research` or `split-build-review` (which
-  also needs `approvals.parallel_edits`). A project file may turn it off, never
+  also needs `approvals.parallel_edits`), and a
+  [dashboard start](../guides/web-dashboard.md#flows) run a research delegate
+  step. A project file may turn it off, never
   on.
 - `--runtime`, `--model` or `--resume … --as` skips an implicit
   `defaults.role`.

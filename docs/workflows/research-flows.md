@@ -346,7 +346,7 @@ nothing besides the bounds enforces that.
 
 | Code | When |
 |---|---|
-| `flow.delegate_verification_unavailable` | The flow runs with `--check`, as a checked flow, without `approvals.owned_delegate: true` in your user `garuda.yaml`, or it runs from the dashboard. Nothing starts; set the setting for a [checked research flow](checked-flows.md#delegate-steps-in-a-checked-flow), or run `garuda flow run NAME` from a terminal without checks |
+| `flow.delegate_verification_unavailable` | The flow runs with `--check`, as a checked flow, or from the dashboard, without `approvals.owned_delegate: true` in your user `garuda.yaml`. Nothing starts; set the setting for a [checked research flow](checked-flows.md#delegate-steps-in-a-checked-flow) or a [dashboard start](../guides/web-dashboard.md#flows), or run `garuda flow run NAME` from a terminal without checks |
 | `flow.delegate_role_unsupported` | The lead, worker or citer is not a `claude` role with `permissions: smart` (a read-only role promises confinement; `auto` and `yolo` may approve before Garuda sees a request; Codex and the native loop are not supported in this version). Nothing starts |
 | `flow.workspace_uncheckable` | Garuda could not take the workspace baseline. No session starts |
 | `flow.tasks_invalid` | The lead's reply could not be used after its repair session: no usable task list on turn 1, an invalid task list, or both blocks before the last turn ([table](#how-a-round-works)) |

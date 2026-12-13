@@ -94,6 +94,17 @@ as a stopped ``flow.interrupted`` receipt, which ``flow resume`` continues as a 
 attempt that reuses the settled records; any unproved session leaves the intent
 unsettled, which is never replayed. A crash of the flow's process mid-attempt is
 never continued (:func:`garuda.flows.crash.prove`).
+
+**Dashboard starts (#1172 part 3).** The same setting admits a dashboard flow start
+or owned resume, checked or not. Each session is then bound to the operation: the
+launch passes the operation's workspace identity (checked against the workspace
+the capability lends, never the scratch directory), and the closure names the lent
+workspace, the scratch directory (``session_workspace_identity``) and the operation
+(``operation_id``), each of which the parent verifies
+(:meth:`garuda.flows.engine.FlowRunner._delegate_binding`). The dashboard's approval
+broker is never attached: asks are denied as from a terminal. A stop of the
+dashboard settles a proved interruption (with or without checks) for its owned
+resume.
 """
 
 from __future__ import annotations
@@ -385,9 +396,12 @@ def _scratch_written(path: Path) -> bool:
 
 
 def _settles_interruption(runner) -> bool:
-    """Whether an interrupted owned attempt can settle as a resumable stop (#1172)."""
-    return (getattr(runner, "owned_delegate", False) and runner.verification_cli_checks is not None
-            and runner._evidence is not None)
+    """Whether an interrupted owned attempt can settle as a resumable stop (#1172): a
+    checked flow with its evidence, or a dashboard flow without checks (part 3), as
+    for a role step (:meth:`garuda.flows.engine.FlowRunner._run_step`)."""
+    return (getattr(runner, "owned_delegate", False)
+            and ((runner.verification_cli_checks is not None and runner._evidence is not None)
+                 or (runner.owned_flow and runner.verification_request is None)))
 
 
 async def _owned_boundary(runner, lease, step_id: str, attempt: int) -> dict | None:
@@ -664,9 +678,15 @@ class _Delegate:
         from garuda.flows.engine import FlowStopped
 
         try:
+            try:
+                info = os.stat(launch.workspace)
+                scratch = [info.st_dev, info.st_ino]
+            except OSError:
+                scratch = [-1, -1]  # its scratch directory is gone: never proved
             closure = self.runner._closed_step(outcome, self.step, self.attempt,
                                                interrupted=interrupted,
-                                               session_step=launch.step_id)
+                                               session_step=launch.step_id,
+                                               session_workspace=scratch)
         except FlowStopped as stop:
             self.unproved = True
             if self.unproved_stop is None:
@@ -712,12 +732,21 @@ class _Delegate:
         capability, revoked on every exit; no approval handler, so every ask its
         role or approved kinds do not cover is denied, as in-process."""
         if self.owned:
+            # A dashboard flow's session (#1172 part 3) is bound to the operation: the
+            # lent workspace must still be the admitted one, and its closure names
+            # the operation. The dashboard's approval broker is never attached: every
+            # ask outside the approved kinds is denied, as from a terminal.
+            binding = self.runner.operation_binding
+            execution = self.runner.execution_workspace
             launch = replace(
                 launch, require_owned=True, delegate_session=True,
                 capability=self.lease.delegate(
                     f"{self.runner.flow_session}:{launch.step_id}:{self.attempt}"),
                 runtime_catalog=self.runner.runtime_catalog,
-                authority_sources=self.runner.configuration_sources)
+                authority_sources=self.runner.configuration_sources,
+                workspace_identity=(execution["identity"] if execution else
+                                    binding["workspace_identity"] if binding else None),
+                operation_id=binding["operation_id"] if binding else None)
         try:
             return await self._launch(launch, wait=wait or self.capacity_wait(), slots=slots)
         finally:
@@ -1398,10 +1427,11 @@ async def run_delegate(runner, step: dict, done: list[dict], lease, *, attempt: 
         task = asyncio.current_task()
         if task is not None:
             task.uncancel()  # settled here; nothing else is cancelled
+        checks = " under the original checks" if runner.verification_request is not None else ""
         stop = _stopped(INTERRUPTED_STOP, f"step {step['id']} was interrupted (SIGTERM or "
                         "Ctrl-C) after every session it launched and every descendant were "
-                        "proved closed; `garuda flow resume` runs it again under the original "
-                        "checks, reusing its settled lead turns and workers", step["id"])
+                        f"proved closed; {runner._resume_hint()} runs it again{checks}, "
+                        "reusing its settled lead turns and workers", step["id"])
     except _LaunchError as exc:
         # The launcher itself failed: as for any step, the attempt keeps its intent
         # without a receipt and a resume quarantines it. A session whose closure was

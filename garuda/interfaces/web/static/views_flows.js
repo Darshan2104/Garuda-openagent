@@ -105,7 +105,7 @@ var FLOW_HOST_REASONS = ["dashboard.read_only", "starter.ownership_unavailable",
  * authority); this list only words the reason. Step `retries` start here; only a checked
  * flow refuses them (FLOW_CHECKED_RETRIES). */
 var FLOW_CLI_ONLY = ["starter.parallel_ownership_unavailable"];
-/* A delegate step runs only from a terminal, without checks (a dashboard start refuses it). */
+/* A delegate step a dashboard start refuses (approvals.owned_delegate off, or mode: edit, #1172). */
 var FLOW_DELEGATE_CLI_ONLY = "flow.delegate_verification_unavailable";
 var FLOW_CHECKED_RETRIES = "flow.retries_unsupported";
 

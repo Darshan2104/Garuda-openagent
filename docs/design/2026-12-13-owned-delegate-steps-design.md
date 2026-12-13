@@ -1,11 +1,11 @@
 # Owned delegate steps (checked flows and dashboard starts)
 
-**Status: parts 1 and 2 implemented, 2026-12-13.** Design record for
+**Status: parts 1, 2 and 3 implemented, 2026-12-13.** Design record for
 [#1172](https://github.com/Darshan2104/Garuda-openagent/issues/1172). Part 1
 runs a `delegate` step with `mode: research` in a checked CLI flow; part 2 runs
-one with `mode: edit` (`split-build-review`) there too. Part 3 (dashboard
-starts) is planned below; until it lands, every dashboard start keeps today's
-refusal.
+one with `mode: edit` (`split-build-review`) there too; part 3 starts and
+resumes a research flow from the dashboard. A dashboard start of an editing
+delegate step still keeps today's refusal (see "Later parts").
 
 ## Problem and constraints
 
@@ -167,9 +167,76 @@ wrapper as research mode:
 
 ## Later parts
 
-- **Part 3: dashboard starts.** The authority check (`scenarios/authority.py`)
-  and the web listing stop reporting the shape refusal when the flag is on;
-  the owned gateway passes its approval broker (denying the lead's asks as
-  today), its ceiling and its operation binding, and each session's closure is
-  bound to the operation's workspace identity, which a scratch directory does
-  not have, so the closure check must bind the lent workspace instead.
+- **Edit mode from the dashboard.** A dashboard start or owned resume of a
+  flow with a `mode: edit` delegate step still refuses before its lease, with
+  the engine's code and the edit-mode message
+  (`FlowRunner._owned_delegate_gate`, `flow_authority`). It would combine the
+  part 2 sessions under the part 3 operation binding: each copy session's
+  closure already binds its copy as `session_workspace_identity`, so what is
+  left is admission, the authority envelope and the dashboard's view of the
+  combine.
+
+## Part 3: dashboard starts
+
+**Admission.** `FlowRunner._owned_delegate_gate` also admits a dashboard flow
+(`owned_flow`: an operation binding, not a run parent or a queued background
+run), checked or not, start or owned resume, with the flag on and only
+`mode: research`. A quota recovery continuation, a run parent and a queued
+background run still refuse with today's code and message, and so does
+everything with the flag off. The authority (`flow_authority`) admits the same
+shape: with the flag on, a research delegate step's lead, worker and citer
+roles are scoped against the dashboard ceiling like any role and listed in the
+envelope's `steps` (`delegate: {part, mode}`), and the envelope carries
+`flow.owned_delegate: true`, so the setting is part of the start's authority
+digest. With the flag off the blocker (and every envelope) is byte-for-byte
+today's; `mode: edit` is blocked with the engine's code and its own message.
+The Flows page and a read-only dashboard read the same authority.
+
+**Approvals.** The dashboard's approval broker is never attached to a delegate
+session: as from a terminal, the lead's and citer's asks and a worker's asks
+outside public fetches are denied and recorded. The guardrail, not a person,
+decides; the dashboard ceiling still bounds each role's configured permission.
+
+**Closure binding.** A scratch directory has no admitted identity, so an owned
+delegate session's request and closure bind three things:
+
+- `workspace_identity`: the workspace its capability lends (the flow's lease
+  workspace; for a dashboard flow the operation's admitted workspace or its
+  execution worktree), the same field a role step's closure carries. The
+  launch passes the operation's identity, so preparation refuses
+  `flow.workspace_changed` before any worker starts when the workspace was
+  replaced; the worker re-checks it before activation.
+- `session_workspace_identity`: the session's scratch directory, checked by
+  the worker before activation and by the parent against the scratch it made.
+  It must differ from the lent workspace's.
+- `operation_id`: the dashboard operation (start or owned resume) the session
+  ran under; absent for a CLI flow.
+
+The parent (`FlowRunner._closed_step` with `_delegate_binding`) refuses a
+closure whose `workspace_identity` is not the operation's (for a CLI flow, the
+flow workspace's current identity), whose scratch identity is missing,
+malformed, equal to the workspace's or not the scratch it made, or whose
+`operation_id` is another operation's or missing. As for any unproved closure,
+the heartbeat stops, the lease stays quarantined and the flow is quarantined
+(`flow.cleanup_unproved`) with the intent unsettled; the start operation stays
+quarantined and no resume is admitted. The receipt's `closures` keep both new
+fields, so evidence coverage re-verifies them for a checked dashboard flow.
+`parent_owner` (the lease epoch) already separates a start from the resume
+that superseded it; `operation_id` names the operation directly.
+
+**Stop, resume and crash.** Stopping the dashboard cancels the operation:
+when every launched session's closure is proved, the attempt settles as
+`flow.interrupted` (for a flow without checks too, as for a dashboard role
+step), and its message names the dashboard's Resume. The owned resume runs a
+new attempt that reuses the settled lead turns and workers; its sessions name
+the resume operation. If the flag was turned off since, the recompiled start no
+longer matches and the resume refuses before its lease. A dashboard that died
+mid-attempt is never continued: the owned resume's crash proof refuses a
+delegate attempt (part 1's `crash.prove` refusal), read-only, before any
+operation is recorded.
+
+**What the dashboard shows.** Each owned session records `flow_step` with its
+launch id (`research:lead-1`, `research:r1-eu`), so while it runs the Overview
+nests it under its flow and the Sessions list names its step; the session page
+draws the attempt's rounds, workers and lead sessions from the receipt as for
+a terminal run.

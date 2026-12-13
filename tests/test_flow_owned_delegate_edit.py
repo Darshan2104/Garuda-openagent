@@ -74,9 +74,11 @@ def _closure(launch, session, *, outcome="exited"):
     """The bound closure a real owned worker publishes for this session's launch."""
     lease = launch.capability._parent.snapshot_ownership()["lease"]
     info = Path(launch.workspace).stat()
+    lent = Path(launch.capability.workspace).stat()
     return {"version": 1, "request_digest": "a" * 64, "session_id": session,
             "parent_id": launch.flow_session, "step_id": launch.step_id,
-            "attempt": launch.attempt, "workspace_identity": [info.st_dev, info.st_ino],
+            "attempt": launch.attempt, "workspace_identity": [lent.st_dev, lent.st_ino],
+            "session_workspace_identity": [info.st_dev, info.st_ino],
             "parent_owner": {key: lease[key] for key in ("pid", "identity", "pgid", "epoch")},
             "process": {"cleanup": {"backend": "linux-subreaper", "echild": True},
                         "outcome": outcome, "supervisor": {}, "command": {}, "exit_code": 0}}
@@ -545,6 +547,7 @@ def test_an_editing_session_runs_only_in_the_copy_recorded_for_it(case):
         where = root / "copies" / "not-a-copy" / "work"
         where.mkdir(parents=True)
     payload = {"kind": "acp", "no_edits": False, "sessions_root": str(store.root),
+               "session_workspace_identity": [1, 2],
                "flow": {"flow_session": flow, "step": f"{STEP}:r1-api", "attempt": 1}}
     request = SimpleNamespace(workspace=str(where))
     if case is None:
@@ -566,6 +569,7 @@ def _copies_for(labels):
         names[label] = uuid.uuid4().hex
         (root / "copies" / names[label] / "work").mkdir(parents=True)
     payload = {"kind": "acp", "no_edits": False, "sessions_root": str(store.root),
+               "session_workspace_identity": [1, 2],
                "flow": {"flow_session": flow, "step": f"{STEP}:r1-api", "attempt": 1}}
     return root, names, payload
 
@@ -758,3 +762,85 @@ async def test_an_unproved_start_refusal_of_a_worker_stops_the_heartbeat(repo, m
     assert flow_id in heartbeats
     assert _files(repo) == before
     assert all(launch.capability.revoked for launch in launcher.launches)
+
+
+# --- part 3's closure binding, for an editing step's copies ---------------------------------
+
+
+@linux
+async def test_each_copy_sessions_closure_binds_its_own_copy(repo, monkeypatch):
+    launcher = Owned(_table())
+    _install(monkeypatch, launcher)
+    _write_config(_config())
+    outcome = await _run(repo)
+    assert outcome.flow.completed, outcome.flow.stopped
+    flow_id = outcome.flow.flow_session
+    (receipt,) = [r for r in engine.receipts(SessionStore(), flow_id) if r["step"] == STEP]
+    flow_workspace = [repo.stat().st_dev, repo.stat().st_ino]
+    copies = {launch.step_id.partition(":")[2]: launch.workspace for launch in launcher.launches
+              if launch.step_id != "review"}
+    assert sorted(c["label"] for c in receipt["closures"]) == sorted(copies)
+    for closure in receipt["closures"]:
+        bound = closure["closure"]
+        assert bound["workspace_identity"] == flow_workspace  # the lent workspace
+        # Its own copy, recorded before the session ran, never the workspace.
+        assert "/copies/" in copies[closure["label"]]
+        assert bound["session_workspace_identity"] != flow_workspace
+        assert "operation_id" not in bound  # a CLI flow
+
+
+@linux
+@pytest.mark.parametrize("names", ["the-workspace", "another-copy", "none"])
+async def test_a_closure_not_bound_to_its_own_copy_quarantines(repo, monkeypatch, names):
+    async def misbound(launch, session):
+        (Path(launch.workspace) / "src/web/b.py").write_text("b = 2\n")
+        closure = _closure(launch, session)
+        if names == "the-workspace":
+            closure["session_workspace_identity"] = closure["workspace_identity"]
+        elif names == "another-copy":
+            other = Path(launch.workspace).parent.parent / "elsewhere"
+            other.mkdir(exist_ok=True)
+            closure["session_workspace_identity"] = [other.stat().st_dev, other.stat().st_ino]
+        else:
+            del closure["session_workspace_identity"]
+        return StepResult(session, True, _block("notes", "web"), closure)
+
+    launcher = Owned(_table(**{f"{STEP}:r1-web": misbound}))
+    _install(monkeypatch, launcher)
+    _write_config(_config())
+    before = _files(repo)
+    outcome = await _run(repo)
+    assert outcome.flow.stopped.code == "flow.cleanup_unproved", outcome.flow.stopped
+    flow_id = outcome.flow.flow_session
+    assert SessionStore().load_meta(flow_id)["flow_state"] == "quarantined"
+    assert _files(repo) == before
+    assert _journal(flow_id) == [("intent", STEP, 1)]
+
+
+@pytest.mark.parametrize("flag", [True, None])
+async def test_a_dashboard_flow_with_an_editing_step_still_refuses_in_the_engine(repo, flag):
+    """A dashboard operation's runner (part 3 admits research only) refuses an editing
+    delegate step before its session, lease or any step, with the setting on or off."""
+    _write_config(_config(flag=flag))
+    resolved = gy.load_effective(repo)
+    launcher = Owned({})
+
+    async def admitted(*_args):
+        raise AssertionError("never admitted")
+
+    info = repo.stat()
+    runner = FlowRunner(SessionStore(), repo, FLOW, resolved.config["flows"][FLOW], resolved,
+                        task="go", launcher=launcher,
+                        operation_binding={"operation_id": str(uuid.uuid4()),
+                                           "workspace_identity": [info.st_dev, info.st_ino]},
+                        on_admitted=admitted)
+    assert runner.owned_flow
+    with pytest.raises(FlowStopped) as stopped:
+        await runner.run()
+    assert stopped.value.code == engine.DELEGATE_OWNED_STOP and stopped.value.step == STEP
+    if flag:
+        assert engine.DELEGATE_OWNED_EDIT_REASON in str(stopped.value)
+    else:
+        assert str(stopped.value) == OLD_MESSAGE
+    assert launcher.launches == []
+    assert not SessionStore().session_dir(runner.flow_session).exists()

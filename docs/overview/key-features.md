@@ -418,10 +418,11 @@ command to try for every feature, see the
 
 These are known gaps. Each one is an open issue.
 
-- **Delegate steps in dashboard starts.** A dashboard start refuses
-  `research` and `split-build-review` (`flow.delegate_verification_unavailable`).
-  Both run checked (`--check`) from a terminal on Linux with
-  `approvals.owned_delegate: true`.
+- **Edit-mode delegate steps in dashboard starts.** A dashboard start refuses
+  `split-build-review` (`flow.delegate_verification_unavailable`). With
+  `approvals.owned_delegate: true` it runs checked (`--check`) from a terminal
+  on Linux, and `research` runs checked from a terminal and starts from the
+  dashboard.
   [#1172](https://github.com/Darshan2104/Garuda-openagent/issues/1172)
 
 Parallel groups (`dual-review`, `team-build`) also cannot run in a checked
