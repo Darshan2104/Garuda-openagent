@@ -293,9 +293,12 @@ async def test_an_unproved_session_closure_quarantines_the_flow(repo, monkeypatc
 
 
 @linux
-async def test_an_unproved_closure_decides_even_when_a_sibling_worker_then_fails(repo, monkeypatch):
+@pytest.mark.parametrize("sibling", ["lease", "launcher"])
+async def test_an_unproved_closure_decides_even_when_a_sibling_worker_then_fails(
+        repo, monkeypatch, sibling):
     """r1-us ends without a closure, which quarantines the lease; r1-eu (first in task
-    order) then fails on the quarantined lease. The unproved closure still decides."""
+    order) then fails, on the quarantined lease or with a launcher error. The unproved
+    closure still decides."""
     proved = asyncio.Event()
 
     async def no_closure(launch, session):
@@ -306,6 +309,8 @@ async def test_an_unproved_closure_decides_even_when_a_sibling_worker_then_fails
         await proved.wait()
         for _ in range(50):  # until r1-us's quarantine is recorded
             await asyncio.sleep(0.01)
+        if sibling == "launcher":
+            raise RuntimeError("the launcher failed")
         return StepResult(session, True, _notes("r1-eu"), _closure(launch, session))
 
     launcher = Owned({"lead-1": TASKS, "lead-2": SUMMARY, "r1-us": no_closure,
@@ -314,6 +319,8 @@ async def test_an_unproved_closure_decides_even_when_a_sibling_worker_then_fails
     _write(_config())
     outcome = await _run(repo)
     assert outcome.flow.stopped.code == "flow.cleanup_unproved"
+    # The unproved closure itself decides, not the sibling's lease error.
+    assert "without bound descendant closure" in str(outcome.flow.stopped)
     flow_id = outcome.flow.flow_session
     assert SessionStore().load_meta(flow_id)["flow_state"] == "quarantined"
     assert _journal(flow_id) == [("intent", "research", 1)]
@@ -364,14 +371,27 @@ def _interrupting(started: asyncio.Event, *, proved: bool = True):
     return worker
 
 
+def _settled(launcher, label):
+    """Whether worker ``label`` has its settled record in the attempt's progress file."""
+    if not launcher.launches:
+        return False
+    path = (engine.flow_dir(SessionStore(), launcher.launches[0].flow_session) / "progress"
+            / "research-1.delegate.jsonl")
+    try:
+        rows = [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
+    except (OSError, ValueError):
+        return False
+    return any(row.get("event") == "worker" and row.get("label") == label for row in rows)
+
+
 async def _interrupt(repo, launcher, started):
     task = asyncio.create_task(_run(repo))
     await asyncio.wait_for(started.wait(), 30)
-    for _ in range(200):  # until the other worker of the round has settled
-        if "r1-eu" in launcher.labels():
+    for _ in range(3000):  # until the other worker of the round has settled (30 s)
+        if _settled(launcher, "r1-eu"):
             break
         await asyncio.sleep(.01)
-    await asyncio.sleep(.2)
+    await asyncio.sleep(.1)
     task.cancel()
     return task
 
@@ -513,5 +533,484 @@ async def test_a_real_owned_delegate_session_runs_in_its_scratch_and_proves_clos
             with pytest.raises(ValueError, match="private directory"):
                 await launch_step(launch(where, "lead-2"))
         assert not parent._quarantined
+    finally:
+        await parent.release()
+
+
+# --- review fixes (#1179): session records, closure binding, scratch layout -----------------
+
+
+def _recording(started: asyncio.Event, seen: dict, *, proved: bool = True):
+    """A worker that opens its step-session record ``running``, as a real owned worker
+    does, runs until cancelled, then reports its tree closed (or not)."""
+    from garuda.runtime.owned_role import StepInterrupted
+
+    async def worker(launch, session):
+        store = SessionStore()
+        store.begin(session, "w", "m", "a", launch.workspace)
+        store.update_meta(session, {"status": "running"})
+        seen[launch.step_id] = session
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            if not proved:
+                raise
+            raise StepInterrupted(StepResult(session, False, "", _closure(
+                launch, session, outcome="cancelled"), error="interrupted")) from None
+        raise AssertionError("never reached")
+
+    return worker
+
+
+@linux
+async def test_an_interrupted_sessions_record_is_settled_cancelled(repo, monkeypatch):
+    started, seen = asyncio.Event(), {}
+    launcher = Owned({"lead-1": TASKS, "lead-2": SUMMARY, "r1-us": _recording(started, seen)})
+    _install(monkeypatch, launcher)
+    _write(_config())
+    task = await _interrupt(repo, launcher, started)
+    outcome = await task
+    assert outcome.flow.stopped.code == engine.INTERRUPTED_STOP
+    meta = SessionStore().load_meta(seen["research:r1-us"])
+    assert meta["status"] == "cancelled" and meta["error_code"] == engine.INTERRUPTED_STOP
+
+
+@linux
+async def test_a_proved_session_record_is_settled_even_when_the_cancellation_stands(
+        repo, monkeypatch):
+    """r1-us closes provably, r1-eu does not: the cancellation stands, the intent stays
+    unsettled, and only the proved session's record reads cancelled."""
+    started, seen = asyncio.Event(), {}
+    launcher = Owned({"lead-1": TASKS, "lead-2": SUMMARY,
+                      "r1-us": _recording(started, seen),
+                      "r1-eu": _recording(asyncio.Event(), seen, proved=False)})
+    _install(monkeypatch, launcher)
+    _write(_config())
+    task = asyncio.create_task(_run(repo))
+    await asyncio.wait_for(started.wait(), 30)
+    for _ in range(200):
+        if "research:r1-eu" in seen:
+            break
+        await asyncio.sleep(.01)
+    await asyncio.sleep(.2)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    store = SessionStore()
+    assert store.load_meta(seen["research:r1-us"])["status"] == "cancelled"
+    assert store.load_meta(seen["research:r1-eu"])["status"] == "running"
+    flow_id = launcher.launches[0].flow_session
+    assert engine.receipts(store, flow_id) == []
+    assert engine.unsettled_attempts(store, flow_id) == [("research", 1)]
+
+
+@linux
+async def test_an_interrupt_whose_closure_cannot_be_proved_is_never_settled(repo, monkeypatch):
+    """r1-us is interrupted but its closure is unprovable (outcome ``killed``): the
+    cancellation stands, the intent stays unsettled and the lease quarantined."""
+    from garuda.runtime.owned_role import StepInterrupted
+
+    started = asyncio.Event()
+
+    async def worker(launch, session):
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            raise StepInterrupted(StepResult(session, False, "", _closure(
+                launch, session, outcome="killed"), error="interrupted")) from None
+
+    launcher = Owned({"lead-1": TASKS, "lead-2": SUMMARY, "r1-us": worker})
+    _install(monkeypatch, launcher)
+    _write(_config())
+    task = await _interrupt(repo, launcher, started)
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    store = SessionStore()
+    flow_id = launcher.launches[0].flow_session
+    assert engine.receipts(store, flow_id) == []
+    assert engine.unsettled_attempts(store, flow_id) == [("research", 1)]
+    from garuda.workspace.lease import LeaseStore
+
+    (held,) = LeaseStore().live_holders_for_session(flow_id)
+    assert held.quarantined
+
+
+@linux
+async def test_the_evidence_boundary_is_taken_after_the_workspace_check(repo, monkeypatch):
+    from garuda.flows import delegate
+    from garuda.workspace.no_edits import NoEditsGuard
+
+    order = []
+    real_check, real_boundary = NoEditsGuard.check, delegate._owned_boundary
+
+    def check(self, *args, **kwargs):
+        order.append("check")
+        return real_check(self, *args, **kwargs)
+
+    async def boundary(*args, **kwargs):
+        order.append("boundary")
+        return await real_boundary(*args, **kwargs)
+
+    monkeypatch.setattr(NoEditsGuard, "check", check)
+    monkeypatch.setattr(delegate, "_owned_boundary", boundary)
+    launcher = Owned({"lead-1": TASKS, "lead-2": SUMMARY})
+    _install(monkeypatch, launcher)
+    _write(_config())
+    outcome = await _run(repo)
+    assert outcome.flow.completed, outcome.flow.stopped
+    assert order == ["check", "boundary"]
+
+
+@linux
+async def test_an_unproved_start_refusal_stops_the_heartbeat_and_quarantines(repo, monkeypatch):
+    from garuda.runtime.roles import RoleRefused
+
+    async def refuses(launch, session):
+        exc = RoleRefused("role.start_failed", "its harness may still run")
+        exc.harness_closed = None  # nothing proves its harness gone
+        raise exc
+
+    launcher = Owned({"lead-1": refuses})
+    _install(monkeypatch, launcher)
+    _write(_config())
+    heartbeats = []
+    from garuda.interfaces.run_guard import WorkspaceLeaseGuard
+
+    real_stop = WorkspaceLeaseGuard.stop_heartbeat
+
+    async def stop_heartbeat(self):
+        heartbeats.append(self.session_id)
+        return await real_stop(self)
+
+    monkeypatch.setattr(WorkspaceLeaseGuard, "stop_heartbeat", stop_heartbeat)
+    try:
+        outcome = await _run(repo)
+        stop = outcome.flow.stopped
+    except FlowStopped as exc:
+        stop = exc
+    flow_id = launcher.launches[0].flow_session
+    assert stop is not None and SessionStore().load_meta(flow_id)["flow_state"] == "quarantined"
+    assert flow_id in heartbeats
+    assert launcher.launches[0].capability.revoked
+
+
+@linux
+async def test_unusable_tasks_settle_and_the_checked_flow_resumes(repo, monkeypatch):
+    launcher = Owned({"lead-1": "no tasks here", "lead-1-repair": "still none"})
+    _install(monkeypatch, launcher)
+    _write(_config())
+    outcome = await _run(repo)
+    assert outcome.flow.stopped.code == "flow.tasks_invalid"
+    flow_id = outcome.flow.flow_session
+    launcher.table.update({"lead-1": TASKS, "lead-2": SUMMARY})
+    from garuda.flows.service import FlowExecutionService
+
+    resumed = await FlowExecutionService().resume(flow_id)
+    assert resumed.flow.completed, resumed.flow.stopped
+    assert _journal(flow_id) == [("intent", "research", 1), ("receipt", "research", 1),
+                                 ("intent", "research", 2), ("receipt", "research", 2)]
+
+
+def _gate_runner(repo, **fields):
+    resolved = gy.resolve(gy.parse(_config()), None)
+    runner = FlowRunner(SessionStore(), repo, "research", resolved.config["flows"]["research"],
+                        resolved, task="go", launcher=Owned({}))
+    runner.require_owned = True
+    runner.verification_cli_checks = ("true",)
+    for key, value in fields.items():
+        setattr(runner, key, value)
+    return runner
+
+
+@pytest.mark.parametrize("field", [None, "background_admission", "quota_recovery",
+                                   "operation_binding", "launch_kind", "unchecked"])
+def test_the_gate_admits_only_a_checked_cli_flow(repo, field):
+    fields = {"background_admission": {"queued": True}, "quota_recovery": object(),
+              "operation_binding": {"workspace_identity": [0, 0]}, "launch_kind": "run",
+              "unchecked": None}
+    if field is None:
+        runner = _gate_runner(repo)
+        runner._owned_delegate_gate()
+        assert runner.owned_delegate is True
+        return
+    if field == "unchecked":
+        runner = _gate_runner(repo, verification_cli_checks=None)
+    else:
+        runner = _gate_runner(repo, **{field: fields[field]})
+    with pytest.raises(FlowStopped) as stopped:
+        runner._owned_delegate_gate()
+    assert str(stopped.value) == OLD_MESSAGE and runner.owned_delegate is False
+
+
+async def test_a_crashed_delegate_attempt_is_never_settled_by_the_engine(repo):
+    runner = _gate_runner(repo)
+    with pytest.raises(FlowStopped) as stopped:
+        await runner._settle_crashed({"step": "research", "attempt": 1}, {}, None)
+    assert stopped.value.code == "flow.verification_reconciliation_required"
+
+
+# The closure binding of a delegate receipt (#1172 review).
+
+OWNER = {"pid": 1, "identity": "x", "pgid": 1, "epoch": 1}
+ROLES = {"lead": "lead", "r": "researcher"}
+
+
+def _bound_runner(repo, config=None):
+    resolved = gy.resolve(gy.parse(config or _config()), None)
+    runner = FlowRunner(SessionStore(), repo, "research", resolved.config["flows"]["research"],
+                        resolved, task="go", launcher=None)
+    runner._owned_snapshot = {"lease": dict(OWNER)}
+    return runner
+
+
+def _bound_closure(runner, label, sid, *, attempt=1, outcome="exited"):
+    return {"version": 1, "request_digest": "a" * 64, "session_id": sid,
+            "parent_id": runner.flow_session, "step_id": f"research:{label}",
+            "attempt": attempt, "workspace_identity": [1, 2], "parent_owner": dict(OWNER),
+            "process": {"cleanup": {"backend": "linux-subreaper", "echild": True},
+                        "outcome": outcome, "supervisor": {}, "command": {}, "exit_code": 0}}
+
+
+def _member(label, sid, **extra):
+    role = "lead" if label.startswith("lead") else "researcher"
+    return {"role": label, "role_name": role, "session_id": sid, "status": "settled",
+            "outputs": [], **extra}
+
+
+def _bound_receipt(runner, attempt=1):
+    sessions = {label: str(uuid.uuid4()) for label in ("lead-1", "r1-eu", "r1-us", "lead-2")}
+    return sessions, {
+        "kind": "delegate", "step": "research", "attempt": attempt,
+        "members": [_member(label, sid) for label, sid in sessions.items()],
+        "closures": [{"label": label, "session_id": sid,
+                      "closure": _bound_closure(runner, label, sid, attempt=attempt)}
+                     for label, sid in sessions.items()]}
+
+
+def _covers(runner, receipt, attempt=1, *, interrupted=False, history=None):
+    runner._delegate_closures(receipt, runner.steps[0], attempt, interrupted=interrupted,
+                              history=history)
+
+
+def test_a_bound_delegate_receipt_is_accepted(repo):
+    runner = _bound_runner(repo)
+    _, receipt = _bound_receipt(runner)
+    _covers(runner, receipt)
+
+
+def _tamper(runner, receipt, sessions, how):
+    if how == "duplicate":
+        receipt["closures"].append(dict(receipt["closures"][0]))
+    elif how == "missing":
+        receipt["closures"].pop(1)
+    elif how == "other-label":
+        eu = sessions["r1-eu"]
+        receipt["closures"][1] = {"label": "lead-2", "session_id": eu,
+                                  "closure": _bound_closure(runner, "lead-2", eu)}
+    elif how == "other-role":
+        receipt["members"][1]["role_name"] = "lead"
+    elif how == "interrupted-mark":
+        entry = receipt["closures"][1]
+        entry["interrupted"] = True
+        entry["closure"] = _bound_closure(runner, "r1-eu", sessions["r1-eu"],
+                                          outcome="cancelled")
+    elif how == "no-session":
+        receipt["members"][1]["session_id"] = ""
+    elif how == "no-session-key":
+        del receipt["members"][1]["session_id"]
+    elif how == "reused-same-attempt":
+        receipt["members"][1]["reused_from"] = 1
+        receipt["closures"].pop(1)
+    elif how == "reused-bogus":
+        receipt["members"][1]["reused_from"] = "bogus"
+        receipt["closures"].pop(1)
+
+
+@pytest.mark.parametrize("how", ["duplicate", "missing", "other-label", "other-role",
+                                 "interrupted-mark", "no-session", "no-session-key",
+                                 "reused-same-attempt", "reused-bogus"])
+def test_a_delegate_receipt_whose_closures_do_not_bind_its_members_is_refused(repo, how):
+    runner = _bound_runner(repo)
+    sessions, receipt = _bound_receipt(runner)
+    _tamper(runner, receipt, sessions, how)
+    with pytest.raises(FlowStopped) as stopped:
+        _covers(runner, receipt)
+    assert stopped.value.code == "flow.evidence_incomplete"
+
+
+def test_a_member_refused_before_its_session_started_needs_no_closure(repo):
+    runner = _bound_runner(repo)
+    sessions, receipt = _bound_receipt(runner)
+    receipt["members"][1].update(session_id=None, status="failed")
+    receipt["closures"].pop(1)
+    _covers(runner, receipt)
+    receipt["members"][1]["outputs"] = [{"type": "notes"}]  # but it produced nothing
+    with pytest.raises(FlowStopped):
+        _covers(runner, receipt)
+
+
+def test_a_reused_member_needs_its_closure_in_the_earlier_attempt(repo):
+    runner = _bound_runner(repo)
+    sessions, first = _bound_receipt(runner)
+    _, second = _bound_receipt(runner, attempt=2)
+    # Attempt 2 reuses attempt 1's lead turn (answered by its repair) and r1-eu.
+    repair = str(uuid.uuid4())
+    first["closures"].append({"label": "lead-1-repair", "session_id": repair,
+                              "closure": _bound_closure(runner, "lead-1-repair", repair)})
+    second["members"][0] = _member("lead-1", repair, reused_from=1)
+    second["members"][1] = _member("r1-eu", sessions["r1-eu"], reused_from=1)
+    second["closures"] = [c for c in second["closures"] if c["label"] not in ("lead-1", "r1-eu")]
+    history = {("research", 1): first, ("research", 2): second}
+    _covers(runner, second, 2, history=history)
+    # Not without the history, nor when the earlier attempt lacks the closure or
+    # holds it under another label.
+    with pytest.raises(FlowStopped):
+        _covers(runner, second, 2)
+    first["closures"] = [c for c in first["closures"] if c["label"] != "r1-eu"]
+    with pytest.raises(FlowStopped):
+        _covers(runner, second, 2, history=history)
+    first["closures"].append({"label": "r1-us", "session_id": sessions["r1-eu"],
+                              "closure": _bound_closure(runner, "r1-us", sessions["r1-eu"])})
+    with pytest.raises(FlowStopped):
+        _covers(runner, second, 2, history=history)
+
+
+def test_a_part_one_receipt_of_an_editing_step_is_refused(repo):
+    runner = _bound_runner(repo, _config(edit=True))
+    _, receipt = _bound_receipt(runner)
+    with pytest.raises(FlowStopped):
+        _covers(runner, receipt)
+
+
+# The owned worker's directory and approved kinds (#1172 review).
+
+
+def _scratch_payload(store, flow, *, step="research:lead-1", attempt=1, **extra):
+    return {"kind": "acp", "no_edits": False, "sessions_root": str(store.root),
+            "flow": {"flow_session": flow, "step": step, "attempt": attempt}, **extra}
+
+
+def _scratch_dir(store, flow, label="lead-1", attempt=1):
+    path = engine.flow_dir(store, flow) / "delegate" / f"research-{attempt}" / label
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+@pytest.mark.parametrize("case", ["root", "receipts", "evidence", "sibling-prefix", "dotdot",
+                                  "symlink-out", "other-flow", "other-label", "other-attempt",
+                                  "attempt-dir", "missing"])
+def test_a_delegate_session_runs_only_in_its_own_scratch(tmp_path, case):
+    from types import SimpleNamespace
+
+    from garuda.runtime.owned_role import _delegate_scratch
+
+    store, flow = SessionStore(), str(uuid.uuid4())
+    root = engine.flow_dir(store, flow)
+    own = _scratch_dir(store, flow)
+    payload = _scratch_payload(store, flow)
+    assert _delegate_scratch(payload, SimpleNamespace(workspace=str(own))) == str(own.resolve())
+    where = {"root": root, "receipts": root / "receipts", "evidence": root / "evidence",
+             "sibling-prefix": root.parent / "flow2",
+             "dotdot": own / ".." / "..",
+             "symlink-out": root / "delegate" / "link",
+             "other-flow": _scratch_dir(store, str(uuid.uuid4())),
+             "other-label": _scratch_dir(store, flow, "lead-2"),
+             "other-attempt": _scratch_dir(store, flow, attempt=2),
+             "attempt-dir": own.parent, "missing": own.parent / "lead-3"}[case]
+    if case in ("receipts", "evidence", "sibling-prefix"):
+        where.mkdir(parents=True, exist_ok=True)
+    if case == "symlink-out":
+        where.symlink_to(tmp_path)
+    with pytest.raises(ValueError):
+        _delegate_scratch(payload, SimpleNamespace(workspace=str(where)))
+
+
+@pytest.mark.parametrize("bad", [{"kind": "native"}, {"no_edits": True}, {"no_edits": None},
+                                 {"workspace_plan": {}}])
+def test_a_delegate_session_is_an_editable_acp_session(bad):
+    from types import SimpleNamespace
+
+    from garuda.runtime.owned_role import _delegate_scratch
+
+    store, flow = SessionStore(), str(uuid.uuid4())
+    own = _scratch_dir(store, flow)
+    with pytest.raises(ValueError):
+        _delegate_scratch({**_scratch_payload(store, flow), **bad},
+                          SimpleNamespace(workspace=str(own)))
+
+
+async def test_an_owned_researcher_keeps_its_approved_fetch_kind(tmp_path, monkeypatch):
+    """The owned request carries the worker's approved kinds and the worker passes them
+    to its session (and nothing for a non-delegate session)."""
+    from garuda.agents.setup import prepare_runtime_catalog
+    from garuda.runtime import role_worker
+    from garuda.runtime.role_request import freeze_acp, freeze_role
+    from garuda.runtime.roles import RolePlan
+
+    seen = {}
+
+    async def answer(*_a, **kwargs):
+        seen.update(kwargs)
+        return {"session_id": "owned-1", "status": "completed", "reply": "ok"}
+
+    monkeypatch.setattr("garuda.interfaces.runtime_cli.run_acp_task", answer)
+    role = RolePlan(role="researcher", runtime_id="claude", kind="acp", permissions="smart")
+
+    class Control:
+        approve = None
+        answerer = None
+
+    def payload(**extra):
+        return {"request": {
+            "kind": "acp", "role": json.loads(json.dumps(freeze_role(role))),
+            "sessions_root": str(tmp_path / "sessions"), "session_id": "owned-1",
+            "prompt": "p", "workspace": str(tmp_path), "flow": "f", "no_edits": False,
+            "manifest": freeze_acp(prepare_runtime_catalog(tmp_path), "claude"), **extra}}
+
+    await role_worker.execute(payload(delegate_session=True, approve_kinds=["fetch"]), Control())
+    assert tuple(seen["approvals_allow_kinds"]) == ("fetch",)
+    seen.clear()
+    await role_worker.execute(payload(approve_kinds=["fetch"]), Control())
+    assert "approvals_allow_kinds" not in seen
+
+
+@linux
+async def test_the_owned_request_carries_a_workers_approved_kinds(tmp_path):
+    import yaml
+
+    from garuda.acp.fake_agent import MODE_AUTHORITY
+    from garuda.flows.engine import StepLaunch
+    from garuda.interfaces.run_guard import WorkspaceLeaseGuard
+    from garuda.runtime.owned_role import prepare_owned_step
+    from garuda.runtime.roles import RolePlan
+
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    settings = Path(os.environ["GARUDA_GLOBAL_SETTINGS"])
+    settings.write_text(yaml.safe_dump({"runtimes": [{
+        "runtime_id": "owned-acp", "kind": "acp", "modes": MODE_AUTHORITY,
+        "command": [sys.executable, "-c", "pass"], "version": "1"}]}))
+    store = SessionStore()
+    parent = WorkspaceLeaseGuard(str(workspace), str(uuid.uuid4()))
+    parent.acquire()
+    try:
+        role = RolePlan("researcher", "owned-acp", "acp", permissions="auto")
+        scratch = _scratch_dir(store, parent.session_id, "r1-eu")
+
+        def request(kinds, delegate=True):
+            launch = StepLaunch(parent.session_id, "research:r1-eu", "researcher", role, "go",
+                                str(scratch), parent.delegate("x"), 1, False, store,
+                                require_owned=True, approve_kinds=kinds,
+                                delegate_session=delegate)
+            return json.loads(prepare_owned_step(launch).payload)
+
+        worker = request(("fetch",))
+        assert worker["delegate_session"] is True and worker["approve_kinds"] == ["fetch"]
+        lead = request(())
+        assert lead["delegate_session"] is True and "approve_kinds" not in lead
+        plain = request(("fetch",), delegate=False)
+        assert "delegate_session" not in plain and "approve_kinds" not in plain
     finally:
         await parent.release()

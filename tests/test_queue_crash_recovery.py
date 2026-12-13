@@ -352,9 +352,12 @@ def test_a_dead_background_worker_with_a_separate_runtime_group_remains_quaranti
                                     spawn=lambda sid: type('P', (), {'pid': os.getpid(),
                                                                     'args': ['worker', sid]})())
         async def runner(args):
-            child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'],
-                                     start_new_session=True, stdin=subprocess.DEVNULL,
-                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            child = subprocess.Popen(
+                [sys.executable, '-c', 'import time; print(flush=True); time.sleep(60)'],
+                start_new_session=True, stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+            with child.stdout:  # it runs its own image now, not one mid-exec (#1176)
+                child.stdout.readline()
             (root / 'dispatch.json').write_text(json.dumps(
                 {'session': session, 'pid': child.pid, 'identity': _process_identity(child.pid)}))
             os._exit(73)

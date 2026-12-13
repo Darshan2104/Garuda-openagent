@@ -416,8 +416,10 @@ async def execute_owned_role(request: OwnedRoleRequest, capability, *, approval=
 
 
 def _delegate_scratch(payload, request) -> str:
-    """An owned delegate session's directory (#1172): only a directory strictly inside
-    its own flow's private directory, never the workspace its capability lends."""
+    """An owned delegate session's directory (#1172): only its own scratch directory,
+    ``<flow>/delegate/<step>-<attempt>/<label>`` for the launch ``<step>:<label>``
+    of that attempt, never the workspace its capability lends nor another of the
+    flow's directories (its receipts, evidence or another session's scratch)."""
     from garuda.core.sessions import SessionStore
 
     if payload.get("kind") != "acp" or payload.get("no_edits") is not False or "workspace_plan" in payload:
@@ -430,8 +432,13 @@ def _delegate_scratch(payload, request) -> str:
     flow_root = Path(os.path.realpath(
         SessionStore(payload["sessions_root"]).session_dir(payload["flow"]["flow_session"]) / "flow"))
     scratch = Path(os.path.realpath(request.workspace))
-    if scratch == flow_root or not scratch.is_relative_to(flow_root) or not scratch.is_dir():
-        raise ValueError("an owned delegate session runs only inside its flow's private directory")
+    step, _, label = str(payload["flow"].get("step") or "").rpartition(":")
+    attempt = payload["flow"].get("attempt")
+    expected = (flow_root / "delegate" / f"{step}-{attempt}" / label
+                if step and label and type(attempt) is int else None)
+    if expected is None or scratch != expected or not scratch.is_dir():
+        raise ValueError("an owned delegate session runs only in its own scratch directory "
+                         "inside its flow's private directory")
     return str(scratch)
 
 

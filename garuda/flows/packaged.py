@@ -44,7 +44,9 @@ harness, as do the external members of a parallel group, which must be
 and ``split-build-review`` a delegate step, so they cannot run checked or from
 the dashboard (``flow.delegate_verification_unavailable`` for a delegate step),
 except ``research`` with ``approvals.owned_delegate: true`` (#1172).
-``garuda init`` proposes none of ``lead``, ``second-reviewer`` and ``qa``.
+``garuda init`` proposes none of ``lead``, ``second-reviewer`` and ``qa``;
+``garuda init --flows NAME,...`` proposes them, and the settings below, for
+the flows named (#1173).
 
 ``gated-build`` runs only with ``approvals.signoff_steps: true``, which is off
 unless set. The packaged definition is never part of the loaded configuration,
@@ -52,12 +54,14 @@ so its ``signoff`` step does not make a user file invalid while the setting is
 off (``config.signoff_disabled`` checks configured flows only); instead
 ``garuda flow run gated-build`` refuses before any session starts
 (``flow.signoff_disabled``), ``garuda flow list`` says it needs the setting
-(:func:`needed_settings`), ``garuda init`` does not copy it, and a dashboard
+(:func:`needed_settings`), ``garuda init`` does not copy it (``--flows gated-build``
+turns the setting on and does), and a dashboard
 start refuses it (``flow.signoff_unsupported``). ``split-build-review`` is
 handled the same way for ``approvals.parallel_edits``: ``config.parallel_edits_disabled``
 checks configured flows only, ``garuda flow run split-build-review`` refuses before
 any session (``flow.parallel_edits_disabled``), ``garuda flow list`` says it
-needs the setting, and ``garuda init`` does not copy it.
+needs the setting, and ``garuda init`` does not copy it (``--flows split-build-review``
+turns the setting on and does).
 
 A flow of the same name in your ``garuda.yaml`` replaces a packaged one.
 ``garuda flow list`` lists them all; ``garuda config show --flow NAME`` prints one

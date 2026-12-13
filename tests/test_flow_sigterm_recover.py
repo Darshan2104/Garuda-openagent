@@ -299,8 +299,11 @@ def test_sigkill_holdings_are_recovered_only_when_everything_is_gone(
     # An escaped descendant still carries the dead owner's lineage, and a
     # confined step recorded a container whose removal was never proved.
     survivor = subprocess.Popen(
-        [sys.executable, "-c", "import time; time.sleep(120)"], start_new_session=True,
+        [sys.executable, "-c", "import time; print(flush=True); time.sleep(120)"],
+        start_new_session=True, stdout=subprocess.PIPE,
         env=dict(os.environ, **{LINEAGE_ENV: lineage_token(holder.pid, holder.identity)}))
+    with survivor.stdout:  # wait until it runs its own image, not mid-exec (#1176)
+        survivor.stdout.readline()
     record = store.root / "owned-docker" / "step-container"
     record.mkdir(parents=True)
     names = {"probe": "garuda-role-x-probe", "run": "garuda-role-x-run"}

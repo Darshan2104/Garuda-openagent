@@ -45,8 +45,11 @@ garuda config show --json
 - A **project** file `garuda.yaml` at the repository root may add checks and
   flows and narrow your roles. What it would *run* (its checks, a native model
   string) waits for `garuda config trust`.
-- `garuda init` proposes a user file; `garuda init --project` proposes a
-  project file with checks from marker files.
+- `garuda init` proposes a user file; `garuda init --flows NAME,...` adds the
+  roles and user-only opt-in settings (`approvals.signoff_steps`,
+  `approvals.parallel_edits`) those packaged flows need
+  ([details](roles.md#roles-and-opt-in-settings-for-packaged-flows));
+  `garuda init --project` proposes a project file with checks from marker files.
 
 Nothing needs the file: without it, `garuda run` works as before and only the
 packaged flows exist (with no roles to run them).
@@ -120,6 +123,7 @@ with the full path of the value before anything starts. A `version` other than
 | `steps` | flow | 1 to 32 steps | [Steps](defining-flows.md#steps) |
 | `id` | step | The step's name | [Steps](defining-flows.md#steps) |
 | `role` / `parallel` | step | One role, or a group of read-only reviewers | [Parallel groups](defining-flows.md#parallel-groups) |
+| `requirements_gate` | step (a parallel group that reads a plan) | `true` stops the flow when a plan requirement is unmet in the group's combined requirements table (off by default) | [Combined requirements](defining-flows.md#combined-requirements) |
 | `inputs` / `outputs` | step | Typed artifacts in and out; `{type, from}` names a producer | [Artifacts](defining-flows.md#artifacts-inputs-and-outputs) |
 | `write_policy` | step | `no-edits` makes the step read-only | [Read-only steps](defining-flows.md#read-only-steps) |
 | `prompt` | step | The step's own instructions | [The step prompt key](prompting.md#the-step-prompt-key) |

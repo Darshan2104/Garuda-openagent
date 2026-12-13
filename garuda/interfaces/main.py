@@ -626,7 +626,12 @@ def build_parser():
                              help="Propose the project file: checks from marker files")
     init_parser.add_argument("--model", action="append", default=[], metavar="HARNESS=ID",
                              type=_harness_model_arg,
-                             help="Exact model id to use for a harness (repeatable)")
+                             help="Exact model id to use for a harness (repeatable; with "
+                             "--flows, a second model for the same harness is the reviewer's)")
+    init_parser.add_argument("--flows", metavar="NAME[,NAME...]",
+                             help="Also propose every role and opt-in setting these packaged "
+                             "flows need, with independent reviewers where possible (all: every "
+                             "packaged flow)")
     init_parser.add_argument("--yes", action="store_true",
                              help="Confirm without asking (not for --project, which needs trust)")
     doctor_parser.add_argument(
@@ -1173,7 +1178,7 @@ def _confirmed(prompt: str, *, yes: bool) -> bool:
 
 
 def run_init(args) -> int:
-    """`garuda init [--project]`: propose, then write only after confirmation."""
+    """`garuda init [--project | --flows NAME,...]`: propose, then write only after confirmation."""
     import sys
 
     from garuda.agents.setup import prepare_runtime_catalog
@@ -1181,6 +1186,12 @@ def run_init(args) -> int:
     from garuda.config import project_trust as pt
     from garuda.interfaces.onboarding import init_proposal, project_proposal, write_file
 
+    text = None
+    if args.flows is not None and args.project:
+        print("Error: init.flows_project: --flows proposes roles and settings for your user "
+              "garuda.yaml; the settings it turns on are user-only, so it does not apply to "
+              "--project", file=sys.stderr)
+        return 2
     if args.project:
         doc, lines = project_proposal(args.workspace)
         target = gy.project_path(args.workspace)
@@ -1190,6 +1201,26 @@ def run_init(args) -> int:
         from garuda.runtime.registry import RegistryError
 
         models = dict(m.split("=", 1) for m in args.model)
+        flows = None
+        if args.flows is not None:
+            from garuda.interfaces.onboarding import FlowsRefused, parse_flows
+
+            try:
+                flows = parse_flows(args.flows)
+            except FlowsRefused as exc:
+                print(f"Error: {exc.code}: {exc}", file=sys.stderr)
+                return 2
+            model_lists: dict[str, list[str]] = {}
+            for value in args.model:
+                harness, model = value.split("=", 1)
+                if model not in model_lists.setdefault(harness, []):
+                    model_lists[harness].append(model)
+            extra = sorted(h for h, ids in model_lists.items() if len(ids) > 2)
+            if extra:
+                print(f"Error: init.model_unused: --model names more than two models for "
+                      f"{', '.join(extra)}; init uses one for the roles and a second for the "
+                      "reviewer", file=sys.stderr)
+                return 2
         try:  # an unreadable settings.yaml is a refusal, as for `garuda run`
             catalog = prepare_runtime_catalog(args.workspace)
         except (RegistryError, RuntimeSettingsError) as exc:
@@ -1208,7 +1239,17 @@ def run_init(args) -> int:
             existing = gy.load_file(gy.user_path())
         except gy.GarudaConfigError:
             existing = None
-        doc, lines = init_proposal(catalog, models=models, existing=existing)
+        if flows is None:
+            doc, lines = init_proposal(catalog, models=models, existing=existing)
+        else:
+            from garuda.interfaces.onboarding import FlowsRefused, flows_proposal
+
+            try:
+                doc, lines, text = flows_proposal(catalog, flows, models=model_lists,
+                                                  existing=existing)
+            except FlowsRefused as exc:
+                print(f"Error: {exc.code}: {exc}", file=sys.stderr)
+                return 2
         used = sorted({role.get("harness") for role in (doc.get("roles") or {}).values()} - {None})
         idle = sorted(set(models) - set(used))
         if idle:
@@ -1216,8 +1257,17 @@ def run_init(args) -> int:
             print(f"Error: init.model_unused: --model names {', '.join(idle)}, which no proposed "
                   f"role uses (roles use: {', '.join(used)})", file=sys.stderr)
             return 2
+        if flows is not None:
+            chosen = {(r["harness"], r.get("model_id")) for r in doc["roles"].values()}
+            unchosen = sorted(f"{h}={ids[1]}" for h, ids in model_lists.items()
+                              if len(ids) > 1 and (h, ids[1]) not in chosen)
+            if unchosen:
+                print(f"Error: init.model_unused: --model names a second model ({', '.join(unchosen)}), "
+                      "which no proposed role uses: it is the reviewer's only when a chosen flow "
+                      "needs an independent reviewer on that harness", file=sys.stderr)
+                return 2
         target = gy.user_path()
-    text = gy.dump(doc)
+    text = text if text is not None else gy.dump(doc)
     print(f"[garuda] proposed {target}:")
     for line in lines or ["nothing detected"]:
         print(f"  {line}")
@@ -2554,6 +2604,10 @@ def run_flow(args) -> int:
 
                 for line in round_lines(receipt):
                     print(f"    {line}")
+            from garuda.flows.requirements import show_lines as requirement_lines
+
+            for line in requirement_lines(receipt):
+                print(f"    {line}")  # a parallel group's combined table (#1174)
             if (measured := measure.line(receipt)) is not None:
                 print(f"    {measured}")
             for line in consult_view.step_exposure_lines(store, receipt):
