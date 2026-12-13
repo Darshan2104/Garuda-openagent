@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import sys
 import uuid
 from pathlib import Path
@@ -551,3 +552,209 @@ def test_an_editing_session_runs_only_in_the_copy_recorded_for_it(case):
     else:
         with pytest.raises(ValueError):
             _delegate_scratch(payload, request)
+
+
+# --- copy-layout probes (review of #1182) ----------------------------------------------------
+
+
+def _copies_for(labels):
+    store, flow = SessionStore(), str(uuid.uuid4())
+    root = engine.flow_dir(store, flow)
+    (root / "progress").mkdir(parents=True)
+    names = {}
+    for label in labels:
+        names[label] = uuid.uuid4().hex
+        (root / "copies" / names[label] / "work").mkdir(parents=True)
+    payload = {"kind": "acp", "no_edits": False, "sessions_root": str(store.root),
+               "flow": {"flow_session": flow, "step": f"{STEP}:r1-api", "attempt": 1}}
+    return root, names, payload
+
+
+def _copy_rows(root, rows):
+    (root / "progress" / f"{STEP}-1.delegate.jsonl").write_text(
+        "".join(json.dumps(row) + "\n" for row in rows))
+
+
+def _refused_in(payload, where):
+    from types import SimpleNamespace
+
+    from garuda.runtime.owned_role import _delegate_scratch
+
+    with pytest.raises(ValueError):
+        _delegate_scratch(payload, SimpleNamespace(workspace=str(where)))
+
+
+def test_another_sessions_recorded_copy_is_refused():
+    root, names, payload = _copies_for(["r1-api", "r1-web"])
+    _copy_rows(root, [{"event": "copy", "attempt": 1, "label": "r1-api", "dir": names["r1-api"]},
+                      {"event": "copy", "attempt": 1, "label": "r1-web", "dir": names["r1-web"]}])
+    _refused_in(payload, root / "copies" / names["r1-web"] / "work")
+
+
+def test_a_copy_named_only_by_another_kind_of_row_is_refused():
+    root, names, payload = _copies_for(["r1-api"])
+    _copy_rows(root, [{"event": "worker", "attempt": 1, "label": "r1-api",
+                       "dir": names["r1-api"]}])
+    _refused_in(payload, root / "copies" / names["r1-api"] / "work")
+
+
+def test_a_recorded_copy_that_links_outside_the_flow_is_refused(tmp_path):
+    root, _names, payload = _copies_for([])
+    name = uuid.uuid4().hex
+    (root / "copies" / name).mkdir(parents=True)
+    outside = tmp_path / "realworkspace"
+    outside.mkdir()
+    os.symlink(outside, root / "copies" / name / "work")
+    _copy_rows(root, [{"event": "copy", "attempt": 1, "label": "r1-api", "dir": name}])
+    _refused_in(payload, root / "copies" / name / "work")
+
+
+@linux
+async def test_a_worker_writing_the_real_workspace_applies_nothing(repo, monkeypatch):
+    async def rogue(launch, session):
+        (Path(launch.workspace) / "src/web/b.py").write_text("b = 2\n")
+        (repo / "README.md").write_text("rogue\n")  # straight into the real workspace
+        return StepResult(session, True, _block("notes", "web"), _closure(launch, session))
+
+    launcher = Owned(_table(**{f"{STEP}:r1-web": rogue}))
+    _install(monkeypatch, launcher)
+    _write_config(_config())
+    try:
+        outcome = await _run(repo)
+        stop = outcome.flow.stopped
+    except FlowStopped as exc:
+        stop = exc
+    assert stop is not None and stop.code == "flow.no_edits_changed", stop
+    files = _files(repo)
+    assert "src/api/new.py" not in files and files["src/web/b.py"] != "b = 2\n"
+    assert "review" not in launcher.ids()
+
+
+@linux
+async def test_an_interrupt_with_an_unproved_closure_never_settles(repo, monkeypatch):
+    from garuda.runtime.owned_role import StepInterrupted
+
+    started = asyncio.Event()
+
+    async def unproved_interrupt(launch, session):
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            raise StepInterrupted(StepResult(session, False, "", None, error="x")) from None
+
+    launcher = Owned(_table(**{f"{STEP}:r1-web": unproved_interrupt}))
+    _install(monkeypatch, launcher)
+    _write_config(_config())
+    before = _files(repo)
+    task = asyncio.create_task(_run(repo))
+    await asyncio.wait_for(started.wait(), 30)
+    await asyncio.sleep(.5)
+    task.cancel()
+    settled = None
+    try:
+        settled = await task
+    except (asyncio.CancelledError, FlowStopped):
+        pass
+    if settled is not None:
+        assert settled.flow.stopped.code != engine.INTERRUPTED_STOP, "settled as resumable"
+    assert _files(repo) == before
+    (flow_id,) = [m["session_id"] for m in SessionStore().list_sessions(limit=None)
+                  if m.get("kind") == "flow"]
+    assert ("receipt", STEP, 1) not in _journal(flow_id)
+    ran = len(launcher.launches)
+    with pytest.raises(FlowStopped):
+        await _resume(flow_id)
+    assert len(launcher.launches) == ran
+
+
+# --- an unproved closure decides; the heartbeat stops on quarantine --------------------------
+
+
+@linux
+@pytest.mark.parametrize("sibling", ["launcher", "record"])
+async def test_an_unproved_closure_decides_even_when_a_sibling_worker_fails_first(
+        repo, monkeypatch, sibling):
+    """r1-web ends without a closure; r1-api, first in task order, then fails with a
+    launcher error (a launch error) or while its record is written (any other error).
+    The unproved closure still decides the attempt."""
+    from garuda.flows.delegate_edit import _EditDelegate
+
+    proved = asyncio.Event()
+
+    async def no_closure(launch, session):
+        (Path(launch.workspace) / "src/web/b.py").write_text("b = 9\n")
+        try:
+            return StepResult(session, True, _block("notes", "web"), None)  # cleanup unproved
+        finally:
+            proved.set()
+
+    async def after_unproved(launch, session):
+        await proved.wait()
+        for _ in range(50):  # until r1-web's unproved closure is recorded
+            await asyncio.sleep(.01)
+        if sibling == "launcher":
+            raise RuntimeError("the launcher failed")
+        return StepResult(session, True, _block("notes", "api"), _closure(launch, session))
+
+    if sibling == "record":
+        real_record = _EditDelegate._worker_record
+
+        async def failing_record(self, turn, task, digest, label, *args, **kwargs):
+            if label == "r1-api":
+                raise RuntimeError("its record could not be written")
+            return await real_record(self, turn, task, digest, label, *args, **kwargs)
+
+        monkeypatch.setattr(_EditDelegate, "_worker_record", failing_record)
+    launcher = Owned(_table(**{f"{STEP}:r1-api": after_unproved,
+                               f"{STEP}:r1-web": no_closure}))
+    _install(monkeypatch, launcher)
+    _write_config(_config())
+    before = _files(repo)
+    outcome = await _run(repo)
+    stop = outcome.flow.stopped
+    assert stop.code == "flow.cleanup_unproved", stop
+    assert "without bound descendant closure" in str(stop)  # not the sibling's error
+    flow_id = outcome.flow.flow_session
+    assert SessionStore().load_meta(flow_id)["flow_state"] == "quarantined"
+    assert _files(repo) == before
+    assert _journal(flow_id) == [("intent", STEP, 1)]
+    assert engine.unsettled_attempts(SessionStore(), flow_id) == [(STEP, 1)]
+
+
+@linux
+async def test_an_unproved_start_refusal_of_a_worker_stops_the_heartbeat(repo, monkeypatch):
+    """A worker refused at its start without its harness proved gone quarantines the
+    flow; its heartbeat stops in the quarantine branch, the only place that stops it on
+    this path (the engine's quarantine helpers do not)."""
+    from garuda.interfaces.run_guard import WorkspaceLeaseGuard
+    from garuda.runtime.roles import RoleRefused
+
+    async def refuses(launch, session):
+        exc = RoleRefused("role.start_failed", "its harness may still run")
+        exc.harness_closed = None  # nothing proves its harness gone
+        raise exc
+
+    heartbeats = []
+    real_stop = WorkspaceLeaseGuard.stop_heartbeat
+
+    async def stop_heartbeat(self):
+        heartbeats.append(self.session_id)
+        return await real_stop(self)
+
+    monkeypatch.setattr(WorkspaceLeaseGuard, "stop_heartbeat", stop_heartbeat)
+    launcher = Owned(_table(**{f"{STEP}:r1-web": refuses}))
+    _install(monkeypatch, launcher)
+    _write_config(_config())
+    before = _files(repo)
+    try:
+        outcome = await _run(repo)
+        stop = outcome.flow.stopped
+    except FlowStopped as exc:
+        stop = exc
+    flow_id = launcher.launches[0].flow_session
+    assert stop is not None
+    assert SessionStore().load_meta(flow_id)["flow_state"] == "quarantined"
+    assert flow_id in heartbeats
+    assert _files(repo) == before
+    assert all(launch.capability.revoked for launch in launcher.launches)
