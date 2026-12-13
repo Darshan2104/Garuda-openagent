@@ -170,12 +170,14 @@ flowchart TD
   afterwards. It needs no confinement image.
 - **Opt-in setting:** none
 - **Run:** `garuda flow run research -t "Compare EU and US rules on AI model disclosure"`
-- **Runs from a terminal only:** a checked run (`--check`, Linux) needs
+- **Runs from a terminal, or from the dashboard with a setting:** a checked run (`--check`, Linux) needs
   `approvals.owned_delegate: true` in your user `~/.agent/garuda.yaml`, which
   runs every session as a supervised worker
   ([Checked flows](checked-flows.md#delegate-steps-in-a-checked-flow)); without
-  it a checked run refuses (`flow.delegate_verification_unavailable`). A
-  dashboard start refuses it ([#1172](https://github.com/Darshan2104/Garuda-openagent/issues/1172)).
+  it a checked run refuses (`flow.delegate_verification_unavailable`). The
+  same setting lets a dashboard start run it
+  ([Flows in the dashboard](../guides/web-dashboard.md#flows)); without it a
+  dashboard start refuses it too.
 
 How a round works, the guardrail and the cost are in
 [Research flows](research-flows.md).

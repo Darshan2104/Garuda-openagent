@@ -311,11 +311,12 @@ Its sessions run on the host, not in Docker, each in an empty scratch
 directory under a guardrail: the lead's and the citer's requests are denied,
 a worker may only search the web and fetch public pages, and your workspace
 must be unchanged afterwards. The lead, worker and citer must be `claude` roles
-with `permissions: smart` (`flow.delegate_role_unsupported`). A dashboard start
-refuses a delegate step, and so does a checked flow unless you set
+with `permissions: smart` (`flow.delegate_role_unsupported`). A checked flow and
+a dashboard start refuse a delegate step unless you set
 `approvals.owned_delegate: true` in your user `garuda.yaml`
 (`flow.delegate_verification_unavailable`;
-[delegate steps in a checked flow](checked-flows.md#delegate-steps-in-a-checked-flow)). How a round works, what each
+[delegate steps in a checked flow](checked-flows.md#delegate-steps-in-a-checked-flow),
+[dashboard starts](../guides/web-dashboard.md#flows)). How a round works, what each
 session is told, the guardrail's limits and the cost are in
 [Research flows](research-flows.md).
 

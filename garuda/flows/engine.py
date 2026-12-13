@@ -88,14 +88,18 @@ DELEGATE_OWNED_REASON = ("a delegate step runs its lead and worker sessions in-p
                          "concurrently, outside the owned worker supervision, closure proof and "
                          "dashboard approval broker that every checked or dashboard-owned step "
                          "attempt needs")
-#: With ``approvals.owned_delegate: true`` (#1172) a checked CLI flow runs a delegate
-#: step with ``mode: research``, each session an owned worker; everything else that
-#: is owned (an editing delegate step, a dashboard start or resume, a run parent, a
-#: queued run, a quota recovery) still refuses with :data:`DELEGATE_OWNED_STOP`.
+#: With ``approvals.owned_delegate: true`` (#1172) a checked CLI flow and a dashboard
+#: flow start or owned resume run a delegate step with ``mode: research``, each
+#: session an owned worker; everything else that is owned (an editing delegate step,
+#: a run parent, a queued run, a quota recovery) still refuses with
+#: :data:`DELEGATE_OWNED_STOP`.
 DELEGATE_OWNED_EDIT_REASON = ("with approvals.owned_delegate a checked flow runs only a delegate "
                               "step with mode: research in this version; a delegate step with "
                               "mode: edit combines its workers' copies outside the owned "
                               "evidence a checked flow needs")
+#: What an owned delegate session's closure binds besides a role step's (#1172 part 3):
+#: its scratch directory's identity and, for a dashboard flow, its operation.
+DELEGATE_CLOSURE_KEYS = ("session_workspace_identity", "operation_id")
 
 
 def retries_refused(*, verification: bool, owned_parent: bool = False,
@@ -454,7 +458,11 @@ class StepLaunch:
     separated: bool = False
     #: An owned delegate session (#1172): ``workspace`` is its scratch directory under
     #: the flow's private directory, while ``capability`` lends the flow's workspace lease.
+    #: Its ``workspace_identity`` (when set) is the lent workspace's, not the scratch's.
     delegate_session: bool = False
+    #: The dashboard operation an owned delegate session runs under (#1172 part 3): its
+    #: closure names it, and the parent refuses a closure naming another (or none).
+    operation_id: str | None = None
 
 
 @dataclass
@@ -1327,13 +1335,16 @@ class FlowRunner:
                             complete_on_cancel=True)
 
     def _closed_step(self, outcome: StepResult, step: dict, attempt: int, role_record=None,
-                     *, interrupted: bool = False, session_step: str | None = None) -> dict:
+                     *, interrupted: bool = False, session_step: str | None = None,
+                     session_workspace: list | None = None) -> dict:
         """Keep only bound lifetime facts, never raw process output tails.
 
         Only an ``interrupted`` attempt (#760) may have closed as ``cancelled``:
         its supervisor still published the ECHILD receipt for the whole tree.
         ``session_step`` is an owned delegate session's launch id (``step:label``,
-        #1172), which its closure names instead of the step id.
+        #1172), which its closure names instead of the step id; its closure is
+        bound as :meth:`_delegate_binding` says (``session_workspace``: the
+        identity of the session's scratch directory, when the parent has it).
         """
         from garuda.core.acceptance_request import is_digest
 
@@ -1363,6 +1374,10 @@ class FlowRunner:
                 or not isinstance(process.get("command"), dict)):
             raise FlowStopped("flow.cleanup_unproved",
                               "step ended without bound descendant closure", step=step["id"])
+        if session_step is not None and not self._delegate_binding(closure, session_workspace):
+            raise FlowStopped("flow.cleanup_unproved",
+                              "a delegate session's closure is not bound to this flow's "
+                              "workspace, operation and scratch directory", step=step["id"])
         confinement = closure.get("confinement")
         if session_step is None and isinstance(role_record, dict) and role_record.get("kind") == "acp" and (
                 self._no_edits(step, step["role"]) or role_record.get("permissions") == "readonly"):
@@ -1374,7 +1389,37 @@ class FlowRunner:
                                              "workspace_identity", "parent_owner")} | {
             "process": {key: process[key] for key in ("supervisor", "command", "cleanup",
                                                       "outcome", "exit_code")},
+            **({key: closure[key] for key in DELEGATE_CLOSURE_KEYS if key in closure}
+               if session_step is not None else {}),
             **({"confinement": confinement} if confinement is not None else {})}
+
+    def _delegate_binding(self, closure: dict, session_workspace: list | None) -> bool:
+        """An owned delegate session's closure names what it ran for (#1172 part 3).
+
+        Its ``workspace_identity`` is the workspace its capability lent (the flow's
+        workspace: for a dashboard flow the operation's, checked above), never its
+        scratch directory, whose identity is ``session_workspace_identity`` (equal to
+        ``session_workspace`` when the parent has it). ``operation_id`` is the
+        dashboard operation the session ran under, and absent for a CLI flow, so a
+        closure published for another operation of the same flow (a start a resume
+        superseded, another dashboard's) or for no operation is refused.
+        """
+        scratch = closure.get("session_workspace_identity")
+        if (not isinstance(scratch, list) or len(scratch) != 2
+                or any(type(value) is not int or value < 0 for value in scratch)
+                or scratch == closure.get("workspace_identity")
+                or (session_workspace is not None and scratch != list(session_workspace))):
+            return False
+        if self.operation_binding is None:
+            # A CLI flow has no admitted identity: the lent workspace is the flow's own.
+            try:
+                info = os.stat(self.workspace)
+            except OSError:
+                return False
+            if closure.get("workspace_identity") != [info.st_dev, info.st_ino]:
+                return False
+        operation = (self.operation_binding or {}).get("operation_id")
+        return closure.get("operation_id") == operation
 
     def _evidence_coverage(self, entries: list[dict], attempts: list[dict]) -> list[dict]:
         """Tie every settled step intent to its receipt and boundary digest."""
@@ -2002,8 +2047,11 @@ class FlowRunner:
         """Admit an owned flow's delegate step, or refuse it before the lease (#1172).
 
         Only a checked CLI flow (``garuda flow run --check`` and its ``flow resume``)
-        with ``approvals.owned_delegate: true`` runs one, and only ``mode: research``.
-        Anything else refuses exactly as before the setting existed.
+        or a dashboard-started flow (an owned flow start or owned resume, checked or
+        not, #1172 part 3) with ``approvals.owned_delegate: true`` runs one, and only
+        ``mode: research``. A run parent, a queued background run and a quota recovery
+        continuation refuse exactly as before the setting existed, as does everything
+        with the setting off.
         """
         from garuda.config.garuda_yaml import is_edit_delegate, owned_delegate_enabled
 
@@ -2011,7 +2059,10 @@ class FlowRunner:
         checked_cli = (self.verification_cli_checks is not None and self.operation_binding is None
                        and self.background_admission is None and self.launch_kind == "flow"
                        and self.quota_recovery is None)
-        if not (checked_cli and owned_delegate_enabled(self.resolved.config)):
+        # A dashboard flow start or owned resume (its gateway's operation binding; not a
+        # role run's parent or a queued background run, which owned_flow excludes).
+        dashboard = self.owned_flow and self.quota_recovery is None
+        if not ((checked_cli or dashboard) and owned_delegate_enabled(self.resolved.config)):
             raise FlowStopped(DELEGATE_OWNED_STOP,
                               DELEGATE_OWNED_REASON + f"; run `garuda flow run {self.name}` "
                               "from a terminal without --check", step=first["id"])

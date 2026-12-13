@@ -5,7 +5,7 @@ status; a proposed record has not been approved or implemented. They are
 kept for rationale and review history; current behavior belongs in the user,
 reference, and architecture documentation.
 
-- [Owned delegate steps](2026-12-13-owned-delegate-steps-design.md) — #1172 part 1 implemented: research-mode delegate steps in checked CLI flows behind `approvals.owned_delegate`; edit mode and dashboard starts are later parts.
+- [Owned delegate steps](2026-12-13-owned-delegate-steps-design.md) — #1172 parts 1 and 3 implemented: research-mode delegate steps in checked CLI flows and dashboard starts behind `approvals.owned_delegate`; edit mode is part 2.
 
 - [Quota-aware workflow continuation](2026-10-24-quota-auto-resume-design.md) — implemented hourly quota monitoring and continuation of interrupted Codex-backed flows.
 
