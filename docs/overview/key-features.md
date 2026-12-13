@@ -422,10 +422,6 @@ These are known gaps. Each one is an open issue.
   `split-build-review` run from a terminal only, without `--check`
   (`flow.delegate_verification_unavailable`).
   [#1172](https://github.com/Darshan2104/Garuda-openagent/issues/1172)
-- **Combined requirement verdicts across parallel reviewers.** In
-  `dual-review` and `team-build` each reviewer's findings reach the next step
-  as text; Garuda does not combine their per-requirement verdicts.
-  [#1174](https://github.com/Darshan2104/Garuda-openagent/issues/1174)
 
 Parallel groups (`dual-review`, `team-build`) also cannot run in a checked
 flow or from the dashboard (`flow.parallel_verification_unavailable`).

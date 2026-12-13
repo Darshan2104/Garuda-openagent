@@ -378,10 +378,14 @@ def _step(value, path) -> dict:
         _fail(f"{path}.flow", "a step cannot be a flow (nested flows are not supported)")
     data = _mapping(value, path, ("id", "role", "parallel", "delegate", "signoff", "check",
                                   "write_policy", "inputs", "outputs", "retries", "review",
-                                  "limits", "long_run", "prompt", "on_result", "max_hops"))
+                                  "limits", "long_run", "prompt", "on_result", "max_hops",
+                                  "requirements_gate"))
     out: dict[str, Any] = {}
     if "id" in data:
         out["id"] = _name(data["id"], f"{path}.id")
+    if "requirements_gate" in data and "parallel" not in data:
+        _fail(f"{path}.requirements_gate", "only a parallel group takes requirements_gate: it "
+              "gates on the requirement ledgers the group's members write (#1174)")
     if sum(key in data for key in STEP_KINDS) != 1:
         _fail(path, "a step has exactly one of role, parallel, delegate, signoff or check"
               if "check" in data else
@@ -440,6 +444,27 @@ def _step(value, path) -> dict:
         out["prompt"] = step_prompt(data["prompt"], f"{path}.prompt")
     if "review" in data:
         out["review"] = _review(data["review"], f"{path}.review")
+    if "requirements_gate" in data:
+        # Only when written, so a group without it keeps its definition digest (#1174).
+        gate = data["requirements_gate"]
+        if not isinstance(gate, bool):
+            _fail(f"{path}.requirements_gate", "must be true or false")
+        if gate and not set(out.get("outputs", [])) & {"review", "findings"}:
+            _fail(f"{path}.requirements_gate", "the gate reads the members' requirement "
+                  "ledgers, which only a review or findings output carries; add one to outputs")
+        read = {input_source(e)[0] for e in out.get("inputs", [])}
+        if gate and "plan" not in read:
+            _fail(f"{path}.requirements_gate", "the gate needs the group to read a plan "
+                  "(inputs: [plan]) whose requirements are numbered R1, R2, ...: without one, "
+                  "each reviewer picks its own ids and the same id may name different "
+                  "requirements, so an unmet row could be a numbering mismatch")
+        bound = sorted(read & {"patch", "review", "findings"})
+        if gate and bound:
+            # artifacts.WORKSPACE_BOUND: after a fix, a resumed group would refuse them as stale.
+            _fail(f"{path}.requirements_gate", f"a gated group reviews the workspace itself; it "
+                  f"reads {', '.join(bound)} from an earlier step, which a resume after you fix "
+                  "the workspace refuses as stale (flow.input_stale)")
+        out["requirements_gate"] = gate
     return out
 
 
