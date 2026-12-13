@@ -72,6 +72,10 @@ Layers apply in order: package default, user file, project file, command line.
 - `approvals.parallel_edits` (off by default) turns on
   [parallel editing](defining-flows.md#parallel-editing), a delegate step with
   `mode: edit`. A project file may turn it off, never on.
+- `approvals.owned_delegate` (off by default) lets a
+  [checked flow](checked-flows.md#delegate-steps-in-a-checked-flow) run a
+  research delegate step, such as the packaged `research`. A project file may
+  turn it off, never on.
 - `--runtime`, `--model` or `--resume … --as` skips an implicit
   `defaults.role`.
 

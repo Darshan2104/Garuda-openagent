@@ -24,7 +24,9 @@ The crashed attempt is then recorded as a stopped ``flow.interrupted`` attempt
 (its receipt, so the journal keeps two entries per attempt) and the flow
 continues with the next attempt. If any fact cannot be proved nothing is
 written: the attempt stays quarantined and the refusal says what is uncertain
-and which command comes next. Unchecked CLI flows are never continued this way.
+and which command comes next. Unchecked CLI flows are never continued this way,
+and neither is a ``delegate`` step's attempt (#1172), which runs several owned
+sessions at once.
 
 A **dashboard-started** (owned) flow, checked or not, runs every step in the
 same owned worker under the same subreaper and writes the same launch record,
@@ -192,6 +194,14 @@ def prove(store, flow_session: str, meta: dict, *, recover=None, owned: bool = F
                 "flow.recovery_required",
                 f"{label} {flow_session} is still recorded running and its process cannot be "
                 f"proved gone; {recover_next}", step=step)
+    from garuda.flows.delegate import PROGRESS_SUFFIX
+
+    if (engine.flow_dir(store, flow_session) / "progress"
+            / f"{step}-{attempt}{PROGRESS_SUFFIX}").exists():
+        # A delegate attempt (#1172) runs several owned sessions at once and has no
+        # single launch record: its crash is never continued.
+        refuse("it is a delegate step's attempt, whose several owned sessions and their "
+               "records are never continued after the flow's process died", new_flow)
     record = launches.read(engine.flow_dir(store, flow_session), step, attempt)
     if (record is None or record.get("backend") != "linux-subreaper"
             or not _identity(record.get("supervisor"))

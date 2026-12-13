@@ -37,6 +37,7 @@ import datetime as _dt
 import json
 import logging
 import os
+import re
 import time
 import uuid
 from collections.abc import Awaitable, Callable
@@ -88,6 +89,14 @@ DELEGATE_OWNED_REASON = ("a delegate step runs its lead and worker sessions in-p
                          "concurrently, outside the owned worker supervision, closure proof and "
                          "dashboard approval broker that every checked or dashboard-owned step "
                          "attempt needs")
+#: With ``approvals.owned_delegate: true`` (#1172) a checked CLI flow runs a delegate
+#: step with ``mode: research``, each session an owned worker; everything else that
+#: is owned (an editing delegate step, a dashboard start or resume, a run parent, a
+#: queued run, a quota recovery) still refuses with :data:`DELEGATE_OWNED_STOP`.
+DELEGATE_OWNED_EDIT_REASON = ("with approvals.owned_delegate a checked flow runs only a delegate "
+                              "step with mode: research in this version; a delegate step with "
+                              "mode: edit combines its workers' copies outside the owned "
+                              "evidence a checked flow needs")
 
 
 def retries_refused(*, verification: bool, owned_parent: bool = False,
@@ -126,6 +135,8 @@ REFUSED_STOP = "flow.step_refused"
 RESUMABLE_CHECKED_STOPS = {"workspace.readonly_unenforced", "flow.step_failed", "flow.output_missing",
                            "flow.artifact_malformed", "flow.artifact_too_large",
                            "flow.review_invalid", INTERRUPTED_STOP, DEADLINE_STOP, SILENT_STOP,
+                           # A delegate lead's unusable tasks block (#1172): like output_missing.
+                           "flow.tasks_invalid",
                            NO_PROGRESS_STOP, MAX_TURNS_STOP, REFUSED_STOP, "flow.quota_wait",
                            "flow.infra_wait",
                            # A sign-off step's wait (#1053): no attempt, only its own records.
@@ -235,6 +246,54 @@ def _settled_refusal(receipt: dict) -> bool:
         return _unstarted_refusal(receipt)
     return isinstance(receipt.get("session_id"), str) and (
         refusal_code(stop.get("code")) or stop.get("code") in PARENT_REFUSALS)
+
+
+def _delegate_label_role(step: dict, label: str) -> str | None:
+    """The role a delegate session's label names (#1172): ``lead-<k>`` (and its
+    repair) the lead, ``r<k>-<task>`` a worker, ``citer`` (and its repair) the citer."""
+    spec = step.get("delegate") or {}
+    if re.fullmatch(r"lead-\d+(-repair)?", label):
+        return spec.get("lead")
+    if re.fullmatch(r"r\d+-.+", label):
+        return spec.get("worker")
+    if label in ("citer", "citer-repair"):
+        return spec.get("citer")
+    return None
+
+
+def _delegate_reused(history: dict, step_id: str, attempt: int, member: dict,
+                     depth: int = 0) -> bool:
+    """Whether a reused delegate member's session closed provably in the earlier
+    attempt it names (#1172): that receipt lists its closure under the same label
+    (or that label's repair session), or reused it in turn from a still earlier
+    attempt."""
+    earlier, session, label = member.get("reused_from"), member.get("session_id"), member["role"]
+    if (type(earlier) is not int or not 1 <= earlier < attempt or depth > 512
+            or not isinstance(session, str) or not session):
+        return False
+    receipt = history.get((step_id, earlier))
+    if not isinstance(receipt, dict) or receipt.get("kind") != "delegate":
+        return False
+    for entry in receipt.get("closures") or ():
+        if isinstance(entry, dict) and entry.get("session_id") == session:
+            # A reused lead turn or citation pass names its last session: its repair.
+            return entry.get("label") in (label, f"{label}-repair")
+    for prior in receipt.get("members") or ():
+        if (isinstance(prior, dict) and prior.get("session_id") == session
+                and prior.get("role") == label and prior.get("reused_from") is not None):
+            return _delegate_reused(history, step_id, earlier, prior, depth + 1)
+    return False
+
+
+def _delegate_refusal(receipt: dict) -> bool:
+    """An owned delegate attempt stopped on a session's typed refusal (#1172): a role
+    refusal of its lead or citer, or a parent refusal, settled with its closures."""
+    from garuda.runtime.role_control import refusal_code
+
+    stop = receipt.get("stop")
+    return (receipt.get("status") == "stopped" and receipt.get("success") is False
+            and isinstance(stop, dict) and stop.get("refused") is True
+            and bool(refusal_code(stop.get("code")) or stop.get("code") in PARENT_REFUSALS))
 
 
 def _unstarted_refusal(receipt: dict) -> bool:
@@ -431,6 +490,9 @@ class StepLaunch:
     #: Run this read-only ACP step on the host in the separated tier (#1137): the
     #: user opted in and no image is configured; ``workspace`` is a throwaway copy.
     separated: bool = False
+    #: An owned delegate session (#1172): ``workspace`` is its scratch directory under
+    #: the flow's private directory, while ``capability`` lends the flow's workspace lease.
+    delegate_session: bool = False
 
 
 @dataclass
@@ -961,6 +1023,9 @@ class FlowRunner:
                            and launch_kind == "flow")
         self._evidence = None
         self._evidence_count = 0
+        #: A checked CLI flow admitted to run its delegate step in owned workers
+        #: (``approvals.owned_delegate``, #1172); set by :meth:`_owned_delegate_gate`.
+        self.owned_delegate = False
         self._prior_attempts = {}
         self._owned_snapshot = None
         self._verification_quarantined = False
@@ -1300,11 +1365,13 @@ class FlowRunner:
                             complete_on_cancel=True)
 
     def _closed_step(self, outcome: StepResult, step: dict, attempt: int, role_record=None,
-                     *, interrupted: bool = False) -> dict:
+                     *, interrupted: bool = False, session_step: str | None = None) -> dict:
         """Keep only bound lifetime facts, never raw process output tails.
 
         Only an ``interrupted`` attempt (#760) may have closed as ``cancelled``:
         its supervisor still published the ECHILD receipt for the whole tree.
+        ``session_step`` is an owned delegate session's launch id (``step:label``,
+        #1172), which its closure names instead of the step id.
         """
         from garuda.core.acceptance_request import is_digest
 
@@ -1319,7 +1386,8 @@ class FlowRunner:
                 or closure.get("version") != 1 or not is_digest(closure.get("request_digest"))
                 or closure.get("session_id") != outcome.session_id
                 or closure.get("parent_id") != self.flow_session
-                or closure.get("step_id") != step["id"] or closure.get("attempt") != attempt
+                or closure.get("step_id") != (session_step or step["id"])
+                or closure.get("attempt") != attempt
                 or closure.get("parent_owner") != expected_owner
                 or (self.operation_binding is not None and closure.get("workspace_identity")
                     != (self.execution_workspace["identity"] if self.execution_workspace else
@@ -1334,7 +1402,7 @@ class FlowRunner:
             raise FlowStopped("flow.cleanup_unproved",
                               "step ended without bound descendant closure", step=step["id"])
         confinement = closure.get("confinement")
-        if isinstance(role_record, dict) and role_record.get("kind") == "acp" and (
+        if session_step is None and isinstance(role_record, dict) and role_record.get("kind") == "acp" and (
                 self._no_edits(step, step["role"]) or role_record.get("permissions") == "readonly"):
             prefix = f"garuda-role-{outcome.session_id}"
             if confinement != {"backend": "docker", "absent": [f"{prefix}-probe", f"{prefix}-run"]}:
@@ -1351,6 +1419,7 @@ class FlowRunner:
         from garuda.core.acceptance_request import is_digest
 
         by_attempt = {(row["step"], row["attempt"]): row for row in attempts}
+        history = dict(by_attempt)  # every attempt's receipt, for a delegate's reuse
         if (len(by_attempt) != len(attempts) or len(entries) != 2 * len(attempts)
                 or len(attempts) > 512):
             raise FlowStopped("flow.evidence_incomplete", "step attempt coverage is incomplete")
@@ -1360,9 +1429,11 @@ class FlowRunner:
             key = intent.get("step"), intent.get("attempt")
             receipt = by_attempt.pop(key, {})
             boundary = receipt.get("evidence_boundary")
+            delegate = receipt.get("kind") == "delegate"
             stopped = (receipt.get("status") == "stopped" and self.verification_cli_checks is not None
                        and ((receipt.get("stop") or {}).get("code") in RESUMABLE_CHECKED_STOPS
-                            or _settled_refusal(receipt)))
+                            or _settled_refusal(receipt)
+                            or (delegate and _delegate_refusal(receipt))))
             if (intent.get("event") != "intent" or recorded.get("event") != "receipt"
                     or key != (recorded.get("step"), recorded.get("attempt"))
                     or intent.get("index") != receipt.get("index")
@@ -1384,6 +1455,10 @@ class FlowRunner:
             if key in self._prior_attempts:
                 if receipt != self._prior_attempts[key]:
                     raise FlowStopped("flow.evidence_incomplete", "a settled step receipt changed")
+            elif delegate:
+                self._delegate_closures(receipt, by_id[key[0]], key[1],
+                                        interrupted=stopped and receipt["stop"]["code"] == INTERRUPTED_STOP,
+                                        history=history)
             else:
                 self._closed_step(StepResult(receipt["session_id"], True, "",
                                              receipt.get("closure")), by_id[key[0]], key[1], receipt.get("role_plan"),
@@ -1391,6 +1466,66 @@ class FlowRunner:
             coverage.append({"step": key[0], "attempt": key[1],
                              "boundary_digest": boundary["boundary_digest"]})
         return coverage
+
+    def _delegate_closures(self, receipt: dict, step: dict, attempt: int, *,
+                           interrupted: bool, history: dict | None = None) -> None:
+        """Every session an owned delegate attempt launched has its bound closure (#1172).
+
+        A delegate receipt has no single step session: its ``closures`` list one
+        proved closure per session the attempt launched (lead, worker, citer, repair),
+        each bound to its ``step:label`` launch id. Each member is bound to its own
+        session's closure: the closure's label is the member's label, and the
+        label's kind (lead, worker, citer) names the member's role. A member reused
+        from an earlier attempt of the same step must be found, under the same
+        label, among that attempt's closures (following its own reuse);
+        ``history`` holds the flow's receipts by ``(step, attempt)``. A member
+        without a session is only a failed one with no outputs (a session refused
+        before it started). Only an interrupted attempt's sessions may have closed
+        as ``cancelled``, and only those it marks so.
+        """
+        closures = receipt.get("closures")
+        members = receipt.get("members")
+        if (not isinstance(closures, list) or not isinstance(members, list)
+                or step.get("delegate", {}).get("mode", "research") != "research"
+                or len(closures) > 512):
+            raise FlowStopped("flow.evidence_incomplete",
+                              "a delegate attempt does not list its sessions' closures",
+                              step=step["id"])
+        closed: dict[str, str] = {}
+        for entry in closures:
+            if (not isinstance(entry, dict) or not isinstance(entry.get("label"), str)
+                    or not isinstance(entry.get("session_id"), str)
+                    or entry["session_id"] in closed
+                    or (entry.get("interrupted") is True and not interrupted)):
+                raise FlowStopped("flow.evidence_incomplete",
+                                  "a delegate session's closure is malformed", step=step["id"])
+            self._closed_step(StepResult(entry["session_id"], True, "", entry.get("closure")),
+                              step, attempt, interrupted=entry.get("interrupted") is True,
+                              session_step=f"{step['id']}:{entry['label']}")
+            closed[entry["session_id"]] = entry["label"]
+        for member in members:
+            if not isinstance(member, dict) or not isinstance(member.get("role"), str):
+                raise FlowStopped("flow.evidence_incomplete",
+                                  "a delegate member is malformed", step=step["id"])
+            label, session = member["role"], member.get("session_id")
+            if member.get("role_name") != _delegate_label_role(step, label):
+                raise FlowStopped("flow.evidence_incomplete",
+                                  "a delegate member's label does not name its role",
+                                  step=step["id"])
+            if member.get("reused_from") is not None:
+                if not _delegate_reused(history or {}, step["id"], attempt, member):
+                    raise FlowStopped("flow.evidence_incomplete",
+                                      "a reused delegate session has no proved closure in an "
+                                      "earlier attempt", step=step["id"])
+                continue
+            if not session:
+                if member.get("status") != "failed" or member.get("outputs"):
+                    raise FlowStopped("flow.evidence_incomplete",
+                                      "a delegate member names no session", step=step["id"])
+                continue  # refused before its session started: nothing to close
+            if closed.get(session) != label:
+                raise FlowStopped("flow.evidence_incomplete",
+                                  "a delegate session has no proved closure", step=step["id"])
 
     async def _finalize_verification(self, lease, reference, manifest, *, supersedes=None):
         """Keep the original parent until the check commit and state both publish.
@@ -1752,7 +1887,7 @@ class FlowRunner:
 
         step_id, attempt = crash["step"], crash["attempt"]
         step = next((s for s in self.steps if s["id"] == step_id), None)
-        if step is None or "parallel" in step:
+        if step is None or "parallel" in step or "delegate" in step:
             raise FlowStopped("flow.verification_reconciliation_required",
                               f"the crashed attempt's step {step_id} is not a plain step of this flow",
                               step=step_id)
@@ -1928,6 +2063,30 @@ class FlowRunner:
 
             raise FlowStopped(DISABLED_STOP, DISABLED_MESSAGE, step=edit["id"])
 
+    def _owned_delegate_gate(self) -> None:
+        """Admit an owned flow's delegate step, or refuse it before the lease (#1172).
+
+        Only a checked CLI flow (``garuda flow run --check`` and its ``flow resume``)
+        with ``approvals.owned_delegate: true`` runs one, and only ``mode: research``.
+        Anything else refuses exactly as before the setting existed.
+        """
+        from garuda.config.garuda_yaml import is_edit_delegate, owned_delegate_enabled
+
+        first = next(step for step in self.steps if "delegate" in step)
+        checked_cli = (self.verification_cli_checks is not None and self.operation_binding is None
+                       and self.background_admission is None and self.launch_kind == "flow"
+                       and self.quota_recovery is None)
+        if not (checked_cli and owned_delegate_enabled(self.resolved.config)):
+            raise FlowStopped(DELEGATE_OWNED_STOP,
+                              DELEGATE_OWNED_REASON + f"; run `garuda flow run {self.name}` "
+                              "from a terminal without --check", step=first["id"])
+        edit = next((step for step in self.steps if is_edit_delegate(step)), None)
+        if edit is not None:
+            raise FlowStopped(DELEGATE_OWNED_STOP,
+                              DELEGATE_OWNED_EDIT_REASON + f"; run `garuda flow run {self.name}` "
+                              "from a terminal without --check", step=edit["id"])
+        self.owned_delegate = True
+
     def _lease_mode(self) -> str:
         if self.require_owned:
             if (self.launch_kind == "run" and self.verification_request is None
@@ -2003,10 +2162,7 @@ class FlowRunner:
 
             raise FlowStopped(UNSUPPORTED_STOP, unsupported_message(self.steps))
         if self.require_owned and any("delegate" in step for step in self.steps):
-            first = next(step for step in self.steps if "delegate" in step)
-            raise FlowStopped(DELEGATE_OWNED_STOP,
-                              DELEGATE_OWNED_REASON + f"; run `garuda flow run {self.name}` "
-                              "from a terminal without --check", step=first["id"])
+            self._owned_delegate_gate()
         gate = next((step for step in self.steps if "signoff" in step), None)
         if gate is not None:
             from garuda.config.garuda_yaml import signoff_steps_enabled

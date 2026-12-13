@@ -48,6 +48,9 @@ CLI request:
   step is refused while it is off (``config.signoff_disabled``);
 - ``approvals.parallel_edits`` (#1136) follows the same pattern for a
   ``delegate`` step with ``mode: edit`` (``config.parallel_edits_disabled``);
+- ``approvals.owned_delegate`` (#1172) is off unless set and a project may turn
+  it off, never on; while it is off a checked flow with a ``delegate`` step is
+  refused before anything starts (``flow.delegate_verification_unavailable``);
 - ``harnesses``, ``sessions.keep_days``, ``fallback`` chains, ``consult``
   grants and a role's ``approvals.allow`` patterns (#861) are **user-only**: a
   project may keep a subset or remove them, never add
@@ -1069,7 +1072,8 @@ def parse(data: Any, *, source: str = "") -> dict:
                                                 1, 3650)
     if "approvals" in data:
         approvals = _mapping(data["approvals"], "approvals",
-                             ("park_timeout_sec", "signoff_steps", "parallel_edits"))
+                             ("park_timeout_sec", "signoff_steps", "parallel_edits",
+                              "owned_delegate"))
         out["approvals"] = {}
         if "park_timeout_sec" in approvals:
             out["approvals"]["park_timeout_sec"] = _int(
@@ -1085,6 +1089,11 @@ def parse(data: Any, *, source: str = "") -> dict:
             if not isinstance(approvals["parallel_edits"], bool):
                 _fail("approvals.parallel_edits", "must be true or false")
             out["approvals"]["parallel_edits"] = approvals["parallel_edits"]
+        if "owned_delegate" in approvals:
+            # Off by default (#1172); only when written, as signoff_steps.
+            if not isinstance(approvals["owned_delegate"], bool):
+                _fail("approvals.owned_delegate", "must be true or false")
+            out["approvals"]["owned_delegate"] = approvals["owned_delegate"]
     _check_references(out)
     return out
 
@@ -1404,6 +1413,16 @@ def resolve(
                   "set it in your user garuda.yaml", code="config.project_widening")
         approvals["parallel_edits"] = value
         prov["approvals.parallel_edits"] = source
+    for source, doc in layers:
+        value = doc.get("approvals", {}).get("owned_delegate")
+        if value is None:
+            continue
+        if source == PROJECT and value and not approvals.get("owned_delegate"):
+            # A project may turn owned delegate steps off, never on (#1172).
+            _fail("approvals.owned_delegate", "a project may turn owned delegate steps off, "
+                  "never on; set it in your user garuda.yaml", code="config.project_widening")
+        approvals["owned_delegate"] = value
+        prov["approvals.owned_delegate"] = source
 
     checks: list[dict] = []
     seen: set = set()
@@ -1507,6 +1526,16 @@ def signoff_steps_enabled(config: dict | None) -> bool:
 def parallel_edits_enabled(config: dict | None) -> bool:
     """``approvals.parallel_edits`` of a resolved configuration: off unless set true (#1136)."""
     return ((config or {}).get("approvals") or {}).get("parallel_edits") is True
+
+
+def owned_delegate_enabled(config: dict | None) -> bool:
+    """``approvals.owned_delegate`` of a resolved configuration: off unless set true (#1172).
+
+    On, a checked CLI flow (``garuda flow run --check``) runs a ``delegate`` step
+    with ``mode: research``: each of its lead, worker and citer sessions is an
+    owned worker whose process tree is proved closed (:mod:`garuda.flows.delegate`).
+    """
+    return ((config or {}).get("approvals") or {}).get("owned_delegate") is True
 
 
 def load_effective(workspace, *, cli_role=None, cli_runtime=None, cli_model=None,

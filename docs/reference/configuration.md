@@ -469,10 +469,11 @@ sessions:
 
 | Key | Type | Default | Allowed values | Notes |
 |---|---|---|---|---|
-| `approvals` | mapping | none | `park_timeout_sec`, `signoff_steps`, `parallel_edits` | Approval settings for runs answered outside the terminal. |
+| `approvals` | mapping | none | `park_timeout_sec`, `signoff_steps`, `parallel_edits`, `owned_delegate` | Approval settings for runs answered outside the terminal. |
 | `approvals.park_timeout_sec` | integer | 300 | 30 to 86400 (24 hours) | How long an approval parked by a background run or a dashboard flow step waits in the inbox before it is denied. A project may only lower it: a project value at or above yours (or the default) is ignored. A foreground dashboard step uses the dashboard's own 5-minute timeout instead. |
 | `approvals.signoff_steps` | boolean | `false` | `true`, `false` | Allow flows with [sign-off steps](../workflows/defining-flows.md#sign-off-steps). While it is off, a flow with a `signoff` step is refused at load (`config.signoff_disabled`). A project file may turn it off, never on (`config.project_widening`). |
 | `approvals.parallel_edits` | boolean | `false` | `true`, `false` | Allow [parallel editing](../workflows/defining-flows.md#parallel-editing), a delegate step with `mode: edit`. While it is off, such a flow is refused at load (`config.parallel_edits_disabled`) and at run (`flow.parallel_edits_disabled`). A project file may turn it off, never on (`config.project_widening`). |
+| `approvals.owned_delegate` | boolean | `false` | `true`, `false` | Let a [checked flow](../workflows/checked-flows.md#delegate-steps-in-a-checked-flow) (`garuda flow run` with `--check`, Linux only) run a delegate step with `mode: research`, each session in its own supervised worker. While it is off, and even when it is on for a delegate step with `mode: edit` or a dashboard start, such a flow is refused before anything starts (`flow.delegate_verification_unavailable`). A project file may turn it off, never on (`config.project_widening`). |
 
 ```yaml
 version: 1

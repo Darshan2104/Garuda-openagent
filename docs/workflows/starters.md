@@ -182,10 +182,12 @@ flowchart TD
   afterwards. It needs no confinement image.
 - **Opt-in setting:** none
 - **Run:** `garuda flow run research -t "Compare EU and US rules on AI model disclosure"`
-- **Runs from a terminal only, without `--check`:** a checked run and a
-  dashboard start refuse a delegate step
-  (`flow.delegate_verification_unavailable`,
-  [#1172](https://github.com/Darshan2104/Garuda-openagent/issues/1172)).
+- **Runs from a terminal only:** a checked run (`--check`, Linux) needs
+  `approvals.owned_delegate: true` in your user `~/.agent/garuda.yaml`, which
+  runs every session as a supervised worker
+  ([Checked flows](checked-flows.md#delegate-steps-in-a-checked-flow)); without
+  it a checked run refuses (`flow.delegate_verification_unavailable`). A
+  dashboard start refuses it ([#1172](https://github.com/Darshan2104/Garuda-openagent/issues/1172)).
 
 How a round works, the guardrail and the cost are in
 [Research flows](research-flows.md).
@@ -377,9 +379,10 @@ flowchart TD
   `~/.agent/garuda.yaml`
 - **Run:** `garuda flow run split-build-review -t "Add a --json flag to export, with tests and docs"`
 - **Runs from a terminal only, without `--check`:** a checked run and a
-  dashboard start refuse a delegate step
-  (`flow.delegate_verification_unavailable`,
-  [#1172](https://github.com/Darshan2104/Garuda-openagent/issues/1172)).
+  dashboard start refuse its edit-mode delegate step
+  (`flow.delegate_verification_unavailable`), even with
+  `approvals.owned_delegate: true`, which covers research steps only
+  ([#1172](https://github.com/Darshan2104/Garuda-openagent/issues/1172)).
 
 Use it when a task splits into parts that touch separate files, such as an API
 change, its web page and its docs. Prefer `plan-build-review` when the change

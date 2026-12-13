@@ -76,6 +76,24 @@ runs again in full. An attempt whose workspace check failed is withdrawn and
 never reused. The ``tasks`` block is not an artifact type
 (:func:`garuda.flows.artifacts.store` refuses it): tasks live, redacted, in
 the progress file, and the receipt carries their digests.
+
+**Checked flows (#1172).** With ``approvals.owned_delegate: true`` in the user
+``garuda.yaml``, ``garuda flow run --check`` (and its ``flow resume``) runs this
+step on Linux (the engine admits it, :meth:`garuda.flows.engine.FlowRunner._owned_delegate_gate`;
+anything else still refuses with ``flow.delegate_verification_unavailable``). Each
+session is then an owned worker (:mod:`garuda.runtime.owned_role`) under the Linux
+subreaper, in the same scratch directory and with the same forced mode, approved
+kinds and denials, borrowing the flow's lease through its own capability
+(``<flow>:<step>:<label>:<attempt>``). The attempt keeps its one intent and one
+receipt; its receipt adds ``closures`` (each session's bound closure, proved
+before anything reads its reply) and one ``evidence_boundary``, taken after every
+session closed and the workspace check. A closure that cannot be proved stops the
+heartbeat and quarantines the flow (``flow.cleanup_unproved``). An interruption
+(SIGTERM, Ctrl-C) whose every launched session closed provably settles the attempt
+as a stopped ``flow.interrupted`` receipt, which ``flow resume`` continues as a new
+attempt that reuses the settled records; any unproved session leaves the intent
+unsettled, which is never replayed. A crash of the flow's process mid-attempt is
+never continued (:func:`garuda.flows.crash.prove`).
 """
 
 from __future__ import annotations
@@ -366,6 +384,35 @@ def _scratch_written(path: Path) -> bool:
         return True
 
 
+def _settles_interruption(runner) -> bool:
+    """Whether an interrupted owned attempt can settle as a resumable stop (#1172)."""
+    return (getattr(runner, "owned_delegate", False) and runner.verification_cli_checks is not None
+            and runner._evidence is not None)
+
+
+async def _owned_boundary(runner, lease, step_id: str, attempt: int) -> dict | None:
+    """The attempt's one evidence boundary, after every session closed (#1172)."""
+    from garuda.flows.engine import FlowStopped
+    from garuda.runtime.process_supervision import CleanupUncertain
+
+    if runner._evidence is None:
+        return None
+    try:
+        boundary = await runner._evidence.boundary(runner._evidence_count, step_id, attempt)
+    except CleanupUncertain:
+        await lease.stop_heartbeat()
+        raise
+    except Exception as exc:
+        # Every session is proved closed, but evidence publication is not. No
+        # later candidate may be verified from this attempt.
+        await lease.stop_heartbeat()
+        raise FlowStopped("flow.evidence_unavailable",
+                          "complete attempt evidence could not be published",
+                          step=step_id) from exc
+    runner._evidence_count += 1
+    return boundary
+
+
 class _Quarantine(Exception):
     """A session's launch left its harness unproved gone; the attempt is quarantined."""
 
@@ -427,6 +474,16 @@ class _Delegate:
         self.reuse_workers: dict[tuple[int, str], dict] = {}
         self.reuse_citer: dict | None = None
         self.reusing = True
+        #: An owned attempt (``approvals.owned_delegate`` in a checked flow, #1172): the
+        #: flow's lease, each launched session's proved closure, and whether any
+        #: launched session ended without one (its attempt then never settles).
+        self.owned = bool(getattr(runner, "owned_delegate", False))
+        self.lease = None
+        self.closures: list[dict] = []
+        self.unproved = False
+        #: The stop of the first session whose closure was not proved: it decides the
+        #: attempt even when a sibling worker of the round fails on the quarantined lease.
+        self.unproved_stop = None
 
     # -- records -----------------------------------------------------------------------
 
@@ -545,20 +602,91 @@ class _Delegate:
         while True:
             try:
                 if slots is None:
-                    return await self.runner.launcher(launch)
+                    return await self._call(launch)
                 async with slots:
-                    return await self.runner.launcher(launch)
+                    return await self._call(launch)
             except CapacityUnavailable:
                 left = wait.left()
                 if left <= 0:
                     return StepResult("", False, "", error=(
                         f"no {launch.role_plan.runtime_id} capacity became free before the "
                         "wait for capacity ended"), error_code=CAPACITY_CODE)
+            except _LaunchError:
+                raise
             except (RoleRefused, StepCleanupUnproved) as exc:
                 raise _Quarantine(exc, launch.role_plan.role) from exc
             except Exception as exc:
                 raise _LaunchError(exc) from exc
             await _sleep(min(CAPACITY_POLL_SEC, max(left, 0.0)))
+
+    async def _call(self, launch):
+        """One launch. An owned session (#1172) returns only with its closure proved and
+        recorded; a refusal before its worker started is a failed session with the
+        refusal's code (as an in-process harness's proved start refusal is)."""
+        if not launch.require_owned:
+            return await self.runner.launcher(launch)
+        from garuda.flows.engine import StepResult
+        from garuda.flows.launch import start_refusal
+        from garuda.runtime.capacity import CapacityUnavailable
+        from garuda.runtime.owned_role import StepInterrupted
+        from garuda.runtime.roles import RoleRefused
+
+        try:
+            outcome = await self.runner.launcher(launch)
+        except StepInterrupted as exc:
+            # Its worker tree closed under the signal: kept for an interrupted receipt.
+            await self._prove(launch, exc.result, interrupted=True)
+            raise
+        except CapacityUnavailable:
+            raise  # refused before its worker started: no session
+        except RoleRefused as exc:
+            if exc.harness_closed is not True:
+                self.unproved = True
+                raise
+            if not isinstance(getattr(exc, "result", None), StepResult):
+                # Refused before its worker started (prepare_owned_step): no session.
+                refusal = start_refusal(exc)
+                return StepResult("", False, "", error=f"{refusal['code']}: {refusal['message']}",
+                                  refusal=refusal)
+            # Refused after its worker tree was proved closed (flow.authority_changed).
+            outcome = exc.result
+        except BaseException:
+            self.unproved = True
+            raise
+        await self._prove(launch, outcome)
+        return outcome
+
+    async def _prove(self, launch, outcome, *, interrupted: bool = False) -> None:
+        """Verify and record an owned session's bound closure (#1172). Unproved, the
+        flow's heartbeat stops (its lease stays quarantined) and the attempt never
+        settles: a launch error that propagates, or, for an interrupted session, the
+        cancellation itself."""
+        from garuda.flows.engine import FlowStopped
+
+        try:
+            closure = self.runner._closed_step(outcome, self.step, self.attempt,
+                                               interrupted=interrupted,
+                                               session_step=launch.step_id)
+        except FlowStopped as stop:
+            self.unproved = True
+            if self.unproved_stop is None:
+                self.unproved_stop = stop
+            await self.lease.stop_heartbeat()
+            if interrupted:
+                return
+            raise _LaunchError(stop) from None
+        self.closures.append({"label": launch.step_id.partition(":")[2],
+                              "session_id": outcome.session_id, "closure": closure,
+                              **({"interrupted": True} if interrupted else {})})
+        if interrupted:
+            # Its worker and every descendant are proved closed: its session record
+            # reads cancelled, not running, whether the attempt then settles as
+            # ``flow.interrupted`` or the cancellation stands (as a plain owned
+            # step's does, :func:`garuda.flows.engine._settle_interrupted_step`).
+            from garuda.flows.engine import _settle_interrupted_step, _settled_sync
+
+            await _settled_sync(_settle_interrupted_step, self.runner.store,
+                                outcome.session_id, complete_on_cancel=True)
 
     async def session(self, label: str, plan, prompt: str, *, approve: tuple, turns=None,
                       wait: _CapacityWait | None = None, slots=None):
@@ -572,7 +700,21 @@ class _Delegate:
             capability=None, attempt=self.attempt, no_edits=False, store=self.runner.store,
             limits=self.limits, turns=turns, approve_kinds=approve,
             harness_mode=plan.harness_mode)
-        outcome = await self._launch(launch, wait=wait or self.capacity_wait(), slots=slots)
+        if self.owned:
+            # An owned worker (#1172) in the same scratch directory, borrowing the
+            # flow's lease through its own capability; no approval handler, so every
+            # ask its approved kinds do not cover is denied, as in-process.
+            launch = replace(
+                launch, require_owned=True, delegate_session=True,
+                capability=self.lease.delegate(
+                    f"{self.runner.flow_session}:{launch.step_id}:{self.attempt}"),
+                runtime_catalog=self.runner.runtime_catalog,
+                authority_sources=self.runner.configuration_sources)
+        try:
+            outcome = await self._launch(launch, wait=wait or self.capacity_wait(), slots=slots)
+        finally:
+            if launch.capability is not None:
+                self.lease.revoke(launch.capability)
         self.outcomes.append(outcome)
         return outcome, await _settled_sync(_scratch_written, scratch)
 
@@ -1206,13 +1348,14 @@ async def run_delegate(runner, step: dict, done: list[dict], lease, *, attempt: 
     )
     from garuda.workspace.no_edits import NoEditsGuard
 
-    if runner.require_owned:
+    if runner.require_owned and not getattr(runner, "owned_delegate", False):
         from garuda.flows.engine import DELEGATE_OWNED_REASON, DELEGATE_OWNED_STOP
 
         raise _stopped(DELEGATE_OWNED_STOP, DELEGATE_OWNED_REASON, step["id"])
     runner._validate_operation_workspace()
     plans = session_plans(runner, step)
     run = _Delegate(runner, step, done, attempt=attempt, plans=plans)
+    run.lease = lease
     run.inputs = await runner._inputs(step, done)
     run.attached = await runner._attachments(run.inputs, done)
     run.version = version_before = await runner._version_for_flow()
@@ -1234,15 +1377,37 @@ async def run_delegate(runner, step: dict, done: list[dict], lease, *, attempt: 
             raise
         except Exception as exc:  # noqa: BLE001 - nothing a session wrote unsettles the step
             _reraise_cancellation()
+            if run.unproved_stop is not None:
+                raise _LaunchError(run.unproved_stop) from exc  # an unproved session decides
             stop = _stopped("flow.step_failed", "Garuda could not complete the delegate step "
                             f"({type(exc).__name__}); its records so far are kept", step["id"])
+    except asyncio.CancelledError:
+        # SIGTERM or Ctrl-C of a checked flow (#1172): every session the attempt
+        # launched closed with a proved closure, so it settles as a resumable stop;
+        # otherwise the cancellation stands and the intent stays unsettled.
+        if not run.owned or run.unproved or not _settles_interruption(runner):
+            raise
+        from garuda.flows.engine import INTERRUPTED_STOP
+
+        task = asyncio.current_task()
+        if task is not None:
+            task.uncancel()  # settled here; nothing else is cancelled
+        stop = _stopped(INTERRUPTED_STOP, f"step {step['id']} was interrupted (SIGTERM or "
+                        "Ctrl-C) after every session it launched and every descendant were "
+                        "proved closed; `garuda flow resume` runs it again under the original "
+                        "checks, reusing its settled lead turns and workers", step["id"])
     except _LaunchError as exc:
         # The launcher itself failed: as for any step, the attempt keeps its intent
-        # without a receipt and a resume quarantines it.
+        # without a receipt and a resume quarantines it. A session whose closure was
+        # not proved decides it, whichever worker of its round failed first.
+        if run.unproved_stop is not None and exc.exc is not run.unproved_stop:
+            raise run.unproved_stop from exc.exc
         raise exc.exc from exc.exc.__cause__
     except _Quarantine as exc:
         from garuda.flows.engine import StepCleanupUnproved
 
+        if run.owned:
+            await lease.stop_heartbeat()  # nothing proves that harness gone
         if isinstance(exc.exc, StepCleanupUnproved):
             stopped = await runner._quarantine_failed_turn(step, attempt, exc.role, exc.exc,
                                                            started)
@@ -1256,6 +1421,7 @@ async def run_delegate(runner, step: dict, done: list[dict], lease, *, attempt: 
         # Nothing this attempt produced is reused by a later one.
         await run._record({"event": "withdrawn", "attempt": attempt,
                            "reason": "flow.no_edits_changed"})
+    boundary = await _owned_boundary(runner, lease, step["id"], attempt) if run.owned else None
     outputs = []
     if stop is None:
         if "notes" in step.get("outputs", []):
@@ -1277,6 +1443,10 @@ async def run_delegate(runner, step: dict, done: list[dict], lease, *, attempt: 
         "outputs": outputs, "no_edits": check.record(), "source_check": check.record(),
         "progress": f"progress/{run.progress.name}",
         **({"limits": run.limits.record()} if run.limits is not None else {}),
+        # An owned attempt (#1172): each launched session's proved closure, and the
+        # attempt's one evidence boundary.
+        **({"closures": run.closures} if run.owned else {}),
+        **({"evidence_boundary": boundary} if boundary is not None else {}),
     }
     receipt["workspace_version_after"] = await runner._version_for_flow()
     receipt["status"] = "done" if stop is None else "stopped"
