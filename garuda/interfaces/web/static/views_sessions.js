@@ -799,7 +799,26 @@ function delegateAttemptHtml(attempt) {
       return ' <span class="delegate-citer" data-citer="' + esc(c.label) + '"><code>' + esc(c.label || "unknown") + "</code> " +
         esc(c.status || "unknown") + delegateSessionLink(c.session_id) + "</span>";
     }).join("") : "") + "</div>" : "";
-  return '<div class="delegate-attempt">' + head + roundsHtml + leadsHtml + finalHtml + citationHtml + "</div>";
+  return '<div class="delegate-attempt">' + head + roundsHtml + leadsHtml + finalHtml + citationHtml +
+    delegateCombineHtml(attempt) + "</div>";
+}
+
+/* An editing delegate step's combine (#1136, #1172), as its receipt recorded it: applied
+ * (with the number of files changed), refused (Garuda's code and message) or not applied
+ * (why). Nothing for a research step or a receipt without a combine record. */
+function delegateCombineHtml(attempt) {
+  var combined = attempt.mode === "edit" && attempt.combine && typeof attempt.combine === "object" ? attempt.combine : null;
+  if (!combined) return "";
+  var status = combined.status === "applied" ? "applied" : combined.status === "refused" ? "refused" : "not applied";
+  var detail = "";
+  if (status === "applied" && typeof combined.paths === "number") {
+    detail = " (" + combined.paths + " file" + (combined.paths === 1 ? "" : "s") + " changed)";
+  } else if (combined.code || combined.reason) {
+    detail = ' <span class="delegate-reason">' + esc(combined.code || combined.reason) +
+      (combined.message ? ": " + esc(combined.message) : "") + "</span>";
+  }
+  return '<div class="stat-sub delegate-combine" data-status="' + esc(status) + '">combine: ' +
+    chip("status", status, status === "applied" ? "chip-on" : "chip-bad") + detail + "</div>";
 }
 
 function stepStatus(step, current, paused, stopped) {

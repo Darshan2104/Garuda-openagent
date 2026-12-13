@@ -380,12 +380,13 @@ flowchart TD
 - **Opt-in setting:** `approvals.parallel_edits: true` in your user
   `~/.agent/garuda.yaml`
 - **Run:** `garuda flow run split-build-review -t "Add a --json flag to export, with tests and docs"`
-- **Runs from a terminal only:** a checked run (`--check`, Linux) also needs
-  `approvals.owned_delegate: true`, which runs every lead and coder session as
-  a supervised worker and records the evidence after the combine
-  ([Checked flows](checked-flows.md#delegate-steps-in-a-checked-flow)); without
-  it a checked run refuses (`flow.delegate_verification_unavailable`). A
-  dashboard start refuses it ([#1172](https://github.com/Darshan2104/Garuda-openagent/issues/1172)).
+- **Runs from:** a terminal. A checked run (`--check`, Linux) and a dashboard
+  start (with or without checks) also need `approvals.owned_delegate: true`,
+  which runs every lead and coder session as a supervised worker and records
+  the evidence after the combine
+  ([Checked flows](checked-flows.md#delegate-steps-in-a-checked-flow),
+  [Flows in the dashboard](../guides/web-dashboard.md#flows)); without it they
+  refuse (`flow.delegate_verification_unavailable`).
 
 Use it when a task splits into parts that touch separate files, such as an API
 change, its web page and its docs. Prefer `plan-build-review` when the change

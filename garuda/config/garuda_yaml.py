@@ -1533,9 +1533,10 @@ def owned_delegate_enabled(config: dict | None) -> bool:
     """``approvals.owned_delegate`` of a resolved configuration: off unless set true (#1172).
 
     On, a checked CLI flow (``garuda flow run --check``) and a dashboard flow start
-    or owned resume run a ``delegate`` step with ``mode: research``: each of its
-    lead, worker and citer sessions is an owned worker whose process tree is proved
-    closed (:mod:`garuda.flows.delegate`).
+    or owned resume run a ``delegate`` step (``mode: research``, or ``mode: edit``
+    with ``approvals.parallel_edits``): each of its sessions is an owned worker whose
+    process tree is proved closed (:mod:`garuda.flows.delegate`,
+    :mod:`garuda.flows.delegate_edit`).
     """
     return ((config or {}).get("approvals") or {}).get("owned_delegate") is True
 

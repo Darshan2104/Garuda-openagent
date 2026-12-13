@@ -821,10 +821,12 @@ async def test_a_closure_not_bound_to_its_own_copy_quarantines(repo, monkeypatch
     assert _journal(flow_id) == [("intent", STEP, 1)]
 
 
-@pytest.mark.parametrize("flag", [True, None])
-async def test_a_dashboard_flow_with_an_editing_step_still_refuses_in_the_engine(repo, flag):
-    """A dashboard operation's runner (part 3 admits research only) refuses an editing
-    delegate step before its session, lease or any step, with the setting on or off."""
+@pytest.mark.parametrize("flag", [False, None])
+async def test_a_dashboard_flow_with_an_editing_step_refuses_in_the_engine_with_the_setting_off(
+        repo, flag):
+    """With the setting off, a dashboard operation's runner refuses an editing delegate
+    step before its session, lease or any step, exactly as before (with it on, part 4
+    runs it: tests/test_web_flow_delegate_edit.py)."""
     _write_config(_config(flag=flag))
     resolved = gy.load_effective(repo)
     launcher = Owned({})
@@ -842,9 +844,6 @@ async def test_a_dashboard_flow_with_an_editing_step_still_refuses_in_the_engine
     with pytest.raises(FlowStopped) as stopped:
         await runner.run()
     assert stopped.value.code == engine.DELEGATE_OWNED_STOP and stopped.value.step == STEP
-    if flag:
-        assert engine.DELEGATE_OWNED_EDIT_REASON in str(stopped.value)
-    else:
-        assert str(stopped.value) == OLD_MESSAGE
+    assert str(stopped.value) == OLD_MESSAGE
     assert launcher.launches == []
     assert not SessionStore().session_dir(runner.flow_session).exists()

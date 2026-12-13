@@ -105,7 +105,7 @@ var FLOW_HOST_REASONS = ["dashboard.read_only", "starter.ownership_unavailable",
  * authority); this list only words the reason. Step `retries` start here; only a checked
  * flow refuses them (FLOW_CHECKED_RETRIES). */
 var FLOW_CLI_ONLY = ["starter.parallel_ownership_unavailable"];
-/* A delegate step a dashboard start refuses (approvals.owned_delegate off, or mode: edit, #1172). */
+/* A delegate step a dashboard start refuses (approvals.owned_delegate off, #1172). */
 var FLOW_DELEGATE_CLI_ONLY = "flow.delegate_verification_unavailable";
 var FLOW_CHECKED_RETRIES = "flow.retries_unsupported";
 
@@ -270,8 +270,10 @@ function flowPipelineHtml(pipeline) {
         flowMembersHtml(step.members) +
         '<dl class="pipe-detail">' +
         (step.kind === "delegate" ? "<dt>Delegate</dt><dd>" + esc(flowDelegateText(step)) +
-          " · runs on the host under a guardrail, not confinement: the lead's" + (step.delegate && step.delegate.citer ? " and the citer's" : "") +
-          " requests are denied, a worker's public web fetches are approved</dd>" : "") +
+          (step.delegate && step.delegate.mode === "edit"
+            ? " · runs on the host, separated, not confined: each session edits its own copy, and Garuda combines the workers' proved work into the workspace once</dd>"
+            : " · runs on the host under a guardrail, not confinement: the lead's" + (step.delegate && step.delegate.citer ? " and the citer's" : "") +
+              " requests are denied, a worker's public web fetches are approved</dd>") : "") +
         "<dt>Inputs</dt><dd>" + ((step.inputs || []).length ? step.inputs.map(function (i) { return esc(flowInputText(i)); }).join(", ") : "none") + "</dd>" +
         "<dt>Outputs</dt><dd>" + ((step.outputs || []).length ? step.outputs.map(esc).join(", ") : "none") + "</dd>" +
         (step.review ? "<dt>Review</dt><dd>by " + esc(step.review.by) + ", up to " + esc(step.review.max_rounds) + " more round" +

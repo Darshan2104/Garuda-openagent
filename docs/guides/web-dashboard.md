@@ -458,7 +458,7 @@ Everything else is copy-only, with its reason: a read-only dashboard
 (`starter.ownership_unavailable`), an unsupported flow shape
 (`starter.isolation_unsupported`, `starter.parallel_ownership_unavailable`,
 `flow.delegate_verification_unavailable` for a delegate step while
-`approvals.owned_delegate` is off, or for one with `mode: edit`,
+`approvals.owned_delegate` is off,
 `flow.long_run_unsupported`, and `flow.retries_unsupported` for step retries in a
 checked flow), a step above the ceiling (`starter.permission_exceeds_ceiling`), a role the project
 file chose (`starter.project_role`), or another readiness error. Preview and Copy
@@ -488,8 +488,29 @@ workspace, the flow is quarantined (`flow.cleanup_unproved`) and never resumed.
 Stopping the dashboard mid-step settles the step once every session's processes
 are proved gone; Resume runs it again and keeps the lead turns and workers that
 had finished. If the dashboard itself dies during the step, the step is never
-continued (`flow.interrupted_unsettled`); start a new flow. A delegate step with
-`mode: edit` (`split-build-review`) still refuses a dashboard start. A flow whose steps set `retries` starts here
+continued (`flow.interrupted_unsettled`); start a new flow.
+
+With `approvals.owned_delegate: true` and `approvals.parallel_edits: true`, Start
+also runs a flow whose delegate step has `mode: edit`, such as
+`split-build-review`, with or without checks
+([#1172](https://github.com/Darshan2104/Garuda-openagent/issues/1172)). Without
+`approvals.parallel_edits` it refuses as from a terminal. The lead and each coder
+run in their own supervised worker, each in its own copy of the workspace, with
+their roles' own permissions (scoped by the dashboard ceiling, as for any role);
+asks their roles' `approvals.allow` does not cover are denied and never reach the
+dashboard's approvals. The flow always runs in the dashboard's own checkout:
+Garuda combines the coders' proved work into it once, and checks just before
+that it is still the folder you started in (a folder replaced at the same path
+stops the step with `flow.workspace_changed` and nothing is written). With checks,
+they run on the combined result. A session that reports a closure for another
+operation or another session's copy quarantines the flow with nothing combined.
+Stopping the dashboard while sessions run settles the step with nothing combined;
+Resume runs it again, keeping the lead's turns and the coders whose work still
+applies. Stopping it while Garuda writes the combined change leaves the step
+unsettled: it is never run again, so start a new flow after checking
+`git status`. The session page shows each attempt's combine: applied (and how
+many files changed), refused (with Garuda's reason) or not applied (and why). A
+flow whose steps set `retries` starts here
 unless checks would run; then its reason says "A flow with checks cannot retry
 steps — remove the checks, or start it from the CLI without checks", with that
 command without its `--check` arguments.

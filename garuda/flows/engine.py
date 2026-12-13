@@ -89,15 +89,11 @@ DELEGATE_OWNED_REASON = ("a delegate step runs its lead and worker sessions in-p
                          "concurrently, outside the owned worker supervision, closure proof and "
                          "dashboard approval broker that every checked or dashboard-owned step "
                          "attempt needs")
-#: With ``approvals.owned_delegate: true`` (#1172) a checked CLI flow runs a delegate
-#: step (``mode: research`` or ``mode: edit``), and a dashboard flow start or owned
-#: resume one with ``mode: research``, each session an owned worker; everything else
-#: that is owned (an editing step of a dashboard flow, a run parent, a queued run, a
-#: quota recovery) still refuses with :data:`DELEGATE_OWNED_STOP`.
-DELEGATE_OWNED_EDIT_REASON = ("with approvals.owned_delegate a checked flow runs only a delegate "
-                              "step with mode: research in this version; a delegate step with "
-                              "mode: edit combines its workers' copies outside the owned "
-                              "evidence a checked flow needs")
+#: With ``approvals.owned_delegate: true`` (#1172) a checked CLI flow and a dashboard
+#: flow start or owned resume run a delegate step (``mode: research``, or
+#: ``mode: edit`` with ``approvals.parallel_edits``), each session an owned worker;
+#: everything else that is owned (a run parent, a queued run, a quota recovery)
+#: still refuses with :data:`DELEGATE_OWNED_STOP`.
 #: What an owned delegate session's closure binds besides a role step's (#1172 part 3):
 #: its scratch directory's identity and, for a dashboard flow, its operation.
 DELEGATE_CLOSURE_KEYS = ("session_workspace_identity", "operation_id")
@@ -2112,14 +2108,13 @@ class FlowRunner:
 
         Only a checked CLI flow (``garuda flow run --check`` and its ``flow resume``)
         or a dashboard-started flow (an owned flow start or owned resume, checked or
-        not, #1172 part 3) with ``approvals.owned_delegate: true`` runs one. A checked
-        CLI flow runs either mode (an editing step also needs ``approvals.parallel_edits``);
-        a dashboard flow only ``mode: research``, and refuses an editing step as
-        before part 2. A run parent, a queued background run and a quota recovery
-        continuation refuse exactly as before the setting existed, as does everything
-        with the setting off.
+        not, #1172 parts 3 and 4) with ``approvals.owned_delegate: true`` runs one, in
+        either mode (an editing step also needs ``approvals.parallel_edits``, checked
+        by :meth:`_parallel_edits_gate`). A run parent, a queued background run and a
+        quota recovery continuation refuse exactly as before the setting existed, as
+        does everything with the setting off.
         """
-        from garuda.config.garuda_yaml import is_edit_delegate, owned_delegate_enabled
+        from garuda.config.garuda_yaml import owned_delegate_enabled
 
         first = next(step for step in self.steps if "delegate" in step)
         checked_cli = (self.verification_cli_checks is not None and self.operation_binding is None
@@ -2132,12 +2127,6 @@ class FlowRunner:
             raise FlowStopped(DELEGATE_OWNED_STOP,
                               DELEGATE_OWNED_REASON + f"; run `garuda flow run {self.name}` "
                               "from a terminal without --check", step=first["id"])
-        edit = None if checked_cli else next(
-            (step for step in self.steps if is_edit_delegate(step)), None)
-        if edit is not None:  # a dashboard flow's editing step: part 3 runs research only
-            raise FlowStopped(DELEGATE_OWNED_STOP,
-                              DELEGATE_OWNED_EDIT_REASON + f"; run `garuda flow run {self.name}` "
-                              "from a terminal without --check", step=edit["id"])
         self.owned_delegate = True
 
     def _lease_mode(self) -> str:

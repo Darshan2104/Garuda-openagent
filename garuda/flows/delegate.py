@@ -670,6 +670,13 @@ class _Delegate:
         await self._prove_closure(launch, outcome)
         return outcome
 
+    def _session_directory(self, launch):
+        """The directory an owned session's closure must name as its own
+        (``session_workspace_identity``): its scratch directory. An editing step
+        names the copy its progress file recorded for the session instead
+        (:meth:`garuda.flows.delegate_edit._EditDelegate._session_directory`)."""
+        return launch.workspace
+
     async def _prove_closure(self, launch, outcome, *, interrupted: bool = False) -> None:
         """Verify and record an owned session's bound closure (#1172). Unproved, the
         flow's heartbeat stops (its lease stays quarantined) and the attempt never
@@ -679,7 +686,12 @@ class _Delegate:
 
         try:
             try:
-                info = os.stat(launch.workspace)
+                # Read without awaiting, so a second signal cannot leave a closed
+                # session unrecorded (an editing step reads one bounded progress file).
+                directory = self._session_directory(launch)
+                if directory is None:
+                    raise OSError("not the session's recorded directory")
+                info = os.stat(directory)
                 scratch = [info.st_dev, info.st_ino]
             except OSError:
                 scratch = [-1, -1]  # its scratch directory is gone: never proved

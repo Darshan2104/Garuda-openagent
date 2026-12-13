@@ -162,11 +162,12 @@ Without the setting a checked flow refuses before anything starts with
 `flow.delegate_verification_unavailable`. A project file may turn the setting
 off, never on.
 
-The same setting lets the dashboard start a research flow, with or without
-checks, with the same supervised sessions; each session's record is also tied
-to the dashboard operation that started or resumed it
-([Flows in the dashboard](../guides/web-dashboard.md#flows)). A dashboard start
-of `split-build-review` still refuses; run it from a terminal.
+The same setting lets the dashboard start a research flow, and (with
+`approvals.parallel_edits`) `split-build-review`, with or without checks, with
+the same supervised sessions; each session's record is also tied to the
+dashboard operation that started or resumed it, and the combine writes only into
+the folder the dashboard admitted
+([Flows in the dashboard](../guides/web-dashboard.md#flows)).
 
 ## Review approval is bound to the candidate
 

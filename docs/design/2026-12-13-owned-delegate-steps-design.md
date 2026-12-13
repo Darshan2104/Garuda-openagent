@@ -1,11 +1,11 @@
 # Owned delegate steps (checked flows and dashboard starts)
 
-**Status: parts 1, 2 and 3 implemented, 2026-12-13.** Design record for
+**Status: implemented (parts 1 to 4), 2026-12-13.** Design record for
 [#1172](https://github.com/Darshan2104/Garuda-openagent/issues/1172). Part 1
 runs a `delegate` step with `mode: research` in a checked CLI flow; part 2 runs
 one with `mode: edit` (`split-build-review`) there too; part 3 starts and
-resumes a research flow from the dashboard. A dashboard start of an editing
-delegate step still keeps today's refusal (see "Later parts").
+resumes a research flow from the dashboard; part 4 starts and resumes an
+editing one from the dashboard.
 
 ## Problem and constraints
 
@@ -165,17 +165,6 @@ wrapper as research mode:
   independent of the lead and the worker (`flow.review_not_independent`). A
   checked resume additionally refuses a workspace changed between steps.
 
-## Later parts
-
-- **Edit mode from the dashboard.** A dashboard start or owned resume of a
-  flow with a `mode: edit` delegate step still refuses before its lease, with
-  the engine's code and the edit-mode message
-  (`FlowRunner._owned_delegate_gate`, `flow_authority`). It would combine the
-  part 2 sessions under the part 3 operation binding: each copy session's
-  closure already binds its copy as `session_workspace_identity`, so what is
-  left is admission, the authority envelope and the dashboard's view of the
-  combine.
-
 ## Part 3: dashboard starts
 
 **Admission.** `FlowRunner._owned_delegate_gate` also admits a dashboard flow
@@ -240,3 +229,70 @@ launch id (`research:lead-1`, `research:r1-eu`), so while it runs the Overview
 nests it under its flow and the Sessions list names its step; the session page
 draws the attempt's rounds, workers and lead sessions from the receipt as for
 a terminal run.
+
+## Part 4: dashboard starts of edit mode
+
+**Admission.** With `approvals.owned_delegate: true` and
+`approvals.parallel_edits: true`, `FlowRunner._owned_delegate_gate` admits a
+dashboard flow start or owned resume of a `mode: edit` step too, checked or not.
+`flow_authority` (`authority._delegate_scope`) admits the same shape: the lead
+and worker roles are scoped against the dashboard ceiling (`no_edits: false`,
+`delegate: {part, mode: "edit"}`), the step's `review.by` reviewer is scoped as
+any reviewed step's, and the envelope carries `flow.owned_delegate: true` and
+`flow.parallel_edits: true`, so turning either off after a preview changes the
+authority digest and the start or resume refuses. `approvals.parallel_edits`
+stays required exactly as from a terminal: loading the configuration refuses the
+flow (`config.parallel_edits_disabled`), the authority refuses on its own with
+`flow.parallel_edits_disabled`, and so does the engine's gate. With
+`approvals.owned_delegate` off every refusal is part 3's, byte for byte. A
+quota recovery continuation, a run parent and a queued background run still
+refuse. The dashboard preview's readiness checks the reviewer's independence
+against the lead and the worker, as the engine does (it used to fail on a
+reviewed step without a `role`).
+
+**Isolation.** A dashboard flow always runs in the shared checkout (a
+non-shared `isolation` is refused before admission, and the flow service passes
+`shared`), so the combine applies into the operation's admitted workspace.
+Before `combine: applying` the parent re-checks the admitted identity
+(`FlowRunner._validate_operation_workspace`): a workspace replaced at the same
+path since admission, even with the same content, stops the step with
+`flow.workspace_changed`, recorded as a refused combine, with nothing applied.
+The stale-base check compares content only, so it alone would not catch this.
+
+**Closure binding.** An edit session's directory is its copy
+`<flow>/copies/<32 hex>/work`. Its closure binds the lent workspace
+(`workspace_identity`, the operation's), the operation (`operation_id`) and
+`session_workspace_identity`, which the parent requires to be the identity of
+the copy the attempt's progress file last recorded for that session's label
+(`_EditDelegate._session_directory`), and that copy must be the directory the
+session ran in. Another session's copy, another attempt's copy, the workspace
+itself, another operation or none quarantines the flow
+(`flow.cleanup_unproved`) with nothing applied, the intent unsettled and no
+resume admitted.
+
+**Stop, resume and crash.** A stop of the dashboard while sessions run, with
+every launched session's closure proved, settles the attempt as
+`flow.interrupted` with `combine: not_applied`; its message names the
+dashboard's Resume (and "under the original checks" only for a checked flow).
+The owned resume runs a new attempt that reuses the settled lead turns and the
+done workers whose stored patches prove again; its sessions name the resume
+operation. A stop during the combine (after `combine: applying`) leaves the
+intent without a receipt: never replayed, and the owned resume refuses. A
+crashed dashboard's attempt is never continued (`crash.prove`).
+
+**Journal and evidence.** Exactly two journal entries per attempt (intent and
+receipt). With checks, the attempt's one evidence boundary is taken after the
+combine, so the flow's checks and the reviewer's packet see the combined
+change; the reviewer keeps `packet_digest` binding, independence and the
+stale-candidate refusal.
+
+**Approvals and UI.** No approval broker is attached to a delegate session:
+asks outside a role's `approvals.allow` are denied, as from a terminal. Each
+session records `flow_step` (`build:lead-1`, `build:r1-api`), so the Overview
+nests it under its flow. The session page's delegate attempt shows its mode
+and its combine: applied (files changed), refused (Garuda's code and message)
+or not applied (why).
+
+**Not covered.** A running worker can still write into a sibling's copy or the
+progress file (separation, not confinement); locking each copy to its own
+session is [#1183](https://github.com/Darshan2104/Garuda-openagent/issues/1183).
