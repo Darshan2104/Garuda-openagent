@@ -8,6 +8,9 @@
   harnesses whose executable is present (no probe runs), with models left
   unknown unless you name them, and the worst-case invocations of each
   packaged flow. It writes only after you confirm.
+- ``init --flows NAME[,NAME...]`` (or ``all``) adds every role and opt-in setting
+  the chosen packaged flows need, with each reviewer on another harness or model
+  than the roles it reviews when what is installed allows it (#1173).
 - ``init --project`` proposes checks from marker files (names only; nothing
   is opened or run) and, on confirmation in a terminal, writes the project
   file and its trust record in one step.
@@ -521,6 +524,24 @@ def _guardrail_flows() -> dict:
             and not needed_settings(flow, None)}
 
 
+def _thinker_builder(harnesses: list[str]) -> tuple[str, str]:
+    """The harness of the read-only roles and of the coder: both Claude Code when it is
+    found, otherwise spread over the harnesses that were (``native`` with none)."""
+    if "claude" in harnesses:
+        return "claude", "claude"
+    builder = next((h for h in ("codex", "claude") if h in harnesses), None) or (
+        harnesses[0] if harnesses else "native")
+    thinker = next((h for h in ("claude", "codex") if h in harnesses), None) or builder
+    return thinker, builder
+
+
+def _guardrail_role(harness: str) -> dict:
+    """A read-only role by the ask-first guardrail: Claude Code's ``default`` mode with
+    the short read-only ``approvals.allow`` list."""
+    return {"harness": harness, "permissions": "smart", "harness_mode": "default",
+            "approvals": {"allow": list(GUARDRAIL_ALLOW)}}
+
+
 def init_proposal(catalog, *, models: dict[str, str] | None = None,
                   existing: dict | None = None) -> tuple[dict, list[str]]:
     """The proposed user garuda.yaml and the lines that explain it.
@@ -538,12 +559,8 @@ def init_proposal(catalog, *, models: dict[str, str] | None = None,
     harnesses = available_harnesses(catalog)
     models = models or {}
     notes = []
-    if "claude" in harnesses:
-        builder = thinker = "claude"
-    else:
-        builder = next((h for h in ("codex", "claude") if h in harnesses), None) or (
-            harnesses[0] if harnesses else "native")
-        thinker = next((h for h in ("claude", "codex") if h in harnesses), None) or builder
+    thinker, builder = _thinker_builder(harnesses)
+    if "claude" not in harnesses:
         notes.append("note: Claude Code (claude-agent-acp) was not found on PATH, so the roles "
                      "use the harnesses that were; install it and run `garuda init` again to "
                      "put every role on Claude")
@@ -608,6 +625,317 @@ def init_proposal(catalog, *, models: dict[str, str] | None = None,
                              f"only with a Docker confinement image (harnesses.{harness}.confinement"
                              ".image), otherwise they are refused at launch")
     return doc, lines + notes
+
+
+# --- init --flows (#1173) --------------------------------------------------------------
+
+#: Every role a packaged flow names, in the order ``init --flows`` proposes them.
+_FLOW_ROLE_ORDER = ("scout", "planner", "coder", "reviewer", "lead", "researcher", "citer",
+                    "second-reviewer", "qa")
+#: The roles of the ``research`` delegate step: ``claude`` roles with ``permissions:
+#: smart`` only (``flow.delegate_role_unsupported``).
+_RESEARCH_ROLES = ("lead", "researcher", "citer")
+#: The comment written above each opt-in setting a chosen flow needs.
+SETTING_COMMENTS = {
+    "approvals.signoff_steps": (
+        "Turns on sign-off steps: gated-build stops after the plan and waits for your "
+        "yes (`garuda flow signoff`) before the build spends any quota."),
+    "approvals.parallel_edits": (
+        "Turns on parallel editing: split-build-review's lead splits the task, coders edit "
+        "their own copies of the workspace at once, and Garuda combines their changes."),
+}
+
+
+class FlowsRefused(ValueError):
+    """``init --flows`` cannot propose what was asked; ``code`` names why."""
+
+    def __init__(self, code: str, message: str):
+        super().__init__(message)
+        self.code = code
+
+
+def parse_flows(value: str) -> list[str]:
+    """The packaged flows ``--flows`` names, in packaged order; ``all`` is every one.
+
+    Raises :class:`FlowsRefused` (``init.flows_unknown``) for a name that is not a
+    packaged flow, listing the valid names."""
+    from garuda.flows.packaged import FLOWS
+
+    names = [name.strip() for name in value.split(",") if name.strip()]
+    valid = f"valid: {', '.join(FLOWS)}, or all"
+    if not names:
+        raise FlowsRefused("init.flows_unknown", f"--flows names no flow ({valid})")
+    unknown = [name for name in names if name != "all" and name not in FLOWS]
+    if unknown:
+        raise FlowsRefused("init.flows_unknown", f"--flows names {', '.join(unknown)}, which "
+                           f"{'is not a packaged flow' if len(unknown) == 1 else 'are not packaged flows'} "
+                           f"({valid})")
+    return [name for name in FLOWS if "all" in names or name in names]
+
+
+def _reviews(flows: list[str]) -> list[tuple[str, str, str]]:
+    """``(flow, reviewer, reviewed)`` for every required review of the chosen flows: the
+    reviewer is the flow's last step's role, as the engine resolves it; an editing
+    delegate step is reviewed as its lead and its worker."""
+    from garuda.flows.packaged import FLOWS
+
+    out = []
+    for name in flows:
+        steps = FLOWS[name]["steps"]
+        for step in steps:
+            review = step.get("review")
+            if not review or not review.get("independent", True):
+                continue
+            spec = step.get("delegate") or {}
+            reviewed = ([step["role"]] if "role" in step
+                        else [r for r in (spec.get("lead"), spec.get("worker")) if r])
+            out += [(name, steps[-1]["role"], role) for role in reviewed]
+    return out
+
+
+def _identity(role: dict) -> tuple[str, str | None]:
+    return role["harness"], role.get("model_id")
+
+
+def _shown(identity: tuple[str, str | None]) -> str:
+    harness, model = identity
+    return f"{harness} · {model}" if model else f"{harness} (its default model)"
+
+
+def _read_only_spec(role: dict) -> bool:
+    return role.get("permissions") == "readonly" or role.get("write_policy") == "no-edits"
+
+
+def _flow_copy(flow: dict, roles: dict) -> dict | None:
+    """A copy of a packaged flow whose ``no-edits`` steps run guardrail roles, without
+    their ``write_policy``; ``None`` when no step changes. A step whose role is not a
+    guardrail role keeps ``no-edits`` (and so needs confinement)."""
+    def guarded(step):
+        return roles.get(step.get("role"), {}).get("harness_mode") == "default"
+
+    steps = [{k: v for k, v in step.items() if k != "write_policy" or not guarded(step)}
+             for step in flow["steps"]]
+    if steps == flow["steps"]:
+        return None
+    return {**flow, "steps": steps,
+            "description": f"{flow['description']} Read-only steps are a guardrail here, "
+                           "not Docker confinement."}
+
+
+def flows_proposal(catalog, flows: list[str], *, models: dict[str, list[str]] | None = None,
+                   existing: dict | None = None) -> tuple[dict, list[str], str]:
+    """``garuda init --flows``: :func:`init_proposal` plus every role, opt-in setting
+    and independent reviewer the chosen packaged flows need (#1173).
+
+    Returns the proposed document, the lines that explain it and the text to write
+    (the document with a comment on each opt-in setting and, when no independent
+    reviewer can be found, the ``independent: false`` waiver as a commented-out hint).
+    ``models`` maps a harness to up to two model ids: the second, when given, is the
+    reviewer's. Raises :class:`FlowsRefused` for a flow that cannot run on any
+    harness found.
+    """
+    from garuda.config import garuda_yaml as gy
+    from garuda.flows.packaged import FLOWS, needed_settings, required_roles
+
+    models = {h: list(dict.fromkeys(ids)) for h, ids in (models or {}).items() if ids}
+    first = {h: ids[0] for h, ids in models.items()}
+    harnesses = available_harnesses(catalog)
+    if "research" in flows and "claude" not in harnesses:
+        raise FlowsRefused("init.flow_unsupported", "research runs its lead, researcher and citer "
+                           "only as claude roles, and Claude Code (claude-agent-acp) was not "
+                           "found on PATH; install it and run init again, or leave research out")
+    if "split-build-review" in flows and not harnesses:
+        raise FlowsRefused("init.flow_unsupported", "split-build-review runs its lead and coders "
+                           "only on a harness (ACP), and none was found on PATH; install one and "
+                           "run init again, or leave split-build-review out")
+    base, base_lines = init_proposal(catalog, models=first, existing=existing)
+    thinker, builder = _thinker_builder(harnesses)
+    images = {h: spec for h, spec in ((existing or {}).get("harnesses") or {}).items()
+              if isinstance(spec, dict) and "confinement" in spec}
+    guardrail = thinker == "claude" and thinker not in images
+    roles = {name: dict(role) for name, role in base["roles"].items()}
+    parallel_members = {role for name in flows for step in FLOWS[name]["steps"]
+                        for role in step.get("parallel") or ()}
+
+    def with_model(role: dict, model: str | None = None) -> dict:
+        model = model or first.get(role["harness"])
+        return {**role, "model_id": model} if model else role
+
+    needed = {role for name in flows for role in required_roles(FLOWS[name])}
+    for name in _FLOW_ROLE_ORDER:
+        if name not in needed or name in roles:
+            continue
+        if name == "lead":
+            role = (_guardrail_role(thinker) if guardrail else
+                    {"harness": "claude" if "research" in flows else thinker,
+                     "permissions": "smart"})
+        elif name in _RESEARCH_ROLES:
+            role = {"harness": "claude", "permissions": "smart"}
+        else:  # second-reviewer, qa: members of a parallel group
+            role = {"harness": thinker, "permissions": "readonly"}
+        roles[name] = with_model(role)
+    if "reviewer" in parallel_members and not guardrail:
+        # A parallel member on an external harness must be permissions: readonly.
+        roles["reviewer"] = {**roles["reviewer"], "permissions": "readonly"}
+
+    def moved(name: str, harness: str) -> dict:
+        """``name`` as a role on ``harness``, which is never a guardrail harness here."""
+        if name == "coder":
+            role = {"harness": harness}
+        elif name == "lead":
+            role = {"harness": harness, "permissions": "smart"}
+        else:
+            role = {"harness": harness, "write_policy": "no-edits",
+                    "permissions": "readonly" if name in parallel_members else "smart"}
+        return with_model(role)
+
+    # Review independence: each reviewer must run as another harness or model than
+    # every role it reviews (flow.review_not_independent).
+    reviews = _reviews(flows)
+    lines = [base_lines[0]]
+    waived: list[tuple[str, str, str]] = []
+    for reviewer in dict.fromkeys(r for _, r, _ in reviews):
+        reviewed = list(dict.fromkeys(rd for _, r, rd in reviews if r == reviewer))
+        mine = _identity(roles[reviewer])
+        if all(_identity(roles[rd]) != mine for rd in reviewed):
+            continue
+        harness = mine[0]
+        others = [h for h in dict.fromkeys([builder, "codex", "claude", *harnesses])
+                  if h in harnesses and h != harness]
+        if len(models.get(harness, [])) > 1:
+            # A second model on the same harness: the reviewer's (`--model H=A --model H=B`).
+            roles[reviewer] = {**roles[reviewer], "model_id": models[harness][1]}
+        elif others:
+            # The reviewed roles move to another harness, unless one of them must stay on
+            # Claude (research's lead): then the reviewer moves instead.
+            other = others[0]
+            if any(rd in _RESEARCH_ROLES and "research" in flows for rd in reviewed):
+                roles[reviewer] = moved(reviewer, other)
+            else:
+                for rd in reviewed:
+                    if _identity(roles[rd]) == mine:
+                        roles[rd] = moved(rd, other)
+        if any(_identity(roles[rd]) == _identity(roles[reviewer]) for rd in reviewed):
+            # One harness and one model: no independent reviewer can be proposed.
+            waived += [(f, r, rd) for f, r, rd in reviews if r == reviewer]
+
+    settings = {}
+    for name in flows:
+        for setting in needed_settings(FLOWS[name], None):
+            settings.setdefault(setting, []).append(name)
+
+    proposal: dict = {"version": 1, "defaults": {"role": "coder"}}
+    used = {role["harness"] for role in roles.values()}
+    kept = {h: spec for h, spec in images.items() if h in used}
+    if kept:
+        proposal["harnesses"] = kept
+    if settings:
+        proposal["approvals"] = {key.split(".", 1)[1]: True for key in settings}
+    proposal["roles"] = {name: roles[name] for name in _FLOW_ROLE_ORDER if name in roles}
+    copies = {}
+    if guardrail:
+        wanted = set(_guardrail_flows()) | set(flows)
+        for name, flow in FLOWS.items():
+            if name in wanted and (copy := _flow_copy(flow, roles)) is not None:
+                copies[name] = copy
+        proposal["flows"] = copies
+    doc = gy.parse(proposal)
+
+    lines.append(f"flows: {', '.join(flows)}")
+    for name, role in doc["roles"].items():
+        lines.append(f"role {name}: {role['harness']}, model "
+                     f"{role.get('model_id', 'unknown (the harness default)')}")
+    for reviewer in dict.fromkeys(r for _, r, _ in reviews):
+        if any(r == reviewer for _, r, _ in waived):
+            continue
+        reviewed = list(dict.fromkeys(rd for _, r, rd in reviews if r == reviewer))
+        lines.append(f"independent review: {reviewer} runs as {_shown(_identity(roles[reviewer]))}; "
+                     + "; ".join(f"{rd} as {_shown(_identity(roles[rd]))}" for rd in reviewed))
+    for setting, names in settings.items():
+        lines.append(f"setting {setting}: true (for {', '.join(names)}). "
+                     f"{SETTING_COMMENTS[setting]}")
+    # The base lines after its role lines: the invocations and the notes, less the
+    # per-harness confinement note, which is written again below for every role.
+    lines += [line for line in base_lines[1:] if not line.startswith("role ")
+              and "run only with a Docker confinement image" not in line]
+    if waived:
+        harness = sorted({roles[r]["harness"] for _, r, _ in waived})[0]
+        lines.append(
+            f"NOT INDEPENDENT: only one harness ({harness}) and one model were found, so "
+            "the reviewer would run as the same harness and model as the roles it reviews in "
+            f"{', '.join(dict.fromkeys(f for f, _, _ in waived))}; those flows stop before any "
+            "session (flow.review_not_independent). Install a second harness, or name a "
+            f"second model for the reviewer (`--model {harness}=MODEL --model {harness}="
+            "REVIEWER_MODEL`), and run init again. The documented `independent: false` "
+            "waiver is at the end of the file, commented out: nothing is waived unless you "
+            "add it yourself")
+    kinds = {m.runtime_id: m.kind.value for m in catalog.registry.manifests}
+    readonly_steps = {step.get("role") for name in flows
+                      for step in (copies.get(name) or FLOWS[name])["steps"]
+                      if step.get("write_policy") == "no-edits"}
+    for harness in dict.fromkeys(role["harness"] for role in doc["roles"].values()):
+        if harness in kept or kinds.get(harness) != "acp":
+            continue
+        confined = [name for name, role in doc["roles"].items() if role["harness"] == harness
+                    and role.get("harness_mode") != "default"
+                    and (_read_only_spec(role) or name in readonly_steps)]
+        if confined:
+            lines.append(f"note: {', '.join(confined)} {'runs' if len(confined) == 1 else 'run'} "
+                         f"read-only on {harness}, which needs a Docker confinement image "
+                         f"(harnesses.{harness}.confinement.image); without one, a flow that "
+                         f"uses {'it' if len(confined) == 1 else 'them'} is refused before any "
+                         "session (workspace.readonly_unenforced)")
+            if guardrail and harness != thinker:
+                lines.append(f"note: to keep {', '.join(confined)} on {thinker} instead, name "
+                             f"a second model for the reviewer (`--model {thinker}=MODEL "
+                             f"--model {thinker}=REVIEWER_MODEL`) and run init again")
+    shown_flows = "all" if flows == list(FLOWS) else ",".join(flows)
+    if guardrail and parallel_members & set(doc["roles"]):
+        guarded_member = "reviewer" in parallel_members and (
+            doc["roles"]["reviewer"].get("harness_mode") == "default")
+        lines.append(
+            f"note: {' and '.join(n for n in ('dual-review', 'team-build') if n in flows)} "
+            f"{'runs its' if len([n for n in ('dual-review', 'team-build') if n in flows]) == 1 else 'run their'} "
+            "parallel members as permissions: readonly roles, which need Docker confinement"
+            + ("; in dual-review that includes reviewer, which is a guardrail role here"
+               if guarded_member else "")
+            + ": set harnesses.claude.confinement.image in this file and run `garuda init "
+            f"--flows {shown_flows}` again")
+
+    text = gy.dump(doc)
+    for setting in settings:
+        key = setting.split(".", 1)[1]
+        comment = "".join(f"  # {part}\n" for part in _wrap(SETTING_COMMENTS[setting]))
+        text = text.replace(f"\n  {key}: true\n", f"\n{comment}  {key}: true\n", 1)
+    if waived:
+        text += _waiver_hint(waived)
+    return doc, lines, text
+
+
+def _wrap(text: str, width: int = 84) -> list[str]:
+    import textwrap
+
+    return textwrap.wrap(text, width)
+
+
+def _waiver_hint(waived: list[tuple[str, str, str]]) -> str:
+    """The documented ``independent: false`` waiver, as comments only."""
+    from garuda.flows.packaged import FLOWS
+
+    out = ["",
+           "Review independence is not possible with the harnesses and models found: each",
+           "reviewer below would run as the same harness and model as the roles it reviews,",
+           "and these flows stop before any session (flow.review_not_independent). To run one",
+           "anyway, with its review labelled not independent, copy the flow into `flows:`",
+           "(`garuda config show --flow NAME`, unless it is already in this file) and add",
+           "`independent: false` to its review, for example:"]
+    for name in dict.fromkeys(f for f, _, _ in waived):
+        for index, step in enumerate(FLOWS[name]["steps"]):
+            review = step.get("review")
+            if review:
+                waiver = ", ".join(f"{k}: {v}" for k, v in {**review, "independent": "false"}.items())
+                out.append(f"  flows.{name}.steps[{index}] ({step['id']}): review: {{{waiver}}}")
+    return "".join(f"# {line}\n" if line else "\n" for line in out)
 
 
 def project_proposal(workspace) -> tuple[dict, list[str]]:
