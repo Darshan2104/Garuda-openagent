@@ -301,7 +301,8 @@ def _delegate_scope(plan, context, step: dict, index: int, roles: dict, steps: l
         DELEGATE_OWNED_STOP,
     )
 
-    if not owned_delegate_enabled(context.resolved.config):
+    resolved = getattr(context, "resolved", None)
+    if not owned_delegate_enabled(getattr(resolved, "config", None)):
         block(DELEGATE_OWNED_STOP,
               f"Step {step.get('id')} is a delegate step, which a dashboard start never "
               f"runs: {DELEGATE_OWNED_REASON}.",
