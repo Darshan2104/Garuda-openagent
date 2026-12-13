@@ -270,6 +270,29 @@ async def test_a_checked_research_flow_runs_owned_sessions_and_the_check_decides
 
 
 @linux
+@pytest.mark.parametrize("bound", ["another-workspace", "scratch-as-workspace"])
+async def test_a_cli_closure_bound_to_another_workspace_quarantines_the_flow(
+        repo, monkeypatch, bound):
+    """A checked CLI flow has no operation: a delegate session's closure must still name
+    the flow's own workspace (its current identity), never another one or its scratch."""
+    async def misbound(launch, session):
+        closure = _closure(launch, session)
+        closure["workspace_identity"] = ([1, 2] if bound == "another-workspace"
+                                         else closure["session_workspace_identity"])
+        return StepResult(session, True, _notes("r1-us"), closure)
+
+    launcher = Owned({"lead-1": TASKS, "lead-2": SUMMARY, "r1-us": misbound})
+    _install(monkeypatch, launcher)
+    _write(_config())
+    outcome = await _run(repo)
+    assert outcome.flow.stopped.code == "flow.cleanup_unproved"
+    flow_id = outcome.flow.flow_session
+    assert SessionStore().load_meta(flow_id)["flow_state"] == "quarantined"
+    assert "lead-2" not in launcher.labels()
+    assert _journal(flow_id) == [("intent", "research", 1)]
+
+
+@linux
 async def test_an_unproved_session_closure_quarantines_the_flow(repo, monkeypatch):
     async def no_closure(launch, session):
         return StepResult(session, True, _notes("r1-us"), None)  # cleanup unproved

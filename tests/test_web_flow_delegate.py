@@ -640,3 +640,108 @@ async def test_a_real_owned_delegate_session_binds_its_closure_to_the_operation(
         assert not parent._quarantined
     finally:
         await parent.release()
+
+
+# --- the owned worker refuses a request not bound to its scratch, or a swapped directory -------
+
+
+def _scratch_payload(tmp_path, **override):
+    store = SessionStore()
+    flow_id = str(uuid.uuid4())
+    scratch = engine.flow_dir(store, flow_id) / "delegate" / "research-1" / "lead-1"
+    scratch.mkdir(parents=True)
+    payload = {"kind": "acp", "no_edits": False, "sessions_root": str(store.root.resolve()),
+               "flow": {"flow_session": flow_id, "step": "research:lead-1", "attempt": 1},
+               "session_workspace_identity": _identity(scratch),
+               "operation_id": str(uuid.uuid4())}
+    for key, value in override.items():
+        if value is _MISSING:
+            payload.pop(key)
+        else:
+            payload[key] = value
+    from types import SimpleNamespace
+
+    return payload, SimpleNamespace(workspace=str(scratch)), scratch
+
+
+_MISSING = object()
+
+
+@pytest.mark.parametrize("override", [
+    pytest.param({"session_workspace_identity": _MISSING}, id="no-scratch-identity"),
+    pytest.param({"session_workspace_identity": [1]}, id="short-identity"),
+    pytest.param({"session_workspace_identity": ["1", 2]}, id="text-identity"),
+    pytest.param({"session_workspace_identity": [-1, 2]}, id="negative-identity"),
+    pytest.param({"session_workspace_identity": [True, 2]}, id="bool-identity"),
+    pytest.param({"session_workspace_identity": "1:2"}, id="not-a-list"),
+    pytest.param({"operation_id": 5}, id="operation-not-text"),
+    pytest.param({"operation_id": None}, id="operation-null"),
+])
+def test_a_delegate_request_not_bound_to_its_scratch_or_operation_is_refused(tmp_path, override):
+    from garuda.runtime.owned_role import _delegate_scratch
+
+    payload, request, scratch = _scratch_payload(tmp_path, **override)
+    with pytest.raises(ValueError, match="not bound to its scratch directory"):
+        _delegate_scratch(payload, request)
+    # The same request, well formed, is accepted (with or without an operation).
+    good, request, scratch = _scratch_payload(tmp_path)
+    assert _delegate_scratch(good, request) == os.path.realpath(scratch)
+    good.pop("operation_id")
+    assert _delegate_scratch(good, request) == os.path.realpath(scratch)
+
+
+@linux
+@pytest.mark.parametrize("swapped", ["scratch", "workspace"])
+async def test_a_directory_swapped_before_the_worker_starts_is_refused(tmp_path, swapped):
+    """The request binds the scratch directory and the lent workspace by identity; one
+    replaced (same path, another directory) between preparation and the worker's start
+    is refused before any harness starts, and the parent's lease is not quarantined."""
+    import shutil
+
+    import yaml
+
+    from garuda.acp.fake_agent import MODE_AUTHORITY
+    from garuda.flows.engine import StepLaunch
+    from garuda.interfaces.run_guard import WorkspaceLeaseGuard
+    from garuda.runtime.owned_role import execute_owned_role, prepare_owned_step
+    from garuda.runtime.roles import RolePlan
+
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    fixture = tmp_path / "fixture_acp.py"
+    fixture.write_text(f"import sys\nsys.path.insert(0, {str(Path(__file__).resolve().parents[1])!r})\n"
+                       "from garuda.acp import fake_agent\n"
+                       "raise SystemExit(fake_agent.main(['--profile', 'success']))\n")
+    Path(os.environ["GARUDA_GLOBAL_SETTINGS"]).write_text(yaml.safe_dump({"runtimes": [{
+        "runtime_id": "owned-acp", "kind": "acp", "modes": MODE_AUTHORITY,
+        "command": [sys.executable, str(fixture)], "version": "1"}],
+        "capacity": {"owned-acp": 2}}))
+    store = SessionStore()
+    parent = WorkspaceLeaseGuard(str(workspace), str(uuid.uuid4()))
+    parent.acquire()
+    parent.start_heartbeat()
+    try:
+        scratch = engine.flow_dir(store, parent.session_id) / "delegate" / "research-1" / "lead-1"
+        scratch.mkdir(parents=True)
+        step = "research:lead-1"
+        launch = StepLaunch(parent.session_id, step, "lead",
+                            RolePlan("lead", "owned-acp", "acp", permissions="auto"),
+                            "say done", str(scratch),
+                            parent.delegate(f"{parent.session_id}:{step}:1"), 1, False, store,
+                            require_owned=True, delegate_session=True,
+                            operation_id=str(uuid.uuid4()))
+        request = prepare_owned_step(launch)
+        # Same path, another directory: only its identity says it is not the bound one.
+        target = scratch if swapped == "scratch" else workspace
+        moved = target.with_name(target.name + "-moved")
+        target.rename(moved)
+        target.mkdir()
+        with pytest.raises(ValueError, match="owned delegate session workspace identity changed"):
+            await execute_owned_role(request, launch.capability)
+        assert store.list_sessions() == []  # no harness session was ever opened
+        assert not parent._quarantined
+        target.rmdir()
+        moved.rename(target)
+    finally:
+        await parent.release()
+        shutil.rmtree(tmp_path / "workspace-moved", ignore_errors=True)
