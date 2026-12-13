@@ -96,8 +96,11 @@ def test_a_crash_whose_tree_cannot_be_proved_gone_stays_quarantined(flow_owner):
 
     # A descendant that left the tree still carries the dead owner's lineage.
     survivor = subprocess.Popen(
-        [sys.executable, "-c", "import time; time.sleep(120)"], start_new_session=True,
+        [sys.executable, "-c", "import time; print(flush=True); time.sleep(120)"],
+        start_new_session=True, stdout=subprocess.PIPE,
         env=dict(os.environ, **{LINEAGE_ENV: lineage_token(holder.pid, holder.identity)}))
+    with survivor.stdout:  # wait until it runs its own image, not mid-exec (#1176)
+        survivor.stdout.readline()
     _shim(shim, "success", marker)
     try:
         rc, out = _cli(workspace, "flow", "resume", flow_id)
