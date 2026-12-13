@@ -205,19 +205,6 @@ async def test_owned_flows_part_one_does_not_cover_refuse_exactly_as_before(repo
     assert not SessionStore().session_dir(runner.flow_session).exists()
 
 
-@linux
-async def test_an_editing_delegate_step_still_refuses_checked_with_the_setting_on(
-        repo, monkeypatch):
-    launcher = Owned({})
-    _install(monkeypatch, launcher)
-    _write(_config(edit=True))
-    with pytest.raises(FlowStopped) as stopped:
-        await _run(repo)
-    assert stopped.value.code == engine.DELEGATE_OWNED_STOP
-    assert "mode: research" in str(stopped.value) and "approvals.owned_delegate" in str(stopped.value)
-    assert launcher.launches == [] and SessionStore().list_sessions() == []
-
-
 # --- a checked research flow ----------------------------------------------------------------
 
 
@@ -903,9 +890,14 @@ def test_a_reused_member_needs_its_closure_in_the_earlier_attempt(repo):
         _covers(runner, second, 2, history=history)
 
 
-def test_a_part_one_receipt_of_an_editing_step_is_refused(repo):
-    runner = _bound_runner(repo, _config(edit=True))
-    _, receipt = _bound_receipt(runner)
+def test_an_editing_steps_receipt_binds_its_members_the_same_way(repo):
+    """Part 2: an editing step's receipt is covered like a research step's (its worker
+    role is the step's own), and refused when a member is not bound."""
+    config = _config(edit=True)
+    runner = _bound_runner(repo, config)
+    sessions, receipt = _bound_receipt(runner)
+    _covers(runner, receipt)
+    _tamper(runner, receipt, sessions, "other-label")
     with pytest.raises(FlowStopped):
         _covers(runner, receipt)
 

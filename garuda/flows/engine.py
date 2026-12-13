@@ -89,11 +89,11 @@ DELEGATE_OWNED_REASON = ("a delegate step runs its lead and worker sessions in-p
                          "concurrently, outside the owned worker supervision, closure proof and "
                          "dashboard approval broker that every checked or dashboard-owned step "
                          "attempt needs")
-#: With ``approvals.owned_delegate: true`` (#1172) a checked CLI flow and a dashboard
-#: flow start or owned resume run a delegate step with ``mode: research``, each
-#: session an owned worker; everything else that is owned (an editing delegate step,
-#: a run parent, a queued run, a quota recovery) still refuses with
-#: :data:`DELEGATE_OWNED_STOP`.
+#: With ``approvals.owned_delegate: true`` (#1172) a checked CLI flow runs a delegate
+#: step (``mode: research`` or ``mode: edit``), and a dashboard flow start or owned
+#: resume one with ``mode: research``, each session an owned worker; everything else
+#: that is owned (an editing step of a dashboard flow, a run parent, a queued run, a
+#: quota recovery) still refuses with :data:`DELEGATE_OWNED_STOP`.
 DELEGATE_OWNED_EDIT_REASON = ("with approvals.owned_delegate a checked flow runs only a delegate "
                               "step with mode: research in this version; a delegate step with "
                               "mode: edit combines its workers' copies outside the owned "
@@ -1531,8 +1531,7 @@ class FlowRunner:
         closures = receipt.get("closures")
         members = receipt.get("members")
         if (not isinstance(closures, list) or not isinstance(members, list)
-                or step.get("delegate", {}).get("mode", "research") != "research"
-                or len(closures) > 512):
+                or not isinstance(step.get("delegate"), dict) or len(closures) > 512):
             raise FlowStopped("flow.evidence_incomplete",
                               "a delegate attempt does not list its sessions' closures",
                               step=step["id"])
@@ -2113,8 +2112,10 @@ class FlowRunner:
 
         Only a checked CLI flow (``garuda flow run --check`` and its ``flow resume``)
         or a dashboard-started flow (an owned flow start or owned resume, checked or
-        not, #1172 part 3) with ``approvals.owned_delegate: true`` runs one, and only
-        ``mode: research``. A run parent, a queued background run and a quota recovery
+        not, #1172 part 3) with ``approvals.owned_delegate: true`` runs one. A checked
+        CLI flow runs either mode (an editing step also needs ``approvals.parallel_edits``);
+        a dashboard flow only ``mode: research``, and refuses an editing step as
+        before part 2. A run parent, a queued background run and a quota recovery
         continuation refuse exactly as before the setting existed, as does everything
         with the setting off.
         """
@@ -2131,8 +2132,9 @@ class FlowRunner:
             raise FlowStopped(DELEGATE_OWNED_STOP,
                               DELEGATE_OWNED_REASON + f"; run `garuda flow run {self.name}` "
                               "from a terminal without --check", step=first["id"])
-        edit = next((step for step in self.steps if is_edit_delegate(step)), None)
-        if edit is not None:
+        edit = None if checked_cli else next(
+            (step for step in self.steps if is_edit_delegate(step)), None)
+        if edit is not None:  # a dashboard flow's editing step: part 3 runs research only
             raise FlowStopped(DELEGATE_OWNED_STOP,
                               DELEGATE_OWNED_EDIT_REASON + f"; run `garuda flow run {self.name}` "
                               "from a terminal without --check", step=edit["id"])

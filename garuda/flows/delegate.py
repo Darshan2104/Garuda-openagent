@@ -649,7 +649,7 @@ class _Delegate:
             outcome = await self.runner.launcher(launch)
         except StepInterrupted as exc:
             # Its worker tree closed under the signal: kept for an interrupted receipt.
-            await self._prove(launch, exc.result, interrupted=True)
+            await self._prove_closure(launch, exc.result, interrupted=True)
             raise
         except CapacityUnavailable:
             raise  # refused before its worker started: no session
@@ -667,10 +667,10 @@ class _Delegate:
         except BaseException:
             self.unproved = True
             raise
-        await self._prove(launch, outcome)
+        await self._prove_closure(launch, outcome)
         return outcome
 
-    async def _prove(self, launch, outcome, *, interrupted: bool = False) -> None:
+    async def _prove_closure(self, launch, outcome, *, interrupted: bool = False) -> None:
         """Verify and record an owned session's bound closure (#1172). Unproved, the
         flow's heartbeat stops (its lease stays quarantined) and the attempt never
         settles: a launch error that propagates, or, for an interrupted session, the
@@ -720,10 +720,18 @@ class _Delegate:
             capability=None, attempt=self.attempt, no_edits=False, store=self.runner.store,
             limits=self.limits, turns=turns, approve_kinds=approve,
             harness_mode=plan.harness_mode)
+        outcome = await self._owned_launch(launch, wait=wait, slots=slots)
+        self.outcomes.append(outcome)
+        return outcome, await _settled_sync(_scratch_written, scratch)
+
+    async def _owned_launch(self, launch, *, wait=None, slots=None):
+        """Launch one session; an owned attempt's (#1172) as an owned worker.
+
+        The owned worker runs in the session's own directory (a scratch directory,
+        or an editing step's copy), borrowing the flow's lease through its own
+        capability, revoked on every exit; no approval handler, so every ask its
+        role or approved kinds do not cover is denied, as in-process."""
         if self.owned:
-            # An owned worker (#1172) in the same scratch directory, borrowing the
-            # flow's lease through its own capability; no approval handler, so every
-            # ask its approved kinds do not cover is denied, as in-process.
             # A dashboard flow's session (#1172 part 3) is bound to the operation: the
             # lent workspace must still be the admitted one, and its closure names
             # the operation. The dashboard's approval broker is never attached: every
@@ -740,12 +748,10 @@ class _Delegate:
                                     binding["workspace_identity"] if binding else None),
                 operation_id=binding["operation_id"] if binding else None)
         try:
-            outcome = await self._launch(launch, wait=wait or self.capacity_wait(), slots=slots)
+            return await self._launch(launch, wait=wait or self.capacity_wait(), slots=slots)
         finally:
-            if launch.capability is not None:
+            if self.owned and launch.capability is not None:
                 self.lease.revoke(launch.capability)
-        self.outcomes.append(outcome)
-        return outcome, await _settled_sync(_scratch_written, scratch)
 
     async def _cause(self, outcome):
         from garuda.flows.engine import _settled_sync
