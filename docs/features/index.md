@@ -5,6 +5,8 @@ own agent loop, `garuda run` and `garuda chat`) and
 [multi-agent workflows](../workflows/index.md) (roles and flows in
 `garuda.yaml` that run steps on Claude Code, Codex or the native harness).
 The pages in this section sit beside both. Each one stands alone.
+[What Garuda offers](../overview/key-features.md) shows every feature of all
+three parts on one page.
 
 ## What is here
 

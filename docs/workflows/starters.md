@@ -22,92 +22,248 @@ garuda starter run plan-change --goal "Add reconnect status" --source client.py
 
 ## Packaged flows
 
-| Flow | Steps | Changes the workspace? |
-|---|---|---|
-| `plan-only` | scout → planner | No |
-| `pair` | coder, reviewed by reviewer (up to three rounds) | Yes (the coder) |
-| `plan-build-review` | planner → coder, reviewed by reviewer, who gets the plan and the patch | Yes (the coder) |
-| `research` | one delegate step: a `lead` delegates web research to parallel `researcher` sessions and summarizes their notes; a `citer` adds citations | No, by a guardrail, not confinement (see below) |
-| `scout-plan-build-review` | scout → planner → coder, reviewed by reviewer, who gets the plan and the patch | Yes (the coder) |
-| `reviewed-plan` | scout → planner, reviewed by reviewer (up to three rounds), who gets the notes and the plan | No |
-| `dual-review` | `reviewer` and `second-reviewer` in parallel, each writing findings on the workspace; a `lead` merges them into a summary | No |
-| `team-build` | planner → coder → `qa` and `second-reviewer` in parallel → coder fixes their findings, reviewed once by reviewer, who gets the plan and the fix | Yes (the coder) |
-| `gated-build` | planner → your sign-off on the plan → coder, reviewed by reviewer, who gets the plan and the patch | Yes (the coder) |
-| `split-build-review` | a `lead` splits the task, up to three coders each edit their own part at the same time, Garuda combines their changes, reviewed by reviewer (up to two rounds), who gets the combined change | Yes (the coders) |
+Ten flows ship with Garuda. They run by name on the roles you define in
+`garuda.yaml`. You do not copy them into your file to use them.
 
 ```bash
-garuda flow list
+garuda flow list                               # every flow, its roles, and what is missing
+garuda config show --flow plan-build-review    # print one flow to read or copy
 garuda flow run plan-build-review -t "Add a --version flag"
-garuda config show --flow plan-build-review
 ```
 
-`plan-only`, `pair`, `plan-build-review`, `scout-plan-build-review`,
-`reviewed-plan` and `gated-build` use the roles `scout`, `planner`, `coder` and `reviewer`, which
-you define (`garuda init` proposes them). Their scout, planner and reviewer steps
-are `write_policy: no-edits`, so on an external harness they need a
-[confinement image](roles.md#read-only-roles-run-in-docker); without one, copy
+A flow of the same name in your `garuda.yaml` replaces the packaged one.
+Running a flow whose roles are missing refuses and lists them.
+
+### Which flow should I pick?
+
+| You want | Pick | Edits code? | Set-up beyond `garuda init` |
+|---|---|---|---|
+| A plan, fast, with nothing changed | [`plan-only`](#plan-only) | No | None |
+| A plan that a second model checks | [`reviewed-plan`](#reviewed-plan) | No | None |
+| Two models to review the workspace at once | [`dual-review`](#dual-review) | No | `second-reviewer` and `lead` roles |
+| An answer from the web, with citations | [`research`](#research) | No | `lead`, `researcher` and `citer` roles |
+| A small change, reviewed by another model | [`pair`](#pair) | Yes | None |
+| A change that is planned first, then reviewed | [`plan-build-review`](#plan-build-review) | Yes | None |
+| The same, with a read-only look at the code before the plan | [`scout-plan-build-review`](#scout-plan-build-review) | Yes | None |
+| To approve the plan yourself before any code is written | [`gated-build`](#gated-build) | Yes | `approvals.signoff_steps: true` |
+| More checking: QA and a second reviewer before the final review | [`team-build`](#team-build) | Yes | `qa` and `second-reviewer` roles |
+| Speed: several coders on parts that touch separate files | [`split-build-review`](#split-build-review) | Yes | `lead` role and `approvals.parallel_edits: true` |
+
+`garuda init` proposes the roles `scout`, `planner`, `coder` and `reviewer`.
+It does not propose `lead`, `second-reviewer`, `qa`, `researcher` or `citer`,
+and it does not turn on the opt-in settings
+([#1173](https://github.com/Darshan2104/Garuda-openagent/issues/1173)).
+
+### How to read the diagrams
+
+Each diagram below is drawn from the flow's definition in
+[`garuda/flows/packaged.py`](https://github.com/Darshan2104/Garuda-openagent/blob/main/garuda/flows/packaged.py).
+A test checks that every step and role in that file appears here.
+
+- A box says **step id · role**. *read-only* marks a `write_policy: no-edits`
+  step: it may not change files.
+- The words on an arrow are the artifacts that step hands on (`plan`,
+  `patch`, `review`, `findings`, `notes`, `summary`). "+ plan" means the step
+  also gets an artifact from an earlier step.
+- A frame around several boxes is one step: a parallel group, or a delegate
+  step with its lead and workers.
+- A six-sided box is a sign-off: the flow stops and waits for you.
+- An arrow back to an earlier step is a review loop. `max_rounds` is how many
+  times that step may run again: `max_rounds: 2` allows three rounds in all.
+
+Read-only steps on an external harness (Claude Code, Codex and others) run in
+Docker confinement, so they need a
+[confinement image](roles.md#read-only-roles-run-in-docker). Without one, copy
 the flow into your `garuda.yaml` and adjust it, as
-[Your first flow](first-flow.md) does. A flow of the same name in your file
-replaces the packaged one.
+[Your first flow](first-flow.md) does.
 
-`research` uses the roles `lead`, `researcher` and `citer`, which `garuda init`
-does not propose: define them as `claude` roles with `permissions: smart`
-([research-flow example](examples.md#research-flow)). It needs no confinement
-image: its one delegate step runs every session on the host, in an empty scratch
-directory under a guardrail (requests denied except a researcher's public web
-fetches, and your workspace checked afterwards). That is a guardrail, not
-confinement. Run it from a terminal with `garuda flow run research`. A
-checked run (`--check`, Linux) needs `approvals.owned_delegate: true` in your
-user `garuda.yaml` ([Checked flows](checked-flows.md#delegate-steps-in-a-checked-flow));
-a dashboard start refuses it. See [Research flows](research-flows.md).
+### `plan-only`
 
-### Parallel review flows
+A read-only look at the task, then a plan. Nothing is changed. The
+`plan-change` and `plan-feedback` starters run this flow.
 
-`dual-review` and `team-build` also use `second-reviewer`, and `team-build`
-uses `qa`; `dual-review` ends with a `lead`. `garuda init` does not propose
-these roles, and `garuda flow list` shows them as undefined until you add them,
-for example:
-
-```yaml
-roles:
-  reviewer:        {harness: claude, model_id: opus, permissions: readonly}
-  second-reviewer: {harness: codex, model_id: MODEL_ID, permissions: readonly}
-  qa:              {harness: claude, model_id: sonnet, permissions: readonly}
-  lead:            {harness: claude, model_id: opus, permissions: smart}
+```mermaid
+flowchart LR
+  task(["Your task"]) --> scout["scout · scout<br/>read-only"]
+  scout -->|notes| plan["plan · planner<br/>read-only"]
+  plan -->|plan| result(["A plan.<br/>No file changed"])
 ```
 
-Each contains a [parallel group](defining-flows.md#parallel-groups):
-its members read one snapshot of the workspace at the same time. On an
-external harness every member must be a `permissions: readonly` role, which
-runs in Docker confinement, so it needs a
-[confinement image](roles.md#read-only-roles-run-in-docker)
-(`flow.parallel_reviewer_not_readonly` otherwise). In `dual-review` that
-includes `reviewer`. The `lead` step is `no-edits` and needs the image too.
-Run these two from a terminal with `garuda flow run NAME`: a checked run
-(`--check`) stops when it reaches the group
-(`flow.parallel_verification_unavailable`), and a dashboard start refuses them.
+- **Roles:** `scout`, `planner`
+- **Edits code:** no
+- **Opt-in setting:** none
+- **Run:** `garuda flow run plan-only -t "Plan reconnect status for client.py"`
 
-`dual-review` changes nothing. Its reviewers get only your task, so say there
-what to review, for example
-`garuda flow run dual-review -t "Review the uncommitted retry changes in client.py"`.
-They see the workspace as it is, uncommitted changes included.
+### `reviewed-plan`
 
-In `team-build` the final reviewer reviews the fix once: if it asks for
-changes, the flow stops with `flow.review_changes_requested`. A second fix
-would have to read the QA and second-review findings after the first fix
-changed the workspace, and Garuda never hands a step findings about an
-earlier version of the workspace (`flow.input_stale`).
+A read-only look, a plan, and an independent reviewer who checks the plan.
+If the reviewer asks for changes, the planner writes the plan again with the
+findings. Nothing is changed.
 
-The final reviewer's diff covers the `fix` step only: a read-only step cannot
-read the earlier `build` patch once the workspace has moved on. The build
-itself is reviewed by `qa` and `second-reviewer`.
+```mermaid
+flowchart LR
+  task(["Your task"]) --> scout["scout · scout<br/>read-only"]
+  scout -->|notes| plan["plan · planner<br/>read-only"]
+  plan -->|"plan (+ notes)"| review["review · reviewer<br/>read-only"]
+  review -->|"changes requested: findings<br/>max_rounds: 2, up to 3 rounds"| plan
+  review -->|"review: approved"| result(["A reviewed plan.<br/>No file changed"])
+```
 
-### Gated build
+- **Roles:** `scout`, `planner`, `reviewer`
+- **Edits code:** no
+- **Opt-in setting:** none
+- **Run:** `garuda flow run reviewed-plan -t "Plan the move to async I/O"`
 
-`gated-build` is `plan-build-review` with a [sign-off step](defining-flows.md#sign-off-steps)
+### `dual-review`
+
+Two reviewers read one snapshot of your workspace at the same time. A `lead`
+merges their findings into one summary. Nothing is changed.
+
+```mermaid
+flowchart LR
+  task(["Your task:<br/>what to review"]) --> reviews
+  subgraph reviews ["reviews · parallel group, one snapshot, read-only"]
+    direction TB
+    r1["reviewer"]
+    r2["second-reviewer"]
+  end
+  reviews -->|"findings, one per reviewer"| merge["merge · lead<br/>read-only"]
+  merge -->|summary| result(["Merged findings.<br/>No file changed"])
+```
+
+- **Roles:** `reviewer`, `second-reviewer`, `lead`
+- **Edits code:** no
+- **Opt-in setting:** none
+- **Run:** `garuda flow run dual-review -t "Review the uncommitted retry changes in client.py"`
+- **Runs from a terminal only:** a checked run (`--check`) stops when it
+  reaches the group (`flow.parallel_verification_unavailable`), and a
+  dashboard start refuses it.
+
+The reviewers get only your task, so say there what to review. They see the
+workspace as it is, uncommitted changes included. See
+[Roles for the parallel flows](#roles-for-the-parallel-flows).
+
+### `research`
+
+One [delegate step](research-flows.md) in research mode. A `lead` splits your
+question into tasks, `researcher` sessions search the web at the same time,
+and the lead either starts another round or writes a summary. A `citer` then
+adds citations from the notes to the summary.
+
+```mermaid
+flowchart TD
+  task(["Your question"]) --> lead
+  subgraph research ["research · delegate step, on the host under a guardrail"]
+    direction TB
+    lead["lead<br/>writes 1 to 4 tasks a round"] -->|tasks| workers["researcher × up to 4 at once<br/>max_workers: 4<br/>web search and public pages only"]
+    workers -->|notes| lead
+    lead -->|"summary, after at most<br/>max_rounds: 2 worker rounds"| citer["citer<br/>adds citations from the notes"]
+  end
+  citer -->|"notes, summary"| result(["A cited answer.<br/>No file changed"])
+```
+
+- **Roles:** `lead`, `researcher`, `citer`, each a `claude` role with
+  `permissions: smart` ([example](examples.md#research-flow))
+- **Edits code:** no. This is kept by a guardrail, not confinement: every
+  session runs on the host in an empty scratch folder, requests are denied
+  except a researcher's public web fetches, and your workspace is checked
+  afterwards. It needs no confinement image.
+- **Opt-in setting:** none
+- **Run:** `garuda flow run research -t "Compare EU and US rules on AI model disclosure"`
+- **Runs from a terminal only:** a checked run (`--check`, Linux) needs
+  `approvals.owned_delegate: true` in your user `~/.agent/garuda.yaml`, which
+  runs every session as a supervised worker
+  ([Checked flows](checked-flows.md#delegate-steps-in-a-checked-flow)); without
+  it a checked run refuses (`flow.delegate_verification_unavailable`). A
+  dashboard start refuses it ([#1172](https://github.com/Darshan2104/Garuda-openagent/issues/1172)).
+
+How a round works, the guardrail and the cost are in
+[Research flows](research-flows.md).
+
+### `pair`
+
+A coder makes the change and an independent reviewer reviews it. If the
+reviewer asks for changes, the coder runs again with the findings.
+
+```mermaid
+flowchart LR
+  task(["Your task"]) --> build["build · coder<br/>edits the workspace"]
+  build -->|patch| review["review · reviewer<br/>read-only"]
+  review -->|"changes requested: findings<br/>max_rounds: 2, up to 3 rounds"| build
+  review -->|"review: approved"| result(["A reviewed change"])
+```
+
+- **Roles:** `coder`, `reviewer` (on a different harness or model from the coder)
+- **Edits code:** yes (the coder)
+- **Opt-in setting:** none
+- **Run:** `garuda flow run pair -t "Fix the flaky test in tests/test_cache.py"`
+
+### `plan-build-review`
+
+A plan, an implementation, and an independent review. The reviewer gets both
+the plan and the patch, so it checks the change against the plan. The
+`build-review` starter runs this flow.
+
+```mermaid
+flowchart TD
+  task(["Your task"]) --> plan["plan · planner<br/>read-only"]
+  plan -->|plan| build["build · coder<br/>edits the workspace"]
+  build -->|"patch (+ plan)"| review["review · reviewer<br/>read-only"]
+  review -->|"changes requested: findings<br/>max_rounds: 2, up to 3 rounds"| build
+  review -->|"review: approved"| result(["A reviewed change"])
+```
+
+- **Roles:** `planner`, `coder`, `reviewer`
+- **Edits code:** yes (the coder)
+- **Opt-in setting:** none
+- **Run:** `garuda flow run plan-build-review -t "Add a --version flag" --check "python -m pytest -q"`
+
+### `scout-plan-build-review`
+
+`plan-build-review` with a read-only look at the code first, so the planner
+starts from the scout's notes.
+
+```mermaid
+flowchart TD
+  task(["Your task"]) --> scout["scout · scout<br/>read-only"]
+  scout -->|notes| plan["plan · planner<br/>read-only"]
+  plan -->|plan| build["build · coder<br/>edits the workspace"]
+  build -->|"patch (+ plan)"| review["review · reviewer<br/>read-only"]
+  review -->|"changes requested: findings<br/>max_rounds: 2, up to 3 rounds"| build
+  review -->|"review: approved"| result(["A reviewed change"])
+```
+
+- **Roles:** `scout`, `planner`, `coder`, `reviewer`
+- **Edits code:** yes (the coder)
+- **Opt-in setting:** none
+- **Run:** `garuda flow run scout-plan-build-review -t "Add retries to the HTTP client"`
+
+### `gated-build`
+
+`plan-build-review` with a [sign-off step](defining-flows.md#sign-off-steps)
 after the plan: the flow stops and waits for you before the build spends any
-quota. Sign-off steps are off by default, so turn them on in your user
-`~/.agent/garuda.yaml` first:
+quota.
+
+```mermaid
+flowchart TD
+  task(["Your task"]) --> plan["plan · planner<br/>read-only"]
+  plan -->|plan| approve{{"approve · you sign off on the plan<br/>timeout_min: 1440 (24 hours)"}}
+  approve -->|"reject with a note<br/>max_rounds: 2 notes"| plan
+  approve -->|"approved plan"| build["build · coder<br/>edits the workspace"]
+  build -->|"patch (+ plan)"| review["review · reviewer<br/>read-only"]
+  review -->|"changes requested: findings<br/>max_rounds: 2, up to 3 rounds"| build
+  review -->|"review: approved"| result(["A reviewed change"])
+```
+
+- **Roles:** `planner`, `coder`, `reviewer`
+- **Edits code:** yes (the coder)
+- **Opt-in setting:** `approvals.signoff_steps: true` in your user
+  `~/.agent/garuda.yaml`
+- **Run:** `garuda flow run gated-build -t "Add a --version flag"`, then
+  answer with `garuda flow signoff` and continue with `garuda flow resume`
+- **Runs from a terminal only:** a dashboard start refuses a flow with a
+  sign-off step (`flow.signoff_unsupported`). A checked run (`--check`)
+  waits at the sign-off like any resumable stop.
 
 ```yaml
 approvals:
@@ -123,26 +279,90 @@ garuda flow resume latest                     # build and review run
 
 To ask for another plan, run `garuda flow signoff latest --reject --note "..."`
 and then `garuda flow resume latest`: the planner runs again with your note,
-and the new plan waits for a new answer (up to two notes). The sign-off is not
-a review: the reviewer still reviews the build.
+and the new plan waits for a new answer (up to two notes). With no answer
+within 24 hours, the next `flow resume` stops the flow with
+`flow.signoff_expired`; it never approves by itself. The sign-off is not a
+review: the reviewer still reviews the build.
 
 While the setting is off, `garuda flow list` marks the flow
 `needs approvals.signoff_steps: true (off)`, and `garuda flow run gated-build`
 refuses before any session starts (`flow.signoff_disabled`). `garuda init`
-does not copy this flow into the file it proposes. Run it from a terminal: a
-dashboard start refuses a flow with a sign-off step (`flow.signoff_unsupported`).
+does not copy this flow into the file it proposes.
 
-### Split build and review
+### `team-build`
 
-`split-build-review` gives one task to several coders at once. A `lead` splits
-the task into parts, and each part lists the files or folders it may change.
-Up to three `coder` sessions each work on one part, at the same time, in their
-own copy of your workspace. Garuda then writes all their changes into your
-workspace together, and `reviewer` reviews the combined change. If the
-reviewer asks for changes, the whole step runs once more on top of that work.
-See [Parallel editing](defining-flows.md#parallel-editing) and
-[Review rounds on a parallel editing step](defining-flows.md#review-rounds-on-a-parallel-editing-step)
-for the details.
+A plan and an implementation, then QA and a second reviewer check the build
+at the same time. The coder fixes their findings, and the final reviewer
+reviews the fix once.
+
+```mermaid
+flowchart TD
+  task(["Your task"]) --> plan["plan · planner<br/>read-only"]
+  plan -->|plan| build["build · coder<br/>edits the workspace"]
+  build -->|"patch (+ plan)"| audit
+  subgraph audit ["audit · parallel group, one snapshot, read-only"]
+    direction LR
+    qa["qa"]
+    r2["second-reviewer"]
+  end
+  audit -->|"findings (+ plan, patch)"| fix["fix · coder<br/>edits the workspace"]
+  fix -->|"patch from fix (+ plan)"| review["review · reviewer<br/>read-only"]
+  review -->|"review: approved"| result(["A reviewed change"])
+  review -->|"changes requested<br/>max_rounds: 0, no second fix"| stop(["Flow stops:<br/>flow.review_changes_requested"])
+```
+
+- **Roles:** `planner`, `coder`, `qa`, `second-reviewer`, `reviewer`
+- **Edits code:** yes (the coder, in `build` and `fix`)
+- **Opt-in setting:** none
+- **Run:** `garuda flow run team-build -t "Add rate limiting to the API client"`
+- **Runs from a terminal only:** a checked run (`--check`) stops when it
+  reaches the group (`flow.parallel_verification_unavailable`), and a
+  dashboard start refuses it.
+
+The final review has no fix round (`max_rounds: 0`). A second fix would have
+to read the QA and second-review findings after the first fix changed the
+workspace, and Garuda never hands a step findings about an earlier version of
+the workspace (`flow.input_stale`). If the reviewer asks for changes, the flow
+stops with `flow.review_changes_requested`.
+
+The final reviewer's diff covers the `fix` step only: a read-only step cannot
+read the earlier `build` patch once the workspace has moved on. The build
+itself is reviewed by `qa` and `second-reviewer`.
+
+### `split-build-review`
+
+One task, several coders at once. A `lead` splits the task into parts, and
+each part lists the files or folders it may change. Up to three `coder`
+sessions each work on one part, at the same time, in their own copy of your
+workspace. Garuda then writes all their changes into your workspace together,
+and `reviewer` reviews the combined change.
+
+```mermaid
+flowchart TD
+  task(["Your task"]) --> split
+  subgraph build ["build · delegate step, mode: edit"]
+    direction TB
+    split["lead<br/>splits the task into parts<br/>with separate paths"] -->|tasks| coders["coder × up to 3 at once<br/>max_workers: 3<br/>each edits its own copy"]
+    coders -->|notes| sum["lead<br/>writes the summary"]
+    sum --> combine[["Garuda combines every<br/>change into your workspace<br/>all or nothing"]]
+  end
+  combine -->|patch| review["review · reviewer<br/>read-only"]
+  review -->|"changes requested: findings<br/>max_rounds: 1, up to 2 rounds<br/>the whole step runs again"| build
+  review -->|"review: approved"| result(["A reviewed change"])
+```
+
+- **Roles:** `lead`, `coder`, `reviewer`. The lead and the coder must be
+  external harness roles that are not read-only. The reviewer must be
+  independent of both (`flow.review_not_independent`).
+- **Edits code:** yes (the coders; Garuda applies their changes)
+- **Opt-in setting:** `approvals.parallel_edits: true` in your user
+  `~/.agent/garuda.yaml`
+- **Run:** `garuda flow run split-build-review -t "Add a --json flag to export, with tests and docs"`
+- **Runs from a terminal only, without `--check`:** a checked run and a
+  dashboard start refuse its edit-mode delegate step
+  (`flow.delegate_verification_unavailable`), even with
+  `approvals.owned_delegate: true`, which covers research steps only
+  ([#1172](https://github.com/Darshan2104/Garuda-openagent/issues/1172)).
 
 Use it when a task splits into parts that touch separate files, such as an API
 change, its web page and its docs. Prefer `plan-build-review` when the change
@@ -156,10 +376,6 @@ applied. Every coder is a separate agent session, and so is each of the lead's
 two turns, so a run costs more than one coder doing the whole task: one round
 of the build step can start up to seven sessions.
 
-Parallel editing is off by default. Turn it on in your user
-`~/.agent/garuda.yaml`, and define a `lead` role, which `garuda init` does not
-propose. The lead and the coder must not be read-only:
-
 ```yaml
 approvals:
   parallel_edits: true
@@ -169,10 +385,6 @@ roles:
   reviewer: {harness: codex, model_id: MODEL_ID, write_policy: no-edits}
 ```
 
-```bash
-garuda flow run split-build-review -t "Add a --json flag to export, with tests and docs"
-```
-
 The review loop works as in `pair`, with one fix round instead of two. When
 the reviewer asks for changes, the lead plans again with the findings and the
 workspace as it now is, new coders edit their own copies, and Garuda applies
@@ -180,9 +392,8 @@ their work on top of the first round's. The reviewer then reviews every change
 from both rounds. A round reruns the lead and every coder, so the flow runs
 at most 14 sessions for the build and 2 for the reviewer. If the reviewer
 still asks for changes after the second round, the flow stops with
-`flow.review_changes_requested`, as `pair` does when its rounds run out. Both
-rounds' changes stay in your workspace. Start a new flow to go on: a resume
-refuses (`flow.review_unresolved`).
+`flow.review_changes_requested`. Both rounds' changes stay in your workspace.
+Start a new flow to go on: a resume refuses (`flow.review_unresolved`).
 
 The reviewer must be independent of the lead and the coder: a different
 harness or model from both, from their fallbacks and from any role they
@@ -195,18 +406,40 @@ flow into your `garuda.yaml` (`garuda config show --flow split-build-review`)
 and set `review: {by: reviewer, max_rounds: 1, independent: false}` on the
 `build` step; the flow is then labelled as not independent.
 
-The reviewer step is `no-edits`, so on an external harness it needs a
-[confinement image](roles.md#read-only-roles-run-in-docker), as in the other
-packaged flows.
-
 While the setting is off, `garuda flow list` marks the flow
 `needs approvals.parallel_edits: true (off)`, and
 `garuda flow run split-build-review` refuses before any session starts
 (`flow.parallel_edits_disabled`). `garuda init` does not copy this flow into
-the file it proposes. It runs from the CLI only: a checked run (`--check`) and
-a dashboard start refuse its edit-mode delegate step
-(`flow.delegate_verification_unavailable`), even with
-`approvals.owned_delegate: true`, which covers research-mode steps only.
+the file it proposes. See [Parallel editing](defining-flows.md#parallel-editing)
+and
+[Review rounds on a parallel editing step](defining-flows.md#review-rounds-on-a-parallel-editing-step)
+for the details.
+
+### Roles for the parallel flows
+
+`dual-review` and `team-build` use `second-reviewer`, `team-build` uses `qa`,
+and `dual-review` ends with a `lead`. `garuda init` does not propose these
+roles, and `garuda flow list` shows them as undefined until you add them, for
+example:
+
+```yaml
+roles:
+  reviewer:        {harness: claude, model_id: opus, permissions: readonly}
+  second-reviewer: {harness: codex, model_id: MODEL_ID, permissions: readonly}
+  qa:              {harness: claude, model_id: sonnet, permissions: readonly}
+  lead:            {harness: claude, model_id: opus, permissions: smart}
+```
+
+The members of a [parallel group](defining-flows.md#parallel-groups) read one
+snapshot of the workspace at the same time. On an external harness every
+member must be a `permissions: readonly` role, which runs in Docker
+confinement, so it needs a
+[confinement image](roles.md#read-only-roles-run-in-docker)
+(`flow.parallel_reviewer_not_readonly` otherwise). In `dual-review` that
+includes `reviewer`. The `lead` step is `no-edits` and needs the image too.
+Each reviewer's findings reach the next step as text; Garuda does not yet
+combine their per-requirement verdicts
+([#1174](https://github.com/Darshan2104/Garuda-openagent/issues/1174)).
 
 ## The starters
 

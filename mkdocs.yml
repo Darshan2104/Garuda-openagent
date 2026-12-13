@@ -97,11 +97,11 @@ markdown_extensions:
 nav:
   - Get started:
       - Introduction: index.md
+      - What Garuda offers: overview/key-features.md
       - Install and first run: guides/getting-started.md
       - Quick start: overview/quickstart.md
       - How Garuda works: guides/how-garuda-works.md
       - Harness and workflows together: guides/harness-and-workflows.md
-      - Key features: overview/key-features.md
       - Tutorials:
           - use-cases/index.md
           - Ready-to-use workflows: use-cases/workflows.md
