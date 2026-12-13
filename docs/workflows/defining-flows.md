@@ -78,8 +78,8 @@ run as a [checked flow](checked-flows.md), because it has a parallel group and
 
 | Step key | Meaning |
 |---|---|
-| `id` | The step's name, unique in the flow. Default `<role>-<N>` (`group-<N>` for a group, `delegate-<N>` for a delegate step, `signoff-<N>` for a sign-off step), N being the 1-based position |
-| `role`, `parallel`, `delegate` or `signoff` | Exactly one: a role name, a list of 1 to 16 roles ([Parallel groups](#parallel-groups)), a lead and a worker role ([Delegate steps](#delegate-steps), or [Parallel editing](#parallel-editing) with `mode: edit`, off by default), or a wait for a person ([Sign-off steps](#sign-off-steps), off by default) |
+| `id` | The step's name, unique in the flow. Default `<role>-<N>` (`group-<N>` for a group, `delegate-<N>` for a delegate step, `signoff-<N>` for a sign-off step, `check-<N>` for a check step), N being the 1-based position |
+| `role`, `parallel`, `delegate`, `signoff` or `check` | Exactly one: a role name, a list of 1 to 16 roles ([Parallel groups](#parallel-groups)), a lead and a worker role ([Delegate steps](#delegate-steps), or [Parallel editing](#parallel-editing) with `mode: edit`, off by default), a wait for a person ([Sign-off steps](#sign-off-steps), off by default), or a command Garuda runs with no agent ([Check steps](#check-steps-run-a-command-and-branch-on-pass-or-fail), off by default) |
 | `inputs` | Artifacts from earlier steps ([Artifacts](#artifacts-inputs-and-outputs)) |
 | `outputs` | Artifacts this step must end its answer with |
 | `write_policy` | `no-edits` makes the step read-only ([Read-only steps](#read-only-steps)) |
