@@ -148,7 +148,11 @@ def test_adapter_reads_the_setting(tmp_path, monkeypatch):
 
 # --- identity rules (fake identify / kill / table) ------------------------------------
 
-ROOT, GROUP_CHILD, DETACHED, OTHER = 1000, 1001, 2000, 3000
+# Fake pids sit above any real pid (Linux caps pid_max at 2**22, macOS at
+# 99999), so descendants() never drops one as the test runner's own pid or
+# process group (#1184).
+FAKE = 1 << 30
+ROOT, GROUP_CHILD, DETACHED, OTHER = FAKE + 1000, FAKE + 1001, FAKE + 2000, FAKE + 3000
 TABLE = [(ROOT, 1, ROOT, "S"), (GROUP_CHILD, ROOT, ROOT, "S"),
          (DETACHED, ROOT, DETACHED, "S"), (OTHER, 1, OTHER, "S")]
 
