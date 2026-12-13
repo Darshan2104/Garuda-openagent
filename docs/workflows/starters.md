@@ -50,9 +50,11 @@ Running a flow whose roles are missing refuses and lists them.
 | Speed: several coders on parts that touch separate files | [`split-build-review`](#split-build-review) | Yes | `lead` role and `approvals.parallel_edits: true` |
 
 `garuda init` proposes the roles `scout`, `planner`, `coder` and `reviewer`.
-It does not propose `lead`, `second-reviewer`, `qa`, `researcher` or `citer`,
-and it does not turn on the opt-in settings
-([#1173](https://github.com/Darshan2104/Garuda-openagent/issues/1173)).
+`garuda init --flows NAME[,NAME...]` (or `--flows all`) also proposes every
+other role the flows you name need, turns on their opt-in settings, and puts
+each reviewer on another harness or model than the roles it reviews where what
+is installed allows it; see
+[Roles and opt-in settings for packaged flows](roles.md#roles-and-opt-in-settings-for-packaged-flows).
 
 ### How to read the diagrams
 
@@ -142,6 +144,16 @@ flowchart LR
 The reviewers get only your task, so say there what to review. They see the
 workspace as it is, uncommitted changes included. See
 [Roles for the parallel flows](#roles-for-the-parallel-flows).
+
+Each reviewer starts its findings with a requirements ledger. Garuda combines
+the two into one table: each requirement, both reviewers' statuses and text,
+and the strictest status (`unmet` over `unverified` over `met`). `garuda flow
+show` prints it, and the `lead` receives it as a fact beside the findings.
+`dual-review` has no plan, so each reviewer numbers the requirements itself and
+the same id may name different requirements; the table says so. For shared
+ids, and for `requirements_gate`, which stops the flow on an unmet
+requirement, use a flow with a plan step before the group. See
+[Combined requirements](defining-flows.md#combined-requirements).
 
 ### `research`
 
@@ -286,8 +298,9 @@ review: the reviewer still reviews the build.
 
 While the setting is off, `garuda flow list` marks the flow
 `needs approvals.signoff_steps: true (off)`, and `garuda flow run gated-build`
-refuses before any session starts (`flow.signoff_disabled`). `garuda init`
-does not copy this flow into the file it proposes.
+refuses before any session starts (`flow.signoff_disabled`). Plain `garuda init`
+does not copy this flow into the file it proposes; `garuda init --flows gated-build`
+turns the setting on, with a comment, and does.
 
 ### `team-build`
 
@@ -328,6 +341,13 @@ stops with `flow.review_changes_requested`.
 The final reviewer's diff covers the `fix` step only: a read-only step cannot
 read the earlier `build` patch once the workspace has moved on. The build
 itself is reviewed by `qa` and `second-reviewer`.
+
+Garuda combines the requirements ledgers of `qa` and `second-reviewer` into
+one table (see [Combined requirements](defining-flows.md#combined-requirements)),
+which `garuda flow show` prints and the `fix` step receives as a fact. The
+`audit` group reads the plan, so both use the plan's requirement ids. The
+`audit` group cannot take `requirements_gate`: it reviews the build's patch,
+which a resumed group would refuse as stale once you change the workspace.
 
 ### `split-build-review`
 
@@ -409,8 +429,10 @@ and set `review: {by: reviewer, max_rounds: 1, independent: false}` on the
 While the setting is off, `garuda flow list` marks the flow
 `needs approvals.parallel_edits: true (off)`, and
 `garuda flow run split-build-review` refuses before any session starts
-(`flow.parallel_edits_disabled`). `garuda init` does not copy this flow into
-the file it proposes. See [Parallel editing](defining-flows.md#parallel-editing)
+(`flow.parallel_edits_disabled`). Plain `garuda init` does not copy this flow into
+the file it proposes; `garuda init --flows split-build-review` turns the setting
+on, proposes a `lead`, and places the reviewer apart from the lead and the coder.
+See [Parallel editing](defining-flows.md#parallel-editing)
 and
 [Review rounds on a parallel editing step](defining-flows.md#review-rounds-on-a-parallel-editing-step)
 for the details.
@@ -418,8 +440,8 @@ for the details.
 ### Roles for the parallel flows
 
 `dual-review` and `team-build` use `second-reviewer`, `team-build` uses `qa`,
-and `dual-review` ends with a `lead`. `garuda init` does not propose these
-roles, and `garuda flow list` shows them as undefined until you add them, for
+and `dual-review` ends with a `lead`. Plain `garuda init` does not propose these
+roles (`garuda init --flows dual-review,team-build` does), and `garuda flow list` shows them as undefined until you add them, for
 example:
 
 ```yaml
@@ -437,9 +459,9 @@ confinement, so it needs a
 [confinement image](roles.md#read-only-roles-run-in-docker)
 (`flow.parallel_reviewer_not_readonly` otherwise). In `dual-review` that
 includes `reviewer`. The `lead` step is `no-edits` and needs the image too.
-Each reviewer's findings reach the next step as text; Garuda does not yet
-combine their per-requirement verdicts
-([#1174](https://github.com/Darshan2104/Garuda-openagent/issues/1174)).
+Each reviewer's findings reach the next step as fenced text, and Garuda adds
+the [combined requirements table](defining-flows.md#combined-requirements) it
+built from their ledgers as a fact.
 
 ## The starters
 

@@ -363,7 +363,9 @@ command to try for every feature, see the
     ---
 
     Finds the harnesses on your `PATH` and proposes a `garuda.yaml` with
-    `scout`, `planner`, `coder` and `reviewer` roles.
+    `scout`, `planner`, `coder` and `reviewer` roles. `--flows NAME,...` (or
+    `all`) adds every role and opt-in setting those packaged flows need, with
+    independent reviewers where possible.
 
     [:octicons-arrow-right-24: Set up roles](../workflows/roles.md#set-up-roles-with-garuda-init)
 
@@ -423,15 +425,6 @@ These are known gaps. Each one is an open issue.
   `research` run works from a terminal on Linux with
   `approvals.owned_delegate: true`.
   [#1172](https://github.com/Darshan2104/Garuda-openagent/issues/1172)
-- **`garuda init` for every packaged flow.** It proposes only `scout`,
-  `planner`, `coder` and `reviewer`, and no opt-in settings, so `research`,
-  `dual-review`, `team-build`, `gated-build` and `split-build-review` need
-  roles or settings you add yourself.
-  [#1173](https://github.com/Darshan2104/Garuda-openagent/issues/1173)
-- **Combined requirement verdicts across parallel reviewers.** In
-  `dual-review` and `team-build` each reviewer's findings reach the next step
-  as text; Garuda does not combine their per-requirement verdicts.
-  [#1174](https://github.com/Darshan2104/Garuda-openagent/issues/1174)
 
 Parallel groups (`dual-review`, `team-build`) also cannot run in a checked
 flow or from the dashboard (`flow.parallel_verification_unavailable`).

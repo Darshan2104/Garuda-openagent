@@ -378,8 +378,11 @@ async def test_a_dashboard_crash_whose_tree_cannot_be_proved_gone_stays_quaranti
         before_kill=holder)
     # A descendant that left the worker tree still carries the dead dashboard's lineage.
     survivor = subprocess.Popen(
-        [sys.executable, "-c", "import time; time.sleep(120)"], start_new_session=True,
+        [sys.executable, "-c", "import time; print(flush=True); time.sleep(120)"],
+        start_new_session=True, stdout=subprocess.PIPE,
         env=dict(os.environ, **{LINEAGE_ENV: lineage_token(lease.pid, lease.identity)}))
+    with survivor.stdout:  # wait until it runs its own image, not mid-exec (#1176)
+        survivor.stdout.readline()
     ctx = _restarted(sessions, workspace)
     try:
         body = _resume_body(flow_id)
