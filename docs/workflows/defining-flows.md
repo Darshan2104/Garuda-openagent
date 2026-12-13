@@ -88,6 +88,7 @@ run as a [checked flow](checked-flows.md), because it has a parallel group and
 | `retries` | 0 to 10 extra attempts on failure ([Retries](#retries)) |
 | `on_result` | The step to run next for a result Garuda measured ([Branch on a step result](#branch-on-a-step-result)) |
 | `max_hops` | 1 to 10: how many times this step's routes may be taken ([Branch on a step result](#branch-on-a-step-result)) |
+| `requirements_gate` | A parallel group only. `true` stops the flow when the group's combined requirements table has an unmet requirement; off by default ([Combined requirements](#combined-requirements)) |
 | `limits`, `long_run` | Deadlines, silence watchdog and a multi-turn loop ([Long-running steps](long-running-steps.md)) |
 
 A flow has 1 to 32 steps and may also set `description`, `isolation`, and
@@ -282,6 +283,73 @@ receives every member's artifact, each labelled with its member
 (`from="audit:security"`). A group cannot be reviewed, retried, `no-edits`,
 `long_run` or given a `prompt`. A checked flow refuses a group
 (`flow.parallel_verification_unavailable`), and so does a dashboard start.
+
+### Combined requirements
+
+Each member of a group with a `review` or `findings` output writes a
+requirements ledger: a `review` block as in [Review loops](#review-loops), and a
+`findings` block starts with one:
+
+```text
+requirements:
+- R1 met: the endpoint exists; curl returns 200
+- R2 unmet: errors are logged; nothing is logged on a 500
+findings:
+- [major] R2: the 500 handler swallows the error
+```
+
+After the group, Garuda reads each member's stored artifact and builds one
+table itself; no agent writes it. It has one row per requirement id any member
+listed, the status each member gave it, and a combined status by the strictest
+rule: `unmet` over `unverified` over `met`. A requirement a member did not
+list is `missing` for that member and counts as `unverified`. The table is
+kept in the group's receipt with the digest of every artifact it was read from
+and its own digest. `garuda flow show` prints it under the group:
+
+```text
+  reviews (attempt 1): done; outputs: findings, findings; 4.2s
+    requirements (combined from 2 reviewers' ledgers, strictest wins): 1 met, 1 unmet, 1 unverified
+      R1  met         reviewer met, second-reviewer met
+      R2  unmet       reviewer unmet, second-reviewer met  (disagree)
+      R3  unverified  reviewer met, second-reviewer missing  (disagree)
+```
+
+`garuda flow show --json` and `garuda flow export` carry it as the attempt's
+`requirements` (`reviewers`, `sources`, `rows`, `counts`, `digest`, `verified`
+and `gate`), and the dashboard draws it under the attempt. A later step that
+reads the group's `findings` or `review` (the `lead` of `dual-review`) gets the
+table as a `[garuda]` fact after the fenced artifacts: requirement ids,
+statuses and role names only, never the ledgers' text. A table that does not
+match its digest or its group's artifacts refuses that step
+(`flow.input_forged`). A group whose members wrote no ledger has no table, and
+nothing about it changes.
+
+**The gate.** `requirements_gate: true` on the group stops the flow right after
+it when a combined requirement is `unmet`, with `flow.requirements_unmet`; the
+message names each unmet requirement and every member's status. The stopped
+attempt keeps its table and its gate result (`passed` or `stopped`). Fix the
+workspace, then `garuda flow resume FLOW` runs the group again on a new
+snapshot; the next step only ever reads the new attempt's artifacts. A missing
+or `unverified` requirement does not stop the flow, and neither does a group
+without a ledger. The gate is off unless set:
+
+```yaml
+flows:
+  dual-review:   # a copy of the packaged flow, gated
+    steps:
+      - {id: reviews, parallel: [reviewer, second-reviewer], outputs: [findings],
+         requirements_gate: true}
+      - {id: merge, role: lead, write_policy: no-edits, inputs: [findings], outputs: [summary]}
+```
+
+The gate is a key of the group, not of `review`, because `review` names the
+flow's last step reviewing a step, and a group cannot be reviewed. It is
+refused when the configuration loads (`config.invalid`) on a step that is not a
+parallel group, on a group without a `review` or `findings` output, and on a
+group that reads a `patch`, `review` or `findings` from an earlier step:
+after you fix the workspace, a resumed group would refuse that input as stale
+(`flow.input_stale`). So `team-build`'s `audit` group, which reviews the
+build's patch, cannot be gated; its fix step receives the table instead.
 
 ## Delegate steps
 

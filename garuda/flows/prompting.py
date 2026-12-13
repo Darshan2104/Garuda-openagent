@@ -108,7 +108,8 @@ class Packet:
 
 @dataclass(frozen=True)
 class Attached:
-    """What Garuda adds to one ``patch`` input (#820).
+    """What Garuda adds to one ``patch`` input (#820), or to a parallel group's
+    ``review`` or ``findings`` input (#1174).
 
     ``moved_on``: the workspace changed after the patch was produced.
     ``diff``: the producing step's diff as :func:`diff_body` renders it; None
@@ -117,6 +118,9 @@ class Attached:
 
     moved_on: bool = False
     diff: str | None = None
+    #: A parallel group's combined requirements table (#1174), as Garuda's fact
+    #: (:func:`garuda.flows.requirements.fact`); shown once after the inputs.
+    requirements: str | None = None
 
 
 _FILE_STATUS = {"binary": "binary, no excerpt",
@@ -270,6 +274,17 @@ def render_follow_feedback(text: str, marker: str | None = None) -> str:
             + fence("pull-request-feedback", {}, text, marker))
 
 
+def _add_requirements(add, inputs, attached: dict) -> None:
+    """Each combined requirements table the inputs carry (#1174), once, after them:
+    Garuda's fact, outside every fence."""
+    shown: list[str] = []
+    for ref, _ in inputs:
+        fact = attached.get(ref.path, Attached()).requirements
+        if fact is not None and fact not in shown:
+            shown.append(fact)
+            add(("requirements",), "", fact)
+
+
 def _bodies(inputs, extra, attached=None) -> list[str]:
     bodies = [content for _, content in inputs]
     bodies += [a.diff for a in (attached or {}).values() if a.diff is not None]
@@ -302,7 +317,8 @@ def assemble(*, task: str, flow: str, step: dict, role: str, inputs, read_only: 
     ``preamble`` (Garuda's role and fence lines), ``step_prompt`` (the step's
     configured ``prompt`` with its ``[garuda]`` line, #980; also its
     ``digest``), ``input``,
-    ``diff``, ``output_instructions``, ``findings`` (or the ``brief`` that carries them),
+    ``diff``, ``requirements`` (a parallel group's combined table, #1174),
+    ``output_instructions``, ``findings`` (or the ``brief`` that carries them),
     ``packet``, ``signoff_note``, ``follow_feedback`` or ``note``. Their
     ``chars`` add up to the prompt's length; a joining newline counts with the
     part after it.
@@ -362,7 +378,8 @@ def assemble(*, task: str, flow: str, step: dict, role: str, inputs, read_only: 
                 add(("diff", None, ref.producer_step, position), "",
                     render_diff(ref.producer_step, added.diff, marker,
                                 moved_on=added.moved_on))
-        rules = art.instructions(step.get("outputs", []))
+        _add_requirements(add, inputs, attached)
+        rules = art.instructions(step.get("outputs", []), ledger="parallel" in step)
         if rules:
             add(("output_instructions",), "", rules)
     if isinstance(extra, Findings):
@@ -664,6 +681,7 @@ def assemble_lead(*, task: str, flow: str, step: dict, role: str, inputs, turn: 
             diffed.add(ref.producer_step)
             add(("diff", None, ref.producer_step, position), "",
                 render_diff(ref.producer_step, added.diff, marker, moved_on=added.moved_on))
+    _add_requirements(add, inputs, attached)
     add(("lead_rules",), "", EDIT_LEAD_RULES if edit else LEAD_RULES)
     if plan:
         add(("lead_plan",), "", f"[garuda] Your plan from an earlier turn. {FENCE_RULE}",

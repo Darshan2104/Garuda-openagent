@@ -1488,19 +1488,25 @@ class FlowRunner:
     async def _attachments(self, inputs, done: list[dict], *,
                            reviewed: str | None = None) -> dict[str, prompting.Attached]:
         """Garuda's own diff of each ``patch`` input's producer, and whether the
-        workspace moved on since it was produced, by ``ref.path`` (#820).
+        workspace moved on since it was produced, by ``ref.path`` (#820); and the
+        combined requirements table of a parallel group whose ``review`` or
+        ``findings`` is an input (#1174).
 
         The diff is the review packet's evidence for that step: every path
         changed since its first attempt's baseline, in bounded, redacted
         excerpts. ``reviewed``: the step is the terminal reviewer of that step,
         whose review packet already carries its diff, so none is added for it.
         """
-        if self.launch_kind == "run" or not any(ref.type == "patch" for ref, _ in inputs):
+        if self.launch_kind == "run":
             return {}
+        # A parallel group's combined requirements table, as a fact (#1174).
+        attached = self._requirement_facts(inputs, done)
+        if not any(ref.type == "patch" for ref, _ in inputs):
+            return attached
         from garuda.workspace.evidence import changed_since_baseline, review_diff_evidence
 
         version = await self._version_for_flow()
-        attached, diffs = {}, {}
+        diffs: dict = {}
         for ref, _ in inputs:
             if ref.type != "patch":
                 continue
@@ -2704,6 +2710,9 @@ class FlowRunner:
                 f"group {step['id']} did not complete ({'; '.join(failed_members)})",
                 shared) or stop
         if stop is None:
+            # The members' ledgers, combined by Garuda, and the opt-in gate (#1174).
+            stop = self._group_requirements(step, receipt, version)
+        if stop is None:
             receipt["outputs"] = [o for m in receipt["members"] for o in m["outputs"]]
         receipt["workspace_version_after"] = await self._version_for_flow()
         if separated:
@@ -2728,6 +2737,79 @@ class FlowRunner:
         if stop is not None:
             raise stop
         return receipt
+
+    def _group_requirements(self, step: dict, receipt: dict,
+                            version: str | None) -> FlowStopped | None:
+        """The group's combined requirements table into ``receipt`` (#1174), and the
+        stop of its ``requirements_gate`` when one is on and a requirement is unmet.
+
+        Read from each member's stored (redacted) ``review`` or ``findings``
+        artifact (:mod:`garuda.flows.requirements`); a group whose members wrote no
+        ledger gets no table and its receipt is unchanged.
+        """
+        from garuda.flows import requirements as rq
+
+        kinds = [kind for kind in rq.LEDGER_TYPES if kind in step.get("outputs", [])]
+        if not kinds:
+            return None
+        members = []
+        for member in receipt["members"]:
+            source, entries = None, None
+            for kind in kinds:
+                ref = next((o for o in member["outputs"] if o.get("type") == kind), None)
+                if ref is None:
+                    continue
+                source = source or ref
+                try:
+                    text = art.load(self.dir, art.ArtifactRef.from_dict(ref),
+                                    workspace_version=version)
+                except art.ArtifactError:
+                    continue  # the next step's input check says why
+                found = rq.ledger(text, kind)
+                if found is not None:
+                    source, entries = ref, found
+                    break
+            members.append((member["role"], source, entries))
+        table = rq.combine(members)
+        if table is None:
+            return None
+        receipt["requirements"] = table
+        if not step.get("requirements_gate"):
+            return None
+        receipt["requirements_gate"] = "stopped" if rq.unmet(table) else "passed"
+        if receipt["requirements_gate"] == "passed":
+            return None
+        return FlowStopped(rq.GATE_STOP, rq.gate_message(step["id"], table, self.flow_session),
+                           step=step["id"])
+
+    def _requirement_facts(self, inputs, done: list[dict]) -> dict[str, prompting.Attached]:
+        """The combined requirements table (#1174) of each parallel group whose
+        ``review`` or ``findings`` the step reads, as a ``[garuda]`` fact, by ``ref.path``.
+
+        The table must match its digest and name only artifacts its group's
+        receipt recorded, or the step refuses (``flow.input_forged``).
+        """
+        from garuda.flows import requirements as rq
+
+        out: dict[str, prompting.Attached] = {}
+        for ref, _ in inputs:
+            if ref.type not in rq.LEDGER_TYPES:
+                continue
+            group = next((r for r in done if isinstance(r.get("requirements"), dict)
+                          and any(o.get("path") == ref.path and o.get("digest") == ref.digest
+                                  for o in r.get("outputs") or [])), None)
+            if group is None:
+                continue
+            table = group["requirements"]
+            recorded = {o.get("digest") for o in group.get("outputs") or []}
+            if not rq.verify(table) or any(
+                    s.get("digest") not in recorded for s in table.get("sources") or []
+                    if s.get("digest") is not None):
+                raise FlowStopped("flow.input_forged",
+                                  f"the requirements table of step {group['step']} does not "
+                                  "match its digest or its reviewers' artifacts")
+            out[ref.path] = prompting.Attached(requirements=rq.fact(group["step"], table))
+        return out
 
     def _independence(self, step: dict, terminal: dict, done: list[dict], spec: dict,
                       reviewed_plan, reviewer_receipt: dict) -> dict:

@@ -112,6 +112,14 @@ PATCH_REPORT = ("Also list each requirement (the plan's R1, R2, ... or your own 
                 "edit, and say how you resolved each uncertainty and where you departed from "
                 "the plan. When answering review findings, fix each one's cause wherever it "
                 "occurs, then re-run every check, not only the one named.")
+#: What a parallel group member's ``findings`` block starts with (#1174): the
+#: same requirements ledger a ``review`` carries, which Garuda combines across
+#: the group (:mod:`garuda.flows.requirements`).
+FINDINGS_LEDGER = ("Start the findings block with `requirements:` and one line per requirement "
+                   "the task states, as `- R1 met|unmet|unverified: the requirement; your "
+                   "evidence`, then your findings. Take the requirements from the task text "
+                   "yourself and check each against the workspace; one you could not check is "
+                   "unverified, not met. Garuda combines every reviewer's ledger into one table.")
 #: An opening (group 1: its attributes) or closing envelope tag.
 _TAG = re.compile(r"<garuda-artifact(\s[^<>]*)?>|</garuda-artifact\s*>")
 _TYPE = re.compile(r'\btype\s*=\s*"([a-z]+)"')
@@ -185,7 +193,9 @@ def extract(output: str, *, types: tuple[str, ...] = ARTIFACTS) -> dict[str, str
     return found
 
 
-def instructions(outputs: list[str]) -> str:
+def instructions(outputs: list[str], *, ledger: bool = False) -> str:
+    """The output instructions for ``outputs``; ``ledger``: a parallel group
+    member's, whose ``findings`` start with a requirements ledger (#1174)."""
     if not outputs:
         return ""
     lines = ["End your answer with one block per output, exactly like this:"]
@@ -204,6 +214,8 @@ def instructions(outputs: list[str]) -> str:
 
         # One format is offered (#821); parse() still accepts the structured one.
         lines.append(FORMAT)
+    elif ledger and "findings" in outputs:
+        lines.append(FINDINGS_LEDGER)
     return "\n".join(lines)
 
 

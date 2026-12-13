@@ -684,8 +684,41 @@ function attemptHtml(attempt, flowPause, link, replacedBy, ranAs) {
     ((attempt.outputs || []).length ? '<div class="stat-sub">out: ' + attempt.outputs.map(function (r) { return esc(artifactText(r)); }).join(", ") + "</div>" : "") +
     (attempt.kind === "delegate" ? delegateAttemptHtml(attempt) :
       ((attempt.members || []).length ? '<div class="stat-sub">reviewers: ' + attempt.members.map(function (m) { return esc(m.role) + (m.success ? " ✓" : " ✗") + (m.readonly_tier === "separated" ? " (separated)" : ""); }).join(", ") + "</div>" : "")) +
+    requirementsHtml(attempt.requirements) +
     "</li>"
   );
+}
+
+/* A parallel group's combined requirements table (#1174), as Garuda built it from the
+ * reviewers' ledgers: each requirement, each reviewer's status and the strictest one.
+ * Nothing when the group has none. Every value is escaped: the records are data. */
+var REQUIREMENT_CLASS = { met: "chip-on", unverified: "chip-off", missing: "chip-off" };
+
+function requirementClass(status) {
+  return Object.prototype.hasOwnProperty.call(REQUIREMENT_CLASS, status) ? REQUIREMENT_CLASS[status] : "chip-bad";
+}
+
+function requirementsHtml(table) {
+  if (!table || !Array.isArray(table.rows)) return "";
+  if (table.verified === false) {
+    return '<div class="stat-sub requirements">requirements: the recorded table does not match its digest; not shown</div>';
+  }
+  var counts = table.counts || {};
+  var reviewers = Array.isArray(table.reviewers) ? table.reviewers : [];
+  var head = '<div class="stat-sub requirements">requirements (strictest wins): ' +
+    esc(counts.met || 0) + " met, " + esc(counts.unmet || 0) + " unmet, " + esc(counts.unverified || 0) + " unverified" +
+    (table.gate ? " " + chip("gate", table.gate, table.gate === "passed" ? "chip-on" : "chip-bad") : "") + "</div>";
+  if (!table.rows.length) return head;
+  var rows = table.rows.map(function (row) {
+    var statuses = row.statuses || {};
+    return '<tr data-requirement="' + esc(row.id) + '"' + (row.agree ? "" : ' data-disagree="true"') + "><td>" + esc(row.id) + "</td><td>" +
+      chip("combined", row.combined, requirementClass(row.combined)) + "</td>" +
+      reviewers.map(function (role) { return "<td>" + esc(statuses[role] || "missing") + "</td>"; }).join("") +
+      "<td>" + (row.agree ? "" : "disagree") + "</td></tr>";
+  }).join("");
+  return head + '<table class="requirements-table"><thead><tr><th>id</th><th>combined</th>' +
+    reviewers.map(function (role) { return "<th>" + esc(role) + "</th>"; }).join("") +
+    "<th></th></tr></thead><tbody>" + rows + "</tbody></table>";
 }
 
 /* A delegate step's attempt (#1001), as its receipt recorded it: the lead and worker roles,

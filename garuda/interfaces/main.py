@@ -2554,6 +2554,10 @@ def run_flow(args) -> int:
 
                 for line in round_lines(receipt):
                     print(f"    {line}")
+            from garuda.flows.requirements import show_lines as requirement_lines
+
+            for line in requirement_lines(receipt):
+                print(f"    {line}")  # a parallel group's combined table (#1174)
             if (measured := measure.line(receipt)) is not None:
                 print(f"    {measured}")
             for line in consult_view.step_exposure_lines(store, receipt):
