@@ -50,8 +50,8 @@ the flow into your `garuda.yaml` and adjust it, as
 [Your first flow](first-flow.md) does. A flow of the same name in your file
 replaces the packaged one.
 
-`research` uses the roles `lead`, `researcher` and `citer`, which `garuda init`
-does not propose: define them as `claude` roles with `permissions: smart`
+`research` uses the roles `lead`, `researcher` and `citer`, which plain `garuda init`
+does not propose: run `garuda init --flows research`, or define them as `claude` roles with `permissions: smart`
 ([research-flow example](examples.md#research-flow)). It needs no confinement
 image: its one delegate step runs every session on the host, in an empty scratch
 directory under a guardrail (requests denied except a researcher's public web
@@ -62,8 +62,8 @@ confinement. Run it from a terminal with `garuda flow run research`, without
 ### Parallel review flows
 
 `dual-review` and `team-build` also use `second-reviewer`, and `team-build`
-uses `qa`; `dual-review` ends with a `lead`. `garuda init` does not propose
-these roles, and `garuda flow list` shows them as undefined until you add them,
+uses `qa`; `dual-review` ends with a `lead`. Plain `garuda init` does not propose
+these roles (`garuda init --flows dual-review,team-build` does), and `garuda flow list` shows them as undefined until you add them,
 for example:
 
 ```yaml
@@ -126,8 +126,9 @@ a review: the reviewer still reviews the build.
 
 While the setting is off, `garuda flow list` marks the flow
 `needs approvals.signoff_steps: true (off)`, and `garuda flow run gated-build`
-refuses before any session starts (`flow.signoff_disabled`). `garuda init`
-does not copy this flow into the file it proposes. Run it from a terminal: a
+refuses before any session starts (`flow.signoff_disabled`). Plain `garuda init`
+does not copy this flow into the file it proposes; `garuda init --flows gated-build`
+turns the setting on, with a comment, and does. Run it from a terminal: a
 dashboard start refuses a flow with a sign-off step (`flow.signoff_unsupported`).
 
 ### Split build and review
@@ -155,8 +156,9 @@ two turns, so a run costs more than one coder doing the whole task: one round
 of the build step can start up to seven sessions.
 
 Parallel editing is off by default. Turn it on in your user
-`~/.agent/garuda.yaml`, and define a `lead` role, which `garuda init` does not
-propose. The lead and the coder must not be read-only:
+`~/.agent/garuda.yaml`, and define a `lead` role, which plain `garuda init` does not
+propose (`garuda init --flows split-build-review` proposes both, and a reviewer
+independent of the lead and the coder). The lead and the coder must not be read-only:
 
 ```yaml
 approvals:
@@ -200,8 +202,8 @@ packaged flows.
 While the setting is off, `garuda flow list` marks the flow
 `needs approvals.parallel_edits: true (off)`, and
 `garuda flow run split-build-review` refuses before any session starts
-(`flow.parallel_edits_disabled`). `garuda init` does not copy this flow into
-the file it proposes. It runs from the CLI only: a checked run (`--check`) and
+(`flow.parallel_edits_disabled`). Plain `garuda init` does not copy this flow into
+the file it proposes; `garuda init --flows split-build-review` does. It runs from the CLI only: a checked run (`--check`) and
 a dashboard start refuse a delegate step
 (`flow.delegate_verification_unavailable`).
 
