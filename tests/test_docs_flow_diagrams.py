@@ -27,7 +27,7 @@ def _sections() -> dict[str, str]:
     text = STARTERS.read_text()
     parts = re.split(r"^### `([a-z0-9-]+)`\n", text, flags=re.MULTILINE)
     return {name: re.split(r"^##+ ", body, maxsplit=1, flags=re.MULTILINE)[0]
-            for name, body in zip(parts[1::2], parts[2::2])}
+            for name, body in zip(parts[1::2], parts[2::2], strict=True)}
 
 
 def _diagram(name: str) -> str:
