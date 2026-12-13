@@ -38,8 +38,11 @@ OWNER = '''
         capacity.quarantine(held)
     orphan = None
     if mode == "orphan":
-        orphan = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"],
-                                  stdin=subprocess.DEVNULL, start_new_session=True).pid
+        orphan = subprocess.Popen(
+            [sys.executable, "-c", "import time; print(flush=True); time.sleep(120)"],
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, start_new_session=True)
+        orphan.stdout.readline()  # it runs its own image now, not one mid-exec (#1176)
+        orphan = orphan.pid
     if mode == "thread-leader":
         orphan = subprocess.Popen([sys.executable, "-c", THREAD_LEADER],
                                   stdin=subprocess.DEVNULL, start_new_session=True).pid
@@ -242,13 +245,38 @@ def test_lineage_is_inherited_by_children_launched_after_ownership(tmp_path):
     assert token in os.environ[LINEAGE_ENV].split()
     # ACP children get a minimal environment, which still carries the lineage.
     assert token in child_environment()[LINEAGE_ENV].split()
-    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    child = subprocess.Popen([sys.executable, "-c", "import time; print(flush=True); time.sleep(60)"],
+                             stdout=subprocess.PIPE)
     try:
+        # Popen can return while the child is still inside execve, when /proc
+        # shows this process's start-time environment instead of its own (#1176).
+        with child.stdout:
+            assert child.stdout.readline() == b"\n", "the child never started"
         assert child.pid in surviving_descendants(
             {"pid": me.pid, "identity": _process_identity(me.pid)})
     finally:
         child.kill()
         child.wait()
+
+
+def test_an_environment_read_mid_exec_is_retried_until_it_is_laid_out(monkeypatch):
+    """Mid-execve /proc/<pid>/environ reads empty; a live descendant is not dropped (#1176)."""
+    import io
+
+    from garuda.runtime import ownership
+
+    reads = [b"", b"", b"HOME=/x\0GARUDA_OWNER_LINEAGE=abc\0"]
+    monkeypatch.setattr(ownership, "open", lambda *a, **k: io.BytesIO(reads.pop(0)), raising=False)
+    running = ["comm", "R", "1", *["0"] * 18]
+    assert ownership._start_environ(42, lambda pid: running).endswith(b"abc\0")
+    assert reads == []
+
+    # Nothing to wait for: a kernel thread or an exited process has no environment.
+    kthread = ["comm", "S", "2", "0", "0", "0", "0", str(0x00200000), *["0"] * 13]
+    for stat in (lambda pid: kthread, lambda pid: None):
+        reads[:] = [b"", b"never read"]
+        assert ownership._start_environ(42, stat) == b""
+        assert reads == [b"never read"]
 
 
 def test_an_unreadable_process_is_ruled_out_only_through_an_older_ancestor():

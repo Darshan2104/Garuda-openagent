@@ -227,7 +227,17 @@ def _attempt(receipt: dict) -> dict:
         # A check step's attempt (#1138): its measured result, exit code and command.
         **({"check": receipt["check"]} if receipt.get("kind") == "check"
            and isinstance(receipt.get("check"), dict) else {}),
+        # A parallel group's combined requirements table (#1174); only when one was built.
+        **_requirements(receipt),
     }
+
+
+def _requirements(receipt: dict) -> dict:
+    if not isinstance(receipt.get("requirements"), dict) and not receipt.get("requirements_gate"):
+        return {}
+    from garuda.flows.requirements import attempt_view
+
+    return {"requirements": attempt_view(receipt)}
 
 
 def _delegate_attempt(receipt: dict) -> dict:
