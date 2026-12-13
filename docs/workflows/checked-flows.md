@@ -169,6 +169,43 @@ dashboard operation that started or resumed it, and the combine writes only into
 the folder the dashboard admitted
 ([Flows in the dashboard](../guides/web-dashboard.md#flows)).
 
+### Lock each copy to its session
+
+By default each lead and coder session of an editing step works in its own
+copy, but nothing stops a running session from writing elsewhere, such as into
+another coder's copy or the step's progress records. On Linux you can lock each
+session to its own copy:
+
+```yaml
+approvals:
+  owned_delegate: true
+  parallel_edits: true
+  confined_copies: true
+```
+
+Each session's harness then runs under a Linux Landlock rule set (no root
+needed) that allows writes only in its own copy, its own temporary directory
+(its `TMPDIR`), its harness's own state directory (`~/.claude` and
+`~/.cache/claude-cli-nodejs` for Claude Code, `~/.codex` for Codex) and
+`/dev/null`. It can still read everything. As soon as a session's processes are
+proved gone, Garuda makes its copy read-only and records a digest of it; the
+combine checks every digest again and refuses a copy that changed
+(`combine.copy_changed`, nothing applied). Each progress record carries a link
+of a digest chain whose last link the step's receipt holds: a resume reuses
+finished work only from records that prove, and otherwise runs the step again
+from the start.
+
+What changes for the sessions: a write outside those places fails with
+"Permission denied". Claude Code then skips saving `~/.claude.json` (it saves
+it through a file next to it in your home folder) and carries on. Another
+harness gets only its copy and temporary directory.
+
+On macOS, a kernel without Landlock, or when a harness's state directory holds
+Garuda's sessions folder or your workspace, the flow is refused before
+anything starts with `flow.copy_confinement_unavailable`, never run unlocked.
+Turn the setting off to run it as before. A flow run from a terminal without
+`--check` is not affected.
+
 ## Review approval is bound to the candidate
 
 A reviewer's approval is bound to the build attempt it reviewed, that
@@ -206,6 +243,7 @@ records were proved (`committed`, `uncommitted`, `not_started`, `none` or
 | `flow.parallel_verification_unavailable` | The flow has a parallel group |
 | `flow.retries_unsupported` | A step sets `retries`; the checked flow accounts for every attempt itself |
 | `flow.delegate_verification_unavailable` | The flow has a delegate step and `approvals.owned_delegate` is off ([Delegate steps](#delegate-steps-in-a-checked-flow)) |
+| `flow.copy_confinement_unavailable` | `approvals.confined_copies` is on and this host cannot lock each session to its copy ([Lock each copy](#lock-each-copy-to-its-session)) |
 | `flow.branching_unsupported` | A step uses `on_result`, or the flow has a [check step](defining-flows.md#check-steps-run-a-command-and-branch-on-pass-or-fail). A check step is not verification: it never sets the verdict and never satisfies these checks |
 | `flow.step_backstop` (quarantine) | A step ran past one hour without `limits.deadline_min` ([Step limits](long-running-steps.md#step-limits)) |
 

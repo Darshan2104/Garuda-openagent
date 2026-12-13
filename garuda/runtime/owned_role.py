@@ -183,6 +183,9 @@ def _prepare_owned_step(launch, *, timeout) -> OwnedRoleRequest:
             payload["operation_id"] = launch.operation_id
         if launch.approve_kinds:
             payload["approve_kinds"] = list(launch.approve_kinds)
+        if getattr(launch, "confine", None) is not None:
+            # Locked to its own copy (#1183): its harness runs under this ruleset.
+            payload["confine"] = launch.confine
     if launch.worktree_plan is not None:
         from garuda.interfaces.session_service import plan_meta
 
@@ -235,6 +238,8 @@ async def execute_owned_role(request: OwnedRoleRequest, capability, *, approval=
                 and payload.get("native", {}).get("config", {}).get("permission_mode") == "readonly")
     flow = payload["flow"]
     session_workspace = _delegate_scratch(payload, request) if payload.get("delegate_session") else None
+    if "confine" in payload:
+        _check_confinement(payload["confine"], session_workspace)
     control = RoleControl(capability, capability.workspace if session_workspace else request.workspace,
                           request.capacity_key, approval=approval,
                           capacity_policy=request.capacity_policy, readonly=readonly,
@@ -444,6 +449,17 @@ def _delegate_scratch(payload, request) -> str:
         raise ValueError("an owned delegate session runs only in its own scratch directory "
                          "inside its flow's private directory")
     return str(scratch)
+
+
+def _check_confinement(spec, session_workspace) -> None:
+    """A confined session (#1183) is an editing session whose ruleset allows its own
+    holder (``<flow>/copies/<name>``, the parent of its copy) first; else ValueError."""
+    from garuda.runtime import copy_confinement
+
+    work = Path(session_workspace) if session_workspace else None
+    if (work is None or work.name != "work" or work.parent.parent.name != "copies"
+            or not copy_confinement.valid_spec(spec, str(work.parent))):
+        raise ValueError("an owned delegate session's confinement does not name its own copy")
 
 
 def _delegate_copy(flow_root: Path, scratch: Path, step: str, label: str, attempt: int):

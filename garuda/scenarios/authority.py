@@ -280,11 +280,21 @@ def flow_authority(plan, context, *, max_permission: str, server_epoch: str,
                  # An admitted editing delegate step (#1172 part 4) also binds
                  # approvals.parallel_edits, which it needs as from a terminal.
                  **({"parallel_edits": True} if delegated and any(
+                     (s.get("delegate") or {}).get("mode") == "edit" for s in steps) else {}),
+                 # ... and approvals.confined_copies when it is on (#1183): turning it
+                 # off after a preview changes the digest, so the start refuses.
+                 **({"confined_copies": True} if delegated and _confined(context) and any(
                      (s.get("delegate") or {}).get("mode") == "edit" for s in steps) else {})},
         "capabilities": _capabilities(backend_available, approval_available),
     }
     return {"digest": digest(envelope), "can_start": not blockers,
             "envelope": envelope, "diagnostics": blockers}
+
+
+def _confined(context) -> bool:
+    from garuda.config.garuda_yaml import confined_copies_enabled
+
+    return confined_copies_enabled(getattr(getattr(context, "resolved", None), "config", None))
 
 
 def _delegate_scope(plan, context, step: dict, index: int, roles: dict, steps: list, *,
@@ -327,6 +337,23 @@ def _delegate_scope(plan, context, step: dict, index: int, roles: dict, steps: l
               "Set approvals.parallel_edits: true in your user garuda.yaml, as for "
               f"`garuda flow run {plan.target}`.")
         return False
+    if edit and _confined(context):
+        # Each session locked to its own copy (#1183): the engine's own refusal when
+        # this host cannot confine one.
+        from garuda.core.sessions import SessionStore
+        from garuda.runtime import copy_confinement
+
+        reason = copy_confinement.unavailable_reason()
+        if reason is None:
+            reason = copy_confinement.state_conflict(sorted(copy_confinement.HARNESS_STATE),
+                                                     [SessionStore().root, plan.workspace])
+        if reason is not None:
+            block(copy_confinement.UNAVAILABLE,
+                  f"Step {step.get('id')} is a delegate step with mode: edit: "
+                  f"{copy_confinement.refusal_message(reason)}.",
+                  "Run the dashboard on a Linux host with Landlock, or set "
+                  "approvals.confined_copies: false in your user garuda.yaml.")
+            return False
     mode = "edit" if edit else "research"
     spec = step["delegate"]
     parts = [("lead", spec.get("lead")), ("worker", spec.get("worker"))]

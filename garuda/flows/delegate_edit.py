@@ -101,12 +101,22 @@ operation's admitted workspace only: its identity is checked last before
 settles as ``flow.interrupted`` (nothing combined) for its owned resume, which
 reuses the done workers; one during the combine is never replayed.
 
-**Separation, not confinement.** A worker's session runs on the host with its
-role's permissions and can write anywhere the user can, including another copy
-(whose name it can find by listing ``<flow>/copies`` or reading the progress
+**Separation, not confinement, by default.** A worker's session runs on the host
+with its role's permissions and can write anywhere the user can, including another
+copy (whose name it can find by listing ``<flow>/copies`` or reading the progress
 file) and Garuda's records. Garuda detects writes to the flow workspace (step 5)
 and to the base repository (:func:`garuda.flows.combine.verify_base`), not
 elsewhere.
+
+**Locked copies (#1183).** With ``approvals.confined_copies: true`` an owned
+attempt's sessions each run their harness under a Landlock ruleset
+(:mod:`garuda.runtime.copy_confinement`) that allows writes only in their own
+holder (copy and ``TMPDIR``), their harness's state directories and
+``/dev/null``. A closed session's copy is frozen read-only; a worker's digest is
+taken before its capture and checked again before the combine
+(``combine.copy_changed``). Progress records carry a digest chain whose last link
+the receipt holds, a resume reuses only records that prove, and a closure's copy
+is Garuda's own record in memory, never the progress file.
 """
 
 from __future__ import annotations
@@ -118,6 +128,7 @@ import os
 import re
 import secrets
 import shutil
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -135,6 +146,7 @@ from garuda.flows.delegate import (
     progress_path,
     read_progress,
 )
+from garuda.runtime import copy_confinement
 
 DISABLED_STOP = "flow.parallel_edits_disabled"
 WORKSPACE_STOP = "flow.delegate_workspace_unsupported"
@@ -206,8 +218,12 @@ def _round_candidates(review_round: dict | None, round_number: int) -> dict[int,
 
 
 def _remove(path: Path) -> None:
-    """Delete a repository Garuda made (whatever a session left in it); never raises."""
+    """Delete a repository Garuda made (whatever a session left in it); never raises.
+    A copy frozen read-only (#1183) is made writable for its owner first."""
     shutil.rmtree(path, ignore_errors=True)
+    if os.path.lexists(path):
+        copy_confinement.thaw(path)
+        shutil.rmtree(path, ignore_errors=True)
 
 
 def _write_new(path: Path, data: bytes) -> None:
@@ -249,6 +265,18 @@ class _EditDelegate(_Delegate):
         #: reviewer's findings with the round brief for the lead (#1136).
         self.review_round = 1
         self.findings = None
+        #: Each session locked to its own copy (``approvals.confined_copies``, #1183):
+        #: set only for an owned attempt the engine's gate admitted.
+        self.confined = self.owned and bool(getattr(runner, "confined_copies", False))
+        #: The progress chain's last link (#1183): each record Garuda writes carries the
+        #: next one and the receipt the last, so a resume trusts only Garuda's records.
+        self.seal = (copy_confinement.seal_origin(runner.flow_session, step["id"], attempt)
+                     if self.confined else None)
+        self._seal_lock = threading.Lock()
+        #: Labels whose copy was frozen read-only after their closure was proved, and
+        #: each captured worker's frozen copy with its digest, by task id (#1183).
+        self.frozen_labels: set[str] = set()
+        self.frozen: dict[str, tuple[Path, str]] = {}
 
     # -- records -----------------------------------------------------------------------
 
@@ -302,11 +330,42 @@ class _EditDelegate(_Delegate):
             else:
                 self.restored[key] = restored
 
+    def record(self, entry: dict) -> None:
+        """A progress record; locked to copies (#1183), it carries the chain's next link."""
+        if not self.confined:
+            return super().record(entry)
+        from garuda.flows.engine import _append, _now
+
+        with self._seal_lock:
+            row = {**entry, "at": _now()}
+            link = copy_confinement.seal(self.seal, row)
+            self.progress.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            _append(self.progress, {**row, "seal": link})
+            self.seal = link
+
+    def _earlier_rows(self, earlier: int) -> list[dict] | None:
+        """Locked to copies (#1183): an earlier attempt's records only when every one
+        carries the next link of its chain and the last link is the one that attempt's
+        receipt holds; any other record (one a process outside Garuda appended, edited
+        or padded) means nothing is reused (``[]``), never a stop."""
+        rows = super()._earlier_rows(earlier)
+        if rows is None or not self.confined:
+            return rows
+        from garuda.flows.engine import receipts
+
+        receipt = next((r for r in receipts(self.runner.store, self.runner.flow_session)
+                        if r.get("step") == self.step["id"] and r.get("attempt") == earlier), {})
+        origin = copy_confinement.seal_origin(self.runner.flow_session, self.step["id"], earlier)
+        return copy_confinement.sealed_rows(rows, origin, receipt.get("progress_seal")) or []
+
     def _restore(self, row: dict) -> combine.WorkerResult | None:
         patch = row.get("patch")
         if not isinstance(patch, dict) or not isinstance(patch.get("file"), str) \
                 or not isinstance(patch.get("tree"), str) or not isinstance(patch.get("paths"), list):
             return None
+        if self.confined and not (isinstance(patch.get("copy_digest"), str)
+                                  and patch["copy_digest"].startswith("sha256:")):
+            return None  # not captured from a frozen copy (#1183): it runs again
         try:
             flow = self.runner.dir.resolve()
             path = (flow / patch["file"]).resolve()
@@ -328,6 +387,8 @@ class _EditDelegate(_Delegate):
         holder = self.copies_root / secrets.token_hex(16)
         holder.mkdir(mode=0o700)
         self.copies[label] = holder
+        if self.confined:
+            (holder / "tmp").mkdir(mode=0o700)  # the session's own TMPDIR (#1183)
         return holder
 
     def _session_directory(self, launch):
@@ -336,6 +397,20 @@ class _EditDelegate(_Delegate):
         else None, so its closure is never proved (#1172 part 4). An owned closure's
         ``session_workspace_identity`` must name exactly this copy."""
         label = launch.step_id.partition(":")[2]
+        if getattr(self, "confined", False):
+            # Locked to copies (#1183): the copy Garuda made for this label, from its own
+            # memory; the progress file (which no session can write) is not read, so no
+            # record can make a sibling's proof fail.
+            holder = self.copies.get(label)
+            if holder is None:
+                return None
+            recorded = holder / "work"
+            try:
+                if os.path.realpath(recorded) != os.path.realpath(launch.workspace):
+                    return None
+            except (OSError, ValueError):
+                return None
+            return recorded
         try:
             rows = read_progress(progress_path(self.runner.dir, self.step["id"], self.attempt))
         except (OSError, ValueError):
@@ -373,14 +448,41 @@ class _EditDelegate(_Delegate):
         await self._record({"event": "copy", "attempt": self.attempt, "label": label,
                             "dir": holder.name})
         repo = await _settled_sync(self._repository, holder)
+        confine = None
+        if self.confined:
+            try:
+                confine = copy_confinement.session_spec(
+                    holder, plan.runtime_id,
+                    protected=(self.runner.store.root, self.runner.workspace))
+            except copy_confinement.ConfinementUnavailable as exc:
+                # Refused before any worker started: a failed session (#1183).
+                from garuda.flows.engine import StepResult
+
+                message = copy_confinement.refusal_message(str(exc))
+                outcome = StepResult("", False, "", error=f"{copy_confinement.UNAVAILABLE}: "
+                                     f"{message}", refusal={"code": copy_confinement.UNAVAILABLE,
+                                                            "message": message})
+                self.outcomes.append(outcome)
+                return outcome, False
         launch = StepLaunch(
             flow_session=self.runner.flow_session, step_id=f"{self.step['id']}:{label}",
             role=plan.role, role_plan=plan, prompt=prompt, workspace=str(repo),
             capability=None, attempt=self.attempt, no_edits=False, store=self.runner.store,
-            limits=self.limits, turns=turns)
+            limits=self.limits, turns=turns, **({"confine": confine} if confine else {}))
         outcome = await self._owned_launch(launch, wait=wait, slots=slots)
         self.outcomes.append(outcome)
+        if confine is not None and outcome.session_id:
+            # Its closure is proved (an owned launch returns only then): its copy is made
+            # read-only before Garuda reads or captures it (#1183).
+            await _settled_sync(self._freeze, label, holder)
         return outcome, False
+
+    def _freeze(self, label: str, holder: Path) -> None:
+        try:
+            copy_confinement.freeze(holder / "work")
+        except OSError:
+            return  # left unfrozen: its capture is refused
+        self.frozen_labels.add(label)
 
     def lead_prompt(self, turn: int, note: str | None, sizes: list) -> str:
         notes = [(w["label"], self._load(w["output"])) for w in self.workers
@@ -451,6 +553,20 @@ class _EditDelegate(_Delegate):
             raise combine.CombineRefused(combine.WORKER_UNREADABLE, "the worker has no copy",
                                          task=task["id"])
         combine.verify_base(self.base)
+        digest = None
+        if self.confined:
+            # Locked to copies (#1183): only a copy frozen after its closure was proved,
+            # and its digest taken before the capture; the combine checks it again.
+            if label not in self.frozen_labels:
+                raise combine.CombineRefused(combine.COPY_CHANGED, "the worker's copy could not "
+                                             "be made read-only after its session closed",
+                                             task=task["id"])
+            try:
+                digest = copy_confinement.copy_digest(holder / "work")
+            except OSError as exc:
+                raise combine.CombineRefused(combine.WORKER_UNREADABLE, "the worker's copy cannot "
+                                             f"be read ({type(exc).__name__})",
+                                             task=task["id"]) from exc
         result = combine.capture_worker(holder / "work", self.base, task=task["id"])
         combine.check_scope(result, task.get("paths"), task=task["id"])
         try:
@@ -463,10 +579,15 @@ class _EditDelegate(_Delegate):
                                          f"stored ({type(exc).__name__})",
                                          task=task["id"]) from exc
         self.results[task["id"]] = result
-        _remove(holder)  # proved: its objects are in the base repository, its patch stored
+        if digest is not None:
+            # Kept, frozen, until the combine checks its digest again (#1183).
+            self.frozen[task["id"]] = (holder / "work", digest)
+        else:
+            _remove(holder)  # proved: its objects are in the base repository, its patch stored
         return {"file": path.relative_to(self.runner.dir).as_posix(),
                 "digest": result.patch_digest, "base_tree": result.base_tree,
-                "tree": result.tree, "paths": list(result.paths)}
+                "tree": result.tree, "paths": list(result.paths),
+                **({"copy_digest": digest} if digest is not None else {})}
 
     async def _worker_record(self, turn, task, digest, label, outcome, status, reason, *,
                              ref=None, cause=None, infra=False, extra=None) -> dict:
@@ -532,6 +653,7 @@ class _EditDelegate(_Delegate):
         refusal is one too (the proof writes nothing outside the base repository,
         so it always settles)."""
         try:
+            self._check_frozen()
             combine.verify_base(self.base, objects=True)
             return combine.prove_combination(self.base, self._done_workers())
         except combine.CombineRefused:
@@ -542,6 +664,19 @@ class _EditDelegate(_Delegate):
         except Exception as exc:
             raise combine.CombineRefused(combine.CONFLICT, "the workers' work could not be "
                                          f"proved ({type(exc).__name__})") from exc
+
+    def _check_frozen(self) -> None:
+        """Locked to copies (#1183): every captured worker's frozen copy is exactly as it
+        was captured; one changed (or gone) since is ``combine.copy_changed``."""
+        for task, (work, digest) in sorted(self.frozen.items()):
+            try:
+                now = copy_confinement.copy_digest(work)
+            except OSError:
+                now = None
+            if now != digest:
+                raise combine.CombineRefused(combine.COPY_CHANGED, f"the copy of task {task}'s "
+                                             "worker changed after Garuda captured it, so "
+                                             "nothing was applied", task=task)
 
     async def _refused(self, exc: combine.CombineRefused):
         self.combine_record = {"status": "refused", "code": exc.code, "message": exc.message,
@@ -963,6 +1098,9 @@ async def _attempt(runner, step: dict, run: _EditDelegate, guard, session_id: st
         # attempt's one evidence boundary.
         **({"closures": run.closures} if run.owned else {}),
         **({"evidence_boundary": boundary} if boundary is not None else {}),
+        # Locked to copies (#1183): the progress chain's last link, which a resume
+        # checks before it reuses any of this attempt's records.
+        **({"confined_copies": True, "progress_seal": run.seal} if run.confined else {}),
     }
     receipt["workspace_version_after"] = version_after
     receipt["status"] = "done" if stop is None else "stopped"

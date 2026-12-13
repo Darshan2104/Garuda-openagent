@@ -100,7 +100,7 @@ async def _execute(payload, control):
             # The flow's admitted harness copies (#1056); the parent owns the flow's metadata.
             flow = request.get("flow")
             flow_session = flow.get("flow_session") if isinstance(flow, dict) else None
-            with launching(store, flow_session, record=False):
+            with launching(store, flow_session, record=False), _confined(request):
                 summary = await run_acp_task(
                     request["prompt"], runtime_id=request["manifest"]["runtime_id"],
                     workspace=request["workspace"], store=store,
@@ -154,6 +154,19 @@ async def _execute(payload, control):
                    if not success and isinstance(stop_reason, str) else {}),
                 **_turns(hook)}
     raise ValueError("unsupported role kind")
+
+
+def _confined(request):
+    """An owned editing delegate session locked to its own copy (#1183): every ACP
+    harness it launches runs under its ruleset. Otherwise nothing changes."""
+    import contextlib
+
+    spec = request.get("confine")
+    if spec is None or not request.get("delegate_session"):
+        return contextlib.nullcontext()
+    from garuda.runtime import copy_confinement
+
+    return copy_confinement.confining(spec)
 
 
 def _status_report(status_path) -> dict:

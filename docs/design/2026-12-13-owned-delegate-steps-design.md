@@ -1,6 +1,6 @@
 # Owned delegate steps (checked flows and dashboard starts)
 
-**Status: implemented (parts 1 to 4), 2026-12-13.** Design record for
+**Status: implemented (parts 1 to 4), 2026-12-13; part 5 (#1183), 2026-12-14.** Design record for
 [#1172](https://github.com/Darshan2104/Garuda-openagent/issues/1172). Part 1
 runs a `delegate` step with `mode: research` in a checked CLI flow; part 2 runs
 one with `mode: edit` (`split-build-review`) there too; part 3 starts and
@@ -293,6 +293,119 @@ nests it under its flow. The session page's delegate attempt shows its mode
 and its combine: applied (files changed), refused (Garuda's code and message)
 or not applied (why).
 
-**Not covered.** A running worker can still write into a sibling's copy or the
-progress file (separation, not confinement); locking each copy to its own
-session is [#1183](https://github.com/Darshan2104/Garuda-openagent/issues/1183).
+**Not covered by part 4.** A running worker can still write into a sibling's
+copy or the progress file (separation, not confinement). Part 5 locks each copy
+to its own session, behind a setting.
+
+## Part 5: each copy locked to its own session (#1183)
+
+**Status: implemented, 2026-12-14**, for
+[#1183](https://github.com/Darshan2104/Garuda-openagent/issues/1183).
+
+**Gaps closed.** Under parts 2 to 4 (a) a live sibling could write into another
+worker's copy between that worker's closure proof and its capture; (b) any
+session could append rows to the progress file, which a resume trusted and
+`_session_directory` read, so a forged `copy` row quarantined a sibling (a denial
+of service, fail-safe); (c) a progress file padded past 4 MiB read as missing
+records, with the same effect.
+
+**Setting.** `approvals.confined_copies`, a user-only boolean, off unless set; a
+project may turn it off, never on (`config.project_widening`), like
+`owned_delegate` and `parallel_edits`. It applies to an owned editing delegate
+step (admitted by `_owned_delegate_gate`: a checked CLI flow or a dashboard start
+or owned resume). With it off nothing changes: no field in a request, row or
+receipt, and every path is byte for byte part 4's. A terminal run without
+`--check` (in-process sessions) is not affected.
+
+**Mechanism: Landlock.** Measured on dev1 (Ubuntu 24.04 userland, kernel
+5.15): `/sys/kernel/security/lsm` lists `landlock`, the ABI probe
+(`landlock_create_ruleset(NULL, 0, VERSION)`) answers 1, and unprivileged
+user and mount namespaces also work (`unshare -Ur`). Landlock was chosen:
+
+- *No privilege, no namespace.* Ubuntu 23.10 and later restrict unprivileged
+  user namespaces by AppArmor by default (`apparmor_restrict_unprivileged_userns`),
+  and so do the GitHub Ubuntu runners; Landlock is in Ubuntu's default LSM list
+  and needs only `no_new_privs`.
+- *Not escapable by path.* Landlock checks the object a path resolves to, so a
+  session cannot reach a sibling's copy through `/proc/<pid>/root` of a process
+  in another mount namespace (a read-only bind mount in a private mount
+  namespace is escapable exactly that way, through any same-user process, unless
+  a PID namespace and a private `/proc` are added, which would break the
+  subreaper's process-group accounting).
+- *No identity change.* The harness keeps its uid, `HOME` and credentials; a
+  user namespace would map it to uid 0 or lose the mount capability.
+- *Inherited and permanent.* The ruleset is applied once, between `fork` and
+  `exec` of the harness, and binds every descendant (tool commands, shells,
+  daemons) for its life.
+
+Its cost is that it is an allow list, not a deny list: everything that must be
+writable has to be named, and on ABI 1 (kernels before 5.19) any rename or link
+across directories is refused (`EXDEV`), even inside the copy. `git add`,
+`git commit` and `mv` inside a copy still work on ABI 1 (measured); from ABI 2
+the copy's rules also allow such renames.
+
+**What a session may write.** The ruleset handles every write access of the
+kernel's ABI (writing a file, making or removing any entry, and from ABI 2
+`REFER`, from ABI 3 `TRUNCATE`) and leaves reads and execution alone. It
+allows writes beneath: its own holder `<flow>/copies/<32 hex>` (its copy `work`
+and its `tmp`, exported as `TMPDIR`); its harness's state directories
+(`garuda.runtime.copy_confinement.HARNESS_STATE`); and the file `/dev/null`.
+The harness list was measured with `strace` on Claude Code through
+`claude-agent-acp` (initialize, `session/new`, a turn): it writes
+`~/.claude` (sessions, projects, backups, plugin and model caches, credential
+refresh) and `~/.cache/claude-cli-nodejs` (MCP logs), and `$TMPDIR` for its
+temporary files and sockets. It also saves `~/.claude.json` by writing a
+temporary file next to it in `HOME` and renaming it, under a lock directory
+there; allowing that would allow all of `HOME`, so it is refused: Claude Code
+skips the save and carries on. Codex gets `~/.codex`; any other harness only its
+holder. A state directory that holds the sessions root (every flow's copies and
+records) or the workspace makes the ruleset pointless and refuses the flow.
+
+**Where it is applied.** `_EditDelegate.session` builds the spec
+(`session_spec`) and passes it in the launch (`StepLaunch.confine`); the owned
+request carries it (so the request digest binds it); `execute_owned_role`
+refuses a spec whose first allowed path is not the parent of the session's own
+copy; the role worker (`role_worker._confined`) sets it for the session, and
+`AcpProcess.launch` starts every ACP harness of that session through the
+launcher `python -I -c ... copy_confinement.main`, which creates the ruleset,
+sets `no_new_privs`, restricts itself and execs the harness (the same pid, so
+the process-group and start-time identity are unchanged). A launcher that cannot
+apply the ruleset writes `flow.copy_confinement_unavailable` to stderr and exits
+126 without starting the harness: the session fails, never runs unconfined.
+
+**Unavailable.** With the setting on, `FlowRunner._confined_copies_gate`
+(after `_owned_delegate_gate` admits the flow, before its session, lease or any
+step) refuses `flow.copy_confinement_unavailable` when the kernel is not Linux
+(`uname`, not `sys.platform`), offers no Landlock, or a known harness's state
+directory holds the sessions root or the workspace. The dashboard authority
+(`authority._delegate_scope`) blocks with the same code, and while the setting is
+on its envelope carries `flow.confined_copies: true`, so the start's digest binds
+it and a start or resume after it changed refuses.
+
+**Freeze before capture.** Once a session's closure is proved, Garuda removes
+every write bit beneath its copy (`freeze`). Before capturing a worker it takes
+the copy's digest (`copy_digest`: every entry's name, type, mode and content);
+the frozen copy is kept until the combine, which first checks every captured
+copy's digest again (`_EditDelegate._check_frozen`): a copy that changed is
+`combine.copy_changed`, a refused combine with nothing applied (a receipt, no
+`applying` record). No session can write a sibling's copy in the first place;
+the freeze and the digest also catch any other writer. Cleanup gives the owner
+write access back before deleting.
+
+**Garuda-only progress.** No confined session can write the progress file (or
+any other record of the flow). Each record Garuda writes carries `seal`, the next
+link of a SHA-256 chain that starts from the flow, step and attempt; the receipt
+carries the last link (`progress_seal`) and `confined_copies: true`. A done
+worker's record also carries its frozen copy's digest (`patch.copy_digest`). A
+resume reuses an earlier attempt's records only when every one carries the next
+link and the last is the receipt's; otherwise (a record appended, edited,
+reordered or lost to padding, or an attempt without seals) nothing is reused and
+the step runs again from the start, never a stop. Closure binding no longer reads
+the file: `_session_directory` takes the copy Garuda made for the label from its
+own memory. So the DoS of #1183's comment is gone, not merely made non-fatal: a
+session cannot write the row, and a row written by anything else is ignored.
+
+**Invariants kept.** Exactly two journal entries per attempt; one evidence
+boundary, after the combine; the combine proved, recorded `applying`, applied
+once, recorded `applied`; review `packet_digest` binding, stale-candidate refusal
+and independence are unchanged.

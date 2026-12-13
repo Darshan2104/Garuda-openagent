@@ -497,6 +497,10 @@ class StepLaunch:
     #: The dashboard operation an owned delegate session runs under (#1172 part 3): its
     #: closure names it, and the parent refuses a closure naming another (or none).
     operation_id: str | None = None
+    #: An owned editing delegate session locked to its own copy (#1183,
+    #: ``approvals.confined_copies``): the :mod:`garuda.runtime.copy_confinement` spec
+    #: its harness runs under. ``None`` launches as before.
+    confine: dict | None = None
 
 
 @dataclass
@@ -1030,6 +1034,9 @@ class FlowRunner:
         #: A checked CLI flow admitted to run its delegate step in owned workers
         #: (``approvals.owned_delegate``, #1172); set by :meth:`_owned_delegate_gate`.
         self.owned_delegate = False
+        #: Its editing delegate sessions are each locked to their own copy
+        #: (``approvals.confined_copies``, #1183); set by :meth:`_owned_delegate_gate`.
+        self.confined_copies = False
         self._prior_attempts = {}
         self._owned_snapshot = None
         self._verification_quarantined = False
@@ -2128,6 +2135,30 @@ class FlowRunner:
                               DELEGATE_OWNED_REASON + f"; run `garuda flow run {self.name}` "
                               "from a terminal without --check", step=first["id"])
         self.owned_delegate = True
+        self._confined_copies_gate()
+
+    def _confined_copies_gate(self) -> None:
+        """With ``approvals.confined_copies: true`` (#1183), lock every session of an
+        admitted owned editing delegate step to its own copy, or refuse before the flow
+        session, its lease or any step exists (``flow.copy_confinement_unavailable``):
+        this host offers no Landlock, or a session's harness keeps its state where it
+        could write the sessions root or the workspace. Never a silent fallback."""
+        from garuda.config.garuda_yaml import confined_copies_enabled, is_edit_delegate
+
+        edit = next((step for step in self.steps if is_edit_delegate(step)), None)
+        if edit is None or not confined_copies_enabled(self.resolved.config):
+            return
+        from garuda.runtime import copy_confinement
+
+        reason = copy_confinement.unavailable_reason()
+        if reason is None:
+            # Every harness's state directories, whichever a role or its fallback uses.
+            reason = copy_confinement.state_conflict(
+                sorted(copy_confinement.HARNESS_STATE), [self.store.root, self.workspace])
+        if reason is not None:
+            raise FlowStopped(copy_confinement.UNAVAILABLE,
+                              copy_confinement.refusal_message(reason), step=edit["id"])
+        self.confined_copies = True
 
     def _lease_mode(self) -> str:
         if self.require_owned:
