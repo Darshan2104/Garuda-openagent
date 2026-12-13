@@ -125,6 +125,7 @@ def test_pick_table_lists_every_packaged_flow():
 def test_offer_page_links_every_open_gap_issue():
     text = OFFERS.read_text()
     gaps = text[text.index("## Not supported yet"):]
-    for number in (1172, 1173):  # #1174 is done: combined requirements
+    for number in (1172,):  # #1173 and #1174 are done
         assert f"({ISSUES}{number})" in gaps, number
+    assert f"({ISSUES}1173)" not in gaps  # garuda init --flows closed it
     assert "What Garuda offers: overview/key-features.md" in (REPO_ROOT / "mkdocs.yml").read_text()

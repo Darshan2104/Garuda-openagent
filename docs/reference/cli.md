@@ -835,6 +835,8 @@ confirmation.
 
 ```bash
 garuda init --model claude=claude-sonnet-4-5 --yes
+garuda init --flows split-build-review,research
+garuda init --flows all --model claude=sonnet --model claude=opus
 garuda init --project
 ```
 
@@ -842,11 +844,15 @@ garuda init --project
 |---|---|
 | `--workspace DIR` | Project (default `.`) |
 | `--project` | Propose the project file: checks from marker files (needs a terminal, since it needs trust) |
-| `--model HARNESS=ID` | Exact model id to use for a harness (repeatable) |
+| `--model HARNESS=ID` | Exact model id to use for a harness (repeatable). With `--flows`, a second model for the same harness is the reviewer's |
+| `--flows NAME[,NAME...]` | Also propose every role and opt-in setting these packaged flows need, with each reviewer on another harness or model than the roles it reviews; `all` names every packaged flow. See [Roles and opt-in settings for packaged flows](../workflows/roles.md#roles-and-opt-in-settings-for-packaged-flows) |
 | `--yes` | Confirm without asking (not for `--project`) |
 
 Exit `2` with `init.requires_confirmation` when there is no terminal and no
-`--yes`.
+`--yes`; with `init.flows_unknown` (listing the valid names) for a name that is
+not a packaged flow; with `init.flow_unsupported` when a chosen flow cannot run
+on any harness found (`research` needs Claude Code); and with
+`init.flows_project` for `--flows` with `--project`.
 
 ### `garuda doctor`
 

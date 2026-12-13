@@ -49,7 +49,10 @@ garuda config check --probe
   (the `research` flow has none and is not copied). With
   `harnesses.claude.confinement.image` set, rerun `garuda init` for confined
   `no-edits` roles. It shows the file and writes it only after you say yes.
-  Pass `--model HARNESS=ID` to fill in exact model IDs.
+  Pass `--model HARNESS=ID` to fill in exact model IDs, and `--flows NAME,...`
+  (or `--flows all`) to also propose the roles and opt-in settings those
+  packaged flows need, with independent reviewers
+  ([details](../workflows/roles.md#roles-and-opt-in-settings-for-packaged-flows)).
 - `garuda doctor` checks the configuration and, for each harness your roles
   use, that it is installed and logged in. Every problem comes with a fix. It
   exits `1` on an error, so you can use it in scripts.
