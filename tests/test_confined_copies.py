@@ -903,12 +903,16 @@ def test_the_launcher_cuts_every_same_uid_service_route(tmp_path):
     no other process exists for it, no unix socket can be made, the runtime directory
     is empty and the variables naming those services are gone."""
     import errno
+    import shutil
     import socket
+    import tempfile
     import time
 
     holder, _sibling = _holder(tmp_path)
+    short = tempfile.mkdtemp(dir="/tmp")  # a long tmp_path overruns the 108-byte AF_UNIX limit
+    service = os.path.join(short, "service.sock")
     server = socket.socket(socket.AF_UNIX)
-    server.bind(str(tmp_path / "service.sock"))
+    server.bind(service)
     server.listen(4)
     server.setblocking(False)
     victim = subprocess.Popen(["sleep", "60"])
@@ -917,7 +921,6 @@ def test_the_launcher_cuts_every_same_uid_service_route(tmp_path):
     marker = tmp_path / "escaped"
     try:
         spec = cc.session_spec(holder, None, home=str(tmp_path / "nohome"))
-        service = str(tmp_path / "service.sock")
         done = _inside(spec, SERVICES, victim.pid, service, bus, run_user, marker,
                        cwd=holder / "work",
                        env={"SSH_AUTH_SOCK": service, "DBUS_SESSION_BUS_ADDRESS":
@@ -942,6 +945,7 @@ def test_the_launcher_cuts_every_same_uid_service_route(tmp_path):
         victim.kill()
         victim.wait()
         server.close()
+        shutil.rmtree(short, ignore_errors=True)
 
 
 STATE = r'''
