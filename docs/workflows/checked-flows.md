@@ -190,8 +190,8 @@ Each session's harness then runs behind two locks, neither needing root:
   and its own harness state. Other workers' copies, Garuda's session records,
   `/run/user/<uid>` (your session bus and agents) and other local service
   sockets are hidden, and it sees only its own processes. It cannot open a new
-  unix socket, so `systemd-run --user`, tmux, ssh-agent or Docker cannot act
-  for it;
+  unix socket, a datagram socket or an `io_uring` instance, so
+  `systemd-run --user`, tmux, ssh-agent or Docker cannot act for it;
 - a Landlock rule set on top, allowing writes only in those same places.
 
 Its harness state is private: in `~/.claude` (Claude Code) or `~/.codex`
@@ -200,7 +200,14 @@ databases is covered by an empty one of the session's own, while your login,
 settings, hooks, plugins and `CLAUDE.md` (for Codex `auth.json` and
 `config.toml`) stay your real ones, read-only. Nothing a session writes there
 reaches your real folders, and it is deleted with the copy. It can still read
-everything else and use the network. As soon as a session's processes are
+everything else and use the network (TCP and UDP), and it can fill the disk
+from its own copy. `/dev/fuse` and `/sys/kernel/debug/tracing` stay writable,
+protected by Landlock only.
+
+Files a worker writes inside its paths run later outside the lock, through
+your checks or later sessions. A `conftest.py` is one example, and so are
+`.claude/settings.json` hooks if the task's paths include `.claude/`. Review
+such files as code. As soon as a session's processes are
 proved gone, Garuda makes its copy read-only and records a digest of it at
 once; the capture and the combine check that digest again and refuse a copy
 that changed (`combine.copy_changed`, nothing applied). Each progress record carries a link
@@ -213,7 +220,12 @@ What changes for the sessions: a write outside those places fails with
 carries on. It cannot refresh an expired login inside (the login stays
 read-only, so a refreshed token could not be saved): run any `claude` command
 first if your login may have expired, or the session fails with
-`Authentication required`. Another harness gets only its copy and temporary
+`Authentication required`. This relies on Claude Code taking its refresh lock
+(`~/.claude/.oauth_refresh.lock`); it held for Claude Code 2.1.330, and a
+later version could change it. Refreshing the login outside the lock before
+each worker is planned (a follow-up issue will be linked). A confined Codex
+cannot refresh at all, because its refresh URL is forced to an unreachable
+address, so run any `codex` command first if its login may have expired. Another harness gets only its copy and temporary
 directory. A tool that writes to a fixed path in `/tmp` instead of `TMPDIR`
 fails the same way.
 

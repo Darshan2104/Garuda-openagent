@@ -354,7 +354,9 @@ runs behind two locks, both applied by the launcher before the harness starts:
    through `/proc`, and passes signals to the harness and its exit code back.
    A seccomp filter refuses every new unix-domain socket (`socket(AF_UNIX)`
    fails with `EACCES`), which also closes abstract sockets and any socket the
-   sweep missed; `socketpair` and pipes still work.
+   sweep missed. It also refuses datagram sockets and `io_uring`, so neither
+   can be used to reach a socket without the `socket(AF_UNIX)` call the filter
+   first watched; it is not only `socket()` that is filtered. Pipes still work.
 2. *Landlock* on top, as before: writes only beneath the holder, the state
    directories and `/dev/null`. With `no_new_privs` and no capability left after
    `exec` (the harness is not uid 0 in its namespace), the harness cannot mount,
@@ -386,7 +388,8 @@ writes there is its own, never reaches the user's real directories, and is
 deleted with its holder. Measured with `strace` through `claude-agent-acp`
 (initialize and `session/new`): inside, it works; it tries and is refused
 (`EROFS`) a lock in `plugins/store` and the `~/.claude.json` lock directory, and
-a few `socket(AF_UNIX)` calls (`EACCES`), and carries on. `codex-acp` starts the
+a few `socket(AF_UNIX)` calls (`EACCES`), and carries on (the filter has grown
+since this measurement). `codex-acp` starts the
 same way inside (on dev1 it is not logged in, so `session/new` asks for
 authentication both inside and outside). A state directory overlapping the
 sessions root or the workspace, in either direction (one inside the other, or
@@ -405,6 +408,15 @@ expired cannot take the refresh lock, so it does not refresh, and fails with
 `Authentication required` instead of spending the user's refresh token. Running
 any unconfined `claude` command refreshes the login.
 
+This relies on the installed Claude Code taking `~/.claude/.oauth_refresh.lock`
+before it refreshes. That lock sits in the read-only `~/.claude`. It held for
+Claude Code 2.1.330, but a later version could change it, so a Claude Code
+upgrade needs this checked again.
+
+Codex has no such lock file. Inside the confinement its token refresh URL is
+forced to an unreachable address, so a confined Codex can never spend its
+refresh token. A confined Codex whose token has expired fails to authenticate.
+
 **Where it is applied.** `_EditDelegate.session` builds the spec
 (`session_spec`: version 2, its holder as the only write root, the state
 directories with their read-only entries, the hidden paths, `/dev/null`, its
@@ -416,10 +428,15 @@ file, and refuses a spec that does not name the session's own holder under
 directory hidden, no state directory inside or around the holder, no extra key).
 The role worker refuses a spec on anything but a delegate session and otherwise
 sets it (`role_worker._confined`); `AcpProcess.launch` starts every ACP harness
-of that session through the launcher `python -I -c ... copy_confinement.main
-<holder>/confine.json`. A launcher that cannot apply any part writes
+of that session through the launcher `python -I -c ... copy_confinement.main`
+with the path of the spec file, which is kept outside the holder. A launcher that cannot apply any part writes
 `flow.copy_confinement_unavailable` to stderr and exits 126 without starting the
 harness: the session fails, never runs unconfined.
+
+A relaunch on the same holder (a harness restarted within one session) rebuilds
+the holder's `state` directory from scratch and never follows a symlink: a
+session could have planted one in its own holder. The spec file is kept outside
+the holder, where the session cannot write or replace it.
 
 **Unavailable.** With the setting on, `FlowRunner._confined_copies_gate` (after
 `_owned_delegate_gate` admits the flow, before its session, lease or any step)
@@ -445,7 +462,12 @@ copy changed since the freeze is not captured (`combine.copy_changed`, the
 worker fails and nothing is applied). The frozen copy is kept until the combine,
 which checks every captured copy's digest again (`_check_frozen`). No session
 can reach another copy at all (hidden), so the freeze and the digest are a
-second check against writers outside any session. Only a run with the setting
+second check against writers outside any session.
+
+`freeze` and `copy_digest`, at the freeze and again at the capture, enforce the
+snapshot's size and file-count limits. A copy that exceeds them is refused
+without its content being read, so a session cannot make Garuda read an
+unbounded tree. Only a run with the setting
 on gives the owner write access back to delete a frozen copy; with it off
 removal is part 4's `rmtree`, unchanged.
 
@@ -466,15 +488,30 @@ padded to 17 MiB no longer stops a later sibling's launch).
 
 **What remains.** Reads are not restricted: a session can read anything the
 user can (other repositories, `~/.ssh` keys, `~/.garuda.env`, a dashboard URL a
-log file kept), and the network (TCP and UDP, including a dashboard or other
-service on localhost) is shared; a local service that trusts any local TCP
-client is reachable. Its harness login is read-only inside: a session whose
-token has expired fails (`Authentication required`) rather than refresh it, and
-a harness that refreshes without a lock file could still spend a rotating
-refresh token it cannot save. A unix socket passed in
-as an open descriptor would still work, but the launcher passes none (the ACP
-pipes only). The holder's own `state` directory is the session's to write, and
-Garuda never reads it.
+log file kept). The network (TCP and UDP, including a dashboard or other
+service on localhost) is not restricted either; a local service that trusts any
+local TCP client is reachable.
+
+A confined session can fill the disk or the inodes from its own holder. The
+lock bounds where it writes, not how much.
+
+A worker's in-scope output can later run unconfined, through the flow's checks
+or later sessions. A `conftest.py` is one example. Another is a
+`.claude/settings.json` with hooks, if the task's paths include `.claude/`.
+Reviewers and checks should treat such files as code.
+
+`/dev/fuse` and `/sys/kernel/debug/tracing` remain read-write mounts. Only
+Landlock protects them.
+
+The harness login is read-only inside. A confined Claude worker whose login
+token has expired fails with `Authentication required`. Refreshing the login
+outside the lock before each worker is planned; a follow-up issue will be
+linked here. The Claude side depends on the Claude Code version, as described
+above.
+
+A unix socket passed in as an open descriptor would still work, but the
+launcher passes none (the ACP pipes only). The holder's own `state` directory is
+the session's to write, and Garuda never reads it.
 
 **Invariants kept.** Exactly two journal entries per attempt; one evidence
 boundary, after the combine; the combine proved, recorded `applying`, applied
