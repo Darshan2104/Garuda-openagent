@@ -1276,14 +1276,17 @@ async def test_a_confinement_on_a_research_scratch_session_is_refused(case):
 
 
 def test_a_socket_an_environment_variable_names_is_hidden(tmp_path):
+    import shutil
     import socket
+    import tempfile
 
-    deep = tmp_path / "a" / "b" / "c"
-    deep.mkdir(parents=True)
+    short = tempfile.mkdtemp(dir="/tmp")  # tmp_path overruns AF_UNIX's 104/108-byte limit
+    deep = os.path.join(short, "a", "b", "c")
+    os.makedirs(deep)
     server = socket.socket(socket.AF_UNIX)
-    path = str(deep / "agent.sock")
-    server.bind(path)
+    path = os.path.join(deep, "agent.sock")
     try:
+        server.bind(path)
         holder = tmp_path / "flow" / "copies" / ("a" * 32)
         for environ in ({"SSH_AUTH_SOCK": path}, {"DBUS_SESSION_BUS_ADDRESS": f"unix:path={path}"},
                         {"TMUX": f"{path},1,0"}):
@@ -1291,3 +1294,4 @@ def test_a_socket_an_environment_variable_names_is_hidden(tmp_path):
         assert os.path.realpath(path) not in cc.hidden_paths(str(holder), environ={})
     finally:
         server.close()
+        shutil.rmtree(short, ignore_errors=True)

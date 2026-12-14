@@ -112,7 +112,10 @@ def test_writing_a_masked_path_fails(tmp_path):
     assert (tmp_path / "secrets" / "secret").read_text() == "secret"
 
 
-def test_confined_copy_refuses_an_invalid_spec(tmp_path):
+def test_confined_copy_refuses_an_invalid_spec(tmp_path, monkeypatch):
+    # The refusal is a check of the spec alone, made wherever a worker runs: test it
+    # on any host, with only the spec builder's host check passed.
+    monkeypatch.setattr(cc, "unavailable_reason", lambda: None)
     flow = tmp_path / "flow"
     holder = flow / "copies" / ("a" * 32)
     (holder / "work").mkdir(parents=True)

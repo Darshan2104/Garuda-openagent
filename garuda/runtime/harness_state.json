@@ -1,0 +1,13 @@
+{
+  "claude": [
+    {"path": ".claude", "rule": "only",
+     "names": ["sessions", "projects", "session-env", "shell-snapshots", "todos", "tasks",
+               "plans", "backups", "cache", "statsig", "telemetry", "debug", "file-history",
+               "paste-cache", "ide", "history.jsonl"]},
+    {"path": ".cache/claude-cli-nodejs", "rule": "all", "names": []}
+  ],
+  "codex": [
+    {"path": ".codex", "rule": "except",
+     "names": ["auth.json", "config.toml", "AGENTS.md", "prompts", "rules", "skills"]}
+  ]
+}

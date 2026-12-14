@@ -354,21 +354,20 @@ def test_thaw_never_chmods_a_symlink_swapped_in_while_it_runs(tmp_path, monkeypa
     outside.mkdir()
     for path in (outside, copy / "x" / "y", copy / "x", copy):
         path.chmod(0o500)
-    chmod, calls = os.chmod, []
+    # How thaw changes a mode: chmod of an O_PATH descriptor's /proc link (Linux), or
+    # fchmod of a descriptor opened O_NOFOLLOW where there is no O_PATH (macOS).
+    changer = "chmod" if getattr(os, "O_PATH", 0) else "fchmod"
+    chmod, change, calls = os.chmod, getattr(os, changer), []
 
-    def swapping(path, mode, *args, **kwargs):
-        calls.append(path)
+    def swapping(target, mode, *args, **kwargs):
+        calls.append(target)
         if len(calls) == 2:  # the first directory beneath the top
-            os.chmod = chmod
-            try:
-                chmod(copy, 0o700)
-                os.rename(copy / "x", copy / "seen")
-                os.symlink(outside, copy / "x")
-            finally:
-                os.chmod = swapping
-        return chmod(path, mode, *args, **kwargs)
+            chmod(copy, 0o700)
+            os.rename(copy / "x", copy / "seen")
+            os.symlink(outside, copy / "x")
+        return change(target, mode, *args, **kwargs)
 
-    monkeypatch.setattr(os, "chmod", swapping)
+    monkeypatch.setattr(os, changer, swapping)
     cc.thaw(copy)
     monkeypatch.undo()
     assert len(calls) >= 2

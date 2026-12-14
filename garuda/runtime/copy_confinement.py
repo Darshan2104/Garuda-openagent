@@ -69,27 +69,36 @@ from garuda.workspace import snapshot_proto as snap
 UNAVAILABLE = "flow.copy_confinement_unavailable"
 #: The spec's version; a request names it.
 SPEC_VERSION = 2
-#: The entries of ``~/.claude`` a session gets as its own, empty: Claude Code's
-#: sessions, transcripts, shell snapshots, session environments, caches and other
-#: state (measured with ``strace`` through claude-agent-acp). Every other entry
-#: (``.credentials.json``, ``settings*.json``, ``CLAUDE.md``, hooks, commands,
-#: agents, skills, plugins) stays read-only, and no new entry can be made.
-CLAUDE_PRIVATE = frozenset({
-    "sessions", "projects", "session-env", "shell-snapshots", "todos", "tasks", "plans",
-    "backups", "cache", "statsig", "telemetry", "debug", "file-history", "paste-cache",
-    "ide", "history.jsonl"})
-#: The entries of ``~/.codex`` that stay read-only (its login, configuration and
-#: instructions); every other existing entry (its SQLite state, sessions, logs,
-#: ``tmp``) is the session's own, starting empty.
-CODEX_KEEP = frozenset({"auth.json", "config.toml", "AGENTS.md", "prompts", "rules", "skills"})
+
+
+def _harness_state() -> dict[str, tuple[tuple[str, str, frozenset | tuple], ...]]:
+    """:data:`HARNESS_STATE` from ``harness_state.json`` beside this module: vendor
+    directory and entry names are shipped data, like the vendor manifests in
+    ``garuda/acp/builtin``, never Python string constants. Only names: nothing here
+    (or anywhere) opens or reads an entry, it is only mounted read-only or covered."""
+    with open(Path(__file__).with_name("harness_state.json"), encoding="utf-8") as handle:
+        data = json.load(handle)
+    return {runtime_id: tuple((entry["path"], entry["rule"],
+                               frozenset(entry["names"]) if entry["rule"] != "all" else ())
+                              for entry in entries)
+            for runtime_id, entries in data.items()}
+
+
 #: Per harness (runtime id): its state directories under ``HOME``, each with which
 #: existing entries are the session's own: ``("only", names)``, ``("except",
 #: names)``, or ``("all", ())`` for the whole directory. A harness without an
 #: entry gets none.
-HARNESS_STATE: dict[str, tuple[tuple[str, str, frozenset | tuple], ...]] = {
-    "claude": ((".claude", "only", CLAUDE_PRIVATE), (".cache/claude-cli-nodejs", "all", ())),
-    "codex": ((".codex", "except", CODEX_KEEP),),
-}
+#:
+#: - ``claude``: ``~/.claude`` ``only`` Claude Code's sessions, transcripts, shell
+#:   snapshots, session environments, caches and other state (measured with
+#:   ``strace`` through claude-agent-acp) are the session's own, empty. Every other
+#:   entry (its login, ``settings*.json``, ``CLAUDE.md``, hooks, commands, agents,
+#:   skills, plugins) stays read-only, and no new entry can be made. Its Node cache
+#:   directory is the session's own as a whole.
+#: - ``codex``: the Codex home ``except`` its login, configuration and instructions,
+#:   which stay read-only; every other existing entry (its SQLite state, sessions,
+#:   logs, ``tmp``) is the session's own, starting empty.
+HARNESS_STATE = _harness_state()
 #: Files (not directories) every session may write.
 WRITABLE_FILES = ("/dev/null",)
 #: Environment variables that name a same-uid service; unset in a confined session.
