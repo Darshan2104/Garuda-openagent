@@ -3440,6 +3440,7 @@ class FlowRunner:
         sources = rv.source_paths(changed)
         bytecode = 0 if changed is None else len(changed) - len(sources)
         packet = rv.build_packet(
+            checks=rv.check_commands(self.verification_request),
             task=self.task, step=step, reviewer=terminal, spec=spec,
             candidate={"step": step["id"], "session_id": reviewed.get("session_id"),
                        "attempt": reviewed.get("attempt"), "workspace_version": candidate,

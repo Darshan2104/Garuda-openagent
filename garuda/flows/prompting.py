@@ -242,7 +242,13 @@ def render_packet(packet: dict | None, marker: str | None = None) -> str:
               "your own earlier review of an earlier candidate: check whether each of those "
               "findings was addressed in this candidate before raising new ones.\n"
               if isinstance(earlier, dict) else "")
-    return (recall + f"[garuda] Review packet: the candidate you are reviewing, {binding} "
+    commands = (packet.get("checks") or {}).get("commands")
+    # Only with acceptance checks (#1192): a no-checks prompt is unchanged. Built from
+    # digested packet fields only; JSON quoting keeps a command on its own line.
+    after = (f"[garuda] {packet['checks'].get('note', '')} The checks, run in order after your "
+             "review: " + "; ".join(json.dumps(c) for c in commands) + "\n"
+             if commands and isinstance(commands, list) else "")
+    return (recall + after + f"[garuda] Review packet: the candidate you are reviewing, {binding} "
             f"{FENCE_RULE}\n"
             + fence("review-packet", {"digest": packet["digest"]}, body, marker))
 

@@ -639,11 +639,54 @@ def change_list_complete(changed: list | None, recorded) -> bool | None:
     return None if total is None else total == len(changed)
 
 
+CHECKS_NOTE = (
+    "Garuda runs these exact commands after the review settles, under its own control, "
+    "against the reviewed candidate; their result gates the flow. You cannot run them. "
+    "Do not block on missing test or lint evidence for them: mark a requirement they "
+    "would show `unverified` (which does not block), not `unmet`, and raise no blocker "
+    "or major finding only for that missing evidence. A review is not verification.")
+MAX_PACKET_CHECKS = 32
+MAX_CHECK_CHARS = 500
+
+
+def checks_block(commands: list | None) -> dict:
+    """The packet's ``checks`` block: the fixed one when there are no commands."""
+    if not commands:
+        return {"status": "not_in_packet",
+                "note": "acceptance checks run separately after review settles; "
+                        "a review is not verification"}
+    return {"status": "after_review",
+            "commands": [str(c)[:MAX_CHECK_CHARS] for c in commands[:MAX_PACKET_CHECKS]],
+            "note": CHECKS_NOTE}
+
+
+def check_commands(request) -> list[str] | None:
+    """Redacted, single-line display strings of a frozen check request's commands
+    (never their environment); ``None`` when there is no request or no checks."""
+    import shlex
+
+    from garuda.context.redact import redact_text
+
+    checks = getattr(request, "checks", None)
+    if not checks:
+        return None
+    out = []
+    for check in checks:
+        text = check.run if isinstance(check.run, str) else shlex.join(check.run)
+        if check.cwd != ".":
+            text += f" (in {check.cwd})"
+        if check.mode == "docker":
+            text += " [docker]"
+        out.append(" ".join(redact_text(text)[0].split()))
+    return out
+
+
 def build_packet(*, task: str, step: dict, reviewer: dict, spec: dict, candidate: dict,
                  changed: list | None, reviewer_plan: dict | None, no_edits: bool,
                  changed_total: int | None = None, version_binds: bool = True,
                  config: dict | None = None, diff: dict | None = None,
-                 attempts: dict | None = None, earlier_reviews: dict | None = None) -> dict:
+                 attempts: dict | None = None, earlier_reviews: dict | None = None,
+                 checks: list | None = None) -> dict:
     """The bounded evidence a reviewer is given, with a digest of it.
 
     Built from the reviewed step's own receipt and session records; a manifest
@@ -661,6 +704,12 @@ def build_packet(*, task: str, step: dict, reviewer: dict, spec: dict, candidate
     earlier rounds (:func:`garuda.flows.memory.earlier_reviews`, #816); it is
     present from round 2 only, so a round-1 packet is unchanged, and the digest
     covers it.
+
+    ``checks`` is the display strings of the flow's acceptance check commands
+    (:func:`check_commands`, #1192). With some, the packet's ``checks`` block lists
+    them and tells the reviewer they run after the review, under Garuda's control,
+    and gate the result; the digest covers that text. Without, the block is the
+    fixed ``not_in_packet`` one, so a flow without checks is unchanged.
 
     Python bytecode caches in ``changed`` (:func:`bytecode_cache`) are not listed:
     ``changed.bytecode_caches`` counts them, and ``total`` and ``complete`` still
@@ -705,9 +754,7 @@ def build_packet(*, task: str, step: dict, reviewer: dict, spec: dict, candidate
             "status": "unknown", "files": [], "complete": None,
             "files_omitted": total, "bytes_shown": 0,
             "bytes_total": None, "bytes_omitted": None},
-        "checks": {"status": "not_in_packet",
-                   "note": "acceptance checks run separately after review settles; "
-                           "a review is not verification"},
+        "checks": checks_block(checks),
     }
     if earlier_reviews is not None:
         packet["earlier_reviews"] = earlier_reviews
