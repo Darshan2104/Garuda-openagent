@@ -57,7 +57,6 @@ import hashlib
 import json
 import os
 import platform
-import shutil
 import signal
 import stat
 import subprocess
@@ -99,8 +98,6 @@ SERVICE_VARIABLES = (
     "TMUX_PANE", "STY", "WINDOW", "DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY",
     "GPG_AGENT_INFO", "DOCKER_HOST", "VSCODE_IPC_HOOK_CLI", "GARUDA_WEB_TOKEN")
 _SPEC_KEYS = frozenset({"version", "holder", "write", "state", "hide", "files", "tmp"})
-#: A spec may name its private-state root; when it does it must be :func:`own_state`.
-_OPTIONAL_KEYS = frozenset({"own_state"})
 
 # Landlock (include/uapi/linux/landlock.h). The syscall numbers are the same on
 # every architecture, as are open_tree and move_mount.
@@ -353,9 +350,9 @@ def _plain(name) -> bool:
 def valid_spec(spec, holder: str) -> bool:
     """Whether ``spec`` confines a session to ``holder`` and nothing more: the holder
     is its only write root, its sibling copies are hidden, and each state directory
-    is a plain absolute path apart from the holder."""
-    if not (isinstance(spec, dict) and set(spec) - _OPTIONAL_KEYS == _SPEC_KEYS
-            and spec.get("own_state", own_state(holder)) == own_state(holder)
+    is a plain absolute path apart from the holder. The private state root is always
+    :func:`own_state` and never read from a spec: a spec that names one is refused."""
+    if not (isinstance(spec, dict) and set(spec) == _SPEC_KEYS
             and spec.get("version") == SPEC_VERSION and spec.get("holder") == holder
             and spec.get("write") == [holder] and spec.get("files") == list(WRITABLE_FILES)
             and spec.get("tmp") == os.path.join(holder, "tmp")
@@ -584,24 +581,109 @@ def _enter_namespaces(libc) -> None:
     _mount(libc, None, "/", None, _MS_REC | _MS_PRIVATE)
 
 
-def _thaw_beneath(parent: int, name: str) -> None:
-    """Give the owner rwx on directory ``name`` (in ``parent``) and every directory
-    beneath it, through descriptors opened without following symlinks, so a swapped-in
-    link is never chmodded; iterative, never raises. A tree too deep for the process's
-    descriptors is left as it is and the removal after it fails, so the launch is refused."""
+_DIRECTORY = os.O_RDONLY | os.O_DIRECTORY | getattr(os, "O_NOFOLLOW", 0) | os.O_CLOEXEC
+
+
+def _identity(descriptor: int) -> tuple[int, int]:
+    info = os.fstat(descriptor)
+    return info.st_dev, info.st_ino
+
+
+def _open_thawed(name: str, dir_fd: int | None) -> int:
+    """Directory ``name`` (beneath ``dir_fd``) opened without following a symlink, its
+    owner given rwx on it first through that very descriptor; a readable descriptor."""
+    o_path = getattr(os, "O_PATH", 0)
+    if not o_path:  # no O_PATH: an unreadable directory stays as it is
+        descriptor = os.open(name, _DIRECTORY, dir_fd=dir_fd)
+        try:
+            os.fchmod(descriptor, stat.S_IMODE(os.fstat(descriptor).st_mode) | 0o700)
+        except OSError:
+            os.close(descriptor)
+            raise
+        return descriptor
+    handle = os.open(name, o_path | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC,
+                     dir_fd=dir_fd)
     try:
-        top = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC,
-                      dir_fd=parent)
-    except OSError:
-        return
+        # fchmod refuses an O_PATH descriptor; its /proc link names exactly this inode
+        os.chmod(f"/proc/self/fd/{handle}", stat.S_IMODE(os.fstat(handle).st_mode) | 0o700)
+        return os.open(".", os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC, dir_fd=handle)
+    finally:
+        os.close(handle)
+
+
+def _listing(descriptor: int) -> tuple[list[str], list[str]]:
+    """The directories (never a symlink to one) and everything else in ``descriptor``."""
+    directories, others = [], []
+    with os.scandir(descriptor) as entries:
+        for entry in entries:
+            (directories if entry.is_dir(follow_symlinks=False) else others).append(entry.name)
+    return directories, others
+
+
+def _thaw_walk(top: int, *, remove: bool) -> None:
+    """Give the owner rwx on every directory beneath the open (thawed) directory
+    ``top``, emptying each one too when ``remove``. Iterative and descriptor-based:
+    each directory is opened from its parent's descriptor without following a
+    symlink and chmodded through its own, at most two descriptors besides ``top`` are
+    open at once, and each step back up through ``..`` is checked to land on the
+    directory it came from, so neither depth nor a directory moved meanwhile makes it
+    act on anything else. Raises ``OSError``; without ``remove`` an entry that cannot
+    be opened is skipped."""
+    current = os.dup(top)
     try:
-        os.fchmod(top, stat.S_IMODE(os.fstat(top).st_mode) | 0o700)
-        for _root, _dirs, _files, fd in os.fwalk(".", dir_fd=top, follow_symlinks=False):
-            os.fchmod(fd, stat.S_IMODE(os.fstat(fd).st_mode) | 0o700)
-    except OSError:
-        pass
+        directories, others = _listing(current)
+        if remove:
+            for name in others:
+                os.unlink(name, dir_fd=current)
+        stack = [(_identity(current), directories, "")]
+        while stack:
+            _here, pending, name = stack[-1]
+            if pending:
+                child_name = pending.pop()
+                try:
+                    child = _open_thawed(child_name, current)
+                except OSError:
+                    if remove:
+                        raise
+                    continue
+                try:
+                    directories, others = _listing(child)
+                    if remove:
+                        for other in others:
+                            os.unlink(other, dir_fd=child)
+                    entry = (_identity(child), directories, child_name)
+                except OSError:
+                    os.close(child)
+                    if remove:
+                        raise
+                    continue
+                os.close(current)
+                current = child
+                stack.append(entry)
+                continue
+            stack.pop()
+            if not stack:
+                break
+            parent = os.open("..", _DIRECTORY, dir_fd=current)
+            os.close(current)
+            current = parent
+            if _identity(current) != stack[-1][0]:
+                raise OSError(_errno.ESTALE, "a directory moved while it was thawed")
+            if remove:
+                os.rmdir(name, dir_fd=current)
+    finally:
+        os.close(current)
+
+
+def _remove_beneath(parent: int, name: str) -> None:
+    """Remove directory ``name`` (in ``parent``) and everything in it, whatever the
+    last session left there: nothing is followed, however deep. Raises ``OSError``."""
+    top = _open_thawed(name, parent)
+    try:
+        _thaw_walk(top, remove=True)
     finally:
         os.close(top)
+    os.rmdir(name, dir_fd=parent)
 
 
 def _fresh_state(holder: str) -> None:
@@ -616,10 +698,9 @@ def _fresh_state(holder: str) -> None:
         if stat.S_ISDIR(info.st_mode):
             parent = os.open(holder, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
             try:
-                _thaw_beneath(parent, os.path.basename(state))
+                _remove_beneath(parent, os.path.basename(state))
             finally:
                 os.close(parent)
-            shutil.rmtree(state)
         else:
             os.unlink(state)
     os.mkdir(state, 0o700)
@@ -778,12 +859,12 @@ def main(args) -> None:
             if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
                 raise ValueError("the spec is not a regular file")
             spec = json.load(handle)
-        with contextlib.suppress(OSError):
-            os.unlink(args[0])  # one launch, one spec: nothing is left in copies/
         target = list(args[1:])
         if (not target or not isinstance(spec, dict) or not valid_spec(spec, spec.get("holder"))
                 or args[0] != spec_path(spec["holder"])):
             raise ValueError("no command" if not target else "an invalid confinement")
+        with contextlib.suppress(OSError):
+            os.unlink(args[0])  # one launch, one spec: nothing is left in copies/
         cwd = os.getcwd()
         isolate(spec)
     except Exception as exc:  # noqa: BLE001 - never start the harness unconfined
@@ -869,15 +950,18 @@ def freeze(path: str | os.PathLike) -> None:
 
 def thaw(path: str | os.PathLike) -> None:
     """Give the owner write access back on every directory beneath ``path`` (to delete
-    it); never raises."""
-    for current, dirs, _files in os.walk(path, topdown=True, followlinks=False):
-        for entry in [current, *(os.path.join(current, name) for name in dirs)]:
-            try:
-                info = os.lstat(entry)
-                if stat.S_ISDIR(info.st_mode):
-                    os.chmod(entry, stat.S_IMODE(info.st_mode) | 0o700)
-            except OSError:
-                pass
+    it), through descriptors and without following a symlink, however deep; never
+    raises."""
+    try:
+        top = _open_thawed(os.fspath(path), None)
+    except OSError:
+        return
+    try:
+        _thaw_walk(top, remove=False)
+    except OSError:
+        pass
+    finally:
+        os.close(top)
 
 
 def _too_large(what: str) -> OSError:

@@ -222,11 +222,17 @@ def _round_candidates(review_round: dict | None, round_number: int) -> dict[int,
 def _remove(path: Path, *, frozen: bool = False) -> None:
     """Delete a repository Garuda made (whatever a session left in it); never raises.
     With ``frozen`` (a run locked to copies, #1183) a copy left read-only is made
-    writable for its owner first; otherwise exactly the plain removal."""
+    writable for its owner first, and its launcher spec beside it (one a launch never
+    consumed) goes too; otherwise exactly the plain removal."""
     shutil.rmtree(path, ignore_errors=True)
     if frozen and os.path.lexists(path):
         copy_confinement.thaw(path)
         shutil.rmtree(path, ignore_errors=True)
+    if frozen:
+        try:
+            os.unlink(copy_confinement.spec_path(str(path)))
+        except OSError:
+            pass
 
 
 def _garuda_roots(sessions_root) -> list[str]:
