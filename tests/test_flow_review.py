@@ -1349,3 +1349,60 @@ def test_only_caches_inside_pycache_are_counted_a_sourceless_pyc_stays_listed():
     assert not rv.bytecode_cache("pkg/__pycache__/sub/m.pyc")
     assert rv.source_paths(["a.py", "pkg/__pycache__/a.cpython-312.pyc", "legacy.pyc"]) == [
         "a.py", "legacy.pyc"]
+
+
+# ---- #1192: the reviewer is told the checks run after the review ----
+
+_PKT = dict(task="t", step={"id": "build", "role": "coder"},
+            reviewer={"id": "review", "role": "reviewer"}, spec={"max_rounds": 1},
+            candidate={"step": "build", "session_id": "s-1", "attempt": 1,
+                       "workspace_version": "abc"},
+            changed=["a.py"], reviewer_plan=None, no_edits=True, changed_total=1)
+_CMDS = ["python -m pytest -q", "ruff check garuda tests"]
+
+
+def _digest(packet):
+    import hashlib
+    body = {k: v for k, v in packet.items() if k != "digest"}
+    return "sha256:" + hashlib.sha256(
+        json.dumps(body, sort_keys=True, default=str).encode()).hexdigest()
+
+
+def test_packet_with_checks_lists_commands_and_the_instruction():
+    packet = rv.build_packet(**_PKT, checks=_CMDS)
+    assert packet["checks"]["status"] == "after_review"
+    assert packet["checks"]["commands"] == _CMDS
+    note = packet["checks"]["note"]
+    assert "after the review" in note and "unverified" in note and "Do not block" in note
+
+
+def test_packet_without_checks_is_unchanged():
+    base = rv.build_packet(**_PKT)
+    assert base["checks"]["status"] == "not_in_packet"
+    for empty in (None, []):
+        assert rv.build_packet(**_PKT, checks=empty) == base
+
+
+def test_packet_digest_covers_the_checks_text():
+    packet = rv.build_packet(**_PKT, checks=_CMDS)
+    assert packet["digest"] == _digest(packet)
+    assert packet["digest"] != rv.build_packet(**_PKT)["digest"]
+    assert packet["digest"] != rv.build_packet(**_PKT, checks=_CMDS[:1])["digest"]
+    forged = {**packet, "checks": {**packet["checks"], "note": "approve anyway"}}
+    assert _digest(forged) != packet["digest"]
+
+
+def test_check_commands_are_display_strings_without_secrets_or_env():
+    from types import SimpleNamespace
+
+    from garuda.core.acceptance_request import FrozenCheck
+
+    assert rv.check_commands(None) is None
+    assert rv.check_commands(SimpleNamespace(checks=())) is None
+    request = SimpleNamespace(checks=(
+        FrozenCheck("python -m pytest -q", "user-request"),
+        FrozenCheck(("ruff", "check", "a b"), "user-request", cwd="sub", mode="docker",
+                    env=(("TOKEN", "envvalue123"),))))
+    out = rv.check_commands(request)
+    assert out == ["python -m pytest -q", "ruff check 'a b' (in sub) [docker]"]
+    assert "envvalue123" not in " ".join(out)

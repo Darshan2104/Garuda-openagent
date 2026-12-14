@@ -245,7 +245,10 @@ never treated as approved by an earlier approval, and a review that ends after
 the workspace changed is refused (`flow.review_stale_candidate`). A reviewed
 step that finished without such an approval refuses resume with
 `flow.review_unresolved`. The approval is still only a review; the checks
-decide verification.
+decide verification. The reviewer's packet lists the check commands and tells
+the reviewer they run after the review and gate the result, so it does not
+block on missing test or lint evidence for them (it may mark the requirement
+`unverified`).
 
 ## Read the verdict
 
