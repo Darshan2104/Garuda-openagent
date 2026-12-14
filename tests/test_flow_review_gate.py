@@ -35,6 +35,11 @@ def test_the_ledger_parses_before_or_after_the_findings():
     "verdict: approve\nrequirements:\n- R1 done: ok",
     "verdict: approve\nrequirements: all fine",
     "verdict: approve\nfindings:\nrequirements:\n- R1 met: ok\n- [nit] x",
+    # A sub-requirement suffix is one lowercase letter (#1191): these stay refused.
+    "verdict: approve\nrequirements:\n- R3ab met: x",
+    "verdict: approve\nrequirements:\n- R3A met: x",
+    "verdict: approve\nrequirements:\n- R3ab x, met",
+    "verdict: approve\nrequirements:\n- R3A x, met",
 ])
 def test_an_unreadable_ledger_is_invalid(text):
     with pytest.raises(rv.ReviewInvalid):
@@ -115,6 +120,10 @@ def test_an_unverified_requirement_does_not_block():
     ("- R1 - unverified: no fixture", ("R1", "unverified", "no fixture")),
     ("- **R1** (unmet) no csv", ("R1", "unmet", "no csv")),
     ("- R3 writes the csv: met", ("R3", "met", "writes the csv")),
+    ("- R3a met: a session can fill the disk", ("R3a", "met", "a session can fill the disk")),
+    ("- R3b the quota is enforced, unmet", ("R3b", "unmet", "the quota is enforced")),
+    ("- **R12b** (unverified) no fixture", ("R12b", "unverified", "no fixture")),
+    ("- r3a: met - ok", ("R3a", "met", "ok")),
 ])
 def test_ledger_formatting_variants_parse(line, expected):
     assert rv.parse(f"verdict: approve\nrequirements:\n{line}\nfindings:").requirements == [
@@ -246,3 +255,30 @@ async def test_each_role_is_told_its_part_of_the_ledger(repo):  # noqa: F811
     review = script.prompts[("review", 1)]
     assert rv.FORMAT in review and "requirements:" in rv.FORMAT
     assert art.PATCH_REPORT not in review
+
+
+def test_a_review_with_sub_requirements_gates_on_each_id():
+    text = ("verdict: approve\nrequirements:\n- R1 met: ok\n- R3a met: quota set\n"
+            "- R3b unmet: the quota is not enforced\nfindings:\n"
+            "- [minor] R3b is still open in cleanup.py")
+    review = rv.gate(rv.parse(text))
+    assert [r[0] for r in review.requirements] == ["R1", "R3a", "R3b"]
+    assert not review.approved and review.verdict == "changes"
+    assert review.findings[0][0] == "major" and len(review.findings) == 1  # raised, none added
+    assert "R3b" in review.gated["raised"][0]["reason"]
+    # R3a is met and does not borrow R3b's status, nor R3's.
+    assert rv.blocking_reason("R3a is fine", {"R3b"}) is None
+    assert rv.blocking_reason("see R3", {"R3b"}) is None
+    uncited = rv.gate(rv.parse(text.replace("R3b is still open", "cleanup is still open")))
+    assert [f[0] for f in uncited.findings] == ["minor", "major"] and "R3b" in uncited.findings[1][1]
+
+
+def test_structured_reviews_keep_sub_requirement_ids():
+    text = json.dumps({"version": 2, "verdict": "approve", "requirements": [
+        {"id": "R3a", "status": "met", "evidence": "ok"},
+        {"id": "R3b", "status": "unmet", "evidence": "no quota"}], "findings": []})
+    review = rv.gate(rv.parse(text))
+    assert [r[0] for r in review.requirements] == ["R3a", "R3b"]
+    assert not review.approved
+    with pytest.raises(rv.ReviewInvalid):
+        rv.parse(text.replace('"R3b"', '"R3A"'))

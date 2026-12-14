@@ -100,7 +100,7 @@ PATCH_SUMMARY = ("The patch block is a short summary of your change, not a diff:
 #: What a ``plan`` block holds (#988): the task's requirements as a numbered
 #: ledger, facts kept apart from estimates, justified scope cuts, open questions.
 PLAN_RULES = ("Start the plan with `requirements:`, one line per requirement the task (and "
-              "any file it names) states, numbered R1, R2, ... in the task's own words. Mark "
+              "any file it names) states, numbered R1, R2, ... (a sub-requirement may take one lowercase letter, R3a) in the task's own words. Mark "
               "what you checked as verified and every other value, cause or expected result "
               "as an estimate for later steps to re-derive. A scope cut (\"do not change X\") "
               "quotes the task text that allows it. End with `uncertainties:`: open questions, "
@@ -117,7 +117,7 @@ PATCH_REPORT = ("Also list each requirement (the plan's R1, R2, ... or your own 
 #: the group (:mod:`garuda.flows.requirements`).
 FINDINGS_LEDGER = ("Start the findings block with `requirements:` and one line per requirement "
                    "the task states, as `- R1 met|unmet|unverified: the requirement; your "
-                   "evidence`, then your findings. Take the requirements from the task text "
+                   "evidence` (a sub-requirement may take one lowercase letter, R3a), then your findings. Take the requirements from the task text "
                    "yourself and check each against the workspace; one you could not check is "
                    "unverified, not met. Garuda combines every reviewer's ledger into one table.")
 #: A parallel group member that reads a plan (#1174): its ledger uses the plan's

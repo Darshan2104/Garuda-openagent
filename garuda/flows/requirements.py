@@ -60,7 +60,7 @@ TEXT_CHARS = 80
 _RANK = {"unmet": 2, "unverified": 1, "missing": 1, "met": 0}
 _HEADER = re.compile(r"^[#*\s]*requirements\s*:\**\s*(.*)$", re.IGNORECASE)
 #: A plan's requirement line: ``- R1 ...``, ``R1. ...``, ``1. **R1**: ...``.
-_PLAN_ID = re.compile(r"^(?:[-*+]\s*|\d{1,3}[.)]\s*)?[*_`\s]*(R\d{1,3})\b", re.IGNORECASE)
+_PLAN_ID = re.compile(r"^(?:[-*+]\s*|\d{1,3}[.)]\s*)?[*_`\s]*(" + rv._ID + r")(?![A-Za-z0-9_])", re.IGNORECASE)
 #: Another section's header (``uncertainties:``, ``## Steps``) ends the plan's list.
 _SECTION = re.compile(r"^(?:#{1,6}\s*\S.*|[*_]*[A-Za-z][A-Za-z /-]{0,40}:[*_]*)$")
 
@@ -88,7 +88,7 @@ def plan_ids(text: str) -> list[str]:
             if ids and _SECTION.match(line):
                 break
             continue
-        rid = match.group(1).upper()
+        rid = rv.canonical_id(match.group(1))
         if rid not in ids:
             ids.append(rid)
     return ids[:rv.MAX_REQUIREMENTS]
@@ -141,8 +141,12 @@ def ledger(text: str, kind: str) -> list[tuple[str, str, str]] | None:
     return _scan(text)
 
 
-def _id_key(rid: str) -> tuple[int, str]:
-    return int(rid[1:]), rid
+def _id_key(rid: str) -> tuple[int, str, str]:
+    """Sort key: ``R3`` < ``R3a`` < ``R4``; an odd id sorts last instead of raising."""
+    match = re.match(r"R(\d+)([a-z]?)$", rid)
+    if match is None:
+        return 10**9, "", rid
+    return int(match.group(1)), match.group(2), rid
 
 
 def _digest(body: dict) -> str:

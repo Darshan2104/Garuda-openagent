@@ -35,6 +35,8 @@ A review may carry a **requirements ledger** before its findings (#988)::
     - R2 unmet: rows past the due date are kept; 5 late orders in plan.csv
 
 Each line is ``- <id> met|unmet|unverified: <the requirement; the evidence>``;
+Ids are ``R`` and 1-3 digits with an optional single lowercase letter for a
+sub-requirement (``R3a``, its own id; ``R3A`` and ``R3ab`` are refused).
 ``- R1: met - ...``, ``- R1 [met] ...`` and a status given last (``- R1 the
 endpoint is missing, unmet``) read the same, and a ``- none`` line is skipped.
 The structured form takes ``"requirements": [{"id", "status", "evidence"}]``
@@ -71,7 +73,8 @@ MAX_FINDING_CHARS = 500
 FORMAT = (
     "The review block holds only plain lines, no Markdown: first `verdict: approve` "
     "or `verdict: changes`, then `requirements:` with one line per requirement the task "
-    "states, as `- R1 met|unmet|unverified: the requirement; your evidence`, then "
+    "states, as `- R1 met|unmet|unverified: the requirement; your evidence` (ids are R1, R2, ...; a "
+    "sub-requirement takes one lowercase letter, R3a), then "
     "`findings:`, then one finding per line as "
     f"`- [{'|'.join(SEVERITIES)}] what is wrong and where`. "
     "Take the requirements from the task text yourself (a plan's list is only a "
@@ -93,13 +96,23 @@ _NO_FINDINGS = re.compile(
     r"(?:\s*[.:;,!)\u2013\u2014-].*)?$", re.IGNORECASE)
 #: A requirements-ledger line (#988): ``- R1 met: text``, also ``- R1: met - text``,
 #: ``- R1 [met] text`` or ``* **R1** (met) text``; the status is a whole word.
-_LEDGER_ID = r"^[-*]\s*\**\s*(R\d{1,3})\s*\**\s*[:.)\u2013\u2014-]?\s*"
+#: A requirement id (#1191): ``R`` and 1-3 digits, optionally one lowercase letter for
+#: a sub-requirement (``R3a``), which is an id of its own. The inline ``(?-i:)`` keeps
+#: the suffix lowercase under ``re.IGNORECASE``; ``R3A`` and ``R3ab`` are no id.
+_ID = r"R\d{1,3}(?:(?-i:[a-z])(?![A-Za-z0-9_]))?"
+_LEDGER_ID = rf"^[-*]\s*\**\s*({_ID})\s*\**\s*[:.)\u2013\u2014-]?\s*"
+
+
+def canonical_id(rid: str) -> str:
+    """``R3A``-style input in the id's canonical form: ``R`` and digits, lowercase suffix."""
+    rid = rid.strip()
+    return "R" + rid[1:].lower()
 _REQUIREMENT = re.compile(
     _LEDGER_ID + r"[\[(*]*\s*(met|unmet|unverified)\b\s*[\])*]*\s*[:;,.\u2013\u2014-]?\s*(.*)$",
     re.IGNORECASE)
 #: The status last instead: ``- R1 metrics endpoint missing, unmet``.
 _REQUIREMENT_LAST = re.compile(
-    _LEDGER_ID + r"(.+?)\s*[:;,.(\[\u2013\u2014-]\s*\**(met|unmet|unverified)\**\s*[\])]?\s*\.?$",
+    rf"^[-*]\s*\**\s*({_ID})(?![A-Za-z0-9_])\s*\**\s*[:.)\u2013\u2014-]?\s*" + r"(.+?)\s*[:;,.(\[\u2013\u2014-]\s*\**(met|unmet|unverified)\**\s*[\])]?\s*\.?$",
     re.IGNORECASE)
 REQUIREMENT_STATUSES = ("met", "unmet", "unverified")
 MAX_REQUIREMENTS = 50
@@ -107,7 +120,7 @@ MAX_REQUIREMENTS = 50
 #: ``labels`` trusts the stated labels.
 GATES = ("strict", "labels")
 DEFAULT_GATE = "strict"
-_CITE = re.compile(r"\bR(\d{1,3})\b")
+_CITE = re.compile(r"\bR(\d{1,3}[a-z]?)\b")
 # The strict gate reads only statements, never topics (#988): "the speed test fails"
 # blocks, while "no test covers the failure path", "add a test that fails on empty
 # input" or "the message when validation fails is terse" do not.
@@ -116,7 +129,7 @@ _CHECK_NOUN = (r"(?:tests?|test_\w+|checks?|builds?|(?:test )?suites?|ci|lint(?:
 _FAILED = (r"(?:fails|failed|is failing|are failing|still fails|keeps failing|does not pass|"
            r"doesn't pass|did not pass|didn't pass|errors out|crashes|crashed|"
            r"exits? non-?zero|exited non-?zero|exited with (?:code|status) [1-9]\d*)")
-_REQ_NOUN = r"(?:requirements?|R\d{1,3}|acceptance criteri(?:on|a))"
+_REQ_NOUN = r"(?:requirements?|R\d{1,3}[a-z]?|acceptance criteri(?:on|a))"
 _NOT_MET = (r"(?:is not met|are not met|was not met|not met|unmet|is not satisfied|"
             r"are not satisfied|not satisfied|is violated|are violated|is not implemented)")
 _BREAKS = (r"(?:violates|violated|does not meet|doesn't meet|did not meet|does not satisfy|"
@@ -182,6 +195,12 @@ class Review:
         return "\n".join(f"- [{s}] {t}" for s, t in self.findings)
 
 
+def _cited(number: str) -> str:
+    """The id a ``_CITE`` match names: digits as an int, any suffix kept."""
+    digits = number.rstrip("abcdefghijklmnopqrstuvwxyz")
+    return f"R{int(digits)}{number[len(digits):]}"
+
+
 def _ledger_line(line: str) -> tuple[str, str, str] | None:
     """``(id, status, text)`` from one ledger line, else ``None``."""
     match = _REQUIREMENT.match(line)
@@ -192,7 +211,7 @@ def _ledger_line(line: str) -> tuple[str, str, str] | None:
         if not match:
             return None
         rid, text, status = match.groups()
-    return rid.upper(), status.lower(), text.strip()[:MAX_FINDING_CHARS]
+    return canonical_id(rid), status.lower(), text.strip()[:MAX_FINDING_CHARS]
 
 
 def _requirements(lines: list[str]) -> tuple[list[tuple[str, str, str]], list[str]]:
@@ -291,8 +310,9 @@ def blocking_reason(text: str, unmet: frozenset | set = frozenset()) -> str | No
     ``no test fails``, ``add a test that fails on empty input``).
     """
     for number in _CITE.findall(text):
-        if f"R{int(number)}" in unmet:
-            return f"it cites R{int(number)}, which the requirements ledger marks unmet"
+        rid = _cited(number)
+        if rid in unmet:
+            return f"it cites {rid}, which the requirements ledger marks unmet"
     for pattern, what in _STATED:
         for match in pattern.finditer(text):
             if not _hedged(text, match):
@@ -336,7 +356,7 @@ def gate(review: Review, mode: str = DEFAULT_GATE) -> Review:
                 scanned = f"{item['requirement']}: {scanned}"
         else:
             scanned = text
-        cited |= {f"R{int(n)}" for n in _CITE.findall(scanned)}
+        cited |= {_cited(n) for n in _CITE.findall(scanned)}
         reason = (blocking_reason(scanned, set(unmet))
                   if strict and severity in ("minor", "nit") else None)
         if reason:
@@ -512,8 +532,8 @@ def _finding(raw, index: int) -> dict:
         raise ReviewInvalid(f"finding {index} lines must be [start, end] with 1 <= start <= end")
     requirement = raw.get("requirement")
     if requirement is not None and not (isinstance(requirement, str)
-                                        and re.fullmatch(r"R\d{1,3}", requirement.strip(), re.I)):
-        raise ReviewInvalid(f"finding {index} requirement must be an id like R1")
+                                        and re.fullmatch(_ID, requirement.strip(), re.I)):
+        raise ReviewInvalid(f"finding {index} requirement must be an id like R1 or R3a")
     confidence = raw.get("confidence")
     if confidence is not None and confidence not in ("low", "medium", "high"):
         raise ReviewInvalid(f"finding {index} confidence must be low, medium or high")
@@ -522,7 +542,7 @@ def _finding(raw, index: int) -> dict:
             "evidence": _text(raw.get("evidence"), "evidence", MAX_FINDING_CHARS),
             "verification": _text(raw.get("verification"), "verification", MAX_FINDING_CHARS),
             "confidence": confidence,
-            **({"requirement": requirement.strip().upper()} if requirement is not None else {})}
+            **({"requirement": canonical_id(requirement)} if requirement is not None else {})}
 
 
 def _parse_structured(text: str) -> Review:
@@ -567,11 +587,11 @@ def _structured_requirements(raw) -> list[tuple[str, str, str]]:
     for index, item in enumerate(raw, start=1):
         if (not isinstance(item, dict) or set(item) - {"id", "status", "evidence"}
                 or not isinstance(item.get("id"), str)
-                or not re.fullmatch(r"R\d{1,3}", item["id"].strip(), re.I)
+                or not re.fullmatch(_ID, item["id"].strip(), re.I)
                 or item.get("status") not in REQUIREMENT_STATUSES):
-            raise ReviewInvalid(f"requirement {index} must be an object with an id like R1, "
+            raise ReviewInvalid(f"requirement {index} must be an object with an id like R1 or R3a, "
                                 f"a status of {', '.join(REQUIREMENT_STATUSES)} and evidence")
-        out.append((item["id"].strip().upper(), item["status"],
+        out.append((canonical_id(item["id"]), item["status"],
                     _text(item.get("evidence"), "evidence", MAX_FINDING_CHARS)))
     return out
 
