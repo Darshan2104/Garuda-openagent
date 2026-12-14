@@ -538,8 +538,9 @@ class _Delegate:
         context and its workspace check did not withdraw it."""
         rows: list[dict] = []
         for earlier in range(self.attempt - 1, 0, -1):
-            rows = read_progress(progress_path(self.runner.dir, self.step["id"], earlier))
-            if rows:
+            found = self._earlier_rows(earlier)
+            if found is not None:
+                rows = found
                 break
         start = next((row for row in rows if row.get("event") == "start"), None)
         if (start is None or start.get("context") != self.context_digest()
@@ -555,6 +556,12 @@ class _Delegate:
                 elif row.get("event") == "citer" and row.get("status") == "settled" \
                         and isinstance(row.get("summary"), dict):
                     self.reuse_citer = row
+
+    def _earlier_rows(self, earlier: int) -> list[dict] | None:
+        """An earlier attempt's progress records, or None when it has none (the next
+        earlier attempt is looked at). An editing step locked to its copies (#1183)
+        returns ``[]`` for records it cannot trust: nothing is reused."""
+        return read_progress(progress_path(self.runner.dir, self.step["id"], earlier)) or None
 
     def record(self, entry: dict) -> None:
         from garuda.flows.engine import _append, _now

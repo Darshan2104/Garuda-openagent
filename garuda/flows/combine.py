@@ -95,6 +95,9 @@ CONFLICT = "combine.conflict"
 STALE_BASE = "combine.stale_base"
 DESTINATION_UNREADABLE = "combine.destination_unreadable"
 APPLY_FAILED = "combine.apply_failed"
+#: A worker's copy, frozen after its session closed, changed after Garuda captured it
+#: (``approvals.confined_copies``, #1183): nothing is applied.
+COPY_CHANGED = "combine.copy_changed"
 
 #: Flags for every patch made here: binary, full object ids, no renames, no
 #: external diff or textconv, fixed prefixes (so repository config cannot change it).

@@ -198,8 +198,11 @@ class AcpProcess:
             raise AcpProtocolError("process is closed; launch after close is refused")
         if self._process is not None:
             raise AcpProtocolError("already launched")
+        from garuda.runtime.copy_confinement import launch_argv
+
         self._process = await asyncio.create_subprocess_exec(
-            *self._argv,
+            # Unchanged unless an owned editing session is locked to its copy (#1183).
+            *launch_argv(self._argv),
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,

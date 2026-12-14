@@ -52,6 +52,11 @@ CLI request:
   it off, never on; while it is off a checked or dashboard-started flow with a
   ``delegate`` step is refused before anything starts
   (``flow.delegate_verification_unavailable``);
+- ``approvals.confined_copies`` (#1183) is off unless set and a project may turn
+  it off, never on; while it is on each session of an owned ``delegate`` step
+  with ``mode: edit`` can write only its own copy, and a host that cannot confine
+  one refuses the flow before anything starts
+  (``flow.copy_confinement_unavailable``);
 - ``harnesses``, ``sessions.keep_days``, ``fallback`` chains, ``consult``
   grants and a role's ``approvals.allow`` patterns (#861) are **user-only**: a
   project may keep a subset or remove them, never add
@@ -1074,7 +1079,7 @@ def parse(data: Any, *, source: str = "") -> dict:
     if "approvals" in data:
         approvals = _mapping(data["approvals"], "approvals",
                              ("park_timeout_sec", "signoff_steps", "parallel_edits",
-                              "owned_delegate"))
+                              "owned_delegate", "confined_copies"))
         out["approvals"] = {}
         if "park_timeout_sec" in approvals:
             out["approvals"]["park_timeout_sec"] = _int(
@@ -1095,6 +1100,11 @@ def parse(data: Any, *, source: str = "") -> dict:
             if not isinstance(approvals["owned_delegate"], bool):
                 _fail("approvals.owned_delegate", "must be true or false")
             out["approvals"]["owned_delegate"] = approvals["owned_delegate"]
+        if "confined_copies" in approvals:
+            # Off by default (#1183); only when written, as signoff_steps.
+            if not isinstance(approvals["confined_copies"], bool):
+                _fail("approvals.confined_copies", "must be true or false")
+            out["approvals"]["confined_copies"] = approvals["confined_copies"]
     _check_references(out)
     return out
 
@@ -1424,6 +1434,16 @@ def resolve(
                   "never on; set it in your user garuda.yaml", code="config.project_widening")
         approvals["owned_delegate"] = value
         prov["approvals.owned_delegate"] = source
+    for source, doc in layers:
+        value = doc.get("approvals", {}).get("confined_copies")
+        if value is None:
+            continue
+        if source == PROJECT and value and not approvals.get("confined_copies"):
+            # A project may turn copy confinement off, never on (#1183).
+            _fail("approvals.confined_copies", "a project may turn copy confinement off, "
+                  "never on; set it in your user garuda.yaml", code="config.project_widening")
+        approvals["confined_copies"] = value
+        prov["approvals.confined_copies"] = source
 
     checks: list[dict] = []
     seen: set = set()
@@ -1539,6 +1559,19 @@ def owned_delegate_enabled(config: dict | None) -> bool:
     :mod:`garuda.flows.delegate_edit`).
     """
     return ((config or {}).get("approvals") or {}).get("owned_delegate") is True
+
+
+def confined_copies_enabled(config: dict | None) -> bool:
+    """``approvals.confined_copies`` of a resolved configuration: off unless set true (#1183).
+
+    On, every session of an owned ``delegate`` step with ``mode: edit`` (a checked CLI
+    flow or a dashboard start with ``approvals.owned_delegate``) runs its harness
+    in its own user, mount and PID namespaces plus a Landlock ruleset, so it can
+    write only its own copy (:mod:`garuda.runtime.copy_confinement`); a host without
+    Landlock or unprivileged user namespaces refuses the flow before anything starts
+    (``flow.copy_confinement_unavailable``).
+    """
+    return ((config or {}).get("approvals") or {}).get("confined_copies") is True
 
 
 def load_effective(workspace, *, cli_role=None, cli_runtime=None, cli_model=None,

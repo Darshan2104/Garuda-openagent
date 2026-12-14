@@ -169,6 +169,74 @@ dashboard operation that started or resumed it, and the combine writes only into
 the folder the dashboard admitted
 ([Flows in the dashboard](../guides/web-dashboard.md#flows)).
 
+### Lock each copy to its session
+
+By default each lead and coder session of an editing step works in its own
+copy, but nothing stops a running session from writing elsewhere, such as into
+another coder's copy or the step's progress records. On Linux you can lock each
+session to its own copy:
+
+```yaml
+approvals:
+  owned_delegate: true
+  parallel_edits: true
+  confined_copies: true
+```
+
+Each session's harness then runs behind two locks, neither needing root:
+
+- its own Linux user, mount and PID namespaces. Inside, every folder is
+  read-only except its own copy, its own temporary directory (its `TMPDIR`)
+  and its own harness state. Other workers' copies, Garuda's session records,
+  `/run/user/<uid>` (your session bus and agents) and other local service
+  sockets are hidden, and it sees only its own processes. It cannot open a new
+  unix socket, a datagram socket or an `io_uring` instance, so
+  `systemd-run --user`, tmux, ssh-agent or Docker cannot act for it;
+- a Landlock rule set on top, allowing writes only in those same places.
+
+Its harness state is private: in `~/.claude` (Claude Code) or `~/.codex`
+(Codex) each folder or file where the harness keeps sessions, caches and
+databases is covered by an empty one of the session's own, while your login,
+settings, hooks, plugins and `CLAUDE.md` (for Codex `auth.json` and
+`config.toml`) stay your real ones, read-only. Nothing a session writes there
+reaches your real folders, and it is deleted with the copy. It can still read
+everything else and use the network (TCP and UDP), and it can fill the disk
+from its own copy. `/dev/fuse` and `/sys/kernel/debug/tracing` stay writable,
+protected by Landlock only.
+
+Files a worker writes inside its paths run later outside the lock, through
+your checks or later sessions. A `conftest.py` is one example, and so are
+`.claude/settings.json` hooks if the task's paths include `.claude/`. Review
+such files as code. As soon as a session's processes are
+proved gone, Garuda makes its copy read-only and records a digest of it at
+once; the capture and the combine check that digest again and refuse a copy
+that changed (`combine.copy_changed`, nothing applied). Each progress record carries a link
+of a digest chain whose last link the step's receipt holds: a resume reuses
+finished work only from records that prove, and otherwise runs the step again
+from the start.
+
+What changes for the sessions: a write outside those places fails with
+"Read-only file system". Claude Code then skips saving `~/.claude.json` and
+carries on. It cannot refresh an expired login inside (the login stays
+read-only, so a refreshed token could not be saved): run any `claude` command
+first if your login may have expired, or the session fails with
+`Authentication required`. This relies on Claude Code taking its refresh lock
+(`~/.claude/.oauth_refresh.lock`); it held for Claude Code 2.1.330, and a
+later version could change it. Refreshing the login outside the lock before
+each worker is planned (a follow-up issue will be linked). A confined Codex
+cannot refresh at all, because its refresh URL is forced to an unreachable
+address, so run any `codex` command first if its login may have expired. Another harness gets only its copy and temporary
+directory. A tool that writes to a fixed path in `/tmp` instead of `TMPDIR`
+fails the same way.
+
+On macOS, a kernel without Landlock, a host that blocks unprivileged user
+namespaces (for example Ubuntu 23.10 or later with AppArmor's default
+restriction), or when a harness's state directory and Garuda's sessions folder
+or your workspace overlap, the flow is refused before anything starts with
+`flow.copy_confinement_unavailable`, never run unlocked.
+Turn the setting off to run it as before. A flow run from a terminal without
+`--check` is not affected.
+
 ## Review approval is bound to the candidate
 
 A reviewer's approval is bound to the build attempt it reviewed, that
@@ -209,6 +277,7 @@ records were proved (`committed`, `uncommitted`, `not_started`, `none` or
 | `flow.parallel_verification_unavailable` | The flow has a parallel group |
 | `flow.retries_unsupported` | A step sets `retries`; the checked flow accounts for every attempt itself |
 | `flow.delegate_verification_unavailable` | The flow has a delegate step and `approvals.owned_delegate` is off ([Delegate steps](#delegate-steps-in-a-checked-flow)) |
+| `flow.copy_confinement_unavailable` | `approvals.confined_copies` is on and this host cannot lock each session to its copy ([Lock each copy](#lock-each-copy-to-its-session)) |
 | `flow.branching_unsupported` | A step uses `on_result`, or the flow has a [check step](defining-flows.md#check-steps-run-a-command-and-branch-on-pass-or-fail). A check step is not verification: it never sets the verdict and never satisfies these checks |
 | `flow.step_backstop` (quarantine) | A step ran past one hour without `limits.deadline_min` ([Step limits](long-running-steps.md#step-limits)) |
 
