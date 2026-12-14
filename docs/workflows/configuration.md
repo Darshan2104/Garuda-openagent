@@ -79,12 +79,14 @@ Layers apply in order: package default, user file, project file, command line.
   [dashboard start](../guides/web-dashboard.md#flows) run one too (an editing
   step still needs `approvals.parallel_edits`). A project file may turn it off,
   never on.
-- `approvals.confined_copies` (off by default, Linux with Landlock) locks each
+- `approvals.confined_copies` (off by default, Linux with Landlock and
+  unprivileged user namespaces) locks each
   session of such an editing delegate step to its own copy of the workspace:
   it can write only there, so it cannot change another worker's copy or
   Garuda's records ([locked copies](checked-flows.md#lock-each-copy-to-its-session)).
   A host that cannot lock them refuses the flow before anything starts. A
-  project file may turn it off, never on.
+  project file may turn it off (`approvals: {confined_copies: false}`), never
+  on.
 - `--runtime`, `--model` or `--resume … --as` skips an implicit
   `defaults.role`.
 

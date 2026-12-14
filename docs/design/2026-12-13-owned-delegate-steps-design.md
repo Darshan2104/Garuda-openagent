@@ -317,93 +317,164 @@ or owned resume). With it off nothing changes: no field in a request, row or
 receipt, and every path is byte for byte part 4's. A terminal run without
 `--check` (in-process sessions) is not affected.
 
-**Mechanism: Landlock.** Measured on dev1 (Ubuntu 24.04 userland, kernel
-5.15): `/sys/kernel/security/lsm` lists `landlock`, the ABI probe
-(`landlock_create_ruleset(NULL, 0, VERSION)`) answers 1, and unprivileged
-user and mount namespaces also work (`unshare -Ur`). Landlock was chosen:
+**Mechanism: two locks.** Measured on dev1 (Ubuntu 24.04 userland in an LXD
+container, kernel 5.15): `/sys/kernel/security/lsm` lists `landlock`, the ABI
+probe (`landlock_create_ruleset(NULL, 0, VERSION)`) answers 1, and unprivileged
+user, mount and PID namespaces work (`kernel.unprivileged_userns_clone=1`; the
+kernel predates AppArmor's userns restriction). The first version used Landlock
+alone. An independent review of #1187 showed that this is not enough on ABI 1:
+it does not cover `truncate` (before ABI 3), `chmod`, `utime`, `chown` or
+extended attributes, unix-socket `connect` or signals. A session could therefore
+empty and `chmod` a live sibling's file or the real workspace README, undo a
+freeze with `chmod u+w`, plant hooks in `~/.claude/settings.json` that later
+unconfined sessions run, or ask a same-uid service to write for it
+(`systemd-run --user`, a tmux or ssh-agent socket, the Docker socket, a running
+dashboard whose token sits in its `/proc/<pid>/environ`). So each session now
+runs behind two locks, both applied by the launcher before the harness starts:
 
-- *No privilege, no namespace.* Ubuntu 23.10 and later restrict unprivileged
-  user namespaces by AppArmor by default (`apparmor_restrict_unprivileged_userns`),
-  and so do the GitHub Ubuntu runners; Landlock is in Ubuntu's default LSM list
-  and needs only `no_new_privs`.
-- *Not escapable by path.* Landlock checks the object a path resolves to, so a
-  session cannot reach a sibling's copy through `/proc/<pid>/root` of a process
-  in another mount namespace (a read-only bind mount in a private mount
-  namespace is escapable exactly that way, through any same-user process, unless
-  a PID namespace and a private `/proc` are added, which would break the
-  subreaper's process-group accounting).
-- *No identity change.* The harness keeps its uid, `HOME` and credentials; a
-  user namespace would map it to uid 0 or lose the mount capability.
-- *Inherited and permanent.* The ruleset is applied once, between `fork` and
-  `exec` of the harness, and binds every descendant (tool commands, shells,
-  daemons) for its life.
+1. *Namespaces* (the mount layer, which covers every write). The launcher
+   `unshare`s a user, mount and PID namespace, mapping the uid and gid to
+   themselves (so `HOME`, file ownership and the harness's login are unchanged;
+   the network is shared). It clones its own holder (`open_tree`), remounts every
+   mount read-only (keeping each mount's locked flags), hides what the session
+   must not see, then attaches the holder back writable. Every write outside the
+   holder, including `truncate`, `chmod`, `utime`, `chown`, xattrs, `mkdir`,
+   `symlink`, `rmdir`, `mkfifo`, a hard link and a rename, fails with `EROFS`.
+   Hidden behind an empty read-only tmpfs: the copies directory (every other
+   copy; only its own holder is attached back), the sessions root (every flow's
+   records and the progress file), the lease and quota-recovery roots,
+   `/run/user/<uid>` (session bus, systemd user manager, keyring, gpg and other
+   agents) and screen's socket directory. Every unix socket found two levels
+   down in `/run`, `/tmp`, `/var/tmp` and `HOME`, the Docker socket, and every
+   socket an environment variable names are covered by `/dev/null`. Variables
+   naming a same-uid service (`SSH_AUTH_SOCK`, `DBUS_SESSION_BUS_ADDRESS`,
+   `XDG_RUNTIME_DIR`, `TMUX`, `STY`, `DISPLAY`, `DOCKER_HOST`,
+   `GARUDA_WEB_TOKEN`, ...) are unset. The namespace's first process mounts its
+   own `/proc`, so no outside process can be signalled (`ESRCH`), traced or read
+   through `/proc`, and passes signals to the harness and its exit code back.
+   A seccomp filter refuses every new unix-domain socket (`socket(AF_UNIX)`
+   fails with `EACCES`), which also closes abstract sockets and any socket the
+   sweep missed; `socketpair` and pipes still work.
+2. *Landlock* on top, as before: writes only beneath the holder, the state
+   directories and `/dev/null`. With `no_new_privs` and no capability left after
+   `exec` (the harness is not uid 0 in its namespace), the harness cannot mount,
+   unmount or remount anything, and Landlock refuses mount changes outright.
 
-Its cost is that it is an allow list, not a deny list: everything that must be
-writable has to be named, and on ABI 1 (kernels before 5.19) any rename or link
-across directories is refused (`EXDEV`), even inside the copy. `git add`,
-`git commit` and `mv` inside a copy still work on ABI 1 (measured); from ABI 2
-the copy's rules also allow such renames.
+Why namespaces now, though part 5 first avoided them: the earlier concern
+(`/proc/<pid>/root` of another process reaching outside a mount namespace) is
+gone with the PID namespace and its own `/proc`; the subreaper's accounting is
+unchanged because the namespace's processes are still descendants of the owned
+worker, and the launcher (the process the worker started) stays the group leader
+and waits for the namespace's first process. Overlayfs would have given the
+harness a writable view of its state, but it refuses the container's idmapped
+root (`EINVAL`), so state directories are built from bind mounts instead.
 
-**What a session may write.** The ruleset handles every write access of the
-kernel's ABI (writing a file, making or removing any entry, and from ABI 2
-`REFER`, from ABI 3 `TRUNCATE`) and leaves reads and execution alone. It
-allows writes beneath: its own holder `<flow>/copies/<32 hex>` (its copy `work`
-and its `tmp`, exported as `TMPDIR`); its harness's state directories
-(`garuda.runtime.copy_confinement.HARNESS_STATE`); and the file `/dev/null`.
-The harness list was measured with `strace` on Claude Code through
-`claude-agent-acp` (initialize, `session/new`, a turn): it writes
-`~/.claude` (sessions, projects, backups, plugin and model caches, credential
-refresh) and `~/.cache/claude-cli-nodejs` (MCP logs), and `$TMPDIR` for its
-temporary files and sockets. It also saves `~/.claude.json` by writing a
-temporary file next to it in `HOME` and renaming it, under a lock directory
-there; allowing that would allow all of `HOME`, so it is refused: Claude Code
-skips the save and carries on. Codex gets `~/.codex`; any other harness only its
-holder. A state directory that holds the sessions root (every flow's copies and
-records) or the workspace makes the ruleset pointless and refuses the flow.
+**Harness state.** In a harness state directory
+(`garuda.runtime.copy_confinement.HARNESS_STATE`) every existing entry where the
+harness keeps state is covered by a private, empty one of the same kind (a
+directory or a file) in the holder (`<holder>/state/<n>/...`); the rest of the
+directory stays the real one, read-only and live. For Claude Code the private
+entries of `~/.claude` are `sessions`, `projects`, `session-env`,
+`shell-snapshots`, `todos`, `tasks`, `plans`, `backups`, `cache`, `statsig`,
+`telemetry`, `debug`, `file-history`, `paste-cache`, `ide` and `history.jsonl`,
+and `~/.cache/claude-cli-nodejs` is wholly private; `.credentials.json`,
+`settings*.json`, `CLAUDE.md`, `hooks`, `commands`, `agents`, `skills` and
+`plugins` stay read-only, and no new entry can be made in `~/.claude`. For
+Codex every existing entry of `~/.codex` but `auth.json`, `config.toml`,
+`AGENTS.md`, `prompts`, `rules` and `skills` is private. Anything a session
+writes there is its own, never reaches the user's real directories, and is
+deleted with its holder. Measured with `strace` through `claude-agent-acp`
+(initialize and `session/new`): inside, it works; it tries and is refused
+(`EROFS`) a lock in `plugins/store` and the `~/.claude.json` lock directory, and
+a few `socket(AF_UNIX)` calls (`EACCES`), and carries on. `codex-acp` starts the
+same way inside (on dev1 it is not logged in, so `session/new` asks for
+authentication both inside and outside). A state directory overlapping the
+sessions root or the workspace, in either direction (one inside the other, or
+the same), refuses the flow.
+
+*The login must stay read-only and live, never copied.* A first version of
+this lock replaced all of `~/.claude` with a private directory and bound the
+login file back into it. That pinned the file's inode, so a login another
+process refreshed (by writing a new file) was not seen, and it let the harness
+take its refresh lock in the private directory and refresh its OAuth token,
+then fail to save the new one (`EROFS` on `.credentials.json`). OAuth refresh
+tokens rotate, so a refresh that cannot be saved leaves the stored login stale;
+during this work Claude Code on dev1 ended up logged out. The design above keeps
+the real `~/.claude` (and its lock) read-only: a session whose access token has
+expired cannot take the refresh lock, so it does not refresh, and fails with
+`Authentication required` instead of spending the user's refresh token. Running
+any unconfined `claude` command refreshes the login.
 
 **Where it is applied.** `_EditDelegate.session` builds the spec
-(`session_spec`) and passes it in the launch (`StepLaunch.confine`); the owned
-request carries it (so the request digest binds it); `execute_owned_role`
-refuses a spec whose first allowed path is not the parent of the session's own
-copy; the role worker (`role_worker._confined`) sets it for the session, and
-`AcpProcess.launch` starts every ACP harness of that session through the
-launcher `python -I -c ... copy_confinement.main`, which creates the ruleset,
-sets `no_new_privs`, restricts itself and execs the harness (the same pid, so
-the process-group and start-time identity are unchanged). A launcher that cannot
-apply the ruleset writes `flow.copy_confinement_unavailable` to stderr and exits
-126 without starting the harness: the session fails, never runs unconfined.
+(`session_spec`: version 2, its holder as the only write root, the state
+directories with their read-only entries, the hidden paths, `/dev/null`, its
+`tmp`) and passes it in the launch (`StepLaunch.confine`); the owned request
+carries it (so the request digest binds it). `execute_owned_role` binds the
+session to its copy from that spec (`_confined_copy`), never from the progress
+file, and refuses a spec that does not name the session's own holder under
+`<flow>/copies` (`valid_spec`: exactly the holder as write root, the copies
+directory hidden, no state directory inside or around the holder, no extra key).
+The role worker refuses a spec on anything but a delegate session and otherwise
+sets it (`role_worker._confined`); `AcpProcess.launch` starts every ACP harness
+of that session through the launcher `python -I -c ... copy_confinement.main
+<holder>/confine.json`. A launcher that cannot apply any part writes
+`flow.copy_confinement_unavailable` to stderr and exits 126 without starting the
+harness: the session fails, never runs unconfined.
 
-**Unavailable.** With the setting on, `FlowRunner._confined_copies_gate`
-(after `_owned_delegate_gate` admits the flow, before its session, lease or any
-step) refuses `flow.copy_confinement_unavailable` when the kernel is not Linux
-(`uname`, not `sys.platform`), offers no Landlock, or a known harness's state
-directory holds the sessions root or the workspace. The dashboard authority
-(`authority._delegate_scope`) blocks with the same code, and while the setting is
-on its envelope carries `flow.confined_copies: true`, so the start's digest binds
-it and a start or resume after it changed refuses.
+**Unavailable.** With the setting on, `FlowRunner._confined_copies_gate` (after
+`_owned_delegate_gate` admits the flow, before its session, lease or any step)
+refuses `flow.copy_confinement_unavailable` when the kernel is not Linux
+(`uname`, not `sys.platform`), offers no Landlock, the machine is not x86_64 or
+aarch64 (the seccomp filter's architectures), unprivileged user namespaces fail,
+or a known harness's state directory overlaps the sessions root or the
+workspace. The namespace check is real: a child process (`_probe`) creates the
+namespaces, remounts every mount read-only, mounts a tmpfs and, in a new PID
+namespace, a `/proc`; any failure (a sysctl such as
+`kernel.unprivileged_userns_clone=0` or `user.max_user_namespaces=0`, AppArmor's
+`apparmor_restrict_unprivileged_userns` on Ubuntu 23.10 and later, a container
+that forbids it) is the refusal's reason. The dashboard authority
+(`authority._delegate_scope`) blocks with the same code, and while the setting
+is on its envelope carries `flow.confined_copies: true`, so the start's digest
+binds it and a start or resume after it changed refuses.
 
-**Freeze before capture.** Once a session's closure is proved, Garuda removes
-every write bit beneath its copy (`freeze`). Before capturing a worker it takes
-the copy's digest (`copy_digest`: every entry's name, type, mode and content);
-the frozen copy is kept until the combine, which first checks every captured
-copy's digest again (`_EditDelegate._check_frozen`): a copy that changed is
-`combine.copy_changed`, a refused combine with nothing applied (a receipt, no
-`applying` record). No session can write a sibling's copy in the first place;
-the freeze and the digest also catch any other writer. Cleanup gives the owner
-write access back before deleting.
+**Freeze before capture.** Once a session's closure is proved (all its
+processes gone), Garuda removes every write bit beneath its copy (`freeze`) and
+takes the copy's digest at once (`copy_digest`: every entry's name, type, mode,
+content and symlink target, `.git` included). The capture recomputes it first: a
+copy changed since the freeze is not captured (`combine.copy_changed`, the
+worker fails and nothing is applied). The frozen copy is kept until the combine,
+which checks every captured copy's digest again (`_check_frozen`). No session
+can reach another copy at all (hidden), so the freeze and the digest are a
+second check against writers outside any session. Only a run with the setting
+on gives the owner write access back to delete a frozen copy; with it off
+removal is part 4's `rmtree`, unchanged.
 
-**Garuda-only progress.** No confined session can write the progress file (or
-any other record of the flow). Each record Garuda writes carries `seal`, the next
-link of a SHA-256 chain that starts from the flow, step and attempt; the receipt
-carries the last link (`progress_seal`) and `confined_copies: true`. A done
-worker's record also carries its frozen copy's digest (`patch.copy_digest`). A
-resume reuses an earlier attempt's records only when every one carries the next
-link and the last is the receipt's; otherwise (a record appended, edited,
-reordered or lost to padding, or an attempt without seals) nothing is reused and
-the step runs again from the start, never a stop. Closure binding no longer reads
-the file: `_session_directory` takes the copy Garuda made for the label from its
-own memory. So the DoS of #1183's comment is gone, not merely made non-fatal: a
-session cannot write the row, and a row written by anything else is ignored.
+**Garuda-only progress.** No session can see the progress file (the sessions
+root is hidden), and nothing about a confined launch reads it: the owned worker
+binds the session to its copy from the request's spec, and `_session_directory`
+takes the copy Garuda made for the label from its own memory. Each record Garuda
+writes carries `seal`, the next link of a SHA-256 chain that starts from the
+flow, step and attempt; the receipt carries the last link (`progress_seal`) and
+`confined_copies: true`. A done worker's record also carries its frozen copy's
+digest (`patch.copy_digest`). A resume reuses an earlier attempt's records only
+when every one carries the next link and the last is the receipt's; otherwise (a
+record appended, edited, reordered or lost to padding, or an attempt without
+seals) nothing is reused and the step runs again, never a stop. So the DoS of
+#1183's comment is gone, not merely made non-fatal: a session cannot write or
+pad the file, and a row or padding written by anything else is ignored (a file
+padded to 17 MiB no longer stops a later sibling's launch).
+
+**What remains.** Reads are not restricted: a session can read anything the
+user can (other repositories, `~/.ssh` keys, `~/.garuda.env`, a dashboard URL a
+log file kept), and the network (TCP and UDP, including a dashboard or other
+service on localhost) is shared; a local service that trusts any local TCP
+client is reachable. Its harness login is read-only inside: a session whose
+token has expired fails (`Authentication required`) rather than refresh it, and
+a harness that refreshes without a lock file could still spend a rotating
+refresh token it cannot save. A unix socket passed in
+as an open descriptor would still work, but the launcher passes none (the ACP
+pipes only). The holder's own `state` directory is the session's to write, and
+Garuda never reads it.
 
 **Invariants kept.** Exactly two journal entries per attempt; one evidence
 boundary, after the combine; the combine proved, recorded `applying`, applied

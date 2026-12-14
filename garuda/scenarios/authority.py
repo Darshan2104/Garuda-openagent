@@ -351,7 +351,9 @@ def _delegate_scope(plan, context, step: dict, index: int, roles: dict, steps: l
             block(copy_confinement.UNAVAILABLE,
                   f"Step {step.get('id')} is a delegate step with mode: edit: "
                   f"{copy_confinement.refusal_message(reason)}.",
-                  "Run the dashboard on a Linux host with Landlock, or set "
+                  "Run the dashboard on a Linux host with Landlock and unprivileged user "
+                  "namespaces, keep the sessions root and the workspace apart from every "
+                  "harness state directory, or set "
                   "approvals.confined_copies: false in your user garuda.yaml.")
             return False
     mode = "edit" if edit else "research"

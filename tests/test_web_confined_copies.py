@@ -2,7 +2,9 @@
 
 With ``approvals.confined_copies: true`` the flow authority binds the setting into the
 start's digest (turning it off after a preview refuses the start), refuses with the
-engine's own ``flow.copy_confinement_unavailable`` on a host without Landlock, and a
+engine's own ``flow.copy_confinement_unavailable`` on a host without Landlock or
+unprivileged user namespaces (or with a harness state directory overlapping the
+workspace), and a
 forged progress record no longer quarantines a dashboard start. The gateway tests
 run the real HTTP routes, gateway, flow service and engine with the scripted owned
 launcher of tests/test_web_flow_delegate_edit.py.
@@ -42,8 +44,14 @@ from tests.test_web_flow_starts import _body
 
 dashboard = _dashboard_fixture
 
-landlock = pytest.mark.skipif(cc.unavailable_reason() is not None,
-                              reason="copy confinement needs Linux Landlock")
+confinable = pytest.mark.skipif(
+    cc.unavailable_reason() is not None,
+    reason="copy confinement needs Linux Landlock and unprivileged user namespaces")
+
+
+FIX = ("Run the dashboard on a Linux host with Landlock and unprivileged user namespaces, "
+       "keep the sessions root and the workspace apart from every harness state directory, "
+       "or set approvals.confined_copies: false in your user garuda.yaml.")
 
 
 def _confined(on=True, **kwargs):
@@ -52,7 +60,7 @@ def _confined(on=True, **kwargs):
     return config
 
 
-@landlock
+@confinable
 async def test_the_authority_binds_the_setting_into_the_start(dashboard):
     ctx = dashboard
     _write(_config())
@@ -91,8 +99,7 @@ async def test_a_host_without_landlock_refuses_the_dashboard_start(dashboard, mo
     assert rows == [{"code": cc.UNAVAILABLE,
                      "message": f"Step {STEP} is a delegate step with mode: edit: "
                                 f"{cc.refusal_message(reason)}.",
-                     "fix": "Run the dashboard on a Linux host with Landlock, or set "
-                            "approvals.confined_copies: false in your user garuda.yaml.",
+                     "fix": FIX,
                      "level": "error"}]
     _operation, response = await _start(ctx, preview)
     assert response.status == 409, _body(response)
@@ -104,7 +111,30 @@ async def test_a_host_without_landlock_refuses_the_dashboard_start(dashboard, mo
         row["code"] for row in _body(await _preview(ctx))["authority"]["diagnostics"]}
 
 
-@landlock
+async def test_a_state_directory_overlapping_the_workspace_refuses_the_dashboard_start(
+        dashboard, monkeypatch):
+    """Review of #1187: the authority, like the engine, refuses a harness state
+    directory inside the workspace (``HOME`` is the workspace), on any host."""
+    ctx = dashboard
+    workspace = ctx.workspaces[0]
+    monkeypatch.setattr(cc, "unavailable_reason", lambda: None)
+    launcher = Owned({})
+    _install(monkeypatch, launcher)
+    _write(_confined())
+    (Path(workspace) / ".claude").mkdir()
+    monkeypatch.setenv("HOME", str(workspace))
+    preview = _body(await _preview(ctx))
+    authority = preview["authority"]
+    assert authority["can_start"] is False
+    rows = [row for row in authority["diagnostics"] if row["code"] == cc.UNAVAILABLE]
+    assert len(rows) == 1 and "overlaps" in rows[0]["message"] and rows[0]["fix"] == FIX
+    _operation, response = await _start(ctx, preview)
+    assert response.status == 409, _body(response)
+    assert _body(response)["error"]["code"] == cc.UNAVAILABLE
+    assert launcher.launches == [] and ctx.store.list_sessions() == []
+
+
+@confinable
 async def test_a_forged_copy_row_no_longer_quarantines_a_dashboard_start(dashboard, monkeypatch):
     """The DoS of #1183's comment, from the dashboard: a forged ``copy`` row naming the
     forger's copy for its sibling's label. With the setting on no session can write the

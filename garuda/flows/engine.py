@@ -2141,8 +2141,9 @@ class FlowRunner:
         """With ``approvals.confined_copies: true`` (#1183), lock every session of an
         admitted owned editing delegate step to its own copy, or refuse before the flow
         session, its lease or any step exists (``flow.copy_confinement_unavailable``):
-        this host offers no Landlock, or a session's harness keeps its state where it
-        could write the sessions root or the workspace. Never a silent fallback."""
+        this host offers no Landlock or no unprivileged user namespaces, or a harness
+        state directory overlaps the sessions root or the workspace. Never a silent
+        fallback."""
         from garuda.config.garuda_yaml import confined_copies_enabled, is_edit_delegate
 
         edit = next((step for step in self.steps if is_edit_delegate(step)), None)

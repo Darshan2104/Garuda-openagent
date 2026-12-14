@@ -184,7 +184,7 @@ def _prepare_owned_step(launch, *, timeout) -> OwnedRoleRequest:
         if launch.approve_kinds:
             payload["approve_kinds"] = list(launch.approve_kinds)
         if getattr(launch, "confine", None) is not None:
-            # Locked to its own copy (#1183): its harness runs under this ruleset.
+            # Locked to its own copy (#1183): its harness runs under this confinement.
             payload["confine"] = launch.confine
     if launch.worktree_plan is not None:
         from garuda.interfaces.session_service import plan_meta
@@ -444,16 +444,38 @@ def _delegate_scratch(payload, request) -> str:
     expected = (flow_root / "delegate" / f"{step}-{attempt}" / label
                 if step and label and type(attempt) is int else None)
     if expected is not None and scratch != expected:
-        expected = _delegate_copy(flow_root, scratch, step, label, attempt)
+        if "confine" in payload:
+            # Locked to copies (#1183): the request's own confinement names the copy
+            # Garuda made for it; the progress file is not read, so nothing written
+            # there (or padded into it) can refuse a sibling's launch.
+            expected = _confined_copy(flow_root, scratch, payload["confine"])
+        else:
+            expected = _delegate_copy(flow_root, scratch, step, label, attempt)
     if expected is None or scratch != expected or not scratch.is_dir():
         raise ValueError("an owned delegate session runs only in its own scratch directory "
                          "inside its flow's private directory")
     return str(scratch)
 
 
+def _confined_copy(flow_root: Path, scratch: Path, spec):
+    """A confined editing session's copy, ``<flow>/copies/<name>/work``, when its
+    confinement names that copy's holder; else None."""
+    import re as _re
+
+    from garuda.runtime import copy_confinement
+
+    copies = flow_root / "copies"
+    holder = scratch.parent
+    if (scratch.name != "work" or holder.parent != copies
+            or not _re.fullmatch(r"[0-9a-f]{32}", holder.name)
+            or not copy_confinement.valid_spec(spec, str(holder))):
+        return None
+    return copies / holder.name / "work"
+
+
 def _check_confinement(spec, session_workspace) -> None:
-    """A confined session (#1183) is an editing session whose ruleset allows its own
-    holder (``<flow>/copies/<name>``, the parent of its copy) first; else ValueError."""
+    """A confined session (#1183) is an editing session whose confinement names its own
+    holder (``<flow>/copies/<name>``, the parent of its copy); else ValueError."""
     from garuda.runtime import copy_confinement
 
     work = Path(session_workspace) if session_workspace else None

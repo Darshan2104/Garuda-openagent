@@ -1,14 +1,17 @@
 """Each delegate worker copy locked to its own session (#1183, ``approvals.confined_copies``).
 
 With the setting on, every session of an owned ``delegate`` step with ``mode: edit``
-runs its harness under a Landlock ruleset that allows writes only beneath its own
-holder (its copy and its TMPDIR), its harness's state directories and ``/dev/null``.
-A session's copy is frozen read-only once its closure is proved, its digest taken
-before the capture and checked again at the combine. Progress records carry a chain
+runs its harness in its own user, mount and PID namespaces, where everything is
+read-only but its own holder (its copy, its TMPDIR, its private harness state) and
+every other copy, Garuda's records and the user's service sockets are hidden, with
+a Landlock ruleset on top and a seccomp filter refusing new unix sockets.
+A session's copy is frozen read-only once its closure is proved and its digest taken
+then; the capture and the combine check it again. Progress records carry a chain
 of digests whose last link the receipt holds; a resume reuses an earlier attempt's
 records only when the chain proves, and the binding of a closure to its copy reads
-Garuda's own memory, never the progress file. A host without Landlock refuses before
-anything starts (``flow.copy_confinement_unavailable``).
+Garuda's own memory, never the progress file. A host without Landlock or
+unprivileged user namespaces refuses before anything starts
+(``flow.copy_confinement_unavailable``).
 
 The flow tests run the real checked flow service with the fake owned launcher of
 tests/test_flow_owned_delegate_edit.py; a confined worker runs its writes in a real
@@ -58,8 +61,9 @@ from tests.test_owned_role import case as _case_fixture
 repo = _repo_fixture
 case = _case_fixture  # a real lease, store and workspace
 linux = pytest.mark.skipif(sys.platform != "linux", reason="owned flow checks require Linux")
-landlock = pytest.mark.skipif(cc.unavailable_reason() is not None,
-                              reason="copy confinement needs Linux Landlock")
+confinable = pytest.mark.skipif(
+    cc.unavailable_reason() is not None,
+    reason="copy confinement needs Linux Landlock and unprivileged user namespaces")
 
 
 def _config(*, confined=True, **kwargs):
@@ -187,11 +191,15 @@ async def test_a_host_without_landlock_refuses_with_a_typed_code(repo, monkeypat
 
 
 def test_this_host_reports_why_it_cannot_confine():
+    import platform
+
     abi = cc.landlock_abi()
-    if sys.platform != "linux":
+    if os.uname().sysname != "Linux":
         assert abi == 0 and os.uname().sysname in cc.unavailable_reason()
     else:
-        assert (abi >= 1) == (cc.unavailable_reason() is None)
+        works = (abi >= 1 and platform.machine() in ("x86_64", "aarch64")
+                 and cc.namespace_problem() is None)
+        assert works == (cc.unavailable_reason() is None)
 
 
 @linux
@@ -212,7 +220,7 @@ async def test_a_checked_cli_flow_refuses_without_landlock(repo, monkeypatch):
     assert outcome.flow.completed, outcome.flow.stopped
 
 
-@landlock
+@confinable
 async def test_a_harness_state_directory_holding_the_sessions_refuses(repo, monkeypatch, tmp_path):
     home = tmp_path / "home"
     (home / ".claude" / "sessions").mkdir(parents=True)
@@ -224,14 +232,14 @@ async def test_a_harness_state_directory_holding_the_sessions_refuses(repo, monk
     with pytest.raises(FlowStopped) as stopped:
         await runner.run()
     assert stopped.value.code == cc.UNAVAILABLE
-    assert "claude harness writes its state in" in str(stopped.value)
+    assert "claude harness keeps its state in" in str(stopped.value)
     assert launcher.launches == []
 
 
 # --- confined sessions: the happy path and a sibling's writes --------------------------------
 
 
-@landlock
+@confinable
 async def test_a_confined_worker_cannot_write_a_siblings_copy_or_garudas_records(
         repo, monkeypatch):
     """r1-web, live while r1-api's copy exists, tries to write into it, into the
@@ -257,7 +265,8 @@ async def test_a_confined_worker_cannot_write_a_siblings_copy_or_garudas_records
                     / f"{STEP}-1.delegate.jsonl").resolve()
         targets = [str(p / "work" / "src" / "api" / "evil.py") for p in others]
         targets += [str(p / "work" / "src" / "api" / "a.py") for p in others]
-        targets += [str(progress), f"/proc/{os.getpid()}/root{progress}", str(repo / "README.md")]
+        targets += [str(progress), f"/proc/{os.getpid()}/root{progress}"]
+        targets += [str(repo / "README.md")]
         seen["targets"] = targets
         seen["web"] = await _confined_run(launch, [("src/web/b.py", "b = 2\n")], targets)
         web_done.set()
@@ -275,8 +284,11 @@ async def test_a_confined_worker_cannot_write_a_siblings_copy_or_garudas_records
     import errno
 
     assert len(seen["targets"]) >= 5
+    # Every other copy, the progress file and the flow's own process are not there
+    # at all; the workspace is read-only.
     assert {target: seen["web"][target] for target in seen["targets"]} == {
-        target: errno.EACCES for target in seen["targets"]}
+        **{target: errno.ENOENT for target in seen["targets"][:-1]},
+        seen["targets"][-1]: errno.EROFS}
     files = _files(repo)
     assert files["src/api/a.py"] == "a = 2\n" and files["src/api/new.py"] == "n = 1\n"
     assert files["src/web/b.py"] == "b = 2\n" and files["README.md"] == "readme\n"
@@ -288,7 +300,9 @@ async def test_a_confined_worker_cannot_write_a_siblings_copy_or_garudas_records
     sessions = [launch for launch in launcher.launches if launch.step_id != "review"]
     for launch in sessions:
         holder = str(Path(launch.workspace).parent.resolve())
-        assert launch.confine["write"][0] == holder
+        assert launch.confine["write"] == [holder] and launch.confine["holder"] == holder
+        assert os.path.dirname(holder) in launch.confine["hide"]
+        assert str(SessionStore().root.resolve()) in launch.confine["hide"]
         assert launch.confine["tmp"] == os.path.join(holder, "tmp")
     assert seen["web"]["TMPDIR"].endswith("/tmp") and "/copies/" in seen["web"]["TMPDIR"]
     # Exactly two journal entries per attempt; one boundary, after the combine.
@@ -319,7 +333,7 @@ async def test_a_confined_worker_cannot_write_a_siblings_copy_or_garudas_records
     assert not copies.exists() or not any(copies.iterdir())  # frozen copies deleted too
 
 
-@landlock
+@confinable
 async def test_a_closed_sessions_copy_is_frozen_before_its_capture(repo, monkeypatch):
     from garuda.flows.delegate_edit import _EditDelegate
 
@@ -342,7 +356,7 @@ async def test_a_closed_sessions_copy_is_frozen_before_its_capture(repo, monkeyp
     assert observed == {"r1-api": (0, False, False), "r1-web": (0, False, False)}
 
 
-@landlock
+@confinable
 async def test_a_copy_changed_after_its_capture_is_refused_at_the_combine(repo, monkeypatch):
     from garuda.flows.delegate_edit import _EditDelegate
 
@@ -375,7 +389,38 @@ async def test_a_copy_changed_after_its_capture_is_refused_at_the_combine(repo, 
     assert "review" not in launcher.ids()
 
 
-@landlock
+@confinable
+async def test_a_copy_changed_between_its_freeze_and_its_capture_is_never_captured(
+        repo, monkeypatch):
+    """Review of #1187: the digest was taken at capture, so a change made between the
+    freeze and the capture (an emptied file, a chmod undoing the freeze) was captured
+    and applied. The digest is taken at the freeze; the capture refuses a changed copy."""
+    from garuda.flows.delegate_edit import _EditDelegate
+
+    real_capture = _EditDelegate._capture
+
+    def capture(self, label, task):
+        if label == "r1-api":
+            # A writer outside any session (no session can reach it) empties a file.
+            target = self.copies[label] / "work" / "src" / "api" / "a.py"
+            os.chmod(target, 0o755)
+            target.write_text("")
+        return real_capture(self, label, task)
+
+    monkeypatch.setattr(_EditDelegate, "_capture", capture)
+    launcher = Owned(_table())
+    _install(monkeypatch, launcher)
+    _write_config(_config())
+    before = _files(repo)
+    outcome = await _run(repo)
+    assert outcome.flow.stopped is not None, "a changed copy was combined"
+    assert _files(repo) == before  # nothing applied
+    (build,) = engine.receipts(SessionStore(), outcome.flow.flow_session)
+    assert build["combine"]["code"] == combine.COPY_CHANGED and build["combine"]["task"] == "api"
+    assert "review" not in launcher.ids()
+
+
+@confinable
 async def test_a_copy_that_could_not_be_frozen_is_never_captured(repo, monkeypatch):
     real_freeze = cc.freeze
 
@@ -401,7 +446,7 @@ async def test_a_copy_that_could_not_be_frozen_is_never_captured(repo, monkeypat
 # --- forged and padded progress records ------------------------------------------------------
 
 
-@landlock
+@confinable
 @pytest.mark.parametrize("forgery", ["copy-row", "padding"])
 async def test_a_forged_or_padded_progress_file_is_not_fatal_to_siblings(
         repo, monkeypatch, forgery):
@@ -467,7 +512,7 @@ async def _interrupted_attempt(repo, monkeypatch):
     return launcher, outcome.flow.flow_session
 
 
-@landlock
+@confinable
 @pytest.mark.parametrize("tamper", [None, "appended", "edited", "padded", "unsealed"])
 async def test_a_resume_reuses_only_sealed_records(repo, monkeypatch, tamper):
     """A resume reuses the interrupted attempt's settled lead turn and done worker only
@@ -509,7 +554,7 @@ async def test_a_resume_reuses_only_sealed_records(repo, monkeypatch, tamper):
                                      ("intent", STEP, 2), ("receipt", STEP, 2)]
 
 
-@landlock
+@confinable
 async def test_a_done_worker_without_its_frozen_copys_digest_runs_again(repo, monkeypatch):
     """A sealed done-worker record whose patch does not name its frozen copy's digest
     (a capture not made from a frozen copy) is never reused: the worker runs again."""
@@ -577,7 +622,7 @@ def _session_layout(store, flow_session):
     return holder, flow_root / "copies" / other, progress
 
 
-@landlock
+@confinable
 async def test_the_owned_worker_runs_its_harness_locked_to_its_copy(case):
     import errno
 
@@ -591,7 +636,8 @@ async def test_the_owned_worker_runs_its_harness_locked_to_its_copy(case):
                str(workspace / "evil.txt"), str(holder / "tmp" / "scratch.txt")]
     report = holder / "tmp" / "report.json"
     _install_writer(workspace, Path(os.environ["GARUDA_GLOBAL_SETTINGS"]), targets, report)
-    spec = cc.session_spec(holder, "owned-acp", protected=(store.root, workspace))
+    spec = cc.session_spec(holder, "owned-acp", protected=(store.root, workspace),
+                           hidden=[store.root])
     launch = StepLaunch(parent.session_id, f"{STEP}:r1-api", "builder",
                         RolePlan("builder", "owned-acp", "acp", permissions="auto"),
                         "edit your copy", str(holder / "work"),
@@ -602,15 +648,15 @@ async def test_the_owned_worker_runs_its_harness_locked_to_its_copy(case):
     assert result.success, result.error
     out = json.loads(report.read_text())
     assert out[str(own)] == "written" and out[str(holder / "tmp" / "scratch.txt")] == "written"
-    for target in targets[1:4]:
-        assert out[target] == errno.EACCES, target
+    # Another copy and the progress file are hidden; the workspace is read-only.
+    assert [out[target] for target in targets[1:4]] == [errno.ENOENT, errno.ENOENT, errno.EROFS]
     assert out["TMPDIR"] == str(holder.resolve() / "tmp")
     assert progress.read_text() == before
     assert not (other / "work" / "evil.txt").exists() and not (workspace / "evil.txt").exists()
     assert result.closure["process"]["cleanup"] == {"backend": "linux-subreaper", "echild": True}
 
 
-@landlock
+@confinable
 async def test_an_owned_request_confined_to_another_copy_is_refused_before_any_worker(case):
     from garuda.flows.launch import launch_step
     from garuda.runtime.roles import RolePlan
@@ -620,86 +666,465 @@ async def test_an_owned_request_confined_to_another_copy_is_refused_before_any_w
     report = holder / "tmp" / "report.json"
     _install_writer(workspace, Path(os.environ["GARUDA_GLOBAL_SETTINGS"]), [], report)
     (other / "tmp").mkdir()
-    spec = cc.session_spec(other, "owned-acp", protected=(store.root, workspace))
+    spec = cc.session_spec(other, "owned-acp", protected=(store.root, workspace),
+                           hidden=[store.root])
     launch = StepLaunch(parent.session_id, f"{STEP}:r1-api", "builder",
                         RolePlan("builder", "owned-acp", "acp", permissions="auto"),
                         "edit your copy", str(holder / "work"),
                         parent.delegate(f"{parent.session_id}:{STEP}:r1-api:1"), 1, False, store,
                         require_owned=True, delegate_session=True, confine=spec)
-    with pytest.raises(ValueError, match="confinement does not name its own copy"):
+    with pytest.raises(ValueError, match="its own scratch directory|name its own copy"):
         await launch_step(launch)
     assert not report.exists()
 
 
-@pytest.mark.parametrize("case_", ["another-holder", "not-a-copy"])
-async def test_a_confinement_not_naming_the_sessions_own_copy_is_refused(case_, tmp_path):
+
+
+@confinable
+async def test_a_padded_progress_file_never_blocks_a_later_sibling_launch(case):
+    """Review of #1187: padding the progress file past 16 MiB made every later owned
+    launch fail its copy binding. Locked to copies, the binding is the request's own
+    confinement and the file is never read (no session can reach it anyway)."""
+    from garuda.flows.launch import launch_step
+    from garuda.runtime.roles import RolePlan
+
+    workspace, parent, _leases, store = case
+    holder, _other, progress = _session_layout(store, parent.session_id)
+    os.truncate(progress, 17 * 1024 * 1024)
+    report = holder / "tmp" / "report.json"
+    _install_writer(workspace, Path(os.environ["GARUDA_GLOBAL_SETTINGS"]), [], report)
+    spec = cc.session_spec(holder, "owned-acp", protected=(store.root, workspace),
+                           hidden=[store.root])
+    launch = StepLaunch(parent.session_id, f"{STEP}:r1-api", "builder",
+                        RolePlan("builder", "owned-acp", "acp", permissions="auto"),
+                        "edit your copy", str(holder / "work"),
+                        parent.delegate(f"{parent.session_id}:{STEP}:r1-api:1"), 1, False, store,
+                        require_owned=True, delegate_session=True, confine=spec)
+    result = await launch_step(launch)
+    assert result.success, result.error
+    assert report.exists()
+
+
+@pytest.mark.parametrize("case_", ["another-holder", "not-work", "not-copies"])
+def test_a_confinement_not_naming_the_sessions_own_copy_is_refused(case_, tmp_path):
     from garuda.runtime.owned_role import _check_confinement
 
+    def spec_for(holder):
+        holder = str(holder)
+        return {"version": cc.SPEC_VERSION, "holder": holder, "write": [holder], "state": [],
+                "hide": [os.path.dirname(holder)], "files": ["/dev/null"],
+                "tmp": os.path.join(holder, "tmp")}
+
     holder = tmp_path / "flow" / "copies" / ("a" * 32)
-    (holder / "work").mkdir(parents=True)
-    spec = {"version": 1, "write": [str(holder)], "files": ["/dev/null"],
-            "tmp": str(holder / "tmp")}
-    _check_confinement(spec, str(holder / "work"))
+    _check_confinement(spec_for(holder), str(holder / "work"))
     if case_ == "another-holder":
-        other = tmp_path / "flow" / "copies" / ("b" * 32)
-        bad = dict(spec, write=[str(other)], tmp=str(other / "tmp"))
-        where = str(holder / "work")
+        bad, where = spec_for(tmp_path / "flow" / "copies" / ("b" * 32)), holder / "work"
+    elif case_ == "not-work":
+        bad, where = spec_for(holder), holder / "scratch"
     else:
-        bad, where = spec, str(tmp_path / "flow" / "delegate" / "build-1" / "r1-api")
+        elsewhere = tmp_path / "flow" / "delegate" / ("a" * 32)
+        bad, where = spec_for(elsewhere), elsewhere / "work"
     with pytest.raises(ValueError):
-        _check_confinement(bad, where)
+        _check_confinement(bad, str(where))
     with pytest.raises(ValueError):
-        _check_confinement(spec, None)
+        _check_confinement(spec_for(holder), None)
+
+
+def test_only_a_delegate_session_request_is_ever_confined():
+    from garuda.runtime.role_worker import _confined
+
+    spec = {"version": cc.SPEC_VERSION}
+    with _confined({"confine": None, "delegate_session": True}):
+        assert cc.launch_argv(["harness"]) == ["harness"]
+    with pytest.raises(ValueError):
+        _confined({"confine": spec, "delegate_session": False})
+    with _confined({"confine": spec, "delegate_session": True}):
+        assert cc._ACTIVE.get() is spec
+
+
+def test_a_closure_binds_only_garudas_own_copy_when_confined(tmp_path):
+    from types import SimpleNamespace
+
+    from garuda.flows.delegate_edit import _EditDelegate
+
+    run = _EditDelegate.__new__(_EditDelegate)
+    holder = tmp_path / "copies" / ("a" * 32)
+    (holder / "work").mkdir(parents=True)
+    (tmp_path / "copies" / ("b" * 32) / "work").mkdir(parents=True)
+    run.confined, run.copies = True, {"r1-api": holder}
+    launch = SimpleNamespace(step_id=f"{STEP}:r1-api", workspace=str(holder / "work"))
+    assert run._session_directory(launch) == holder / "work"
+    launch.workspace = str(tmp_path / "copies" / ("b" * 32) / "work")
+    assert run._session_directory(launch) is None
+    launch.step_id = f"{STEP}:r1-web"
+    assert run._session_directory(launch) is None
+
+
+@pytest.mark.skipif(os.name != "posix" or os.geteuid() == 0, reason="needs a non-root POSIX user")
+def test_the_setting_off_removes_copies_exactly_as_before(tmp_path):
+    """Off, a removal never changes a mode (a read-only leftover stays as it is);
+    only a run locked to copies thaws its frozen copies to delete them."""
+    from garuda.flows.delegate_edit import _remove
+
+    for frozen in (False, True):
+        root = tmp_path / f"holder-{frozen}"
+        (root / "work" / "d").mkdir(parents=True)
+        (root / "work" / "d" / "f").write_text("x")
+        cc.freeze(root / "work")
+        _remove(root, frozen=frozen)
+        if frozen:
+            assert not root.exists()
+        else:
+            assert (root / "work" / "d" / "f").exists()
+            assert stat.S_IMODE((root / "work").stat().st_mode) & 0o222 == 0
+            cc.thaw(root)
 
 
 # --- the launcher and its parts ---------------------------------------------------------------
 
 
-def test_the_launcher_never_starts_a_harness_it_could_not_confine(tmp_path):
-    marker = tmp_path / "started"
-    spec = {"version": 1, "write": [str(tmp_path / "missing")], "files": ["/dev/null"],
-            "tmp": str(tmp_path / "tmp")}
-    done = subprocess.run(cc.wrap([sys.executable, "-c", f"open({str(marker)!r},'w')"], spec),
-                          capture_output=True, text=True, timeout=60)
-    assert done.returncode == 126
-    assert cc.UNAVAILABLE in done.stderr
-    assert not marker.exists()
-
-
-@landlock
-def test_the_launcher_allows_only_its_holder_and_reads_everything(tmp_path):
-    holder, other = tmp_path / "copies" / "a", tmp_path / "copies" / "b"
+def _holder(tmp_path):
+    holder = tmp_path / "flow" / "copies" / ("a" * 32)
     (holder / "work").mkdir(parents=True)
-    (other / "work").mkdir(parents=True)
-    (other / "work" / "f").write_text("sibling\n")
-    spec = cc.session_spec(holder, None)
-    code = ("import os,sys\n"
-            "print(open(sys.argv[1]).read().strip())\n"
-            "open('mine','w').write('x')\n"
-            "os.rename('mine','renamed')\n"
-            "for p in sys.argv[1:]:\n"
-            "    try: open(p,'a'); print('written')\n"
-            "    except OSError as e: print(e.errno)\n"
-            "try: os.unlink(sys.argv[1]); print('unlinked')\n"
-            "except OSError as e: print(e.errno)\n")
-    done = subprocess.run(cc.wrap([sys.executable, "-c", code, str(other / "work" / "f"),
-                                   str(tmp_path / "new")], spec),
-                          cwd=holder / "work", capture_output=True, text=True, timeout=60)
+    sibling = tmp_path / "flow" / "copies" / ("b" * 32) / "work"
+    sibling.mkdir(parents=True)
+    (sibling / "f").write_text("sibling\n")
+    return holder, sibling
+
+
+def _inside(spec, code, *args, cwd, env=None):
+    return subprocess.run(cc.wrap([sys.executable, "-c", code, *map(str, args)], spec),
+                          cwd=cwd, capture_output=True, text=True, timeout=120,
+                          env={**os.environ, **(env or {})})
+
+
+#: Every kind of write, each on its own name: done or the errno.
+WRITES = r'''
+import json, os, sys
+target, directory, sibling = sys.argv[1:4]
+join = os.path.join
+ops = [
+    ("write", lambda: open(target, "a").write("x")),
+    ("truncate", lambda: os.truncate(target, 0)),
+    ("chmod", lambda: os.chmod(target, 0o777)),
+    ("utime", lambda: os.utime(target, (0, 0))),
+    ("link", lambda: os.link(target, join(directory, "hard"))),
+    ("rename", lambda: os.rename(target, target + ".moved")),
+    ("unlink", lambda: os.unlink(target + ".moved")),
+    ("mkdir", lambda: os.mkdir(join(directory, "made"))),
+    ("symlink", lambda: os.symlink("x", join(directory, "sym"))),
+    ("rmdir", lambda: os.rmdir(join(directory, "sub"))),
+    ("mkfifo", lambda: os.mkfifo(join(directory, "fifo"))),
+]
+out = {}
+for name, op in ops:
+    try:
+        op()
+        out[name] = "done"
+    except OSError as exc:
+        out[name] = exc.errno
+out["sibling"] = os.path.exists(sibling)
+print(json.dumps(out))
+'''
+
+
+@confinable
+def test_the_launcher_refuses_every_write_outside_its_holder(tmp_path):
+    """Review of #1187: Landlock ABI 1 let a session truncate, chmod and utime any file
+    outside its holder. In its own mount namespace everything else is read-only:
+    every kind of write fails with EROFS, and another copy is not there at all."""
+    import errno
+
+    holder, sibling = _holder(tmp_path)
+    outside = tmp_path / "outside"
+    (outside / "sub").mkdir(parents=True)
+    (outside / "f").write_text("keep\n")
+    os.utime(outside / "f", (1_000_000_000, 1_000_000_000))
+    before = os.stat(outside / "f")
+    (holder / "work" / "sub").mkdir()
+    (holder / "work" / "f").write_text("mine\n")
+    spec = cc.session_spec(holder, None, home=str(tmp_path / "nohome"))
+    work = holder / "work"
+    done = _inside(spec, WRITES, outside / "f", outside, sibling / "f", cwd=work)
     assert done.returncode == 0, done.stderr
-    assert done.stdout.split() == ["sibling", "13", "13", "13"]
-    assert (holder / "work" / "renamed").exists() and (other / "work" / "f").exists()
+    out = json.loads(done.stdout)
+    assert out.pop("sibling") is False
+    assert out == {name: errno.EROFS for name in out}
+    after = os.stat(outside / "f")
+    assert (outside / "f").read_text() == "keep\n" and (outside / "sub").is_dir()
+    assert (after.st_mode, after.st_mtime, after.st_size) == (
+        before.st_mode, before.st_mtime, before.st_size)
+    assert sorted(p.name for p in outside.iterdir()) == ["f", "sub"]
+    assert (sibling / "f").read_text() == "sibling\n"
+    # The same writes in its own copy all work.
+    done = _inside(spec, WRITES, work / "f", work, sibling / "f", cwd=work)
+    assert done.returncode == 0, done.stderr
+    own = json.loads(done.stdout)
+    own.pop("sibling")
+    assert own == {name: "done" for name in own}
+
+
+SERVICES = r'''
+import json, os, shutil, socket, subprocess, sys
+pid, service, bus, run_user, marker = sys.argv[1:6]
+out = {}
+try:
+    os.kill(int(pid), 0)
+    out["kill"] = "done"
+except OSError as exc:
+    out["kill"] = exc.errno
+try:
+    open(f"/proc/{pid}/environ", "rb").read()
+    out["environ"] = "read"
+except OSError as exc:
+    out["environ"] = exc.errno
+for name, address in (("service", service), ("bus", bus), ("abstract", "\0garuda-1183")):
+    try:
+        sock = socket.socket(socket.AF_UNIX)
+        sock.connect(address)
+        out[name] = "connected"
+    except OSError as exc:
+        out[name] = exc.errno
+out["env"] = sorted(k for k in ("SSH_AUTH_SOCK", "DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR",
+                                "TMUX") if k in os.environ)
+out["run_user"] = sorted(os.listdir(run_user)) if os.path.isdir(run_user) else None
+if shutil.which("systemd-run"):
+    out["systemd_run"] = subprocess.run(
+        ["systemd-run", "--user", "--quiet", "sh", "-c", f"echo escaped > {marker}"],
+        capture_output=True, timeout=30).returncode
+print(json.dumps(out))
+'''
+
+
+@confinable
+def test_the_launcher_cuts_every_same_uid_service_route(tmp_path):
+    """Review of #1187: through the user's systemd (``systemd-run --user``), a bus, an
+    agent or tmux socket, or a signal, a session could act outside its holder. Inside:
+    no other process exists for it, no unix socket can be made, the runtime directory
+    is empty and the variables naming those services are gone."""
+    import errno
+    import socket
+    import time
+
+    holder, _sibling = _holder(tmp_path)
+    server = socket.socket(socket.AF_UNIX)
+    server.bind(str(tmp_path / "service.sock"))
+    server.listen(4)
+    server.setblocking(False)
+    victim = subprocess.Popen(["sleep", "60"])
+    run_user = f"/run/user/{os.getuid()}"
+    bus = os.path.join(run_user, "bus")
+    marker = tmp_path / "escaped"
+    try:
+        spec = cc.session_spec(holder, None, home=str(tmp_path / "nohome"))
+        service = str(tmp_path / "service.sock")
+        done = _inside(spec, SERVICES, victim.pid, service, bus, run_user, marker,
+                       cwd=holder / "work",
+                       env={"SSH_AUTH_SOCK": service, "DBUS_SESSION_BUS_ADDRESS":
+                            f"unix:path={service}", "TMUX": f"{service},1,0",
+                            "XDG_RUNTIME_DIR": run_user})
+        assert done.returncode == 0, done.stderr
+        out = json.loads(done.stdout)
+        assert out["kill"] == errno.ESRCH and out["environ"] == errno.ENOENT
+        assert (out["service"], out["bus"], out["abstract"]) == (errno.EACCES,) * 3
+        assert out["env"] == []
+        if os.path.isdir(run_user):
+            assert out["run_user"] == []
+        if "systemd_run" in out and os.path.exists(bus):
+            # The bus exists on this host: the route is real, and it is cut.
+            assert out["systemd_run"] != 0
+        time.sleep(1)
+        assert not marker.exists()
+        with pytest.raises(BlockingIOError):
+            server.accept()
+        assert victim.poll() is None
+    finally:
+        victim.kill()
+        victim.wait()
+        server.close()
+
+
+STATE = r'''
+import json, os, sys
+home = os.environ["HOME"]
+out = {"login": open(os.path.join(home, sys.argv[1])).read()}
+for name in sys.argv[2].split(","):
+    try:
+        open(os.path.join(home, name), "a").write("x")
+        out[name] = "written"
+    except OSError as exc:
+        out[name] = exc.errno
+for name in sys.argv[3].split(","):
+    path = os.path.join(home, name)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    open(path, "w").write("mine")
+    out[name] = "written"
+try:
+    os.chmod(os.path.join(home, sys.argv[1]), 0o644)
+    out["chmod"] = "done"
+except OSError as exc:
+    out["chmod"] = exc.errno
+out["listing"] = sorted(os.listdir(os.path.join(home, sys.argv[4])))
+print(json.dumps(out))
+'''
+
+
+def _home(tmp_path):
+    home = tmp_path / "home"
+    claude, codex = home / ".claude", home / ".codex"
+    for path, text in ((claude / "settings.json", "{}"), (claude / ".credentials.json", "login"),
+                       (claude / "CLAUDE.md", "rules"), (claude / "hooks" / "h.sh", "true"),
+                       (claude / "sessions" / "old.json", "old"),
+                       (claude / "projects" / "p" / "MEMORY.md", "memory"),
+                       (codex / "config.toml", "model = 'x'"), (codex / "auth.json", "login"),
+                       (codex / "state_5.sqlite", "db"), (codex / "sessions" / "old.jsonl", "old")):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+    return home
+
+
+def _tree(root):
+    return {str(p.relative_to(root)): p.read_text() for p in sorted(root.rglob("*"))
+            if p.is_file()}
+
+
+@confinable
+@pytest.mark.parametrize("harness", ["claude", "codex"])
+def test_a_harness_keeps_its_own_state_and_its_configuration_stays_read_only(tmp_path,
+                                                                            harness):
+    """Review of #1187: a session could write ``~/.claude/settings.json`` hooks (or
+    ``~/.codex/config.toml``) that later unconfined sessions run. The harness's state
+    entries are now its own (private, empty, deleted with its holder); its login and
+    configuration stay the real ones, read-only, and nothing new can be made there."""
+    import errno
+
+    holder, _sibling = _holder(tmp_path)
+    home = _home(tmp_path)
+    before = _tree(home)
+    spec = cc.session_spec(holder, harness, home=str(home))
+    if harness == "claude":
+        args = (".claude/.credentials.json",
+                ".claude/settings.json,.claude/CLAUDE.md,.claude/hooks/h.sh,.claude/new-state",
+                ".claude/sessions/new.json,.claude/projects/w/x.jsonl", ".claude/sessions")
+    else:
+        args = (".codex/auth.json", ".codex/config.toml,.codex/new-state",
+                ".codex/state_5.sqlite,.codex/sessions/s.jsonl", ".codex/sessions")
+    done = _inside(spec, STATE, *args, cwd=holder / "work", env={"HOME": str(home)})
+    assert done.returncode == 0, done.stderr
+    out = json.loads(done.stdout)
+    assert out["login"] == "login" and out["chmod"] == errno.EROFS
+    for name in args[1].split(","):
+        assert out[name] == errno.EROFS, name
+    for name in args[2].split(","):
+        assert out[name] == "written", name
+    # The real sessions are not its own: it sees only what it wrote.
+    assert out["listing"] == (["new.json"] if harness == "claude" else ["s.jsonl"])
+    assert _tree(home) == before  # nothing reached the real directories
+    private = holder / "state" / "0"
+    for name in args[2].split(","):
+        assert (private / name.split("/", 1)[1]).read_text() == "mine"
+
+
+@confinable
+async def test_a_state_directory_inside_the_workspace_refuses(repo, monkeypatch):
+    """Review of #1187: the overlap check went one way only. A harness state directory
+    inside the workspace (``HOME`` is the workspace) refuses as well."""
+    _write_config(_config())
+    (repo / ".claude").mkdir()
+    monkeypatch.setenv("HOME", str(repo))
+    launcher = Owned({})
+    runner = _dashboard_runner(repo, launcher)
+    with pytest.raises(FlowStopped) as stopped:
+        await runner.run()
+    assert stopped.value.code == cc.UNAVAILABLE
+    assert "overlaps" in str(stopped.value)
+    assert launcher.launches == []
+
+
+def test_a_state_directory_overlap_is_refused_both_ways(tmp_path):
+    home = tmp_path / "home"
+    (home / ".claude").mkdir(parents=True)
+    state = str((home / ".claude").resolve())
+    assert cc.state_conflict(["claude"], [home / ".claude" / "sessions"], str(home))
+    assert cc.state_conflict(["claude"], [home], str(home))  # the workspace holds it
+    assert cc.state_conflict(["claude"], [state], str(home))
+    assert cc.state_conflict(["claude"], [tmp_path / "elsewhere", None], str(home)) is None
+    assert cc.state_conflict(["codex"], [home], str(home)) is None  # no ~/.codex here
+
+
+def test_the_launcher_never_starts_a_harness_it_could_not_confine(tmp_path, monkeypatch):
+    monkeypatch.setattr(cc, "unavailable_reason", lambda: None)
+    holder, _sibling = _holder(tmp_path)
+    marker = tmp_path / "started"
+    good = cc.session_spec(holder, None, home=str(tmp_path / "nohome"))
+    for spec in ({**good, "write": [good["holder"], str(tmp_path)]},  # an extra write root
+                 {**good, "version": 1},
+                 {**good, "state": [{"path": str(tmp_path / "missing"), "private": None}]}):
+        done = subprocess.run(cc.wrap([sys.executable, "-c", f"open({str(marker)!r},'w')"],
+                                      spec), cwd=holder / "work", capture_output=True,
+                              text=True, timeout=60)
+        assert done.returncode == 126, (spec, done.stderr)
+        assert cc.UNAVAILABLE in done.stderr
+        assert not marker.exists()
+
+
+@confinable
+def test_landlock_alone_refuses_every_abi1_write_outside(tmp_path):
+    """The second lock on its own (no namespace): every ABI 1 write right is handled,
+    so making or removing a directory, a symlink or a FIFO outside is refused too."""
+    holder, _sibling = _holder(tmp_path)
+    outside = tmp_path / "outside"
+    (outside / "sub").mkdir(parents=True)
+    (outside / "f").write_text("keep\n")
+    code = ("import json,os,sys\n"
+            f"sys.path.insert(0,{str(Path(__file__).resolve().parents[1])!r})\n"
+            "from garuda.runtime import copy_confinement as cc\n"
+            "cc.apply({'write':[sys.argv[1]],'state':[],'files':['/dev/null']})\n"
+            "d=sys.argv[2];out={}\n"
+            "for name,op in (('mkdir',lambda:os.mkdir(d+'/m')),('symlink',lambda:os.symlink('x',d+'/s')),"
+            "('rmdir',lambda:os.rmdir(d+'/sub')),('mkfifo',lambda:os.mkfifo(d+'/p')),"
+            "('unlink',lambda:os.unlink(d+'/f')),('write',lambda:open(d+'/f','a').write('x')),"
+            "('own',lambda:os.mkdir(sys.argv[1]+'/work/m'))):\n"
+            "    try: op(); out[name]='done'\n"
+            "    except OSError as e: out[name]=e.errno\n"
+            "print(json.dumps(out))\n")
+    done = subprocess.run([sys.executable, "-c", code, str(holder), str(outside)],
+                          capture_output=True, text=True, timeout=60)
+    assert done.returncode == 0, done.stderr
+    out = json.loads(done.stdout)
+    assert out.pop("own") == "done"
+    assert out == {name: 13 for name in out}  # EACCES
+
+
+def test_a_host_blocking_user_namespaces_refuses(monkeypatch):
+    """The probe tries the namespaces for real in a child; one that fails (here, a
+    child refused as a blocked host would refuse it) is a typed refusal's reason."""
+    monkeypatch.setattr(cc, "_PROBED", [])
+    monkeypatch.setattr(cc, "_PROBE", "import sys;sys.stderr.write("
+                        "'PermissionError: [Errno 1] Operation not permitted\\n');sys.exit(1)")
+    assert "Operation not permitted" in cc.namespace_problem()
+    if cc._linux() and cc.landlock_abi() >= 1:
+        reason = cc.unavailable_reason()
+        assert "unprivileged user namespaces are blocked" in reason
+        assert "Operation not permitted" in reason
 
 
 def test_a_copy_digest_sees_every_change(tmp_path):
     root = tmp_path / "work"
     (root / "d").mkdir(parents=True)
     (root / "d" / "f").write_text("one")
+    (root / ".git").mkdir()
+    (root / ".git" / "HEAD").write_text("ref")
+    os.symlink("f", root / "d" / "link")
     first = cc.copy_digest(root)
     assert cc.copy_digest(root) == first
     changes = [lambda: (root / "d" / "f").write_text("two"),
                lambda: (root / "d" / "g").write_text(""),
                lambda: os.chmod(root / "d" / "f", 0o600),
-               lambda: os.symlink("f", root / "d" / "link"),
+               lambda: os.chmod(root / "d", 0o500),
+               lambda: (os.chmod(root / "d", 0o755), os.unlink(root / "d" / "link"),
+                        os.symlink("g", root / "d" / "link")),
+               lambda: (root / ".git" / "HEAD").write_text("other"),
                lambda: (root / "e").mkdir()]
     seen = {first}
     for change in changes:
@@ -747,19 +1172,118 @@ def test_the_progress_chain_proves_only_garudas_own_records():
     assert cc.sealed_rows([], origin, origin) is None
 
 
-def test_a_spec_names_its_holder_first_and_the_state_directories(tmp_path, monkeypatch):
+def test_a_spec_names_only_its_holder_and_hides_every_other_copy(tmp_path, monkeypatch):
     monkeypatch.setattr(cc, "unavailable_reason", lambda: None)
-    home = tmp_path / "home"
-    (home / ".claude").mkdir(parents=True)
-    holder = tmp_path / "flow" / "copies" / ("a" * 32)
+    home = _home(tmp_path)
+    holder = (tmp_path / "flow" / "copies" / ("a" * 32))
     holder.mkdir(parents=True)
-    spec = cc.session_spec(holder, "claude", home=str(home))
-    assert spec["write"] == [str(holder.resolve()), str((home / ".claude").resolve())]
-    assert spec["files"] == ["/dev/null"] and spec["tmp"] == str(holder.resolve() / "tmp")
-    assert cc.valid_spec(spec, str(holder.resolve()))
-    assert cc.session_spec(holder, "some-other-harness", home=str(home))["write"] == [
-        str(holder.resolve())]
+    holder = holder.resolve()
+    roots = tmp_path / "sessions"
+    roots.mkdir()
+    spec = cc.session_spec(holder, "claude", home=str(home), hidden=[roots])
+    assert spec["holder"] == str(holder) and spec["write"] == [str(holder)]
+    assert spec["files"] == ["/dev/null"] and spec["tmp"] == str(holder / "tmp")
+    assert str(holder.parent) in spec["hide"] and str(roots.resolve()) in spec["hide"]
+    claude = str((home / ".claude").resolve())
+    assert spec["state"] == [{"path": claude, "private": ["projects", "sessions"]}]
+    assert cc.valid_spec(spec, str(holder))
+    codex = cc.session_spec(holder, "codex", home=str(home))
+    assert codex["state"] == [{"path": str((home / ".codex").resolve()),
+                               "private": ["sessions", "state_5.sqlite"]}]
+    (home / ".cache" / "claude-cli-nodejs").mkdir(parents=True)
+    whole = cc.session_spec(holder, "claude", home=str(home))["state"][1]
+    assert whole == {"path": str((home / ".cache" / "claude-cli-nodejs").resolve()),
+                     "private": None}
+    assert cc.session_spec(holder, "some-other-harness", home=str(home))["state"] == []
     with pytest.raises(cc.ConfinementUnavailable):
         cc.session_spec(holder, "claude", home=str(home), protected=[home / ".claude" / "x"])
-    assert not cc.valid_spec({**spec, "write": [str(tmp_path)]}, str(holder.resolve()))
-    assert not cc.valid_spec({**spec, "tmp": str(tmp_path)}, str(holder.resolve()))
+    other = str(tmp_path / "flow" / "copies" / ("b" * 32))
+    for bad in ({**spec, "write": [str(holder), claude]},  # an extra write root
+                {**spec, "write": [other]},
+                {**spec, "files": ["/dev/null", "/dev/tty"]},
+                {**spec, "files": []},
+                {**spec, "tmp": str(tmp_path)},
+                {**spec, "holder": other},
+                {**spec, "hide": [h for h in spec["hide"] if h != str(holder.parent)]},
+                {**spec, "hide": [*spec["hide"], "relative"]},
+                {**spec, "state": [{"path": str(holder / "work"), "private": []}]},
+                {**spec, "state": [{"path": str(tmp_path), "private": []}]},  # holds the holder
+                {**spec, "state": [{"path": claude, "private": ["../x"]}]},
+                {**spec, "state": [{"path": "relative", "private": []}]},
+                {**spec, "version": 1},
+                {**spec, "extra": True}):
+        assert not cc.valid_spec(bad, str(holder)), bad
+
+
+def test_the_unix_socket_filter_refuses_only_new_unix_sockets():
+    program = cc.unix_socket_filter("x86_64")
+    assert program[1][3] == 0xC000003E and program[5][3] == 41 and program[7][3] == 1
+    assert program[8][3] == 0x7FFF0000 and program[9][3] == 0x00050000 | 13
+    assert cc.unix_socket_filter("aarch64")[5][3] == 198
+
+
+PROC_WRITE = r'''
+try:
+    with open("/proc/self/comm", "w") as handle:
+        handle.write("renamed")
+    print("written")
+except OSError as exc:
+    print(exc.errno)
+'''
+
+
+@confinable
+def test_the_launchers_landlock_is_in_force_on_top_of_the_namespaces(tmp_path):
+    """The second lock is really applied: the namespace's own ``/proc`` is a writable
+    mount, so only Landlock refuses a write to the session's own ``/proc/self/comm``
+    (and to any other path outside its holder that a mount would allow)."""
+    import errno
+
+    holder, _sibling = _holder(tmp_path)
+    spec = cc.session_spec(holder, None, home=str(tmp_path / "nohome"))
+    done = _inside(spec, PROC_WRITE, cwd=holder / "work")
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.split() == [str(errno.EACCES)]
+
+
+@confinable
+async def test_a_confinement_on_a_research_scratch_session_is_refused(case):
+    """A confinement names an editing session's copy; one on any other delegate
+    session (its own scratch directory) is refused before any worker starts."""
+    from garuda.flows.launch import launch_step
+    from garuda.runtime.roles import RolePlan
+
+    workspace, parent, _leases, store = case
+    holder, _other, _progress = _session_layout(store, parent.session_id)
+    scratch = store.session_dir(parent.session_id) / "flow" / "delegate" / f"{STEP}-1" / "r1-api"
+    scratch.mkdir(parents=True)
+    report = holder / "tmp" / "report.json"
+    _install_writer(workspace, Path(os.environ["GARUDA_GLOBAL_SETTINGS"]), [], report)
+    spec = cc.session_spec(holder, "owned-acp", protected=(store.root, workspace),
+                           hidden=[store.root])
+    launch = StepLaunch(parent.session_id, f"{STEP}:r1-api", "builder",
+                        RolePlan("builder", "owned-acp", "acp", permissions="auto"),
+                        "research", str(scratch),
+                        parent.delegate(f"{parent.session_id}:{STEP}:r1-api:1"), 1, False, store,
+                        require_owned=True, delegate_session=True, confine=spec)
+    with pytest.raises(ValueError, match="name its own copy"):
+        await launch_step(launch)
+    assert not report.exists()
+
+
+def test_a_socket_an_environment_variable_names_is_hidden(tmp_path):
+    import socket
+
+    deep = tmp_path / "a" / "b" / "c"
+    deep.mkdir(parents=True)
+    server = socket.socket(socket.AF_UNIX)
+    path = str(deep / "agent.sock")
+    server.bind(path)
+    try:
+        holder = tmp_path / "flow" / "copies" / ("a" * 32)
+        for environ in ({"SSH_AUTH_SOCK": path}, {"DBUS_SESSION_BUS_ADDRESS": f"unix:path={path}"},
+                        {"TMUX": f"{path},1,0"}):
+            assert os.path.realpath(path) in cc.hidden_paths(str(holder), environ=environ)
+        assert os.path.realpath(path) not in cc.hidden_paths(str(holder), environ={})
+    finally:
+        server.close()

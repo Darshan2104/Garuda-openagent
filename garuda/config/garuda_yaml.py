@@ -1566,9 +1566,10 @@ def confined_copies_enabled(config: dict | None) -> bool:
 
     On, every session of an owned ``delegate`` step with ``mode: edit`` (a checked CLI
     flow or a dashboard start with ``approvals.owned_delegate``) runs its harness
-    under a Landlock ruleset that lets it write only its own copy
-    (:mod:`garuda.runtime.copy_confinement`); a host without Landlock refuses the
-    flow before anything starts (``flow.copy_confinement_unavailable``).
+    in its own user, mount and PID namespaces plus a Landlock ruleset, so it can
+    write only its own copy (:mod:`garuda.runtime.copy_confinement`); a host without
+    Landlock or unprivileged user namespaces refuses the flow before anything starts
+    (``flow.copy_confinement_unavailable``).
     """
     return ((config or {}).get("approvals") or {}).get("confined_copies") is True
 

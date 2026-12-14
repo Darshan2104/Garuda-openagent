@@ -158,12 +158,15 @@ async def _execute(payload, control):
 
 def _confined(request):
     """An owned editing delegate session locked to its own copy (#1183): every ACP
-    harness it launches runs under its ruleset. Otherwise nothing changes."""
+    harness it launches runs behind its namespaces and ruleset. Otherwise nothing
+    changes; a confinement on any other request is refused."""
     import contextlib
 
     spec = request.get("confine")
-    if spec is None or not request.get("delegate_session"):
+    if spec is None:
         return contextlib.nullcontext()
+    if not request.get("delegate_session"):
+        raise ValueError("only an owned delegate session is locked to a copy")
     from garuda.runtime import copy_confinement
 
     return copy_confinement.confining(spec)

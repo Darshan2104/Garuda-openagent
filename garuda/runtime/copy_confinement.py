@@ -1,23 +1,47 @@
 """Lock an owned editing delegate session to its own copy (#1183).
 
 With ``approvals.confined_copies: true`` every lead, worker and repair session of
-an owned ``delegate`` step with ``mode: edit`` runs its harness under a Linux
-Landlock ruleset (no privilege, no namespace) that allows writes only beneath:
+an owned ``delegate`` step with ``mode: edit`` runs its harness behind two locks,
+both applied by a small launcher (:func:`main`) in the owned worker before the
+harness starts, both inherited by every descendant, neither one liftable:
 
-- its own holder, ``<flow>/copies/<32 hex>`` (its copy ``work`` and its private
-  temporary directory ``tmp``, which becomes the harness's ``TMPDIR``);
-- the harness's own state directories, the minimal list in
-  :data:`HARNESS_STATE` (Claude Code keeps its sessions and its credential
-  refresh in ``~/.claude``; Codex in ``~/.codex``); a harness without an entry
-  gets none;
-- ``/dev/null`` (the file only).
+1. **Namespaces.** Its own unprivileged user, mount and PID namespaces (the uid
+   and gid map to themselves, so ``HOME`` and the harness's login still work; the
+   network is shared). Inside, every mount is read-only, except:
 
-Reads and execution are not restricted. The ruleset is applied by a small
-launcher (:func:`main`) between ``fork`` and ``exec`` of the harness, in the
-owned worker; it is inherited by every descendant and cannot be lifted, and no
-path a session can name (another copy, the progress file, ``/proc/<pid>/root``
-of another process) resolves to anything it allows. A launcher that cannot apply
-it exits 126 without starting the harness: never a silent fallback.
+   - its own holder, ``<flow>/copies/<32 hex>`` (its copy ``work``, its temporary
+     directory ``tmp`` that becomes ``TMPDIR``, and its harness state ``state``);
+   - the harness's state (:data:`HARNESS_STATE`): each entry of a state directory
+     where the harness keeps its sessions, caches and databases is covered by a
+     private, empty one of the same kind in the holder. The rest of the directory
+     (its login, settings, hooks, plugins, ``CLAUDE.md``) stays the real one,
+     read-only and live (a login another process refreshes is seen at once). What
+     a session writes is its own and is deleted with its holder; it never
+     reaches the user's real directory.
+
+   Hidden behind an empty read-only directory: every other copy of the flow, the
+   sessions root (every flow's records and progress files), the lease and quota
+   recovery roots, ``/run/user/<uid>`` (the session bus, the user's systemd,
+   keyring and agent sockets) and screen's socket directory; every other unix
+   socket the launch can see in ``/run``, ``/tmp``, ``/var/tmp`` and ``HOME`` (two
+   levels down), the Docker socket and every socket an environment variable names
+   are covered by ``/dev/null``. Those variables (``SSH_AUTH_SOCK``,
+   ``DBUS_SESSION_BUS_ADDRESS``, ``XDG_RUNTIME_DIR``, ``TMUX``, ...) are unset. A
+   fresh ``/proc`` shows only the session's own processes: no other process can
+   be signalled, traced or read through ``/proc``. A seccomp filter refuses every
+   new unix-domain socket (``socket(AF_UNIX, ...)``), so no same-uid service is
+   reachable by path or by an abstract name either.
+
+2. **Landlock** on top (ABI 1 or later): writes only beneath the holder, the
+   state directories and ``/dev/null``.
+
+Reads and execution are not restricted, and the network (TCP, UDP) is shared.
+The harness login stays the real file, read-only and live, never a copy: a
+refreshed OAuth token that could not be saved would leave the stored one stale.
+
+A launcher that cannot apply any part exits 126 without starting the harness:
+never a silent fallback. :func:`unavailable_reason` tries the namespaces for real
+in a child process, so a host that blocks them refuses before anything starts.
 
 Only standard-library imports here: the launcher runs before the harness, in a
 fresh ``python -I``.
@@ -28,37 +52,59 @@ from __future__ import annotations
 import contextlib
 import contextvars
 import ctypes
+import errno as _errno
 import hashlib
 import json
 import os
+import platform
+import signal
 import stat
+import subprocess
 import sys
 from pathlib import Path
 
 #: The typed refusal when the setting is on but this host cannot confine a session.
 UNAVAILABLE = "flow.copy_confinement_unavailable"
 #: The spec's version; a request names it.
-SPEC_VERSION = 1
-#: Per harness (runtime id): the state directories under ``HOME`` it must write, and
-#: nothing else. Measured (``strace``) on Claude Code 2.x through claude-agent-acp:
-#: sessions, projects, backups, plugin and model caches and the OAuth credential
-#: refresh all live in ``~/.claude``; its MCP logs in ``~/.cache/claude-cli-nodejs``.
-#: ``~/.claude.json`` is saved by a temporary file and rename in ``HOME`` itself,
-#: which a ruleset cannot allow without allowing all of ``HOME``: the save is
-#: skipped (its lock directory is refused) and the session continues.
-HARNESS_STATE: dict[str, tuple[str, ...]] = {
-    "claude": (".claude", ".cache/claude-cli-nodejs"),
-    "codex": (".codex",),
+SPEC_VERSION = 2
+#: The entries of ``~/.claude`` a session gets as its own, empty: Claude Code's
+#: sessions, transcripts, shell snapshots, session environments, caches and other
+#: state (measured with ``strace`` through claude-agent-acp). Every other entry
+#: (``.credentials.json``, ``settings*.json``, ``CLAUDE.md``, hooks, commands,
+#: agents, skills, plugins) stays read-only, and no new entry can be made.
+CLAUDE_PRIVATE = frozenset({
+    "sessions", "projects", "session-env", "shell-snapshots", "todos", "tasks", "plans",
+    "backups", "cache", "statsig", "telemetry", "debug", "file-history", "paste-cache",
+    "ide", "history.jsonl"})
+#: The entries of ``~/.codex`` that stay read-only (its login, configuration and
+#: instructions); every other existing entry (its SQLite state, sessions, logs,
+#: ``tmp``) is the session's own, starting empty.
+CODEX_KEEP = frozenset({"auth.json", "config.toml", "AGENTS.md", "prompts", "rules", "skills"})
+#: Per harness (runtime id): its state directories under ``HOME``, each with which
+#: existing entries are the session's own: ``("only", names)``, ``("except",
+#: names)``, or ``("all", ())`` for the whole directory. A harness without an
+#: entry gets none.
+HARNESS_STATE: dict[str, tuple[tuple[str, str, frozenset | tuple], ...]] = {
+    "claude": ((".claude", "only", CLAUDE_PRIVATE), (".cache/claude-cli-nodejs", "all", ())),
+    "codex": ((".codex", "except", CODEX_KEEP),),
 }
 #: Files (not directories) every session may write.
 WRITABLE_FILES = ("/dev/null",)
+#: Environment variables that name a same-uid service; unset in a confined session.
+SERVICE_VARIABLES = (
+    "SSH_AUTH_SOCK", "SSH_AGENT_PID", "DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR", "TMUX",
+    "TMUX_PANE", "STY", "WINDOW", "DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY",
+    "GPG_AGENT_INFO", "DOCKER_HOST", "VSCODE_IPC_HOOK_CLI", "GARUDA_WEB_TOKEN")
+_SPEC_KEYS = frozenset({"version", "holder", "write", "state", "hide", "files", "tmp"})
 
 # Landlock (include/uapi/linux/landlock.h). The syscall numbers are the same on
-# every architecture.
+# every architecture, as are open_tree and move_mount.
 _CREATE_RULESET, _ADD_RULE, _RESTRICT_SELF = 444, 445, 446
 _CREATE_RULESET_VERSION = 1
 _RULE_PATH_BENEATH = 1
 _PR_SET_NO_NEW_PRIVS = 38
+_PR_SET_PDEATHSIG = 1
+_PR_SET_SECCOMP, _SECCOMP_MODE_FILTER = 22, 2
 _WRITE_FILE = 1 << 1
 #: ABI 1's write rights: write a file, remove a directory or file, make a character
 #: device, directory, regular file, socket, FIFO, block device or symlink.
@@ -66,8 +112,21 @@ _ABI1_WRITES = _WRITE_FILE | sum(1 << bit for bit in range(4, 13))
 _REFER = 1 << 13  # ABI 2: link or rename across directories (refused always on ABI 1)
 _TRUNCATE = 1 << 14  # ABI 3
 
+_OPEN_TREE, _MOVE_MOUNT = 428, 429
+_OPEN_TREE_CLONE, _AT_RECURSIVE, _MOVE_MOUNT_F_EMPTY_PATH = 1, 0x8000, 4
+_MOVE_MOUNT_T_SYMLINKS = 0x10
+_AT_FDCWD = -100
+_MS_RDONLY, _MS_NOSUID, _MS_NODEV, _MS_NOEXEC = 1, 2, 4, 8
+_MS_REMOUNT, _MS_BIND, _MS_REC, _MS_PRIVATE = 32, 4096, 16384, 1 << 18
+#: Per-mount options a remount must keep (a namespace cannot clear a locked one).
+_KEPT = {"nosuid": _MS_NOSUID, "nodev": _MS_NODEV, "noexec": _MS_NOEXEC, "noatime": 1024,
+         "nodiratime": 2048, "relatime": 1 << 21, "strictatime": 1 << 24}
+#: seccomp: (audit arch, socket syscall number) per machine.
+_SECCOMP_ARCH = {"x86_64": (0xC000003E, 41), "aarch64": (0xC00000B7, 198)}
+
 _ACTIVE: contextvars.ContextVar[dict | None] = contextvars.ContextVar(
     "garuda_copy_confinement", default=None)
+_PROBED: list = []
 
 
 class ConfinementUnavailable(Exception):
@@ -77,12 +136,15 @@ class ConfinementUnavailable(Exception):
 
 
 def _libc():
-    return ctypes.CDLL(None, use_errno=True)
+    libc = ctypes.CDLL(None, use_errno=True)
+    libc.mount.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_char_p, ctypes.c_ulong,
+                           ctypes.c_char_p]
+    return libc
 
 
 def _linux() -> bool:
     """Whether the kernel itself is Linux (``uname``, not ``sys.platform``, which a
-    test may pretend): the Landlock syscall numbers mean nothing elsewhere."""
+    test may pretend): the syscall numbers here mean nothing elsewhere."""
     return os.uname().sysname == "Linux"
 
 
@@ -100,55 +162,157 @@ def landlock_abi() -> int:
     return abi if isinstance(abi, int) and abi > 0 else 0
 
 
+_PROBE = ("import sys;sys.path.insert(0,sys.argv[1]);"
+          "from garuda.runtime.copy_confinement import _probe;_probe()")
+
+
+def namespace_problem() -> str | None:
+    """Why this host cannot give a session its own user, mount and PID namespaces,
+    tried for real in a child process (a sysctl, an AppArmor restriction or a
+    container may block them); None when they work. Cached for the process."""
+    if not _PROBED:
+        try:
+            done = subprocess.run(
+                [sys.executable, "-I", "-c", _PROBE, str(Path(__file__).resolve().parents[2])],
+                capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL)
+            problem = None if done.returncode == 0 and done.stdout.strip() == "ok" else (
+                (done.stderr.strip().splitlines() or [f"exit {done.returncode}"])[-1][:300])
+        except (OSError, subprocess.SubprocessError) as exc:
+            problem = f"{type(exc).__name__}: {exc}"[:300]
+        _PROBED.append(problem)
+    return _PROBED[0]
+
+
 def unavailable_reason() -> str | None:
     """Why no session can be confined on this host, or None."""
     if not _linux():
-        return (f"this host ({os.uname().sysname}) has no Landlock; copy confinement needs "
-                "Linux 5.13 or later with Landlock enabled")
+        return (f"this host ({os.uname().sysname}) has neither Landlock nor Linux "
+                "namespaces; copy confinement needs Linux 5.13 or later")
     if landlock_abi() < 1:
         return ("this Linux kernel offers no Landlock (it needs Linux 5.13 or later with "
                 "landlock in /sys/kernel/security/lsm)")
+    if platform.machine() not in _SECCOMP_ARCH:
+        return f"copy confinement supports x86_64 and aarch64, not {platform.machine()}"
+    problem = namespace_problem()
+    if problem is not None:
+        return ("unprivileged user namespaces are blocked on this host (a sysctl such as "
+                "kernel.unprivileged_userns_clone or user.max_user_namespaces, or an "
+                f"AppArmor restriction): {problem}")
     return None
 
 
 def refusal_message(reason: str) -> str:
     return (f"approvals.confined_copies is on, but this flow's delegate sessions cannot be "
             f"locked to their own copies: {reason}; nothing was started. Run on a Linux host "
-            "with Landlock, or turn approvals.confined_copies off in your user garuda.yaml")
+            "with Landlock and unprivileged user namespaces, or turn approvals.confined_copies "
+            "off in your user garuda.yaml")
 
 
-def state_directories(runtime_id: str | None, home: str | None) -> list[str]:
-    """The harness's state directories that exist (real paths), from :data:`HARNESS_STATE`."""
+def state_directories(runtime_id: str | None,
+                      home: str | None) -> list[tuple[str, list[str] | None]]:
+    """The harness's state directories that exist (real paths), each with its existing
+    entries that are a session's own (``None``: the whole directory), from
+    :data:`HARNESS_STATE`."""
     if not home or not os.path.isabs(home):
         return []
-    found = []
-    for relative in HARNESS_STATE.get(str(runtime_id or ""), ()):
+    found: list[tuple[str, list[str] | None]] = []
+    for relative, rule, names in HARNESS_STATE.get(str(runtime_id or ""), ()):
         path = os.path.realpath(os.path.join(home, relative))
-        if os.path.isdir(path):
-            found.append(path)
+        if not os.path.isdir(path):
+            continue
+        if rule == "all":
+            found.append((path, None))
+            continue
+        try:
+            entries = sorted(os.listdir(path))
+        except OSError:
+            continue
+        found.append((path, [name for name in entries
+                             if (name in names) == (rule == "only")]))
     return found
 
 
+def _within(path: str, root: str) -> bool:
+    return path == root or path.startswith(root.rstrip(os.sep) + os.sep)
+
+
 def state_conflict(runtime_ids, protected, home: str | None = None) -> str | None:
-    """Why a harness's state directory would let a session write ``protected`` (the
-    sessions root holding every flow's copies and records, the workspace), or None."""
+    """Why a harness's state directory overlaps ``protected`` (the sessions root
+    holding every flow's copies and records, the workspace) in either direction, or
+    None: a state directory is replaced by a session's own, so neither may hold the
+    other."""
     home = os.environ.get("HOME") if home is None else home
     for runtime_id in runtime_ids:
-        for allowed in state_directories(runtime_id, home):
+        for allowed, _private in state_directories(runtime_id, home):
             for path in protected:
                 if not path:
                     continue
                 real = os.path.realpath(path)
-                if real == allowed or real.startswith(allowed.rstrip(os.sep) + os.sep):
-                    return (f"the {runtime_id} harness writes its state in {allowed}, which "
-                            f"holds {real}")
+                if _within(real, allowed) or _within(allowed, real):
+                    return (f"the {runtime_id} harness keeps its state in {allowed}, which "
+                            f"overlaps {real}")
     return None
 
 
+def _sockets(root: str, depth: int) -> list[str]:
+    """Unix sockets beneath ``root``, ``depth`` levels down (symlinks not followed)."""
+    found: list[str] = []
+    try:
+        entries = list(os.scandir(root))
+    except OSError:
+        return found
+    for entry in entries:
+        try:
+            if stat.S_ISSOCK(entry.stat(follow_symlinks=False).st_mode):
+                found.append(entry.path)
+            elif depth > 1 and entry.is_dir(follow_symlinks=False):
+                found.extend(_sockets(entry.path, depth - 1))
+        except OSError:
+            continue
+    return found
+
+
+def _named_sockets(environ) -> list[str]:
+    """Sockets an environment variable names (``unix:path=...``, ``path,pid,n``)."""
+    found = []
+    for value in environ.values():
+        for part in str(value).replace(";", ",").split(","):
+            path = part.split("unix:path=", 1)[-1].split(",", 1)[0]
+            if os.path.isabs(path):
+                with contextlib.suppress(OSError, ValueError):
+                    if stat.S_ISSOCK(os.stat(path).st_mode):
+                        found.append(path)
+    return found
+
+
+def hidden_paths(holder: str, hidden=(), home: str | None = None, environ=None) -> list[str]:
+    """What a session with holder ``holder`` must not see: every other copy, Garuda's
+    roots in ``hidden``, the user's runtime and service directories, and every unix
+    socket found. Real paths, shortest first."""
+    environ = os.environ if environ is None else environ
+    uid = os.getuid()
+    paths = [os.path.dirname(holder)]
+    for root in [*hidden, f"/run/user/{uid}", "/run/screen", "/var/run/screen"]:
+        if root and os.path.isdir(root):
+            paths.append(os.path.realpath(root))
+    sockets = ["/run/docker.sock", "/var/run/docker.sock", *_named_sockets(environ)]
+    for root, depth in (("/run", 2), ("/tmp", 2), ("/var/tmp", 2), (home or "", 2)):
+        if root and os.path.isabs(root):
+            sockets.extend(_sockets(root, depth))
+    for path in sockets:
+        with contextlib.suppress(OSError):
+            if stat.S_ISSOCK(os.stat(path).st_mode):
+                paths.append(os.path.realpath(path))
+    return sorted({path for path in paths if not _within(path, holder)},
+                  key=lambda p: (len(p), p))
+
+
 def session_spec(holder: str | os.PathLike, runtime_id: str | None, *, protected=(),
-                 home: str | None = None) -> dict:
+                 hidden=(), home: str | None = None) -> dict:
     """The confinement of one session whose holder is ``holder`` (``<flow>/copies/<name>``,
-    holding ``work`` and ``tmp``). Raises :class:`ConfinementUnavailable`."""
+    holding ``work`` and ``tmp``). ``protected`` must not overlap a harness state
+    directory; ``hidden`` (Garuda's own roots) is hidden from the session. Raises
+    :class:`ConfinementUnavailable`."""
     reason = unavailable_reason()
     if reason is None:
         reason = state_conflict([runtime_id], protected, home)
@@ -156,21 +320,48 @@ def session_spec(holder: str | os.PathLike, runtime_id: str | None, *, protected
         raise ConfinementUnavailable(reason)
     home = os.environ.get("HOME") if home is None else home
     holder = os.path.realpath(holder)
-    return {"version": SPEC_VERSION, "write": [holder, *state_directories(runtime_id, home)],
+    return {"version": SPEC_VERSION, "holder": holder, "write": [holder],
+            "state": [{"path": path, "private": private}
+                      for path, private in state_directories(runtime_id, home)],
+            "hide": hidden_paths(holder, hidden, home),
             "files": list(WRITABLE_FILES), "tmp": os.path.join(holder, "tmp")}
 
 
+def _plain(name) -> bool:
+    return (isinstance(name, str) and name not in ("", ".", "..") and os.sep not in name
+            and "\0" not in name)
+
+
 def valid_spec(spec, holder: str) -> bool:
-    """Whether ``spec`` confines a session to ``holder`` first, and nothing Garuda's."""
-    return (isinstance(spec, dict) and spec.get("version") == SPEC_VERSION
-            and isinstance(spec.get("write"), list) and spec["write"][:1] == [holder]
-            and all(isinstance(p, str) and os.path.isabs(p) for p in spec["write"])
-            and spec.get("files") == list(WRITABLE_FILES)
-            and spec.get("tmp") == os.path.join(holder, "tmp"))
+    """Whether ``spec`` confines a session to ``holder`` and nothing more: the holder
+    is its only write root, its sibling copies are hidden, and each state directory
+    is a plain absolute path apart from the holder."""
+    if not (isinstance(spec, dict) and set(spec) == _SPEC_KEYS
+            and spec.get("version") == SPEC_VERSION and spec.get("holder") == holder
+            and spec.get("write") == [holder] and spec.get("files") == list(WRITABLE_FILES)
+            and spec.get("tmp") == os.path.join(holder, "tmp")
+            and isinstance(spec.get("hide"), list) and isinstance(spec.get("state"), list)):
+        return False
+    if not all(isinstance(p, str) and os.path.isabs(p) for p in spec["hide"]):
+        return False
+    if os.path.dirname(holder) not in spec["hide"]:
+        return False
+    for entry in spec["state"]:
+        if not (isinstance(entry, dict) and set(entry) == {"path", "private"}
+                and isinstance(entry["path"], str) and os.path.isabs(entry["path"])
+                and not _within(entry["path"], holder) and not _within(holder, entry["path"])
+                and (entry["private"] is None or (isinstance(entry["private"], list)
+                                                  and all(map(_plain, entry["private"]))))):
+            return False
+    return True
+
+
+# -- the launcher --------------------------------------------------------------------------
 
 
 def apply(spec: dict) -> int:
-    """Restrict this process (and every later descendant) to ``spec``; the ABI used.
+    """Restrict this process (and every later descendant) with Landlock to writes
+    beneath the holder, the state directories and ``/dev/null``; the ABI used.
     Raises ``OSError`` when the kernel refuses any part."""
     abi = landlock_abi()
     if abi < 1:
@@ -183,8 +374,9 @@ def apply(spec: dict) -> int:
                            ctypes.c_size_t(ctypes.sizeof(attr)), ctypes.c_uint32(0))
     if ruleset < 0:
         raise OSError(ctypes.get_errno(), "landlock_create_ruleset failed")
+    roots = [*spec["write"], *(entry["path"] for entry in spec.get("state", ()))]
     try:
-        for path, rights in ([(p, handled) for p in spec["write"]]
+        for path, rights in ([(p, handled) for p in roots]
                              + [(p, file_rights) for p in spec["files"]]):
             descriptor = os.open(path, os.O_PATH | os.O_CLOEXEC)
             try:
@@ -196,9 +388,7 @@ def apply(spec: dict) -> int:
                     raise OSError(ctypes.get_errno(), f"landlock_add_rule failed for {path}")
             finally:
                 os.close(descriptor)
-        if libc.prctl(ctypes.c_int(_PR_SET_NO_NEW_PRIVS), ctypes.c_ulong(1), ctypes.c_ulong(0),
-                      ctypes.c_ulong(0), ctypes.c_ulong(0)) != 0:
-            raise OSError(ctypes.get_errno(), "PR_SET_NO_NEW_PRIVS failed")
+        _no_new_privs(libc)
         if libc.syscall(ctypes.c_long(_RESTRICT_SELF), ctypes.c_int(ruleset),
                         ctypes.c_uint32(0)) != 0:
             raise OSError(ctypes.get_errno(), "landlock_restrict_self failed")
@@ -207,14 +397,227 @@ def apply(spec: dict) -> int:
     return abi
 
 
+def _no_new_privs(libc) -> None:
+    if libc.prctl(ctypes.c_int(_PR_SET_NO_NEW_PRIVS), ctypes.c_ulong(1), ctypes.c_ulong(0),
+                  ctypes.c_ulong(0), ctypes.c_ulong(0)) != 0:
+        raise OSError(ctypes.get_errno(), "PR_SET_NO_NEW_PRIVS failed")
+
+
+class _SockFilter(ctypes.Structure):
+    _fields_ = [("code", ctypes.c_uint16), ("jt", ctypes.c_uint8), ("jf", ctypes.c_uint8),
+                ("k", ctypes.c_uint32)]
+
+
+class _SockFprog(ctypes.Structure):
+    _fields_ = [("len", ctypes.c_ushort), ("filter", ctypes.POINTER(_SockFilter))]
+
+
+def unix_socket_filter(machine: str | None = None) -> list[tuple[int, int, int, int]]:
+    """The seccomp program: ``socket(AF_UNIX, ...)`` fails with EACCES; any other
+    architecture's system call (an x86 32-bit or x32 one) kills the process."""
+    arch, socket_nr = _SECCOMP_ARCH[machine or platform.machine()]
+    load, jeq, jge, ret = 0x20, 0x15, 0x35, 0x06
+    allow, deny, kill = 0x7FFF0000, 0x00050000 | _errno.EACCES, 0x80000000
+    return [
+        (load, 0, 0, 4),            # 0: the architecture
+        (jeq, 1, 0, arch),          # 1: native -> 3
+        (ret, 0, 0, kill),          # 2
+        (load, 0, 0, 0),            # 3: the system call number
+        (jge, 4, 0, 0x40000000),    # 4: x32 -> 9
+        (jeq, 0, 2, socket_nr),     # 5: socket -> 6, else -> 8
+        (load, 0, 0, 16),           # 6: its first argument, the domain
+        (jeq, 1, 0, 1),             # 7: AF_UNIX -> 9
+        (ret, 0, 0, allow),         # 8
+        (ret, 0, 0, deny),          # 9
+    ]
+
+
+def refuse_unix_sockets() -> None:
+    """Install :func:`unix_socket_filter` on this process (and every descendant)."""
+    libc = _libc()
+    program = unix_socket_filter()
+    filters = (_SockFilter * len(program))(*(_SockFilter(*row) for row in program))
+    fprog = _SockFprog(len(program), filters)
+    _no_new_privs(libc)
+    if libc.prctl(ctypes.c_int(_PR_SET_SECCOMP), ctypes.c_ulong(_SECCOMP_MODE_FILTER),
+                  ctypes.byref(fprog), ctypes.c_ulong(0), ctypes.c_ulong(0)) != 0:
+        raise OSError(ctypes.get_errno(), "seccomp filter refused")
+
+
+def _check(result: int, what: str) -> int:
+    if result < 0:
+        error = ctypes.get_errno()
+        raise OSError(error, f"{what}: {os.strerror(error)}")
+    return result
+
+
+def _mount(libc, source, target, fstype, flags, data=None) -> None:
+    _check(libc.mount(source and source.encode(), target.encode(), fstype and fstype.encode(),
+                      flags, data and data.encode()), f"mount {target}")
+
+
+def _clone(libc, path: str) -> int:
+    """A detached recursive copy of the mount at ``path``, as a descriptor."""
+    return _check(libc.syscall(ctypes.c_long(_OPEN_TREE), ctypes.c_int(_AT_FDCWD),
+                               path.encode(), ctypes.c_uint(_OPEN_TREE_CLONE | _AT_RECURSIVE
+                                                            | os.O_CLOEXEC)), f"clone {path}")
+
+
+def _attach(libc, descriptor: int, target: str) -> None:
+    _check(libc.syscall(ctypes.c_long(_MOVE_MOUNT), ctypes.c_int(descriptor), b"",
+                        ctypes.c_int(_AT_FDCWD), target.encode(),
+                        ctypes.c_uint(_MOVE_MOUNT_F_EMPTY_PATH | _MOVE_MOUNT_T_SYMLINKS)),
+           f"attach {target}")
+    os.close(descriptor)
+
+
+def _unescape(field: str) -> str:
+    for code, char in (("\\040", " "), ("\\011", "\t"), ("\\012", "\n"), ("\\134", "\\")):
+        field = field.replace(code, char)
+    return field
+
+
+def _mounts() -> list[tuple[str, list[str]]]:
+    """Every mount point of this namespace with its per-mount options, in order."""
+    found = []
+    with open("/proc/self/mountinfo", encoding="utf-8", errors="surrogateescape") as handle:
+        for line in handle:
+            fields = line.split()
+            found.append((_unescape(fields[4]), fields[5].split(",")))
+    return found
+
+
+def _read_only(libc, target: str, options: list[str]) -> None:
+    flags = _MS_REMOUNT | _MS_BIND | _MS_RDONLY
+    for option in set(options):
+        flags |= _KEPT.get(option, 0)
+    _mount(libc, None, target, None, flags)
+
+
+def _all_read_only(libc) -> None:
+    """Remount every mount read-only; one that cannot be is a failure, unless this
+    user cannot reach it at all."""
+    for target, options in _mounts():
+        if "ro" in options:
+            continue
+        try:
+            _read_only(libc, target, options)
+        except OSError:
+            try:
+                os.stat(target)
+            except PermissionError:
+                continue  # unreachable for this user, so for the session too
+            raise
+
+
+def _remount_read_only(libc, target: str) -> None:
+    options = [opts for point, opts in _mounts() if point == target]
+    _read_only(libc, target, options[-1] if options else [])
+
+
+def _enter_namespaces(libc) -> None:
+    uid, gid = os.getuid(), os.getgid()
+    os.unshare(os.CLONE_NEWUSER | os.CLONE_NEWNS | os.CLONE_NEWPID)
+    for name, text in (("setgroups", "deny"), ("uid_map", f"{uid} {uid} 1"),
+                       ("gid_map", f"{gid} {gid} 1")):
+        with open(f"/proc/self/{name}", "w", encoding="ascii") as handle:
+            handle.write(text)
+    _mount(libc, None, "/", None, _MS_REC | _MS_PRIVATE)
+
+
+def _make_own(path: str, directory: bool) -> None:
+    """A private, empty directory or file at ``path`` (in the holder)."""
+    if directory:
+        os.makedirs(path, mode=0o700, exist_ok=True)
+    else:
+        os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+        os.close(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_CLOEXEC, 0o600))
+
+
+def isolate(spec: dict) -> None:
+    """In new user, mount and PID namespaces (the PID one for the next child): every
+    mount read-only, the holder writable, each harness state entry covered by the
+    session's own, every hidden path hidden. Raises on any failure."""
+    libc = _libc()
+    holder = spec["holder"]
+    os.makedirs(spec["tmp"], mode=0o700, exist_ok=True)
+    covers = []  # (real path, its private one in the holder, directory?)
+    for index, entry in enumerate(spec["state"]):
+        root = os.path.join(holder, "state", str(index))
+        if entry["private"] is None:
+            covers.append((entry["path"], root, True))
+            continue
+        for name in entry["private"]:
+            real = os.path.join(entry["path"], name)
+            if os.path.lexists(real):
+                covers.append((real, os.path.join(root, name), os.path.isdir(real)))
+    for _real, own, directory in covers:
+        _make_own(own, directory)
+    _enter_namespaces(libc)
+    held = _clone(libc, holder)
+    owns = [(real, _clone(libc, own)) for real, own, _directory in covers]
+    _all_read_only(libc)
+    masks = []
+    for path in spec["hide"]:
+        try:
+            info = os.lstat(path)
+        except FileNotFoundError:
+            continue  # inside a path hidden already
+        if stat.S_ISDIR(info.st_mode):
+            _mount(libc, "tmpfs", path, "tmpfs", _MS_NOSUID | _MS_NODEV, "mode=0755,size=64k")
+            masks.append(path)
+        else:
+            _mount(libc, "/dev/null", path, None, _MS_BIND)
+            _remount_read_only(libc, path)
+    os.makedirs(holder, exist_ok=True)  # only inside a mask: anything else is read-only
+    for path in masks:
+        _remount_read_only(libc, path)
+    _attach(libc, held, holder)
+    for real, clone in owns:
+        _attach(libc, clone, real)
+
+
+def _forward(child: int):
+    def handler(signum, _frame):
+        with contextlib.suppress(OSError):
+            os.kill(child, signum)
+    for signum in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP, signal.SIGQUIT,
+                   signal.SIGUSR1, signal.SIGUSR2):
+        signal.signal(signum, handler)
+
+
+def _wait(child: int) -> int:
+    """Reap every child until ``child`` exits; its exit code (128 + a signal)."""
+    while True:
+        try:
+            pid, status = os.waitpid(-1, 0)
+        except ChildProcessError:
+            return 1
+        except InterruptedError:
+            continue
+        if pid == child:
+            code = os.waitstatus_to_exitcode(status)
+            return 128 - code if code < 0 else code
+
+
 _BOOT = ("import sys;sys.path.insert(0,sys.argv[1]);"
          "from garuda.runtime.copy_confinement import main;main(sys.argv[2:])")
 
 
+SPEC_FILE = "confine.json"
+
+
 def wrap(argv, spec: dict) -> list[str]:
-    """``argv`` started through the confining launcher."""
+    """``argv`` started through the confining launcher. The spec (its hidden paths
+    may be many) is written to ``<holder>/confine.json``, which the launcher reads
+    before anything of the session runs."""
+    path = os.path.join(spec["holder"], SPEC_FILE)
+    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_CLOEXEC
+                         | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+        json.dump(spec, handle, sort_keys=True)
     return [sys.executable, "-I", "-c", _BOOT, str(Path(__file__).resolve().parents[2]),
-            json.dumps(spec, sort_keys=True), *argv]
+            path, *argv]
 
 
 def launch_argv(argv) -> list[str]:
@@ -233,27 +636,81 @@ def confining(spec: dict):
         _ACTIVE.reset(token)
 
 
+def _refuse(exc: BaseException) -> None:
+    sys.stderr.write(f"garuda: {UNAVAILABLE}: the session could not be confined to its "
+                     f"copy ({type(exc).__name__}: {exc}); its harness was not started\n")
+    sys.stderr.flush()
+    os._exit(126)
+
+
 def main(args) -> None:
-    """The launcher: ``<spec json> <argv...>``. Applies the ruleset, then execs."""
+    """The launcher: ``<spec file> <argv...>``. Isolates, forks the namespace's first
+    process, which mounts its own ``/proc``, applies Landlock and the seccomp filter
+    and starts the harness; each level passes signals down and the exit code up."""
     try:
-        spec = json.loads(args[0])
+        with open(args[0], encoding="utf-8") as handle:
+            spec = json.load(handle)
         target = list(args[1:])
-        if not target:
-            raise ValueError("no command")
-        os.makedirs(spec["tmp"], mode=0o700, exist_ok=True)
-        os.environ["TMPDIR"] = spec["tmp"]
-        apply(spec)
+        if (not target or not isinstance(spec, dict) or not valid_spec(spec, spec.get("holder"))
+                or args[0] != os.path.join(spec["holder"], SPEC_FILE)):
+            raise ValueError("no command" if not target else "an invalid confinement")
+        cwd = os.getcwd()
+        isolate(spec)
     except Exception as exc:  # noqa: BLE001 - never start the harness unconfined
-        sys.stderr.write(f"garuda: {UNAVAILABLE}: the session could not be confined to its "
-                         f"copy ({type(exc).__name__}: {exc}); its harness was not started\n")
-        sys.stderr.flush()
-        os._exit(126)
+        _refuse(exc)
+    first = os.fork()
+    if first:
+        _forward(first)
+        os._exit(_wait(first))
+    try:
+        libc = _libc()
+        _check(libc.prctl(ctypes.c_int(_PR_SET_PDEATHSIG), ctypes.c_ulong(signal.SIGKILL),
+                          ctypes.c_ulong(0), ctypes.c_ulong(0), ctypes.c_ulong(0)), "pdeathsig")
+        _mount(libc, "proc", "/proc", "proc", _MS_NOSUID | _MS_NODEV | _MS_NOEXEC)
+        os.chdir(cwd)  # through the new mounts: the holder's writable copy
+        for name in SERVICE_VARIABLES:
+            os.environ.pop(name, None)
+        for name in ("TMPDIR", "TMP", "TEMP"):
+            os.environ[name] = spec["tmp"]
+        apply(spec)
+        refuse_unix_sockets()
+    except Exception as exc:  # noqa: BLE001
+        _refuse(exc)
+    harness = os.fork()
+    if harness:
+        _forward(harness)
+        os._exit(_wait(harness))
     try:
         os.execvp(target[0], target)
     except OSError as exc:
         sys.stderr.write(f"garuda: cannot start {target[0]}: {exc}\n")
         sys.stderr.flush()
         os._exit(127)
+
+
+def _probe() -> None:
+    """The child :func:`namespace_problem` runs: the namespaces, every mount read-only,
+    a tmpfs, and a ``/proc`` of a new PID namespace; prints ``ok``."""
+    try:
+        libc = _libc()
+        _enter_namespaces(libc)
+        _all_read_only(libc)
+        _mount(libc, "tmpfs", "/tmp", "tmpfs", _MS_NOSUID | _MS_NODEV, "size=16k")
+        _remount_read_only(libc, "/tmp")
+        child = os.fork()
+        if child == 0:
+            try:
+                _mount(libc, "proc", "/proc", "proc", _MS_NOSUID | _MS_NODEV | _MS_NOEXEC)
+                os._exit(0 if os.getpid() == 1 else 3)
+            except BaseException:  # noqa: BLE001
+                os._exit(4)
+        code = os.waitstatus_to_exitcode(os.waitpid(child, 0)[1])
+        if code != 0:
+            raise OSError(f"a new PID namespace cannot mount its /proc (exit {code})")
+    except Exception as exc:  # noqa: BLE001
+        sys.stderr.write(f"{type(exc).__name__}: {exc}\n")
+        sys.exit(1)
+    print("ok")
 
 
 # -- freezing a copy -----------------------------------------------------------------------

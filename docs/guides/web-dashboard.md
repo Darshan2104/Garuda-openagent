@@ -512,8 +512,8 @@ unsettled: it is never run again, so start a new flow after checking
 many files changed), refused (with Garuda's reason) or not applied (and why).
 With `approvals.confined_copies: true` each session can also write only its own
 copy ([locked copies](../workflows/checked-flows.md#lock-each-copy-to-its-session));
-the setting is part of what you previewed, and a host without Linux Landlock
-blocks Start with `flow.copy_confinement_unavailable`. A
+the setting is part of what you previewed, and a host without Linux Landlock or
+unprivileged user namespaces blocks Start with `flow.copy_confinement_unavailable`. A
 flow whose steps set `retries` starts here
 unless checks would run; then its reason says "A flow with checks cannot retry
 steps — remove the checks, or start it from the CLI without checks", with that

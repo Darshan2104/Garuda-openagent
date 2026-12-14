@@ -183,26 +183,45 @@ approvals:
   confined_copies: true
 ```
 
-Each session's harness then runs under a Linux Landlock rule set (no root
-needed) that allows writes only in its own copy, its own temporary directory
-(its `TMPDIR`), its harness's own state directory (`~/.claude` and
-`~/.cache/claude-cli-nodejs` for Claude Code, `~/.codex` for Codex) and
-`/dev/null`. It can still read everything. As soon as a session's processes are
-proved gone, Garuda makes its copy read-only and records a digest of it; the
-combine checks every digest again and refuses a copy that changed
-(`combine.copy_changed`, nothing applied). Each progress record carries a link
+Each session's harness then runs behind two locks, neither needing root:
+
+- its own Linux user, mount and PID namespaces. Inside, every folder is
+  read-only except its own copy, its own temporary directory (its `TMPDIR`)
+  and its own harness state. Other workers' copies, Garuda's session records,
+  `/run/user/<uid>` (your session bus and agents) and other local service
+  sockets are hidden, and it sees only its own processes. It cannot open a new
+  unix socket, so `systemd-run --user`, tmux, ssh-agent or Docker cannot act
+  for it;
+- a Landlock rule set on top, allowing writes only in those same places.
+
+Its harness state is private: in `~/.claude` (Claude Code) or `~/.codex`
+(Codex) each folder or file where the harness keeps sessions, caches and
+databases is covered by an empty one of the session's own, while your login,
+settings, hooks, plugins and `CLAUDE.md` (for Codex `auth.json` and
+`config.toml`) stay your real ones, read-only. Nothing a session writes there
+reaches your real folders, and it is deleted with the copy. It can still read
+everything else and use the network. As soon as a session's processes are
+proved gone, Garuda makes its copy read-only and records a digest of it at
+once; the capture and the combine check that digest again and refuse a copy
+that changed (`combine.copy_changed`, nothing applied). Each progress record carries a link
 of a digest chain whose last link the step's receipt holds: a resume reuses
 finished work only from records that prove, and otherwise runs the step again
 from the start.
 
 What changes for the sessions: a write outside those places fails with
-"Permission denied". Claude Code then skips saving `~/.claude.json` (it saves
-it through a file next to it in your home folder) and carries on. Another
-harness gets only its copy and temporary directory.
+"Read-only file system". Claude Code then skips saving `~/.claude.json` and
+carries on. It cannot refresh an expired login inside (the login stays
+read-only, so a refreshed token could not be saved): run any `claude` command
+first if your login may have expired, or the session fails with
+`Authentication required`. Another harness gets only its copy and temporary
+directory. A tool that writes to a fixed path in `/tmp` instead of `TMPDIR`
+fails the same way.
 
-On macOS, a kernel without Landlock, or when a harness's state directory holds
-Garuda's sessions folder or your workspace, the flow is refused before
-anything starts with `flow.copy_confinement_unavailable`, never run unlocked.
+On macOS, a kernel without Landlock, a host that blocks unprivileged user
+namespaces (for example Ubuntu 23.10 or later with AppArmor's default
+restriction), or when a harness's state directory and Garuda's sessions folder
+or your workspace overlap, the flow is refused before anything starts with
+`flow.copy_confinement_unavailable`, never run unlocked.
 Turn the setting off to run it as before. A flow run from a terminal without
 `--check` is not affected.
 
