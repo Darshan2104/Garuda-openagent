@@ -1,4 +1,5 @@
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -124,6 +125,23 @@ def _no_real_harness_login_check(monkeypatch):
         return None if argv and argv[0] in _SHIPPED_PROBES else real_probe(argv, timeout=timeout)
 
     monkeypatch.setattr(catalog, "_run_probe", run_probe)
+
+
+@pytest.fixture
+def fake_pytest_cli(tmp_path_factory, monkeypatch):
+    """A ``pytest`` executable on PATH whatever the host has.
+
+    Checks such as ``pytest --version`` name ``pytest`` as a bare command, so
+    without this they depend on the runner's PATH: CI's setup-python puts it
+    there, an unactivated venv (``.venv/bin/python -m pytest``) does not, and
+    the check then fails to launch instead of reaching the verdict under test.
+    """
+    bin_dir = tmp_path_factory.mktemp("pytest-cli")
+    fake = bin_dir / "pytest"
+    fake.write_text("#!/bin/sh\necho 'pytest 0.0 (test stub)'\n")
+    fake.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}")
+    return fake
 
 
 @pytest.fixture
