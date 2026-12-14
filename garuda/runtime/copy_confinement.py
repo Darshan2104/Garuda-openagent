@@ -63,6 +63,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from garuda.workspace import snapshot_proto as snap
+
 #: The typed refusal when the setting is on but this host cannot confine a session.
 UNAVAILABLE = "flow.copy_confinement_unavailable"
 #: The spec's version; a request names it.
@@ -749,26 +751,44 @@ def thaw(path: str | os.PathLike) -> None:
                 pass
 
 
-def copy_digest(path: str | os.PathLike) -> str:
+def _too_large(what: str) -> OSError:
+    return OSError(_errno.EFBIG, f"copy.too_large: {what}")
+
+
+def copy_digest(path: str | os.PathLike, *, limits: snap.Limits = snap.DEFAULT_LIMITS) -> str:
     """A digest of everything beneath ``path``: each entry's relative name, type, mode
-    and content (a file's bytes, a symlink's target), in name order."""
+    and content (a file's bytes, a symlink's target), in name order.
+
+    The capture's snapshot limits apply here too: a tree with more entries, a larger
+    file or more total bytes than ``limits`` raises ``OSError`` (EFBIG), judged from
+    ``lstat`` sizes before any byte of the offending file is read."""
     root = os.fspath(path)
     digest = hashlib.sha256()
     info = os.lstat(root)
     if not stat.S_ISDIR(info.st_mode):
         raise NotADirectoryError(root)
+    entries = 0
+    total = 0
     for current, dirs, files in os.walk(root, topdown=True, followlinks=False):
         dirs.sort()
         relative = os.path.relpath(current, root)
         digest.update(json.dumps(["d", relative, stat.S_IMODE(os.lstat(current).st_mode)])
                       .encode("utf-8", "surrogateescape") + b"\n")
         for name in sorted(files + [d for d in dirs if os.path.islink(os.path.join(current, d))]):
+            entries += 1
+            if entries > limits.max_files:
+                raise _too_large(f"more than {limits.max_files} files")
             entry = os.path.join(current, name)
             info = os.lstat(entry)
             name_in = os.path.join(relative, name)
             if stat.S_ISLNK(info.st_mode):
                 record = ["l", name_in, os.readlink(entry)]
             elif stat.S_ISREG(info.st_mode):
+                if info.st_size > limits.max_file_bytes:
+                    raise _too_large(f"{name_in} is over {limits.max_file_bytes} bytes")
+                total += info.st_size
+                if total > limits.max_total_bytes:
+                    raise _too_large(f"more than {limits.max_total_bytes} bytes in total")
                 content = hashlib.sha256()
                 with open(entry, "rb", buffering=0) as handle:
                     for block in iter(lambda: handle.read(1 << 20), b""):
