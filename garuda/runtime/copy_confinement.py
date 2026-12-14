@@ -125,8 +125,14 @@ _MS_REMOUNT, _MS_BIND, _MS_REC, _MS_PRIVATE = 32, 4096, 16384, 1 << 18
 #: Per-mount options a remount must keep (a namespace cannot clear a locked one).
 _KEPT = {"nosuid": _MS_NOSUID, "nodev": _MS_NODEV, "noexec": _MS_NOEXEC, "noatime": 1024,
          "nodiratime": 2048, "relatime": 1 << 21, "strictatime": 1 << 24}
-#: seccomp: (audit arch, socket syscall number) per machine.
-_SECCOMP_ARCH = {"x86_64": (0xC000003E, 41), "aarch64": (0xC00000B7, 198)}
+#: seccomp: (audit arch, socket syscall number, socketpair syscall number) per machine.
+_SECCOMP_ARCH = {"x86_64": (0xC000003E, 41, 53), "aarch64": (0xC00000B7, 198, 199)}
+#: io_uring_setup, io_uring_enter, io_uring_register (the same on both machines).
+_IO_URING_FIRST, _IO_URING_LAST = 425, 427
+_SOCK_STREAM, _SOCK_NONBLOCK, _SOCK_CLOEXEC = 1, 0x800, 0x80000
+#: Forced into every confined launch: a confined Codex must never reach a token
+#: endpoint (it cannot save a rotated refresh token, so posting one loses the login).
+REFRESH_OVERRIDES = {"CODEX_REFRESH_TOKEN_URL_OVERRIDE": "http://127.0.0.1:9/"}
 
 _ACTIVE: contextvars.ContextVar[dict | None] = contextvars.ContextVar(
     "garuda_copy_confinement", default=None)
@@ -428,23 +434,49 @@ class _SockFprog(ctypes.Structure):
 
 
 def unix_socket_filter(machine: str | None = None) -> list[tuple[int, int, int, int]]:
-    """The seccomp program: ``socket(AF_UNIX, ...)`` fails with EACCES; any other
-    architecture's system call (an x86 32-bit or x32 one) kills the process."""
-    arch, socket_nr = _SECCOMP_ARCH[machine or platform.machine()]
-    load, jeq, jge, ret = 0x20, 0x15, 0x35, 0x06
+    """The seccomp program: ``socket(AF_UNIX, ...)`` and a non-stream
+    ``socketpair(AF_UNIX, ...)`` fail with EACCES, so does every io_uring call; any other
+    architecture's system call (an x86 32-bit one) kills the process, an x32 one fails."""
+    arch, socket_nr, pair_nr = _SECCOMP_ARCH[machine or platform.machine()]
+    load, jeq, jgt, jge, and_, ret = 0x20, 0x15, 0x25, 0x35, 0x54, 0x06
     allow, deny, kill = 0x7FFF0000, 0x00050000 | _errno.EACCES, 0x80000000
-    return [
-        (load, 0, 0, 4),            # 0: the architecture
-        (jeq, 1, 0, arch),          # 1: native -> 3
-        (ret, 0, 0, kill),          # 2
-        (load, 0, 0, 0),            # 3: the system call number
-        (jge, 4, 0, 0x40000000),    # 4: x32 -> 9
-        (jeq, 0, 2, socket_nr),     # 5: socket -> 6, else -> 8
-        (load, 0, 0, 16),           # 6: its first argument, the domain
-        (jeq, 1, 0, 1),             # 7: AF_UNIX -> 9
-        (ret, 0, 0, allow),         # 8
-        (ret, 0, 0, deny),          # 9
+    # Rows are (code, true label, false label, k); None means the next row. A leading
+    # string names a row. The first ten rows keep the layout the socket filter had.
+    rows = [
+        (load, None, None, 4),                    # the architecture
+        (jeq, "nr", None, arch),
+        (ret, None, None, kill),
+        ("nr", load, None, None, 0),                   # the system call number
+        (jge, "deny", None, 0x40000000),          # x32
+        (jeq, "socket", "other", socket_nr),
+        ("socket", load, None, None, 16),         # the domain
+        (jeq, "deny", "allow", 1),                # AF_UNIX
+        ("allow", ret, None, None, allow),
+        ("deny", ret, None, None, deny),
+        ("other", jeq, None, "uring", pair_nr),
+        (load, None, None, 16),
+        (jeq, None, "allow2", 1),                 # AF_UNIX
+        (load, None, None, 24),                   # the type
+        (and_, None, None, ~(_SOCK_NONBLOCK | _SOCK_CLOEXEC) & 0xFFFFFFFF),
+        (jeq, "allow2", "deny2", _SOCK_STREAM),
+        ("uring", jge, None, "allow2", _IO_URING_FIRST),
+        (jgt, "allow2", "deny2", _IO_URING_LAST),
+        ("allow2", ret, None, None, allow),
+        ("deny2", ret, None, None, deny),
     ]
+    labels: dict[str, int] = {}
+    plain = []
+    for row in rows:
+        if isinstance(row[0], str):
+            labels[row[0]] = len(plain)
+            row = row[1:]
+        plain.append(row)
+
+    def jump(label, index):
+        return 0 if label is None else labels[label] - index - 1
+
+    return [(code, jump(true, i), jump(false, i), k)
+            for i, (code, true, false, k) in enumerate(plain)]
 
 
 def refuse_unix_sockets() -> None:
@@ -768,6 +800,7 @@ def main(args) -> None:
             os.environ.pop(name, None)
         for name in ("TMPDIR", "TMP", "TEMP"):
             os.environ[name] = spec["tmp"]
+        os.environ.update(REFRESH_OVERRIDES)
         apply(spec)
         refuse_unix_sockets()
     except Exception as exc:  # noqa: BLE001
