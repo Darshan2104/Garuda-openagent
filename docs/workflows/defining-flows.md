@@ -218,6 +218,13 @@ not parse stops the flow with `flow.review_invalid`. The flow ends
 [review packet](prompting.md#review-packets) for each review. A review is not
 verification: add [checks](checked-flows.md).
 
+In a checked flow (`--check` or configured `checks`) the reviewer cannot run
+commands, so the review packet lists the check commands and says that Garuda
+runs exactly those after the review, under its own control, and that their
+result gates the flow. The reviewer does not block on missing test or lint
+evidence for them: it marks a requirement they would show `unverified`, which
+does not block. A flow without checks gets the packet and prompt as before.
+
 ### Reported models
 
 The independence check compares configured and launched identities. A harness
