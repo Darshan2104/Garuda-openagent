@@ -207,6 +207,13 @@ findings:
 - [nit] typo in the help text
 ```
 
+A requirement id is `R` and one to three digits, with an optional single
+lowercase letter for a sub-requirement (`R3a`, `R12b`). A suffixed id is a
+requirement of its own: it has its own ledger line and gate status, a finding
+cites it by that id (`R3a` does not cite `R3`), and in a parallel group's
+requirements table it is a separate row sorted after its parent. `R3A` and
+`R3ab` are refused with `flow.review_invalid`.
+
 A `blocker` or `major` finding requests changes; only the reviewed step runs
 again, with the findings, then the reviewer looks again. Under `gate: strict`,
 an `unmet` requirement, or a minor finding that states a check fails or a

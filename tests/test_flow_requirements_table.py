@@ -146,6 +146,7 @@ def test_combine_with_a_plan_uses_its_ids_and_keeps_an_unknown_id_apart():
     (PLAN, ["R1", "R2", "R3"]),
     ("# Plan\nrequirements:\nFunctional:\n1. **R1**: a\n2. R2) b\n  detail line\n* `R4` c\n"
      "## Steps\n- R5 is mentioned later", ["R1", "R2", "R4"]),
+    ("requirements:\n- R3 a\n- R3a b\n- R3ab no\n- R3A no", ["R3", "R3a"]),
     ("A plan without a ledger.\n- R1 do this", []),
     ("requirements:\n- add the endpoint\n- log errors\nuncertainties:\n- none", []),
 ])
@@ -450,3 +451,11 @@ console.log(JSON.stringify(out));
     assert "no ledger" in out["noledger"] and "no ledger &lt;x&gt;" in out["noledger"]
     assert "does not match its digest" in out["forged"] and "R1" not in out["forged"]
     assert out["none"] == ""
+
+
+def test_combine_orders_sub_requirement_ids_after_their_parent():
+    table = rq.combine([("a", {"type": "findings", "digest": "d1"},
+                         [("R10", "met", "w"), ("R3a", "unmet", "x"), ("R3", "met", "y")]),
+                        ("b", {"type": "findings", "digest": "d2"}, [("R3a", "met", "x")])])
+    assert [row["id"] for row in table["rows"]] == ["R3", "R3a", "R10"]
+    assert rq.verify(table)
