@@ -57,6 +57,7 @@ import hashlib
 import json
 import os
 import platform
+import shutil
 import signal
 import stat
 import subprocess
@@ -96,6 +97,8 @@ SERVICE_VARIABLES = (
     "TMUX_PANE", "STY", "WINDOW", "DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY",
     "GPG_AGENT_INFO", "DOCKER_HOST", "VSCODE_IPC_HOOK_CLI", "GARUDA_WEB_TOKEN")
 _SPEC_KEYS = frozenset({"version", "holder", "write", "state", "hide", "files", "tmp"})
+#: A spec may name its private-state root; when it does it must be :func:`own_state`.
+_OPTIONAL_KEYS = frozenset({"own_state"})
 
 # Landlock (include/uapi/linux/landlock.h). The syscall numbers are the same on
 # every architecture, as are open_tree and move_mount.
@@ -114,6 +117,7 @@ _TRUNCATE = 1 << 14  # ABI 3
 
 _OPEN_TREE, _MOVE_MOUNT = 428, 429
 _OPEN_TREE_CLONE, _AT_RECURSIVE, _MOVE_MOUNT_F_EMPTY_PATH = 1, 0x8000, 4
+_AT_SYMLINK_NOFOLLOW = 0x100
 _MOVE_MOUNT_T_SYMLINKS = 0x10
 _AT_FDCWD = -100
 _MS_RDONLY, _MS_NOSUID, _MS_NODEV, _MS_NOEXEC = 1, 2, 4, 8
@@ -327,6 +331,12 @@ def session_spec(holder: str | os.PathLike, runtime_id: str | None, *, protected
             "files": list(WRITABLE_FILES), "tmp": os.path.join(holder, "tmp")}
 
 
+def own_state(holder: str) -> str:
+    """Where a session's private copies of the harness state live: always
+    ``<holder>/state``, derived and never taken from a spec."""
+    return os.path.join(holder, "state")
+
+
 def _plain(name) -> bool:
     return (isinstance(name, str) and name not in ("", ".", "..") and os.sep not in name
             and "\0" not in name)
@@ -336,7 +346,8 @@ def valid_spec(spec, holder: str) -> bool:
     """Whether ``spec`` confines a session to ``holder`` and nothing more: the holder
     is its only write root, its sibling copies are hidden, and each state directory
     is a plain absolute path apart from the holder."""
-    if not (isinstance(spec, dict) and set(spec) == _SPEC_KEYS
+    if not (isinstance(spec, dict) and set(spec) - _OPTIONAL_KEYS == _SPEC_KEYS
+            and spec.get("own_state", own_state(holder)) == own_state(holder)
             and spec.get("version") == SPEC_VERSION and spec.get("holder") == holder
             and spec.get("write") == [holder] and spec.get("files") == list(WRITABLE_FILES)
             and spec.get("tmp") == os.path.join(holder, "tmp")
@@ -346,10 +357,14 @@ def valid_spec(spec, holder: str) -> bool:
         return False
     if os.path.dirname(holder) not in spec["hide"]:
         return False
+    copies = os.path.dirname(holder)
     for entry in spec["state"]:
         if not (isinstance(entry, dict) and set(entry) == {"path", "private"}
                 and isinstance(entry["path"], str) and os.path.isabs(entry["path"])
                 and not _within(entry["path"], holder) and not _within(holder, entry["path"])
+                # never a sibling copy, the spec files beside the holder, or a hidden path
+                and not _within(entry["path"], copies)
+                and not any(_within(entry["path"], hidden) for hidden in spec["hide"])
                 and (entry["private"] is None or (isinstance(entry["private"], list)
                                                   and all(map(_plain, entry["private"]))))):
             return False
@@ -457,10 +472,20 @@ def _mount(libc, source, target, fstype, flags, data=None) -> None:
 
 
 def _clone(libc, path: str) -> int:
-    """A detached recursive copy of the mount at ``path``, as a descriptor."""
-    return _check(libc.syscall(ctypes.c_long(_OPEN_TREE), ctypes.c_int(_AT_FDCWD),
-                               path.encode(), ctypes.c_uint(_OPEN_TREE_CLONE | _AT_RECURSIVE
-                                                            | os.O_CLOEXEC)), f"clone {path}")
+    """A detached recursive copy of the mount at ``path`` (a directory or a regular
+    file, never a symlink), as a descriptor."""
+    before = os.lstat(path)
+    if not (stat.S_ISDIR(before.st_mode) or stat.S_ISREG(before.st_mode)):
+        raise OSError(_errno.ELOOP, f"clone {path}: not a plain directory or file")
+    descriptor = _check(libc.syscall(
+        ctypes.c_long(_OPEN_TREE), ctypes.c_int(_AT_FDCWD), path.encode(),
+        ctypes.c_uint(_OPEN_TREE_CLONE | _AT_RECURSIVE | _AT_SYMLINK_NOFOLLOW | os.O_CLOEXEC)),
+        f"clone {path}")
+    after = os.fstat(descriptor)
+    if (after.st_dev, after.st_ino) != (before.st_dev, before.st_ino):
+        os.close(descriptor)
+        raise OSError(_errno.ESTALE, f"clone {path}: replaced while it was cloned")
+    return descriptor
 
 
 def _attach(libc, descriptor: int, target: str) -> None:
@@ -525,13 +550,71 @@ def _enter_namespaces(libc) -> None:
     _mount(libc, None, "/", None, _MS_REC | _MS_PRIVATE)
 
 
-def _make_own(path: str, directory: bool) -> None:
-    """A private, empty directory or file at ``path`` (in the holder)."""
-    if directory:
-        os.makedirs(path, mode=0o700, exist_ok=True)
-    else:
-        os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
-        os.close(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_CLOEXEC, 0o600))
+def _thaw_beneath(parent: int, name: str) -> None:
+    """Give the owner rwx on directory ``name`` (in ``parent``) and every directory
+    beneath it, through descriptors opened without following symlinks, so a swapped-in
+    link is never chmodded; iterative, never raises. A tree too deep for the process's
+    descriptors is left as it is and the removal after it fails, so the launch is refused."""
+    try:
+        top = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC,
+                      dir_fd=parent)
+    except OSError:
+        return
+    try:
+        os.fchmod(top, stat.S_IMODE(os.fstat(top).st_mode) | 0o700)
+        for _root, _dirs, _files, fd in os.fwalk(".", dir_fd=top, follow_symlinks=False):
+            os.fchmod(fd, stat.S_IMODE(os.fstat(fd).st_mode) | 0o700)
+    except OSError:
+        pass
+    finally:
+        os.close(top)
+
+
+def _fresh_state(holder: str) -> None:
+    """``<holder>/state`` empty and new. The last session could write the holder, so
+    whatever it left there (a symlink included) is removed without being followed."""
+    state = own_state(holder)
+    try:
+        info = os.lstat(state)
+    except FileNotFoundError:
+        info = None
+    if info is not None:
+        if stat.S_ISDIR(info.st_mode):
+            parent = os.open(holder, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+            try:
+                _thaw_beneath(parent, os.path.basename(state))
+            finally:
+                os.close(parent)
+            shutil.rmtree(state)
+        else:
+            os.unlink(state)
+    os.mkdir(state, 0o700)
+
+
+def _make_own(path: str, directory: bool, holder: str) -> None:
+    """A new, private, empty directory or file at ``path`` (beneath ``<holder>/state``).
+    Each step is relative to a descriptor opened without following symlinks and
+    creates exclusively, so nothing planted is ever entered or reused."""
+    state = own_state(holder)
+    parts = Path(os.path.relpath(path, state)).parts
+    if not parts or parts[0] == ".." or any(part in ("", ".", "..") for part in parts):
+        raise OSError(_errno.EINVAL, f"{path} is not beneath {state}")
+    walk = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+    current = os.open(state, walk)
+    try:
+        for part in parts[:-1]:
+            with contextlib.suppress(FileExistsError):
+                os.mkdir(part, 0o700, dir_fd=current)
+            following = os.open(part, walk, dir_fd=current)
+            os.close(current)
+            current = following
+        if directory:
+            os.mkdir(parts[-1], 0o700, dir_fd=current)
+        else:
+            os.close(os.open(parts[-1], os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+                             | os.O_CLOEXEC, 0o600, dir_fd=current))
+    finally:
+        os.close(current)
 
 
 def isolate(spec: dict) -> None:
@@ -540,10 +623,14 @@ def isolate(spec: dict) -> None:
     session's own, every hidden path hidden. Raises on any failure."""
     libc = _libc()
     holder = spec["holder"]
+    with contextlib.suppress(FileNotFoundError):
+        if not stat.S_ISDIR(os.lstat(spec["tmp"]).st_mode):
+            raise OSError(_errno.ENOTDIR, f"{spec['tmp']} is not a plain directory")
     os.makedirs(spec["tmp"], mode=0o700, exist_ok=True)
+    _fresh_state(holder)
     covers = []  # (real path, its private one in the holder, directory?)
     for index, entry in enumerate(spec["state"]):
-        root = os.path.join(holder, "state", str(index))
+        root = os.path.join(own_state(holder), str(index))
         if entry["private"] is None:
             covers.append((entry["path"], root, True))
             continue
@@ -552,7 +639,7 @@ def isolate(spec: dict) -> None:
             if os.path.lexists(real):
                 covers.append((real, os.path.join(root, name), os.path.isdir(real)))
     for _real, own, directory in covers:
-        _make_own(own, directory)
+        _make_own(own, directory, holder)
     _enter_namespaces(libc)
     held = _clone(libc, holder)
     owns = [(real, _clone(libc, own)) for real, own, _directory in covers]
@@ -604,14 +691,18 @@ _BOOT = ("import sys;sys.path.insert(0,sys.argv[1]);"
          "from garuda.runtime.copy_confinement import main;main(sys.argv[2:])")
 
 
-SPEC_FILE = "confine.json"
+def spec_path(holder: str) -> str:
+    """Where the launcher's spec for ``holder`` lives: beside the holder, in the copies
+    directory, which every session sees as an empty read-only mask. A session can
+    neither read nor rewrite it; the holder itself is the session's to write."""
+    return os.path.join(os.path.dirname(holder), f".{os.path.basename(holder)}.confine.json")
 
 
 def wrap(argv, spec: dict) -> list[str]:
     """``argv`` started through the confining launcher. The spec (its hidden paths
-    may be many) is written to ``<holder>/confine.json``, which the launcher reads
-    before anything of the session runs."""
-    path = os.path.join(spec["holder"], SPEC_FILE)
+    may be many) is written to :func:`spec_path`, which the launcher reads before
+    anything of the session runs."""
+    path = spec_path(spec["holder"])
     descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_CLOEXEC
                          | getattr(os, "O_NOFOLLOW", 0), 0o600)
     with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
@@ -648,11 +739,16 @@ def main(args) -> None:
     process, which mounts its own ``/proc``, applies Landlock and the seccomp filter
     and starts the harness; each level passes signals down and the exit code up."""
     try:
-        with open(args[0], encoding="utf-8") as handle:
+        descriptor = os.open(args[0], os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+        with os.fdopen(descriptor, encoding="utf-8") as handle:
+            if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+                raise ValueError("the spec is not a regular file")
             spec = json.load(handle)
+        with contextlib.suppress(OSError):
+            os.unlink(args[0])  # one launch, one spec: nothing is left in copies/
         target = list(args[1:])
         if (not target or not isinstance(spec, dict) or not valid_spec(spec, spec.get("holder"))
-                or args[0] != os.path.join(spec["holder"], SPEC_FILE)):
+                or args[0] != spec_path(spec["holder"])):
             raise ValueError("no command" if not target else "an invalid confinement")
         cwd = os.getcwd()
         isolate(spec)
