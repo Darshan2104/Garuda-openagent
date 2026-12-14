@@ -369,7 +369,7 @@ async def test_absent_frozen_source_appearing_refuses_check_launch(case):
 
 @linux
 @pytest.mark.asyncio
-async def test_full_changed_path_input_reaches_the_async_infrastructure_guard(case):
+async def test_full_changed_path_input_reaches_the_async_infrastructure_guard(case, fake_pytest_cli):
     _, store, owner, context = case
     permissions = PermissionEngine(mode="auto")
     context = replace(context, changed_paths=tuple(f"src/{i}.py" for i in range(300)) + ("conftest.py",))

@@ -87,7 +87,7 @@ MATRIX = [
 
 @pytest.mark.parametrize("name, checks, ok, changed, status, code", MATRIX,
                          ids=[row[0] for row in MATRIX])
-def test_verification_matrix(ws, name, checks, ok, changed, status, code):
+def test_verification_matrix(ws, fake_pytest_cli, name, checks, ok, changed, status, code):
     store, sid = _session(ws, success=ok, gate={"verifier": True}, changed=changed)
     before = store.load_meta(sid)
 
