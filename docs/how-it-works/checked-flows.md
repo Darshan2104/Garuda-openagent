@@ -203,7 +203,9 @@ a *review packet* (`build_packet` in `garuda/flows/review.py`). The packet
 names the candidate: the reviewed step, its session, attempt, and the
 workspace version before and after it. A SHA-256 digest covers the whole
 packet. The packet also says, in its own `checks` field, that acceptance
-checks run separately after review and that a review is not verification.
+checks run separately after review and that a review is not verification;
+in a checked flow it also lists the check commands (redacted, without their
+environment) and tells the reviewer they gate the result and need no evidence.
 
 The binding is enforced at two points:
 
