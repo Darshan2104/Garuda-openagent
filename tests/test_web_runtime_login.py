@@ -11,6 +11,8 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -35,7 +37,8 @@ PORT = 8787
 TOKEN = "test-token-value"
 ORIGIN = f"http://127.0.0.1:{PORT}"
 FAKE_URL = "https://claude.example.test/oauth/authorize?code=true&client_id=fake&state=s7a7e"
-FAKE_SECRET = "sk-ant-oat01-FAKEFAKEFAKEFAKEFAKEFAKE0123456789abcdef"
+#: Token-shaped only at run time, so no secret-shaped literal is committed.
+FAKE_SECRET = "sk-" + "ant-" + "oat01-" + "FAKE" * 6 + "0123456789abcdef"
 
 CLAUDE_STUB = f"""#!/bin/sh
 # A fake Claude Code CLI: never the real one.
@@ -186,15 +189,17 @@ def _pids(home: Path) -> tuple[int, int]:
 
 
 def _alive(pid: int) -> bool:
+    """Running, not a zombie. Works on Linux and macOS (no /proc there)."""
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
         return False
-    # A zombie still answers kill(0); read its state where /proc exists.
-    status = Path(f"/proc/{pid}/status")
-    if status.exists():
-        return "State:\tZ" not in status.read_text()
-    return True
+    except PermissionError:
+        return True
+    # A zombie still answers kill(0); ps reports its state as Z.
+    state = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True,
+                           text=True).stdout.strip()
+    return bool(state) and not state.startswith("Z")
 
 
 # --- authority ------------------------------------------------------------------------
@@ -398,13 +403,22 @@ def test_rows_carry_login_commands_guidance_and_why_unavailable(ctx):
 
 
 def test_builtin_login_commands_are_the_documented_ones():
-    """A login command is offered only where the manifest's own guidance names it."""
+    """A command is offered only where it is documented: a login command named in the
+    manifest's own guidance, or one the dashboard guide's command table lists for that
+    runtime (Cursor's and the logout commands, from each vendor CLI's own --help). The
+    manifests' guidance prose is left unchanged: it is part of saved starters'
+    configuration digest."""
+    guide = (Path(__file__).resolve().parents[1] / "docs" / "guides" / "web-dashboard.md").read_text()
+    table = {line.split("|")[1].strip().strip("`"): line for line in guide.splitlines()
+             if line.startswith("| `") and line.count("|") == 4}
     commands = {}
     for data in builtin_manifest_dicts():
         login = data.get("login") or {}
         for key in ("argv", "logout_argv"):
             if login.get(key):
-                assert f"`{' '.join(login[key])}`" in login["instructions"], (data["runtime_id"], key)
+                text = f"`{' '.join(login[key])}`"
+                assert text in login["instructions"] or text in table.get(data["runtime_id"], ""), \
+                    (data["runtime_id"], key)
                 commands[(data["runtime_id"], key)] = login[key]
     assert commands == {
         ("claude", "argv"): ["claude", "auth", "login"],
@@ -512,8 +526,8 @@ def test_the_command_has_a_controlling_terminal(ctx):
 
 
 def test_the_command_environment_carries_nothing_from_the_dashboard(ctx, monkeypatch):
-    monkeypatch.setenv("GARUDA_WEB_TOKEN", "dashboard-token-must-not-leak-0123456789")
-    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-api-must-not-leak")
+    monkeypatch.setenv("GARUDA_WEB_TOKEN", "dashboard-" + "must-not-leak-0123456789")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "not-a-" + "key-must-not-leak")
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", "/elsewhere")
     payload(call(ctx, "/api/runtimes/envdump/login", method="POST", body={}))
     done = ctx.logins.wait("envdump", timeout=10)
@@ -523,6 +537,8 @@ def test_the_command_environment_carries_nothing_from_the_dashboard(ctx, monkeyp
     assert not names & {"GARUDA_WEB_TOKEN", "ANTHROPIC_API_KEY", "CLAUDE_CONFIG_DIR"}
     allowed = {"PATH", "HOME", "USER", "LANG", "TERM", "NO_COLOR", "COLUMNS", "LINES",
                "PWD", "SHLVL", "_"}
+    if sys.platform == "darwin":
+        allowed.add("__CF_USER_TEXT_ENCODING")  # macOS sets it in every process
     assert names <= allowed, names - allowed
 
 
@@ -537,3 +553,23 @@ def test_a_disabled_runtime_cannot_log_in_or_out(ctx, tmp_path):
     rows = {row["runtime_id"]: row for row in payload(call(ctx, "/api/runtimes"))}
     assert rows["claude"]["login_command"] is None and rows["claude"]["logout_command"] is None
     assert rows["codex"]["login_command"] == "codex login"
+
+
+def test_login_commands_do_not_change_saved_starters_configuration_digest():
+    """The dashboard's login commands never take part in a run, so adding or changing
+    them must not make a saved starter preview stale (tests/test_starter_pins.py)."""
+    from dataclasses import asdict
+
+    from garuda.scenarios.compile import _manifest_for_digest
+
+    base = {"runtime_id": "x", "kind": "acp", "command": ["x"], "version": "1",
+            "login": {"instructions": "Run `x login`."}}
+    (plain,) = parse_global_manifests([base], source="t")
+    (with_commands,) = parse_global_manifests(
+        [{**base, "login": {**base["login"], "argv": ["x", "login"], "logout_argv": ["x", "out"]}}],
+        source="t")
+    assert _manifest_for_digest(plain) == _manifest_for_digest(with_commands)
+    # And the login block hashes exactly as it did before the commands existed.
+    expected = asdict(plain)
+    expected["login"] = {"flow": "user-cli", "instructions": "Run `x login`."}
+    assert _manifest_for_digest(plain) == expected

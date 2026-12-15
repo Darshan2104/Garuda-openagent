@@ -1200,6 +1200,10 @@ manifest names, on the machine the dashboard runs on:
 | `omp` | `omp login` | none documented |
 | `cursor` | `agent login` | `agent logout` |
 
+The logout commands and Cursor's commands are the ones each vendor CLI's own
+`--help` documents; Cursor has no login check, so its login is judged by the
+command's exit code.
+
 A harness whose manifest names no login command (Goose, OpenCode, Pi, and
 any custom runtime without `login.argv`) shows its login
 guidance on the row instead of a button; run that yourself. **Log out**

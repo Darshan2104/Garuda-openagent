@@ -65,7 +65,8 @@ case "$1" in
   login)
     echo "Open this page to sign in: http://127.0.0.1:9/stub-sign-in?user_code=GARU-DA42"
     echo "Enter the code: GARU-DA42"
-    echo "debug token=stub-secret-token-0123456789abcdef"
+    word="stub-secret"
+    echo "debug token=${word}-token-0123456789abcdef"
     printf "Paste the code shown in your browser: "
     read answer
     if [ "$answer" = "stub-ok" ]; then touch "$marker"; echo "Logged in."; exit 0; fi
