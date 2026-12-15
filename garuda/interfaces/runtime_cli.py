@@ -927,6 +927,7 @@ async def run_acp_task(
     consult_unattached=(),
     approvals_allow_kinds=(),
     separated: bool = False,
+    model_id: str | None = None,
 ) -> dict[str, Any]:
     """Run one task on an ACP runtime under the same invariants as native.
 
@@ -992,6 +993,11 @@ async def run_acp_task(
     ``consult_exposure`` (``consult.transport_unsupported``) once, after start, and prints
     nothing; the flow CLI reports it from the step session. It never enables consulting.
 
+    ``model_id`` (a run with no role: the dashboard chat's model picker) is the exact
+    model to select, as a role's ``model_id`` would be: set with
+    ``session/set_config_option`` only on a proven adapter, refused otherwise, and
+    recorded in the session's ``model``. A role run takes its model from the role.
+
     ``separated`` (flow steps only, #1137) runs a readonly role on the host instead of
     in Docker, for a harness whose user ``garuda.yaml`` opted in with
     ``readonly_without_docker: copy`` and configures no image
@@ -1027,6 +1033,8 @@ async def run_acp_task(
     if codex_executable is not None and (
             runtime_id != "codex" or not os.path.isabs(codex_executable)):
         raise ValueError("a quota-bound Codex executable must be an absolute Codex path")
+    if model_id is not None and role_plan is not None:
+        raise ValueError("a role run takes its model from the role, not model_id")
     if catalog is None:
         catalog = configured_catalog(workspace)
     permission = acp_permission(role_plan, mode=mode, no_edits=no_edits,
@@ -1093,7 +1101,8 @@ async def run_acp_task(
     if option_plan is None:
         # A run with no role still runs in a mode its permission allows (#700).
         option_plan = RolePlan(role="", runtime_id=manifest.runtime_id, kind="acp",
-                               permissions=None if readonly else permission)
+                               permissions=None if readonly else permission,
+                               model_id=model_id)
     options: dict[str, str] = {}
     adapter_version = getattr(record, "version", "unknown")
     # The most the agent's reported mode may need; checked before the prompt on
@@ -1158,7 +1167,7 @@ async def run_acp_task(
             task=task,
             # The exact model a role selects; the harness's default otherwise.
             model=f"acp:{manifest.runtime_id}" + (
-                f"/{role_plan.model_id}" if role_plan is not None and role_plan.model_id else ""),
+                f"/{option_plan.model_id}" if option_plan.model_id else ""),
             agent=manifest.runtime_id,
             workspace=workspace,
             name=name,

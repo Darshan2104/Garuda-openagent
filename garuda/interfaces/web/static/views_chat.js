@@ -46,6 +46,10 @@ var CHAT_MEMORY = {};
  * STATE.poller: that slot belongs to whichever view is mounted, and a chat's heartbeat may
  * outlive its view). STATE.chat is the one on screen, or the one to resume. */
 var CHAT_OPEN = {};
+/* The Runtimes group of the New chat picker (GET /api/chat/runtimes): external harnesses
+ * with their readiness, models and the permissions each can honour. Loaded when the form
+ * opens; the server repeats every check when a chat starts. */
+var CHAT_RUNTIMES = { state: "idle", rows: [], error: null };
 
 function chatStore(key, value) {
   try {
@@ -151,9 +155,10 @@ function renderChatStart(options) {
     return '<option value="' + esc(name) + '"></option>';
   }).join("");
   var choices = chatModelChoices(config);
-  var modelOptions = choices.map(function (choice, index) {
+  var modelOptions = '<optgroup label="Garuda models">' + choices.map(function (choice, index) {
     return '<option value="' + esc(index) + '">' + esc(choice.label) + "</option>";
-  }).join("") + '<option value="other">Other model (type a provider/model)…</option>';
+  }).join("") + '<option value="other">Other model (type a provider/model)…</option></optgroup>' +
+    '<optgroup label="Runtimes" id="chat-new-runtimes">' + runtimeOptionsHtml() + "</optgroup>";
   render(
     '<div class="page-head"><h1>Chat</h1></div>' + gone +
     (live ? '<div class="card"><div class="page-head sub-head"><h2>Open chats</h2></div>' + live + "</div>" : "") +
@@ -172,6 +177,7 @@ function renderChatStart(options) {
     (modes ? '<label>Permission <select id="chat-new-permission">' + modes + "</select></label>" : "") +
     "</div>" +
     '<div id="chat-new-model-note"></div>' +
+    '<div id="chat-new-runtime-unavailable"></div>' +
     '<div id="chat-new-error"></div>' +
     '<div class="composer-row"><button type="submit" class="btn btn-primary" id="chat-new-start">' +
     'Start chat</button><span class="stat-sub" id="chat-new-state"></span></div>' +
@@ -183,6 +189,7 @@ function renderChatStart(options) {
   });
   el("chat-new-model-choice").addEventListener("change", function () { showModelChoice(choices); });
   showModelChoice(choices);
+  loadChatRuntimes(choices);
   view().querySelectorAll("[data-resume]").forEach(function (button) {
     button.addEventListener("click", function () {
       var id = button.getAttribute("data-resume");
@@ -221,18 +228,162 @@ function chatModelChoices(config) {
 
 function selectedModelChoice(choices) {
   var node = el("chat-new-model-choice");
-  if (!node || node.value === "other") return null;
+  if (!node || node.value === "other" || node.value.indexOf("rt:") === 0) return null;
   return choices[Number(node.value)] || null;
+}
+
+/* --- the Runtimes group ---------------------------------------------------- */
+
+var CHAT_RUNTIMES_LOAD = 0;
+
+function loadChatRuntimes(choices) {
+  // Only the newest load applies: a form re-rendered while an older one was in flight
+  // must not be overwritten by it.
+  var load = ++CHAT_RUNTIMES_LOAD;
+  CHAT_RUNTIMES = { state: "loading", rows: CHAT_RUNTIMES.rows, error: null };
+  api("/api/chat/runtimes")
+    .then(function (payload) {
+      if (load !== CHAT_RUNTIMES_LOAD) return;
+      CHAT_RUNTIMES = { state: "ready", rows: payload.runtimes || [], error: null };
+    })
+    .catch(function (err) {
+      if (load !== CHAT_RUNTIMES_LOAD) return;
+      CHAT_RUNTIMES = isSuperseded(err) ? { state: "idle", rows: [], error: null }
+        : { state: "failed", rows: [], error: err.code + ": " + err.message };
+    })
+    .then(function () {
+      if (load !== CHAT_RUNTIMES_LOAD) return;
+      var group = el("chat-new-runtimes");
+      var node = el("chat-new-model-choice");
+      if (!group || !node) return;
+      var kept = node.value;
+      group.innerHTML = runtimeOptionsHtml();
+      // A choice made while the list loaded stays made, when it is still on offer.
+      if (kept && node.querySelector('option[value="' + kept + '"]:not([disabled])')) node.value = kept;
+      showModelChoice(choices);
+    });
+}
+
+function runtimeLoginWords(row) {
+  var login = row.login || {};
+  var age = typeof login.age_seconds === "number" ? " (checked " + fmt.duration(login.age_seconds * 1000) + " ago)" : "";
+  return (login.words || "login not checked yet") + (login.state === "authenticated" ? age : "");
+}
+
+function runtimeShortState(row) {
+  return { "harness.logged_out": "logged out", "harness.cli_missing": "not installed",
+           "harness.disabled": "disabled", "role.workspace_unsupported": "not available here" }[row.code] ||
+    "not available";
+}
+
+function runtimeOptionsHtml() {
+  if (CHAT_RUNTIMES.state === "failed") {
+    return '<option disabled value="">Runtimes could not be listed (see the Runtimes page)</option>';
+  }
+  if (CHAT_RUNTIMES.state !== "ready") return '<option disabled value="">Loading runtimes…</option>';
+  if (!CHAT_RUNTIMES.rows.length) return '<option disabled value="">No external harness is configured</option>';
+  return CHAT_RUNTIMES.rows.map(function (row, index) {
+    if (!row.ready) {
+      return '<option disabled value="rt:' + index + ':x" data-runtime="' + esc(row.runtime_id) + '">' +
+        esc(row.name + " — " + runtimeShortState(row) + " (see Runtimes)") + "</option>";
+    }
+    var state = row.login && row.login.state === "authenticated" ? "logged in" : "ready, login not confirmed";
+    var out = '<option value="rt:' + index + ':d" data-runtime="' + esc(row.runtime_id) + '">' +
+      esc(row.name + " — harness default (" + state + ")") + "</option>";
+    (row.models || []).forEach(function (model, m) {
+      out += '<option value="rt:' + index + ":" + m + '" data-runtime="' + esc(row.runtime_id) + '">' +
+        esc(row.name + " — " + model + " (" + state + ")") + "</option>";
+    });
+    return out;
+  }).join("");
+}
+
+/* The selected runtime as {row, model}, or null for a Garuda model. */
+function selectedRuntimeChoice() {
+  var node = el("chat-new-model-choice");
+  if (!node || node.value.indexOf("rt:") !== 0) return null;
+  var parts = node.value.split(":");
+  var row = CHAT_RUNTIMES.rows[Number(parts[1])];
+  if (!row) return null;
+  return { row: row, model: parts[2] === "d" ? null : (row.models || [])[Number(parts[2])] || null };
+}
+
+/* The permissions the selected runtime can honour, under the dashboard's ceiling; a
+ * Garuda model gets the ceiling's list back. The server refuses the rest regardless. */
+function renderPermissionOptions(runtime) {
+  var node = el("chat-new-permission");
+  if (!node) return [];
+  var config = STATE.config || {};
+  var kept = node.value || config.max_permission;
+  var fits = {};
+  if (runtime) (runtime.row.permission_modes || []).forEach(function (entry) { fits[entry.mode] = entry.reason; });
+  var refused = [];
+  node.innerHTML = (config.permission_modes || []).map(function (name) {
+    var reason = runtime ? (name in fits ? fits[name] : "above this dashboard's ceiling") : null;
+    if (reason) refused.push({ mode: name, reason: reason });
+    return '<option value="' + esc(name) + '"' + (reason ? " disabled" : "") +
+      (reason ? ' title="' + esc(reason) + '"' : "") + ">" + esc(name + (reason ? " (not on this runtime)" : "")) +
+      "</option>";
+  }).join("");
+  var usable = Array.prototype.filter.call(node.options, function (o) { return !o.disabled; });
+  var keep = usable.filter(function (o) { return o.value === kept; })[0] ||
+    usable.filter(function (o) { return o.value === config.max_permission; })[0] || usable[usable.length - 1];
+  if (keep) node.value = keep.value;
+  return refused;
+}
+
+function runtimeNoteHtml(runtime, refused) {
+  var row = runtime.row;
+  var authenticated = row.login && row.login.state === "authenticated";
+  var head = (authenticated ? "ready: " : "") + row.name + " " + runtimeLoginWords(row) +
+    (row.version ? " · adapter " + row.version : "") + " · runs " +
+    (runtime.model ? runtime.model : "its default model");
+  var html = '<div class="stat-sub" data-model-state="' + (authenticated ? "ready" : "unconfirmed") +
+    '" data-runtime-note="' + esc(row.runtime_id) + '">' + esc(head) +
+    (authenticated ? "" : " — the start checks the login again") + "</div>";
+  if (row.note) html += '<div class="stat-sub">' + esc(row.note) + "</div>";
+  if (refused.length) {
+    html += '<div class="stat-sub" data-runtime-permissions>Not offered on ' + esc(row.name) + ": " +
+      refused.map(function (r) { return esc(r.mode) + " — " + esc(r.reason); }).join("; ") + "</div>";
+  }
+  return html;
+}
+
+function renderUnavailableRuntimes() {
+  var box = el("chat-new-runtime-unavailable");
+  if (!box) return;
+  var off = CHAT_RUNTIMES.rows.filter(function (row) { return !row.ready; });
+  var failed = CHAT_RUNTIMES.state === "failed";
+  if (!off.length && !failed) { box.innerHTML = ""; return; }
+  box.innerHTML = '<div class="stat-sub" data-runtimes-unavailable>' +
+    (failed ? "Runtimes could not be listed — " + esc(CHAT_RUNTIMES.error) + ". "
+            : "Not available to chat: " + off.map(function (row) {
+                return "<strong>" + esc(row.name) + "</strong> — " + esc(row.reason || runtimeShortState(row));
+              }).join("; ") + ". ") +
+    'See the <a href="#/runtimes">Runtimes</a> page.</div>';
 }
 
 /* Under the picker: what the selected model needs. A model with no credential disables
  * Start and names every way out; the server refuses it the same way regardless. */
 function showModelChoice(choices) {
-  var choice = selectedModelChoice(choices);
+  var runtime = selectedRuntimeChoice();
+  var choice = runtime ? null : selectedModelChoice(choices);
   var other = el("chat-new-model-other");
-  if (other) other.hidden = !!choice;
+  if (other) other.hidden = !!choice || !!runtime;
+  // An external harness runs its own agent: Garuda's agent profiles do not apply to it.
+  var agent = el("chat-new-agent");
+  if (agent && agent.parentNode) agent.parentNode.hidden = !!runtime;
+  var refused = renderPermissionOptions(runtime);
+  renderUnavailableRuntimes();
   var note = el("chat-new-model-note");
   var button = el("chat-new-start");
+  if (runtime) {
+    var permission = el("chat-new-permission");
+    var noMode = !!(permission && (!permission.value || permission.selectedOptions[0].disabled));
+    if (button) button.disabled = !runtime.row.ready || noMode;
+    if (note) note.innerHTML = runtimeNoteHtml(runtime, refused);
+    return;
+  }
   var blocked = !!(choice && !choice.ready);
   if (button) button.disabled = blocked;
   if (!note) return;
@@ -263,13 +414,20 @@ function startChat() {
   var config = STATE.config || {};
   var value = function (id) { var node = el(id); return node ? node.value : ""; };
   var choices = chatModelChoices(config);
-  var choice = selectedModelChoice(choices);
+  var runtime = selectedRuntimeChoice();
+  var choice = runtime ? null : selectedModelChoice(choices);
   var spec = {
     workspace: value("chat-new-workspace") === "" ? 0 : Number(value("chat-new-workspace")),
     agent: value("chat-new-agent") || config.default_agent || undefined,
     model: choice ? choice.value : (value("chat-new-model").trim() || undefined),
     permission_mode: value("chat-new-permission") || config.max_permission || undefined
   };
+  if (runtime) {
+    // The same request names the harness; the server checks it is installed, logged in,
+    // allowed and able to honour the permission before anything starts.
+    spec = { workspace: spec.workspace, runtime: runtime.row.runtime_id,
+             model: runtime.model || undefined, permission_mode: spec.permission_mode };
+  }
   button.disabled = true;
   var state = el("chat-new-state");
   if (state) state.textContent = "Opening a workspace and an environment…";
@@ -289,6 +447,17 @@ function startChat() {
         if (node) node.textContent = "";
         var box = el("chat-new-error");
         if (box) box.innerHTML = modelCredentialNotice(err.message, []);
+      } else if (/^(harness|role|workspace|config)\./.test(err.code || "")) {
+        // A runtime the server would not start (logged out since the list loaded, ...).
+        if (node) node.textContent = "";
+        var refusal = el("chat-new-error");
+        if (refusal) {
+          refusal.innerHTML = '<div class="notice err" data-runtime-refusal="' + esc(err.code) + '">' +
+            '<div class="notice-title">This runtime cannot start a chat now</div>' +
+            '<div class="notice-body">' + esc(err.code) + ": " + esc(err.message) + "</div>" +
+            '<div class="notice-body">See the <a href="#/runtimes">Runtimes</a> page. Nothing was started.</div></div>';
+        }
+        loadChatRuntimes(choices);
       } else if (node) {
         node.textContent = "Could not start the chat — " + err.code + ": " + err.message;
       }
@@ -812,6 +981,10 @@ function pollChat(chat) {
   return api("/api/chat/" + encodeURIComponent(chat.id), keep)
     .then(function (payload) {
       info = payload;
+      // A harness chat's messages are kept only by the open chat, not in the run's log.
+      if (info.runtime) {
+        return api("/api/chat/" + encodeURIComponent(chat.id) + "/transcript?offset=" + chat.offset, keep);
+      }
       return api("/api/runs/" + encodeURIComponent(info.session_id) +
                  "/tail?offset=" + chat.offset, keep);
     })
@@ -927,6 +1100,7 @@ function renderChatInfo() {
   var text = info.busy
     ? "working… turn " + info.turns
     : info.turns + (info.turns === 1 ? " turn" : " turns") + (chat.turnFailed ? " · the last turn failed" : "") + " · " +
+      (info.runtime ? info.agent + " / " + (info.model_id || "harness default") + " · " : "") +
       info.permission_mode + " · " + info.workspace;
   // Only on change: rewriting text nodes every tick clears a selection inside them.
   if (state && state.textContent !== text) state.textContent = text;
@@ -969,6 +1143,8 @@ function ingestChatEvent(chat, event) {
       appendChatRow(chat, "error", "The model call failed" + (why ? ": " + why : " (no reason was recorded)") +
                     ". Nothing was answered; the trace has the full record.", true);
     }
+  } else if (event.type === "chat_note" && payload.text) {
+    appendChatRow(chat, "system", payload.text);
   } else if (event.type === "environment_unavailable") {
     chat.turnFailed = "the workspace became unavailable";
     appendChatRow(chat, "error", "The workspace became unavailable" +

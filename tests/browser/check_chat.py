@@ -134,6 +134,110 @@ def check_model_picker(page):
         problems.append("the served default model was not ready (serve_chat sets a dummy key)")
 
 
+#: What GET /api/chat/runtimes answers in `check_runtime_picker`: one ready harness with
+#: models, one logged out, one not installed. CI has no harness CLIs, so the list is served
+#: here; the server side of every row is covered by tests/test_web_chat_runtimes.py.
+RUNTIMES = {"max_permission": "smart", "workspace_kind": "local", "runtimes": [
+    {"runtime_id": "claude", "name": "Claude Code", "version": "0.110.1", "installed": True,
+     "login": {"state": "authenticated", "words": "logged in", "checked_at": 1, "age_seconds": 120},
+     "ready": True, "code": None, "reason": None, "choosable": True, "note": None,
+     "models": ["sonnet", "opus", "haiku"],
+     "permission_modes": [{"mode": "readonly", "reason": "readonly on an external harness runs it "
+                                                         "in a Docker confinement image (no image)"},
+                          {"mode": "smart", "reason": None}]},
+    {"runtime_id": "codex", "name": "Codex", "version": "2.9.0", "installed": True,
+     "login": {"state": "logged_out", "words": "logged out"}, "ready": False,
+     "code": "harness.logged_out", "reason": "logged out: Run `codex login` with ChatGPT",
+     "choosable": True, "note": None, "models": [], "permission_modes": []},
+    {"runtime_id": "opencode", "name": "OpenCode", "version": None, "installed": False,
+     "login": {"state": "not_checked", "words": "login not checked yet"}, "ready": False,
+     "code": "harness.cli_missing", "reason": "not installed: executable not found",
+     "choosable": False, "note": None, "models": [], "permission_modes": []}]}
+
+
+def check_runtime_picker(page):
+    """The picker's Runtimes group: ready harnesses and their models are choosable, the rest
+    are shown disabled with the reason and a pointer to Runtimes; choosing one hides Agent,
+    offers only the permissions it can honour, says it is ready, and starts with `runtime`."""
+    import json
+
+    page.route("**/api/chat/runtimes", lambda route: route.fulfill(
+        status=200, content_type="application/json", body=json.dumps(RUNTIMES)))
+    page.evaluate("() => { CHAT_RUNTIMES = {state: 'idle', rows: [], error: null}; renderChatStart({}); }")
+    try:
+        page.wait_for_selector('#chat-new-runtimes option[data-runtime="claude"]', timeout=5_000, state="attached")
+    except PlaywrightTimeoutError:
+        problems.append("the Runtimes group never listed the served harnesses")
+        page.unroute("**/api/chat/runtimes")
+        return
+    groups = page.eval_on_selector_all("#chat-new-model-choice optgroup", "gs => gs.map(g => g.label)")
+    if groups != ["Garuda models", "Runtimes"]:
+        problems.append(f"the picker groups were {groups}")
+    options = page.eval_on_selector_all(
+        "#chat-new-runtimes option", "os => os.map(o => [o.textContent, o.disabled])")
+    print("runtime choices:", options)
+    labels = [text for text, _ in options]
+    for wanted in ("Claude Code — harness default (logged in)", "Claude Code — sonnet (logged in)",
+                   "Claude Code — opus (logged in)", "Claude Code — haiku (logged in)"):
+        if wanted not in labels:
+            problems.append(f"the Runtimes group did not offer {wanted!r}: {labels}")
+    disabled = {text for text, off in options if off}
+    if "Codex — logged out (see Runtimes)" not in disabled or \
+            "OpenCode — not installed (see Runtimes)" not in disabled:
+        problems.append(f"unready harnesses were not shown disabled with a reason: {options}")
+    other = page.eval_on_selector_all("#chat-new-model-choice option[value=other]", "os => os.length")
+    if other != 1:
+        problems.append("Other model (type a provider/model) is gone from the picker")
+    unavailable = page.text_content("#chat-new-runtime-unavailable") or ""
+    if "Codex" not in unavailable or "codex login" not in unavailable or \
+            not page.query_selector('#chat-new-runtime-unavailable a[href="#/runtimes"]'):
+        problems.append(f"the unavailable harnesses did not say why or link Runtimes: {unavailable!r}")
+
+    value = page.eval_on_selector('#chat-new-runtimes option[data-runtime="claude"]:nth-child(2)', "o => o.value")
+    page.select_option("#chat-new-model-choice", value)
+    note = page.text_content("#chat-new-model-note") or ""
+    if "ready: Claude Code logged in" not in note or "runs sonnet" not in note:
+        problems.append(f"the readiness line did not describe the runtime: {note!r}")
+    if "OPENROUTER_API_KEY" in note or "API_KEY" in note:
+        problems.append(f"the readiness line still described a native model: {note!r}")
+    if page.is_visible("#chat-new-agent"):
+        problems.append("Agent stayed visible for an external harness")
+    modes = page.eval_on_selector_all("#chat-new-permission option", "os => os.map(o => [o.value, o.disabled])")
+    if dict(modes).get("readonly") is not True or dict(modes).get("smart") is not False:
+        problems.append(f"permissions were not limited to what the harness honours: {modes}")
+    if page.is_disabled("#chat-new-start"):
+        problems.append("Start chat was disabled for a ready harness")
+    page.screenshot(path=f"{SHOTS}/chat-runtime-picker.png", full_page=True)
+
+    sent = []
+    expected_http_errors["on"] = True
+
+    def refuse(route):
+        sent.append(route.request.post_data_json)
+        route.fulfill(status=400, content_type="application/json", body=json.dumps({"error": {
+            "code": "harness.logged_out",
+            "message": "runtime claude is not logged in. Run `claude auth login`"}}))
+
+    page.route("**/api/chat", lambda route: refuse(route) if route.request.method == "POST"
+               else route.continue_())
+    page.click("#chat-new-start")
+    try:
+        page.wait_for_selector('#chat-new-error [data-runtime-refusal="harness.logged_out"]', timeout=5_000)
+    except PlaywrightTimeoutError:
+        problems.append("a harness refusal was not shown on the Chat page")
+    if sent and (sent[0].get("runtime") != "claude" or sent[0].get("model") != "sonnet"
+                 or "agent" in sent[0] or sent[0].get("permission_mode") != "smart"):
+        problems.append(f"the start did not name the runtime and its model: {sent}")
+    page.screenshot(path=f"{SHOTS}/chat-runtime-refused.png", full_page=True)
+    page.unroute("**/api/chat")
+    page.unroute("**/api/chat/runtimes")
+    expected_http_errors["on"] = False
+    page.select_option("#chat-new-model-choice", "0")
+    if not page.is_visible("#chat-new-agent"):
+        problems.append("Agent did not come back for a Garuda model")
+    page.evaluate("() => { CHAT_RUNTIMES = {state: 'idle', rows: [], error: null}; renderChatStart({}); }")
+
+
 def open_dashboard(browser, width=1400, height=1000):
     page = throttle(browser.new_page(viewport={"width": width, "height": height}))
     collect(page)
@@ -234,6 +338,7 @@ with sync_playwright() as p:
     if page.query_selector("#chat-new-form"):
         page.screenshot(path=f"{SHOTS}/chat-start.png", full_page=True)
         check_model_picker(page)
+        check_runtime_picker(page)
         page.click("#chat-new-start")
     else:
         problems.append("the Chat page offered no explicit New chat start")

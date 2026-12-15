@@ -916,11 +916,17 @@ def _start_chat(request: Request, ctx: DashboardContext, _match) -> Response:
     refusal = _live(ctx)
     if refusal is not None:
         return refusal
+    from garuda.interfaces.web.chat_runtimes import RuntimeNotReady
+
     try:
         spec = live_module.ChatSpec.parse(request.json_body())
         payload = live_module.call_on_loop(ctx.loop, ctx.live.start_chat(spec))
     except live_module.ModelCredentialMissing as exc:
         return error(CODE_MODEL_CREDENTIAL_MISSING, str(exc), status=400)
+    except RuntimeNotReady as exc:
+        # The CLI's own typed code (harness.logged_out, harness.cli_missing, ...): refused
+        # before any session, lease or harness process exists.
+        return error(exc.code, exc.message, status=400)
     except live_module.SpecError as exc:
         return invalid(str(exc))
     except live_module.WorkspaceBusy as exc:
@@ -936,6 +942,40 @@ def _chats(request: Request, ctx: DashboardContext, _match) -> Response:
     if refusal is not None:
         return refusal
     return ok(live_module.call_on_loop(ctx.loop, ctx.live.list_chats()))
+
+
+@route("GET", r"/api/chat/runtimes")
+def _chat_runtimes(request: Request, ctx: DashboardContext, _match) -> Response:
+    """The Runtimes group of the Chat page's model picker: each external harness with its
+    readiness (installed, logged in), its models and the permissions it can honour. Reads
+    the shared discovery and the recorded login checks; runs no login check and no prompt.
+    Registered before ``/api/chat/<id>``, which would otherwise take ``runtimes`` as an id."""
+    refusal = _live(ctx)
+    if refusal is not None:
+        return refusal
+    from garuda.interfaces.web.chat_runtimes import runtime_options
+
+    return ok(runtime_options(ctx))
+
+
+@route("GET", r"/api/chat/(?P<chat_id>[A-Za-z0-9]+)/transcript")
+def _chat_transcript(request: Request, ctx: DashboardContext, match) -> Response:
+    """A harness chat's transcript, in the tail shape (``events``, ``offset``,
+    ``truncated``): Garuda keeps an external harness's messages only for the open chat."""
+    refusal = _live(ctx)
+    if refusal is not None:
+        return refusal
+    offset = request.int_param("offset", 0)
+    if offset is None or offset < 0:
+        return invalid("`offset` must be a non-negative integer.")
+    payload = live_module.call_on_loop(ctx.loop, _transcript(ctx, match["chat_id"], offset))
+    if payload is None:
+        return not_found(f"No harness chat {match['chat_id']!r}.")
+    return ok(payload)
+
+
+async def _transcript(ctx: DashboardContext, chat_id: str, offset: int):
+    return ctx.live.chat_transcript(chat_id, offset)
 
 
 @route("GET", r"/api/chat/(?P<chat_id>[A-Za-z0-9]+)")

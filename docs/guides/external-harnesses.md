@@ -501,8 +501,10 @@ export never launch a harness or query its login/quota state.
 ## Dashboard, SDK, and service surfaces
 
 - **Dashboard:** the Runtimes board lists and inspects catalog entries, previews
-  and prepares handoffs, shows workspace deltas, and runs recovery. Dashboard
-  chat still starts the native loop.
+  and prepares handoffs, shows workspace deltas, and runs recovery. A
+  dashboard chat runs on the native loop or, picked under **Runtimes** in the
+  Chat page's model list, on a ready harness through the `garuda run --runtime <harness>`
+  path ([Chat on a runtime](web-dashboard.md#chat-on-a-runtime)).
 - **SDK:** `SoftwareAgent(runtime="codex")` runs one ACP turn in a fresh
   harness session and returns an `AgentResult`; `run(resume=...)`,
   `resume_all_projects=` and `events=` are native-only and raise

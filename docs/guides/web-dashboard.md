@@ -959,10 +959,11 @@ adapter reported (see [Sessions](../harness/sessions.md#external-harness-session
 `#/chat` starts nothing on its own. It resumes the chat this tab was using (or
 the newest open one), and otherwise shows **New chat** with the workspace,
 agent, model and permission choices the server accepts. A chat runs Garuda's
-own model loop, so the model suggestions leave out what this machine ran that
-such a loop cannot call (`flow`, `acp:claude/haiku` and other external agents),
-and a chat asked for one is refused with the reason; run an external agent as a
-role from **Starters** or **Flows**.
+own model loop or, picked under **Runtimes**, an external harness (see
+[Chat on a runtime](#chat-on-a-runtime)). The typed-model suggestions leave out
+what this machine ran that Garuda's loop cannot call (`flow`, `acp:claude/haiku`
+and other external agents), and a typed `acp:` name is refused with the reason:
+pick the harness under **Runtimes** instead.
 
 The **Model** picker lists the default (what a chat that names no model
 resolves to, including your `model_bindings` default) and every alias in your
@@ -984,6 +985,57 @@ its session record and the Sessions pages, is the one its turns call: for
 no longer open on the server (ended, reclaimed after sitting unwatched, or the
 dashboard restarted), the page says so instead of opening a new one; its
 transcript stays in Runs.
+
+### Chat on a runtime
+
+Under **Runtimes**, the **Model** picker lists every external harness this
+machine has configured (Claude Code, Codex, OpenCode, ...), read from what the
+dashboard already holds: installed and its version from the same discovery the
+Runtimes page shows, and logged in from the recorded login check every page
+shows. The picker runs no login check and reads no credential file. A ready
+harness offers **harness default** and, when Garuda has proved it can select a
+model on that adapter version, each model id it knows for the harness: your user
+`garuda.yaml`'s `allowed_models` and role models, and the models the agent
+itself offered on its latest recorded sessions (filtered by `allowed_models`).
+A harness that is logged out, not installed, disabled in `settings.yaml`, or
+not usable on this dashboard (one started with `--web-workspace-kind docker` or
+`sandbox`: an external harness runs on the host) appears disabled, and a line
+under the picker says why, with a link to the **Runtimes** page. A login check
+that could not tell (not checked yet, failed, timed out) does not disable a
+harness: the start checks it again.
+
+Picking a runtime hides **Agent** (the harness runs its own agent), limits
+**Permission** to what the harness can honour under the dashboard's ceiling
+(`readonly` needs a confinement image for the harness in your user
+`garuda.yaml`; a harness whose modes all decide for themselves what to ask, such
+as OpenCode, needs `auto`), and the line under the form reads, for example,
+`ready: Claude Code logged in (checked 2m ago) · adapter 0.110.1 · runs sonnet`.
+
+The server never trusts the picker. `POST /api/chat` with `runtime` (and
+`model`, the harness's model id) repeats every gate before anything exists and
+refuses with the CLI's typed codes: `harness.unknown`, `harness.disabled`,
+`harness.cli_missing`, `harness.logged_out` (a fresh login check, as background
+admission runs), `role.model_not_allowed`, `role.options_unproven` (a model on
+an adapter version where selecting one is not proved),
+`workspace.readonly_unenforced` (readonly with no confinement image) and
+`role.workspace_unsupported`. The workspace index, the permission ceiling and
+the workspace-kind floor apply exactly as to any chat; `agent` and `mode` are
+refused with `runtime`.
+
+The chat itself runs the path `garuda run --runtime <harness>` takes
+(`run_acp_task`): the first message takes the workspace lease, starts the
+harness, applies the model and the harness mode for the chat's permission, and
+checks the mode the agent reports before the prompt; later messages go to the
+same harness session; every ask the harness makes waits for **Allow** or
+**Deny** on the Chat page, through the same approval broker as a native chat's
+(a `readonly` chat runs confined and denies every ask). **End chat** (or the
+idle reaper) finishes the run: the harness is closed, the session settles with
+its workspace delta and the lease is released. **Stop** cancels the turn, which
+ends the harness session (a harness turn cannot be cancelled on its own); the
+chat stays open and its next message starts a new harness session. Garuda
+records an external harness's trail, not its messages, so the replies are kept
+only by the open chat (`GET /api/chat/<id>/transcript`); the session in **Runs**
+has the run's record.
 
 - A typed message is kept per chat while you visit other pages.
 - A model reply with no text, such as one that only calls tools (a local model
@@ -1145,7 +1197,8 @@ To change anything, edit your `garuda.yaml` or run `garuda init`.
 ## Runtimes
 
 The Runtimes board works with the trusted runtime catalog and saved sessions.
-Dashboard chat stays native; the board adds:
+A dashboard chat can run on a ready harness from the Chat page's **Runtimes**
+group (see [Chat on a runtime](#chat-on-a-runtime)); the board adds:
 
 - runtime health, login state (the recorded login check and its age, the
   same reading Providers and Setup show; opening the board never runs it, and
@@ -1258,7 +1311,9 @@ Providers page discards it.
 | `GET /api/runs/<id>/diff` | Session workspace delta |
 | `GET`, `POST /api/runs/<id>/recover` | Classify and run recovery |
 | `GET /api/health`, `GET /api/config`, `GET /api/agents` | Version, mode and capabilities; what the chat form may offer (`native_models`: the default and each configured alias with its credential state; models this machine ran, modes, agents, allowlisted workspaces by index, permission modes up to the ceiling, `workspace_kind` and the `workspace_kinds` a request may ask for); agent list |
-| `POST /api/chat`, `GET /api/chat`, `GET`, `DELETE /api/chat/<id>` | Open (`400 model_credential_missing` when the model has no usable credential, before anything opens), list, read (also the chat's heartbeat) and close a chat (write) |
+| `POST /api/chat`, `GET /api/chat`, `GET`, `DELETE /api/chat/<id>` | Open (`400 model_credential_missing` when the model has no usable credential, before anything opens; with `runtime`, a chat on an external harness, refused with `harness.*`/`role.*` codes when it is not ready), list, read (also the chat's heartbeat) and close a chat (write) |
+| `GET /api/chat/runtimes` | The picker's **Runtimes** group: each external harness with its readiness, models and the permissions it can honour (write mode; runs no login check) |
+| `GET /api/chat/<id>/transcript` | A harness chat's transcript in the tail shape (`?offset=`); kept only while the chat is open (write) |
 | `POST /api/chat/<id>/turn`, `POST /api/chat/<id>/stop` | Send one turn (`{"task": "…"}`; `409 turn_in_flight` while one runs), or stop the turn in flight without ending the chat (write) |
 | `GET`, `POST /api/chat/<id>/sources` | List, or add, a chat's grounding files and URLs (write) |
 | `GET /api/approvals`, `POST /api/approvals/<ask>` | A chat's pending asks (polling them is the heartbeat), and answer one with `approved`, `owner` and `digest` (write) |
