@@ -380,6 +380,17 @@ def suite(workdir: Path, shots: Path, *, owned_starts: bool) -> list[str]:
         port = dashboard(sessions, "web-dc.log", extra_env=env)
         return run_check("check_data_correctness.py", port, shots, env)
 
+    # --- the Runs page's charts: hover, keyboard, click, filters, resize --------
+    def runs_charts():
+        root = workdir / "charts"
+        root.mkdir()
+        manifest = root / "manifest.json"
+        env = {"GARUDA_GLOBAL_SETTINGS": str(root / "settings.yaml"),
+               "GARUDA_CHECK_CHARTS_MANIFEST": str(manifest)}
+        seed(str(HERE / "seed_runs_charts.py"), str(root / "sessions"), str(manifest), env=env)
+        port = dashboard(root / "sessions", "web-charts.log", extra_env=env)
+        return run_check("check_runs_charts.py", port, shots, env)
+
     # --- app shell and the Runs list: write mode, more sessions than one list window --
     def shell():
         root = workdir / "shell"
@@ -507,6 +518,7 @@ def suite(workdir: Path, shots: Path, *, owned_starts: bool) -> list[str]:
         ("check_overview.py", overview),
         ("check_data_correctness.py", data_correctness),
         ("check_runs_list.py + check_shell.py", shell),
+        ("check_runs_charts.py", runs_charts),
         ("check_scenarios.py", starters),
         ("check_flows.py", flows),
         ("check_resume.py", resume),
