@@ -305,7 +305,10 @@ function newChatState(chatId, known) {
     answering: Object.create(null), graceSeconds: null, timeoutSeconds: null,
     sources: [], pending: [], lastEvent: null, childOpen: Object.create(null),
     sending: false, stopping: false, ending: false, fetchingUrl: false,
-    uploads: Promise.resolve(), failures: 0, offline: null, mounted: false, turnFailed: null
+    uploads: Promise.resolve(), failures: 0, offline: null, mounted: false, turnFailed: null,
+    // Turns, numbered by the user's messages: which ones the user expanded, and which
+    // are known to be over (see chatTurnRunning).
+    turnCount: 0, turnOpen: Object.create(null), turnDone: Object.create(null)
   };
 }
 
@@ -388,7 +391,7 @@ function chatShellHtml(chatId) {
     "</div></div>" +
     '<div class="card"><form id="chat-form" class="composer">' +
     '<textarea id="chat-task" rows="3" ' +
-    'placeholder="Ask something. ⌘/Ctrl+Enter sends."></textarea>' +
+    'placeholder="Ask something. Enter sends, Shift+Enter for a new line."></textarea>' +
     '<div class="composer-row">' +
     '<button type="submit" class="btn btn-primary" id="chat-send">Send</button>' +
     '<span class="stat-sub" id="chat-state"></span></div></form></div>'
@@ -613,6 +616,10 @@ function wireChat() {
     if (STATE.chat && target.classList.contains("chat-child-preview") && target.isConnected) {
       STATE.chat.childOpen[target.dataset.source] = target.open;
     }
+    // A turn's activity row: kept per turn for as long as the page has this chat open.
+    if (STATE.chat && target.classList.contains("chat-activity")) {
+      STATE.chat.turnOpen[target.dataset.turn] = target.open;
+    }
   }, true);
   el("chat-form").addEventListener("submit", function (event) {
     event.preventDefault();
@@ -630,12 +637,14 @@ function wireChat() {
     chatPollNow();
   });
   var box = el("chat-task");
-  // Cmd/Ctrl+Enter sends, since Enter has to stay newline in a multi-line box.
+  // Enter sends (Cmd/Ctrl+Enter too); Shift+Enter is a new line. Enter that commits an IME
+  // composition (Japanese, Chinese, …) is the input method's, not a send. An empty box and a
+  // send already in flight are refused by sendChatTurn itself.
   box.addEventListener("keydown", function (event) {
-    if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
-      event.preventDefault();
-      sendChatTurn();
-    }
+    if (event.key !== "Enter" || event.shiftKey || event.altKey) return;
+    if (event.isComposing || event.keyCode === 229) return;
+    event.preventDefault();
+    sendChatTurn();
   });
   // Kept per chat, so leaving for another page and coming back does not lose what was typed.
   box.addEventListener("input", function () {
@@ -832,6 +841,7 @@ function pollChat(chat) {
       chat.settled = approvals.settled || [];
       if (tail.truncated) {
         chat.offset = 0; chat.rows = []; chat.renderedSeq = 0;
+        chat.turnCount = 0; chat.turnDone = Object.create(null);
         chat.usedSettled = Object.create(null);
         var rows = el("chat-rows");
         if (rows) rows.innerHTML = "";
@@ -956,7 +966,7 @@ function ingestChatEvent(chat, event) {
   } else if (event.type === "permission_ask" && payload.approved === false) {
     appendChatRow(chat, "denied", (payload.name || "a tool") + " — " + denialText(chat, payload));
   } else if (event.type === "user_message" && payload.content) {
-    if (!payload.subagent) chat.turnFailed = null;
+    if (!payload.subagent) { chat.turnFailed = null; chat.turnCount += 1; }
     appendChatRow(chat, payload.subagent ? "subagent" : "you", payload.content);
   } else if (event.type === "model_call_failed" && payload.accounting !== "auxiliary") {
     // The turn's own model call raised: without this row a failed turn showed nothing at all.
@@ -1025,14 +1035,15 @@ function appendChatRow(chat, kind, text, isError, toolName) {
   chat.seq += 1;
   chat.rows.push({
     seq: chat.seq, kind: kind, text: String(text), error: !!isError,
-    family: toolName ? toolFamily(toolName) : null
+    family: toolName ? toolFamily(toolName) : null, turn: chat.turnCount
   });
 }
 
 function chatRowHtml(row) {
   var text = fmt.truncate(row.text, 4000);
   return (
-    '<div class="chat-row chat-' + row.kind + (row.family ? " f-" + row.family : "") + '">' +
+    '<div class="chat-row chat-' + row.kind + (row.family ? " f-" + row.family : "") +
+    '" data-seq="' + row.seq + '">' +
     '<span class="chat-who">' + esc(row.kind) + "</span>" +
     "<pre" + (row.error ? ' class="out-err"' : "") + ">" +
     // The agent's prose names files and symbols in backticks: escaped first, then each
@@ -1062,11 +1073,12 @@ function renderChatLog() {
 
   var fresh = chat.rows.filter(function (row) { return row.seq > chat.renderedSeq; });
   if (fresh.length) {
-    rowsNode.insertAdjacentHTML("beforeend", fresh.map(chatRowHtml).join(""));
+    fresh.forEach(function (row) { placeChatRow(chat, rowsNode, row); });
     chat.renderedSeq = fresh[fresh.length - 1].seq;
     changed = true;
   }
-  while (rowsNode.childElementCount > CHAT_MAX_ROWS) rowsNode.removeChild(rowsNode.firstElementChild);
+  trimChatRows(rowsNode);
+  if (updateChatTurns(chat, rowsNode)) changed = true;
 
   var preview = chat.info && chat.info.preview;
   if (preview && preview.after !== chat.lastEvent) preview = null;
@@ -1096,6 +1108,139 @@ function renderChatLog() {
   // An empty log collapses to a hairline, which reads as a broken pane. Say what it is.
   if (empty) empty.hidden = !!(chat.rows.length || liveHtml);
   if (changed && atBottom) node.scrollTop = node.scrollHeight;
+}
+
+/* --- turns: the reply shown, the work folded ------------------------------
+ * Each user message starts a turn: <section class="chat-turn"> holding the YOU row, one
+ * <details class="chat-activity"> with every other row of the turn (thinking, tool calls,
+ * results, notes) behind a one-line summary, and .chat-turn-final with the turn's answer.
+ * Rows are still appended once and never redrawn; the one row that is the answer is *moved*
+ * out of the folded part (and back, in order, should that change), so expanding shows the
+ * turn exactly as it ran, and the DOM holds every row once. */
+
+function chatTurnNode(rowsNode, turn) {
+  var node = rowsNode.querySelector('.chat-turn[data-turn="' + turn + '"]');
+  if (node) return node;
+  rowsNode.insertAdjacentHTML("beforeend",
+    '<section class="chat-turn" data-turn="' + turn + '">' +
+    '<details class="chat-activity" data-turn="' + turn + '" hidden>' +
+    '<summary class="chat-activity-sum"><span class="chat-who">activity</span>' +
+    '<span class="chat-activity-text"></span></summary>' +
+    '<div class="chat-activity-rows chat-rows"></div></details>' +
+    '<div class="chat-turn-final chat-rows"></div></section>');
+  node = rowsNode.lastElementChild;
+  var chat = STATE.chat;
+  if (chat && chat.turnOpen[turn]) node.querySelector(".chat-activity").open = true;
+  return node;
+}
+
+function placeChatRow(chat, rowsNode, row) {
+  var section = chatTurnNode(rowsNode, row.turn);
+  if (row.kind === "you") {
+    section.insertAdjacentHTML("afterbegin", chatRowHtml(row));
+  } else {
+    section.querySelector(".chat-activity-rows").insertAdjacentHTML("beforeend", chatRowHtml(row));
+  }
+}
+
+function trimChatRows(rowsNode) {
+  var all = rowsNode.querySelectorAll(".chat-row");
+  for (var i = 0; i < all.length - CHAT_MAX_ROWS; i++) all[i].parentNode.removeChild(all[i]);
+  Array.prototype.slice.call(rowsNode.children).forEach(function (section) {
+    if (!section.querySelector(".chat-row") && section !== rowsNode.lastElementChild) {
+      rowsNode.removeChild(section);
+    }
+  });
+}
+
+/* Whether a turn is still running. Only the newest turn can be, and only while the server
+ * says the chat is busy. Once the newest turn has been seen idle it stays over: between a
+ * Send and the arrival of its YOU row the chat is busy again, and the previous turn must not
+ * fold its answer away for that moment. */
+function chatTurnRunning(chat, turn) {
+  if (turn !== chat.turnCount || chat.turnDone[turn]) return false;
+  if (!chat.info) return false;
+  if (!chat.info.busy) { chat.turnDone[turn] = true; return false; }
+  return true;
+}
+
+/* The row a finished turn shows unfolded: its answer (the last AGENT row, when nothing but
+ * notes came after it), else the error that ended it, else the last thing it did. */
+function chatTurnAnswer(rows) {
+  var relevant = rows.filter(function (row) { return row.kind !== "you" && row.kind !== "system"; });
+  var last = relevant[relevant.length - 1];
+  if (last && (last.kind === "agent" || last.kind === "error")) return last;
+  var errors = relevant.filter(function (row) { return row.kind === "error"; });
+  if (errors.length) return errors[errors.length - 1];
+  if (last) return last;
+  var notes = rows.filter(function (row) { return row.kind === "system"; });
+  return notes.length ? notes[notes.length - 1] : null;
+}
+
+function chatPlural(count, one, many) {
+  return count + " " + (count === 1 ? one : many);
+}
+
+function chatActivitySummary(rows, running) {
+  var count = function (kind) { return rows.filter(function (row) { return row.kind === kind; }).length; };
+  var parts = [];
+  var thoughts = count("thinking");
+  if (thoughts) parts.push(thoughts === 1 ? "Thought" : "Thought ×" + thoughts);
+  if (count("agent")) parts.push(chatPlural(count("agent"), "message", "messages"));
+  if (count("tool")) parts.push(chatPlural(count("tool"), "tool call", "tool calls"));
+  var results = count("result");
+  if (results) {
+    var failed = rows.filter(function (row) { return row.kind === "result" && row.error; }).length;
+    parts.push(chatPlural(results, "result", "results") + (failed ? " (" + failed + " failed)" : ""));
+  }
+  if (count("denied")) parts.push(count("denied") + " denied");
+  if (count("subagent")) parts.push(chatPlural(count("subagent"), "subagent message", "subagent messages"));
+  if (count("error")) parts.push(chatPlural(count("error"), "error", "errors"));
+  if (count("system")) parts.push(chatPlural(count("system"), "note", "notes"));
+  if (running) parts.unshift("working…");
+  return parts.join(" · ");
+}
+
+/* Bring every turn's fold up to date. Writes only what differs, so an unchanged turn is not
+ * touched by a poll (a selection inside it survives). True when anything moved. */
+function updateChatTurns(chat, rowsNode) {
+  var byTurn = {};
+  chat.rows.forEach(function (row) { (byTurn[row.turn] = byTurn[row.turn] || []).push(row); });
+  var changed = false;
+  Array.prototype.forEach.call(rowsNode.children, function (section) {
+    var turn = Number(section.getAttribute("data-turn"));
+    var rows = byTurn[turn] || [];
+    var running = chatTurnRunning(chat, turn);
+    var answer = running ? null : chatTurnAnswer(rows);
+    var activity = section.querySelector(".chat-activity");
+    var list = activity.querySelector(".chat-activity-rows");
+    var final = section.querySelector(".chat-turn-final");
+    var shown = final.firstElementChild;
+    var want = answer ? String(answer.seq) : null;
+    if ((shown ? shown.getAttribute("data-seq") : null) !== want) {
+      if (shown) {
+        // Back into the fold where it ran, so the expanded turn stays in order.
+        var seq = Number(shown.getAttribute("data-seq"));
+        var after = Array.prototype.find.call(list.children, function (child) {
+          return Number(child.getAttribute("data-seq")) > seq;
+        });
+        list.insertBefore(shown, after || null);
+      }
+      var node = want ? list.querySelector('[data-seq="' + want + '"]') : null;
+      if (node) final.appendChild(node);
+      changed = true;
+    }
+    var folded = rows.filter(function (row) {
+      return row.kind !== "you" && (!answer || row.seq !== answer.seq);
+    });
+    var hide = !folded.length && !running;
+    if (activity.hidden !== hide) { activity.hidden = hide; changed = true; }
+    var text = chatActivitySummary(folded, running);
+    var label = activity.querySelector(".chat-activity-text");
+    if (label.textContent !== text) label.textContent = text;
+    if (activity.classList.contains("working") !== running) activity.classList.toggle("working", running);
+  });
+  return changed;
 }
 
 /* --- approvals ------------------------------------------------------------ */

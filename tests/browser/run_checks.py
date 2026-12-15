@@ -454,6 +454,19 @@ def suite(workdir: Path, shots: Path, *, owned_starts: bool) -> list[str]:
         bases["chat"] = f"http://127.0.0.1:{port}/"
         return run_check("check_chat.py", port, shots)
 
+    # --- chat turns and the composer: their own chat dashboard, same scripted model ----
+    def chat_turns():
+        root = workdir / "chat-turns"
+        (root / "sessions").mkdir(parents=True)
+        (root / "workspace" / "build").mkdir(parents=True)
+        (root / "workspace" / "build" / "out.o").write_text("x\n")
+        port = ports.take()
+        processes.append(start_server(
+            [sys.executable, str(HERE / "serve_chat.py"), str(port), str(root / "sessions"),
+             str(root / "workspace"), TOKEN], port, workdir / "web-chat-turns.log",
+            what="chat turns dashboard"))
+        return run_check("check_chat_turns.py", port, shots)
+
     # --- one damaged session: every list still renders and says so ------------
     def unreadable():
         sessions = workdir / "unreadable-sessions"
@@ -502,6 +515,7 @@ def suite(workdir: Path, shots: Path, *, owned_starts: bool) -> list[str]:
         *([("owned starts", lambda: run_owned_starts(workdir, shots, ports.take()))]
           if owned_starts else []),
         ("check_chat.py", chat),
+        ("check_chat_turns.py", chat_turns),
         # last: its snapshot walk also covers the Flows, empty-store and chat dashboards
         ("check_design.py", design),
     ]

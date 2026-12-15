@@ -572,7 +572,13 @@ class DefaultAgent:
 
         if not response.tool_calls:
             state.final_message = response.content or ""
-            if not state.config.enable_verifier and state.config.output_schema is None:
+            # In an interactive chat a reply with text is the turn's answer: the user,
+            # not a nudge, decides what comes next. An empty response is no reply and
+            # still gets the nudge below.
+            chat_reply = state.config.reply_ends_turn and bool(state.final_message.strip())
+            if chat_reply or (
+                not state.config.enable_verifier and state.config.output_schema is None
+            ):
                 if await self._advise(state, "candidate-ready", [state.final_message], turn):
                     return None
                 if state.emit_session_events:
