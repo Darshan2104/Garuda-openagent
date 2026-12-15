@@ -251,8 +251,10 @@ async def test_conversations_checkpoint_history_and_keep_the_real_last_outcome(r
         def __init__(self):
             script = [done("The first conversation turn remembered blue.")]
             if ending in {"success", "failure"}:
+                # A failed turn answers nothing: an empty response is nudged and the one-turn
+                # budget runs out. (A reply with text would end a dashboard chat's turn.)
                 script.append(done("The second turn completed with the saved context.") if ending == "success"
-                              else ModelResponse(content="unfinished", tool_calls=[]))
+                              else ModelResponse(content="", tool_calls=[]))
             super().__init__(script)
             self.entered = asyncio.Event()
 

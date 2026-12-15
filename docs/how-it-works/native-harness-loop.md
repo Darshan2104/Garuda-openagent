@@ -99,7 +99,7 @@ A run ends successfully in one of two ways.
 
 If the gate accepts, every open tool call in that response is closed and a `session_end` event is written with `"success": true`. If it rejects, the feedback becomes the tool result and the loop continues. Repeated rejections add a note asking the model to address the feedback rather than resubmit.
 
-**Through a plain answer, only without a gate.** If the model answers without any tool call and the structural gate (`enable_verifier`) is off and no output schema is set, that answer ends the run. With the gate on, which is the default in every mode, a tool-free answer instead gets a nudge to keep working or call `task_complete`. After 3 such answers in a row the note becomes specific; after `no_tool_stop_after` (5) the run winds down with reason `no_tool_calls`.
+**Through a plain answer, only without a gate.** If the model answers without any tool call and the structural gate (`enable_verifier`) is off and no output schema is set, that answer ends the run. With the gate on, which is the default in every mode, a tool-free answer instead gets a nudge to keep working or call `task_complete`. After 3 such answers in a row the note becomes specific; after `no_tool_stop_after` (5) the run winds down with reason `no_tool_calls`. In an interactive chat (the dashboard's **Chat** and `garuda chat`) a tool-free answer with text is instead the turn's reply: the turn ends there, recorded as a normal successful turn, with no nudge, and waits for your next message (an empty response still gets the nudge). Unattended runs (`garuda run`, flows, starters, evals) are unchanged.
 
 ## 6. Budgets and the wind-down
 

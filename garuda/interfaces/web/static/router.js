@@ -307,7 +307,7 @@ function refreshInboxBadge() {
 
 /* --- keyboard shortcuts ------------------------------------------------------
  * Single keys, never while typing in a field and never with a modifier, so they cannot
- * collide with the chat composer's Cmd/Ctrl+Enter or with browser shortcuts. */
+ * collide with the chat composer (Enter sends) or with browser shortcuts. */
 
 function isTypingTarget(node) {
   if (!node) return false;

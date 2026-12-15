@@ -25,6 +25,8 @@ from garuda.types import ToolCall
 
 #: `smart` mode asks about this rather than allowing it, which is the whole point.
 ASK_COMMAND = "rm -rf build/"
+#: What a model says to "hi": no tool call, nothing left to do.
+PLAIN_REPLY = "Hello! How can I help you today?"
 
 
 class ArmedAskModel(ScriptModel):
@@ -55,14 +57,27 @@ class ArmedAskModel(ScriptModel):
         self._calls = 0
         self._delegating = False
         self._markup_step = 0
+        self._plain = False
+        self._failing = False
 
     def arm(self, task="") -> None:
         self._armed = True
         self._delegating = "delegate-child-preview" in task
         self._markup_step = 1 if "markup-check" in task else 0
+        self._plain = "plain-reply" in task
+        self._failing = "fail-check" in task
 
     async def complete(self, messages, tools=None, temperature=None, max_tokens=None):
         self._calls += 1
+        if self._plain:
+            # A greeting and nothing else: in a chat that is the turn's answer. Nudged on,
+            # the next call would be the cleanup reply below, which the checks would see.
+            self._plain = self._armed = False
+            return ModelResponse(content=PLAIN_REPLY, tool_calls=[])
+        if self._failing:
+            # Every call of this turn fails, the loop's non-streaming fallback included.
+            self._armed = False
+            raise RuntimeError("scripted provider outage")
         if self._markup_step:
             return self._markup_reply()
         if self._delegating:
@@ -213,6 +228,9 @@ async def main() -> None:
         chat = ctx.live.chats.get(chat_id)
         if chat is not None and hasattr(chat.session.model, "arm"):
             chat.session.model.arm(task)
+            # A plain-reply turn runs with the completion gate on, as a real chat does: that
+            # gate is what used to answer a reply with "call task_complete" and keep going.
+            chat.session.config.enable_verifier = "plain-reply" in task
         return await original_turn(chat_id, task)
 
     ctx.live.chat_turn = armed_turn

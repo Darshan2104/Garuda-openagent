@@ -159,6 +159,15 @@ def wait_for_card(page, timeout=10_000):
         return None
 
 
+def log_contains(page, needle, timeout=15_000):
+    """The transcript holds ``needle``, folded or not: a turn's tool calls, results and denials
+    sit in its collapsed activity row, which ``innerText`` (what a reader sees) leaves out."""
+    return settle(page, """needle => {
+        const node = document.querySelector('#chat-log');
+        return !!node && node.textContent.includes(needle);
+    }""", needle, timeout)
+
+
 def wait_until_idle(page, timeout=20_000):
     page.wait_for_function("() => STATE.chat && STATE.chat.info && !STATE.chat.info.busy",
                            timeout=timeout)
@@ -413,7 +422,7 @@ with sync_playwright() as p:
     print("approval POSTs from one long press:", len(approval_posts))
     if len(approval_posts) != 1:
         problems.append(f"a 1.5s press on Approve sent {len(approval_posts)} answers, expected 1")
-    log = page.inner_text("#chat-log")
+    log = page.text_content("#chat-log")
     print("\nafter approving, log rows:", len(page.query_selector_all(".chat-row")))
     # The turn carried the grounding preamble, so the transcript's own `you` row shows it —
     # which is the check that the announcement reached the model rather than just the UI.
@@ -479,14 +488,14 @@ with sync_playwright() as p:
         }""")
         approval_posts.clear()
         page.dblclick("[data-deny]")
-        text_contains(page, "#chat-log", "denied by you")
+        log_contains(page, "denied by you")
         page.wait_for_timeout(500)   # observation: a second POST would have been sent by now
         print("POSTs from a double-click on Deny:", len(approval_posts))
         if len(approval_posts) != 1:
             problems.append(f"a double-click sent {len(approval_posts)} answers, expected 1")
         if "already" in (page.inner_text("#toast") or "").lower():
             problems.append("a double-click reported the second click as already answered")
-        log = page.inner_text("#chat-log")
+        log = page.text_content("#chat-log")
         print("after denying, log mentions a denial:", "denied by you" in log.lower())
         if "denied by you" not in log.lower():
             problems.append("a denial by the user was not shown as the user's decision")
@@ -597,7 +606,7 @@ with sync_playwright() as p:
     page.wait_for_selector("#chat-form", timeout=10_000)
     if (page.text_content("#chat-meta") or "").strip() != meta.strip():
         problems.append("a new tab did not resume the live chat")
-    text_contains(page, "#chat-log", "stopped watching")
+    log_contains(page, "stopped watching")
     denied = [t for t in page.locator(".chat-denied pre").all_text_contents()]
     print("denial rows:", denied)
     if not denied or "stopped watching" not in denied[-1]:
@@ -827,7 +836,7 @@ with sync_playwright() as p:
     page.click("#chat-send")
     if wait_for_card(page):
         page.click("[data-deny]")
-        text_contains(page, "#chat-log", "denied by you")
+        log_contains(page, "denied by you")
     else:
         problems.append("chat B's ask did not park")
     page.wait_for_timeout(int(grace * 1000) + 3000)   # observation: past A's grace window
