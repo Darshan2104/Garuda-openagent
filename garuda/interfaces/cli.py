@@ -324,6 +324,8 @@ async def chat_loop(args) -> int:
             prompt = prompt_with(attached, task.strip())
             context = session.prepare_context(prompt)
             session.config.stream_subagent_deltas = bool(streaming and preview_terminal())
+            # A conversation: a plain reply answers the user and ends the turn (no nudge).
+            session.config.reply_ends_turn = True
             run_task = asyncio.create_task(
                 live.turn(session.agent.run(
                     task=prompt,

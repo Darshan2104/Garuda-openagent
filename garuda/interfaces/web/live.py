@@ -352,6 +352,8 @@ class LiveRuns:
             # lease or environment exists, as a 400 rather than a 500.
             raise SpecError(str(exc)) from exc
         holder["events"] = session.events
+        # A conversation: a plain reply answers the user and ends the turn (no nudge).
+        session.config.reply_ends_turn = True
         # The model the chat calls, as `garuda run` and `garuda chat` record it: the
         # request resolved through the bindings and aliases, not the request itself.
         # Recording the request said `openrouter/...` for a chat a local model answered.

@@ -986,6 +986,23 @@ dashboard restarted), the page says so instead of opening a new one; its
 transcript stays in Runs.
 
 - A typed message is kept per chat while you visit other pages.
+- **Enter** sends; **Shift+Enter** starts a new line (**⌘/Ctrl+Enter** also
+  sends). Enter that confirms an input-method composition (Japanese, Chinese, …)
+  does not send, an empty box sends nothing, and a second Enter while a message
+  is being sent is ignored.
+- Each turn shows the agent's reply. Everything else the turn did (thinking,
+  tool calls, results, denials, notes) is folded into one summary row before the
+  reply, such as *Thought ×2 · 2 tool calls · 2 results ▸*. Click it, or focus it
+  and press Enter or Space, to see the turn in full, in the order it ran;
+  long results scroll inside their row. The page remembers which turns you
+  opened while it stays open. A turn still running shows its summary with
+  **working…**; a turn that ended without a reply (an error, a stop) shows the
+  error, or the last thing it did, instead. **trace** opens the whole record.
+- A reply without a tool call ends the turn: the chat waits for your next
+  message instead of telling the model to keep working or call `task_complete`
+  (a chat used to answer "Hello! How can I help you today?" by starting to run
+  tools). `garuda chat` behaves the same; `garuda run`, flows, starters and evals
+  still nudge (see [the loop](../how-it-works/native-harness-loop.md)).
 - A model reply with no text, such as one that only calls tools (a local model
   often sends a blank line there), draws no **AGENT** row; its thinking and tool
   rows stay. Backticked spans in the agent's answer, such as `` `calc.py` ``,
