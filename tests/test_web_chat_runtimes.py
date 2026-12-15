@@ -42,6 +42,7 @@ def _script(path, body):
 
 def _fake_agent(bin_dir, name, version, *extra):
     _script(bin_dir / name,
+            f"echo $$ >> {shlex.quote(str(bin_dir / 'pids'))}; "
             f"PYTHONPATH={shlex.quote(str(REPO))} exec {shlex.quote(sys.executable)} "
             "-m garuda.acp.fake_agent --profile config-options "
             "--extra-modes default,acceptEdits --initial-mode acceptEdits "
@@ -406,3 +407,266 @@ async def test_a_harness_no_permission_under_the_ceiling_can_run_is_not_offered(
     monkeypatch.setattr(roles, "MODE_AUTHORITY", dict(roles.MODE_AUTHORITY))
     assert "only yolo" in chat_runtimes.permission_fit("someharness", "auto")
     assert chat_runtimes.permission_fit("someharness", "yolo") is None
+
+
+# --- review fixes: every later session repeats the start's gates ----------------------
+
+
+def _harness_pids(bin_dir):
+    """The fake harnesses still running (each shim records its pid; discovery's own short
+    probes of the same shim have exited)."""
+    path = bin_dir / "pids"
+    pids = [int(line) for line in path.read_text().split()] if path.exists() else []
+    return [pid for pid in pids if not _gone(pid)]
+
+
+def _gone(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return True
+    try:  # an exited child not yet reaped by its parent is gone too
+        return open(f"/proc/{pid}/stat").read().split(") ")[1].startswith("Z")
+    except OSError:
+        return True
+
+
+async def _one_turn(ctx, chat_id, task="hello"):
+    before = sum(e["type"] == "model_response" for e in await _transcript(ctx, chat_id))
+    turn = await call(ctx, f"/api/chat/{chat_id}/turn", "POST", body={"task": task})
+    assert turn.status == 202, turn.body
+
+    async def replied():
+        events = await _transcript(ctx, chat_id)
+        return sum(e["type"] == "model_response" for e in events) > before
+
+    await _until(replied)
+
+
+async def _end_session(ctx, chat_id):
+    """End the chat's live harness session as a harness exit or an error would."""
+    chat = ctx.live.chats[chat_id]
+    chat.run.cancel()
+    await asyncio.gather(chat.run, return_exceptions=True)
+
+    async def ended():
+        return chat.run is None and not chat.busy
+
+    await _until(ended)
+
+
+async def test_a_later_harness_session_repeats_the_model_allow_list_and_login_gates(dashboard,
+                                                                                    harnesses):
+    chat = payload_of(await call(dashboard, "/api/chat", "POST",
+                                 body={"runtime": "claude", "model": "fake-mini"}))
+    chat_id = chat["chat_id"]
+    await _one_turn(dashboard, chat_id)
+    await _end_session(dashboard, chat_id)
+    sessions = dashboard.store.list_sessions(limit=None)
+    events = await _transcript(dashboard, chat_id)
+
+    user_yaml = harnesses["settings"].parent / "garuda.yaml"
+    user_yaml.write_text("version: 1\nharnesses:\n  claude: {allowed_models: [fake-small]}\n")
+    refused = await call(dashboard, f"/api/chat/{chat_id}/turn", "POST", body={"task": "again"})
+    assert refused.status == 400, refused.body
+    assert payload_of(refused)["error"]["code"] == "role.model_not_allowed"
+
+    user_yaml.unlink()
+    _script(harnesses["bin"] / "claude-status", "echo '{\"loggedIn\": false}'")
+    refused = await call(dashboard, f"/api/chat/{chat_id}/turn", "POST", body={"task": "again"})
+    assert refused.status == 400, refused.body
+    assert payload_of(refused)["error"]["code"] == "harness.logged_out"
+
+    # Nothing ran: no new session, no lease, no new transcript rows; the chat can still talk.
+    assert dashboard.store.list_sessions(limit=None) == sessions
+    assert LeaseStore().holders_of(dashboard.workspace) == []
+    assert await _transcript(dashboard, chat_id) == events
+    info = payload_of(await call(dashboard, f"/api/chat/{chat_id}"))
+    assert info["busy"] is False and info["turns"] == 1
+    _script(harnesses["bin"] / "claude-status", "echo '{\"loggedIn\": true}'")
+    await _one_turn(dashboard, chat_id, "back")
+
+
+async def test_a_permission_the_harness_cannot_run_is_refused_at_start(dashboard, harnesses):
+    _fake_agent(harnesses["bin"], "opencode-missing", "1")
+    before = dashboard.store.list_sessions(limit=None)
+    response = await call(dashboard, "/api/chat", "POST", body={"runtime": "opencode"})
+    assert response.status == 400, response.body
+    error = payload_of(response)["error"]
+    assert error["code"] == "role.mode_exceeds_permissions" and "OpenCode" in error["message"]
+    assert dashboard.live.chats == {}
+    assert dashboard.store.list_sessions(limit=None) == before
+    assert _harness_pids(harnesses["bin"]) == []
+
+
+async def test_a_workspace_another_session_edits_is_refused_at_start_and_next_session(dashboard):
+    leases = LeaseStore()
+    leases.acquire(dashboard.workspace, "native-chat-session", mode="mutating")
+    try:
+        response = await call(dashboard, "/api/chat", "POST", body={"runtime": "claude"})
+        assert response.status == 409, response.body
+        assert payload_of(response)["error"]["code"] == "workspace_busy"
+        assert "native-chat-session" in payload_of(response)["error"]["message"]
+        assert dashboard.live.chats == {}
+    finally:
+        leases.release(dashboard.workspace, "native-chat-session")
+
+    chat_id = payload_of(await call(dashboard, "/api/chat", "POST",
+                                    body={"runtime": "claude"}))["chat_id"]
+    await _one_turn(dashboard, chat_id)
+    await _end_session(dashboard, chat_id)
+    # Between harness sessions the chat holds no lease: a flow may take the workspace.
+    leases.acquire(dashboard.workspace, "a-flow", mode="mutating")
+    try:
+        refused = await call(dashboard, f"/api/chat/{chat_id}/turn", "POST", body={"task": "x"})
+        assert refused.status == 409 and payload_of(refused)["error"]["code"] == "workspace_busy"
+        assert payload_of(await call(dashboard, f"/api/chat/{chat_id}"))["busy"] is False
+    finally:
+        leases.release(dashboard.workspace, "a-flow")
+
+
+async def test_a_read_only_dashboard_serves_no_transcript(tmp_path):
+    from garuda.interfaces.web.routes import DashboardContext
+
+    ctx = DashboardContext(port=PORT, token=TOKEN, store=SessionStore(root=tmp_path / "s"))
+    response = await call(ctx, "/api/chat/abc123/transcript", query="offset=0")
+    assert response.status == 503
+
+
+async def _parked_chat(dashboard, harnesses):
+    _fake_agent(harnesses["bin"], "claude-fake", "0.110.1", "--approval-kind", "execute")
+    chat = payload_of(await call(dashboard, "/api/chat", "POST", body={"runtime": "claude"}))
+    await call(dashboard, f"/api/chat/{chat['chat_id']}/turn", "POST", body={"task": "run it"})
+
+    async def parked():
+        body = payload_of(await call(dashboard, "/api/approvals",
+                                     query=f"owner={chat['chat_id']}"))
+        return body["approvals"] or None
+
+    await _until(parked)
+    (pid,) = _harness_pids(harnesses["bin"])
+    return chat, pid
+
+
+async def test_closing_a_busy_harness_chat_cancels_it_promptly(dashboard, harnesses):
+    chat, pid = await _parked_chat(dashboard, harnesses)
+    started = asyncio.get_running_loop().time()
+    closed = await call(dashboard, f"/api/chat/{chat['chat_id']}", "DELETE")
+    assert closed.status == 200, closed.body
+    assert asyncio.get_running_loop().time() - started < 20
+    assert dashboard.store.load_meta(chat["session_id"])["status"] == "cancelled"
+    assert LeaseStore().holders_of(dashboard.workspace) == []
+    assert _gone(pid)
+    assert dashboard.live.chats == {}
+
+
+async def test_dashboard_shutdown_during_a_busy_harness_turn_settles_it(dashboard, harnesses):
+    chat, pid = await _parked_chat(dashboard, harnesses)
+    await dashboard.live.aclose()
+    assert dashboard.live.chats == {}
+    assert dashboard.store.load_meta(chat["session_id"])["status"] == "cancelled"
+    assert LeaseStore().holders_of(dashboard.workspace) == []
+    assert _gone(pid)
+
+
+async def test_the_idle_reaper_closes_a_harness_chat(dashboard, harnesses):
+    import time
+
+    chat = payload_of(await call(dashboard, "/api/chat", "POST", body={"runtime": "claude"}))
+    await _one_turn(dashboard, chat["chat_id"])
+    (pid,) = _harness_pids(harnesses["bin"])
+    dashboard.live.chats[chat["chat_id"]].last_seen_at = time.monotonic() - 10
+    dashboard.live.chat_idle_seconds = 1
+    assert (await dashboard.live.reap())["closed_chats"] == 1
+    assert dashboard.live.chats == {}
+    assert dashboard.store.load_meta(chat["session_id"])["status"] == "completed"
+    assert LeaseStore().holders_of(dashboard.workspace) == []
+    assert _gone(pid)
+
+
+async def test_a_closing_harness_session_refuses_a_turn(dashboard):
+    from garuda.interfaces.web.live import RuntimeChat
+
+    chat = RuntimeChat(chat_id="ending1", runtime_id="claude", model_id=None, version="0.110.1",
+                       workspace=dashboard.workspace, permission_mode="smart", run_ending=True)
+    dashboard.live.chats[chat.chat_id] = chat
+    try:
+        response = await call(dashboard, "/api/chat/ending1/turn", "POST", body={"task": "x"})
+        assert response.status == 409
+        assert payload_of(response)["error"]["code"] == "turn_in_flight"
+        assert chat.events == [] and chat.busy is False
+    finally:
+        del dashboard.live.chats[chat.chat_id]
+
+
+async def test_the_dashboard_holds_a_bounded_number_of_harness_chats(dashboard, monkeypatch):
+    from garuda.interfaces.web import live
+
+    monkeypatch.setattr(live, "MAX_RUNTIME_CHATS", 2)
+    for _ in range(2):
+        assert (await call(dashboard, "/api/chat", "POST", body={"runtime": "claude"})).status == 201
+    response = await call(dashboard, "/api/chat", "POST", body={"runtime": "claude"})
+    assert response.status == 429
+    assert payload_of(response)["error"]["code"] == "chat.too_many"
+    assert len(dashboard.live.chats) == 2
+
+
+def _runtime_chat(tmp_path):
+    from garuda.interfaces.web.live import RuntimeChat
+
+    return RuntimeChat(chat_id="c1", runtime_id="claude", model_id=None, version=None,
+                       workspace=tmp_path, permission_mode="smart")
+
+
+def test_the_transcript_tail_survives_a_dropped_head(tmp_path, monkeypatch):
+    from garuda.interfaces.web import live
+
+    monkeypatch.setattr(live, "MAX_TRANSCRIPT_EVENTS", 3)
+    chat = _runtime_chat(tmp_path)
+    for n in range(5):
+        chat.add_event("chat_note", {"text": str(n)})
+    assert chat.dropped == 2 and [e["payload"]["text"] for e in chat.events] == ["2", "3", "4"]
+    # Offset 0 (where the page restarts) reads what is kept, so a reset never loops.
+    first = chat.transcript_since(0)
+    assert [e["payload"]["text"] for e in first["events"]] == ["2", "3", "4"]
+    assert first["offset"] == 5 and first["truncated"] is False and first["dropped"] == 2
+    assert chat.transcript_since(1) == {"events": [], "offset": 0, "truncated": True, "dropped": 2}
+    assert chat.transcript_since(6)["truncated"] is True
+    assert [e["payload"]["text"] for e in chat.transcript_since(4)["events"]] == ["4"]
+    assert chat.transcript_since(5)["events"] == []
+
+
+def test_a_harness_reply_is_capped_and_its_errors_redacted(tmp_path):
+    from types import SimpleNamespace
+
+    from garuda.interfaces.web import live
+
+    chat = _runtime_chat(tmp_path)
+    secret = "sk-ant-api03-" + "Q" * 40
+    chat.record_turn(SimpleNamespace(denied=[], reply="é" * live.MAX_REPLY_BYTES, stop_reason=None,
+                                     error=None))
+    chat.record_turn(SimpleNamespace(denied=[], reply="", stop_reason=None,
+                                     error=RuntimeError(f"agent said: token {secret} rejected")))
+    reply = chat.events[0]["payload"]
+    assert reply["truncated"] is True and "reply cut" in reply["content"]
+    assert len(reply["content"].encode()) < live.MAX_REPLY_BYTES + 200
+    failure = chat.events[2]["payload"]["error"]
+    assert chat.events[2]["type"] == "model_call_failed"
+    assert secret not in failure and "sk-ant" not in failure and "rejected" in failure
+
+
+async def test_check_start_refuses_garudas_own_loop_by_kind(dashboard):
+    from garuda.interfaces.web.chat_runtimes import RuntimeNotReady, check_start
+
+    with pytest.raises(RuntimeNotReady) as refused:
+        check_start(str(dashboard.workspace), "native", None, "smart")
+    assert refused.value.code == "harness.unknown" and "own loop" in refused.value.message
+
+
+async def test_run_acp_task_takes_a_model_from_the_role_or_the_call_not_both(tmp_path):
+    from garuda.interfaces.runtime_cli import run_acp_task
+
+    with pytest.raises(ValueError, match="role"):
+        await run_acp_task("t", runtime_id="claude", workspace=str(tmp_path),
+                           store=SessionStore(root=tmp_path / "s"), emit=lambda *_: None,
+                           role_plan=object(), model_id="fake-mini")

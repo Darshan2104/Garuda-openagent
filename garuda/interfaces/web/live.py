@@ -96,6 +96,10 @@ class BusyError(RuntimeError):
     """A turn is already in flight for this chat. Surfaces as a 409."""
 
 
+class TooManyChats(RuntimeError):
+    """The dashboard already holds ``MAX_RUNTIME_CHATS`` harness chats. Surfaces as a 429."""
+
+
 @dataclass
 class ChatSpec:
     """One validated request to open a conversation.
@@ -451,18 +455,28 @@ class LiveRuns:
         if spec.agent is not None or spec.mode is not None:
             raise SpecError("`agent` and `mode` choose Garuda's own loop; an external harness "
                             "runs its own agent. Leave them out with `runtime`.")
+        self._check_runtime_chat_room()
         choice = await asyncio.to_thread(check_start, str(workspace), spec.runtime, spec.model,
                                          permission_mode, workspace_kind=workspace_kind)
+        self._check_runtime_chat_room()  # another start may have taken the last slot meanwhile
         chat = RuntimeChat(
             chat_id=uuid.uuid4().hex, runtime_id=choice.runtime_id, model_id=choice.model_id,
             version=choice.version, workspace=workspace, permission_mode=permission_mode,
-            last_seen_at=time.monotonic())
+            workspace_kind=workspace_kind, last_seen_at=time.monotonic())
         self.chats[chat.chat_id] = chat
         logger.info("Dashboard opened chat %s on %s in %s as %s", chat.chat_id,
                     choice.runtime_id, workspace, permission_mode)
         return chat.as_dict()
 
-    async def _runtime_turn(self, chat: "RuntimeChat", task: str) -> dict[str, Any]:
+    def _check_runtime_chat_room(self) -> None:
+        held = sum(1 for chat in self.chats.values() if isinstance(chat, RuntimeChat))
+        if held >= MAX_RUNTIME_CHATS:
+            raise TooManyChats(f"This dashboard already has {held} harness chats open (at most "
+                               f"{MAX_RUNTIME_CHATS}); close one first.")
+
+    async def _runtime_turn(self, chat: "RuntimeChat", task: str) -> dict[str, Any] | None:
+        from garuda.interfaces.web.chat_runtimes import check_start
+
         if chat.busy or chat.run_ending:
             raise BusyError("A turn is already in flight for this chat (or its harness session "
                             "is closing); wait for it or stop it.")
@@ -471,11 +485,25 @@ class LiveRuns:
             raise SpecError("`task` is required and must be a non-empty string.")
         if len(task) > MAX_TASK_CHARS:
             raise SpecError(f"`task` must be at most {MAX_TASK_CHARS} characters.")
+        chat.busy = True  # held while the gates run, so a second message is a 409
+        if chat.run is None:
+            # A new harness session: every gate of the start runs again, on the server —
+            # the login, the model allow-list, the permission and the workspace lease can
+            # all have changed since the chat opened or its last session ended.
+            try:
+                await asyncio.to_thread(check_start, str(chat.workspace), chat.runtime_id,
+                                        chat.model_id, chat.permission_mode,
+                                        workspace_kind=chat.workspace_kind)
+            except BaseException:
+                chat.busy = False
+                raise
+            if chat.closed:
+                chat.busy = False
+                return None
         prompt = grounding.announce(chat.new_sources) + task
         chat.new_sources.clear()
         chat.turn_index += 1
         chat.add_event("user_message", {"content": task})
-        chat.busy = True
         if chat.run is None:
             if chat.runs:
                 chat.session_id = str(uuid.uuid4())
@@ -729,6 +757,7 @@ class LiveRuns:
         denied = self.approvals.forget(chat_id)
         summary = chat.as_dict()
         if isinstance(chat, RuntimeChat):
+            chat.closed = True
             run = chat.run
             if run is not None and not run.done():
                 if chat.busy:
@@ -971,6 +1000,20 @@ class LiveChat:
 
 #: The most transcript events a harness chat keeps in memory.
 MAX_TRANSCRIPT_EVENTS = 2_000
+#: The most bytes of one harness reply the transcript keeps (the rest is cut, and marked).
+MAX_REPLY_BYTES = 64 * 1024
+#: The most harness chats one dashboard holds open at once (each can hold a harness process
+#: and a workspace lease).
+MAX_RUNTIME_CHATS = 8
+
+
+def _capped_reply(reply: str) -> dict[str, Any]:
+    data = reply.encode("utf-8")
+    if len(data) <= MAX_REPLY_BYTES:
+        return {"content": reply}
+    kept = data[:MAX_REPLY_BYTES].decode("utf-8", "ignore")
+    return {"content": kept + f"\n\n[reply cut: {len(data)} bytes in all, the first "
+                              f"{MAX_REPLY_BYTES} kept]", "truncated": True}
 
 
 def _short_error(exc: BaseException) -> str:
@@ -996,7 +1039,9 @@ class RuntimeChat:
     version: str | None
     workspace: Path
     permission_mode: str
+    workspace_kind: str = "local"
     busy: bool = False
+    closed: bool = False
     turn_index: int = 0
     last_seen_at: float = 0.0
     job_id: str | None = None
@@ -1032,7 +1077,7 @@ class RuntimeChat:
             self.add_event("permission_ask", {"approved": False, "name": str(denied)[:300],
                                               "reason": "denied"})
         if (report.reply or "").strip():
-            self.add_event("model_response", {"content": report.reply})
+            self.add_event("model_response", _capped_reply(report.reply))
         if report.error is not None:
             self.error_reported = True
             self.add_event("model_call_failed", {"error": _short_error(report.error)})
@@ -1042,12 +1087,19 @@ class RuntimeChat:
         self.busy = False
 
     def transcript_since(self, offset: int) -> dict[str, Any]:
-        """The tail shape the Chat page reads (``events``, ``offset``, ``truncated``)."""
-        start = offset - self.dropped
-        if start < 0 or start > len(self.events):
-            return {"events": [], "offset": 0, "truncated": True}
-        return {"events": self.events[start:], "offset": self.dropped + len(self.events),
-                "truncated": False}
+        """The tail shape the Chat page reads (``events``, ``offset``, ``truncated``).
+
+        Offsets count every event the chat ever added. ``0`` reads from the oldest event
+        still kept, which is where the page restarts after ``truncated`` — an offset inside
+        the dropped head, or past the end."""
+        end = self.dropped + len(self.events)
+        if offset == 0:
+            return {"events": list(self.events), "offset": end, "truncated": False,
+                    "dropped": self.dropped}
+        if offset < self.dropped or offset > end:
+            return {"events": [], "offset": 0, "truncated": True, "dropped": self.dropped}
+        return {"events": self.events[offset - self.dropped:], "offset": end,
+                "truncated": False, "dropped": self.dropped}
 
     def as_dict(self) -> dict[str, Any]:
         from garuda.interfaces.web.chat_runtimes import display_name

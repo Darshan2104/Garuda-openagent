@@ -1033,25 +1033,44 @@ refuses with the CLI's typed codes: `harness.unknown`, `harness.disabled`,
 `harness.cli_missing`, `harness.logged_out` (a fresh login check, as background
 admission runs), `role.model_not_allowed`, `role.options_unproven` (a model on
 an adapter version where selecting one is not proved),
-`workspace.readonly_unenforced` (readonly with no confinement image) and
-`role.workspace_unsupported`. The workspace index, the permission ceiling and
-the workspace-kind floor apply exactly as to any chat; `agent` and `mode` are
-refused with `runtime`.
+`workspace.readonly_unenforced` (readonly with no confinement image),
+`role.mode_exceeds_permissions` (no mode of the harness runs at the chat's
+permission, such as OpenCode under `smart`) and `role.workspace_unsupported`, all
+400s, and `workspace_busy` (409) when another chat, flow or run holds the
+workspace for editing. The workspace index, the permission ceiling and the
+workspace-kind floor apply exactly as to any chat; a request with no
+`permission_mode` runs at the dashboard's ceiling (`--max-permission`, `smart`
+by default), as a native chat does. `agent` and `mode` are refused with
+`runtime`. The dashboard holds at most 8 harness chats at once; a ninth start
+is refused with `chat.too_many` (429).
 
-The chat itself runs the path `garuda run --runtime <harness>` takes
-(`run_acp_task`): the first message takes the workspace lease, starts the
-harness, applies the model and the harness mode for the chat's permission, and
-checks the mode the agent reports before the prompt; later messages go to the
-same harness session; every ask the harness makes waits for **Allow** or
+The picker's models and readiness are worked out against the dashboard's first
+workspace (its `garuda.yaml` and runtime settings); the start checks again
+against the workspace you chose, so a harness that the chosen workspace's
+settings disable or a model they do not allow is refused there.
+
+The chat opens at once, with its session link, before anything runs; the
+session record is written when the first message starts the harness. The chat
+itself runs the path `garuda run --runtime <harness>` takes (`run_acp_task`):
+the first message repeats the start's checks, takes the workspace lease, starts
+the harness, applies the model and the harness mode for the chat's permission,
+and checks the mode the agent reports before the prompt; later messages go to
+the same harness session; every ask the harness makes waits for **Allow** or
 **Deny** on the Chat page, through the same approval broker as a native chat's
 (a `readonly` chat runs confined and denies every ask). **End chat** (or the
 idle reaper) finishes the run: the harness is closed, the session settles with
 its workspace delta and the lease is released. **Stop** cancels the turn, which
 ends the harness session (a harness turn cannot be cancelled on its own); the
-chat stays open and its next message starts a new harness session. Garuda
-records an external harness's trail, not its messages, so the replies are kept
-only by the open chat (`GET /api/chat/<id>/transcript`); the session in **Runs**
-has the run's record.
+chat stays open and its next message starts a new harness session. The
+workspace lease is held only while a harness session is alive: between
+sessions (after **Stop**, an error, or the harness exiting) a flow or another
+chat can take the workspace. So every new harness session repeats the start's
+checks first (login, allowed models, permission, the workspace lease), and a
+message the checks refuse is not sent: the page shows the typed code and the
+chat stays open. Garuda records an external harness's trail, not its
+messages, so the replies are kept only by the open chat (`GET
+/api/chat/<id>/transcript`, the latest 2,000 events, each reply cut at 64 KB and
+marked); the session in **Runs** has the run's record.
 
 - A typed message is kept per chat while you visit other pages.
 - A model reply with no text, such as one that only calls tools (a local model

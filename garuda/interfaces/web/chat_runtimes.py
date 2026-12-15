@@ -50,7 +50,7 @@ class RuntimeNotReady(Exception):
     """A chat start refused before anything exists, with the CLI's own typed code
     (``harness.unknown``, ``harness.disabled``, ``harness.cli_missing``,
     ``harness.logged_out``, ``role.model_not_allowed``, ``role.options_unproven``,
-    ``workspace.readonly_unenforced``)."""
+    ``role.mode_exceeds_permissions``, ``workspace.readonly_unenforced``)."""
 
     def __init__(self, code: str, message: str):
         super().__init__(f"{code}: {message}")
@@ -297,6 +297,11 @@ def check_start(workspace: str, runtime: str, model_id: str | None, permission: 
     refusal = login_refusal(catalog, rid, None)
     if refusal is not None:
         raise RuntimeNotReady("harness.logged_out", refusal.split(": ", 1)[-1])
+    if permission != "readonly":  # readonly is checked below, with its own typed code
+        unfit = permission_fit(rid, permission)
+        if unfit is not None:
+            raise RuntimeNotReady("role.mode_exceeds_permissions",
+                                  f"{display_name(rid)} cannot run at {permission}: {unfit}")
     plan = RolePlan(role="", runtime_id=rid, kind="acp", model_id=model_id,
                     permissions=None if permission == "readonly" else permission)
     try:
@@ -321,4 +326,28 @@ def check_start(workspace: str, runtime: str, model_id: str | None, permission: 
             acp_options(plan, record.version, ceiling=permission)
     except RoleRefused as exc:
         raise RuntimeNotReady(exc.code, str(exc).split(": ", 1)[-1]) from exc
+    check_workspace_free(workspace, permission)
     return RuntimeChoice(runtime_id=rid, version=record.version, model_id=model_id)
+
+
+def check_workspace_free(workspace: str, permission: str) -> None:
+    """Refuse (``WorkspaceBusy``, a 409) when the lease ``run_acp_task`` would take is held:
+    a mutating run cannot share the workspace with another mutating holder (a native chat,
+    a flow, a ``garuda run``), as ``LeaseStore.acquire`` decides. Read-only runs share.
+
+    A probe, not a reservation: the run still takes the lease itself, and refuses then if
+    another holder took the workspace in between."""
+    from garuda.interfaces.web.live import WorkspaceBusy
+    from garuda.workspace.lease import LeaseError, LeaseStore
+
+    if permission == "readonly":
+        return
+    try:
+        holders = LeaseStore().holders_of(workspace)
+    except (LeaseError, OSError, ValueError) as exc:
+        raise WorkspaceBusy(f"the workspace lease could not be read: {exc}") from exc
+    for holder in holders:
+        if holder.mode == "mutating":
+            raise WorkspaceBusy(
+                f"the workspace is held by session {holder.session_id} (another chat, flow "
+                "or run is editing it); close it or wait for it to finish")

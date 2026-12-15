@@ -931,6 +931,8 @@ def _start_chat(request: Request, ctx: DashboardContext, _match) -> Response:
         return invalid(str(exc))
     except live_module.WorkspaceBusy as exc:
         return error("workspace_busy", str(exc), status=409)
+    except live_module.TooManyChats as exc:
+        return error("chat.too_many", str(exc), status=429)
     except TimeoutError:
         return error("unavailable", "The agent loop did not open the chat in time.", status=504)
     return ok(payload, status=201)
@@ -999,10 +1001,17 @@ def _chat_turn(request: Request, ctx: DashboardContext, match) -> Response:
     body = request.json_body()
     if not isinstance(body, dict):
         return invalid("A JSON object body is required.")
+    from garuda.interfaces.web.chat_runtimes import RuntimeNotReady
+
     try:
         payload = live_module.call_on_loop(
             ctx.loop, ctx.live.chat_turn(match["chat_id"], body.get("task") or "")
         )
+    except RuntimeNotReady as exc:
+        # A harness chat's next session repeats every start gate: the same typed codes.
+        return error(exc.code, exc.message, status=400)
+    except live_module.WorkspaceBusy as exc:
+        return error("workspace_busy", str(exc), status=409)
     except live_module.BusyError as exc:
         # 409, not 400: the request is well-formed and will succeed when the current turn
         # finishes, which is a different thing for a client to do about it.

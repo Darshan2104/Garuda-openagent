@@ -952,7 +952,9 @@ function sendChatTurn() {
       if (isSuperseded(err)) return;
       if (err.status === 404) { chatGone(chat); return; }
       if (err.status === 401) { stopChat(); render(tokenRequiredPanel()); return; }
-      toast(err.status === 409
+      // A harness chat whose next session would not start says why (logged out since,
+      // model no longer allowed, workspace taken by a flow): the same typed codes as a start.
+      toast(err.code === "turn_in_flight"
         ? "Still working on the previous turn — stop it or wait for it to finish."
         : "Not sent — " + err.code + ": " + err.message);
     })
