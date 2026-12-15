@@ -144,7 +144,7 @@ async def test_the_runtimes_group_lists_ready_logged_out_and_missing_harnesses(d
     assert not codex["ready"] and codex["installed"]
     assert codex["code"] == "harness.logged_out" and "logged out" in codex["reason"]
     assert not opencode["ready"] and opencode["code"] == "harness.cli_missing"
-    assert not opencode["installed"]
+    assert not opencode["installed"] and opencode["reason"] == "not installed (`opencode-missing` not found)"
     # Ready first, then installed, so the picker's order is the useful one.
     order = [row["runtime_id"] for row in payload["runtimes"]]
     assert order.index("claude") < order.index("codex") < order.index("opencode")
@@ -383,3 +383,26 @@ async def test_approving_a_harness_ask_from_the_chat_page_lets_the_turn_finish(d
     meta = dashboard.store.load_meta(chat["session_id"])
     assert approval_summary(meta)["allowed"] == 1
     assert meta["status"] == "completed"
+
+
+async def test_a_harness_no_permission_under_the_ceiling_can_run_is_not_offered(dashboard, harnesses,
+                                                                                monkeypatch):
+    """OpenCode's modes all decide for themselves what to ask (`auto`): under a `smart`
+    ceiling nothing can run it, so the picker says so instead of offering a dead Start."""
+    from garuda.interfaces.web import chat_runtimes
+
+    assert chat_runtimes.permission_fit("opencode", "smart") is not None
+    assert chat_runtimes.permission_fit("opencode", "auto") is None
+    assert chat_runtimes.permission_fit("claude", "smart") is None
+    _fake_agent(harnesses["bin"], "opencode-missing", "1")
+    rows = _rows(payload_of(await call(dashboard, "/api/chat/runtimes")))
+    opencode = rows["opencode"]
+    assert opencode["installed"] and not opencode["ready"]
+    assert opencode["code"] == "role.mode_exceeds_permissions"
+    assert "--max-permission auto" in opencode["reason"]
+    from garuda.runtime import roles
+
+    # A harness whose modes Garuda does not know can run only at yolo, the top of the scale.
+    monkeypatch.setattr(roles, "MODE_AUTHORITY", dict(roles.MODE_AUTHORITY))
+    assert "only yolo" in chat_runtimes.permission_fit("someharness", "auto")
+    assert chat_runtimes.permission_fit("someharness", "yolo") is None

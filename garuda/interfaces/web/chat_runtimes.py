@@ -88,8 +88,8 @@ def permission_fit(runtime_id: str, mode: str) -> str | None:
         try:
             required_confinement(runtime_id, None)
         except ConfinementRefused as exc:
-            return (f"readonly on an external harness runs it in a Docker confinement image "
-                    f"({exc.message})")
+            return ("readonly runs an external harness in a Docker confinement image: "
+                    + exc.message)
         except Exception as exc:  # an unreadable user garuda.yaml: not offered
             return f"readonly needs a confinement image; the user garuda.yaml is unreadable ({exc})"
         return None
@@ -181,6 +181,15 @@ def _login(reading: dict | None, discovered_auth: str | None) -> tuple[str, str]
     return state, words
 
 
+def _missing(entry) -> str:
+    """``not installed (`agent` not found)``: the executable, not discovery's whole setup text."""
+    for warning in entry.warnings:
+        found = re.search(r"executable not found: ([^\s.;]+)", warning)
+        if found:
+            return f"not installed (`{found.group(1)}` not found)"
+    return "not installed"
+
+
 def runtime_options(ctx) -> dict[str, Any]:
     """The Runtimes group of the Chat page's model picker (``GET /api/chat/runtimes``)."""
     from garuda.interfaces.web import reads
@@ -214,8 +223,7 @@ def runtime_options(ctx) -> dict[str, Any]:
             row.update(ready=False, code="harness.disabled",
                        reason="disabled in your settings.yaml (disabled_runtimes)")
         elif not row["installed"]:
-            row.update(ready=False, code="harness.cli_missing",
-                       reason="not installed: " + ("; ".join(entry.warnings) or "executable not found"))
+            row.update(ready=False, code="harness.cli_missing", reason=_missing(entry))
         elif login_state == "logged_out":
             row.update(ready=False, code="harness.logged_out",
                        reason="logged out: " + (entry.login_instructions or
@@ -231,6 +239,14 @@ def runtime_options(ctx) -> dict[str, Any]:
         row.update(_models(rid, entry.version, metas, config))
         row["permission_modes"] = [{"mode": mode, "reason": permission_fit(rid, mode)}
                                    for mode in modes]
+        if row["ready"] and all(entry["reason"] for entry in row["permission_modes"]):
+            # Nothing under this dashboard's ceiling can run it: say so before Start.
+            looser = next((m for m in ("smart", "auto", "yolo")
+                           if _rank(m) > _rank(ceiling) and permission_fit(rid, m) is None), None)
+            row.update(ready=False, code="role.mode_exceeds_permissions",
+                       reason=(f"needs permission {looser} or looser; this dashboard's ceiling "
+                               f"is {ceiling} (garuda web --max-permission {looser})") if looser
+                       else f"no permission under this dashboard's ceiling ({ceiling}) can run it")
         rows.append(row)
     rows.sort(key=lambda r: (not r["ready"], not r["installed"], r["name"].lower()))
     return {"runtimes": rows, "max_permission": ceiling, "workspace_kind": workspace_kind}

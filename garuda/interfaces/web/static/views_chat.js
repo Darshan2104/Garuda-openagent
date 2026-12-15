@@ -272,7 +272,8 @@ function runtimeLoginWords(row) {
 
 function runtimeShortState(row) {
   return { "harness.logged_out": "logged out", "harness.cli_missing": "not installed",
-           "harness.disabled": "disabled", "role.workspace_unsupported": "not available here" }[row.code] ||
+           "harness.disabled": "disabled", "role.workspace_unsupported": "not available here",
+           "role.mode_exceeds_permissions": "needs a looser permission" }[row.code] ||
     "not available";
 }
 
@@ -355,11 +356,19 @@ function renderUnavailableRuntimes() {
   var off = CHAT_RUNTIMES.rows.filter(function (row) { return !row.ready; });
   var failed = CHAT_RUNTIMES.state === "failed";
   if (!off.length && !failed) { box.innerHTML = ""; return; }
+  // Each harness that cannot chat says why; the ones simply not installed share one line.
+  var missing = off.filter(function (row) { return row.code === "harness.cli_missing"; });
+  var other = off.filter(function (row) { return row.code !== "harness.cli_missing"; });
+  var lines = other.map(function (row) {
+    return "<strong>" + esc(row.name) + "</strong> — " +
+      esc(String(row.reason || runtimeShortState(row)).replace(/[.\s]+$/, ""));
+  });
+  if (missing.length) {
+    lines.push("not installed: " + missing.map(function (row) { return esc(row.name); }).join(", "));
+  }
   box.innerHTML = '<div class="stat-sub" data-runtimes-unavailable>' +
     (failed ? "Runtimes could not be listed — " + esc(CHAT_RUNTIMES.error) + ". "
-            : "Not available to chat: " + off.map(function (row) {
-                return "<strong>" + esc(row.name) + "</strong> — " + esc(row.reason || runtimeShortState(row));
-              }).join("; ") + ". ") +
+            : "Not available to chat: " + lines.join(" · ") + ". ") +
     'See the <a href="#/runtimes">Runtimes</a> page.</div>';
 }
 
