@@ -32,6 +32,17 @@ from garuda.scenarios.types import LaunchPlan, Starter, StarterError
 COMPILER_VERSION = 1
 
 
+
+def _manifest_for_digest(manifest) -> dict:
+    """A manifest as the configuration digest sees it: everything a run uses.
+
+    The dashboard's login and logout commands (``login.argv``/``login.logout_argv``)
+    never take part in a run, so adding or changing one must not make a saved preview
+    stale; the login block keeps exactly the fields it had before they existed."""
+    data = asdict(manifest)
+    data["login"] = {"flow": manifest.login.flow, "instructions": manifest.login.instructions}
+    return data
+
 def _config_sources(workspace: Path) -> dict:
     paths = {"user": gy.user_path(), "project": gy.project_path(workspace),
              "global": global_settings_path(),
@@ -430,7 +441,7 @@ def _assemble(entry: Starter, inputs: dict, root: Path, context: LaunchContext, 
     flow_checks_selected = flow_check_support and bool(checks)
     config_digest = digest({"config": resolved.config, "provenance": resolved.provenance,
                             "withheld": resolved.withheld, "sources": before,
-                            "manifests": [asdict(m) for m in catalog.registry.manifests],
+                            "manifests": [_manifest_for_digest(m) for m in catalog.registry.manifests],
                             "disabled": sorted(catalog.registry.disabled_ids)})
     info = root.stat()
     provenance = {"inputs_sha256": digest(inputs), "approved_scope": scope,

@@ -54,6 +54,43 @@ START_TIMEOUT = float(os.environ.get("GARUDA_CHECK_START_TIMEOUT", "120"))
 CHECK_TIMEOUT = float(os.environ.get("GARUDA_CHECK_TIMEOUT", "600"))
 
 
+#: A fake vendor CLI for check_runtime_login.py: prints a sign-in URL, a device code and a
+#: token-shaped line, then asks for the code. Never a real login command.
+RUNTIME_LOGIN_STUB = """#!/bin/sh
+marker="$HOME/stub-logged-in"
+case "$1" in
+  status)
+    if [ -f "$marker" ]; then echo "Logged in as stub"; exit 0; fi
+    echo "Not logged in"; exit 1 ;;
+  login)
+    echo "Open this page to sign in: http://127.0.0.1:9/stub-sign-in?user_code=GARU-DA42"
+    echo "Enter the code: GARU-DA42"
+    word="stub-secret"
+    echo "debug token=${word}-token-0123456789abcdef"
+    printf "Paste the code shown in your browser: "
+    read answer
+    if [ "$answer" = "stub-ok" ]; then touch "$marker"; echo "Logged in."; exit 0; fi
+    echo "Wrong code"; exit 1 ;;
+  logout)
+    rm -f "$marker"; echo "Logged out"; exit 0 ;;
+esac
+exit 2
+"""
+
+RUNTIME_LOGIN_SETTINGS = """runtimes:
+  - runtime_id: stublogin
+    kind: acp
+    command: [garuda-stub-acp]
+    version: '1'
+    auth_probe: {argv: [garuda-stub-login, status], authenticated_pattern: 'Logged in as',
+                 unauthenticated_pattern: 'Not logged in'}
+    login:
+      instructions: Run `garuda-stub-login login`.
+      argv: [garuda-stub-login, login]
+      logout_argv: [garuda-stub-login, logout]
+"""
+
+
 def free_port(start: int) -> int:
     for port in range(start, start + 40):
         with socket.socket() as probe:
@@ -268,6 +305,27 @@ def suite(workdir: Path, shots: Path, *, owned_starts: bool) -> list[str]:
             env["GARUDA_CHECK_RO_BASE"] = bases["read-only"]
         return run_check("check_runtimes.py", port, shots, env)
 
+    # --- runtime login, against a write-mode dashboard that can find only a stub CLI ------
+    def runtime_login():
+        root = workdir / "rt-login"
+        (root / "bin").mkdir(parents=True)
+        (root / "home").mkdir()
+        sessions = root / "sessions"
+        sessions.mkdir()
+        stub = root / "bin" / "garuda-stub-login"
+        stub.write_text(RUNTIME_LOGIN_STUB)
+        stub.chmod(0o755)
+        settings = root / "settings.yaml"
+        settings.write_text(RUNTIME_LOGIN_SETTINGS, encoding="utf-8")
+        # PATH holds the stub and the base system only: no real vendor CLI can be found.
+        env = {"GARUDA_GLOBAL_SETTINGS": str(settings), "HOME": str(root / "home"),
+               "PATH": os.pathsep.join([str(root / "bin"), "/usr/bin", "/bin"])}
+        port = dashboard(sessions, "web-rt-login.log", read_only=False, extra_env=env)
+        check_env = {}
+        if "read-only" in bases:
+            check_env["GARUDA_CHECK_RO_BASE"] = bases["read-only"]
+        return run_check("check_runtime_login.py", port, shots, check_env)
+
     # --- fixtures from the production session, queue, flow and approval writers --
     def seeded(prefix: str, check: str, *flags: str, read_only: bool = True,
                allow_workspace: bool = False, sessions_env: bool = False):
@@ -446,6 +504,7 @@ def suite(workdir: Path, shots: Path, *, owned_starts: bool) -> list[str]:
         ("check_live_step.py", live_step),
         ("check_live.py", live),
         ("check_runtimes.py", runtimes),
+        ("check_runtime_login.py", runtime_login),
         # sessions, queue and flows: the shared read model, rendered
         ("check_sessions.py", lambda: seeded("sess", "check_sessions.py")),
         # background control: a write-mode dashboard over the same kind of fixtures

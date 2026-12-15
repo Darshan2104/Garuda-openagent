@@ -74,16 +74,31 @@ class UnknownRuntime(ValueError):
 
 @dataclass(frozen=True)
 class LoginFlow:
-    """How a user authenticates, declared — never performed — by Garuda.
+    """How a user authenticates, declared — never performed on its own — by Garuda.
 
     Only user-driven flows exist: `user-cli` (run the vendor login yourself)
     and `api-key` (configure the key in the vendor's own CLI or config — Garuda
     passes no API-key environment variables to a harness). Garuda opens no login flow on
     its own, and missing credentials only ever produce guidance.
+
+    `argv` and `logout_argv` are the vendor's own documented login and logout commands,
+    exactly as a user types them. They exist so the dashboard's **Log in** / **Log out**
+    buttons (a click by the dashboard user, write mode only) can run that command and
+    nothing else; Garuda never reads, writes or parses what the command stores. A
+    manifest without them offers only `instructions`.
     """
 
     flow: str = "user-cli"
     instructions: str = ""
+    argv: tuple[str, ...] | None = None
+    logout_argv: tuple[str, ...] | None = None
+
+    def __post_init__(self) -> None:
+        # A frozen manifest round-trips through JSON (role_request), which yields lists.
+        for name in ("argv", "logout_argv"):
+            value = getattr(self, name)
+            if isinstance(value, list):
+                object.__setattr__(self, name, tuple(value))
 
     @classmethod
     def parse(cls, value: object, *, where: str = "login") -> "LoginFlow":
@@ -91,7 +106,7 @@ class LoginFlow:
             return cls()
         if not isinstance(value, dict):
             raise RegistryError(f"{where}: login must be a mapping")
-        unknown = set(value) - {"flow", "instructions"}
+        unknown = set(value) - {"flow", "instructions", "argv", "logout_argv"}
         if unknown:
             raise RegistryError(f"{where}: unknown login fields {sorted(unknown)}")
         flow = value.get("flow", "user-cli")
@@ -102,7 +117,11 @@ class LoginFlow:
         instructions = value.get("instructions", "")
         if not isinstance(instructions, str):
             raise RegistryError(f"{where}.instructions: must be a string")
-        return cls(flow=flow, instructions=instructions)
+        commands = {}
+        for name in ("argv", "logout_argv"):
+            if value.get(name) is not None:
+                commands[name] = _parse_command(value[name], where=f"{where}.{name}")
+        return cls(flow=flow, instructions=instructions, **commands)
 
 
 @dataclass(frozen=True)

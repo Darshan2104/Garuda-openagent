@@ -1256,7 +1256,13 @@ group (see [Chat on a runtime](#chat-on-a-runtime)); the board adds:
   same reading Providers and Setup show; opening the board never runs it, and
   **Refresh login checks** renews it in write mode), version, capabilities,
   setup guidance, and
-  vendor-reported quota where available, without inventing missing data;
+  vendor-reported quota where available, without inventing missing data. An
+  unavailable row says why, for example `adapter not found: claude-agent-acp`:
+  health is about the executable Garuda launches, which for Claude Code and
+  Codex is an ACP adapter, while the login check runs the vendor CLI itself, so
+  a harness can be logged in and still unavailable until you install its adapter;
+- **Log in** and **Log out** on a runtime's row (see
+  [Log in to a runtime](#log-in-to-a-runtime));
 - a preview and an explicit **prepare** step for a native-to-ACP handoff;
 - the session's own changes, separated from changes that were already in the
   workspace; and
@@ -1269,6 +1275,42 @@ the other session fields also keep what you typed.
 Prepare and recovery controls are disabled in `--read-only`. See
 [External harnesses](external-harnesses.md) for ownership, verification and
 handoff failure semantics.
+
+### Log in to a runtime
+
+**Log in** runs the harness's own documented login command, the one its
+manifest names, on the machine the dashboard runs on:
+
+| Runtime | Log in | Log out |
+|---|---|---|
+| `claude` | `claude auth login` | `claude auth logout` |
+| `codex` | `codex login` | `codex logout` |
+| `omp` | `omp login` | none documented |
+| `cursor` | `agent login` | `agent logout` |
+
+The logout commands and Cursor's commands are the ones each vendor CLI's own
+`--help` documents; Cursor has no login check, so its login is judged by the
+command's exit code.
+
+A harness whose manifest names no login command (Goose, OpenCode, Pi, and
+any custom runtime without `login.argv`) shows its login
+guidance on the row instead of a button; run that yourself. **Log out**
+appears only where the vendor documents a logout command, and asks before it
+runs.
+
+A panel opens above the board with the command's output as it runs. A sign-in
+URL is a link, a device or one-time code is shown large with a **Copy**
+button, and the input line is enabled only while the command is asking for
+something, such as pasting back the code your browser shows. Press **Send** or
+Enter to answer it. When the command exits, the dashboard runs the runtime's
+login check again and updates the row: `login: authenticated` on success, or
+the command's error. A harness with no login check (omp, Cursor) is reported
+by its exit code alone.
+
+The login stops when you press **Cancel**, leave the Runtimes page or close the
+tab, after 10 minutes, or when the dashboard stops; its whole process group is
+killed. Only one login per runtime runs at a time. Logging in is a write
+action: a `--read-only` dashboard disables the buttons and refuses the routes.
 
 ## Grounding files and URLs
 
@@ -1358,7 +1400,10 @@ Providers page discards it.
 | `GET /api/providers`, `POST /api/providers/refresh` | Provider cards and `native_models` (credential state per configured model); refresh (write) |
 | `GET /api/setup` | The Setup view |
 | `GET /api/memory/proposals` | Pending memory note proposals (read-only) |
-| `GET /api/runtimes`, `GET /api/runtimes/<id>` | Runtime list and detail |
+| `GET /api/runtimes`, `GET /api/runtimes/<id>` | Runtime list and detail; each record also carries `login_command` and `logout_command` (the manifest's documented commands, or `null`) and `unavailable_reason` (`null` when available) |
+| `POST /api/runtimes/<id>/login` | Run the runtime's documented login command (`{"action": "login"}`, the default) or logout command (`{"action": "logout"}`) under a dashboard terminal (write); `201` with the login's state, `400 no_login_command` when the manifest documents none, `409 login_in_progress` while one runs for that runtime |
+| `GET /api/runtimes/<id>/login?login_id=…` | The login's `state` (`running`, `checking`, `succeeded`, `failed`, `cancelled`, `timed_out`), redacted `output`, `links`, `codes`, `awaiting_input`, `exit_code`, `error` and the re-run `login_check` (write); polling it is the login's heartbeat |
+| `POST /api/runtimes/<id>/login/input`, `POST /api/runtimes/<id>/login/cancel` | Send one line (`login_id`, `text`) to the command's terminal, or kill its process group (`login_id`) (write) |
 | `GET`, `POST /api/runs/<id>/handoff` | Preview and prepare a handoff |
 | `GET /api/runs/<id>/diff` | Session workspace delta |
 | `GET`, `POST /api/runs/<id>/recover` | Classify and run recovery |
@@ -1444,6 +1489,38 @@ tool permissions or completion checks inside it. The harness edits and runs
 commands with its own authority; read
 [External harnesses](external-harnesses.md#native-and-acp-behavior-differ)
 before using one on untrusted code.
+
+**Runtime login.** **Log in** runs only the command the trusted manifest
+names (`login.argv` or `login.logout_argv`); the browser sends a runtime id and
+an action, never a command, and what you type is written to the command's
+terminal as input, never placed on a command line or passed to a shell. The
+command gets the login checks' minimal environment (`PATH`, `HOME`, `USER`,
+`LANG`), not the dashboard's, so neither the dashboard token nor a provider key
+reaches it. Garuda never reads, writes or parses the credentials the vendor
+command stores: success is decided by the runtime's existing login check. The
+output is kept in memory only, redacted before it is sent, with your own input
+masked in its echo; the server log records only that a login started and how it
+ended. It needs write mode and passes the same token, Host and Origin checks as
+every other write. A runtime disabled in global settings (`disabled_runtimes`)
+offers no buttons and its login routes refuse with `409 runtime_disabled`.
+Input is accepted only while the command is asking for it (`409
+not_awaiting_input` otherwise), one line of at most 4095 bytes; a command that
+stops reading its terminal gets `409 input_not_read` instead of holding the
+request.
+
+Known limits of runtime login:
+
+- A process the command starts in a new session of its own (`setsid`) is
+  outside its process group, so Cancel and the timeout don't reach it; and if
+  the dashboard is killed outright (`SIGKILL`), a running login's process group
+  is left behind.
+- Masking what you typed is exact-substring: an echo the command reformats or
+  splits is not masked.
+- Redaction removes token-shaped text, not an OAuth callback's `code=` value; the
+  transcript is shown only to the holder of the dashboard token and never
+  logged.
+- The process group is signalled by its id, so there is a small window in which
+  a reused id could be signalled after the group has already exited.
 
 See [Workspaces and sandboxes](../harness/workspaces.md) and
 [Permissions](../harness/permissions.md) for workspace and permission
