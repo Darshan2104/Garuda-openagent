@@ -21,6 +21,7 @@
     "repeat_failure_block_after": 0,
     "repeat_failure_stop_after": 0,
     "no_tool_stop_after": 0,
+    "reply_ends_turn": false,
     "parallel_verification": true,
     "enable_tmux": false,
     "marker_polling": false,

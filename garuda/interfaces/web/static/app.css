@@ -15,6 +15,9 @@
   --st-pause: #6440c0; --st-pause-dot: #7d58d6; --st-unknown: #566070; --st-unknown-dot: #7d8594;
   --tint: 10%;
   --chart-1: #2a78d6; --chart-2: #12916a; --chart-3: #b26b00; --chart-4: #7d58d6; --chart-5: #d33a2f;
+  /* How runs ended (the Runs outcome bar): status families, stepped so any two parts stay
+   * apart for every reader (validate_palette.js --pairs all, light and dark). */
+  --oc-completed: #1e9657; --oc-failed: #b4231a; --oc-stopped: #d9650c; --oc-active: #1a73d4;
   --fam-read: #2f62c4; --fam-write: #8f5600; --fam-exec: #b3362a; --fam-net: #0d6f80;
   --fam-subagent: #6b45c4; --fam-gate: #157347; --fam-plan: #5a6372; --fam-other: #5b6676;
   --shadow-1: 0 1px 2px rgba(16, 24, 40, 0.05);
@@ -50,6 +53,7 @@
     --st-pause: #b9a3ff; --st-pause-dot: #9d83f2; --st-unknown: #a2a9b5; --st-unknown-dot: #7b8290;
     --tint: 14%;
     --chart-1: #3987e5; --chart-2: #199e70; --chart-3: #d49a3a; --chart-4: #a58cf0; --chart-5: #e66767;
+    --oc-completed: #34ad72; --oc-failed: #b4231a; --oc-stopped: #d9650c; --oc-active: #4b9cf2;
     --fam-read: #7fa8f5; --fam-write: #e0aa55; --fam-exec: #f08a7c; --fam-net: #5cc3d2;
     --fam-subagent: #b79cf2; --fam-gate: #5cc78f; --fam-plan: #9da6b4; --fam-other: #a3abb7;
     --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.4);
@@ -68,6 +72,7 @@ html[data-theme="dark"] {
   --st-pause: #b9a3ff; --st-pause-dot: #9d83f2; --st-unknown: #a2a9b5; --st-unknown-dot: #7b8290;
   --tint: 14%;
   --chart-1: #3987e5; --chart-2: #199e70; --chart-3: #d49a3a; --chart-4: #a58cf0; --chart-5: #e66767;
+  --oc-completed: #34ad72; --oc-failed: #b4231a; --oc-stopped: #d9650c; --oc-active: #4b9cf2;
   --fam-read: #7fa8f5; --fam-write: #e0aa55; --fam-exec: #f08a7c; --fam-net: #5cc3d2;
   --fam-subagent: #b79cf2; --fam-gate: #5cc78f; --fam-plan: #9da6b4; --fam-other: #a3abb7;
   --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.4);
@@ -497,14 +502,9 @@ figure { margin: 0; }
 figcaption { font: 600 13px/1.3 var(--sans); margin-bottom: var(--s3); }
 svg { display: block; width: 100%; height: auto; overflow: visible; }
 .bar { fill: var(--chart-1); }
-.bar-2 { fill: var(--chart-2); }
-.bar-err { fill: var(--st-fail-dot); }
 .axis { stroke: var(--border); }
 .axis-text { fill: var(--muted); font: 10px var(--sans); }
 .line { fill: none; stroke: var(--chart-1); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
-.line-area { fill: var(--chart-1); opacity: 0.1; }
-.meter-track { fill: var(--surface-3); }
-.meter-fill { fill: var(--st-done-dot); }
 .threshold { stroke: var(--st-wait-dot); stroke-dasharray: 4 3; }
 .threshold-text { fill: var(--st-wait); }
 .mark { stroke: var(--chart-3); stroke-dasharray: 2 3; }
@@ -514,9 +514,6 @@ svg { display: block; width: 100%; height: auto; overflow: visible; }
 .gap-tick { stroke: var(--muted); stroke-width: 2; }
 .legend { display: flex; gap: var(--s4); margin-top: var(--s2); flex-wrap: wrap; }
 .legend-item { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
-.swatch { width: 10px; height: 10px; border-radius: 3px; }
-.swatch-1 { background: var(--chart-1); }
-.swatch-2 { background: var(--chart-2); }
 
 /* --- tool families: what kind of call, not whether it worked --- */
 .fchip {
@@ -733,6 +730,67 @@ a.attempt-trace { margin-left: 4px; }
 /* two-up keeps chart text legible */
 #charts { grid-template-columns: repeat(auto-fit, minmax(min(100%, 460px), 1fr)); }
 #charts .card { padding-bottom: var(--s3); }
+
+/* --- Runs charts (runs_charts.js): hairline axes, thin bars, one hover layer --- */
+.rc-card figcaption { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px var(--s2); }
+.rc-sum { font: 400 12.5px/1.3 var(--sans); color: var(--muted); font-variant-numeric: tabular-nums; }
+.rc-plot { position: relative; cursor: pointer; border-radius: var(--radius-sm); touch-action: pan-y; }
+.rc-plot:focus-visible { outline-offset: 4px; }
+.rc-svg .rc-grid { stroke: var(--border); stroke-width: 1; shape-rendering: crispEdges; }
+.rc-svg .rc-base { stroke: var(--border-strong); stroke-width: 1; shape-rendering: crispEdges; }
+.rc-svg :is(.rc-ytick, .rc-xtick) { fill: var(--muted); font: 11px var(--sans); font-variant-numeric: tabular-nums; }
+.rc-svg .rc-hl { fill: var(--surface-3); opacity: 0.7; }
+.rc-svg .rc-missing { stroke: var(--muted); stroke-width: 1.5; stroke-linecap: round; }
+.rc-svg .rc-missing.is-active { stroke: var(--text); stroke-width: 2.5; }
+.rc-svg .rc-ref { stroke: var(--muted); stroke-width: 1.5; stroke-dasharray: 6 4; }
+.rc-svg .rc-ref-text {
+  fill: var(--muted); font: 500 11px var(--sans);
+  paint-order: stroke; stroke: var(--surface); stroke-width: 3px; stroke-linejoin: round;
+}
+.rc-svg .rc-mark { transition: opacity var(--fast) var(--ease); }
+.rc-svg.has-active .rc-mark:not(.is-active) { opacity: 0.45; }
+:is(.rc-prompt, .rc-duration, .rc-cost) { fill: var(--chart-1); background: var(--chart-1); }
+.rc-completion { fill: var(--chart-2); background: var(--chart-2); }
+.rc-total { fill: var(--st-unknown-dot); background: var(--st-unknown-dot); }
+.rc-oc-completed { fill: var(--oc-completed); background: var(--oc-completed); }
+.rc-oc-failed { fill: var(--oc-failed); background: var(--oc-failed); }
+.rc-oc-stopped { fill: var(--oc-stopped); background: var(--oc-stopped); }
+.rc-oc-active { fill: var(--oc-active); background: var(--oc-active); }
+.rc-oc-none { fill: var(--st-unknown-dot); background: var(--st-unknown-dot); }
+.rc-svg .rc-seg-text { fill: #ffffff; font: 600 12px var(--sans); pointer-events: none; }
+.rc-swatch { width: 10px; height: 10px; border-radius: 2px; flex: none; }
+.rc-tick-key { width: 2px; height: 8px; border-radius: 1px; background: var(--muted); margin: 0 4px; }
+.rc-ref-key { width: 16px; border-top: 1.5px dashed var(--muted); }
+.rc-legend .rc-count { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+.rc-tip {
+  position: absolute; z-index: 5; pointer-events: none; min-width: 150px; max-width: min(280px, 90vw);
+  padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius);
+  background: var(--surface); box-shadow: var(--shadow-2); font-size: 12px; color: var(--muted);
+}
+.rc-tip-row { display: flex; align-items: center; gap: 6px; line-height: 1.5; }
+.rc-tip-row b { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+.rc-tip-strong b { font-size: 14px; }
+.rc-tip-key { width: 12px; height: 2px; border-radius: 1px; flex: none; background: transparent; }
+.rc-tip-title { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--border); color: var(--text); font-weight: 500; overflow-wrap: anywhere; }
+.rc-tip-meta { margin-top: 2px; }
+.rc-tip-hint { margin-top: 6px; font-size: 11.5px; }
+.rc-sr { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.rc-caption { margin: var(--s3) 0 0; font-size: 13px; line-height: 1.45; }
+.rc-caption .stat-sub { font-size: 12.5px; }
+.rc-note { margin-top: var(--s1); }
+.rc-empty { font-size: 13px; color: var(--muted); }
+.rc-empty p { margin: 0 0 var(--s2); }
+.rc-empty strong { color: var(--text); }
+.rc-empty ul { margin: 0 0 var(--s2); padding-left: 18px; }
+.rc-empty li + li { margin-top: 4px; }
+.rc-details { margin-top: var(--s2); font-size: 12.5px; }
+.rc-details > summary { color: var(--muted); cursor: pointer; width: max-content; }
+.rc-table-wrap { max-height: 280px; overflow: auto; margin-top: var(--s2); border: 1px solid var(--border); border-radius: var(--radius); }
+.rc-table { width: 100%; font-size: 12.5px; }
+.rc-table :is(th, td) { padding: 4px 8px; white-space: nowrap; }
+.rc-table th { position: sticky; top: 0; background: var(--surface-2); }
+.rc-table td:first-child { max-width: 260px; overflow: hidden; text-overflow: ellipsis; }
+#runs-body[aria-busy="true"] #charts { opacity: 0.6; transition: opacity var(--slow) var(--ease); }
 
 /* --- Sessions list --- */
 .sessions-table th:first-child { border-top-left-radius: var(--radius-lg); }
@@ -995,6 +1053,33 @@ tr.session-row[data-pause] { --row-c: var(--st-pause-dot); }
 .chat-child-preview summary { color: var(--muted); }
 .chat-child-preview pre { max-height: none; }
 .chat-preview pre { border-style: dashed; }
+.chat-turn { display: flex; flex-direction: column; gap: var(--s3); }
+/* a turn's work folded behind one line; the reply stays below it */
+.chat-activity > summary {
+  display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: var(--s3); align-items: center;
+  padding: 0; border-radius: var(--radius);
+}
+/* the app's chevron, drawn inside the pill rather than before the label column */
+.chat-activity > summary::before { content: none; }
+.chat-activity > summary .chat-who { padding-top: 0; }
+.chat-activity-text {
+  justify-self: start; max-width: 100%; overflow-wrap: anywhere; font-size: 13px; color: var(--muted);
+  border: 1px dashed var(--border); border-radius: var(--radius-lg); padding: 4px 12px;
+}
+.chat-activity-text::before {
+  content: ""; display: inline-block; width: 6px; height: 6px; margin: 0 9px 2px 0;
+  border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor;
+  transform: rotate(-45deg); transition: transform var(--fast) var(--ease);
+}
+.chat-activity[open] .chat-activity-text::before { transform: rotate(45deg); margin-bottom: 4px; }
+.chat-activity > summary:hover .chat-activity-text { color: var(--text); border-color: var(--border-strong); }
+.chat-activity > summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.chat-activity[open] > .chat-activity-rows { margin-top: var(--s3); }
+.chat-activity.working .chat-activity-text { color: var(--st-run); }
+.chat-activity.working .chat-activity-text::after {
+  content: ""; display: inline-block; width: 7px; height: 7px; margin-left: 8px; border-radius: 50%;
+  background: var(--st-run-dot); vertical-align: 1px; animation: pulse 1.2s ease-in-out infinite;
+}
 #chat-form textarea { min-height: 88px; }
 .notice.approval .args { margin-top: var(--s2); background: var(--surface); font-size: 13px; color: var(--text); }
 .sources { margin-bottom: var(--s4); }
@@ -1237,7 +1322,7 @@ tr.session-row[data-pause] { --row-c: var(--st-pause-dot); }
   :is(.live-body, #raw-body) .raw-row { grid-template-columns: max-content minmax(0, 1fr); gap: 2px 10px; }
   :is(.live-body, #raw-body) .raw-row .raw-idx { text-align: left; }
   :is(.live-body, #raw-body) .raw-row .raw-payload { grid-column: 1 / -1; }
-  .chat-row { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+  :is(.chat-row, .chat-activity > summary) { grid-template-columns: minmax(0, 1fr); gap: 2px; }
   .chat-who { text-align: left; padding-top: 0; }
   .turn-stats { margin-left: 0; gap: var(--s3); flex-basis: 100%; }
   .card, .tile { padding: 14px var(--s4); }

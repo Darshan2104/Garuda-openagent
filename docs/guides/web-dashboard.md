@@ -693,6 +693,22 @@ a resumable stop is drawn **paused** with its reason and how it resumes
 header; like the Sessions list, its filter and the outcome counts read its
 recorded outcome (`failed`), so **failed** finds it.
 
+Under the tiles, four charts cover the same runs and follow the search and
+filters. **Tokens** (prompt and completion), **Duration** and **Cost per run**
+draw one bar per run, oldest on the left, so a run sits at the same place in
+all three; the y axes are in tokens, time and dollars, and the duration chart
+marks the median. A run that did not record the measure is a short tick under
+the axis, counted in the legend, never a bar of zero. Hover anywhere over a
+run's column (or tab to a chart and use the arrow keys) for a tooltip with its
+values, task, agent, status and start time; the same run lights up in the
+other charts, and a click or Enter opens it. **Outcomes** splits the runs by
+how they ended (completed, failed, refused or cancelled, in progress, no
+outcome); clicking a part filters the list to it. When no run can be priced,
+the cost card says why: runs that recorded no tokens (external harnesses and
+flows report none) and models with no known price. A run is priced from what
+its provider charged, else `GARUDA_TOKEN_PRICES`, else Garuda's built-in
+pricing snapshot. Each per-run chart has a **Table view** with every value.
+
 A run's page (`#/runs/<id>`) shows live turns, model thinking where available,
 tool calls, approvals, completion checks, diffs, metrics, and nested subagent
 traces. A chat can continue without discarding its workspace or event
@@ -1045,6 +1061,23 @@ has the run's record.
 - **End chat** asks first when a turn is running or an approval is waiting.
 - If the dashboard stops answering, the page says so, retries with backoff (up
   to 30 seconds between tries) and recovers by itself.
+- **Enter** sends; **Shift+Enter** starts a new line (**⌘/Ctrl+Enter** also
+  sends). Enter that confirms an input-method composition (Japanese, Chinese, …)
+  does not send, an empty box sends nothing, and a second Enter while a message
+  is being sent is ignored.
+- Each turn shows the agent's reply. Everything else the turn did (thinking,
+  tool calls, results, denials, notes) is folded into one summary row before the
+  reply, such as *Thought ×2 · 2 tool calls · 2 results*. Click it, or focus it
+  and press Enter or Space, to see the turn in full, in the order it ran;
+  long results scroll inside their row. The page remembers which turns you
+  opened while it stays open. A turn still running shows its summary with
+  **working…**; a turn that ended without a reply (an error, a stop) shows the
+  error, or the last thing it did, instead. **trace** opens the whole record.
+- A reply without a tool call ends the turn: the chat waits for your next
+  message instead of telling the model to keep working or call `task_complete`
+  (a chat used to answer "Hello! How can I help you today?" by starting to run
+  tools). `garuda chat` behaves the same; `garuda run`, flows, starters and evals
+  still nudge (see [the loop](../how-it-works/native-harness-loop.md)).
 
 A tool call that needs approval shows a card in the chat with **Allow** and
 **Deny**, the same words as everywhere else on the dashboard. The chat's poll is

@@ -145,6 +145,11 @@ class AgentConfig:
     # at 3. Only applies where a tool-free response does not already end the run
     # (the completion verifier is on). 0 disables the stop.
     no_tool_stop_after: int = 5
+    # Interactive chat (the dashboard's Chat and `garuda chat`): a response with text
+    # and no tool call is the turn's answer, so it ends the turn without the
+    # continue nudge. Set only by those chat paths, never profile-authorable;
+    # unattended runs keep the nudge and the `no_tool_calls` wind-down.
+    reply_ends_turn: bool = False
     # Run contiguous runs of side-effect-free verification commands concurrently
     # at the completion gate. Cannot change a verdict — the allowlist in
     # core/evidence.py admits only non-mutating readers, and evidence stays in the
