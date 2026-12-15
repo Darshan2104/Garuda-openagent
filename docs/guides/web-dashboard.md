@@ -693,6 +693,22 @@ a resumable stop is drawn **paused** with its reason and how it resumes
 header; like the Sessions list, its filter and the outcome counts read its
 recorded outcome (`failed`), so **failed** finds it.
 
+Under the tiles, four charts cover the same runs and follow the search and
+filters. **Tokens** (prompt and completion), **Duration** and **Cost per run**
+draw one bar per run, oldest on the left, so a run sits at the same place in
+all three; the y axes are in tokens, time and dollars, and the duration chart
+marks the median. A run that did not record the measure is a short tick under
+the axis, counted in the legend, never a bar of zero. Hover anywhere over a
+run's column (or tab to a chart and use the arrow keys) for a tooltip with its
+values, task, agent, status and start time; the same run lights up in the
+other charts, and a click or Enter opens it. **Outcomes** splits the runs by
+how they ended (completed, failed, refused or cancelled, in progress, no
+outcome); clicking a part filters the list to it. When no run can be priced,
+the cost card says why: runs that recorded no tokens (external harnesses and
+flows report none) and models with no known price. A run is priced from what
+its provider charged, else `GARUDA_TOKEN_PRICES`, else Garuda's built-in
+pricing snapshot. Each per-run chart has a **Table view** with every value.
+
 A run's page (`#/runs/<id>`) shows live turns, model thinking where available,
 tool calls, approvals, completion checks, diffs, metrics, and nested subagent
 traces. A chat can continue without discarding its workspace or event

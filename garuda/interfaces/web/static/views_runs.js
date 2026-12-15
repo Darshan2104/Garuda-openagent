@@ -1,7 +1,9 @@
 /* The runs list: every past run, with the stats over them.
  *
  * The browser replacement for `python -m garuda.eval.dashboard`, plus four charts over the
- * same rows. Each row's task links to its trace and its name to its session.
+ * same rows (runs_charts.js: tokens, duration and cost per run, and how the runs ended; each
+ * hoverable and keyboard-operable, a run's bar opening its trace). Each row's task links to
+ * its trace and its name to its session.
  *
  * The page head and the filter controls are rendered once per visit and never replaced: a
  * filter change re-renders only the tiles, charts and table (#runs-body), so typing in the
@@ -146,8 +148,17 @@ function renderRunsBody(state) {
         " newest of " + state.total.toLocaleString("en-US") + " runs; load older ones below the table.</p>"
       : "") +
     '<div class="grid cols-4" id="tiles">' + tilesHtml(runs, state.total) + "</div>" +
-    '<div class="grid cols-4" id="charts">' + chartsHtml(runs) + "</div>" +
+    '<div class="grid cols-4" id="charts">' + runsChartsHtml(runs) + "</div>" +
     '<div class="card table-wrap" id="table-card">' + tableHtml(runs) + moreHtml(state) + "</div>";
+  // Clicking a part of the outcome bar filters the list to it, as the status select does.
+  mountRunsCharts(el("charts"), runs, { onFilter: function (status) {
+    if (STATE.runsList !== state || state.filters.status === status) return;
+    state.filters.status = status;
+    var select = el("f-status");
+    if (select) select.value = status;
+    setRouteParams(state.filters, { push: true });
+    loadRuns(state);
+  } });
   var more = el("runs-more");
   if (more) {
     more.addEventListener("click", function () {
@@ -251,42 +262,6 @@ function tile(label, value, sub) {
     '<div class="stat-value">' + esc(value) + "</div>" +
     '<div class="stat-sub">' + esc(sub) + "</div></div>"
   );
-}
-
-function chartsHtml(runs) {
-  // Oldest-first so the charts read left-to-right in time; the table stays newest-first.
-  var series = runs.slice().reverse();
-  // Only runs that recorded the measure are plotted; an unknown is left out, not drawn as 0.
-  var costs = series.filter(function (r) { return typeof r.cost_usd === "number"; }).map(function (r) {
-    return {
-      value: r.cost_usd,
-      cls: runOutcome(r) === "failed" ? "bar-err" : "",
-      label: fmt.truncate(r.task, 60) + " — " + fmt.cost(r.cost_usd)
-    };
-  });
-  var tokens = series.filter(function (r) {
-    return typeof r.prompt_tokens === "number" || typeof r.completion_tokens === "number";
-  }).map(function (r) {
-    return {
-      a: r.prompt_tokens || 0,
-      b: r.completion_tokens || 0,
-      label: fmt.tokens(r.prompt_tokens) + " in / " + fmt.tokens(r.completion_tokens) + " out"
-    };
-  });
-  var durations = series
-    .filter(function (r) { return typeof r.duration_ms === "number"; })
-    .map(function (r) { return { value: r.duration_ms }; });
-  var counts = outcomeCounts(runs);
-
-  return [
-    '<div class="card">' + bars(costs, { title: "Cost per run", emptyNote: "No run could be priced." }) + "</div>",
-    '<div class="card">' + stack(tokens, { title: "Tokens", aLabel: "prompt", bLabel: "completion", emptyNote: "No token counts recorded." }) + "</div>",
-    '<div class="card">' + line(durations, { title: "Duration", emptyNote: "Need at least two timed runs." }) + "</div>",
-    '<div class="card">' + meter(counts.finished ? counts.completed / counts.finished : 0, {
-      title: "Completed",
-      caption: counts.completed + " / " + counts.finished + " finished runs completed (not verification)"
-    }) + "</div>"
-  ].join("");
 }
 
 /* The task cell carries the real links: the task to the trace (keyboard-reachable, opens in
