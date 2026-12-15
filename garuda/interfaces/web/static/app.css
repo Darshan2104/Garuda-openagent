@@ -1160,6 +1160,17 @@ tr.session-row[data-pause] { --row-c: var(--st-pause-dot); }
 #rt-table td:first-child :is(a, button) { font-weight: 600; }
 #rt-detail { margin: var(--s4) 0; }
 #rt-detail .meta { margin-top: 4px; font-size: 13px; }
+/* Runtime login: row actions and the streamed login panel. */
+#rt-table .rt-login-actions { display: inline-flex; flex-wrap: wrap; gap: var(--s1); margin-left: var(--s1); vertical-align: middle; }
+#rt-table .rt-login-guidance, #rt-table .rt-unavailable-reason { display: block; margin-top: 2px; font-size: 12px; }
+#rt-login-panel .card { margin: var(--s4) 0; }
+#rt-login-panel .rt-login-links { margin: var(--s2) 0; display: grid; gap: var(--s1); }
+#rt-login-panel .rt-login-links a { font-weight: 600; overflow-wrap: anywhere; }
+#rt-login-panel .rt-login-code { display: flex; align-items: center; gap: var(--s2); margin: var(--s2) 0; }
+#rt-login-panel .rt-login-code code { font-size: 22px; letter-spacing: 0.08em; padding: 4px 10px; }
+#rt-login-panel pre.rt-login-output { max-height: 280px; margin-top: var(--s2); }
+#rt-login-panel .rt-login-input { display: flex; flex-wrap: wrap; gap: var(--s2); align-items: center; margin-top: var(--s2); }
+#rt-login-panel .rt-login-input input { flex: 1 1 260px; }
 #daily-card svg { max-height: 220px; }
 /* Usage's range links: a segmented control. */
 .page-head > a.btn[data-range] { border-radius: 0; margin-left: calc(-1px - var(--s3)); min-width: 44px; }

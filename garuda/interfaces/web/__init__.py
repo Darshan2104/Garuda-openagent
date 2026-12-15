@@ -189,6 +189,9 @@ async def serve_dashboard(config: DashboardConfig) -> None:
         warmer.stop()
         server.shutdown()
         server.server_close()
+        if ctx.logins is not None:
+            # A runtime login the dashboard started dies with it, its process group included.
+            ctx.logins.close()
         if ctx.flow_starts is not None:
             # Stop admission, deny outstanding asks and drain the actual flow
             # owners before the shared approval broker and chat owner close.

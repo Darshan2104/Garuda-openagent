@@ -14,6 +14,8 @@
   "setup": "1. Install the Cursor Agent CLI and log in with your Cursor account. 2. Verify: agent --version. The documented default binary is ~/.local/bin/agent; Garuda never reads your Cursor credentials.",
   "login": {
     "flow": "user-cli",
-    "instructions": "Log in to the Cursor Agent CLI, then select this runtime."
+    "instructions": "Log in to the Cursor Agent CLI, then select this runtime.",
+    "argv": ["agent", "login"],
+    "logout_argv": ["agent", "logout"]
   }
 }

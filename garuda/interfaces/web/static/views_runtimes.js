@@ -22,6 +22,7 @@ function runtimesView() {
     .then(function (both) {
       STATE.runtimes = both[0];
       STATE.rtSessions = both[1];
+      STATE.rtDetail = null;
       renderRuntimes(both[0], null, null);
     })
     .catch(function (err) {
@@ -33,7 +34,11 @@ function runtimesView() {
 }
 
 function rtPill(rt) {
-  if (!rt.available) return '<span class="pill unknown">unavailable</span>';
+  if (!rt.available) {
+    // Health is the launched executable's (an adapter for claude/codex), not the login's.
+    return '<span class="pill unknown">unavailable</span>' + (rt.unavailable_reason
+      ? '<span class="stat-sub rt-unavailable-reason">' + esc(rt.unavailable_reason) + "</span>" : "");
+  }
   return '<span class="pill success">available</span>';
 }
 
@@ -54,7 +59,7 @@ function renderRuntimes(runtimes, detail, detailId) {
       "<td>" + esc(rt.kind) + "</td>" +
       "<td>" + rtPill(rt) + "</td>" +
       "<td>" + esc(rt.version) + "</td>" +
-      "<td>" + loginPill(rt.login_check) + "</td>" +
+      "<td>" + loginPill(rt.login_check) + rtLoginCell(rt) + "</td>" +
       "</tr>";
   }).join("");
   var detailHtml = '<p class="stat-sub" id="rt-detail">Click a runtime name for its executable, capabilities and auth guidance.</p>';
@@ -69,6 +74,7 @@ function renderRuntimes(runtimes, detail, detailId) {
     '<div class="table-wrap"><table class="table-stack" id="rt-table"><thead><tr>' +
     "<th>Runtime</th><th>Kind</th><th>Health</th><th>Version</th><th>Login</th>" +
     "</tr></thead><tbody>" + rows + "</tbody></table></div>" +
+    '<div id="rt-login-panel">' + rtLoginPanelHtml() + "</div>" +
     detailHtml +
     renderRtOps() + rtDatalistsHtml(runtimes, STATE.rtSessions || [])
   );
@@ -93,6 +99,7 @@ function renderRuntimes(runtimes, detail, detailId) {
     });
   }
   wireRtOps();
+  wireRtLogin();
   var refresh = el("rt-login-refresh");
   if (refresh) refresh.addEventListener("click", function () {
     refresh.disabled = true;
@@ -132,6 +139,7 @@ function renderRtDetail(rt) {
 function selectRuntime(runtimeId) {
   api("/api/runtimes/" + encodeURIComponent(runtimeId))
     .then(function (detail) {
+      STATE.rtDetail = detail;
       renderRuntimes(STATE.runtimes || [], detail, runtimeId);
     })
     .catch(function (err) {
@@ -280,6 +288,253 @@ function wireRtOps() {
   }
   el("rt-recover-classify").addEventListener("click", function () { recover("GET", this); });
   el("rt-recover-run").addEventListener("click", function () { recover("POST", this); });
+}
+
+/* --- runtime login ---------------------------------------------------------------------
+ * "Log in" runs the harness's own documented login command (the manifest's, e.g. `claude
+ * auth login`) under a terminal the dashboard server owns. This panel streams its redacted
+ * output, shows a sign-in URL as a link and a device code with a Copy button, and takes a
+ * line of input only when the command is asking for one. Polling the login is its
+ * heartbeat: the server kills it when the page stops asking. Leaving the page or closing
+ * the tab cancels it at once; the server also stops it after 10 minutes. A harness that
+ * documents no login command shows its guidance instead of a button. */
+
+var RT_LOGIN = { session: null, poller: null, painted: "" };
+
+function rtLoginBusy() {
+  return !!(RT_LOGIN.session && !RT_LOGIN.session.done);
+}
+
+function rtLoginCell(rt) {
+  if (rt.login_command) {
+    var off = !canWrite() || rtLoginBusy();
+    var title = canWrite() ? "" : ' title="Dashboard is read-only"';
+    var html = '<span class="rt-login-actions"><button type="button" class="btn btn-small" data-rt-login="' +
+      esc(rt.runtime_id) + '" data-action="login"' + (off ? " disabled" : "") + title + ">Log in</button>";
+    if (rt.logout_command) {
+      html += '<button type="button" class="btn btn-small" data-rt-login="' + esc(rt.runtime_id) +
+        '" data-action="logout"' + (off ? " disabled" : "") + title + ">Log out</button>";
+    }
+    return html + "</span>";
+  }
+  var instructions = rt.login && rt.login.instructions;
+  return instructions ? '<span class="stat-sub rt-login-guidance">' + codeText(instructions) + "</span>" : "";
+}
+
+/* `text` (already redacted by the server) with each http(s) URL as a link. */
+function rtLinkify(text) {
+  var out = "", last = 0, pattern = /https?:\/\/[^\s<>"'`]+/g, match;
+  while ((match = pattern.exec(text)) !== null) {
+    var url = match[0].replace(/[.,;:!?)\]}'"]+$/, "");
+    out += esc(text.slice(last, match.index)) +
+      '<a href="' + esc(url) + '" target="_blank" rel="noopener noreferrer">' + esc(url) + "</a>";
+    last = match.index + url.length;
+    pattern.lastIndex = last;
+  }
+  return out + esc(text.slice(last));
+}
+
+function rtLoginStateHtml(s) {
+  var labels = { running: "running", checking: "checking login", succeeded: "done", failed: "failed",
+                 cancelled: "cancelled", timed_out: "timed out" };
+  var cls = s.state === "succeeded" ? "success" : (s.state === "running" || s.state === "checking"
+    ? "running" : (s.state === "failed" || s.state === "timed_out" ? "failed" : "unknown"));
+  return '<span class="pill ' + cls + '" data-login-state="' + esc(s.state) + '">' + esc(labels[s.state] || s.state) + "</span>";
+}
+
+function rtLoginPanelHtml() {
+  var s = RT_LOGIN.session;
+  if (!s) return "";
+  var verb = s.action === "logout" ? "Log out of " : "Log in to ";
+  var html = '<div class="card" id="rt-login-card" data-login-id="' + esc(s.login_id) + '">' +
+    "<h2>" + esc(verb + s.runtime_id) + " " + '<span id="rt-login-state">' + rtLoginStateHtml(s) + "</span></h2>" +
+    '<div class="meta">runs <code>' + esc(s.command) + "</code> on this machine, the harness's own " +
+    "command; Garuda never reads what it stores.</div>" +
+    '<div id="rt-login-links"></div><div id="rt-login-codes"></div>' +
+    '<pre class="rt-login-output" id="rt-login-output"></pre>' +
+    '<div id="rt-login-result"></div>';
+  if (!s.done) {
+    html += '<div class="rt-login-input"><input id="rt-login-input" autocomplete="off" spellcheck="false" ' +
+      'aria-label="Answer the login command" placeholder="Only when the command asks: paste a code, then Send" disabled>' +
+      '<button type="button" class="btn" id="rt-login-send" disabled>Send</button>' +
+      '<button type="button" class="btn btn-danger" id="rt-login-cancel">Cancel</button></div>';
+  } else {
+    html += '<div class="row"><button type="button" class="btn" id="rt-login-dismiss">Dismiss</button></div>';
+  }
+  return html + "</div>";
+}
+
+/* Update the panel's parts in place: repainting it would clear what the user is typing. */
+function rtLoginPaint() {
+  var s = RT_LOGIN.session, panel = el("rt-login-panel");
+  if (!panel) return;
+  var key = s ? s.login_id + ":" + s.done : "";
+  if (RT_LOGIN.painted !== key || !!el("rt-login-card") !== !!s) {
+    panel.innerHTML = rtLoginPanelHtml();
+    RT_LOGIN.painted = key;
+    rtLoginWirePanel();
+  }
+  if (!s) return;
+  el("rt-login-state").innerHTML = rtLoginStateHtml(s);
+  el("rt-login-links").innerHTML = (s.links || []).map(function (url) {
+    return '<a class="rt-login-link" href="' + esc(url) + '" target="_blank" rel="noopener noreferrer">' +
+      "Open sign-in page: " + esc(url) + "</a>";
+  }).join("");
+  el("rt-login-codes").innerHTML = (s.codes || []).map(function (code) {
+    return '<div class="rt-login-code"><span class="meta">code</span> <code class="rt-code-value">' + esc(code) +
+      '</code><button type="button" class="btn btn-small" data-copy-code="' + esc(code) + '">Copy</button></div>';
+  }).join("");
+  var output = el("rt-login-output");
+  if (output.getAttribute("data-version") !== String(s.version)) {
+    output.innerHTML = rtLinkify(s.output || "");
+    output.setAttribute("data-version", String(s.version));
+    output.scrollTop = output.scrollHeight;
+  }
+  var input = el("rt-login-input");
+  if (input) {
+    input.disabled = !s.awaiting_input;
+    el("rt-login-send").disabled = !s.awaiting_input;
+  }
+  var result = el("rt-login-result");
+  if (s.done) {
+    var check = s.login_check ? loginPill(s.login_check) : "";
+    result.innerHTML = s.state === "succeeded"
+      ? '<div class="notice"><div class="notice-body">' + check + " " + esc(s.command) + " finished.</div></div>"
+      : '<div class="notice err"><div class="notice-title">' + esc(s.action === "logout" ? "Log out" : "Log in") +
+        " did not complete</div><div class=\"notice-body\">" + esc(s.error || s.state) + " " + check + "</div></div>";
+  }
+  var codes = panel.querySelectorAll("[data-copy-code]");
+  for (var i = 0; i < codes.length; i++) codes[i].addEventListener("click", rtLoginCopy);
+}
+
+function rtLoginCopy(ev) {
+  var button = ev.currentTarget, code = button.getAttribute("data-copy-code");
+  var done = function () { button.textContent = "Copied"; };
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(code).then(done, function () { button.textContent = "Copy failed"; });
+  }
+}
+
+function rtLoginWirePanel() {
+  var cancel = el("rt-login-cancel");
+  if (cancel) cancel.addEventListener("click", function () {
+    var s = RT_LOGIN.session;
+    if (!s) return;
+    guardAction(cancel, function () {
+      return api(rtLoginPath(s.runtime_id) + "/cancel", { method: "POST", body: { login_id: s.login_id } })
+        .then(rtLoginUpdate, function (err) { toast(err.message); });
+    }, { busy: "cancelling…" });
+  });
+  var send = el("rt-login-send"), input = el("rt-login-input");
+  function submit() {
+    var s = RT_LOGIN.session;
+    if (!s || !input.value || send.disabled) return;
+    var text = input.value;
+    input.value = "";
+    guardAction(send, function () {
+      return api(rtLoginPath(s.runtime_id) + "/input", { method: "POST", body: { login_id: s.login_id, text: text } })
+        .then(rtLoginUpdate, function (err) { toast(err.message); });
+    }, { busy: "sending…" });
+  }
+  if (send) send.addEventListener("click", submit);
+  if (input) input.addEventListener("keydown", function (ev) { if (ev.key === "Enter") { ev.preventDefault(); submit(); } });
+  var dismiss = el("rt-login-dismiss");
+  if (dismiss) dismiss.addEventListener("click", function () {
+    RT_LOGIN.session = null;
+    rtLoginPaint();
+  });
+}
+
+function rtLoginPath(runtimeId) {
+  return "/api/runtimes/" + encodeURIComponent(runtimeId) + "/login";
+}
+
+function rtLoginUpdate(s) {
+  if (!s || (RT_LOGIN.session && RT_LOGIN.session.login_id !== s.login_id)) return;
+  var finished = s.done && !(RT_LOGIN.session && RT_LOGIN.session.done);
+  RT_LOGIN.session = s;
+  rtLoginPaint();
+  if (finished) rtLoginFinished();
+}
+
+/* The command exited and the server re-ran the login check: re-read the rows. */
+function rtLoginFinished() {
+  if (RT_LOGIN.poller) { RT_LOGIN.poller.stop(); RT_LOGIN.poller = null; }
+  api("/api/runtimes").then(function (rows) {
+    STATE.runtimes = rows;
+    var detail = STATE.rtDetail || null;
+    renderRuntimes(rows, detail, detail ? detail.runtime_id : null);
+  }, function (err) { if (!isSuperseded(err)) toast(err.message); });
+}
+
+function rtLoginPoll() {
+  var s = RT_LOGIN.session;
+  if (!s || s.done) return null;
+  return api(rtLoginPath(s.runtime_id) + "?login_id=" + encodeURIComponent(s.login_id))
+    .then(rtLoginUpdate, function (err) {
+      if (isSuperseded(err)) return;
+      if (err.status === 404) {
+        RT_LOGIN.session = Object.assign({}, s, { done: true, state: "cancelled", error: err.message });
+        rtLoginPaint();
+        rtLoginFinished();
+      }
+    });
+}
+
+function rtLoginStart(button) {
+  var runtimeId = button.getAttribute("data-rt-login"), action = button.getAttribute("data-action");
+  var row = (STATE.runtimes || []).filter(function (rt) { return rt.runtime_id === runtimeId; })[0] || {};
+  var confirmText = action === "logout"
+    ? "Log out of " + runtimeId + "? This runs `" + row.logout_command + "`, which signs this machine out." : null;
+  guardAction(button, function () {
+    return api(rtLoginPath(runtimeId), { method: "POST", body: { action: action } }).then(function (s) {
+      RT_LOGIN.session = s;
+      RT_LOGIN.painted = "";
+      // Re-render the rows: every Log in / Log out button waits while this one runs.
+      if (/^#\/runtimes(?:$|\?)/.test(location.hash || "")) {
+        var detail = STATE.rtDetail || null;
+        renderRuntimes(STATE.runtimes || [], detail, detail ? detail.runtime_id : null);
+      }
+      if (RT_LOGIN.poller) RT_LOGIN.poller.stop();
+      // Keep polling in a hidden tab: the user is signing in on another one.
+      RT_LOGIN.poller = new Poller(rtLoginPoll, 700, { keepAliveHidden: function () { return rtLoginBusy(); },
+                                                        hiddenInterval: 5000 }).start();
+    }, function (err) {
+      if (isSuperseded(err)) return;
+      toast(err.message);
+    });
+  }, { confirm: confirmText, busy: "starting…" });
+}
+
+function wireRtLogin() {
+  var buttons = document.querySelectorAll("#rt-table [data-rt-login]");
+  for (var i = 0; i < buttons.length; i++) {
+    buttons[i].addEventListener("click", function (ev) { rtLoginStart(ev.currentTarget); });
+  }
+  RT_LOGIN.painted = "";
+  rtLoginPaint();
+}
+
+/* Cancel a running login without waiting for an answer: the page is going away. */
+function rtLoginAbandon() {
+  var s = RT_LOGIN.session;
+  if (RT_LOGIN.poller) { RT_LOGIN.poller.stop(); RT_LOGIN.poller = null; }
+  if (!s || s.done) return;
+  RT_LOGIN.session = null;
+  try {
+    fetch(rtLoginPath(s.runtime_id) + "/cancel", {
+      method: "POST", keepalive: true,
+      headers: { "X-Garuda-Token": TOKEN, "Content-Type": "application/json" },
+      body: JSON.stringify({ login_id: s.login_id })
+    }).catch(function () { /* the server's heartbeat timeout stops it anyway */ });
+  } catch (e) { /* as above */ }
+}
+
+if (typeof window !== "undefined" && window.addEventListener) {
+  window.addEventListener("hashchange", function () {
+    if (!/^#\/runtimes(?:$|\?)/.test(location.hash || "")) rtLoginAbandon();
+  });
+  window.addEventListener("pagehide", rtLoginAbandon);
 }
 
 /* --- providers and limits (F.2) -------------------------------------------------------------
