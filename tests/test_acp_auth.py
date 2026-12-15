@@ -265,10 +265,14 @@ def test_shipped_manifests_never_act_on_credential_stores():
     for path in manifests:
         data = json.loads(path.read_text(encoding="utf-8"))
         for key, value in data.items():
-            if key in _MANIFEST_PROSE:
+            if key == "login" and isinstance(value, dict):
+                # Its instructions are prose; its login/logout argv is run by the dashboard.
+                value = {k: v for k, v in value.items() if k in ("argv", "logout_argv")}
+            elif key in _MANIFEST_PROSE:
                 continue
             for text in _manifest_values(value):
                 hits.extend(f"{path.name}:{key}:{marker}" for marker in _string_hits(text))
     assert hits == [], f"shipped manifests act on credential stores: {hits}"
-    planted = {"auth_probe": ["cat", "~/.codex/auth.json"]}
+    planted = {"auth_probe": ["cat", "~/.codex/auth.json"],
+               "login": {"argv": ["cp", "~/.claude/.credentials.json", "/tmp"]}}
     assert any(_string_hits(t) for v in planted.values() for t in _manifest_values(v))

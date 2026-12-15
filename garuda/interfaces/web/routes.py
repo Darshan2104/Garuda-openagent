@@ -80,6 +80,8 @@ class DashboardContext:
     workspaces: tuple[Path, ...] = ()
     #: One harness discovery shared by the runtime pages for a few seconds (discovery.py).
     discovery: DiscoveryMemo = field(default_factory=DiscoveryMemo)
+    #: Runtime logins this dashboard runs (runtime_login.py); created on the first one.
+    logins: Any = None
 
     @property
     def allowed_workspaces(self) -> tuple[Path, ...]:
@@ -1143,12 +1145,19 @@ def _job_expired(job_id: str) -> Response:
 
 @route("GET", r"/api/runtimes")
 def _runtimes(request: Request, ctx: DashboardContext, _match) -> Response:
-    from garuda.interfaces.web.runtimes import list_runtimes, login_checks, with_login_checks
+    from garuda.interfaces.web.runtimes import (
+        list_runtimes,
+        login_checks,
+        registry_from_context,
+        with_login_actions,
+        with_login_checks,
+    )
 
     workspace = str(ctx.workspace)
-    return ok(with_login_checks(list_runtimes(workspace=workspace, extra=ctx.extra,
-                                              memo=ctx.discovery),
-                                login_checks(ctx.extra, workspace)))
+    registry = registry_from_context(ctx.extra, workspace)
+    entries = list_runtimes(registry=registry, memo=ctx.discovery)
+    return ok(with_login_actions(with_login_checks(entries, login_checks(ctx.extra, workspace)),
+                                 registry))
 
 
 def _usage_range(request: Request):
@@ -1298,14 +1307,126 @@ def _providers_refresh(request: Request, ctx: DashboardContext, _match) -> Respo
 
 @route("GET", r"/api/runtimes/(?P<rid>[A-Za-z0-9._-]+)")
 def _runtime_detail(request: Request, ctx: DashboardContext, match) -> Response:
-    from garuda.interfaces.web.runtimes import inspect_runtime, login_checks
+    from garuda.interfaces.web.runtimes import (
+        inspect_runtime,
+        login_checks,
+        registry_from_context,
+        with_login_actions,
+    )
 
     workspace = str(ctx.workspace)
     payload = inspect_runtime(None, match["rid"], workspace=workspace, extra=ctx.extra,
                               memo=ctx.discovery, checks=login_checks(ctx.extra, workspace))
     if payload is None:
         return not_found(f"No runtime {match['rid']!r}.")
-    return ok(payload)
+    return ok(with_login_actions([payload], registry_from_context(ctx.extra, workspace))[0])
+
+
+# --- runtime login: the harness's own documented login command, run for the user ------
+#
+# Write mode plus the request gate every route already passed (loopback Host, same-origin
+# Origin, the capability token): the same authority as every other mutating dashboard
+# action. The browser names a runtime id and nothing else; the command is the trusted
+# manifest's `login.argv` / `login.logout_argv` (runtime_login.py).
+
+_LOGIN_ID = re.compile(r"[0-9a-f]{32}\Z")
+
+
+def _logins(ctx: DashboardContext):
+    if ctx.logins is None:
+        from garuda.interfaces.web.runtime_login import LoginManager
+
+        # A finished login makes the shared discovery stale: the row must re-read.
+        ctx.logins = LoginManager(on_finish=lambda _rid: ctx.discovery.forget())
+    return ctx.logins
+
+
+def _login_refusal(exc) -> Response:
+    return error(exc.code, str(exc), status=exc.status)
+
+
+def _login_body(request: Request) -> tuple[dict, Response | None]:
+    body = request.json_body()
+    if not isinstance(body, dict):
+        return {}, invalid("The request body must be a JSON object.")
+    login_id = body.get("login_id")
+    if not isinstance(login_id, str) or not _LOGIN_ID.match(login_id):
+        return body, invalid("`login_id` from the running login is required.")
+    return body, None
+
+
+@route("POST", r"/api/runtimes/(?P<rid>[A-Za-z0-9._-]+)/login")
+def _runtime_login_start(request: Request, ctx: DashboardContext, match) -> Response:
+    """Run the runtime's documented login (or logout) command under a dashboard terminal."""
+    from garuda.interfaces.web.runtime_login import LoginRefused
+    from garuda.interfaces.web.runtimes import registry_from_context
+
+    refusal = requires_write(ctx, "logging in to a runtime")
+    if refusal is not None:
+        return refusal
+    body = request.json_body()
+    if not isinstance(body, dict) or set(body) - {"action"}:
+        return invalid("The body may carry only `action` (login or logout).")
+    action = body.get("action", "login")
+    registry = registry_from_context(ctx.extra, str(ctx.workspace))
+    manifest = next((m for m in registry.manifests if m.runtime_id == match["rid"]), None)
+    if manifest is None:
+        return not_found(f"No runtime {match['rid']!r}.")
+    try:
+        return ok(_logins(ctx).start(manifest, action), status=201)
+    except LoginRefused as exc:
+        return _login_refusal(exc)
+
+
+@route("GET", r"/api/runtimes/(?P<rid>[A-Za-z0-9._-]+)/login")
+def _runtime_login_status(request: Request, ctx: DashboardContext, match) -> Response:
+    """The login's state and redacted transcript; polling it keeps the login alive."""
+    from garuda.interfaces.web.runtime_login import LoginRefused
+
+    refusal = requires_write(ctx, "logging in to a runtime")
+    if refusal is not None:
+        return refusal
+    login_id = request.first("login_id")
+    if login_id is not None and not _LOGIN_ID.match(login_id):
+        return invalid("`login_id` is malformed.")
+    try:
+        return ok(_logins(ctx).status(match["rid"], login_id))
+    except LoginRefused as exc:
+        return _login_refusal(exc)
+
+
+@route("POST", r"/api/runtimes/(?P<rid>[A-Za-z0-9._-]+)/login/input")
+def _runtime_login_input(request: Request, ctx: DashboardContext, match) -> Response:
+    """One line typed by the user, written to the login command's terminal as input."""
+    from garuda.interfaces.web.runtime_login import LoginRefused
+
+    refusal = requires_write(ctx, "logging in to a runtime")
+    if refusal is not None:
+        return refusal
+    body, bad = _login_body(request)
+    if bad is not None:
+        return bad
+    try:
+        return ok(_logins(ctx).send_input(match["rid"], body["login_id"], body.get("text")))
+    except LoginRefused as exc:
+        return _login_refusal(exc)
+
+
+@route("POST", r"/api/runtimes/(?P<rid>[A-Za-z0-9._-]+)/login/cancel")
+def _runtime_login_cancel(request: Request, ctx: DashboardContext, match) -> Response:
+    """Kill the login command's whole process group."""
+    from garuda.interfaces.web.runtime_login import LoginRefused
+
+    refusal = requires_write(ctx, "logging in to a runtime")
+    if refusal is not None:
+        return refusal
+    body, bad = _login_body(request)
+    if bad is not None:
+        return bad
+    try:
+        return ok(_logins(ctx).cancel(match["rid"], body["login_id"]))
+    except LoginRefused as exc:
+        return _login_refusal(exc)
 
 
 @route("GET", r"/api/runs/(?P<sid>[^/]+)/handoff")

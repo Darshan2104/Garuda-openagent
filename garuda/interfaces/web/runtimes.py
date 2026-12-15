@@ -9,6 +9,7 @@ and unknown quotas render as such.
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from garuda.acp.catalog import discover, health_of, load_trusted_disabled
@@ -105,6 +106,51 @@ def with_login_checks(entries: list[dict], checks: dict[str, dict]) -> list[dict
     shows it."""
     for entry in entries:
         entry["login_check"] = checks.get(entry["runtime_id"], dict(NOT_CHECKED))
+    return entries
+
+
+_NOT_FOUND = re.compile(r"executable not found: (\S+?)\.?(?:\s|$)")
+
+
+def unavailable_reason(entry: dict, manifest) -> str | None:
+    """Why an unavailable runtime is unavailable, in a few words for its row.
+
+    Health is about the executable Garuda *launches*; the login probe runs a different one
+    for an adapter-backed harness (``claude-agent-acp`` launches, ``claude auth status``
+    probes), so a harness can read logged in and unavailable at once. Naming the missing
+    adapter says which one to install."""
+    if entry.get("available"):
+        return None
+    warnings = [str(w) for w in entry.get("warnings") or []]
+    if manifest is None:
+        return "no manifest configured"
+    if any(w == "disabled by user configuration" for w in warnings):
+        return "disabled in global settings"
+    for warning in warnings:
+        match = _NOT_FOUND.search(warning)
+        if match:
+            binary = match.group(1)
+            login_binaries = {argv[0] for argv in (
+                manifest.login.argv, manifest.login.logout_argv,
+                manifest.auth_probe.argv if manifest.auth_probe is not None else None) if argv}
+            if login_binaries and binary not in login_binaries:
+                return f"adapter not found: {binary}"
+            return f"not found on PATH: {binary}"
+    return warnings[-1] if warnings else "unavailable"
+
+
+def with_login_actions(entries: list[dict], registry: RuntimeRegistry) -> list[dict]:
+    """``entries`` with what the Runtimes row offers: the manifest's documented login and
+    logout commands (``None`` when it documents none — the row shows ``login.instructions``
+    instead) and, for an unavailable runtime, ``unavailable_reason``. Additive fields only."""
+    from garuda.interfaces.web.runtime_login import command_for, command_text
+
+    manifests = {m.runtime_id: m for m in registry.manifests}
+    for entry in entries:
+        manifest = manifests.get(entry["runtime_id"])
+        entry["login_command"] = command_text(command_for(manifest, "login")) if manifest else None
+        entry["logout_command"] = command_text(command_for(manifest, "logout")) if manifest else None
+        entry["unavailable_reason"] = unavailable_reason(entry, manifest)
     return entries
 
 

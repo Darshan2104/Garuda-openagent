@@ -197,6 +197,11 @@ garuda doctor --runtime claude
 - The dashboard's **Providers** and **Runtimes** pages show the last recorded
   check and its age; **Refresh** runs it again
   ([Web dashboard](web-dashboard.md#providers)).
+- On the dashboard's **Runtimes** page, **Log in** runs the harness's documented
+  login command for you and re-runs the check when it finishes
+  ([Log in to a runtime](web-dashboard.md#log-in-to-a-runtime)). A manifest
+  declares those commands as `login.argv` and `login.logout_argv`; one without
+  them shows only its `login.instructions`.
 
 ### Name the harness and model in garuda.yaml
 

@@ -28,6 +28,11 @@ Use a Docker workspace for untrusted workspace commands. Garuda itself, model
 calls, MCP servers, and host tools remain outside that container. External
 harnesses require their own controls and an independently isolated workspace.
 
+Garuda never reads a harness's credentials. The web dashboard's runtime
+**Log in** runs only the login command the trusted manifest documents, in
+write mode and behind the dashboard token; see its
+[safety model](docs/guides/web-dashboard.md#safety-model).
+
 Read [Workspaces and sandboxes](docs/harness/workspaces.md),
 [Permissions](docs/harness/permissions.md) and
 [External harnesses](docs/guides/external-harnesses.md) for the controls and
