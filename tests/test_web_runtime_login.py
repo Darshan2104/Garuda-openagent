@@ -64,9 +64,27 @@ exit 2
 #: Starts a child in its own process group, records both pids, then waits forever.
 SLEEPY_STUB = """#!/bin/sh
 sleep 300 &
-echo "$$ $!" > "$HOME/sleepy.pids"
+echo "$$ $!" > "$HOME/sleepy.pids.tmp" && mv "$HOME/sleepy.pids.tmp" "$HOME/sleepy.pids"
 echo "Waiting for the browser..."
 wait
+"""
+
+#: Asks for a code, then never reads its terminal.
+DEAF_STUB = """#!/bin/sh
+printf "Paste code here > "
+sleep 300
+"""
+
+#: Prints its whole environment and exits.
+ENV_STUB = """#!/bin/sh
+env | sort
+"""
+
+#: Writes to /dev/tty, which needs a controlling terminal.
+CTTY_STUB = """#!/bin/sh
+if (echo CTTY-OK > /dev/tty) 2>/dev/null; then exit 0; fi
+echo CTTY-MISSING
+exit 1
 """
 
 
@@ -74,7 +92,8 @@ wait
 def scratch(tmp_path, monkeypatch):
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
-    for name, body in (("claude", CLAUDE_STUB), ("sleepy-cli", SLEEPY_STUB)):
+    for name, body in (("claude", CLAUDE_STUB), ("sleepy-cli", SLEEPY_STUB),
+                       ("deaf-cli", DEAF_STUB), ("env-cli", ENV_STUB), ("ctty-cli", CTTY_STUB)):
         path = bin_dir / name
         path.write_text(body)
         path.chmod(0o755)
@@ -87,10 +106,15 @@ def scratch(tmp_path, monkeypatch):
     return home
 
 
+def _stub_manifest(runtime_id, cli):
+    return {"runtime_id": runtime_id, "kind": "acp", "command": [f"{runtime_id}-acp"], "version": "1",
+            "login": {"instructions": f"Run `{cli} login`.", "argv": [cli, "login"]}}
+
+
 def _manifests():
-    sleepy = {"runtime_id": "sleepy", "kind": "acp", "command": ["sleepy-acp"], "version": "1",
-              "login": {"instructions": "Run `sleepy-cli login`.", "argv": ["sleepy-cli", "login"]}}
-    return [*builtin_manifest_dicts(), sleepy]
+    return [*builtin_manifest_dicts(), _stub_manifest("sleepy", "sleepy-cli"),
+            _stub_manifest("deaf", "deaf-cli"), _stub_manifest("envdump", "env-cli"),
+            _stub_manifest("ctty", "ctty-cli")]
 
 
 #: The real login-check runner, captured before conftest swaps in one that never runs a
@@ -149,6 +173,18 @@ def _until(ctx, rid, login_id, predicate, timeout=15.0):
     raise AssertionError(f"timed out; last state {state}")
 
 
+def _pids(home: Path) -> tuple[int, int]:
+    """The sleepy stub's leader and child pids, once it has written both."""
+    path = home / "sleepy.pids"
+    deadline = time.time() + 10
+    while time.time() < deadline:
+        parts = path.read_text().split() if path.exists() else []
+        if len(parts) == 2:
+            return int(parts[0]), int(parts[1])
+        time.sleep(0.05)
+    raise AssertionError("the stub never wrote its pids")
+
+
 def _alive(pid: int) -> bool:
     try:
         os.kill(pid, 0)
@@ -196,11 +232,11 @@ def test_login_start_is_refused_without_the_dashboards_authority(ctx, scratch, h
 
 
 def test_a_harness_with_no_documented_login_command_gets_its_guidance(ctx):
-    response = call(ctx, "/api/runtimes/cursor/login", method="POST", body={})
+    response = call(ctx, "/api/runtimes/opencode/login", method="POST", body={})
     assert response.status == 400
     error = payload(response)["error"]
     assert error["code"] == "no_login_command"
-    assert "Log in to the Cursor Agent CLI" in error["message"]
+    assert "Log in to OpenCode" in error["message"]
     # omp documents a login command but no logout command.
     response = call(ctx, "/api/runtimes/omp/login", method="POST", body={"action": "logout"})
     assert payload(response)["error"]["code"] == "no_login_command"
@@ -289,11 +325,7 @@ def test_one_login_per_runtime_and_cancel_kills_the_process_group(ctx, scratch):
     first = call(ctx, "/api/runtimes/sleepy/login", method="POST", body={})
     assert first.status == 201, first.body
     lid = payload(first)["login_id"]
-    pids_file = scratch / "sleepy.pids"
-    deadline = time.time() + 10
-    while not pids_file.exists() and time.time() < deadline:
-        time.sleep(0.05)
-    leader, child = (int(p) for p in pids_file.read_text().split())
+    leader, child = _pids(scratch)
 
     second = call(ctx, "/api/runtimes/sleepy/login", method="POST", body={})
     assert second.status == 409 and payload(second)["error"]["code"] == "login_in_progress"
@@ -316,17 +348,13 @@ def test_one_login_per_runtime_and_cancel_kills_the_process_group(ctx, scratch):
 
 
 @pytest.mark.parametrize(("manager", "reason"), [
-    (dict(timeout=0.5), "timed_out"),
-    (dict(heartbeat_grace=0.5), "cancelled"),  # the page stopped polling: tab closed
+    (dict(timeout=2.0), "timed_out"),
+    (dict(heartbeat_grace=2.0), "cancelled"),  # the page stopped polling: tab closed
 ])
 def test_timeout_and_a_silent_page_kill_the_login(ctx, scratch, manager, reason):
     ctx.logins = LoginManager(**manager)
     lid = payload(call(ctx, "/api/runtimes/sleepy/login", method="POST", body={}))["login_id"]
-    pids_file = scratch / "sleepy.pids"
-    deadline = time.time() + 10
-    while not pids_file.exists() and time.time() < deadline:
-        time.sleep(0.05)
-    leader, child = (int(p) for p in pids_file.read_text().split())
+    leader, child = _pids(scratch)
     done = ctx.logins.wait("sleepy", timeout=15)
     assert done["state"] == reason and done["login_id"] == lid
     assert not _alive(leader) and not _alive(child)
@@ -334,11 +362,7 @@ def test_timeout_and_a_silent_page_kill_the_login(ctx, scratch, manager, reason)
 
 def test_closing_the_dashboard_kills_running_logins(ctx, scratch):
     payload(call(ctx, "/api/runtimes/sleepy/login", method="POST", body={}))
-    pids_file = scratch / "sleepy.pids"
-    deadline = time.time() + 10
-    while not pids_file.exists() and time.time() < deadline:
-        time.sleep(0.05)
-    leader, child = (int(p) for p in pids_file.read_text().split())
+    leader, child = _pids(scratch)
     ctx.logins.close()
     assert not _alive(leader) and not _alive(child)
     refused = call(ctx, "/api/runtimes/claude/login", method="POST", body={})
@@ -355,7 +379,9 @@ def test_rows_carry_login_commands_guidance_and_why_unavailable(ctx):
     assert rows["codex"]["login_command"] == "codex login"
     assert rows["codex"]["logout_command"] == "codex logout"
     assert rows["omp"]["login_command"] == "omp login" and rows["omp"]["logout_command"] is None
-    for rid in ("cursor", "opencode", "goose", "pi"):
+    assert rows["cursor"]["login_command"] == "agent login"
+    assert rows["cursor"]["logout_command"] == "agent logout"
+    for rid in ("opencode", "goose", "pi"):
         assert rows[rid]["login_command"] is None and rows[rid]["login"]["instructions"]
     # Logged-in-but-unavailable: the launched adapter is missing, not the login.
     assert rows["claude"]["available"] is False
@@ -386,6 +412,8 @@ def test_builtin_login_commands_are_the_documented_ones():
         ("codex", "argv"): ["codex", "login"],
         ("codex", "logout_argv"): ["codex", "logout"],
         ("omp", "argv"): ["omp", "login"],
+        ("cursor", "argv"): ["agent", "login"],
+        ("cursor", "logout_argv"): ["agent", "logout"],
     }
 
 
@@ -415,3 +443,97 @@ def test_terminal_text_links_and_codes():
     assert links_in(text) == ["https://a.test/x"]
     assert codes_in("Enter this one-time code: ABCD-1234\nversion 2024-1101-0000") == ["ABCD-1234"]
     assert codes_in("open https://x.test/device?code=ABCD-EFGH") == []
+
+
+# --- review hardening ---------------------------------------------------------------------
+
+
+def test_huge_cursor_moves_are_clamped_to_the_screen():
+    started = time.monotonic()
+    text = terminal_text("x\x1b[400000000B\x1b[400000000Cx" + "\x1b[" + "9" * 5000 + "Gy")
+    assert time.monotonic() - started < 1.0
+    assert len(text) < 1_000_000
+    assert text.startswith("x") and text.rstrip().endswith("y")
+
+
+def test_a_fault_while_finishing_still_ends_the_login(ctx, monkeypatch):
+    def boom(*_args, **_kwargs):
+        raise RuntimeError("verdict exploded")
+
+    monkeypatch.setattr(LoginManager, "_verdict", staticmethod(boom))
+    payload(call(ctx, "/api/runtimes/envdump/login", method="POST", body={}))
+    done = ctx.logins.wait("envdump", timeout=10)
+    assert done["done"] and done["finished_at"] and done["state"] == "failed"
+    # The slot is free again.
+    assert call(ctx, "/api/runtimes/envdump/login", method="POST", body={}).status == 201
+
+
+def test_input_to_a_command_that_never_reads_never_hangs(ctx):
+    lid = payload(call(ctx, "/api/runtimes/deaf/login", method="POST", body={}))["login_id"]
+    _until(ctx, "deaf", lid, lambda s: s["awaiting_input"])
+    statuses = []
+    for _ in range(6):
+        started = time.monotonic()
+        response = call(ctx, "/api/runtimes/deaf/login/input", method="POST",
+                        body={"login_id": lid, "text": "A" * 4000})
+        assert time.monotonic() - started < 5.0
+        statuses.append(response.status)
+        assert response.status in (200, 409), response.body
+        time.sleep(0.35)  # let the echo settle so the prompt reads as a question again
+    started = time.monotonic()
+    cancelled = call(ctx, "/api/runtimes/deaf/login/cancel", method="POST", body={"login_id": lid})
+    assert cancelled.status == 200 and time.monotonic() - started < 10.0
+
+
+def test_input_is_refused_unless_the_command_asks_for_it(ctx, scratch):
+    lid = payload(call(ctx, "/api/runtimes/sleepy/login", method="POST", body={}))["login_id"]
+    _pids(scratch)
+    time.sleep(0.5)
+    response = call(ctx, "/api/runtimes/sleepy/login/input", method="POST",
+                    body={"login_id": lid, "text": "hello"})
+    assert response.status == 409 and payload(response)["error"]["code"] == "not_awaiting_input"
+    call(ctx, "/api/runtimes/sleepy/login/cancel", method="POST", body={"login_id": lid})
+
+
+def test_input_longer_than_a_terminal_line_is_refused_not_truncated(ctx):
+    lid = payload(call(ctx, "/api/runtimes/deaf/login", method="POST", body={}))["login_id"]
+    _until(ctx, "deaf", lid, lambda s: s["awaiting_input"])
+    response = call(ctx, "/api/runtimes/deaf/login/input", method="POST",
+                    body={"login_id": lid, "text": "é" * 2048})  # 4096 UTF-8 bytes
+    assert response.status == 400 and "4095 bytes" in payload(response)["error"]["message"]
+    call(ctx, "/api/runtimes/deaf/login/cancel", method="POST", body={"login_id": lid})
+
+
+def test_the_command_has_a_controlling_terminal(ctx):
+    payload(call(ctx, "/api/runtimes/ctty/login", method="POST", body={}))
+    done = ctx.logins.wait("ctty", timeout=10)
+    assert "CTTY-OK" in done["output"] and "CTTY-MISSING" not in done["output"], done
+    assert done["exit_code"] == 0
+
+
+def test_the_command_environment_carries_nothing_from_the_dashboard(ctx, monkeypatch):
+    monkeypatch.setenv("GARUDA_WEB_TOKEN", "dashboard-token-must-not-leak-0123456789")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-api-must-not-leak")
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", "/elsewhere")
+    payload(call(ctx, "/api/runtimes/envdump/login", method="POST", body={}))
+    done = ctx.logins.wait("envdump", timeout=10)
+    assert done["exit_code"] == 0, done
+    names = {line.split("=", 1)[0] for line in done["output"].splitlines() if "=" in line}
+    assert names, done["output"]
+    assert not names & {"GARUDA_WEB_TOKEN", "ANTHROPIC_API_KEY", "CLAUDE_CONFIG_DIR"}
+    allowed = {"PATH", "HOME", "USER", "LANG", "TERM", "NO_COLOR", "COLUMNS", "LINES",
+               "PWD", "SHLVL", "_"}
+    assert names <= allowed, names - allowed
+
+
+def test_a_disabled_runtime_cannot_log_in_or_out(ctx, tmp_path):
+    settings = tmp_path / "global" / "settings.yaml"
+    settings.parent.mkdir(parents=True, exist_ok=True)
+    settings.write_text("disabled_runtimes: [claude]\n", encoding="utf-8")
+    for action in ("login", "logout"):
+        response = call(ctx, "/api/runtimes/claude/login", method="POST", body={"action": action})
+        assert response.status == 409, response.body
+        assert payload(response)["error"]["code"] == "runtime_disabled"
+    rows = {row["runtime_id"]: row for row in payload(call(ctx, "/api/runtimes"))}
+    assert rows["claude"]["login_command"] is None and rows["claude"]["logout_command"] is None
+    assert rows["codex"]["login_command"] == "codex login"

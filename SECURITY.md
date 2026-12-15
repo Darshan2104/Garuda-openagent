@@ -31,7 +31,10 @@ harnesses require their own controls and an independently isolated workspace.
 Garuda never reads a harness's credentials. The web dashboard's runtime
 **Log in** runs only the login command the trusted manifest documents, in
 write mode and behind the dashboard token; see its
-[safety model](docs/guides/web-dashboard.md#safety-model).
+[safety model](docs/guides/web-dashboard.md#safety-model), including its known
+limits (a child that detaches into its own session outlives Cancel, a hard kill
+of the dashboard orphans a running login, input masking is exact-substring, and
+OAuth callback codes are not redacted from the token holder's own view).
 
 Read [Workspaces and sandboxes](docs/harness/workspaces.md),
 [Permissions](docs/harness/permissions.md) and

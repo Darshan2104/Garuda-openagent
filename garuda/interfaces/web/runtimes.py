@@ -142,12 +142,19 @@ def unavailable_reason(entry: dict, manifest) -> str | None:
 def with_login_actions(entries: list[dict], registry: RuntimeRegistry) -> list[dict]:
     """``entries`` with what the Runtimes row offers: the manifest's documented login and
     logout commands (``None`` when it documents none — the row shows ``login.instructions``
-    instead) and, for an unavailable runtime, ``unavailable_reason``. Additive fields only."""
+    instead; and ``None`` for a runtime disabled in global settings, which the dashboard
+    neither launches nor logs in to) and, for an unavailable runtime, ``unavailable_reason``.
+    Additive fields only."""
     from garuda.interfaces.web.runtime_login import command_for, command_text
 
     manifests = {m.runtime_id: m for m in registry.manifests}
+    disabled = registry.disabled_ids
     for entry in entries:
         manifest = manifests.get(entry["runtime_id"])
+        if entry["runtime_id"] in disabled:
+            entry["login_command"] = entry["logout_command"] = None  # no buttons
+            entry["unavailable_reason"] = unavailable_reason(entry, manifest)
+            continue
         entry["login_command"] = command_text(command_for(manifest, "login")) if manifest else None
         entry["logout_command"] = command_text(command_for(manifest, "logout")) if manifest else None
         entry["unavailable_reason"] = unavailable_reason(entry, manifest)

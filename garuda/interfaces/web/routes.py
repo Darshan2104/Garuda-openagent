@@ -1372,6 +1372,10 @@ def _runtime_login_start(request: Request, ctx: DashboardContext, match) -> Resp
     manifest = next((m for m in registry.manifests if m.runtime_id == match["rid"]), None)
     if manifest is None:
         return not_found(f"No runtime {match['rid']!r}.")
+    if manifest.runtime_id in registry.disabled_ids:
+        return error("runtime_disabled",
+                     f"{manifest.runtime_id} is disabled in your global settings "
+                     "(disabled_runtimes); enable it there to log in or out from here.", status=409)
     try:
         return ok(_logins(ctx).start(manifest, action), status=201)
     except LoginRefused as exc:

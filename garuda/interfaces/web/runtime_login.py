@@ -38,6 +38,7 @@ import shutil
 import signal
 import struct
 import subprocess
+import sys
 import threading
 import time
 import uuid
@@ -64,8 +65,11 @@ RETAIN_SECONDS = 900.0
 MAX_CONCURRENT = 4
 #: Bytes of decoded output kept per login (its tail); a login prints a few lines.
 MAX_TRANSCRIPT_CHARS = 64 * 1024
-#: The longest line a user may send to the command.
-MAX_INPUT_CHARS = 4096
+#: The longest line a user may send to the command, in UTF-8 bytes: a terminal's line
+#: discipline holds 4095 bytes of a line, and anything longer is refused, never truncated.
+MAX_INPUT_BYTES = 4095
+#: How long one input may wait for the command's terminal to take it before it is refused.
+INPUT_WRITE_SECONDS = 1.0
 #: Wide enough that a vendor CLI never wraps its sign-in URL across lines.
 PTY_COLUMNS, PTY_ROWS = 1000, 50
 TERMINATE_GRACE_SECONDS = 3.0
@@ -115,8 +119,12 @@ _PROMPT = re.compile(r"(?i)(?:[:>?]\s*$|\bpaste\b|\benter\b|\bpress\b|\btype\b)"
 
 
 def _number(params: str, default: int = 1) -> int:
+    """A CSI parameter, bounded: a move larger than the screen is clamped to it anyway."""
     head = params.split(";", 1)[0]
-    return int(head) if head.isdigit() and int(head) > 0 else default
+    if not head.isdigit():
+        return default
+    value = 10 ** 7 if len(head) > 7 else int(head)  # never parse a huge int from output
+    return value if value > 0 else default
 
 
 def terminal_text(raw: str) -> str:
@@ -128,6 +136,11 @@ def terminal_text(raw: str) -> str:
     its prompt with them), and every other escape sequence is dropped."""
     rows: list[list[str]] = [[]]
     r = c = 0
+    last_col = PTY_COLUMNS - 1
+
+    def bottom() -> int:
+        # The screen is the last PTY_ROWS rows; the cursor cannot leave it downwards.
+        return max(len(rows) - 1, max(0, len(rows) - PTY_ROWS) + PTY_ROWS - 1)
 
     def put(ch: str) -> None:
         nonlocal c
@@ -147,18 +160,18 @@ def terminal_text(raw: str) -> str:
             if final == "A":
                 r = max(0, r - n)
             elif final == "B":
-                r += n
+                r = min(r + n, bottom())
             elif final == "C":
-                c += n
+                c = min(c + n, last_col)
             elif final == "D":
                 c = max(0, c - n)
             elif final == "G":
-                c = n - 1
+                c = min(n, PTY_COLUMNS) - 1
             elif final in "Hf":
                 parts = (params.split(";") + ["", ""])[:2]
                 top = max(0, len(rows) - PTY_ROWS)
-                r = top + _number(parts[0]) - 1
-                c = _number(parts[1]) - 1
+                r = top + min(_number(parts[0]), PTY_ROWS) - 1
+                c = min(_number(parts[1]), PTY_COLUMNS) - 1
             elif final == "K":
                 mode = _number(params, 0) if params else 0
                 rows[r] = [] if mode == 2 else ([" "] * c + rows[r][c:] if mode == 1 else rows[r][:c])
@@ -184,8 +197,10 @@ def terminal_text(raw: str) -> str:
         elif text == "\t":
             for _ in range(8 - c % 8):
                 put(" ")
+            c = min(c, last_col)
         elif text >= " " and text != "\x7f":
             put(text)
+            c = min(c, last_col)  # a full line overwrites its last column, as a terminal does
     return "\n".join("".join(row).rstrip() for row in rows)
 
 
@@ -238,27 +253,43 @@ class LoginSession:
     typed: list[str] = field(default_factory=list)
     raw: str = ""
     version: int = 0
+    #: Set, under ``lock``, before the master fd is closed: no write may use a reused fd.
+    fd_closed: bool = False
     lock: threading.Lock = field(default_factory=threading.Lock)
+    _visible_cache: tuple[int, int, str] | None = None
 
     @property
     def done(self) -> bool:
         return self.state not in (RUNNING, CHECKING)
 
     def _visible(self) -> str:
+        """The redacted screen text; computed once per output change, not once per poll."""
         from garuda.context.redact import redact_text
 
+        key = (self.version, len(self.typed))
+        if self._visible_cache is not None and self._visible_cache[:2] == key:
+            return self._visible_cache[2]
         text = terminal_text(self.raw)
         for value in sorted(self.typed, key=len, reverse=True):
             text = text.replace(value, "•" * 8)
-        return redact_text(text)[0]
+        text = redact_text(text)[0]
+        self._visible_cache = (*key, text)
+        return text
+
+    def awaiting_input(self, now: float) -> bool:
+        """The command is running, quiet, and its last line reads as a question. Caller
+        holds ``lock``."""
+        if self.state != RUNNING or self.fd_closed or now - self.last_output_at < 0.3:
+            return False
+        output = self._visible()
+        last_line = next((line for line in reversed(output.splitlines()) if line.strip()), "")
+        return bool(last_line) and bool(_PROMPT.search(last_line))
 
     def snapshot(self, now: float) -> dict[str, Any]:
         with self.lock:
             output = self._visible()
             state = self.state
-            last_line = next((line for line in reversed(output.splitlines()) if line.strip()), "")
-            awaiting = (state == RUNNING and bool(last_line)
-                        and now - self.last_output_at >= 0.3 and bool(_PROMPT.search(last_line)))
+            awaiting = self.awaiting_input(now)
             return {
                 "login_id": self.login_id,
                 "runtime_id": self.runtime_id,
@@ -291,6 +322,13 @@ def _pty_env() -> dict[str, str]:
     env.update({"TERM": "dumb", "NO_COLOR": "1", "COLUMNS": str(PTY_COLUMNS),
                 "LINES": str(PTY_ROWS)})
     return env
+
+
+#: Run in the child (a fresh session): take stdin as the controlling terminal, then exec
+#: argv[1:] as given. No shell, no PATH lookup: argv[1] is the absolute path checked.
+_CTTY_EXEC = ("import fcntl, os, sys, termios\n"
+              "fcntl.ioctl(0, termios.TIOCSCTTY, 0)\n"
+              "os.execv(sys.argv[1], sys.argv[1:])\n")
 
 
 def _kill_group(process: subprocess.Popen, grace: float = TERMINATE_GRACE_SECONDS) -> None:
@@ -417,8 +455,13 @@ class LoginManager:
         master, slave = os.openpty()
         try:
             fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", PTY_ROWS, PTY_COLUMNS, 0, 0))
+            # Never block a request thread on a command that stops reading its terminal.
+            os.set_blocking(master, False)
+            # The terminal becomes the command's controlling terminal (a CLI that opens
+            # /dev/tty for its prompt needs one), as pty.fork does: after setsid, a
+            # TIOCSCTTY in the child, then exec of exactly the resolved executable.
             process = subprocess.Popen(
-                [executable, *argv[1:]],
+                [sys.executable, "-I", "-S", "-c", _CTTY_EXEC, executable, *argv[1:]],
                 stdin=slave, stdout=slave, stderr=slave,
                 env=_pty_env(), cwd=os.path.expanduser("~") or "/",
                 start_new_session=True, close_fds=True,
@@ -435,7 +478,40 @@ class LoginManager:
             deadline_at=now + self.timeout, last_seen=now, last_output_at=now)
 
     def _pump(self, session: LoginSession, manifest) -> None:
-        """Read the terminal until the command exits, then re-run the login probe."""
+        """Read the terminal until the command exits, then re-run the login probe.
+
+        Whatever goes wrong in here, the login ends: its process group is killed, its
+        terminal closed and it is marked done, so a fault can never hold the runtime's
+        one login slot."""
+        try:
+            self._pump_inner(session, manifest)
+        except Exception:  # noqa: BLE001 - reported on the login, never left running
+            logger.exception("Dashboard %s for runtime %s failed", session.action,
+                             session.runtime_id)
+        finally:
+            if session.process.poll() is None:
+                _kill_group(session.process)
+            self._close_terminal(session)
+            with session.lock:
+                if not session.done:
+                    session.state = FAILED
+                    session.error = session.error or "the dashboard failed while running the login"
+                if session.finished_at is None:
+                    session.finished_at = time.time()
+                session.version += 1
+
+    @staticmethod
+    def _close_terminal(session: LoginSession) -> None:
+        with session.lock:
+            if session.fd_closed:
+                return
+            session.fd_closed = True
+            try:
+                os.close(session.master_fd)
+            except OSError:
+                pass
+
+    def _pump_inner(self, session: LoginSession, manifest) -> None:
         decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
         fd = session.master_fd
         exited_at: float | None = None
@@ -447,6 +523,8 @@ class LoginManager:
             if ready:
                 try:
                     chunk = os.read(fd, 65536)
+                except BlockingIOError:
+                    continue
                 except OSError:
                     chunk = b""
                 if not chunk:
@@ -470,10 +548,7 @@ class LoginManager:
             os.killpg(session.process.pid, signal.SIGKILL)
         except (ProcessLookupError, PermissionError):
             pass
-        try:
-            os.close(fd)
-        except OSError:
-            pass
+        self._close_terminal(session)
         with session.lock:
             session.exit_code = code
             stopped = session.state in (CANCELLED, TIMED_OUT)
@@ -547,23 +622,43 @@ class LoginManager:
 
     def send_input(self, runtime_id: str, login_id: str, text: str) -> dict[str, Any]:
         session = self._find(runtime_id, login_id)
-        if session.state != RUNNING:
-            raise LoginRefused("login_finished", "This login is no longer running.")
-        if not isinstance(text, str) or len(text) > MAX_INPUT_CHARS:
-            raise LoginRefused("invalid_request",
-                               f"`text` must be a string of at most {MAX_INPUT_CHARS} characters.", 400)
+        if not isinstance(text, str):
+            raise LoginRefused("invalid_request", "`text` must be a string.", 400)
         if any(ord(c) < 32 or ord(c) == 127 for c in text):
             raise LoginRefused("invalid_request", "`text` must be one line of printable text.", 400)
-        with session.lock:
+        data = text.encode("utf-8")
+        if len(data) > MAX_INPUT_BYTES:
+            raise LoginRefused("invalid_request",
+                               f"`text` must be at most {MAX_INPUT_BYTES} bytes; it is "
+                               f"{len(data)}.", 400)
+        # A carriage return is Enter for a raw-mode prompt and, through the terminal's ICRNL,
+        # a newline for a line-mode one.
+        data += b"\r"
+        with session.lock:  # the fd cannot be closed (and reused) while this writes
+            if session.state != RUNNING or session.fd_closed:
+                raise LoginRefused("login_finished", "This login is no longer running.")
+            if not session.awaiting_input(time.time()):
+                raise LoginRefused("not_awaiting_input",
+                                   "The login command is not asking for input right now.")
             if len(text) >= 4:
                 session.typed.append(text)
             session.last_seen = time.time()
-        try:
-            # A carriage return is Enter for a raw-mode prompt and, through the terminal's
-            # ICRNL, a newline for a line-mode one.
-            os.write(session.master_fd, text.encode("utf-8") + b"\r")
-        except OSError as exc:
-            raise LoginRefused("login_finished", f"The login command is gone: {exc}") from None
+            sent = 0
+            deadline = time.monotonic() + INPUT_WRITE_SECONDS
+            while sent < len(data):
+                try:
+                    sent += os.write(session.master_fd, data[sent:])
+                    continue
+                except BlockingIOError:
+                    pass
+                except OSError as exc:
+                    raise LoginRefused("login_finished", f"The login command is gone: {exc}") from None
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    raise LoginRefused("input_not_read",
+                                       "The login command is not reading its input; cancel it "
+                                       "and try again." + (" Part of the line was sent." if sent else ""))
+                select.select([], [session.master_fd], [], min(left, 0.1))
         return session.snapshot(time.time())
 
     def cancel(self, runtime_id: str, login_id: str) -> dict[str, Any]:

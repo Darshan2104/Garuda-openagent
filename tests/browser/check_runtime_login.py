@@ -65,9 +65,9 @@ with sync_playwright() as p:
     check("logout offered where documented",
           row.locator('[data-rt-login="stublogin"][data-action="logout"]').count() == 1)
     # A harness with no documented login command shows its guidance, not a button.
-    cursor = page.locator("#rt-table tbody tr", has=page.locator('a[data-rt="cursor"]'))
-    check("no button without a documented command", cursor.locator("[data-rt-login]").count() == 0)
-    check("guidance instead", "Cursor Agent" in (cursor.locator(".rt-login-guidance").text_content() or ""))
+    opencode = page.locator("#rt-table tbody tr", has=page.locator('a[data-rt="opencode"]'))
+    check("no button without a documented command", opencode.locator("[data-rt-login]").count() == 0)
+    check("guidance instead", "OpenCode" in (opencode.locator(".rt-login-guidance").text_content() or ""))
     claude = page.locator("#rt-table tbody tr", has=page.locator('a[data-rt="claude"]'))
     reason = claude.locator(".rt-unavailable-reason").text_content() or ""
     check("unavailable row names the missing adapter", reason == "adapter not found: claude-agent-acp",

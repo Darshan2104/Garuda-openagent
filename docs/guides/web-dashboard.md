@@ -1181,9 +1181,10 @@ manifest names, on the machine the dashboard runs on:
 | `claude` | `claude auth login` | `claude auth logout` |
 | `codex` | `codex login` | `codex logout` |
 | `omp` | `omp login` | none documented |
+| `cursor` | `agent login` | `agent logout` |
 
-A harness whose manifest names no login command (Cursor Agent, Goose,
-OpenCode, Pi, and any custom runtime without `login.argv`) shows its login
+A harness whose manifest names no login command (Goose, OpenCode, Pi, and
+any custom runtime without `login.argv`) shows its login
 guidance on the row instead of a button; run that yourself. **Log out**
 appears only where the vendor documents a logout command, and asks before it
 runs.
@@ -1194,8 +1195,8 @@ button, and the input line is enabled only while the command is asking for
 something, such as pasting back the code your browser shows. Press **Send** or
 Enter to answer it. When the command exits, the dashboard runs the runtime's
 login check again and updates the row: `login: authenticated` on success, or
-the command's error. A harness with no login check (omp) is reported by its
-exit code alone.
+the command's error. A harness with no login check (omp, Cursor) is reported
+by its exit code alone.
 
 The login stops when you press **Cancel**, leave the Runtimes page or close the
 tab, after 10 minutes, or when the dashboard stops; its whole process group is
@@ -1389,7 +1390,26 @@ command stores: success is decided by the runtime's existing login check. The
 output is kept in memory only, redacted before it is sent, with your own input
 masked in its echo; the server log records only that a login started and how it
 ended. It needs write mode and passes the same token, Host and Origin checks as
-every other write.
+every other write. A runtime disabled in global settings (`disabled_runtimes`)
+offers no buttons and its login routes refuse with `409 runtime_disabled`.
+Input is accepted only while the command is asking for it (`409
+not_awaiting_input` otherwise), one line of at most 4095 bytes; a command that
+stops reading its terminal gets `409 input_not_read` instead of holding the
+request.
+
+Known limits of runtime login:
+
+- A process the command starts in a new session of its own (`setsid`) is
+  outside its process group, so Cancel and the timeout don't reach it; and if
+  the dashboard is killed outright (`SIGKILL`), a running login's process group
+  is left behind.
+- Masking what you typed is exact-substring: an echo the command reformats or
+  splits is not masked.
+- Redaction removes token-shaped text, not an OAuth callback's `code=` value; the
+  transcript is shown only to the holder of the dashboard token and never
+  logged.
+- The process group is signalled by its id, so there is a small window in which
+  a reused id could be signalled after the group has already exited.
 
 See [Workspaces and sandboxes](../harness/workspaces.md) and
 [Permissions](../harness/permissions.md) for workspace and permission
