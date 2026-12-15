@@ -64,6 +64,22 @@ def hover(page, kind, index, y=60):
     return x, box["y"] + y
 
 
+MEDIAN_CLEAR = """() => {
+    const svg = document.querySelector('.rc-plot[data-plot="duration"] svg');
+    const label = svg.querySelector('.rc-ref-text').getBBox();
+    const hits = [...svg.querySelectorAll('.rc-mark')].map(m => m.getBBox()).filter(b =>
+        b.x < label.x + label.width && label.x < b.x + b.width && b.y < label.y + label.height && label.y < b.y + b.height);
+    return {hits: hits.length, place: svg.querySelector('.rc-ref-text').dataset.place,
+            inside: label.x >= 0 && label.x + label.width <= svg.viewBox.baseVal.width && label.y >= 0};
+}"""
+
+
+def median_clear(page, label):
+    """The median line's label overlaps no bar and stays inside the chart."""
+    got = page.evaluate(MEDIAN_CLEAR)
+    check(f"{label}: the median label sits clear of every bar", got["hits"] == 0 and got["inside"], str(got))
+
+
 def tip(page, kind):
     found = page.locator(f'.rc-plot[data-plot="{kind}"] .rc-tip')
     return found.inner_text() if found.count() and found.is_visible() else ""
@@ -99,6 +115,7 @@ with sync_playwright() as p:
     check("the duration chart counts its untimed runs",
           f"not timed ({len(untimed)})" in page.locator('[data-chart="duration"] .rc-legend').inner_text())
     check("the duration chart marks the median", "median" in page.locator('[data-plot="duration"] .rc-ref-text').text_content())
+    median_clear(page, "at 1440 px")
     page.screenshot(path=str(SHOTS / "runs-charts-1440.png"), full_page=True)
 
     # --- hover: values first, then the run; the run lights up everywhere --------------------------
@@ -217,6 +234,7 @@ with sync_playwright() as p:
         const svg = p.querySelector('svg');
         return Math.abs(Number(svg.getAttribute('width')) - p.clientWidth) <= 1; })""")
     check("the charts redraw at their new width", all(fit), str(fit))
+    median_clear(page, "at 900 px")
     page.close()
     for theme in ("light", "dark"):
         phone = browser.new_page(viewport={"width": 390, "height": 844})
@@ -231,6 +249,7 @@ with sync_playwright() as p:
             tick: parseFloat(getComputedStyle(document.querySelector('.rc-ytick')).fontSize)})""")
         check(f"at 390 px ({theme}) the charts fit and their labels stay 11px",
               sizes["page"] <= 0 and max(sizes["cards"]) <= 0 and sizes["tick"] >= 11, str(sizes))
+        median_clear(phone, f"at 390 px ({theme})")
         phone.screenshot(path=str(SHOTS / f"runs-charts-390-{theme}.png"), full_page=True)
         phone.close()
     browser.close()

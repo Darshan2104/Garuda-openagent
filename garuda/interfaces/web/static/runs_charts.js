@@ -22,7 +22,7 @@
 "use strict";
 
 var RC_PLOT_H = 140;   // the bars' plot height
-var RC_PAD_T = 12;     // headroom for the top tick label
+var RC_PAD_T = 18;     // headroom: the top tick label, and the reference label when no gap fits
 var RC_AXIS_B = 28;    // under the baseline: missing-run ticks, then the date labels
 var RC_PAD_L = 48;     // the y tick labels
 var RC_PAD_R = 8;
@@ -438,6 +438,33 @@ function rcXLabels(runs, g) {
   return out;
 }
 
+/* Where the reference line's label goes: just above the line, in the right-most gap between
+ * bars wide enough for it (a bar that reaches into the label's box blocks that stretch); when
+ * no gap is wide enough, above the plot's top gridline at the right, where no bar can reach.
+ * The label never sits on a bar. Its width is an estimate on the generous side (11px, 500). */
+var RC_LABEL_CHAR = 6.8;
+
+function rcRefLabelSpot(spans, left, right, text, lineY) {
+  var width = text.length * RC_LABEL_CHAR + 6;
+  var baseline = lineY - 5;
+  var boxTop = baseline - 11, boxBottom = baseline + 3;
+  var blocked = spans.filter(function (s) { return s[2] < boxBottom; })
+    .map(function (s) { return [s[0] - 3, s[1] + 3]; })
+    .sort(function (a, b) { return a[0] - b[0]; });
+  if (boxTop >= 0) {
+    var free = [], cursor = left;
+    blocked.forEach(function (b) {
+      if (b[0] > cursor) free.push([cursor, b[0]]);
+      cursor = Math.max(cursor, b[1]);
+    });
+    if (cursor < right) free.push([cursor, right]);
+    for (var i = free.length - 1; i >= 0; i--) {
+      if (free[i][1] - free[i][0] >= width) return { where: "line", x: free[i][1], y: baseline };
+    }
+  }
+  return { where: "top", x: right, y: RC_PAD_T - 6 };
+}
+
 function rcBarSvg(kind, runs, width) {
   var spec = RC_SPECS[kind];
   var g = rcGeometry(width, runs.length);
@@ -451,6 +478,7 @@ function rcBarSvg(kind, runs, width) {
   var scale = spec.ticks(max);
   var yOf = function (v) { return g.base - (v / scale.top) * RC_PLOT_H; };
   var heightOf = function (v) { return (v / scale.top) * RC_PLOT_H; };
+  var spans = [];  // [left, right, top] of every bar, for placing the reference label clear of them
   var out = "";
   scale.ticks.forEach(function (t) {
     var y = rcF(yOf(t));
@@ -472,6 +500,7 @@ function rcBarSvg(kind, runs, width) {
     var total = drawn.reduce(function (s, seg) { return s + seg.v; }, 0);
     // A recorded value too small to see still gets a 1px bar: recorded is not missing.
     var full = Math.max(total > 0 ? 1 : 0, heightOf(total));
+    spans.push([x, x + g.bar, g.base - Math.max(1, full)]);
     if (!drawn.length) {
       out += '<path class="rc-mark ' + segs[0].cls + '" data-i="' + i + '" d="' + rcBarPath(x, g.base - 1, g.bar, 1, false) + '"></path>';
       continue;
@@ -494,10 +523,13 @@ function rcBarSvg(kind, runs, width) {
     var known = values.filter(Boolean).map(function (s) { return s[0].v; }).sort(function (a, b) { return a - b; });
     if (known.length > 1) {
       var median = known[Math.floor(known.length / 2)];
-      var my = rcF(yOf(median));
+      var lineY = yOf(median);
+      var my = rcF(lineY);
+      var text = "median " + fmt.duration(median);
+      var place = rcRefLabelSpot(spans, RC_PAD_L, RC_PAD_L + g.plotW, text, lineY);
       out += '<line class="rc-ref" x1="' + RC_PAD_L + '" y1="' + my + '" x2="' + rcF(RC_PAD_L + g.plotW) + '" y2="' + my + '"></line>' +
-             '<text class="rc-ref-text" x="' + rcF(RC_PAD_L + g.plotW) + '" y="' + rcF(yOf(median) - 5) + '" text-anchor="end">median ' +
-             esc(fmt.duration(median)) + "</text>";
+             '<text class="rc-ref-text" data-place="' + place.where + '" x="' + rcF(place.x) + '" y="' + rcF(place.y) +
+             '" text-anchor="end">' + esc(text) + "</text>";
     }
   }
   out += rcXLabels(runs, g);

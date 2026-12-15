@@ -137,3 +137,21 @@ console.log(JSON.stringify({html: context.runsChartsHtml(only)}));
 """)
     assert "No run recorded token counts" in out["html"]
     assert 'data-plot="tokens"' not in out["html"]
+
+
+def test_the_median_label_takes_a_gap_between_bars_or_goes_above_the_plot():
+    out = _node(r"""
+const text = "median 4m 20s";
+// A tall bar at the right edge, a wide gap left of it: the label takes the gap.
+const gap = context.rcRefLabelSpot([[50, 60, 20], [560, 580, 20]], 48, 592, text, 100);
+// Tall bars every 20px: no gap fits, so the label goes above the top gridline.
+const dense = [];
+for (let x = 48; x < 592; x += 20) dense.push([x, x + 16, 20]);
+const full = context.rcRefLabelSpot(dense, 48, 592, text, 100);
+// Short bars below the line do not block it: the label stays at the right end.
+const low = context.rcRefLabelSpot([[560, 580, 140]], 48, 592, text, 100);
+console.log(JSON.stringify({gap, full, low}));
+""")
+    assert out["gap"]["where"] == "line" and out["gap"]["x"] == 557 and out["gap"]["y"] == 95
+    assert out["full"]["where"] == "top" and out["full"]["y"] < 18
+    assert out["low"] == {"where": "line", "x": 592, "y": 95}
