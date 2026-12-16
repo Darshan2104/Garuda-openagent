@@ -1,5 +1,4 @@
 import asyncio
-import json
 import logging
 import re
 import weakref
@@ -22,7 +21,7 @@ from garuda.mcp.config import (
     normalize_transport,
     partition_mcp_servers,
 )
-from garuda.mcp.content import MCP_CONTEXT_ITEMS, context_result
+from garuda.mcp.content import MCP_CONTEXT_ITEMS, context_result, tool_call_result
 from garuda.model.config import ConfigError
 from garuda.tools.protocol import Tool, ToolContext, ToolEffect
 from garuda.types import ToolResult
@@ -128,19 +127,8 @@ class McpRemoteTool:
                 content=f"MCP tool {self.tool_name!r} failed: {type(exc).__name__}: {exc}",
                 is_error=True,
             )
-        parts: list[str] = []
-        for block in result.content:
-            text = getattr(block, "text", None)
-            if text:
-                parts.append(text)
-            else:
-                parts.append(str(block))
-        content = "\n".join(parts) if parts else json.dumps({"ok": True})
-        return ToolResult(
-            tool_call_id="",
-            content=content,
-            is_error=bool(result.isError),
-        )
+        # Images travel in ToolResult.images, never as base64 text; see tool_call_result.
+        return tool_call_result(result.content, is_error=bool(result.isError))
 
 
 # Identity-owned provenance: a project tool can copy a name or effect value but
