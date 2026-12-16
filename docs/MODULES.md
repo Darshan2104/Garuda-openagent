@@ -73,7 +73,10 @@ entry opts into `context_access`. It follows the existing direct/lazy tool path
 without another connection or workspace command. `mcp/content.py` projects
 bounded resource/prompt text and metadata as untrusted data, with provenance,
 explicit omissions and `artifact_source` facts for the shared artifact owner.
-Upstream completeness and omitted source bytes remain unknown.
+Upstream completeness and omitted source bytes remain unknown. It also turns
+a `tools/call` result into a `ToolResult`: images go to `ToolResult.images`
+(bounded by count, type and `image_read`'s size cap), other non-text blocks
+become short placeholders.
 
 `code_cell.py` is an explicitly selected mutating Python tool: validates cell
 inputs and budgets, exchanges bounded JSON with the worker and returns only the

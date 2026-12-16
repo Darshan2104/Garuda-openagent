@@ -126,6 +126,22 @@ two meta-tools instead of every schema: `search_tool` to find a tool and
 `use_tool` to call it. This keeps the prompt small. A tool called through
 `use_tool` gets the same permission checks and hooks as a direct call.
 
+### Images and other content
+
+A tool's text output reaches the agent as text. An image the tool returns (a
+screenshot from a computer-use server, for example) is shown to a
+vision-capable model as an image, the same way `image_read` shows one, and the
+tool result says where it was, such as `[image 1: image/png, 85 KB, attached for
+you to view]`. A model without vision sees only that line. Base64 data never
+goes into the text.
+
+- Only PNG, JPEG, GIF and WebP images are attached, at most 4 per call, and all
+  of one call's images together stay under `image_read`'s size limit (8,000,000
+  base64 characters). An image outside these limits leaves a line saying why it
+  was not attached.
+- Audio, binary resources and resource links leave a short line with their type,
+  size or URI. The text of an embedded text resource is kept, up to 16 KB.
+
 ### Resources and prompts
 
 Resource and prompt access is off by default. Turn it on for one server in the
