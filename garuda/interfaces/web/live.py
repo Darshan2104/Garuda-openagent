@@ -96,6 +96,10 @@ class BusyError(RuntimeError):
     """A turn is already in flight for this chat. Surfaces as a 409."""
 
 
+class TooManyChats(RuntimeError):
+    """The dashboard already holds ``MAX_RUNTIME_CHATS`` harness chats. Surfaces as a 429."""
+
+
 @dataclass
 class ChatSpec:
     """One validated request to open a conversation.
@@ -112,6 +116,9 @@ class ChatSpec:
     #: Index into the server's workspace allowlist. Never a path.
     workspace: int = 0
     workspace_kind: str | None = None
+    #: An external harness to chat with (``claude``, ``codex``, ...) instead of Garuda's
+    #: own loop; ``model`` is then that harness's model id, or None for its default.
+    runtime: str | None = None
 
     @classmethod
     def parse(cls, payload: Any) -> "ChatSpec":
@@ -137,6 +144,16 @@ class ChatSpec:
         refusal = chat_model_refusal(model) if model else None
         if refusal:
             raise SpecError(refusal)
+        runtime = _optional_str(payload.get("runtime"), "runtime")
+        if runtime == "native":
+            runtime = None
+        if runtime is not None:
+            from garuda.interfaces.web.chat_runtimes import MODEL_ID, RUNTIME_ID
+
+            if not RUNTIME_ID.match(runtime):
+                raise SpecError("`runtime` must be a runtime id; GET /api/chat/runtimes lists them.")
+            if model is not None and not MODEL_ID.match(model):
+                raise SpecError("`model` must be one of the harness's model ids.")
         return cls(
             agent=_optional_str(payload.get("agent"), "agent"),
             model=model,
@@ -144,6 +161,7 @@ class ChatSpec:
             permission_mode=_optional_str(payload.get("permission_mode"), "permission_mode"),
             workspace=workspace_index,
             workspace_kind=_optional_str(payload.get("workspace_kind"), "workspace_kind"),
+            runtime=runtime,
         )
 
 
@@ -156,8 +174,9 @@ def chat_model_refusal(model: str) -> str | None:
     if model == "flow":
         return "`flow` is a flow session, not a model. Start a flow from the Flows page."
     if model.startswith("acp:"):
-        return (f"`{model}` is an external coding agent, which a dashboard chat cannot run "
-                "(a chat uses Garuda's own model loop). Run it as a role from Starters or Flows.")
+        return (f"`{model}` is an external coding agent, not a model of Garuda's own loop. "
+                "Pick it under Runtimes in the Model list (the request's `runtime` field), "
+                "or run it as a role from Starters or Flows.")
     return None
 
 
@@ -305,6 +324,8 @@ class LiveRuns:
         """Open a conversation. One workspace and one environment for its whole life, as
         ``cli.py`` does — a chat that rebuilt its container per turn would lose every file
         it wrote."""
+        if spec.runtime is not None:
+            return await self._start_runtime_chat(spec)
         from garuda.interfaces.runner import resolve_environment
         from garuda.interfaces.session import AgentSession
 
@@ -417,12 +438,163 @@ class LiveRuns:
         logger.info("Dashboard opened chat %s in %s as %s", chat_id, workspace, permission_mode)
         return chat.as_dict()
 
+    async def _start_runtime_chat(self, spec: ChatSpec) -> dict[str, Any]:
+        """Open a conversation with an external harness (``spec.runtime``).
+
+        W1, W2 and W3 apply as to any chat; then every gate of
+        :func:`~garuda.interfaces.web.chat_runtimes.check_start` runs here, on the server,
+        whatever the picker showed. Nothing is launched yet: the first message starts
+        ``run_acp_task`` — the path ``garuda run --runtime`` takes — which takes the
+        workspace lease and holds it, with one harness session, until the chat ends.
+        """
+        from garuda.interfaces.web.chat_runtimes import check_start
+
+        workspace = self.resolve_workspace(spec.workspace)
+        permission_mode = self.clamp_permission(spec.permission_mode)
+        workspace_kind = self.clamp_workspace_kind(spec.workspace_kind)
+        if spec.agent is not None or spec.mode is not None:
+            raise SpecError("`agent` and `mode` choose Garuda's own loop; an external harness "
+                            "runs its own agent. Leave them out with `runtime`.")
+        self._check_runtime_chat_room()
+        choice = await asyncio.to_thread(check_start, str(workspace), spec.runtime, spec.model,
+                                         permission_mode, workspace_kind=workspace_kind)
+        self._check_runtime_chat_room()  # another start may have taken the last slot meanwhile
+        chat = RuntimeChat(
+            chat_id=uuid.uuid4().hex, runtime_id=choice.runtime_id, model_id=choice.model_id,
+            version=choice.version, workspace=workspace, permission_mode=permission_mode,
+            workspace_kind=workspace_kind, last_seen_at=time.monotonic())
+        self.chats[chat.chat_id] = chat
+        logger.info("Dashboard opened chat %s on %s in %s as %s", chat.chat_id,
+                    choice.runtime_id, workspace, permission_mode)
+        return chat.as_dict()
+
+    def _check_runtime_chat_room(self) -> None:
+        held = sum(1 for chat in self.chats.values() if isinstance(chat, RuntimeChat))
+        if held >= MAX_RUNTIME_CHATS:
+            raise TooManyChats(f"This dashboard already has {held} harness chats open (at most "
+                               f"{MAX_RUNTIME_CHATS}); close one first.")
+
+    async def _runtime_turn(self, chat: "RuntimeChat", task: str) -> dict[str, Any] | None:
+        from garuda.interfaces.web.chat_runtimes import check_start
+
+        if chat.busy or chat.run_ending:
+            raise BusyError("A turn is already in flight for this chat (or its harness session "
+                            "is closing); wait for it or stop it.")
+        task = (task or "").strip()
+        if not task:
+            raise SpecError("`task` is required and must be a non-empty string.")
+        if len(task) > MAX_TASK_CHARS:
+            raise SpecError(f"`task` must be at most {MAX_TASK_CHARS} characters.")
+        chat.busy = True  # held while the gates run, so a second message is a 409
+        if chat.run is None:
+            # A new harness session: every gate of the start runs again, on the server —
+            # the login, the model allow-list, the permission and the workspace lease can
+            # all have changed since the chat opened or its last session ended.
+            chat.stop_requested = False
+            try:
+                await asyncio.to_thread(check_start, str(chat.workspace), chat.runtime_id,
+                                        chat.model_id, chat.permission_mode,
+                                        workspace_kind=chat.workspace_kind)
+            except BaseException:  # a refusal, or the request cancelled (a 504)
+                chat.busy = False
+                chat.stop_requested = False
+                raise
+            if chat.closed:
+                chat.busy = False
+                return None
+            if chat.stop_requested:  # Stop while the gates ran: the message is not sent
+                chat.busy = False
+                chat.stop_requested = False
+                chat.add_event("chat_note", {"text": "Stopped before the harness started; "
+                                                     "that message was not sent."})
+                return {"chat_id": chat.chat_id, "job_id": None,
+                        "session_id": chat.session_id, "turn_index": chat.turn_index,
+                        "state": "stopped"}
+        prompt = grounding.announce(chat.new_sources) + task
+        chat.new_sources.clear()
+        chat.turn_index += 1
+        chat.add_event("user_message", {"content": task})
+        if chat.run is None:
+            if chat.runs:
+                chat.session_id = str(uuid.uuid4())
+            chat.runs += 1
+            chat.pending_title = task[:200]
+            chat.run = asyncio.create_task(self._run_runtime_chat(chat, prompt))
+        else:
+            chat.inbox.put_nowait(prompt)
+        return {"chat_id": chat.chat_id, "job_id": None, "session_id": chat.session_id,
+                "turn_index": chat.turn_index, "state": "running"}
+
+    async def _run_runtime_chat(self, chat: "RuntimeChat", first_prompt: str) -> None:
+        """One harness session for as many turns as the chat sends: ``run_acp_task`` with an
+        ``after_turn`` hook that waits for the next message. Ending the chat finishes the run
+        (harness closed, evidence settled, lease released); a stop cancels it."""
+        from garuda.interfaces.runtime_cli import run_acp_task
+        from garuda.runtime.turn_hook import TurnDecision
+
+        async def after_turn(report):
+            chat.record_turn(report)
+            if chat.pending_title is not None:
+                try:
+                    self.store.update_meta(chat.session_id, {"task": chat.pending_title})
+                    chat.session_task = chat.pending_title
+                except (OSError, StorageError):
+                    logger.warning("Could not name dashboard session %s", chat.session_id,
+                                   exc_info=True)
+                chat.pending_title = None
+            if report.error is not None or not report.live:
+                # A failed turn raises below; a closed harness session cannot take another
+                # prompt. Either way the next message starts a new harness session.
+                chat.run_ending = True
+                return TurnDecision.finish("harness session ended")
+            following = await chat.inbox.get()
+            if following is None:
+                chat.run_ending = True
+                return TurnDecision.finish("chat ended")
+            return TurnDecision.next(following)
+
+        readonly = chat.permission_mode == "readonly"
+        try:
+            await run_acp_task(
+                first_prompt, runtime_id=chat.runtime_id, workspace=str(chat.workspace),
+                store=self.store, emit=lambda *_args: None,
+                # A person answers every ask from the Chat page, through the same broker as
+                # a native chat's; a read-only run denies every ask itself (confined).
+                approval=None if readonly else self.approvals.make_handler(
+                    chat.chat_id, lambda: None),
+                permission=chat.permission_mode, permission_ceiling=chat.permission_mode,
+                model_id=chat.model_id, session_id=chat.session_id, after_turn=after_turn)
+        except asyncio.CancelledError:
+            chat.add_event("session_end", {"success": False, "reason": "cancelled"})
+            chat.add_event("chat_note", {"text": "Stopped. The harness session ended; your "
+                                                 "next message starts a new one."})
+        except Exception as exc:
+            if not chat.error_reported:
+                chat.add_event("model_call_failed", {"error": _short_error(exc)})
+            chat.add_event("chat_note", {"text": "The harness session ended; your next "
+                                                 "message starts a new one."})
+        finally:
+            chat.busy = False
+            chat.run = None
+            chat.run_ending = False
+            chat.error_reported = False
+            chat.pending_title = None
+            chat.inbox = asyncio.Queue()
+
+    def chat_transcript(self, chat_id: str, offset: int) -> dict[str, Any] | None:
+        chat = self.chats.get(chat_id)
+        if not isinstance(chat, RuntimeChat):
+            return None
+        return chat.transcript_since(offset)
+
     async def chat_turn(self, chat_id: str, task: str) -> dict[str, Any] | None:
         """Submit one turn. ``None`` for an unknown chat; raises ``BusyError`` for a 409."""
         chat = self.chats.get(chat_id)
         if chat is None:
             return None
         chat.last_seen_at = time.monotonic()
+        if isinstance(chat, RuntimeChat):
+            return await self._runtime_turn(chat, task)
         if chat.busy:
             raise BusyError(
                 "A turn is already in flight for this chat. One ContextManager spans the "
@@ -506,6 +678,18 @@ class LiveRuns:
         if chat is None:
             return None
         chat.last_seen_at = time.monotonic()
+        if isinstance(chat, RuntimeChat):
+            # A harness turn cannot be cancelled without ending its session (#813): the
+            # run is cancelled, settles `cancelled` and releases the lease; the chat stays.
+            if chat.busy and chat.run is None:
+                # The next session's gates are still running: nothing has launched yet,
+                # and the message is not sent when they finish.
+                chat.stop_requested = True
+                return {**chat.as_dict(), "stopped": True}
+            if not chat.busy or chat.run is None:
+                return {**chat.as_dict(), "stopped": False, "reason": "nothing in flight"}
+            chat.run.cancel()
+            return {**chat.as_dict(), "stopped": True}
         if not chat.busy or chat.job_id is None:
             return {**chat.as_dict(), "stopped": False, "reason": "nothing in flight"}
         cancelling = self.jobs.cancel(chat.job_id)
@@ -587,6 +771,16 @@ class LiveRuns:
         chat_id = chat.chat_id
         denied = self.approvals.forget(chat_id)
         summary = chat.as_dict()
+        if isinstance(chat, RuntimeChat):
+            chat.closed = True
+            run = chat.run
+            if run is not None and not run.done():
+                if chat.busy:
+                    run.cancel()
+                else:
+                    chat.inbox.put_nowait(None)  # the run finishes: harness closed, lease released
+                await asyncio.gather(run, return_exceptions=True)
+            return {**summary, "closed": True, "denied_approvals": denied}
         job = self.jobs.get(chat.job_id) if chat.job_id is not None else None
         if job is not None and job._task is not None:
             if not job._task.done() and not job._task.cancelling():
@@ -819,7 +1013,140 @@ class LiveChat:
         }
 
 
-def call_on_loop(loop: asyncio.AbstractEventLoop, coro, *, timeout: float = LOOP_CALL_TIMEOUT):
+#: The most transcript events a harness chat keeps in memory.
+MAX_TRANSCRIPT_EVENTS = 2_000
+#: The most bytes of one harness reply the transcript keeps (the rest is cut, and marked).
+MAX_REPLY_BYTES = 64 * 1024
+#: The most harness chats one dashboard holds open at once (each can hold a harness process
+#: and a workspace lease).
+MAX_RUNTIME_CHATS = 8
+
+
+def _capped_reply(reply: str) -> dict[str, Any]:
+    data = reply.encode("utf-8")
+    if len(data) <= MAX_REPLY_BYTES:
+        return {"content": reply}
+    kept = data[:MAX_REPLY_BYTES].decode("utf-8", "ignore")
+    return {"content": kept + f"\n\n[reply cut: {len(data)} bytes in all, the first "
+                              f"{MAX_REPLY_BYTES} kept]", "truncated": True}
+
+
+def _short_error(exc: BaseException) -> str:
+    """One redacted line: an agent's error text is its own (stderr tails, remote data)."""
+    from garuda.context.redact import redact_text
+
+    text, _ = redact_text(str(exc))
+    return (" ".join(text.split()) or type(exc).__name__)[:500]
+
+
+@dataclass
+class RuntimeChat:
+    """A conversation with an external harness: one ``run_acp_task`` per harness session.
+
+    Its transcript is kept here, in memory, in the native event shapes the Chat page
+    already renders: Garuda records an external harness's trail (event kinds, turns,
+    digests), never its messages, so the replies exist only for the open chat.
+    """
+
+    chat_id: str
+    runtime_id: str
+    model_id: str | None
+    version: str | None
+    workspace: Path
+    permission_mode: str
+    workspace_kind: str = "local"
+    busy: bool = False
+    closed: bool = False
+    stop_requested: bool = False
+    turn_index: int = 0
+    last_seen_at: float = 0.0
+    job_id: str | None = None
+    session_id: str = field(default_factory=lambda: str(uuid.uuid4()))
+    session_task: str | None = None
+    sources: list[Any] = field(default_factory=list)
+    new_sources: list[Any] = field(default_factory=list)
+    run: Any = None
+    runs: int = 0
+    run_ending: bool = False
+    error_reported: bool = False
+    pending_title: str | None = None
+    inbox: Any = field(default_factory=asyncio.Queue)
+    events: list[dict] = field(default_factory=list)
+    dropped: int = 0
+
+    def reset_preview(self) -> None:
+        """Nothing streams from a harness turn into the transcript."""
+
+    def add_event(self, kind: str, payload: dict) -> None:
+        from datetime import datetime, timezone
+
+        self.events.append({"type": kind, "payload": payload,
+                            "timestamp": datetime.now(timezone.utc).isoformat()})
+        if len(self.events) > MAX_TRANSCRIPT_EVENTS:
+            excess = len(self.events) - MAX_TRANSCRIPT_EVENTS
+            del self.events[:excess]
+            self.dropped += excess
+
+    def record_turn(self, report) -> None:
+        """What one harness turn adds to the transcript: its denials, its reply, its end."""
+        for denied in report.denied:
+            self.add_event("permission_ask", {"approved": False, "name": str(denied)[:300],
+                                              "reason": "denied"})
+        if (report.reply or "").strip():
+            self.add_event("model_response", _capped_reply(report.reply))
+        if report.error is not None:
+            self.error_reported = True
+            self.add_event("model_call_failed", {"error": _short_error(report.error)})
+        else:
+            self.add_event("session_end", {"success": True,
+                                           "reason": report.stop_reason or "end_turn"})
+        self.busy = False
+
+    def transcript_since(self, offset: int) -> dict[str, Any]:
+        """The tail shape the Chat page reads (``events``, ``offset``, ``truncated``).
+
+        Offsets count every event the chat ever added. ``0`` reads from the oldest event
+        still kept, which is where the page restarts after ``truncated`` — an offset inside
+        the dropped head, or past the end."""
+        end = self.dropped + len(self.events)
+        if offset == 0:
+            return {"events": list(self.events), "offset": end, "truncated": False,
+                    "dropped": self.dropped}
+        if offset < self.dropped or offset > end:
+            return {"events": [], "offset": 0, "truncated": True, "dropped": self.dropped}
+        return {"events": self.events[offset - self.dropped:], "offset": end,
+                "truncated": False, "dropped": self.dropped}
+
+    def as_dict(self) -> dict[str, Any]:
+        from garuda.interfaces.web.chat_runtimes import display_name
+
+        return {
+            "chat_id": self.chat_id,
+            "session_id": self.session_id,
+            "agent": display_name(self.runtime_id),
+            "model": f"acp:{self.runtime_id}" + (f"/{self.model_id}" if self.model_id else ""),
+            "runtime": self.runtime_id,
+            "model_id": self.model_id,
+            "version": self.version,
+            "permission_mode": self.permission_mode,
+            "workspace": str(self.workspace),
+            "busy": self.busy,
+            "preview": None,
+            "child_previews": None,
+            "turns": self.turn_index,
+            "task": self.session_task,
+            "sources": len(self.sources),
+            "pending_sources": len(self.new_sources),
+            "idle_seconds": round(time.monotonic() - self.last_seen_at, 1),
+        }
+
+
+#: How long a cancelled call (``cancel_on_timeout``) gets to unwind before the 504.
+LOOP_CANCEL_SETTLE = 5.0
+
+
+def call_on_loop(loop: asyncio.AbstractEventLoop, coro, *, timeout: float | None = None,
+                 cancel_on_timeout: bool = False):
     """Run a coroutine on the agent loop from an HTTP thread and wait for it.
 
     The HTTP server is threaded and the agent loop is a single asyncio loop, so every
@@ -831,6 +1158,11 @@ def call_on_loop(loop: asyncio.AbstractEventLoop, coro, *, timeout: float = LOOP
     this deadlocks for the full timeout: the loop cannot run the coroutine because the
     thread that would run it is blocked on ``result()``. A 30-second hang that resolves
     into a 504 is close to undiagnosable, so it is turned into an immediate, named error.
+
+    With ``cancel_on_timeout`` a call that outlives ``timeout`` is cancelled on the loop
+    before the ``TimeoutError`` (the route's 504) is raised, so a request the client was
+    told failed does not go on to open a chat or send a turn. If it finished before the
+    cancellation landed, its result is returned instead.
     """
     try:
         running = asyncio.get_running_loop()
@@ -843,5 +1175,28 @@ def call_on_loop(loop: asyncio.AbstractEventLoop, coro, *, timeout: float = LOOP
             "deadlock. Dashboard routes run on HTTP threads; await the coroutine directly "
             "instead."
         )
-    future = asyncio.run_coroutine_threadsafe(coro, loop)
-    return future.result(timeout=timeout)
+    import concurrent.futures
+
+    timeout = LOOP_CALL_TIMEOUT if timeout is None else timeout
+    holder: dict[str, asyncio.Task] = {}
+
+    async def tracked():
+        holder["task"] = asyncio.current_task()
+        return await coro
+
+    future = asyncio.run_coroutine_threadsafe(tracked() if cancel_on_timeout else coro, loop)
+    try:
+        return future.result(timeout=timeout)
+    except TimeoutError:
+        if not cancel_on_timeout:
+            raise
+        task = holder.get("task")
+        if task is None:
+            future.cancel()
+        else:
+            loop.call_soon_threadsafe(task.cancel)
+        try:
+            return future.result(timeout=LOOP_CANCEL_SETTLE)
+        except (concurrent.futures.CancelledError, asyncio.CancelledError, TimeoutError):
+            raise TimeoutError("the agent loop did not finish the call in time; "
+                               "it was cancelled") from None
