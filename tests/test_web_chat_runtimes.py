@@ -421,14 +421,17 @@ def _harness_pids(bin_dir):
 
 
 def _gone(pid):
+    """Not running: no such process, or a zombie (exited, not yet reaped). Works on Linux
+    and macOS (no /proc there)."""
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
         return True
-    try:  # an exited child not yet reaped by its parent is gone too
-        return open(f"/proc/{pid}/stat").read().split(") ")[1].startswith("Z")
-    except OSError:
-        return True
+    except PermissionError:
+        return False
+    state = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True,
+                           text=True).stdout.strip()
+    return not state or state.startswith("Z")
 
 
 async def _one_turn(ctx, chat_id, task="hello"):
@@ -642,7 +645,8 @@ def test_a_harness_reply_is_capped_and_its_errors_redacted(tmp_path):
     from garuda.interfaces.web import live
 
     chat = _runtime_chat(tmp_path)
-    secret = "sk-ant-api03-" + "Q" * 40
+    prefix = "sk-" + "ant-"  # built at run time: no key-shaped literal in the source
+    secret = prefix + "api03-" + "Q" * 40
     chat.record_turn(SimpleNamespace(denied=[], reply="é" * live.MAX_REPLY_BYTES, stop_reason=None,
                                      error=None))
     chat.record_turn(SimpleNamespace(denied=[], reply="", stop_reason=None,
@@ -652,7 +656,7 @@ def test_a_harness_reply_is_capped_and_its_errors_redacted(tmp_path):
     assert len(reply["content"].encode()) < live.MAX_REPLY_BYTES + 200
     failure = chat.events[2]["payload"]["error"]
     assert chat.events[2]["type"] == "model_call_failed"
-    assert secret not in failure and "sk-ant" not in failure and "rejected" in failure
+    assert secret not in failure and prefix not in failure and "rejected" in failure
 
 
 async def test_check_start_refuses_garudas_own_loop_by_kind(dashboard):
