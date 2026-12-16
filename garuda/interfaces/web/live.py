@@ -490,16 +490,26 @@ class LiveRuns:
             # A new harness session: every gate of the start runs again, on the server —
             # the login, the model allow-list, the permission and the workspace lease can
             # all have changed since the chat opened or its last session ended.
+            chat.stop_requested = False
             try:
                 await asyncio.to_thread(check_start, str(chat.workspace), chat.runtime_id,
                                         chat.model_id, chat.permission_mode,
                                         workspace_kind=chat.workspace_kind)
-            except BaseException:
+            except BaseException:  # a refusal, or the request cancelled (a 504)
                 chat.busy = False
+                chat.stop_requested = False
                 raise
             if chat.closed:
                 chat.busy = False
                 return None
+            if chat.stop_requested:  # Stop while the gates ran: the message is not sent
+                chat.busy = False
+                chat.stop_requested = False
+                chat.add_event("chat_note", {"text": "Stopped before the harness started; "
+                                                     "that message was not sent."})
+                return {"chat_id": chat.chat_id, "job_id": None,
+                        "session_id": chat.session_id, "turn_index": chat.turn_index,
+                        "state": "stopped"}
         prompt = grounding.announce(chat.new_sources) + task
         chat.new_sources.clear()
         chat.turn_index += 1
@@ -671,6 +681,11 @@ class LiveRuns:
         if isinstance(chat, RuntimeChat):
             # A harness turn cannot be cancelled without ending its session (#813): the
             # run is cancelled, settles `cancelled` and releases the lease; the chat stays.
+            if chat.busy and chat.run is None:
+                # The next session's gates are still running: nothing has launched yet,
+                # and the message is not sent when they finish.
+                chat.stop_requested = True
+                return {**chat.as_dict(), "stopped": True}
             if not chat.busy or chat.run is None:
                 return {**chat.as_dict(), "stopped": False, "reason": "nothing in flight"}
             chat.run.cancel()
@@ -1042,6 +1057,7 @@ class RuntimeChat:
     workspace_kind: str = "local"
     busy: bool = False
     closed: bool = False
+    stop_requested: bool = False
     turn_index: int = 0
     last_seen_at: float = 0.0
     job_id: str | None = None
@@ -1125,7 +1141,12 @@ class RuntimeChat:
         }
 
 
-def call_on_loop(loop: asyncio.AbstractEventLoop, coro, *, timeout: float = LOOP_CALL_TIMEOUT):
+#: How long a cancelled call (``cancel_on_timeout``) gets to unwind before the 504.
+LOOP_CANCEL_SETTLE = 5.0
+
+
+def call_on_loop(loop: asyncio.AbstractEventLoop, coro, *, timeout: float | None = None,
+                 cancel_on_timeout: bool = False):
     """Run a coroutine on the agent loop from an HTTP thread and wait for it.
 
     The HTTP server is threaded and the agent loop is a single asyncio loop, so every
@@ -1137,6 +1158,11 @@ def call_on_loop(loop: asyncio.AbstractEventLoop, coro, *, timeout: float = LOOP
     this deadlocks for the full timeout: the loop cannot run the coroutine because the
     thread that would run it is blocked on ``result()``. A 30-second hang that resolves
     into a 504 is close to undiagnosable, so it is turned into an immediate, named error.
+
+    With ``cancel_on_timeout`` a call that outlives ``timeout`` is cancelled on the loop
+    before the ``TimeoutError`` (the route's 504) is raised, so a request the client was
+    told failed does not go on to open a chat or send a turn. If it finished before the
+    cancellation landed, its result is returned instead.
     """
     try:
         running = asyncio.get_running_loop()
@@ -1149,5 +1175,28 @@ def call_on_loop(loop: asyncio.AbstractEventLoop, coro, *, timeout: float = LOOP
             "deadlock. Dashboard routes run on HTTP threads; await the coroutine directly "
             "instead."
         )
-    future = asyncio.run_coroutine_threadsafe(coro, loop)
-    return future.result(timeout=timeout)
+    import concurrent.futures
+
+    timeout = LOOP_CALL_TIMEOUT if timeout is None else timeout
+    holder: dict[str, asyncio.Task] = {}
+
+    async def tracked():
+        holder["task"] = asyncio.current_task()
+        return await coro
+
+    future = asyncio.run_coroutine_threadsafe(tracked() if cancel_on_timeout else coro, loop)
+    try:
+        return future.result(timeout=timeout)
+    except TimeoutError:
+        if not cancel_on_timeout:
+            raise
+        task = holder.get("task")
+        if task is None:
+            future.cancel()
+        else:
+            loop.call_soon_threadsafe(task.cancel)
+        try:
+            return future.result(timeout=LOOP_CANCEL_SETTLE)
+        except (concurrent.futures.CancelledError, asyncio.CancelledError, TimeoutError):
+            raise TimeoutError("the agent loop did not finish the call in time; "
+                               "it was cancelled") from None

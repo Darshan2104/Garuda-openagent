@@ -670,3 +670,121 @@ async def test_run_acp_task_takes_a_model_from_the_role_or_the_call_not_both(tmp
         await run_acp_task("t", runtime_id="claude", workspace=str(tmp_path),
                            store=SessionStore(root=tmp_path / "s"), emit=lambda *_: None,
                            role_plan=object(), model_id="fake-mini")
+
+
+# --- the gates' window: Stop, End chat, timeouts and the chat cap ---------------------
+
+
+@pytest.fixture
+def slow_gate(monkeypatch):
+    """`check_start` that waits `delay` seconds first (on its worker thread), counting calls."""
+    import time
+
+    from garuda.interfaces.web import chat_runtimes
+
+    real = chat_runtimes.check_start
+    state = {"calls": 0, "delay": 2.0}
+
+    def slowed(*args, **kwargs):
+        state["calls"] += 1
+        time.sleep(state["delay"])
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(chat_runtimes, "check_start", slowed)
+    return state
+
+
+async def _quiet(ctx, chat_id, bin_dir, sessions):
+    """Nothing launched: no new session, no running harness, no lease, the chat idle."""
+    assert ctx.store.list_sessions(limit=None) == sessions
+    assert _harness_pids(bin_dir) == []
+    assert LeaseStore().holders_of(ctx.workspace) == []
+    chat = ctx.live.chats.get(chat_id)
+    assert chat is None or (chat.busy is False and chat.run is None)
+
+
+async def test_a_stop_while_the_gates_run_sends_nothing(dashboard, harnesses, slow_gate):
+    chat_id = payload_of(await call(dashboard, "/api/chat", "POST",
+                                    body={"runtime": "claude"}))["chat_id"]
+    sessions = dashboard.store.list_sessions(limit=None)
+    turn = asyncio.create_task(call(dashboard, f"/api/chat/{chat_id}/turn", "POST",
+                                    body={"task": "do not run"}))
+    await asyncio.sleep(0.5)
+    stopped = await call(dashboard, f"/api/chat/{chat_id}/stop", "POST")
+    assert payload_of(stopped)["stopped"] is True
+    response = await turn
+    assert response.status == 202 and payload_of(response)["state"] == "stopped"
+    await asyncio.sleep(0.5)
+    await _quiet(dashboard, chat_id, harnesses["bin"], sessions)
+    events = await _transcript(dashboard, chat_id)
+    assert [e["type"] for e in events] == ["chat_note"]
+    assert "not sent" in events[0]["payload"]["text"]
+    # The chat still works afterwards.
+    slow_gate["delay"] = 0
+    await _one_turn(dashboard, chat_id)
+
+
+async def test_ending_a_chat_while_the_gates_run_starts_nothing(dashboard, harnesses, slow_gate):
+    chat_id = payload_of(await call(dashboard, "/api/chat", "POST",
+                                    body={"runtime": "claude"}))["chat_id"]
+    sessions = dashboard.store.list_sessions(limit=None)
+    turn = asyncio.create_task(call(dashboard, f"/api/chat/{chat_id}/turn", "POST",
+                                    body={"task": "do not run"}))
+    await asyncio.sleep(0.5)
+    assert (await call(dashboard, f"/api/chat/{chat_id}", "DELETE")).status == 200
+    assert (await turn).status == 404
+    await asyncio.sleep(0.5)
+    await _quiet(dashboard, chat_id, harnesses["bin"], sessions)
+    assert dashboard.live.chats == {}
+
+
+async def test_a_timed_out_start_leaves_no_chat(dashboard, harnesses, slow_gate, monkeypatch):
+    from garuda.interfaces.web import live
+
+    monkeypatch.setattr(live, "LOOP_CALL_TIMEOUT", 0.5)
+    response = await call(dashboard, "/api/chat", "POST", body={"runtime": "claude"})
+    assert response.status == 504
+    await asyncio.sleep(2.5)  # the gate's worker thread finishes; nothing is opened after it
+    assert dashboard.live.chats == {}
+
+
+async def test_a_timed_out_turn_is_not_sent(dashboard, harnesses, slow_gate, monkeypatch):
+    from garuda.interfaces.web import live
+
+    slow_gate["delay"] = 0
+    chat_id = payload_of(await call(dashboard, "/api/chat", "POST",
+                                    body={"runtime": "claude"}))["chat_id"]
+    sessions = dashboard.store.list_sessions(limit=None)
+    slow_gate["delay"] = 2.0
+    monkeypatch.setattr(live, "LOOP_CALL_TIMEOUT", 0.5)
+    response = await call(dashboard, f"/api/chat/{chat_id}/turn", "POST", body={"task": "late"})
+    assert response.status == 504
+    await asyncio.sleep(2.5)
+    await _quiet(dashboard, chat_id, harnesses["bin"], sessions)
+    assert await _transcript(dashboard, chat_id) == []
+    assert dashboard.live.chats[chat_id].turn_index == 0
+
+
+async def test_two_starts_racing_for_the_last_chat_slot_get_one_chat(dashboard, slow_gate,
+                                                                    monkeypatch):
+    from garuda.interfaces.web import live
+
+    monkeypatch.setattr(live, "MAX_RUNTIME_CHATS", 1)
+    responses = await asyncio.gather(*(call(dashboard, "/api/chat", "POST",
+                                            body={"runtime": "claude"}) for _ in range(2)))
+    assert sorted(r.status for r in responses) == [201, 429]
+    assert slow_gate["calls"] == 2  # both passed the first room check before either gate ended
+    assert len(dashboard.live.chats) == 1
+
+
+async def test_a_full_dashboard_refuses_a_start_before_running_its_gates(dashboard, slow_gate,
+                                                                         monkeypatch):
+    from garuda.interfaces.web import live
+
+    monkeypatch.setattr(live, "MAX_RUNTIME_CHATS", 1)
+    slow_gate["delay"] = 0
+    assert (await call(dashboard, "/api/chat", "POST", body={"runtime": "claude"})).status == 201
+    slow_gate["calls"] = 0
+    response = await call(dashboard, "/api/chat", "POST", body={"runtime": "claude"})
+    assert response.status == 429
+    assert slow_gate["calls"] == 0

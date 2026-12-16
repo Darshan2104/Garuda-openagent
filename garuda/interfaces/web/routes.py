@@ -922,7 +922,10 @@ def _start_chat(request: Request, ctx: DashboardContext, _match) -> Response:
 
     try:
         spec = live_module.ChatSpec.parse(request.json_body())
-        payload = live_module.call_on_loop(ctx.loop, ctx.live.start_chat(spec))
+        # A harness start that times out is cancelled (its gates run on a worker thread, and
+        # nothing exists until they pass), so a 504 never leaves a chat behind.
+        payload = live_module.call_on_loop(ctx.loop, ctx.live.start_chat(spec),
+                                           cancel_on_timeout=spec.runtime is not None)
     except live_module.ModelCredentialMissing as exc:
         return error(CODE_MODEL_CREDENTIAL_MISSING, str(exc), status=400)
     except RuntimeNotReady as exc:
@@ -1006,8 +1009,10 @@ def _chat_turn(request: Request, ctx: DashboardContext, match) -> Response:
     from garuda.interfaces.web.chat_runtimes import RuntimeNotReady
 
     try:
+        # Cancelled on a timeout: a 504'd harness turn is not sent once its gates finish.
         payload = live_module.call_on_loop(
-            ctx.loop, ctx.live.chat_turn(match["chat_id"], body.get("task") or "")
+            ctx.loop, ctx.live.chat_turn(match["chat_id"], body.get("task") or ""),
+            cancel_on_timeout=True,
         )
     except RuntimeNotReady as exc:
         # A harness chat's next session repeats every start gate: the same typed codes.

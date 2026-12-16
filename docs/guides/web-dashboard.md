@@ -1067,10 +1067,13 @@ sessions (after **Stop**, an error, or the harness exiting) a flow or another
 chat can take the workspace. So every new harness session repeats the start's
 checks first (login, allowed models, permission, the workspace lease), and a
 message the checks refuse is not sent: the page shows the typed code and the
-chat stays open. Garuda records an external harness's trail, not its
+chat stays open. **Stop** while those checks run, or a send that times out
+(504), cancels the message before anything starts. Garuda records an external harness's trail, not its
 messages, so the replies are kept only by the open chat (`GET
 /api/chat/<id>/transcript`, the latest 2,000 events, each reply cut at 64 KB and
-marked); the session in **Runs** has the run's record.
+marked); the session in **Runs** has the run's record. That bounds the memory a
+harness chat can hold to about 2,000 events of up to 64 KB each (roughly 128 MB
+in the worst case), for at most 8 harness chats per dashboard.
 
 - A typed message is kept per chat while you visit other pages.
 - A model reply with no text, such as one that only calls tools (a local model
