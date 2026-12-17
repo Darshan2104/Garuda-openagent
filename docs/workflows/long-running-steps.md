@@ -49,6 +49,13 @@ ordinary stopped receipt with the code and the harness's last stop reason;
 it is never retried by `retries`, and `garuda flow resume FLOW_ID` runs the
 step again from the workspace as it was left.
 
+With `flows.protections: true` in the user-level `settings.yaml`, a flow that
+sets neither `silence_min` nor `tool_silence_min` (in `limits` or in the step)
+gets a 30-minute silence watchdog and a 120-minute one while a tool call runs.
+An explicit silence key in the flow or the step wins entirely, and
+`deadline_min` is never defaulted. A resumed flow keeps the value it started
+with. `garuda run` parents and queued background runs never take it.
+
 **A checked step that may run longer than one hour must set
 `limits.deadline_min`.** In a [checked flow](checked-flows.md) each step's
 worker enforces its own deadline and exits cleanly. Without a deadline the
@@ -239,7 +246,8 @@ its own multi-turn loop within one attempt; see
 
 ## Limits and gotchas
 
-- A long step without `limits` has no silence watchdog: set `silence_min`.
+- A long step without `limits` has no silence watchdog unless `flows.protections`
+  is on for the flow (30/120 minutes): set `silence_min` to choose your own.
 - `no_progress_turns` measures file changes and new outputs. A step that only
   reads for several turns pauses; raise the value for research-heavy steps.
 - A parallel group cannot be `long_run`.

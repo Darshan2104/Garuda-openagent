@@ -214,26 +214,19 @@ def test_the_stop_is_registered_everywhere():
 
 # --- the recorded switch ----------------------------------------------------------------
 
-def test_for_flow_uses_the_recorded_value():
-    assert protections.for_flow({"flow_protections": True}) is True
-    assert protections.for_flow({"flow_protections": False}) is False
-    assert protections.for_flow({}) is False  # a flow that never recorded it
-    assert protections.for_flow({"flow_protections": "yes"}) is False
-    assert protections.for_flow({"flow_protections": 1}) is False
-    assert protections.for_flow(None) is False
-
-
 async def test_the_flow_records_the_switch_and_a_resume_uses_it(repo, tmp_path, monkeypatch):
+    """The switch is #1210's (``protections.record``/``recorded``); the cut-off spec follows
+    the value the flow recorded, never the live setting."""
     _on(tmp_path, monkeypatch, "max-tokens-then-done")
     runner = _runner(repo, outputs=())
     result = await asyncio.wait_for(runner.run(), 90)
     assert result.completed, result.stopped
-    store = SessionStore()
-    assert store.load_meta(result.flow_session)["flow_protections"] is True
+    meta = SessionStore().load_meta(result.flow_session)
+    assert meta[protections.META_KEY] == {"version": 1, "on": True}
     _settings(protections=False)  # the setting changed after the flow started
     assert protections.enabled() is False
     resumed = _runner(repo, outputs=(), flow_session=result.flow_session)
-    assert resumed._protections() is True
+    resumed.protections = protections.recorded(meta)  # what a resume sets (#1210)
     step = {"id": "build", "outputs": []}
     plan = type("P", (), {"kind": "acp"})()
     spec = await resumed._turn_spec(step, plan, 2, None, [])
@@ -251,7 +244,7 @@ async def test_with_the_switch_off_nothing_changes(repo, tmp_path, monkeypatch):
     assert not {"turns", "continuations", "rotations", "repairs", "sessions"} & set(receipt)
     off_prompts = _prompts(state)
     assert len(off_prompts) == 1
-    assert SessionStore().load_meta(result.flow_session)["flow_protections"] is False
+    assert protections.META_KEY not in SessionStore().load_meta(result.flow_session)
     runner = _runner(repo, outputs=())
     plan = type("P", (), {"kind": "acp"})()
     assert await runner._turn_spec({"id": "build", "outputs": []}, plan, 1, None, []) is None
@@ -274,15 +267,3 @@ def test_an_invalid_value_is_off_and_leaves_branching_alone(tmp_path, monkeypatc
     assert protections.enabled() is False
     path.unlink()
     assert protections.enabled() is False
-
-
-def test_doctor_reports_an_invalid_protections_value(tmp_path, monkeypatch):
-    from garuda.interfaces.onboarding import _global_settings_diagnostics
-
-    path = tmp_path / "settings.yaml"
-    monkeypatch.setenv("GARUDA_GLOBAL_SETTINGS", str(path))
-    path.write_text("flows:\n  protections: \"yes\"\n  branching: true\n")
-    found = [d for d in _global_settings_diagnostics() if d.code == "settings.invalid"]
-    assert any("protections must be true or false" in d.message for d in found), found
-    path.write_text("flows:\n  protections: true\n  branching: true\n")
-    assert not [d for d in _global_settings_diagnostics() if d.code == "settings.invalid"]

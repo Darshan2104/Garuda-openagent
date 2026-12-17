@@ -631,12 +631,7 @@ flows:
   protections: true
 ```
 
-The protection today: a plain step whose turn the harness cut off at its token
-or request limit gets one continuation and is never counted as finished, see
-[cut-off turns](../workflows/long-running-steps.md#cut-off-turns). A step that
-outputs a `patch` also gets Garuda's own `change` measure on its receipt (and
-`patch_change` in its review packet), see
-[Garuda's diff of a patch](../workflows/prompting.md#garudas-diff-of-a-patch).
+What it turns on: a silence watchdog, `infra_wait` and one retry of a failed read-only step ([Protections](../workflows/defining-flows.md#protections-flowsprotections)); a plain step whose turn the harness cut off at its token or request limit gets one continuation and is never counted as finished ([cut-off turns](../workflows/long-running-steps.md#cut-off-turns)); and a step that outputs a `patch` gets Garuda's own `change` measure on its receipt (and `patch_change` in its review packet, [Garuda's diff of a patch](../workflows/prompting.md#garudas-diff-of-a-patch)). `garuda run` parents and queued background runs never take the switch.
 
 ## flows.branching (in settings.yaml)
 

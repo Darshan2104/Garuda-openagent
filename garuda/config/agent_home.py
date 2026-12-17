@@ -243,8 +243,9 @@ def global_settings_path() -> Path:
 #: feature's key never makes another feature's setting invalid. Vendor neutral.
 #: ``keep_awake``: garuda.runtime.keep_awake (#1050); ``branching``: on_result
 #: branching (#1054); ``check_steps``: check steps (#1138, read by
-#: garuda.flows.branching); ``protections``: the core flow protections, e.g. the
-#: cut-off continuation (#1205, garuda.flows.protections). ``infra_wait`` is per flow in ``garuda.yaml``, not here.
+#: garuda.flows.branching); ``protections``: the shared engine-protections switch
+#: (read by ``garuda.flows.protections``, #1203). ``infra_wait`` is per flow in
+#: ``garuda.yaml``, not here.
 FLOWS_SETTING_KEYS = frozenset({"keep_awake", "branching", "check_steps", "protections"})
 
 

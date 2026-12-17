@@ -248,7 +248,8 @@ Not in this version:
 
 ## Infrastructure failures (network, provider, harness exit)
 
-Off by default. Turn it on per flow in `garuda.yaml`:
+Off by default. Turn it on per flow in `garuda.yaml` (or for every flow with
+`flows.protections: true`, below):
 
 ```yaml
 flows:
@@ -268,6 +269,11 @@ candidate, in the same round), a parallel group when every member that failed
 failed this way (one wait for the group, not one failure per member), and a
 delegate step's lead, its citer, or a round where every worker failed this way.
 
+With `flows.protections: true` in the user-level `settings.yaml`, a flow that
+does not set `infra_wait` gets it on. An explicit `infra_wait: false` in the
+flow turns it off again. A resumed flow keeps the value it started with, and
+`garuda run` parents and queued background runs never take it.
+
 The `garuda flow run` or `garuda flow resume` process (and the SDK's
 `start`/`resume`) waits, then continues the flow exactly as `garuda flow
 resume` does, with the next attempt of the same step. While it waits it prints:
@@ -282,7 +288,10 @@ resume` does, with the next attempt of the same step. While it waits it prints:
   says the wait budget is used; `garuda flow resume FLOW_ID` runs the step
   again with a fresh budget.
 - **Not a retry.** An attempt that stopped with `flow.infra_wait` does not
-  use up the step's `retries`.
+  use up the step's `retries`. With `flows.protections` on, a failed read-only
+  plain step also gets one automatic retry
+  ([Protections](defining-flows.md#protections-flowsprotections)); an
+  explicit `retries` wins.
 - **Unclear is a failure.** A usage limit, a deadline or silence stop, a
   refusal, a guard stop, an agent error that names none of the above, or a
   group or round where any failed member failed otherwise keeps today's
