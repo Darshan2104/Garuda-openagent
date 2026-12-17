@@ -293,14 +293,20 @@ resume` does, with the next attempt of the same step. While it waits it prints:
   use up the step's `retries`. With `flows.protections` on, a failed read-only
   plain step also gets one automatic retry
   ([Protections](defining-flows.md#protections-flowsprotections)); an
-  explicit `retries` wins. With the switch on, a retried plain step (and the
-  first attempt of a `flow resume` of one) is also told what the previous
-  attempt's receipt recorded: Garuda's own facts (why it runs again, the stop
-  code, the declared outputs it did not produce, the recorded cause and the
-  harness's `stop_reason`, and for a step that may edit, the files Garuda
-  measured as changed) and the stop message and cause detail, redacted again
-  and fenced as data. The note is at most 1,500 characters: the fenced text is
-  trimmed first, then the file list. A long step gets its resume brief instead.
+  explicit `retries` wins (the note says which kind of retry it is). With the
+  switch on, a retried plain step, and the first attempt of a `flow resume`
+  whose next step is a plain one, is also told what the previous attempt's
+  receipt recorded. Garuda's own facts are stated directly: why it runs again,
+  the stop code, the declared outputs it did not produce, the recorded cause,
+  the harness's `stop_reason` and, for a step that may edit, how many files
+  Garuda measured as changed in the workspace while that attempt ran (each
+  attempt's session measures from its own start, so edits by earlier attempts
+  are not counted, and a change anyone else made meanwhile is). The stop
+  message, the cause detail and up to 20 of those file names follow, redacted
+  again and fenced as data. The note is at most 1,500 characters: the error
+  text is trimmed first, then the file names. A reviewed step keeps its round
+  brief, a branching revisit is not a resume, and a long step gets its resume
+  brief instead.
 - **Unclear is a failure.** A usage limit, a deadline or silence stop, a
   refusal, a guard stop, an agent error that names none of the above, or a
   group or round where any failed member failed otherwise keeps today's

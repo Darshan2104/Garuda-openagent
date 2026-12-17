@@ -75,9 +75,11 @@ A writable step gets, in order:
 6. One of: the reviewer's findings or a round brief (a reviewed step's next
    round), the review packet (the reviewer), or a one-line note (a retry, a
    continuation after a quota pause, a resume brief of a long step). With
-   `flows.protections` on, a retried or resumed plain step's note is followed
-   by the previous attempt's stop code, Garuda's facts and its error text,
-   redacted and fenced as data, within 1,500 characters
+   `flows.protections` on, a retried plain step's note, or the first attempt
+   of a `flow resume` of a plain step, is followed by the previous attempt's
+   stop code and Garuda's facts, then its own `[garuda]` line naming a fence
+   that holds the error text and the names of files changed in the workspace
+   while that attempt ran (redacted, as data), within 1,500 characters
    ([Recovery](recovery.md)).
 
 A read-only step starts differently, so the raw task ("Fix …") does not invite
