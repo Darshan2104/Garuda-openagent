@@ -182,9 +182,15 @@ class StepLimits:
             ("tool_silence_sec", self.tool_silence_sec)) if value is not None}
 
 
-def step_limits(flow: dict, step: dict) -> StepLimits | None:
-    """A step's limits: its own ``limits`` over its flow's, key by key; ``None`` if neither."""
-    merged = {**(flow.get("limits") or {}), **(step.get("limits") or {})}
+def step_limits(flow: dict, step: dict, *, protections: bool = False) -> StepLimits | None:
+    """A step's limits: its own ``limits`` over its flow's, key by key; ``None`` if neither.
+
+    ``protections`` adds the ``flows.protections`` silence defaults (#1203) under both.
+    """
+    from garuda.flows import protections as switch
+
+    merged = {**switch.default_limits(flow, step, protections),
+              **(flow.get("limits") or {}), **(step.get("limits") or {})}
     if not merged:
         return None
 
@@ -374,14 +380,13 @@ def _reported_match_reason(independence: dict) -> str | None:
             f"{match['runtime']}")
 
 
-def _infra_continuation(flow: dict, meta: dict) -> dict | None:
+def _infra_continuation(on: bool, meta: dict) -> dict | None:
     """The review round an unchecked flow stopped in with ``flow.infra_wait`` (#1051), so
     its resume runs the stopped step of that round again; ``None`` otherwise."""
-    from garuda.flows import infra_wait
 
     stop = meta.get("flow_stop") if isinstance(meta.get("flow_stop"), dict) else {}
     continuation = meta.get("flow_continuation")
-    if (infra_wait.enabled(flow) and stop.get("code") == INFRA_WAIT_STOP
+    if (on and stop.get("code") == INFRA_WAIT_STOP
             and isinstance(continuation, dict)
             and continuation.get("pending") == stop.get("step")):
         return continuation
@@ -1804,12 +1809,16 @@ class FlowRunner:
             return "`garuda flow resume`"
         return "the dashboard's Resume (`POST /api/scenarios/resume`)"
 
+    def _infra_wait_on(self) -> bool:
+        """Whether the infra wait applies: the flow's own key, else this run's switch value."""
+        return protections.infra_wait_on(self.flow, self.protections)
+
     def _infra_stop(self, step_id: str, failed: str, cause: dict | None) -> FlowStopped | None:
         """``flow.infra_wait`` for a step whose session failed on an infrastructure error,
         in a flow that turned the wait on (#1051); ``None`` keeps today's stop."""
         from garuda.flows import infra_wait
 
-        if not infra_wait.enabled(self.flow) or not infra_wait.transient_cause(cause):
+        if not self._infra_wait_on() or not infra_wait.transient_cause(cause):
             return None
         try:
             rows = receipts(self.store, self.flow_session)
@@ -2286,7 +2295,7 @@ class FlowRunner:
                 raise FlowStopped("flow.verification_reconciliation_required",
                                   "owned flow verification requires recovery from its durable phase; "
                                   "steps and checks are never replayed automatically")
-            self._infra_continuation = (_infra_continuation(self.flow, prior)
+            self._infra_continuation = (_infra_continuation(self._infra_wait_on(), prior)
                                         or _edit_review_continuation(self.steps, prior))
             # No recovery decision before the flow is proved not live: a second
             # process resuming a flow that still runs would quarantine its running
@@ -2872,7 +2881,7 @@ class FlowRunner:
         prompt = self._prompt(step, "reviewer", inputs, read_only=True, attached=attached,
                               sizes=sizes)
 
-        limits = step_limits(self.flow, step)
+        limits = step_limits(self.flow, step, protections=self.protections)
 
         async def one(role):
             return role, await self.launcher(StepLaunch(
@@ -2907,7 +2916,7 @@ class FlowRunner:
                                step=step["id"])
         # One shared cause (#1051): when every failed member failed on an infrastructure
         # error, the group waits once instead of failing (see _infra_stop).
-        infra = stop is None and infra_wait.enabled(self.flow) and any(
+        infra = stop is None and self._infra_wait_on() and any(
             not outcome.success for _, outcome in outcomes)
         failed_members: list[str] = []
         shared = None
@@ -3211,7 +3220,7 @@ class FlowRunner:
                            tried: dict, *, checkpoint=None) -> None:
         """Run ``step`` and its terminal reviewer until approval or the rounds run out."""
         from garuda.context.redact import redact_text
-        from garuda.flows import infra_wait, memory
+        from garuda.flows import memory
         from garuda.flows import review as rv
 
         spec = step["review"]
@@ -3262,7 +3271,7 @@ class FlowRunner:
         # whether the next thing to run is its reviewer or a new review round.
         keep_checkpoint = (self.quota_recovery is not None
                            or self.verification_cli_checks is not None
-                           or self.owned_flow or infra_wait.enabled(self.flow) or edit)
+                           or self.owned_flow or self._infra_wait_on() or edit)
         tier: dict = {}
         for pair in range(start, rounds + 1):
             for target in (step, terminal):
@@ -3880,9 +3889,8 @@ class FlowRunner:
     def _infra_waits(self, step_id: str) -> int:
         """The step's attempts that stopped for an infrastructure wait (#1051): they
         never count against its ``retries``. Always 0 with the wait off."""
-        from garuda.flows import infra_wait
 
-        if not infra_wait.enabled(self.flow):
+        if not self._infra_wait_on():
             return 0
         return sum(1 for r in receipts(self.store, self.flow_session)
                    if r.get("step") == step_id
@@ -4062,7 +4070,7 @@ class FlowRunner:
 
         role = step["role"]
         no_edits = self._no_edits(step, role)
-        limits = step_limits(self.flow, step)
+        limits = step_limits(self.flow, step, protections=self.protections)
         plan = self._role_plan(role, step=step["id"], no_edits=no_edits)
         long = long_step.long_run(self.flow, step) if self.launch_kind == "flow" else None
         if long is not None and (plan is None or plan.kind != "acp"):

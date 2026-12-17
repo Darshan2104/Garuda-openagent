@@ -9,7 +9,8 @@ true`` in the global ``settings.yaml`` (:func:`garuda.config.agent_home.global_s
   (:data:`META_KEY`), only when on, so an off flow's meta is unchanged.
 - A resume uses the recorded value and never reads the live settings file, so flipping
   the switch between a stop and a resume changes nothing for that flow.
-- An explicit key in a flow always wins over a default the switch adds (later tasks).
+- An explicit key in a flow always wins over a default the switch adds: the 30/120-minute
+  silence watchdog (:func:`default_limits`) and ``infra_wait`` (:func:`infra_wait_on`).
 
 ``garuda run`` parents and queued background runs never take the switch.
 """
@@ -23,6 +24,9 @@ logger = logging.getLogger(__name__)
 SETTING = "protections"
 META_KEY = "flow_protections"
 RECORD_VERSION = 1
+#: The silence watchdog the switch adds to a step with no silence limit of its own (minutes).
+SILENCE_MIN = 30
+TOOL_SILENCE_MIN = 120
 
 
 def _parse(raw) -> bool:
@@ -71,3 +75,25 @@ def recorded(meta) -> bool:
 def applies(*, launch_kind: str, background: bool) -> bool:
     """Whether a NEW flow of this kind takes the switch: a plain flow, not a queued run."""
     return launch_kind == "flow" and not background
+
+
+def default_limits(flow: dict, step: dict, on: bool) -> dict:
+    """The silence limits the switch adds; ``{}`` when off or the flow or step sets any.
+
+    An explicit ``silence_min`` or ``tool_silence_min`` (flow or step level) wins
+    entirely, and ``deadline_min`` is never defaulted. Reads the definitions only.
+    """
+    if not on:
+        return {}
+    for source in (flow, step):
+        limits = source.get("limits") or {}
+        if isinstance(limits, dict) and ("silence_min" in limits or "tool_silence_min" in limits):
+            return {}
+    return {"silence_min": SILENCE_MIN, "tool_silence_min": TOOL_SILENCE_MIN}
+
+
+def infra_wait_on(flow: dict, on: bool) -> bool:
+    """Whether the infra wait applies: an explicit ``infra_wait`` key decides, else ``on``."""
+    if "infra_wait" in flow:
+        return flow["infra_wait"] is True
+    return bool(on)

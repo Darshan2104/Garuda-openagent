@@ -161,3 +161,94 @@ async def test_the_definition_digest_does_not_depend_on_the_switch(repo):
     await on.run()
     assert on.protections is True
     assert digest(on.flow) == digest(off.flow)
+
+
+# --- the silence watchdog and infra_wait defaults ------------------------------------------
+
+OVERLOADED = 'agent error -32603: Internal error: API Error: 529 {"error":{"type":"overloaded_error"}}'
+
+
+async def _infra(launch):
+    return StepResult(str(uuid.uuid4()), False, "", error=OVERLOADED, error_code="AcpRemoteError")
+
+
+async def _silent(launch):
+    return StepResult(str(uuid.uuid4()), False, "", liveness="silence")
+
+
+def test_default_limits_follow_the_switch_and_explicit_keys():
+    assert protections.default_limits({}, {}, True) == {"silence_min": 30, "tool_silence_min": 120}
+    assert protections.default_limits({}, {}, False) == {}
+    for flow, step in [({"limits": {"silence_min": 5}}, {}), ({}, {"limits": {"silence_min": 5}}),
+                       ({"limits": {"tool_silence_min": 9}}, {}),
+                       ({}, {"limits": {"tool_silence_min": 9}})]:
+        assert protections.default_limits(flow, step, True) == {}
+    assert protections.default_limits({"limits": {"deadline_min": 5}}, {}, True) == {
+        "silence_min": 30, "tool_silence_min": 120}
+
+
+def test_infra_wait_on_prefers_an_explicit_key():
+    assert protections.infra_wait_on({}, True) is True
+    assert protections.infra_wait_on({}, False) is False
+    assert protections.infra_wait_on({"infra_wait": False}, True) is False
+    assert protections.infra_wait_on({"infra_wait": True}, False) is True
+
+
+def test_step_limits_with_the_switch():
+    from garuda.flows.engine import DEFAULT_TOOL_SILENCE_MIN, step_limits
+
+    on = step_limits({}, {}, protections=True)
+    assert (on.silence_sec, on.tool_silence_sec, on.deadline_sec) == (1800, 7200, None)
+    assert step_limits({}, {}) is None
+    assert step_limits({}, {}, protections=False) is None
+    explicit = step_limits({"limits": {"silence_min": 5}}, {}, protections=True)
+    assert explicit.silence_sec == 300
+    assert explicit.tool_silence_sec == max(300, DEFAULT_TOOL_SILENCE_MIN * 60)
+
+
+async def _stop_code(repo, build, flow_extra=None, on=True):
+    from tests.test_flows import CONFIG
+    if on:
+        _write("flows:\n  protections: true\n")
+    config = CONFIG
+    if flow_extra:
+        import copy
+        config = copy.deepcopy(CONFIG)
+        config["flows"]["pbr"].update(flow_extra)
+    fake = Fake(repo, {"plan": _plan, "build": build})
+    result = await _runner(repo, fake, config=config).run()
+    return result, fake
+
+
+async def test_infra_failure_waits_only_with_the_switch(repo):
+    result, _ = await _stop_code(repo, _infra, on=True)
+    assert result.stopped.code == "flow.infra_wait"
+
+
+async def test_infra_failure_is_a_step_failure_with_the_switch_off(repo):
+    result, _ = await _stop_code(repo, _infra, on=False)
+    assert result.stopped.code == "flow.step_failed"
+
+
+async def test_an_explicit_infra_wait_false_wins(repo):
+    result, _ = await _stop_code(repo, _infra, {"infra_wait": False}, on=True)
+    assert result.stopped.code == "flow.step_failed"
+
+
+async def test_silence_stops_a_flow_started_on(repo):
+    result, fake = await _stop_code(repo, _silent, on=True)
+    assert result.stopped.code == "flow.step_silent"
+    build = [launch for launch in fake.launches if launch.step_id == "build"][0]
+    assert build.limits is not None and build.limits.watchdog is not None
+
+
+@pytest.mark.parametrize("first_on", [False, True])
+async def test_a_resume_uses_the_recorded_infra_wait_value(repo, first_on):
+    if first_on:
+        _write("flows:\n  protections: true\n")
+    first = await _runner(repo, Fake(repo, {"plan": _plan, "build": _infra})).run()
+    assert first.stopped.code == ("flow.infra_wait" if first_on else "flow.step_failed")
+    _write("flows:\n  protections: %s\n" % ("false" if first_on else "true"))
+    runner = _runner(repo, Fake(repo, {"build": _infra}), flow_session=first.flow_session)
+    again = await runner.run(resume=True)
+    assert again.stopped.code == ("flow.infra_wait" if first_on else "flow.step_failed")

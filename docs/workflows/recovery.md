@@ -248,7 +248,8 @@ Not in this version:
 
 ## Infrastructure failures (network, provider, harness exit)
 
-Off by default. Turn it on per flow in `garuda.yaml`:
+Off by default. Turn it on per flow in `garuda.yaml` (or for every flow with
+`flows.protections: true`, below):
 
 ```yaml
 flows:
@@ -267,6 +268,11 @@ a reviewed step and its reviewer (the reviewer runs again on the same
 candidate, in the same round), a parallel group when every member that failed
 failed this way (one wait for the group, not one failure per member), and a
 delegate step's lead, its citer, or a round where every worker failed this way.
+
+With `flows.protections: true` in the user-level `settings.yaml`, a flow that
+does not set `infra_wait` gets it on. An explicit `infra_wait: false` in the
+flow turns it off again. A resumed flow keeps the value it started with, and
+`garuda run` parents and queued background runs never take it.
 
 The `garuda flow run` or `garuda flow resume` process (and the SDK's
 `start`/`resume`) waits, then continues the flow exactly as `garuda flow
