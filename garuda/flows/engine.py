@@ -2056,6 +2056,39 @@ class FlowRunner:
             review=review)
         return brief.render(new_marker(brief.bodies()))[:long_step.MAX_BRIEF]
 
+    def _previous_facts(self, step: dict, attempt: int, role: str, how: str) -> str | None:
+        """:func:`garuda.flows.memory.attempt_facts` for a plain step's previous attempt (#1204).
+
+        None when that attempt has no usable receipt; a record that cannot be read never
+        fails the step (its prompt is then today's).
+        """
+        from garuda.flows import memory
+
+        try:
+            previous = next((r for r in receipts(self.store, self.flow_session)
+                             if isinstance(r, dict) and r.get("step") == step["id"]
+                             and r.get("attempt") == attempt - 1), None)
+        except (OSError, ValueError):
+            return None
+        if not isinstance(previous, dict):
+            return None
+        editing = not self._read_only(step, role)
+        changed = total = None
+        if editing:
+            try:
+                meta = self.store.load_meta(previous["session_id"])
+                found, count = meta.get("delta_changed"), meta.get("delta_changed_total")
+                if isinstance(found, list) and all(isinstance(p, str) for p in found) \
+                        and type(count) is int:
+                    changed, total = found, count
+            except (OSError, ValueError, KeyError, TypeError, AttributeError):
+                changed = total = None
+        try:
+            return memory.attempt_facts(previous, step=step, how=how, editing=editing,
+                                        changed=changed, changed_total=total)
+        except (OSError, ValueError):
+            return None
+
     async def _stop_checkpoint(self, lease):
         from garuda.core.acceptance_records import digest
         from garuda.core.acceptance_work import AcceptanceWorkError
@@ -4125,6 +4158,16 @@ class FlowRunner:
         if long is not None and prompt_extra == RETRY_NOTE:
             # A long step's retry note is its first prompt's only (see below).
             retry_note, prompt_extra = RETRY_NOTE, ""
+        resume_facts = None
+        if long is None and self.protections and attempt > 1 and isinstance(prompt_extra, str):
+            if prompt_extra == RETRY_NOTE:
+                # A retried plain step is told how its last attempt failed (#1204).
+                facts = await _settled_sync(self._previous_facts, step, attempt, role, "retry")
+                if facts:
+                    prompt_extra = RETRY_NOTE + "\n\n" + facts
+            elif prompt_extra == "" and not quota_note:
+                resume_facts = await _settled_sync(self._previous_facts, step, attempt, role,
+                                                   "resume")
         prompt = self._prompt(step, role, inputs, extra=prompt_extra, attached=attached,
                               sizes=sizes)
         notes: list[str] = []
@@ -4148,6 +4191,8 @@ class FlowRunner:
             notes += [note for note in (quota_note, retry_note, brief) if note]
         elif quota_note:
             notes.append(quota_note)
+        elif resume_facts:
+            notes.append(resume_facts)
         for note in notes:
             prompt += "\n\n" + note
             sizes.append({"part": "note", "chars": len(note) + 2})

@@ -74,7 +74,11 @@ A writable step gets, in order:
    rules for `plan`, `patch` and `review` blocks.
 6. One of: the reviewer's findings or a round brief (a reviewed step's next
    round), the review packet (the reviewer), or a one-line note (a retry, a
-   continuation after a quota pause, a resume brief of a long step).
+   continuation after a quota pause, a resume brief of a long step). With
+   `flows.protections` on, a retried or resumed plain step's note is followed
+   by the previous attempt's stop code, Garuda's facts and its error text,
+   redacted and fenced as data, within 1,500 characters
+   ([Recovery](recovery.md)).
 
 A read-only step starts differently, so the raw task ("Fix …") does not invite
 an edit it may not make: `[garuda] The overall task is:`, the task, the role

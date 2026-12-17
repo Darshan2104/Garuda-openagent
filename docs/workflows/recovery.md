@@ -291,7 +291,14 @@ resume` does, with the next attempt of the same step. While it waits it prints:
   use up the step's `retries`. With `flows.protections` on, a failed read-only
   plain step also gets one automatic retry
   ([Protections](defining-flows.md#protections-flowsprotections)); an
-  explicit `retries` wins.
+  explicit `retries` wins. With the switch on, a retried plain step (and the
+  first attempt of a `flow resume` of one) is also told what the previous
+  attempt's receipt recorded: Garuda's own facts (why it runs again, the stop
+  code, the declared outputs it did not produce, the recorded cause and the
+  harness's `stop_reason`, and for a step that may edit, the files Garuda
+  measured as changed) and the stop message and cause detail, redacted again
+  and fenced as data. The note is at most 1,500 characters: the fenced text is
+  trimmed first, then the file list. A long step gets its resume brief instead.
 - **Unclear is a failure.** A usage limit, a deadline or silence stop, a
   refusal, a guard stop, an agent error that names none of the above, or a
   group or round where any failed member failed otherwise keeps today's

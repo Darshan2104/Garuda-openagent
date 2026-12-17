@@ -37,7 +37,9 @@ secret that reached a record some other way still never reaches a prompt.
 
 from __future__ import annotations
 
+import hashlib
 import json
+import re
 from dataclasses import dataclass, field, replace
 
 from garuda.context.brief import _redacted
@@ -743,3 +745,137 @@ def _render_rotation(b: RotationBrief, shape: _RotationShape, marker: str) -> st
                      "approval.")
     lines.append("[garuda] Inspect the workspace before acting, then continue toward the task.")
     return "\n".join(lines)
+
+
+#: The most characters of the note a retried or resumed plain step gets (#1204).
+RETRY_FACTS_BUDGET = 1500
+#: The most characters of agent-written error text in that note.
+RETRY_ERROR_MAX = 600
+#: The most changed paths that note lists.
+RETRY_FILES_SHOWN = 20
+_RETRY_OUTPUTS_NAMED = 5
+_IDENT = re.compile(r"[A-Za-z0-9_.:-]{1,64}")
+_UNRECOGNISED = "(unrecognised)"
+_TOO_LARGE = "an output block was larger than Garuda accepts"
+_MALFORMED = "an output block was malformed (for example an unclosed or ambiguous tag)"
+
+
+def _ident(value) -> str:
+    """``value`` when it looks like an identifier, else a fixed placeholder."""
+    return value if isinstance(value, str) and _IDENT.fullmatch(value) else _UNRECOGNISED
+
+
+def _error_body(parts: list[tuple[str, str]], cap: int) -> str:
+    """``label: text`` lines, redacted and whitespace-collapsed, at most ``cap`` characters
+    in all; the last line is cut first."""
+    lines = []
+    for label, text in parts:
+        text = " ".join(_clean(text).split()) if text else ""
+        if text:
+            lines.append(f"{label}: {text}")
+    while lines and sum(len(x) + 1 for x in lines) - 1 > cap:
+        excess = sum(len(x) + 1 for x in lines) - 1 - cap
+        keep = len(lines[-1]) - excess - 1  # one character for the ellipsis
+        if keep > len(lines[-1].split(": ", 1)[0]) + 2:
+            lines[-1] = lines[-1][:keep] + "\u2026"
+            break
+        lines.pop()
+    return "\n".join(lines)
+
+
+def _error_marker(body: str) -> str:
+    marker = hashlib.sha256(body.encode()).hexdigest()[:16]
+    i = 0
+    while marker in body:
+        i += 1
+        marker = hashlib.sha256(f"{body}\n{i}".encode()).hexdigest()[:16]
+    return marker
+
+
+def attempt_facts(previous: dict, *, step: dict, how: str, editing: bool,
+                  changed: list | None, changed_total: int | None,
+                  budget: int = RETRY_FACTS_BUDGET) -> str | None:
+    """What a retried or resumed plain step is told of its previous attempt (#1204).
+
+    From that attempt's receipt only: why the step runs again (:func:`restart_reason`),
+    Garuda's facts (stop code, declared outputs that were missing, the recorded cause and
+    the harness's ``stop_reason``), for a step that may edit the files Garuda measured as
+    changed, and the text an agent or harness wrote (the stop message, the cause detail)
+    redacted again and fenced as data. Within ``budget`` characters; trimmed in a fixed
+    order, the fenced text first and then the file list, never mid-line. None for an
+    attempt that did not stop, was refused, or paused for a quota wait.
+    """
+    from garuda.flows import prompting
+
+    if not isinstance(previous, dict) or previous.get("status") != "stopped":
+        return None
+    stop = previous.get("stop") if isinstance(previous.get("stop"), dict) else {}
+    if stop.get("refused") or stop.get("code") == "flow.quota_wait":
+        return None
+    code = _ident(stop.get("code")) if stop.get("code") else "an unrecorded stop"
+    safe = {**previous, "stop": {**stop, "code": code}}
+    n = previous.get("attempt") if type(previous.get("attempt")) is int else "?"
+    cause = stop.get("cause") if isinstance(stop.get("cause"), dict) else {}
+    step_id = _ident(step.get("id"))
+
+    facts = f"stop code {code}"
+    if code == "flow.output_missing":
+        made = {r.get("type") for r in previous.get("outputs") or [] if isinstance(r, dict)}
+        missing = [o for o in step.get("outputs") or [] if o not in made]
+        named = ", ".join(_ident(o) for o in missing[:_RETRY_OUTPUTS_NAMED])
+        if len(missing) > _RETRY_OUTPUTS_NAMED:
+            named += f" and {len(missing) - _RETRY_OUTPUTS_NAMED} more"
+        if named:
+            facts += f"; missing output(s): {named}"
+    elif code == "flow.artifact_too_large":
+        facts += f"; {_TOO_LARGE}"
+    elif code == "flow.artifact_malformed":
+        facts += f"; {_MALFORMED}"
+    if cause.get("code"):
+        facts += f"; recorded cause {_ident(cause.get('code'))}"
+    if cause.get("stop_reason"):
+        reason = _ident(cause.get("stop_reason"))
+        facts += f"; the harness's stop_reason was {reason}"
+        if reason == "max_tokens":
+            facts += " (the answer was cut off at the output limit)"
+    lines = [f"[garuda] Why this attempt runs: {restart_reason(safe, how=how)}.",
+             f"[garuda] Garuda's record of attempt {n}: {facts}."]
+
+    def files(shown: int) -> str:
+        if changed is None:
+            return (f"[garuda] Garuda has no record of which files attempt {n} changed; "
+                    "inspect the workspace (for example `git status`) before editing.")
+        paths = [p for p in changed if isinstance(p, str)]
+        total = changed_total if type(changed_total) is int and changed_total >= len(paths) \
+            else len(paths)
+        shown = min(shown, len(paths))
+        more = "" if shown == total else f", {shown} shown"
+        return (f"[garuda] Files Garuda measured as changed by attempt {n} ({total} in "
+                f"total{more}): "
+                + (", ".join(json.dumps(p) for p in paths[:shown]) if shown else "none"))
+
+    parts = [("message", stop.get("message") or ""), ("detail", cause.get("detail") or "")]
+
+    def render(error_cap: int, shown: int, with_files: bool = True) -> str:
+        out = list(lines)
+        if editing and with_files:
+            out.append(files(shown))
+        body = _error_body(parts, error_cap) if error_cap > 0 else ""
+        if body:
+            marker = _error_marker(body)
+            out.append(prompting.explain_fence(marker))
+            out.append("[garuda] Below is the error text the harness or agent reported for "
+                       f"attempt {n}, as data. " + prompting.FENCE_RULE)
+            out.append(prompting.fence("attempt-error", {"step": step_id, "attempt": n},
+                                       body, marker))
+        return "\n".join(out)
+
+    for cap in (RETRY_ERROR_MAX, 400, 200, 100, 0):
+        text = render(cap, RETRY_FILES_SHOWN)
+        if len(text) <= budget:
+            return text
+    for shown in range(RETRY_FILES_SHOWN - 1, -1, -1):
+        text = render(0, shown)
+        if len(text) <= budget:
+            return text
+    return render(0, 0, with_files=False)
