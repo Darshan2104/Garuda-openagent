@@ -34,11 +34,30 @@ async def test_flow_matrix(tmp_path, monkeypatch, shape, fault, target, protecti
                        protections=protections == "on")
     with _hard_deadline(int(fm.BOUND * 4)):  # an outer guard; wait_for is the real bound
         records = await fm.run_pair(env)
-    assert fm.check_all(records) == []
+    # No rule can hold of a fault that never fired: the target's prompt must have run.
+    assert fm.fault_log(env.state_files[target]), "the target's turn was never reached"
+    fm.assert_rules(records, (shape, fault, target))
+
+
+@pytest.mark.parametrize("shape, fault, target", fm.interrupt_params())
+async def test_flow_matrix_interrupt(tmp_path, monkeypatch, shape, fault, target):
+    """SIGTERM to a real ``garuda flow run`` whose target is mid-turn, then ``flow resume``."""
+    env = fm.interrupt_env(tmp_path, monkeypatch, shape, target)
+    try:
+        with _hard_deadline(int(fm.BOUND * 4)):
+            records, reached = await fm.run_interrupt_pair(env)
+        log = tmp_path / "flow-run.log"
+        assert reached, ("the flow ended before its target's turn was reached: "
+                         + (log.read_text()[-800:] if log.exists() else ""))
+        fm.assert_rules(records, (shape, fault, target))
+    finally:
+        fm.kill_pids(fm.harness_pids(fm.Records(env=env, store=env.store, repo=env.repo,
+                                                before={}, first=fm.Outcome())))
 
 
 def test_every_known_gap_names_a_pair_of_the_matrix():
-    assert set(fm.KNOWN_GAPS) <= set(fm.full_pairs())
+    assert set(fm.KNOWN_GAPS) <= set(fm.full_pairs()) | set(fm.interrupt_pairs())
+    assert set(fm.DEFAULT_INTERRUPT_PAIRS) <= set(fm.interrupt_pairs())
     assert set(fm.DEFAULT_PAIRS) <= set(fm.full_pairs())
     for rule, issue, why in fm.KNOWN_GAPS.values():
         assert rule.startswith("rule ") and why and issue.startswith(("#120", "untracked"))
@@ -46,11 +65,42 @@ def test_every_known_gap_names_a_pair_of_the_matrix():
     assert {s for s, _, _ in fm.DEFAULT_PAIRS} == set(fm.SHAPES)
 
 
+def test_a_known_gap_may_break_only_its_own_rule(monkeypatch):
+    """A strict xfail must not hide a second broken rule behind the known one."""
+    pair = ("plain-step", "cut-off", "coder")
+    assert fm.KNOWN_GAPS[pair][0] == "rule 2"
+    monkeypatch.setattr(fm, "CHECKS", (lambda _records: ["rule 2: x"],))
+    with pytest.raises(fm.RuleBroken):
+        fm.assert_rules(None, pair)
+    monkeypatch.setattr(fm, "CHECKS", (lambda _records: ["rule 2: x", "rule 5: y"],))
+    with pytest.raises(AssertionError, match="rule 5"):
+        fm.assert_rules(None, pair)
+    monkeypatch.setattr(fm, "CHECKS", ())
+    fm.assert_rules(None, pair)  # fixed: passes, and its strict xfail then reports XPASS
+    with pytest.raises(AssertionError):
+        monkeypatch.setattr(fm, "CHECKS", (lambda _records: ["rule 1: z"],))
+        fm.assert_rules(None, ("one-step", "cut-off", "coder"))
+
+
 def test_the_shapes_keep_the_packaged_definitions():
     from garuda.flows import packaged
 
     assert list(fm.SHAPES["reviewed-build"].steps) == packaged.FLOWS["plan-build-review"]["steps"]
     assert list(fm.SHAPES["parallel-merge"].steps) == packaged.FLOWS["dual-review"]["steps"]
+    for flow, shape in fm.PACKAGED_SHAPES.items():
+        assert list(fm.SHAPES[shape].steps) == packaged.FLOWS[flow]["steps"], flow
+
+
+def test_every_packaged_flow_is_in_the_matrix_or_has_a_typed_reason():
+    """A new packaged flow fails here until a shape runs it or a typed reason says why not."""
+    from garuda.flows import packaged
+
+    listed = set(fm.PACKAGED_SHAPES) | set(fm.PACKAGED_UNRUNNABLE)
+    assert set(packaged.FLOWS) == listed, sorted(set(packaged.FLOWS) ^ listed)
+    assert not set(fm.PACKAGED_SHAPES) & set(fm.PACKAGED_UNRUNNABLE)
+    assert set(fm.PACKAGED_SHAPES.values()) <= set(fm.SHAPES)
+    for flow, reason in fm.PACKAGED_UNRUNNABLE.items():
+        assert reason.startswith(("config.", "flow.", "role.", "harness.")), (flow, reason)
 
 
 @pytest.mark.xfail(strict=True, reason="#1203: rule 1: a silent harness with no silence limit "

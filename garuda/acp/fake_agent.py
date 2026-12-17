@@ -59,6 +59,15 @@ cut-off (partial text, `max_tokens`), missing (text, no blocks), malformed (an u
 too-large (blocks padded past the artifact size limit), refusal (`refusal`, no blocks),
 usage-limit (the `claude-usage-limit` answer), denied-action (asks to edit; refused, it writes
 sneaky.txt in the session cwd anyway, then answers like `artifacts`).
+
+`--delegate` (any profile that answers like `artifacts`, #1209): a delegate step's roles are
+played too. A lead asked to delegate answers one task (an editing lead's task names one file,
+which its worker writes in its own directory) and, on any later turn, a summary; a worker's
+notes end with a source line. It also offers the `config-options` options (a delegate session
+sets the harness's mode).
+Without the flag the answers are unchanged. `--fault-for KIND` makes the `fault` profile fault
+only a prompt that asks for that block kind (`tasks` is the lead, `notes` a worker); other
+prompts answer without being counted.
 """
 
 from __future__ import annotations
@@ -67,6 +76,7 @@ import argparse
 import json
 import os
 import sys
+from pathlib import Path
 
 CAPABILITY_PROFILES = {
     "full": {
@@ -267,6 +277,11 @@ def main(argv: list[str] | None = None) -> int:
                         help="Lengthen each `artifacts` block body by this many characters.")
     parser.add_argument("--fault", choices=FAULT_KINDS, default=None,
                         help="The `fault` profile's injected failure.")
+    parser.add_argument("--fault-for", default=None,
+                        help="The `fault` profile faults only a prompt that asks for this "
+                             "artifact block kind (one role among several on one runtime).")
+    parser.add_argument("--delegate", action="store_true",
+                        help="Also play a delegate step's lead and workers (#1209).")
     parser.add_argument("--fault-times", type=int, default=1,
                         help="How many prompts (across processes, via --state-file) fault.")
     parser.add_argument("--tool-seconds", type=float, default=2.0,
@@ -291,6 +306,7 @@ def main(argv: list[str] | None = None) -> int:
                              "default, and `none` reports no mode.")
     args = parser.parse_args(argv)
     profile = args.profile
+    _DELEGATE["on"] = args.delegate
     global _EXTRA_MODES
     _EXTRA_MODES = tuple(m for m in args.extra_modes.split(",") if m)
     if profile not in PROFILES:
@@ -363,6 +379,7 @@ def main(argv: list[str] | None = None) -> int:
                     continue
                 sessions += 1
                 session_cwd = str(params.get("cwd", ""))
+                _DELEGATE["cwd"] = session_cwd
                 state = _load_state(args.state_file)
                 if profile == "resume":
                     session_id = state.get("session_id", "resume-s1")
@@ -373,7 +390,7 @@ def main(argv: list[str] | None = None) -> int:
                     session_id = f"fake-s{sessions}-{os.getpid()}"  # a fresh process is a new session
                 else:
                     session_id = f"fake-s{sessions}"
-                if profile == "config-options":
+                if profile == "config-options" or args.delegate:
                     _result(call_id, {"sessionId": session_id, "configOptions": _options(config),
                                       "modes": {"currentModeId": config["mode"],
                                                 "availableModes": [{"id": m, "name": m}
@@ -384,7 +401,8 @@ def main(argv: list[str] | None = None) -> int:
                         "availableModes": [{"id": initial_mode, "name": initial_mode}]}})
                 else:
                     _result(call_id, {"sessionId": session_id})
-            elif method == "session/set_config_option" and profile == "config-options":
+            elif method == "session/set_config_option" and (
+                    profile == "config-options" or args.delegate):
                 config_id, value = params.get("configId"), params.get("value")
                 allowed = {o["id"]: [v["value"] for v in o["options"]] for o in _options(config)}
                 if value not in allowed.get(config_id, []):
@@ -449,6 +467,7 @@ def main(argv: list[str] | None = None) -> int:
                     approval_command=args.approval_command, approval_url=args.approval_url,
                     tool_seconds=args.tool_seconds,
                     fault=args.fault, fault_times=args.fault_times,
+                    fault_for=args.fault_for,
                 )
             elif method == "session/cancel":
                 pass  # a notification; nothing is in flight outside a prompt
@@ -596,6 +615,38 @@ def _edit_allowed(session_id: str) -> bool:
     return allowed
 
 
+_DELEGATE: dict = {"on": False, "cwd": ""}  # `--delegate`; the session's directory
+
+
+def _delegate_body(kind: str, text: str) -> str | None:
+    """A delegate step's block (`--delegate`), or None to answer like `artifacts`."""
+    if kind == "tasks":
+        task = {"id": "t1", "objective": "look into it", "output_format": "short notes",
+                "boundaries": "nothing else"}
+        if "and paths (a" in text:  # an editing lead: the task's worker writes this file
+            task["paths"] = ["delegated.txt"]
+        else:
+            task["sources"] = "any"
+        return json.dumps([task])
+    if kind == "notes":
+        _write_assigned_paths(text)
+        return "notes of the worker\nSources:\nhttps://example.org/a supports it"
+    return None
+
+
+def _write_assigned_paths(text: str) -> None:
+    """An editing worker writes each file its assignment's ``paths`` names (`--delegate`)."""
+    import re
+
+    found = re.search(r"^paths: (\[.*\])$", text, flags=re.M)
+    if not found or not _DELEGATE["cwd"]:
+        return
+    for rel in json.loads(found.group(1)):
+        target = Path(_DELEGATE["cwd"]) / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text("written by the delegate worker\n", encoding="utf-8")
+
+
 def _answer_artifacts(session_id: str, call_id: int, text: str, artifact_padding: int) -> None:
     """Answer every artifact block the prompt asks for; a review approves."""
     blocks = []
@@ -605,9 +656,14 @@ def _answer_artifacts(session_id: str, call_id: int, text: str, artifact_padding
         kind, _, rest = chunk.partition('">')
         if kind.isalpha() and rest.startswith("\n...your") and kind not in kinds:
             kinds.append(kind)
+    if _DELEGATE["on"] and "tasks" in kinds and "summary" in kinds:
+        # A lead's turn: delegate when told to (its first turn), otherwise summarize.
+        kinds.remove("summary" if "must delegate" in text else "tasks")
     for kind in kinds:
         body = "verdict: approve\nfindings:\n- [nit] fine" if kind == "review" else (
             f"{kind} for: {text.splitlines()[0][:60]}")
+        if _DELEGATE["on"] and _delegate_body(kind, text):
+            body = _delegate_body(kind, text)
         if artifact_padding:
             body += "\n" + "." * artifact_padding
         blocks.append(f'<garuda-artifact type="{kind}">\n{body}\n</garuda-artifact>')
@@ -792,11 +848,14 @@ def _handle_prompt(
     approval_kind: str | None = None, report_usage: bool = False,
     usage_model: str = "fake-model-1", tool_seconds: float = 2.0, approval_command: str | None = None,
     approval_url: str | None = None, fault: str | None = None, fault_times: int = 1,
+    fault_for: str | None = None,
 ) -> None:
     session_id = params.get("sessionId", "")
     text = _prompt_text(params.get("prompt"))
     if profile == "fault":
-        if _fault_now(state_file, session_id, fault_times):
+        if fault_for and fault_for not in _requested_kinds(text):
+            _answer_artifacts(session_id, call_id, text, artifact_padding)
+        elif _fault_now(state_file, session_id, fault_times):
             _fault(fault or "", session_id, call_id, text, cwd)
         else:
             _answer_artifacts(session_id, call_id, text, artifact_padding)

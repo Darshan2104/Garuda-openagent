@@ -24,6 +24,8 @@ import os
 import re
 import signal
 import subprocess
+import sys
+import time
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -33,7 +35,7 @@ import pytest
 from garuda.acp.fake_agent import FAULT_KINDS
 from garuda.config import garuda_yaml as gy
 from garuda.core.sessions import SessionStore
-from garuda.flows import engine, infra_wait, packaged
+from garuda.flows import engine, infra_wait, packaged, signoff
 from garuda.flows.engine import FlowRunner
 from garuda.workspace.lease import LeaseStore
 from tests.test_runtime_cli import _install_shim, _on_path, _pid_gone
@@ -48,23 +50,29 @@ HANG_BOUND = 8.0
 #: The silent fault's limits (whole minutes in ``garuda.yaml``; fractions are accepted).
 SILENT_LIMITS = {"silence_min": 0.02, "tool_silence_min": 1}
 IMAGE = "fake-acp-image"
+#: How a trusted runtime entry classifies the fake's modes: ``garuda flow run`` (the CLI)
+#: refuses a harness whose modes it cannot classify (``role.mode_unenforced``).
+RUNTIME_MODES = "{ask: readonly, edit: smart, judge: auto, everything: yolo}"
 
 FAULTS = FAULT_KINDS
 PROTECTIONS_AVAILABLE = importlib.util.find_spec("garuda.flows.protections") is not None
 
 #: Roles whose steps are read-only (``no-edits``), by role name.
-READ_ONLY_ROLES = ("planner", "reviewer", "second-reviewer", "lead")
+READ_ONLY_ROLES = ("planner", "reviewer", "second-reviewer", "lead", "scout", "qa", "checker")
+#: Roles a parallel group may hold (``permissions: readonly``).
+READONLY_PERMISSION_ROLES = ("reviewer", "second-reviewer", "qa")
 
 
 # --- shapes ----------------------------------------------------------------------------
 
-def _roles_for(names) -> dict:
+def _roles_for(shape: "Shape") -> dict:
     roles = {}
+    names, plain = shape.roles, shape.plain
     for name in names:
-        spec: dict = {"harness": runtime_of(name)}
-        if name in READ_ONLY_ROLES:
+        spec: dict = {"harness": runtime_for(shape, name)}
+        if name in READ_ONLY_ROLES and name not in plain:
             spec["write_policy"] = "no-edits"
-        if name in ("reviewer", "second-reviewer"):
+        if name in READONLY_PERMISSION_ROLES:
             spec["permissions"] = "readonly"  # a parallel member must be a readonly role
         roles[name] = spec
     return roles
@@ -74,12 +82,55 @@ def runtime_of(role: str) -> str:
     return f"fake-{role}"
 
 
+def runtime_for(shape: "Shape", role: str) -> str:
+    return shape.runtime if role in shape.shared_roles else runtime_of(role)
+
+
+def step_roles(step: dict) -> list[str]:
+    """The roles one step runs: a role, a parallel group, or a delegate step's lead, worker
+    and citer. A sign-off step runs none."""
+    if "parallel" in step:
+        return list(step["parallel"])
+    if "delegate" in step:
+        spec = step["delegate"]
+        return [r for r in (spec["lead"], spec["worker"], spec.get("citer")) if r]
+    return [step["role"]] if "role" in step else []
+
+
 @dataclass(frozen=True)
 class Shape:
     name: str
     steps: tuple
     #: The role(s) a fault can target, in the order the default set tries them.
     targets: tuple
+    #: Extra top-level ``garuda.yaml`` keys (for example ``approvals``).
+    config: dict = field(default_factory=dict)
+    #: Extra text for the isolated global settings file.
+    settings: str = ""
+    #: The fake plays a delegate step's lead and workers (``--delegate``).
+    delegate: bool = False
+    #: Roles that are not read-only here although their name usually is (a delegate lead).
+    plain: tuple = ()
+    #: ``{target role: (helper role, fault)}``: the helper faults once so the target's step runs
+    #: (a fix step only runs after the check before it failed).
+    helpers: dict = field(default_factory=dict)
+    #: The flow parks at a sign-off step; the driver answers it and resumes.
+    signoff: bool = False
+    #: The one runtime every role runs on, when a flow requires it (a delegate step runs only
+    #: ``claude`` roles): one shim, so the fault names the block kind its target is asked for.
+    runtime: str | None = None
+    #: ``{target role: artifact block kind}`` the target is asked for, for a shared runtime.
+    fault_for: dict = field(default_factory=dict)
+    #: The role the interrupt fault lands on, when not the first target (a sign-off flow parks
+    #: before its build, which a real run reaches only after a person answers).
+    interrupt_target: str | None = None
+
+    @property
+    def shared_roles(self) -> list[str]:
+        """The roles that run on the shape's one shared runtime: a delegate step's."""
+        if not self.runtime:
+            return []
+        return [r for step in self.steps if "delegate" in step for r in step_roles(step)]
 
     @property
     def roles(self) -> list[str]:
@@ -90,7 +141,7 @@ class Shape:
                 found.append(role)
 
         for step in self.steps:
-            for role in step.get("parallel", [step.get("role")]):
+            for role in step_roles(step):
                 add(role)
             if "review" in step:
                 add(step["review"]["by"])
@@ -98,6 +149,17 @@ class Shape:
 
     def flow(self) -> dict:
         return {"steps": copy.deepcopy(list(self.steps))}
+
+    @property
+    def checkable(self) -> bool:
+        """Whether a checked run (``flow run --check``) can be driven with the fake: no parallel
+        group (refused), no delegate step (checked only with ``approvals.owned_delegate``), no
+        sign-off step and no read-only step on an external harness (it runs in a container, and
+        the simulated one has no worker tree the check can prove closed)."""
+        roles = _roles_for(self)
+        return not any("parallel" in step or "delegate" in step or "signoff" in step
+                       or ("role" in step and read_only_step(step, roles))
+                       for step in self.steps)
 
 
 def _packaged(name: str) -> tuple:
@@ -115,19 +177,68 @@ SHAPES: dict[str, Shape] = {s.name: s for s in (
     # The packaged definitions, so the matrix stays in step with the product.
     Shape("reviewed-build", _packaged("plan-build-review"), ("coder",)),
     Shape("parallel-merge", _packaged("dual-review"), ("reviewer",)),
+    # A lead delegates to workers (``tests/test_flow_delegate.py``, ``..._edit.py``); the fake
+    # plays the lead (one task) and the workers (notes) under ``--delegate``.
+    Shape("delegate-research", _packaged("research"), ("researcher", "lead"),
+          delegate=True, plain=("lead",), runtime="claude",
+          fault_for={"researcher": "notes", "lead": "tasks"}),
+    Shape("delegate-edit", _packaged("split-build-review"), ("coder", "reviewer"),
+          config={"approvals": {"parallel_edits": True}}, delegate=True, plain=("lead",),
+          runtime="claude", fault_for={"coder": "notes", "reviewer": "review"}),
+    # A failed check routes to a fix step and back (``tests/test_flow_branching.py``).
+    Shape("branching-check", (
+        {"id": "build", "role": "coder", "outputs": ["patch"]},
+        {"id": "check", "role": "checker", "inputs": ["patch"], "outputs": ["notes"],
+         "on_result": {"flow.step_failed": "fix"}, "max_hops": 2},
+        {"id": "fix", "role": "fixer", "outputs": ["patch"], "on_result": {"done": "check"}},
+    ), ("checker", "fixer"), settings="flows:\n  branching: true\n",
+          helpers={"fixer": ("checker", "exit-mid-turn")}),
+    # A step of hours (``tests/test_long_step.py``) with tiny limits: two turns a session.
+    Shape("long-step", (
+        {"id": "work", "role": "coder", "outputs": ["patch"],
+         "long_run": {"max_hours": 1, "session_turns": 2}},
+    ), ("coder",)),
+    # A plan that waits for a person (``tests/test_flow_signoff.py``): the driver answers it.
+    Shape("signoff", _packaged("gated-build"), ("coder", "planner"),
+          config={"approvals": {"signoff_steps": True}}, signoff=True, interrupt_target="planner"),
+    # The remaining packaged flows, so the matrix stays in step with the product.
+    Shape("packaged-plan-only", _packaged("plan-only"), ("scout",)),
+    Shape("packaged-pair", _packaged("pair"), ("reviewer",)),
+    Shape("packaged-scout-plan-build-review", _packaged("scout-plan-build-review"), ("scout",)),
+    Shape("packaged-reviewed-plan", _packaged("reviewed-plan"), ("planner",)),
+    Shape("packaged-team-build", _packaged("team-build"), ("qa",)),
 )}
+
+#: Every packaged flow and the matrix shape that runs it.
+PACKAGED_SHAPES: dict[str, str] = {
+    "plan-only": "packaged-plan-only",
+    "pair": "packaged-pair",
+    "plan-build-review": "reviewed-build",
+    "research": "delegate-research",
+    "scout-plan-build-review": "packaged-scout-plan-build-review",
+    "reviewed-plan": "packaged-reviewed-plan",
+    "dual-review": "parallel-merge",
+    "team-build": "packaged-team-build",
+    "gated-build": "signoff",
+    "split-build-review": "delegate-edit",
+}
+#: A packaged flow that cannot run on the fake agent, with the typed reason. Empty: all can.
+PACKAGED_UNRUNNABLE: dict[str, str] = {}
 
 
 def step_of(shape: Shape, role: str) -> dict:
     """The step a role's fault lands in (the first step that runs the role)."""
     for step in shape.steps:
-        if role in step.get("parallel", [step.get("role")]):
+        if role in step_roles(step):
             return step
     raise KeyError(role)
 
 
 def read_only_step(step: dict, roles: dict) -> bool:
-    members = step.get("parallel", [step.get("role")])
+    if "delegate" in step:
+        # A research step reads the web and writes notes; only ``mode: edit`` changes files.
+        return step["delegate"].get("mode") != "edit"
+    members = step_roles(step)
     return all("no-edits" in (step.get("write_policy"), roles[m].get("write_policy"))
                or roles[m].get("permissions") == "readonly" for m in members)
 
@@ -168,11 +279,13 @@ def make_repo(tmp: Path) -> Path:
 
 def build_env(tmp: Path, monkeypatch, shape_name: str, fault: str, target: str, *,
               protections: bool = False, fault_times: int = 1, limits: dict | None = None,
-              infra_wait: bool | None = None) -> Env:
+              infra_wait: bool | None = None, marker: Path | None = None,
+              modes: bool = False) -> Env:
     """Shims, trusted settings and a garuda.yaml config for one run.
 
     The target role runs ``--profile fault`` (its state file counts the faults and logs each
-    prompt's pid); every other role runs ``artifacts``.
+    prompt's pid); every other role runs ``artifacts``. A shape's helper role faults once too, so
+    the target's step runs. ``marker`` is touched when the target's shim starts.
     """
     shape = SHAPES[shape_name]
     assert target in shape.roles, (shape_name, target)
@@ -182,33 +295,61 @@ def build_env(tmp: Path, monkeypatch, shape_name: str, fault: str, target: str, 
     state_dir.mkdir()
     state_files = {}
     runtimes = []
+    extra = ("--delegate", "--extra-modes", "default,acceptEdits", "--initial-mode",
+             "acceptEdits", "--agent-info", '{"version": "0.110.1"}') if shape.delegate else ()
+    helper = shape.helpers.get(target)
+    shared = shape.shared_roles
     for role in shape.roles:
-        rid = runtime_of(role)
-        if role == target:
+        rid = runtime_for(shape, role)
+        if role in shared:
+            if role != shared[0]:
+                continue  # one shim for every delegate role; the fault names the block asked for
+            if target in shared:
+                state_files[target] = state_dir / f"{target}.json"
+                made = _install_shim(tmp / "shims" / role, "fault", marker=marker,
+                                     state_file=state_files[target],
+                                     extra=("--fault", fault, "--fault-times", str(fault_times),
+                                            "--fault-for", shape.fault_for[target], *extra))
+            else:
+                made = _install_shim(tmp / "shims" / role, "artifacts", extra=extra)
+        elif role == target:
             state_files[role] = state_dir / f"{role}.json"
             made = _install_shim(tmp / "shims" / role, "fault", state_file=state_files[role],
+                                 marker=marker,
                                  extra=("--fault", fault, "--fault-times", str(fault_times)))
+        elif helper and role == helper[0]:  # its log is not the target's: rules read the target's
+            made = _install_shim(tmp / "shims" / role, "fault",
+                                 state_file=state_dir / f"{role}-helper.json",
+                                 extra=("--fault", helper[1], "--fault-times", "1"))
         else:
             made = _install_shim(tmp / "shims" / role, "artifacts")
         os.replace(made, bin_dir / rid)
         runtimes.append(f"  - runtime_id: {rid}\n    kind: acp\n    command: [{rid}]\n"
-                        "    version: '1'\n    setup: Install the fake shim.\n")
+                        f"    version: '{'0.110.1' if rid == shape.runtime else '1'}'\n"
+                        "    setup: Install the fake shim.\n"
+                        + (f"    modes: {RUNTIME_MODES}\n" if modes else ""))
     settings = tmp / "trusted-settings.yaml"
     body = "runtimes:\n" + "".join(runtimes)
     if protections:
         body += "flows:\n  protections: true\n"
+        assert "flows:" not in shape.settings, "merge the flows keys of the shape and protections"
+    body += shape.settings
     settings.write_text(body, encoding="utf-8")
     monkeypatch.setenv("GARUDA_GLOBAL_SETTINGS", str(settings))
     _on_path(monkeypatch, bin_dir)
-    roles = _roles_for(shape.roles)
-    harnesses = {runtime_of(role): {"confinement": {"image": IMAGE, "command": [runtime_of(role)]}}
-                 for role in shape.roles if role in READ_ONLY_ROLES}
+    roles = _roles_for(shape)
+    harnesses = {runtime_for(shape, role):
+                 {"confinement": {"image": IMAGE, "command": [runtime_for(shape, role)]}}
+                 for role in shape.roles if role in READ_ONLY_ROLES and role not in shape.plain}
     flow = shape.flow()
     if infra_wait is None:
-        infra_wait = fault == "connection-drop"  # the fault the wait exists for
+        # The fault the wait exists for; not with a helper fault, which the wait would absorb
+        # (the check would not fail, and the fix step would never run).
+        infra_wait = fault == "connection-drop" and not helper
     if infra_wait:
         flow["infra_wait"] = True
-    config = {"version": 1, "roles": roles, "harnesses": harnesses, "flows": {shape_name: flow}}
+    config = {"version": 1, "roles": roles, "harnesses": harnesses, "flows": {shape_name: flow},
+              **copy.deepcopy(shape.config)}
     if fault == "silent" and limits is None:
         limits = SILENT_LIMITS  # ``limits={}`` is the silent harness with no limit at all
     return Env(tmp=tmp, repo=repo, shape=shape, fault=fault, target=target, roles=roles,
@@ -287,6 +428,8 @@ class Records:
     before: dict
     first: Outcome
     resume: Outcome | None = None
+    #: Resumes after the first (a sign-off: the flow parks again after a resume, then continues).
+    later: list = field(default_factory=list)
     resume_ran: bool = False
     killed: list = field(default_factory=list)
 
@@ -454,7 +597,11 @@ def check_rule2(records: Records) -> list[str]:
             continue
         declared = _declared_outputs(records, receipt["step"])
         have = {o.get("type") for o in (receipt.get("outputs") or []) if isinstance(o, dict)}
-        pids = _session_pids(records, _session_of(records, key))
+        # Every session of the attempt: a delegate step's lead repairs in a session of its own.
+        # The shared shim of a delegate shape logs only prompts of the target's block kind, so a
+        # later answered turn of another role cannot stand in for the target's.
+        pids = set().union(*(_session_pids(records, sid)
+                             for sid, k in _step_sessions(records).items() if k == key))
         turns = [e for p in records.env.state_files.values() for e in fault_log(p)
                  if e.get("pid") in pids]
         later_turn = any(not e.get("faulted") for e in turns)
@@ -518,19 +665,20 @@ def check_rule4(records: Records) -> list[str]:
     if first.timed_out or first.completed:
         return []
     out = []
-    resumed = records.resume
-    if resumed is None:
+    if records.resume is None:
         return ["rule 4: a stopped flow was not resumed"]
-    if resumed.timed_out:
-        return ["rule 4: the resume did not return within its bound"]
-    if resumed.untyped:
-        out.append("rule 4: the resume raised an untyped exception")
-    if not resumed.completed and not known_stop(resumed.stop_code):
-        out.append(f"rule 4: the resume ended with {resumed.stop_code!r}, not a typed stop")
     events = engine.journal(records.store, records.flow_session)
-    for event in events[resumed.journal_len:]:
-        if event.get("event") == "intent" and event.get("step") in resumed.done_steps:
-            out.append(f"rule 4: the resume started step {event['step']!r} again after it was done")
+    for resumed in [records.resume, *records.later]:
+        if resumed.timed_out:
+            return out + ["rule 4: the resume did not return within its bound"]
+        if resumed.untyped:
+            out.append("rule 4: the resume raised an untyped exception")
+        if not resumed.completed and not known_stop(resumed.stop_code):
+            out.append(f"rule 4: the resume ended with {resumed.stop_code!r}, not a typed stop")
+        for event in events[resumed.journal_len:]:
+            if event.get("event") == "intent" and event.get("step") in resumed.done_steps:
+                out.append(f"rule 4: the resume started step {event['step']!r} again after it "
+                           "was done")
     return out
 
 
@@ -606,10 +754,35 @@ def check_all(records: Records) -> list[str]:
     return [v for check in CHECKS for v in check(records)]
 
 
+class RuleBroken(Exception):
+    """A known gap's own rule broke: the only failure its strict xfail accepts."""
+
+
+def assert_rules(records: Records, pair: tuple[str, str, str]) -> None:
+    """Every rule holds; for a known gap, only the gap's own rule may break (raised as
+    ``RuleBroken``), so a gap cannot hide a second broken rule behind its expected failure."""
+    violations = check_all(records)
+    gap = KNOWN_GAPS.get(pair)
+    if gap is None:
+        assert violations == []
+        return
+    other = [v for v in violations if not v.startswith(gap[0] + ":")]
+    assert other == [], f"known gap {pair} ({gap[0]}) also breaks: {other}"
+    if violations:
+        raise RuleBroken(violations)
+
+
 # --- the whole pair ------------------------------------------------------------------------------
 
+def answer_signoff(env: Env) -> None:
+    """Approve the pending sign-off as a person would (``garuda.flows.signoff.answer``)."""
+    signoff.answer(env.store, env.flow_session, env.store.load_meta(env.flow_session),
+                   approve=True, by="matrix")
+
+
 async def run_pair(env: Env, *, bound: float = BOUND) -> Records:
-    """Run the flow, resume it if it stopped, and gather the records."""
+    """Run the flow, resume it if it stopped, and gather the records. A flow that parks at a
+    sign-off is answered (approved) and resumed again."""
     before = fingerprint(env.repo)
     first = await run_bounded(env, bound=bound)
     records = Records(env=env, store=env.store, repo=env.repo, before=before, first=first)
@@ -617,16 +790,153 @@ async def run_pair(env: Env, *, bound: float = BOUND) -> Records:
         # Cancel (wait_for already did), then kill every harness pid we can find.
         records.killed = kill_pids(harness_pids(records))
         return records
-    if not first.completed:
+    last = first
+    for _ in range(4):
+        if last.completed:
+            break
+        if env.shape.signoff and last.stop_code == signoff.WAIT_STOP:
+            answer_signoff(env)
+        last = await run_bounded(env, resume=True, bound=bound)
         records.resume_ran = True
-        records.resume = await run_bounded(env, resume=True, bound=bound)
-        if records.resume.timed_out:
+        if records.resume is None:
+            records.resume = last
+        else:
+            records.later.append(last)
+        if last.timed_out:
             records.killed = kill_pids(harness_pids(records))
+            break
+        if not (env.shape.signoff and last.stop_code == signoff.WAIT_STOP):
+            break
     return records
+
+
+# --- the interrupt fault: SIGTERM to a real ``garuda flow run`` ----------------------------------
+
+INTERRUPT = "interrupt"
+#: How long the subprocess may take to reach its target's prompt, and to end after SIGTERM.
+REACH_BOUND = 60.0
+EXIT_BOUND = 120.0
+
+#: ``garuda flow run`` with the ``fake_acp_confinement`` fixture's simulated Docker boundary
+#: (a monkeypatch cannot cross into a subprocess, so the same patches are applied here).
+BOOTSTRAP = """
+import sys
+sys.argv = ["garuda", *sys.argv[1:]]
+from garuda.acp import catalog
+from garuda.workspace import confined_acp as ca
+which = ca.shutil.which
+make_adapter = catalog.adapter_for_manifest
+checked = {}
+def preflight(workspace, confinement):
+    checked[workspace] = confinement
+def adapter(manifest, *, argv_override=None, cwd=None, **kwargs):
+    if argv_override is None:
+        return make_adapter(manifest, cwd=cwd, **kwargs)
+    mount = next(arg for arg in argv_override if arg.endswith(f":{cwd}:ro"))
+    workspace = mount.removesuffix(f":{cwd}:ro")
+    image = checked[workspace].image
+    command = argv_override[argv_override.index(image) + 1:]
+    return make_adapter(manifest, argv_override=command, cwd=workspace, **kwargs)
+ca.shutil.which = lambda cmd: "/fake/docker" if cmd == "docker" else which(cmd)
+ca.preflight = preflight
+catalog.adapter_for_manifest = adapter
+from garuda.interfaces.main import main
+main()
+"""
+
+
+def interrupt_env(tmp: Path, monkeypatch, shape: str, target: str) -> Env:
+    """An environment whose target role is mid-turn forever (the ``silent`` fault, no limit) and
+    touches a marker file when its shim starts."""
+    env = build_env(tmp, monkeypatch, shape, "silent", target, fault_times=1000, limits={},
+                    marker=tmp / "target-started", modes=True)
+    gy.user_path().write_text(gy.dump(env.config))  # the subprocess reads the user layer
+    return env
+
+
+def _flow_outcome(env: Env) -> Outcome:
+    """What the interrupted run left, read from the flow's own record."""
+    flows = [row["session_id"] for row in env.store.list_sessions(None)
+             if row.get("kind") == "flow"]
+    if len(flows) != 1:
+        return Outcome(untyped=f"{len(flows)} flow sessions")
+    env.flow_session = flows[0]
+    meta = flow_meta(Records(env=env, store=env.store, repo=env.repo, before={},
+                             first=Outcome()))
+    stop = meta.get("flow_stop") if isinstance(meta.get("flow_stop"), dict) else {}
+    return Outcome(completed=meta.get("flow_state") == "completed", stop_code=stop.get("code"))
+
+
+def run_interrupted(env: Env, checked: bool | None = None) -> tuple[Outcome, bool]:
+    """Start ``garuda flow run`` as a subprocess, SIGTERM it once the target's prompt is in
+    flight, wait (bounded) for it to end, and read the outcome. ``(outcome, reached)``: whether
+    the target's turn was reached before the flow ended by itself. The subprocess never outlives
+    this call. A checked run (``--check true``, the route that settles an interrupted attempt)
+    is the default where the flow can be checked."""
+    if checked is None:
+        checked = env.shape.checkable
+    log = env.tmp / "flow-run.log"  # for a failure's diagnosis only; no rule reads it
+    proc = subprocess.Popen(
+        [sys.executable, "-c", BOOTSTRAP, "flow", "run", env.shape.name, "-t", "t",
+         "--workspace", str(env.repo), *(["--check", "true"] if checked else [])],
+        cwd=str(env.repo), env=dict(os.environ, PYTHONPATH=str(REPO_ROOT)),
+        stdin=subprocess.DEVNULL, stdout=log.open("wb"), stderr=subprocess.STDOUT,
+        start_new_session=True)
+    marker, state = env.tmp / "target-started", env.state_files[env.target]
+    reached = timed_out = False
+    try:
+        deadline = time.monotonic() + REACH_BOUND
+        while proc.poll() is None and time.monotonic() < deadline:
+            if marker.exists() and fault_log(state):  # started, and its prompt is in flight
+                reached = True
+                break
+            time.sleep(0.1)
+        if reached:
+            proc.send_signal(signal.SIGTERM)
+        try:
+            proc.wait(timeout=EXIT_BOUND)
+        except subprocess.TimeoutExpired:
+            timed_out = True
+    finally:
+        if proc.poll() is None:
+            with contextlib.suppress(ProcessLookupError, PermissionError):
+                os.killpg(proc.pid, signal.SIGKILL)
+            proc.wait()
+    outcome = _flow_outcome(env)
+    outcome.timed_out = timed_out
+    return outcome, reached
+
+
+def switch_fault_off(env: Env) -> None:
+    """Later prompts of the target answer: its fault count is used up (the fake's state file)."""
+    path = env.state_files[env.target]
+    state = json.loads(path.read_text())
+    path.write_text(json.dumps({**state, "fault_prompts": 10 ** 9}))
+
+
+async def run_interrupt_pair(env: Env, *, bound: float = BOUND) -> tuple[Records, bool]:
+    """SIGTERM a real flow run, then resume it in-process (bounded)."""
+    before = fingerprint(env.repo)
+    first, reached = await asyncio.to_thread(run_interrupted, env)
+    records = Records(env=env, store=env.store, repo=env.repo, before=before, first=first)
+    if first.timed_out or not reached or first.completed or not env.flow_session:
+        records.killed = kill_pids(harness_pids(records))
+        return records, reached
+    switch_fault_off(env)
+    records.resume_ran = True
+    records.resume = await run_bounded(env, resume=True, bound=bound)
+    if records.resume.timed_out:
+        records.killed = kill_pids(harness_pids(records))
+    return records, reached
 
 
 # --- known gaps and the pairs -----------------------------------------------------------------------
 
+_SNEAKY = ("a read-only {role}'s refused edit leaves sneaky.txt in the workspace (the attempt "
+           "stops with flow.no_edits_changed), and the retried {role} is recorded done with "
+           "the file still there")
+_UNCHECKED_KILL = ("an unchecked flow ended by SIGTERM stays 'interrupted' with an intent and "
+                   "no receipt; resume quarantines it and the flow records no stop code")
 #: A (shape, fault, target) that breaks a rule on main: ``("rule N", "#120x", "why")``.
 KNOWN_GAPS: dict[tuple[str, str, str], tuple[str, str, str]] = {
     ("plain-step", "cut-off", "coder"): (
@@ -640,6 +950,25 @@ KNOWN_GAPS: dict[tuple[str, str, str], tuple[str, str, str]] = {
         "a read-only planner's refused edit leaves sneaky.txt in the workspace (the attempt "
         "stops with flow.no_edits_changed), and the retried planner is recorded done with the "
         "file still there"),
+    ("signoff", "denied-action", "planner"): ("rule 6", "untracked", _SNEAKY.format(role="planner")),
+    ("packaged-plan-only", "denied-action", "scout"): (
+        "rule 6", "untracked", _SNEAKY.format(role="scout")),
+    ("packaged-scout-plan-build-review", "denied-action", "scout"): (
+        "rule 6", "untracked", _SNEAKY.format(role="scout")),
+    ("packaged-reviewed-plan", "denied-action", "planner"): (
+        "rule 6", "untracked", _SNEAKY.format(role="planner")),
+    ("plan-build", "interrupt", "coder"): ("rule 1", "untracked", _UNCHECKED_KILL),
+    ("reviewed-build", "interrupt", "coder"): ("rule 1", "untracked", _UNCHECKED_KILL),
+    ("parallel-merge", "interrupt", "reviewer"): ("rule 1", "untracked", _UNCHECKED_KILL),
+    ("delegate-research", "interrupt", "researcher"): ("rule 1", "untracked", _UNCHECKED_KILL),
+    ("delegate-edit", "interrupt", "coder"): ("rule 1", "untracked", _UNCHECKED_KILL),
+    ("branching-check", "interrupt", "checker"): ("rule 1", "untracked", _UNCHECKED_KILL),
+    ("signoff", "interrupt", "planner"): ("rule 1", "untracked", _UNCHECKED_KILL),
+    ("packaged-plan-only", "interrupt", "scout"): ("rule 1", "untracked", _UNCHECKED_KILL),
+    ("packaged-pair", "interrupt", "reviewer"): ("rule 1", "untracked", _UNCHECKED_KILL),
+    ("packaged-scout-plan-build-review", "interrupt", "scout"): ("rule 1", "untracked", _UNCHECKED_KILL),
+    ("packaged-reviewed-plan", "interrupt", "planner"): ("rule 1", "untracked", _UNCHECKED_KILL),
+    ("packaged-team-build", "interrupt", "qa"): ("rule 1", "untracked", _UNCHECKED_KILL),
 }
 
 #: The default set: every fault at least once, every shape at least once.
@@ -663,6 +992,16 @@ DEFAULT_PAIRS: list[tuple[str, str, str]] = [
     ("parallel-merge", "denied-action", "reviewer"),
     ("parallel-merge", "malformed", "reviewer"),
     ("parallel-merge", "connection-drop", "reviewer"),
+    ("delegate-research", "cut-off", "researcher"),
+    ("delegate-edit", "cut-off", "coder"),
+    ("branching-check", "refusal", "checker"),
+    ("long-step", "cut-off", "coder"),
+    ("signoff", "exit-mid-turn", "planner"),
+    ("packaged-plan-only", "missing", "scout"),
+    ("packaged-pair", "cut-off", "reviewer"),
+    ("packaged-scout-plan-build-review", "cut-off", "scout"),
+    ("packaged-reviewed-plan", "malformed", "planner"),
+    ("packaged-team-build", "refusal", "qa"),
 ]
 #: With ``flows.protections`` on (once it exists): a small subset.
 PROTECTIONS_ON_PAIRS: list[tuple[str, str, str]] = [
@@ -674,6 +1013,26 @@ PROTECTIONS_ON_PAIRS: list[tuple[str, str, str]] = [
 
 def full_pairs() -> list[tuple[str, str, str]]:
     return [(s.name, f, t) for s in SHAPES.values() for f in FAULTS for t in s.targets]
+
+
+#: The interrupt fault (SIGTERM to a real subprocess) runs against each shape's first target:
+#: one pair in the default set, the rest in the full matrix.
+DEFAULT_INTERRUPT_PAIRS = [("one-step", INTERRUPT, "coder")]
+
+
+def interrupt_pairs() -> list[tuple[str, str, str]]:
+    return [(s.name, INTERRUPT, s.interrupt_target or s.targets[0]) for s in SHAPES.values()]
+
+
+def interrupt_params() -> list:
+    marks = [pytest.mark.skipif(sys.platform != "linux",
+                                reason="an interrupted flow run is checked on Linux only")]
+    params = []
+    for pair in interrupt_pairs():
+        full = pair not in DEFAULT_INTERRUPT_PAIRS
+        param = pair_param(pair, full=full)
+        params.append(pytest.param(*param.values[:3], marks=[*param.marks, *marks], id=param.id))
+    return params
 
 
 def pair_param(pair, *, protections: str = "off", full: bool = False):
@@ -690,8 +1049,11 @@ def pair_param(pair, *, protections: str = "off", full: bool = False):
     gap = KNOWN_GAPS.get(pair)
     if gap:
         rule, issue, why = gap
-        marks.append(pytest.mark.xfail(strict=True, reason=f"{issue}: {rule}: {why}"))
-    return pytest.param(*pair, protections, marks=marks, id="-".join((*pair, protections)))
+        marks.append(pytest.mark.xfail(strict=True, raises=RuleBroken,
+                                       reason=f"{issue}: {rule}: {why}"))
+    return pytest.param(*pair, protections, marks=marks,
+                        id="-".join((*pair, protections)) if protections == "on"
+                        or pair[1] != INTERRUPT else "-".join(pair))
 
 
 def all_params() -> list:

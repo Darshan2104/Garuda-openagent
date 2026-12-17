@@ -662,7 +662,8 @@ async def test_closing_a_never_started_adapter_is_quiet():
 ASK = 'Do it.\n<garuda-artifact type="patch">\n...your patch...\n</garuda-artifact>'
 
 
-def _raw_turn(args: list[str], cwd, *, allow: bool = False, timeout: float = 20) -> dict:
+def _raw_turn(args: list[str], cwd, *, allow: bool = False, timeout: float = 20,
+              ask: str = ASK) -> dict:
     """One prompt to a fresh fake process over raw stdio JSON-RPC.
 
     Returns the reply (`result` or `error`), the text chunks, the update kinds, the exit code
@@ -696,7 +697,7 @@ def _raw_turn(args: list[str], cwd, *, allow: bool = False, timeout: float = 20)
               "params": {"cwd": str(cwd), "mcpServers": []}})
         proc.stdout.readline()
         send({"jsonrpc": "2.0", "id": 3, "method": "session/prompt",
-              "params": {"sessionId": "x", "prompt": [{"type": "text", "text": ASK}]}})
+              "params": {"sessionId": "x", "prompt": [{"type": "text", "text": ask}]}})
         while True:
             line = proc.stdout.readline()
             if not line:
@@ -815,3 +816,52 @@ def test_fault_profile_needs_a_kind():
     done = subprocess.run([*FAKE, "--profile", "fault"], capture_output=True, text=True,
                           timeout=30)
     assert done.returncode != 0 and "--fault" in done.stderr
+
+
+def test_delegate_flag_plays_a_lead_and_a_worker(tmp_path):
+    import json
+    import re
+
+    from garuda.flows import delegate, prompting
+
+    def lead(**kw):
+        return _raw_turn(["--profile", "artifacts", "--delegate"], tmp_path,
+                         ask=prompting.lead_instructions(max_workers=2, **kw))["text"]
+
+    def blocks(text):
+        return {kind: body for kind, body in re.findall(
+            r'<garuda-artifact type="(\w+)">\n(.*?)\n</garuda-artifact>', text,
+            flags=re.M | re.S)}
+
+    first = blocks(lead(first=True, last=False))
+    assert "summary" not in first
+    tasks, why = delegate.validate_tasks(first["tasks"], 2)
+    assert why is None and len(tasks) == 1
+    last = blocks(lead(first=False, last=True))
+    assert "tasks" not in last and "summary" in last
+    notes = blocks(_raw_turn(["--profile", "artifacts", "--delegate"], tmp_path,
+                             ask=prompting.worker_instructions())["text"])["notes"]
+    assert "Sources:\nhttps://" in notes
+    # Without the flag a tasks block is the plain placeholder text.
+    plain = blocks(_raw_turn(["--profile", "artifacts"], tmp_path,
+                             ask=prompting.lead_instructions(first=True, last=False,
+                                                             max_workers=2))["text"])
+    assert not plain["tasks"].startswith("[")
+    assert json.loads(first["tasks"])[0]["id"] == "t1"
+
+
+def test_fault_for_faults_only_the_prompt_asking_for_that_block(tmp_path):
+    from garuda.flows import prompting
+
+    args = ["--profile", "fault", "--fault", "refusal", "--delegate", "--fault-for", "notes"]
+    lead = _raw_turn(args, tmp_path, ask=prompting.lead_instructions(
+        first=True, last=False, max_workers=2))
+    assert lead["reply"]["result"]["stopReason"] == "end_turn" and "tasks" in lead["text"]
+    worker = _raw_turn(args, tmp_path, ask=prompting.worker_instructions())
+    assert worker["reply"]["result"]["stopReason"] == "refusal"
+
+
+def test_delegate_worker_writes_the_file_its_assignment_names(tmp_path):
+    ask = 'paths: ["w.txt"]\n<garuda-artifact type="notes">\n...your notes...\n</garuda-artifact>'
+    _raw_turn(["--profile", "artifacts", "--delegate"], tmp_path, ask=ask)
+    assert (tmp_path / "w.txt").read_text().startswith("written by")
