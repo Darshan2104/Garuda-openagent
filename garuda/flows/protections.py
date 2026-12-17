@@ -11,6 +11,10 @@ true`` in the global ``settings.yaml`` (:func:`garuda.config.agent_home.global_s
   the switch between a stop and a resume changes nothing for that flow.
 - An explicit key in a flow always wins over a default the switch adds: the 30/120-minute
   silence watchdog (:func:`default_limits`) and ``infra_wait`` (:func:`infra_wait_on`).
+- One automatic retry of a failed read-only plain step (:func:`default_retries`); a step
+  that may edit is never retried automatically, and a mode that refuses retries gets none.
+- What the switch added is recorded under :data:`APPLIED_KEY` (:func:`applied`) and shown
+  by ``garuda flow show`` (:func:`show_line`).
 
 ``garuda run`` parents and queued background runs never take the switch.
 """
@@ -18,6 +22,7 @@ true`` in the global ``settings.yaml`` (:func:`garuda.config.agent_home.global_s
 from __future__ import annotations
 
 import logging
+import re
 
 logger = logging.getLogger(__name__)
 
@@ -27,6 +32,11 @@ RECORD_VERSION = 1
 #: The silence watchdog the switch adds to a step with no silence limit of its own (minutes).
 SILENCE_MIN = 30
 TOOL_SILENCE_MIN = 120
+#: Automatic retries of a failed read-only plain step the switch adds.
+READ_ONLY_RETRIES = 1
+APPLIED_KEY = "flow_protections_applied"
+_ID = re.compile(r"[A-Za-z0-9_.-]{1,64}\Z")
+_MAX_IDS = 50
 
 
 def _parse(raw) -> bool:
@@ -97,3 +107,69 @@ def infra_wait_on(flow: dict, on: bool) -> bool:
     if "infra_wait" in flow:
         return flow["infra_wait"] is True
     return bool(on)
+
+
+def default_retries(step: dict, *, on: bool, read_only: bool, refused: bool) -> int:
+    """The automatic retries of a plain step: an explicit ``retries`` always wins, else
+    :data:`READ_ONLY_RETRIES` for a read-only step under the switch (never in a mode that
+    refuses retries, never for a step that routes on its result), else 0."""
+    if "retries" in step:
+        return step["retries"]
+    if on and read_only and not refused and "on_result" not in step:
+        return READ_ONLY_RETRIES
+    return 0
+
+
+def applied(flow: dict, steps: list, *, read_only_ids, refused: bool) -> dict:
+    """What the switch (on) added to this flow; only non-empty entries. Reads only."""
+    out: dict = {}
+    silent = [s["id"] for s in steps
+              if "check" not in s and "signoff" not in s and default_limits(flow, s, True)]
+    if silent:
+        out["silence"] = {"silence_min": SILENCE_MIN, "tool_silence_min": TOOL_SILENCE_MIN,
+                          "steps": silent}
+    if "infra_wait" not in flow:
+        out["infra_wait"] = True
+    retry = [s["id"] for s in steps
+             if s["id"] in read_only_ids and "retries" not in s
+             and default_retries(s, on=True, read_only=True, refused=refused) == READ_ONLY_RETRIES]
+    if retry:
+        out["read_only_retry"] = retry
+    return out
+
+
+def _ids(value) -> list | None:
+    if (type(value) is not list or not value or len(value) > _MAX_IDS
+            or not all(type(v) is str and _ID.match(v) for v in value)):
+        return None
+    return value
+
+
+def show_line(meta) -> str | None:
+    """The ``garuda flow show`` line, or None when off or the record is malformed."""
+    if not recorded(meta):
+        return None
+    rec = meta.get(APPLIED_KEY)
+    if type(rec) is not dict or not set(rec) <= {"silence", "infra_wait", "read_only_retry"}:
+        return None
+    parts = []
+    if "silence" in rec:
+        sil = rec["silence"]
+        if (type(sil) is not dict or set(sil) != {"silence_min", "tool_silence_min", "steps"}
+                or sil["silence_min"] != SILENCE_MIN or type(sil["silence_min"]) is not int
+                or sil["tool_silence_min"] != TOOL_SILENCE_MIN
+                or type(sil["tool_silence_min"]) is not int or _ids(sil["steps"]) is None):
+            return None
+        parts.append(f"silence watchdog {SILENCE_MIN}/{TOOL_SILENCE_MIN} min on "
+                     + ", ".join(sil["steps"]))
+    if "infra_wait" in rec:
+        if rec["infra_wait"] is not True:
+            return None
+        parts.append("infra_wait")
+    if "read_only_retry" in rec:
+        ids = _ids(rec["read_only_retry"])
+        if ids is None:
+            return None
+        parts.append("one retry of a failed read-only step on " + ", ".join(ids))
+    line = "  protections: on when started (flows.protections)"
+    return line + (": " + "; ".join(parts) if parts else "")

@@ -11,7 +11,7 @@ from garuda.core.acceptance_records import digest
 from garuda.core.sessions import SessionStore
 from garuda.flows import branching, protections
 from garuda.flows.engine import StepResult
-from tests.test_flows import Fake, _block, _plan, _runner
+from tests.test_flows import CONFIG, Fake, _block, _plan, _runner
 from tests.test_flows import repo as repo  # noqa: F401 - fixture
 
 
@@ -252,3 +252,207 @@ async def test_a_resume_uses_the_recorded_infra_wait_value(repo, first_on):
     runner = _runner(repo, Fake(repo, {"build": _infra}), flow_session=first.flow_session)
     again = await runner.run(resume=True)
     assert again.stopped.code == ("flow.infra_wait" if first_on else "flow.step_failed")
+
+
+# --- one automatic retry of a failed read-only step ---------------------------------------
+
+
+def _config(steps=None, roles=None, **flow):
+    import copy
+
+    from tests.test_flows import CONFIG
+    config = copy.deepcopy(CONFIG)
+    if roles:
+        config["roles"].update(roles)
+    if steps:
+        config["flows"]["pbr"]["steps"] = steps
+    config["flows"]["pbr"].update(flow)
+    return config
+
+
+def _flaky(fails=1):
+    state = {"n": 0}
+
+    async def behave(launch):
+        state["n"] += 1
+        if state["n"] <= fails:
+            return await _failed(launch)
+        return await _plan(launch)
+    return behave
+
+
+@pytest.mark.parametrize("step, expected", [
+    ({"id": "a", "retries": 0}, 0),
+    ({"id": "a", "retries": 2}, 2),
+])
+@pytest.mark.parametrize("on, read_only, refused", [
+    (True, True, False), (True, False, False), (False, True, False), (True, True, True)])
+def test_default_retries_explicit_wins(step, expected, on, read_only, refused):
+    assert protections.default_retries(step, on=on, read_only=read_only, refused=refused) == expected
+
+
+@pytest.mark.parametrize("step, on, read_only, refused, expected", [
+    ({"id": "a"}, True, True, False, 1),
+    ({"id": "a"}, True, False, False, 0),
+    ({"id": "a"}, True, True, True, 0),
+    ({"id": "a", "on_result": {}}, True, True, False, 0),
+    ({"id": "a"}, False, True, False, 0),
+])
+def test_default_retries_table(step, on, read_only, refused, expected):
+    assert protections.default_retries(step, on=on, read_only=read_only, refused=refused) == expected
+
+
+async def test_a_read_only_step_is_retried_once_with_the_switch(repo):
+    from garuda.flows.engine import RETRY_NOTE
+    _write("flows:\n  protections: true\n")
+    fake = Fake(repo, {"plan": _flaky(), "build": _patch})
+    result = await _runner(repo, fake).run()
+    assert result.completed, result.stopped
+    plans = [launch for launch in fake.launches if launch.step_id == "plan"]
+    assert [launch.attempt for launch in plans] == [1, 2]
+    assert RETRY_NOTE not in plans[0].prompt and RETRY_NOTE in plans[1].prompt
+
+
+async def test_a_readonly_role_step_is_retried_once_with_the_switch(repo):
+    _write("flows:\n  protections: true\n")
+    config = _config(
+        roles={"scout": {"harness": "native", "permissions": "readonly"}},
+        steps=[{"id": "plan", "role": "scout", "outputs": ["plan"]},
+               {"id": "build", "role": "coder", "inputs": ["plan"], "outputs": ["patch"]}])
+    fake = Fake(repo, {"plan": _flaky(), "build": _patch})
+    result = await _runner(repo, fake, config=config).run()
+    assert result.completed, result.stopped
+    assert [launch.attempt for launch in fake.launches if launch.step_id == "plan"] == [1, 2]
+
+
+async def test_an_editing_step_is_never_retried_automatically(repo):
+    _write("flows:\n  protections: true\n")
+    fake = Fake(repo, {"plan": _plan, "build": _failed})
+    result = await _runner(repo, fake).run()
+    assert result.stopped.code == "flow.step_failed"
+    assert [launch.attempt for launch in fake.launches if launch.step_id == "build"] == [1]
+
+
+async def test_explicit_retries_zero_wins_with_the_switch(repo):
+    _write("flows:\n  protections: true\n")
+    config = _config(steps=[{"id": "plan", "role": "planner", "outputs": ["plan"], "retries": 0},
+                            {"id": "build", "role": "coder", "inputs": ["plan"],
+                             "outputs": ["patch"]}])
+    fake = Fake(repo, {"plan": _flaky(), "build": _patch})
+    result = await _runner(repo, fake, config=config).run()
+    assert result.stopped.code == "flow.step_failed"
+    assert len(fake.launches) == 1
+
+
+async def test_the_default_retry_is_off_with_the_switch_off(repo):
+    fake = Fake(repo, {"plan": _flaky(), "build": _patch})
+    result = await _runner(repo, fake).run()
+    assert result.stopped.code == "flow.step_failed"
+    assert len(fake.launches) == 1
+    assert "flow_protections_applied" not in _meta(result.flow_session)
+
+
+@pytest.mark.parametrize("owner", ["verification_request", "quota_recovery", "require_owned"])
+async def test_a_mode_that_refuses_retries_gets_no_default(repo, owner):
+    """The flow is not refused (no explicit ``retries``); the step just has no automatic retry."""
+    _write("flows:\n  protections: true\n")
+    runner = _runner(repo, Fake(repo, {"plan": _flaky(), "build": _patch}))
+    runner.protections = True
+    setattr(runner, owner, True if owner == "require_owned" else object())
+    plan = runner.steps[0]
+    assert runner._retries(plan) == 0
+    assert "read_only_retry" not in runner._applied_protections()
+    runner.verification_request = runner.quota_recovery = None
+    runner.require_owned = False
+    assert runner._retries(plan) == 1
+    # Only an explicit `retries` is refused at the start of a run.
+    setattr(runner, owner, True if owner == "require_owned" else object())
+    try:
+        await runner.run()
+    except Exception as exc:  # noqa: BLE001 - the stub owner fails later, never on the default
+        assert getattr(exc, "code", None) != "flow.retries_unsupported"
+
+
+async def test_a_resume_with_the_switch_now_on_does_not_retry(repo):
+    first = await _runner(repo, Fake(repo, {"plan": _flaky(), "build": _patch})).run()
+    assert first.stopped.code == "flow.step_failed"
+    _write("flows:\n  protections: true\n")
+    fake = Fake(repo, {"plan": _flaky(fails=5), "build": _patch})
+    runner = _runner(repo, fake, flow_session=first.flow_session)
+    result = await runner.run(resume=True)
+    assert runner.protections is False
+    assert result.stopped.code == "flow.step_failed"
+    assert [launch.attempt for launch in fake.launches] == [2]
+
+
+# --- what the switch added: record and `flow show` ------------------------------------------
+
+APPLIED = {"silence": {"silence_min": 30, "tool_silence_min": 120, "steps": ["plan", "build"]},
+           "infra_wait": True, "read_only_retry": ["plan"]}
+
+
+async def test_an_on_flow_records_what_it_got(repo):
+    _write("flows:\n  protections: true\n")
+    result = await _runner(repo, _ok(repo)).run()
+    assert _meta(result.flow_session)["flow_protections_applied"] == APPLIED
+
+
+def test_applied_leaves_out_what_the_flow_said_itself():
+    flow = {"infra_wait": False, "limits": {"silence_min": 5}}
+    steps = [{"id": "a", "role": "r", "retries": 1}, {"id": "b", "role": "r"},
+             {"id": "c", "role": "r", "on_result": {}}]
+    assert protections.applied(flow, steps, read_only_ids={"a", "b", "c"}, refused=False) \
+        == {"read_only_retry": ["b"]}
+    assert protections.applied({}, steps, read_only_ids={"b"}, refused=True) \
+        == {"silence": {"silence_min": 30, "tool_silence_min": 120, "steps": ["a", "b", "c"]},
+            "infra_wait": True}
+    assert flow == {"infra_wait": False, "limits": {"silence_min": 5}}
+
+
+def _on(rec):
+    return {"flow_protections": {"version": 1, "on": True}, "flow_protections_applied": rec}
+
+
+def test_show_line():
+    assert protections.show_line(_on(APPLIED)) == (
+        "  protections: on when started (flows.protections): silence watchdog 30/120 min on "
+        "plan, build; infra_wait; one retry of a failed read-only step on plan")
+    assert protections.show_line({}) is None
+    assert protections.show_line({"flow_protections_applied": APPLIED}) is None
+    for bad in ("x", {"other": 1}, {"infra_wait": False}, {"read_only_retry": "plan"},
+                {"read_only_retry": ["bad id\nx"]}, {"read_only_retry": ["a" * 65]},
+                {"read_only_retry": [f"s{i}" for i in range(51)]},
+                {"silence": {"silence_min": 31, "tool_silence_min": 120, "steps": ["a"]}},
+                {"silence": {"silence_min": 30, "tool_silence_min": 120, "steps": []}}):
+        assert protections.show_line(_on(bad)) is None
+
+
+async def test_flow_show_prints_the_line_for_an_on_flow_only(repo, monkeypatch, capsys):
+    import json
+
+    from tests.test_runtime_cli import _main
+    _write("flows:\n  protections: true\n")
+    on = await _runner(repo, _ok(repo)).run()
+    _settings().unlink()
+    off = await _runner(repo, _ok(repo)).run()
+    code, out = _main(monkeypatch, capsys, "flow", "show", on.flow_session)
+    assert code == 0 and "  protections: on when started (flows.protections): " in out
+    code, out = _main(monkeypatch, capsys, "flow", "show", off.flow_session)
+    assert code == 0 and "protections:" not in out
+    code, out = _main(monkeypatch, capsys, "flow", "show", on.flow_session, "--json")
+    assert json.loads(out)["protections"]["flow_protections_applied"] == APPLIED
+    code, out = _main(monkeypatch, capsys, "flow", "show", off.flow_session, "--json")
+    assert "protections" not in json.loads(out)
+
+
+async def test_a_reviewed_flows_terminal_reviewer_is_not_listed_for_a_retry(repo):
+    # The terminal reviewer runs once per review round, never through the retry loop.
+    _write("flows:\n  protections: true\n")
+    config = {**CONFIG, "flows": {"pbr": {"steps": [
+        {"id": "plan", "role": "planner", "outputs": ["plan"]},
+        {"id": "build", "role": "coder", "inputs": ["plan"], "outputs": ["patch"],
+         "review": {"by": "reviewer", "max_rounds": 1, "independent": False}},
+        {"id": "review", "role": "reviewer", "inputs": ["patch"], "outputs": ["review"]}]}}}
+    runner = _runner(repo, _ok(repo), config=config)
+    runner.protections = True
+    assert runner._applied_protections()["read_only_retry"] == ["plan"]

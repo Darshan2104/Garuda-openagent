@@ -288,7 +288,10 @@ resume` does, with the next attempt of the same step. While it waits it prints:
   says the wait budget is used; `garuda flow resume FLOW_ID` runs the step
   again with a fresh budget.
 - **Not a retry.** An attempt that stopped with `flow.infra_wait` does not
-  use up the step's `retries`.
+  use up the step's `retries`. With `flows.protections` on, a failed read-only
+  plain step also gets one automatic retry
+  ([Protections](defining-flows.md#protections-flowsprotections)); an
+  explicit `retries` wins.
 - **Unclear is a failure.** A usage limit, a deadline or silence stop, a
   refusal, a guard stop, an agent error that names none of the above, or a
   group or round where any failed member failed otherwise keeps today's

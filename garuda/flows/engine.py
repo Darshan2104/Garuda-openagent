@@ -1720,6 +1720,31 @@ class FlowRunner:
         spec = self.resolved.config.get("roles", {}).get(role, {})
         return self._no_edits(step, role) or spec.get("permissions") == "readonly"
 
+    def _retries_refused(self) -> bool:
+        return retries_refused(verification=self.verification_request is not None,
+                               owned_parent=self.require_owned and not self.owned_flow,
+                               quota_recovery=self.quota_recovery is not None)
+
+    def _retries(self, step: dict) -> int:
+        """Automatic retries of a plain step: explicit ``retries``, else the switch's default."""
+        if "retries" in step or not self.protections:
+            return step.get("retries", 0)
+        return protections.default_retries(
+            step, on=True, read_only=self._read_only(step, step["role"]),
+            refused=self._retries_refused())
+
+    def _applied_protections(self) -> dict:
+        # Only steps that reach _run_with_retries: not a reviewed flow's terminal reviewer,
+        # which runs once per review round.
+        reviewed = any(s.get("review") for s in self.steps)
+        plain = [s for i, s in enumerate(self.steps) if s.get("role") and not any(
+            k in s for k in ("parallel", "signoff", "delegate", "review", "check"))
+            and not (reviewed and i == len(self.steps) - 1)]
+        return protections.applied(
+            self.flow, self.steps,
+            read_only_ids={s["id"] for s in plain if self._read_only(s, s["role"])},
+            refused=self._retries_refused())
+
     def _prompt(self, step: dict, role: str, inputs, *, read_only: bool | None = None,
                 extra=None, attached=None, sizes: list | None = None) -> str:
         """The step's prompt (:func:`garuda.flows.prompting.assemble`); ``extra`` ends it.
@@ -2096,7 +2121,9 @@ class FlowRunner:
             **({"flow_operation": self.operation_binding}
                if self.operation_binding is not None else {}),
             **({"launch_kind": "run"} if self.launch_kind == "run" else {}),
-            **({protections.META_KEY: protections.record(True)} if self.protections else {})})
+            **({protections.META_KEY: protections.record(True),
+                protections.APPLIED_KEY: self._applied_protections()}
+               if self.protections else {})})
         if self.quota_recovery_status is not None:
             self.store.update_meta(self.flow_session, {"quota_recovery": self.quota_recovery_status})
         elif self.require_owned:
@@ -3633,7 +3660,7 @@ class FlowRunner:
                 launched = (self.dir / "receipts" / _receipt_name(step["id"], attempt)).exists()
                 if (stop.code not in RETRYABLE_STOPS or stop.settled_refusal or not launched
                         or attempt - await _settled_sync(self._infra_waits, step["id"])
-                        > step.get("retries", 0)):
+                        > self._retries(step)):
                     raise
             tried[step["id"]] = attempt
             attempt += 1
