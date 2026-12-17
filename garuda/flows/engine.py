@@ -46,7 +46,7 @@ from pathlib import Path
 from typing import Any
 
 from garuda.flows import artifacts as art
-from garuda.flows import measure, prompting
+from garuda.flows import measure, prompting, protections
 from garuda.workspace.confined_acp import Confinement, ConfinementRefused, require_image
 
 JOURNAL = "journal.jsonl"
@@ -1046,6 +1046,10 @@ class FlowRunner:
         #: A checked flow continued after its in-process quota wait
         #: (:mod:`garuda.flows.checked_quota`): its steps get the quota note or brief.
         self.quota_continued = False
+        #: The shared ``flows.protections`` switch (#1203) for this run: decided at the
+        #: start of :meth:`_run` (a new flow reads the user setting, a resume the value
+        #: recorded in its meta). Nothing changes while it is False.
+        self.protections: bool = False
         #: A ``garuda flow follow`` round (#1139): ``{origin, round}`` published into
         #: meta at start, and the CI failures or review comments (already filtered,
         #: bounded and redacted) for the reviewed step's first attempt, fenced.
@@ -2082,7 +2086,8 @@ class FlowRunner:
             **({"starter": self.starter_record} if self.starter_record is not None else {}),
             **({"flow_operation": self.operation_binding}
                if self.operation_binding is not None else {}),
-            **({"launch_kind": "run"} if self.launch_kind == "run" else {})})
+            **({"launch_kind": "run"} if self.launch_kind == "run" else {}),
+            **({protections.META_KEY: protections.record(True)} if self.protections else {})})
         if self.quota_recovery_status is not None:
             self.store.update_meta(self.flow_session, {"quota_recovery": self.quota_recovery_status})
         elif self.require_owned:
@@ -2198,6 +2203,17 @@ class FlowRunner:
         from garuda.runtime.process_supervision import CleanupUncertain
         from garuda.runtime.session_state import finished, interrupted
 
+        if resume:
+            # The live settings file is not read on a resume: the flow keeps the value
+            # it started with (#1203).
+            try:
+                self.protections = protections.recorded(self.store.load_meta(self.flow_session))
+            except Exception:  # noqa: BLE001 - unreadable meta is off (fail closed)
+                self.protections = False
+        else:
+            self.protections = (protections.applies(
+                launch_kind=self.launch_kind, background=self.background_admission is not None)
+                and protections.enabled())
         checked_resume = resume and checked_checkpoint is not None and self.verification_cli_checks is not None
         crash_resume = (resume and crash is not None and checked_checkpoint is None
                         and self.verification_cli_checks is not None)
@@ -2727,6 +2743,10 @@ class FlowRunner:
         from garuda.runtime.session_state import finished, interrupted, started
         from garuda.workspace.flow_evidence import OwnedFlowEvidence
 
+        try:
+            self.protections = protections.recorded(self.store.load_meta(self.flow_session))
+        except Exception:  # noqa: BLE001 - unreadable meta is off (fail closed)
+            self.protections = False
         phase, reference, manifest_reference, baseline = await _settled_sync(self._rerun_inputs)
         lease = WorkspaceLeaseGuard(self.workspace, self.flow_session, mode="mutating",
                                     ttl_sec=self.lease_ttl)
