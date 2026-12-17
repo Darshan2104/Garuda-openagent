@@ -265,7 +265,7 @@ may not be shorter than the flow's `silence_min`).
 | `flows.<name>.steps[].outputs` | list of strings | none | `plan`, `patch`, `review`, `findings`, `notes`, `summary` | Artifacts the step must end its reply with; a missing or malformed block gets one repair turn on ACP steps. |
 | `flows.<name>.steps[].prompt` | string | none | 1 to 4,000 characters after stripping; no line starting with `[garuda]`, no `fence=`, no control characters but newlines and tabs | This step's own instructions, sent after the task and the step's `[garuda]` role line as operator text (not fenced), on every attempt, review round, resume and long-step rotation, on ACP and native roles. Refused on a parallel group. The terminal reviewer may set one; its review packet is unchanged. Receipts record its size and digest as the `step_prompt` part of `measure.prompt.parts`. |
 | `flows.<name>.steps[].retries` | integer | 0 | 0 to 10 | Extra attempts for a plain step that failed or gave no usable output. Refused on a parallel group, a reviewed step and the terminal reviewer of a reviewed flow; checked flows refuse a flow that sets it (`flow.retries_unsupported`). |
-| `flows.<name>.steps[].on_result` | mapping | none | `done`, `flow.step_failed`, `flow.output_missing`, `flow.artifact_malformed`, `flow.artifact_too_large` to a step id of this flow | The step to run next for that result of this step's attempt ([Branch on a step result](../workflows/defining-flows.md#branch-on-a-step-result)). Needs [`flows.branching`](#flowsbranching-in-settingsyaml) on, else the flow is refused before it starts (`flow.branching_disabled`). Refused at load: an unknown result or target, a route to the step itself or to the terminal reviewer, a loop without `max_hops`, a graph that cannot reach the end, on a reviewed step, the terminal reviewer, a parallel group or a delegate step, with `retries`, and in a flow with a parallel group or a delegate step, or with a sign-off step (`config.branching_signoff_unsupported`). Checked, dashboard and quota-recovered runs refuse it (`flow.branching_unsupported`). Stored only when written, so other flows keep their digest. |
+| `flows.<name>.steps[].on_result` | mapping | none | `done`, `flow.step_failed`, `flow.output_missing`, `flow.artifact_malformed`, `flow.artifact_too_large`, `flow.step_cut_off` to a step id of this flow | The step to run next for that result of this step's attempt ([Branch on a step result](../workflows/defining-flows.md#branch-on-a-step-result)). Needs [`flows.branching`](#flowsbranching-in-settingsyaml) on, else the flow is refused before it starts (`flow.branching_disabled`). Refused at load: an unknown result or target, a route to the step itself or to the terminal reviewer, a loop without `max_hops`, a graph that cannot reach the end, on a reviewed step, the terminal reviewer, a parallel group or a delegate step, with `retries`, and in a flow with a parallel group or a delegate step, or with a sign-off step (`config.branching_signoff_unsupported`). Checked, dashboard and quota-recovered runs refuse it (`flow.branching_unsupported`). Stored only when written, so other flows keep their digest. |
 | `flows.<name>.steps[].check` | string or mapping | none | `run`, `cwd`, `env` as in a [`checks:`](#checks) entry, plus `timeout_min` (1 to 120, default 15) | A check step: Garuda runs the command in the flow's workspace and launches no agent; its result is `check.passed` (exit 0) or `check.failed` ([Check steps](../workflows/defining-flows.md#check-steps-run-a-command-and-branch-on-pass-or-fail)). Needs [`flows.check_steps`](#flowsbranching-in-settingsyaml) and `flows.branching` on (`flow.check_steps_disabled`, `flow.branching_disabled`). The step may also set only `id`, `outputs: [findings]`, `on_result` (`check.passed`, `check.failed`) and `max_hops`. Refused at load: `mode: docker`, another step key, and a check step in a reviewed flow. In a project file, the flow needs trust and is withheld until trusted. Stored only as written. |
 | `flows.<name>.steps[].max_hops` | integer | none | 1 to 10 | How many times this step's `on_result` routes may be taken in one flow; one more stops the flow with `flow.max_hops_reached` (resumable). Every loop must pass through a step that sets it. Refused without `on_result`. |
 | `flows.<name>.steps[].review` | mapping | none | `by`, `max_rounds`, `independent`, `gate`, `verify_reported_model` | Has the flow's last step review this step and send it back with findings. |
@@ -615,6 +615,26 @@ follow:
   `settings.yaml` is not read, and in a `garuda.yaml` it is refused with
   `config.conflict`.
 
+## flows.protections (in settings.yaml)
+
+`flows.protections` is the one user-level switch for Garuda's core flow
+protections. Off by default; read only from the global settings file
+(`~/.agent/settings.yaml`, or `GARUDA_GLOBAL_SETTINGS`), never from a project's
+`garuda.yaml`. A value that is not `true` or `false` is ignored (off) with a
+logged warning and does not affect `flows.branching`. The value a flow started
+with is recorded in the flow and a `garuda flow resume` uses that recorded
+value, not the current setting.
+
+```yaml
+# ~/.agent/settings.yaml
+flows:
+  protections: true
+```
+
+The protection today: a plain step whose turn the harness cut off at its token
+or request limit gets one continuation and is never counted as finished, see
+[cut-off turns](../workflows/long-running-steps.md#cut-off-turns).
+
 ## flows.branching (in settings.yaml)
 
 Lets a flow step route on its result. It is off by default and is read only
@@ -635,7 +655,8 @@ flows:
 | `flows.branching` | `true` lets a flow step route on its result with `on_result` and `max_hops` ([Branch on a step result](../workflows/defining-flows.md#branch-on-a-step-result)). Default `false`: a flow that uses `on_result` or has a check step is refused before it starts with `flow.branching_disabled`. |
 | `flows.check_steps` | `true` lets a flow have a `check` step, a command Garuda runs whose exit status the flow routes on ([Check steps](../workflows/defining-flows.md#check-steps-run-a-command-and-branch-on-pass-or-fail)); it also needs `branching: true`. Default `false`: a flow with a check step is refused before it starts with `flow.check_steps_disabled`. |
 
-- `branching`, `check_steps` and [`keep_awake`](#flowskeep_awake-in-settingsyaml)
+- `branching`, `check_steps`, [`protections`](#flowsprotections-in-settingsyaml) and
+  [`keep_awake`](#flowskeep_awake-in-settingsyaml)
   are the keys read under `flows`; they can be set together. Any other key, or a
   value that is not `true` or `false`, is reported by `garuda doctor` as
   `settings.invalid`; a flow treats it as off (with a warning).

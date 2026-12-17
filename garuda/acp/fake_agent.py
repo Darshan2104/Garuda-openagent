@@ -44,7 +44,8 @@ across harness sessions, logging each prompt and session there; ids are unique p
 multi-turn (writes work-<n>.txt each turn, a progress block every turn, the requested artifact
 blocks from prompt --outputs-on onwards; --no-writes keeps the workspace unchanged), no-progress
 (a progress block, no change and no outputs, every turn), max-tokens-then-done (its first turn
-ends `max_tokens`), deny-end-turn (asks to edit, is refused, ends the turn `end_turn`; then
+ends `max_tokens`), max-tokens-always (every turn ends `max_tokens`, no blocks),
+max-tokens-with-blocks (its first turn gives every requested block but ends `max_tokens`), deny-end-turn (asks to edit, is refused, ends the turn `end_turn`; then
 answers, saying `saw-denial` when the prompt names a denied action), cancel-then-done (its first
 prompt asks to edit and, refused, ends `cancelled`), transient-then-done (its first prompt fails
 with an overloaded API error), missing-then-repair (no blocks, then the blocks when asked
@@ -115,6 +116,8 @@ BASE_PROFILES = frozenset(
         "multi-turn",
         "no-progress",
         "max-tokens-then-done",
+        "max-tokens-always",
+        "max-tokens-with-blocks",
         "deny-end-turn",
         "cancel-then-done",
         "transient-then-done",
@@ -125,6 +128,7 @@ BASE_PROFILES = frozenset(
 )
 #: The multi-turn profiles (`--state-file` counts their prompts across sessions).
 MULTI_TURN_PROFILES = frozenset({"multi-turn", "no-progress", "max-tokens-then-done",
+                                 "max-tokens-always", "max-tokens-with-blocks",
                                  "deny-end-turn", "cancel-then-done", "transient-then-done",
                                  "missing-then-repair", "malformed-on-repair"})
 PROFILES = BASE_PROFILES | frozenset(
@@ -651,6 +655,10 @@ def _multi_turn(profile: str, call_id: int, params: dict, *, cwd: str, state_fil
             answer("a long answer that was cut", stop="max_tokens")
         else:
             answer(blocks())
+    elif profile == "max-tokens-always":
+        answer(f"cut again {total}", stop="max_tokens")
+    elif profile == "max-tokens-with-blocks":
+        answer(blocks(), stop="max_tokens" if here == 1 else "end_turn")
     elif profile == "deny-end-turn":
         if here == 1:
             allowed = _edit_allowed(session_id)

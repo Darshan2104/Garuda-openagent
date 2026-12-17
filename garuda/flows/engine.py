@@ -63,7 +63,7 @@ INTERRUPTED_STOP = "flow.interrupted"
 # to its ``retries`` (#810). Refusals, no-edits violations, interruptions,
 # quota waits and input errors never do.
 RETRYABLE_STOPS = frozenset({"flow.step_failed", "flow.output_missing", "flow.artifact_too_large",
-                             "flow.artifact_malformed"})
+                             "flow.artifact_malformed", "flow.step_cut_off"})
 #: Where ``retries`` is refused before the lease (#810): a checked flow (CLI
 #: ``--check`` or a checked dashboard start), an owned run parent or queued
 #: background run, and quota recovery. A dashboard-owned flow without checks
@@ -132,12 +132,15 @@ PAUSING_LIMIT_RUNTIMES = frozenset({"claude"})
 NO_PROGRESS_STOP = "flow.step_no_progress"
 MAX_TURNS_STOP = "flow.step_max_turns"
 REFUSED_STOP = "flow.step_refused"
+#: A plain step's turn cut off twice by a token or request limit (#1205,
+#: ``flows.protections``). Unlike the pauses above it IS retried by ``retries``.
+CUT_OFF_STOP = "flow.step_cut_off"
 RESUMABLE_CHECKED_STOPS = {"workspace.readonly_unenforced", "flow.step_failed", "flow.output_missing",
                            "flow.artifact_malformed", "flow.artifact_too_large",
                            "flow.review_invalid", INTERRUPTED_STOP, DEADLINE_STOP, SILENT_STOP,
                            # A delegate lead's unusable tasks block (#1172): like output_missing.
                            "flow.tasks_invalid",
-                           NO_PROGRESS_STOP, MAX_TURNS_STOP, REFUSED_STOP, "flow.quota_wait",
+                           NO_PROGRESS_STOP, MAX_TURNS_STOP, REFUSED_STOP, CUT_OFF_STOP, "flow.quota_wait",
                            "flow.infra_wait",
                            # A sign-off step's wait (#1053): no attempt, only its own records.
                            "flow.signoff_wait"}
@@ -2069,10 +2072,14 @@ class FlowRunner:
         # Path.mkdir(parents=True) creates missing ancestors with the default
         # mode, which makes the flow directory too open for owned records.
         self.dir.mkdir(mode=0o700)
+        from garuda.flows import protections
+
+        self._flow_protections = protections.enabled()
         request_reference = (self._verification_records().save_resume_request(self._resume_request())
                              if self.verification_cli_checks is not None else None)
         self.store.update_meta(self.flow_session, {
-            "kind": "flow", "flow": {"name": self.name, "steps": [s["id"] for s in
+            "kind": "flow", "flow_protections": self._flow_protections,
+            "flow": {"name": self.name, "steps": [s["id"] for s in
                                                                  self.steps]},
             "flow_state": "running",
             **({"flow_resume_request": request_reference} if request_reference is not None else {}),
@@ -3868,6 +3875,21 @@ class FlowRunner:
                    if r.get("step") == step_id
                    and (r.get("stop") or {}).get("code") == INFRA_WAIT_STOP)
 
+    #: ``flows.protections`` for this flow: read once at a fresh start (and recorded in
+    #: the flow meta), the recorded value on a resume (#1205).
+    _flow_protections: bool | None = None
+
+    def _protections(self) -> bool:
+        from garuda.flows import protections
+
+        if self._flow_protections is None:
+            try:
+                meta = self.store.load_meta(self.flow_session)
+            except (OSError, ValueError, KeyError):
+                meta = {}
+            self._flow_protections = protections.for_flow(meta)
+        return self._flow_protections
+
     async def _turn_spec(self, step: dict, plan, attempt: int, long, done: list[dict],
                          prompt_extra=None) -> dict | None:
         """An ACP flow step's turn spec: its one repair turn (#819) when it declares
@@ -3880,8 +3902,10 @@ class FlowRunner:
         """
         from garuda.flows import long_step, memory
 
-        if (self.launch_kind != "flow" or plan is None or plan.kind != "acp"
-                or (long is None and not step.get("outputs"))):
+        if self.launch_kind != "flow" or plan is None or plan.kind != "acp":
+            return None
+        cut = long is None and self._protections()
+        if long is None and not step.get("outputs") and not cut:
             return None
         base, earlier, review = None, [], None
         if long is not None and attempt > 1:
@@ -3902,7 +3926,7 @@ class FlowRunner:
         return long_step.turn_spec(
             step=step["id"], attempt=attempt, outputs=list(step.get("outputs", [])), run=long,
             progress_path=str((self.dir / "progress" / f"{step['id']}-{attempt}.jsonl").resolve()),
-            baseline_session=base, earlier=earlier, review=review)
+            baseline_session=base, earlier=earlier, review=review, cut_off=cut)
 
     def _status_path(self, step: dict, plan, attempt: int, limits) -> str | None:
         """An ACP flow step's status file (#856) when it asked for liveness limits or
@@ -4319,9 +4343,10 @@ class FlowRunner:
                 receipt.setdefault("progress", f"progress/{progress.name}")
                 receipt.update(recovered)
         loop_stop = (outcome.turns or {}).get("stop")
-        if stop is None and isinstance(loop_stop, dict) and loop_stop.get("code") in long_step.LOOP_STOPS:
+        if stop is None and isinstance(loop_stop, dict) and loop_stop.get("code") in long_step.RECORDED_STOPS:
             # The step's own turn loop paused it (no progress, max_hours, max_turns)
-            # or stopped it on a refusal: resumable, never retried.
+            # or stopped it on a refusal: resumable, never retried. A cut-off stop
+            # (flow.step_cut_off, #1205) is resumable and retried by ``retries``.
             cause = await _settled_sync(self._step_cause, outcome) if not outcome.success else None
             stop = FlowStopped(loop_stop["code"], str(loop_stop.get("message") or ""),
                                step=step["id"], cause=cause)

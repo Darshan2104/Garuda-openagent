@@ -139,6 +139,13 @@ limit), which outputs are still missing, and, if Garuda denied an action, the
 denied actions fenced as data with the instruction to continue without them or
 to note in the progress block that they need approval.
 
+A plain step without `long_run` has no loop, but with `flows.protections: true`
+it gets one continuation when a turn ends at `max_tokens` or
+`max_turn_requests` and its outputs are not all present: one `[garuda]`
+prompt, never the repair wording, in the same session. A second cut-off, or a
+closed session, stops the step with `flow.step_cut_off` (retried by `retries`,
+resumable). Garuda's stop-reason mapping is unchanged; this is flow policy only.
+
 ## Step 3: rotating to a fresh session
 
 A *rotation* closes the harness session (its process reaped, its usage
