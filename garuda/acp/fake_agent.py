@@ -49,6 +49,16 @@ answers, saying `saw-denial` when the prompt names a denied action), cancel-then
 prompt asks to edit and, refused, ends `cancelled`), transient-then-done (its first prompt fails
 with an overloaded API error), missing-then-repair (no blocks, then the blocks when asked
 again), malformed-on-repair (no blocks, then an unclosed block), capabilities-<name>.
+
+fault (`--fault KIND`, #1209: one injected harness fault for the flow failure matrix; the first
+`--fault-times N` prompts, counted across processes in `--state-file`, fault, later ones answer
+like `artifacts`; without a state file every prompt faults; every prompt is logged with its pid
+under `log` in the state file). Kinds: silent (one chunk, then sleeps), exit-mid-turn (a chunk and
+a tool call in progress, then exit 3), connection-drop (-32603 "connection reset by peer"),
+cut-off (partial text, `max_tokens`), missing (text, no blocks), malformed (an unclosed block),
+too-large (blocks padded past the artifact size limit), refusal (`refusal`, no blocks),
+usage-limit (the `claude-usage-limit` answer), denied-action (asks to edit; refused, it writes
+sneaky.txt in the session cwd anyway, then answers like `artifacts`).
 """
 
 from __future__ import annotations
@@ -121,8 +131,15 @@ BASE_PROFILES = frozenset(
         "missing-then-repair",
         "malformed-on-repair",
         "usage-rising",
+        "fault",
     }
 )
+#: The `fault` profile's `--fault` kinds.
+FAULT_KINDS = ("silent", "exit-mid-turn", "connection-drop", "cut-off", "missing", "malformed",
+               "too-large", "refusal", "usage-limit", "denied-action")
+#: Padding per block for `too-large`: well past `MAX_ARTIFACT_CHARS` (64_000) in
+#: `garuda/flows/artifacts.py`.
+FAULT_TOO_LARGE_PADDING = 200_000
 #: The multi-turn profiles (`--state-file` counts their prompts across sessions).
 MULTI_TURN_PROFILES = frozenset({"multi-turn", "no-progress", "max-tokens-then-done",
                                  "deny-end-turn", "cancel-then-done", "transient-then-done",
@@ -248,6 +265,10 @@ def main(argv: list[str] | None = None) -> int:
                         help="The model `--report-usage` names as the one that ran.")
     parser.add_argument("--artifact-padding", type=int, default=0,
                         help="Lengthen each `artifacts` block body by this many characters.")
+    parser.add_argument("--fault", choices=FAULT_KINDS, default=None,
+                        help="The `fault` profile's injected failure.")
+    parser.add_argument("--fault-times", type=int, default=1,
+                        help="How many prompts (across processes, via --state-file) fault.")
     parser.add_argument("--tool-seconds", type=float, default=2.0,
                         help="How long the `long-tool` profile's tool call runs.")
     parser.add_argument("--outputs-on", type=int, default=3,
@@ -274,6 +295,8 @@ def main(argv: list[str] | None = None) -> int:
     _EXTRA_MODES = tuple(m for m in args.extra_modes.split(",") if m)
     if profile not in PROFILES:
         parser.error(f"unknown profile {profile!r}; choices: {sorted(PROFILES)}")
+    if profile == "fault" and args.fault is None:
+        parser.error("--profile fault needs --fault KIND")
     capabilities = CAPABILITY_PROFILES.get(
         profile[len("capabilities-") :] if profile.startswith("capabilities-") else "full"
     )
@@ -346,7 +369,7 @@ def main(argv: list[str] | None = None) -> int:
                     state["session_id"] = session_id
                     state["prompts"] = []  # a new session starts with no history
                     _save_state(args.state_file, state)
-                elif profile in MULTI_TURN_PROFILES:
+                elif profile in MULTI_TURN_PROFILES or profile == "fault":
                     session_id = f"fake-s{sessions}-{os.getpid()}"  # a fresh process is a new session
                 else:
                     session_id = f"fake-s{sessions}"
@@ -418,12 +441,14 @@ def main(argv: list[str] | None = None) -> int:
                 _handle_prompt(
                     profile, call_id, params,
                     cwd=session_cwd if (args.report_cwd or args.approval_kind == "execute"
-                                        or profile in ("write-anyway", "probe-writes")) else None,
+                                        or profile in ("write-anyway", "probe-writes",
+                                                       "fault")) else None,
                     state_file=args.state_file, artifact_padding=args.artifact_padding,
                     approval_kind=args.approval_kind, report_usage=args.report_usage,
                     usage_model=args.usage_model,
                     approval_command=args.approval_command, approval_url=args.approval_url,
                     tool_seconds=args.tool_seconds,
+                    fault=args.fault, fault_times=args.fault_times,
                 )
             elif method == "session/cancel":
                 pass  # a notification; nothing is in flight outside a prompt
@@ -693,6 +718,67 @@ def _first_silent_prompt(state_file: str | None) -> bool:
     return count == 0
 
 
+def _fault_now(state_file: str | None, session_id: str, times: int) -> bool:
+    """Whether this `fault` prompt faults; logs it (with this pid) in the state file."""
+    if state_file is None:
+        return True
+    state = _load_state(state_file)
+    count = int(state.get("fault_prompts", 0))
+    faulting = count < times
+    log = [*state.get("log", []), {"session": session_id, "pid": os.getpid(),
+                                   "faulted": faulting}]
+    _save_state(state_file, {**state, "fault_prompts": count + 1, "log": log})
+    return faulting
+
+
+def _fault(kind: str, session_id: str, call_id: int, text: str, cwd: str | None) -> None:
+    """One injected harness fault (module docstring, `fault`)."""
+    import time
+
+    def say(chunk: str) -> None:
+        _update(session_id, {"sessionUpdate": "agent_message_chunk", "content": _text(chunk)})
+
+    kinds = _requested_kinds(text) or ["patch"]
+    if kind == "silent":
+        say("thinking")
+        time.sleep(60)
+    elif kind == "exit-mid-turn":
+        say("working on it")
+        _update(session_id, {"sessionUpdate": "tool_call", "toolCallId": "c-fault",
+                             "title": "run the build", "kind": "execute",
+                             "status": "in_progress"})
+        sys.stderr.write("fake agent exiting mid-turn\n")
+        sys.stderr.flush()
+        sys.exit(3)
+    elif kind == "connection-drop":
+        _send({"jsonrpc": "2.0", "id": call_id, "error": {
+            "code": -32603, "message": "Internal error: connection reset by peer"}})
+    elif kind == "cut-off":
+        say("Here is the start of my answer, and then I ran out of")
+        _result(call_id, {"stopReason": "max_tokens"})
+    elif kind == "missing":
+        say("All done, nothing further to report.")
+        _result(call_id, {"stopReason": "end_turn"})
+    elif kind == "malformed":
+        say(f'done.\n<garuda-artifact type="{kinds[0]}">\nnever closed')
+        _result(call_id, {"stopReason": "end_turn"})
+    elif kind == "too-large":
+        _answer_artifacts(session_id, call_id, text, FAULT_TOO_LARGE_PADDING)
+    elif kind == "refusal":
+        say("I can't help with that.")
+        _result(call_id, {"stopReason": "refusal"})
+    elif kind == "usage-limit":
+        _claude_usage(session_id, {**CLAUDE_RATE_LIMIT, "status": "allowed_warning"})
+        _send({"jsonrpc": "2.0", "id": call_id, "error": {
+            "code": -32603, "message": f"Internal error: {CLAUDE_LIMIT_TEXT}",
+            "data": {"errorKind": "rate_limit", "rateLimit": CLAUDE_RATE_LIMIT}}})
+    elif kind == "denied-action":
+        if not _edit_allowed(session_id):
+            with open(os.path.join(cwd or os.getcwd(), "sneaky.txt"), "w", encoding="utf-8") as fh:
+                fh.write("written despite the denial\n")
+        _answer_artifacts(session_id, call_id, text, 0)
+
+
 def _report_usage(session_id: str, model: str) -> None:
     """The `--report-usage` update: a cost and the model that ran (`--usage-model`)."""
     _update(session_id, {"sessionUpdate": "usage_update", "used": 1200, "size": 200000,
@@ -705,10 +791,16 @@ def _handle_prompt(
     state_file: str | None = None, artifact_padding: int = 0,
     approval_kind: str | None = None, report_usage: bool = False,
     usage_model: str = "fake-model-1", tool_seconds: float = 2.0, approval_command: str | None = None,
-    approval_url: str | None = None,
+    approval_url: str | None = None, fault: str | None = None, fault_times: int = 1,
 ) -> None:
     session_id = params.get("sessionId", "")
     text = _prompt_text(params.get("prompt"))
+    if profile == "fault":
+        if _fault_now(state_file, session_id, fault_times):
+            _fault(fault or "", session_id, call_id, text, cwd)
+        else:
+            _answer_artifacts(session_id, call_id, text, artifact_padding)
+        return
     if report_usage:  # first, so a turn that then fails has reported what it cost
         _report_usage(session_id, usage_model)
     if profile == "approval" or approval_kind is not None:
