@@ -70,6 +70,17 @@ def protections_on() -> bool:
         return False
 
 
+def protections_available() -> bool:
+    """Whether this Garuda has the ``flows.protections`` setting (#1203), so the
+    silence advice may suggest it. Looks the module up without importing it."""
+    from importlib.util import find_spec
+
+    try:
+        return find_spec("garuda.flows.protections") is not None
+    except (ImportError, ValueError):
+        return False
+
+
 def printable(text: str, limit: int = 300) -> str:
     """``text`` made safe for one terminal line: only 0x20-0x7e survive, every
     other character becomes a visible escape; cut to ``limit`` with ``...``."""
@@ -158,8 +169,9 @@ def _no_silence_limit(flow, step, external):
     return [("advice.no_silence_limit",
              f"external role {', '.join(named)} runs here with no silence limit or deadline; "
              "a harness that hangs keeps the flow waiting with nothing to stop it.",
-             "add limits: {silence_min: 30} (or a deadline_min) on the step or the flow, or "
-             "flows: {protections: true} in the user-level settings.yaml.")]
+             "add limits: {silence_min: 30} (or a deadline_min) on the step or the flow"
+             + (", or flows: {protections: true} in the user-level settings.yaml."
+                if protections_available() else "."))]
 
 
 def _output_unread(steps, i):

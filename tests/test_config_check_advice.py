@@ -31,6 +31,12 @@ NO_SILENCE = ("[advice] flow f, step build: external role coder runs here with n
               "(advice.no_silence_limit)")
 
 
+@pytest.fixture(autouse=True)
+def protections_setting_exists(monkeypatch):
+    """NO_SILENCE names flows.protections, which only a Garuda with #1203 suggests."""
+    monkeypatch.setattr(flow_advice, "protections_available", lambda: True)
+
+
 @pytest.fixture
 def nothing_launched(monkeypatch):
     def forbidden(*args, **kwargs):

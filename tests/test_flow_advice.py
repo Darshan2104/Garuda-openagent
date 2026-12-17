@@ -279,3 +279,18 @@ def test_protections_on(monkeypatch):
         raise RuntimeError("no")
     fake.enabled = boom
     assert fa.protections_on() is False
+
+
+def test_silence_fix_names_protections_only_when_the_setting_exists(monkeypatch):
+    flow = _flow(WORK)
+    monkeypatch.setattr(fa, "protections_available", lambda: False)
+    (item,) = _advise(flow, external={"ext"})
+    assert "protections" not in item["fix"] and item["fix"].endswith("on the step or the flow.")
+    monkeypatch.setattr(fa, "protections_available", lambda: True)
+    (item,) = _advise(flow, external={"ext"})
+    assert "flows: {protections: true}" in item["fix"]
+
+
+def test_protections_available_never_raises(monkeypatch):
+    monkeypatch.setitem(sys.modules, "garuda.flows.protections", None)
+    assert fa.protections_available() is False
