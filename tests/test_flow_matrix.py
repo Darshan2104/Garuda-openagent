@@ -10,6 +10,7 @@ The default set runs always; the whole product runs with ``GARUDA_FLOW_MATRIX=fu
 
 import dataclasses
 import json
+import re
 import shutil
 import subprocess
 
@@ -60,7 +61,7 @@ def test_every_known_gap_names_a_pair_of_the_matrix():
     assert set(fm.DEFAULT_INTERRUPT_PAIRS) <= set(fm.interrupt_pairs())
     assert set(fm.DEFAULT_PAIRS) <= set(fm.full_pairs())
     for rule, issue, why in fm.KNOWN_GAPS.values():
-        assert rule.startswith("rule ") and why and issue.startswith(("#120", "untracked"))
+        assert rule.startswith("rule ") and why and re.fullmatch(r"#\d+", issue)
     assert {f for _, f, _ in fm.DEFAULT_PAIRS} == set(fm.FAULTS)
     assert {s for s, _, _ in fm.DEFAULT_PAIRS} == set(fm.SHAPES)
 
