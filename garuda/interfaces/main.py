@@ -2599,6 +2599,12 @@ def run_flow(args) -> int:
                                  + (f" at {receipt['last_turn_at']}"
                                     if isinstance(receipt.get("last_turn_at"), str) else "")
                                  if last else "") + ")")
+            repeated = receipt.get("repeated_failure")  # a call that kept failing (#1206)
+            if isinstance(repeated, list) and repeated and isinstance(repeated[-1], dict) \
+                    and type(repeated[-1].get("count")) is int \
+                    and isinstance(repeated[-1].get("call"), str):
+                extra += (f"; repeated failure: {repeated[-1]['count']}x "
+                          f"{' '.join(repeated[-1]['call'].split())[:300]}")
             if receipt.get("readonly_tier") == "separated":  # the opt-in tier (#1137)
                 extra += "; read-only: separated (a throwaway copy, not confined)"
             print(f"  {receipt['step']} (attempt {receipt['attempt']}): "

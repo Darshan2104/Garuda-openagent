@@ -128,8 +128,10 @@ LIMIT_CAUSE_CODES = frozenset({"AcpUsageLimitError", "harness.limit_reached"})
 #: which the checked run waits out itself (:mod:`garuda.flows.checked_quota`).
 PAUSING_LIMIT_RUNTIMES = frozenset({"claude"})
 #: A long step's own pauses (``long_run``): no measured progress, its turn budget,
-#: or a refusal; ``max_hours`` reuses :data:`DEADLINE_STOP`. Never retried.
+#: a refusal, or a tool call that kept failing the same way (#1206, under
+#: ``flows.protections``); ``max_hours`` reuses :data:`DEADLINE_STOP`. Never retried.
 NO_PROGRESS_STOP = "flow.step_no_progress"
+REPEATED_FAILURE_STOP = "flow.step_repeated_failure"
 MAX_TURNS_STOP = "flow.step_max_turns"
 REFUSED_STOP = "flow.step_refused"
 RESUMABLE_CHECKED_STOPS = {"workspace.readonly_unenforced", "flow.step_failed", "flow.output_missing",
@@ -137,7 +139,8 @@ RESUMABLE_CHECKED_STOPS = {"workspace.readonly_unenforced", "flow.step_failed", 
                            "flow.review_invalid", INTERRUPTED_STOP, DEADLINE_STOP, SILENT_STOP,
                            # A delegate lead's unusable tasks block (#1172): like output_missing.
                            "flow.tasks_invalid",
-                           NO_PROGRESS_STOP, MAX_TURNS_STOP, REFUSED_STOP, "flow.quota_wait",
+                           NO_PROGRESS_STOP, MAX_TURNS_STOP, REFUSED_STOP, REPEATED_FAILURE_STOP,
+                           "flow.quota_wait",
                            "flow.infra_wait",
                            # A sign-off step's wait (#1053): no attempt, only its own records.
                            "flow.signoff_wait"}
@@ -3927,6 +3930,9 @@ class FlowRunner:
                          prompt_extra=None) -> dict | None:
         """An ACP flow step's turn spec: its one repair turn (#819) when it declares
         outputs, and its turn loop with ``long_run``; None runs it as before.
+        With ``flows.protections`` every ACP flow step gets a spec carrying
+        ``repeat_watch`` (#1206). Parallel members and delegate sessions build
+        their launches without this method and stay unwatched.
 
         A turn loop's spec also carries what its rotation brief needs beyond the
         attempt's progress file (:func:`garuda.flows.memory.rotation_brief`): the
@@ -3936,7 +3942,7 @@ class FlowRunner:
         from garuda.flows import long_step, memory
 
         if (self.launch_kind != "flow" or plan is None or plan.kind != "acp"
-                or (long is None and not step.get("outputs"))):
+                or (long is None and not step.get("outputs") and not self.protections)):
             return None
         base, earlier, review = None, [], None
         if long is not None and attempt > 1:
@@ -3957,7 +3963,8 @@ class FlowRunner:
         return long_step.turn_spec(
             step=step["id"], attempt=attempt, outputs=list(step.get("outputs", [])), run=long,
             progress_path=str((self.dir / "progress" / f"{step['id']}-{attempt}.jsonl").resolve()),
-            baseline_session=base, earlier=earlier, review=review)
+            baseline_session=base, earlier=earlier, review=review,
+            **({"repeat_watch": True} if self.protections else {}))
 
     def _status_path(self, step: dict, plan, attempt: int, limits) -> str | None:
         """An ACP flow step's status file (#856) when it asked for liveness limits or

@@ -87,15 +87,16 @@ async def _execute(payload, control):
         from garuda.workspace.no_edits import deny_all
 
         watchdog = {key: limits.get(key) for key in ("silence_sec", "tool_silence_sec")}
-        hook = None
+        hook, repeat = None, {}
         if request.get("turns") is not None:
-            from garuda.flows.long_step import StepTurns
+            from garuda.flows.long_step import StepTurns, repeat_kw
 
             # A prepared confinement container is one harness process: its step
             # repairs and continues in that session but never rotates.
             hook = StepTurns(request["turns"], step_prompt=request["prompt"], store=store,
                              workspace=request["workspace"], session_id=session_id,
                              can_rotate=request.get("owned_container") is None)
+            repeat = repeat_kw(request["turns"])
         try:
             # The flow's admitted harness copies (#1056); the parent owns the flow's metadata.
             flow = request.get("flow")
@@ -116,6 +117,7 @@ async def _execute(payload, control):
                     **({"deadline_sec": limits["deadline_sec"]} if limits.get("deadline_sec") else {}),
                     **({"silence_watchdog": watchdog} if any(watchdog.values()) else {}),
                     **({"after_turn": hook} if hook is not None else {}),
+                    **repeat,
                     **_status_report(request.get("status_path")),
                     **({"approvals_allow": allow} if (allow := step_allow_list(
                         role, no_edits=request["no_edits"])) else {}),

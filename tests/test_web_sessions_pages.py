@@ -507,3 +507,45 @@ console.log(JSON.stringify({withReset: context.failureSentence(row(false)),
         else:
             assert "garuda flow resume f2" in worded["next"]
             assert "resumes the flow" not in worded["next"]
+
+
+def test_a_repeated_failure_pause_is_a_resumable_pause_on_the_overview(ctx, store):
+    from garuda.flows import engine
+
+    code = "flow.step_repeated_failure"
+    assert code in engine.RESUMABLE_CHECKED_STOPS
+    store.begin("repeated", task="t", model="m", agent="build", workspace="/tmp", name="repeated")
+    store.update_meta("repeated", {"kind": "flow", "flow": {"name": "pair", "steps": ["code"]},
+                                   "flow_state": "stopped",
+                                   "state": session_state.finished(success=False),
+                                   "flow_stop": {"code": code, "step": "code", "message": "m"}})
+    paused = {r["session_id"]: r["pause"] for r in
+              body(call(ctx, "/api/overview"))["attention"]["paused"]["items"]}
+    assert paused == {"repeated": {"kind": "repeated_failure"}}
+
+
+def test_the_repeated_failure_stop_is_worded_with_the_next_action():
+    import shutil
+    import subprocess
+
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node is required to execute the shipped session renderer")
+    from garuda.interfaces.web.http import STATIC_DIR
+
+    script = r"""
+const fs = require("fs"), vm = require("vm");
+const context = vm.createContext({sessionStorage: {getItem: () => ""}, location: {hash: ""}});
+for (const name of ["core.js", "views_sessions.js"]) {
+  vm.runInContext(fs.readFileSync(process.argv[1] + "/" + name, "utf8"), context);
+}
+console.log(JSON.stringify(context.failureSentence({kind: "flow", session_id: "f1",
+  state: {outcome: "failed"},
+  flow: {stop: {code: "flow.step_repeated_failure", step: "code", message: "m"}}})));
+"""
+    result = subprocess.run([node, "-e", script, str(STATIC_DIR)], capture_output=True, text=True,
+                            timeout=20)
+    assert result.returncode == 0, result.stderr
+    out = json.loads(result.stdout)
+    assert "(step code)" in out["cause"] and "same tool call" in out["cause"]
+    assert out["next"] == "Next: garuda flow resume f1 runs the step again."

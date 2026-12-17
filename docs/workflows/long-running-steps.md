@@ -81,6 +81,7 @@ turn count, the progress note) and decides:
 | The harness refused (`refusal`) | Stops: `flow.step_refused` |
 | `session_turns` or `session_hours` reached, the context 80% full, or the session closed | Starts a fresh session with a brief |
 | No measured progress for `no_progress_turns` turns | Pauses: `flow.step_no_progress` |
+| The same tool call failed the same way five times (`flows.protections` only) | Ends the turn, starts one fresh session; a second time pauses: `flow.step_repeated_failure` |
 | `max_hours` or `max_turns` reached | Pauses: `flow.step_deadline` or `flow.step_max_turns` |
 | A transient harness error (exit mid-turn, overload, 5xx, reset connection) | Waits 5 s, 30 s, then 120 s and starts a fresh session; the fourth stops the step |
 
@@ -94,6 +95,21 @@ turn count, the progress note) and decides:
 
 `long_run: {}` takes every default. A usage limit is never retried inside the
 loop; the step stops as any step would ([Recovery](recovery.md#usage-limits)).
+
+### A tool call that keeps failing
+
+With `flows.protections: true`, every ACP flow step (a plain step too, not only
+a `long_run` step) is watched for one tool call that fails five times in one
+harness session with exactly the same result. Garuda cannot block a harness's tool call, so this
+is detection after the fact: it cancels the turn, which closes the harness
+session, and sends one more turn in a fresh session of the same step (the task,
+a `[garuda]` note, and the call and its error as fenced data). If the same
+happens again, or the step runs in a confinement container whose one harness
+process cannot be restarted, the step pauses with `flow.step_repeated_failure`;
+it is never retried or routed automatically, and `garuda flow resume FLOW_ID`
+runs it again as a new attempt. The receipt's `repeated_failure` list and
+`garuda flow show` name the call. Calls that succeed, fail differently, depend on
+the time, were denied by Garuda or start a detached process never count.
 
 ## Session rotation and briefs
 

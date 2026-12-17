@@ -104,12 +104,13 @@ async def _acp(launch: StepLaunch) -> StepResult:
     store = launch.store or SessionStore()
     session_id = str(uuid.uuid4())
     linked = _link(launch, store, session_id)
-    hook = None
+    hook, repeat = None, {}
     if launch.turns is not None:
-        from garuda.flows.long_step import StepTurns
+        from garuda.flows.long_step import StepTurns, repeat_kw
 
         hook = StepTurns(launch.turns, step_prompt=launch.prompt, store=store,
                          workspace=launch.workspace, session_id=session_id)
+        repeat = repeat_kw(launch.turns)
     try:
         with launching(store, launch.flow_session):
             summary = await run_acp_task(
@@ -122,6 +123,7 @@ async def _acp(launch: StepLaunch) -> StepResult:
                 before_prompt=launch.quota_guard,
                 **acp_limits(launch.limits),
                 **({"after_turn": hook} if hook is not None else {}),
+                **repeat,
                 **({"session_record": linked} if linked is not None else {}),
                 **status_report(getattr(launch, "status_path", None)),
                 **allow_list(launch),
