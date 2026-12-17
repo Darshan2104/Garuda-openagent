@@ -386,7 +386,7 @@ class AcpNormalizer:
                 {
                     "tool_call_id": call_id,
                     "status": update.get("status", ""),
-                    "content": _content_text(content),
+                    "content": content_text(content),
                     **({"title": update["title"]} if isinstance(update.get("title"), str) else {}),
                     **_tool_detail(update),
                 },
@@ -502,7 +502,7 @@ def _block_text(block: object, *, where: str) -> tuple[str, str]:
     return "", block_type
 
 
-def _content_text(content: object) -> str:
+def content_text(content: object) -> str:
     """Joined text of `{"type": "content", "content": <block>}` items."""
     if not isinstance(content, list):
         return ""
@@ -515,3 +515,6 @@ def _content_text(content: object) -> str:
                 if isinstance(text, str):
                     parts.append(text)
     return "\n".join(parts)
+
+
+_content_text = content_text  # the former private name

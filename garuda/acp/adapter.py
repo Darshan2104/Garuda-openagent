@@ -52,10 +52,12 @@ from garuda.acp.protocol import (
     AcpCancelledError,
     AcpError,
     AcpProtocolError,
+    AcpRepeatError,
     AcpSilenceError,
     AcpTimeoutError,
     AcpUsageLimitError,
 )
+from garuda.acp.repeat_watch import RepeatWatch
 from garuda.runtime.events import RuntimeEvent, RuntimeEventKind
 from garuda.runtime.protocol import (
     AuthStatus,
@@ -208,6 +210,20 @@ class AcpRuntime:
         #: (the default) for every caller that did not ask for one.
         self._status_report = None
         self._status_reported: tuple[bool, bool] | None = None
+        #: The opt-in repeat watch (#1206); ``None`` (the default) watches nothing.
+        self._repeat_watch: RepeatWatch | None = None
+        #: Parked approval id -> the tool call it asks about (kept only when watched).
+        self._approval_call_ids: dict[str, str] = {}
+
+    def watch_repeats(self, limit: int) -> None:
+        """End a turn whose harness repeats one failing tool call (#1206); flows only.
+
+        A tool call that failed ``limit`` times with the same input and the same
+        result ends the turn as the silence watchdog does, and the prompt raises
+        :class:`AcpRepeatError`. Garuda cannot block the harness's call; it can
+        only notice the repeats. Without this call nothing is watched.
+        """
+        self._repeat_watch = RepeatWatch(limit)
 
     def watch_silence(self, *, silence_sec: float | None,
                       tool_silence_sec: float | None) -> None:
@@ -1026,6 +1042,18 @@ class AcpRuntime:
             self._emit(RuntimeEventKind.LIFECYCLE, {"state": "failed", "reason": "silence"})
             self._move(LifecycleState.FAILED)
             raise
+        except AcpRepeatError as repeat_error:
+            # The opt-in repeat watch (#1206): end the turn as the silence path does.
+            await self._cancel_pending_approvals()
+            prompt_task.cancel()
+            self._note_error(repeat_error)
+            self._record_failure(repeat_error, phase="prompt")
+            await self._notify_cancel()
+            await self._close_process()
+            self._emit(RuntimeEventKind.LIFECYCLE,
+                       {"state": "failed", "reason": "repeated_failure"})
+            self._move(LifecycleState.FAILED)
+            raise
         except AcpCancelledError:
             self._finish_turn("cancelled")
             await self._close_process()
@@ -1140,6 +1168,13 @@ class AcpRuntime:
                             and isinstance(update, dict)):
                         self._track_tool_call(update)
                     self._absorb(self._normalizer.feed(update))
+                    if self._repeat_watch is not None and isinstance(update, dict):
+                        evidence = self._repeat_watch.observe(update)
+                        if evidence is not None:
+                            raise AcpRepeatError(
+                                f"the same tool call failed {evidence['count']} times "
+                                "with the same result; Garuda ended the turn and "
+                                "stopped the agent", evidence=evidence)
             requests = self._process.drain_requests()
             for request in requests:
                 await self._on_agent_request(request)
@@ -1190,6 +1225,8 @@ class AcpRuntime:
             return
         action = _approval_action(tool_call, options, approval_id)
         self._pending_approvals[approval_id] = (request_id, options, action)
+        if self._repeat_watch is not None and isinstance(tool_call.get("toolCallId"), str):
+            self._approval_call_ids[approval_id] = tool_call["toolCallId"]
         if self._plan_mode_exit(tool_call):
             await self._refuse_plan_exit(approval_id, action, tool_call, options)
             return
@@ -1334,6 +1371,7 @@ class AcpRuntime:
         for task in list(self._answer_tasks):
             task.cancel()
         pending, self._pending_approvals = self._pending_approvals, {}
+        self._approval_call_ids.clear()
         if self._process is None:
             return
         for request_id, _options, _action in pending.values():
@@ -1454,6 +1492,7 @@ class AcpRuntime:
         if entry is None:
             raise RuntimeProtocolError(f"no pending approval {approval_id!r}")
         request_id, options, action = entry
+        watched_call = self._approval_call_ids.pop(approval_id, None)
         option_id = _pick_option(options, allow)
         outcome = (
             {"outcome": "selected", "optionId": option_id}
@@ -1463,6 +1502,8 @@ class AcpRuntime:
         with self._timed("approval"):
             await self._process.respond(request_id, result={"outcome": outcome})
         if not allow or option_id is None:
+            if self._repeat_watch is not None and watched_call is not None:
+                self._repeat_watch.denied(watched_call)
             self._denied.append(action)
             # A later denial, not a plan exit before it, is what ends this turn.
             self._plan_result = None

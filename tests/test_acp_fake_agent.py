@@ -79,6 +79,7 @@ def test_public_profile_sets_are_pinned():
         "missing-then-repair",
         "malformed-on-repair",
         "usage-rising",
+        "repeat-fail",
     }
     assert set(PROFILES) == set(BASE_PROFILES) | {
         "capabilities-full",

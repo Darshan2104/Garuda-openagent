@@ -48,7 +48,12 @@ ends `max_tokens`), deny-end-turn (asks to edit, is refused, ends the turn `end_
 answers, saying `saw-denial` when the prompt names a denied action), cancel-then-done (its first
 prompt asks to edit and, refused, ends `cancelled`), transient-then-done (its first prompt fails
 with an overloaded API error), missing-then-repair (no blocks, then the blocks when asked
-again), malformed-on-repair (no blocks, then an unclosed block), capabilities-<name>.
+again), malformed-on-repair (no blocks, then an unclosed block), capabilities-<name>,
+repeat-fail (a harness repeating one failing tool call inside a turn, #1206; with --state-file
+counting prompts across sessions: prompts 1..--repeat-turns loop --repeat-count times, about
+0.05 s apart, then end `end_turn` with `gave up`; later prompts answer `done` or the requested
+artifact blocks; --repeat-mode picks the call: same, errors, calls, success, time, no-input,
+no-output, codex, read).
 """
 
 from __future__ import annotations
@@ -121,6 +126,7 @@ BASE_PROFILES = frozenset(
         "missing-then-repair",
         "malformed-on-repair",
         "usage-rising",
+        "repeat-fail",
     }
 )
 #: The multi-turn profiles (`--state-file` counts their prompts across sessions).
@@ -248,6 +254,14 @@ def main(argv: list[str] | None = None) -> int:
                         help="The model `--report-usage` names as the one that ran.")
     parser.add_argument("--artifact-padding", type=int, default=0,
                         help="Lengthen each `artifacts` block body by this many characters.")
+    parser.add_argument("--repeat-turns", type=int, default=1,
+                        help="repeat-fail: how many prompts (counted across sessions) loop.")
+    parser.add_argument("--repeat-count", type=int, default=8,
+                        help="repeat-fail: tool calls per looping turn.")
+    parser.add_argument("--repeat-mode", default="same",
+                        choices=("same", "errors", "calls", "success", "time", "no-input",
+                                 "no-output", "codex", "read"),
+                        help="repeat-fail: the shape of the repeated call.")
     parser.add_argument("--tool-seconds", type=float, default=2.0,
                         help="How long the `long-tool` profile's tool call runs.")
     parser.add_argument("--outputs-on", type=int, default=3,
@@ -409,6 +423,11 @@ def main(argv: list[str] | None = None) -> int:
                         "content": _text(f"done: {text} (model={config['model']}, "
                                          f"effort={config['effort']})")})
                     _result(call_id, {"stopReason": "end_turn"})
+                    continue
+                if profile == "repeat-fail":
+                    _repeat_fail(call_id, params, cwd=session_cwd, state_file=args.state_file,
+                                 turns=args.repeat_turns, count=args.repeat_count,
+                                 mode=args.repeat_mode, artifact_padding=args.artifact_padding)
                     continue
                 if profile in MULTI_TURN_PROFILES:
                     _multi_turn(profile, call_id, params, cwd=session_cwd,
@@ -613,6 +632,75 @@ def _count_prompt(state_file: str | None, session_id: str, text: str) -> tuple[i
     log = [*state.get("log", []), {"session": session_id, "pid": os.getpid(), "prompt": text}]
     _save_state(state_file, {**state, "turns": total, "log": log})
     return _PROCESS["prompts"], total
+
+
+_REPEAT_ERROR = "ls: cannot access '/missing-dir': No such file or directory"
+
+
+def _repeat_call(mode: str, i: int, cwd: str) -> dict:
+    """The ``tool_call`` fields and the ending ``tool_call_update`` of call ``i`` (repeat-fail)."""
+    error = _REPEAT_ERROR
+    command = "ls /missing-dir"
+    fields: dict = {"kind": "execute", "status": "failed"}
+    raw_input: dict | None = {"command": command, "description": f"try {i}"}
+    content: list | None = [{"type": "content", "content": _text(error)}]
+    raw_output = None
+    if mode == "errors":
+        content = [{"type": "content", "content": _text(f"{error} (attempt {i})")}]
+    elif mode == "calls":
+        raw_input = {"command": f"ls /missing-dir-{i}", "description": f"try {i}"}
+    elif mode == "success":
+        fields["status"] = "completed"
+        content = [{"type": "content", "content": _text("ok")}]
+    elif mode == "time":
+        raw_input = {"command": "sleep 1; ls /missing-dir", "description": f"try {i}"}
+    elif mode == "no-input":
+        raw_input = None
+    elif mode == "no-output":
+        content = None
+    elif mode == "codex":
+        raw_input = {"command": ["bash", "-lc", command], "cwd": cwd}
+        content = None
+        raw_output = {"exit_code": 2, "stderr": error, "duration": {"secs": i}}
+    elif mode == "read":
+        fields["kind"] = "read"
+        raw_input = {"file_path": "/missing.txt"}
+        content = [{"type": "content", "content": _text("File does not exist.")}]
+    start = {"sessionUpdate": "tool_call", "title": "tool", "kind": fields["kind"],
+             "status": "pending"}
+    end = {"sessionUpdate": "tool_call_update", "status": fields["status"]}
+    if raw_input is not None:
+        end["rawInput"] = raw_input
+    if content is not None:
+        end["content"] = content
+    if raw_output is not None:
+        end["rawOutput"] = raw_output
+    return {"start": start, "end": end}
+
+
+def _repeat_fail(call_id: int, params: dict, *, cwd: str, state_file: str | None, turns: int,
+                 count: int, mode: str, artifact_padding: int) -> None:
+    """The repeat-fail profile (module docstring): a loop of one tool call, then ``gave up``."""
+    import time
+
+    session_id = params.get("sessionId", "")
+    text = _prompt_text(params.get("prompt"))
+    _here, total = _count_prompt(state_file, session_id, text)
+    if total > turns:
+        if _requested_kinds(text):
+            _answer_artifacts(session_id, call_id, text, artifact_padding)
+        else:
+            _update(session_id, {"sessionUpdate": "agent_message_chunk", "content": _text("done")})
+            _result(call_id, {"stopReason": "end_turn"})
+        return
+    for i in range(1, count + 1):
+        tool_id = f"rf-{os.getpid()}-{total}-{i}"
+        call = _repeat_call(mode, i, cwd or os.getcwd())
+        _update(session_id, {**call["start"], "toolCallId": tool_id})
+        time.sleep(0.05)
+        _update(session_id, {**call["end"], "toolCallId": tool_id})
+    _update(session_id, {"sessionUpdate": "agent_message_chunk", "content": _text("gave up")})
+    _result(call_id, {"stopReason": "end_turn"})
 
 
 def _multi_turn(profile: str, call_id: int, params: dict, *, cwd: str, state_file: str | None,

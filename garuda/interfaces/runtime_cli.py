@@ -921,6 +921,7 @@ async def run_acp_task(
     codex_executable: str | None = None,
     before_prompt=None,
     silence_watchdog: dict | None = None,
+    repeat_watch: int | None = None,
     after_turn=None,
     status_report=None,
     approvals_allow=(),
@@ -952,6 +953,14 @@ async def run_acp_task(
     (:meth:`AcpRuntime.watch_silence`); the session then settles `failed` with
     ``stop_reason: silence`` and ``error_code: run.silence_exceeded``. Without it,
     as for `garuda run` and the SDK, nothing watches the turn.
+
+    ``repeat_watch`` (an int >= 2, flows only, #1206) asks the adapter to end a turn
+    whose harness repeats one failing tool call that many times with the same
+    result (:meth:`AcpRuntime.watch_repeats`, applied to every harness session of
+    the run, a rotated one too); the session then settles `failed` with
+    ``stop_reason: repeated_failure`` and ``error_code: run.repeated_failure``, and
+    ``AcpRepeatError`` is raised. Anything else is a ``ValueError`` before anything
+    starts. Without it, as for `garuda run` and the SDK, nothing watches the turn.
 
     ``status_report`` (flows only, #856) is told whether a tool call is in
     flight and whether an approval is parked when either changes
@@ -1009,8 +1018,13 @@ async def run_acp_task(
     records ``readonly_tier`` (``kind: separated`` and the confirmed mode), never
     ``confinement``. Without it nothing changes.
     """
+    if repeat_watch is not None and (
+            isinstance(repeat_watch, bool) or not isinstance(repeat_watch, int)
+            or repeat_watch < 2):
+        raise ValueError("repeat_watch must be an int >= 2 or None")
     import time
 
+    from garuda.acp.protocol import AcpRepeatError
     from garuda.core.events import EventStore
     from garuda.core.sessions import SessionStore
     from garuda.interfaces.run_guard import WorkspaceLeaseGuard, broker_approval_handler
@@ -1260,6 +1274,8 @@ async def run_acp_task(
             runtime = build_runtime()
             if silence_watchdog:
                 runtime.watch_silence(**silence_watchdog)
+            if repeat_watch is not None and hasattr(runtime, "watch_repeats"):
+                runtime.watch_repeats(repeat_watch)
             if status_report is not None and hasattr(runtime, "report_status"):
                 runtime.report_status(status_report)
             if allow_list is not None:
@@ -1573,6 +1589,9 @@ async def run_acp_task(
                         settled.update(stop_reason="deadline", error_code="run.deadline_exceeded")
                     elif silence_hit:
                         settled.update(stop_reason="silence", error_code="run.silence_exceeded")
+                    elif isinstance(failure, AcpRepeatError):
+                        settled.update(stop_reason="repeated_failure",
+                                       error_code="run.repeated_failure")
                     elif cancel_reason is not None and outcome is None:
                         # A cancelled run is not a failure (#808): its parked
                         # approval was withdrawn by the broker on the way out.
