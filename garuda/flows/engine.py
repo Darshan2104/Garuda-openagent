@@ -46,7 +46,7 @@ from pathlib import Path
 from typing import Any
 
 from garuda.flows import artifacts as art
-from garuda.flows import measure, prompting
+from garuda.flows import measure, patch_change, prompting
 from garuda.workspace.confined_acp import Confinement, ConfinementRefused, require_image
 
 JOURNAL = "journal.jsonl"
@@ -1705,9 +1705,22 @@ class FlowRunner:
                     review_diff_evidence, self.store, base, self.workspace, changed,
                     changed_total=None if changed is None else len(changed),
                     changed_complete=None if changed is None else True))
-            attached[ref.path] = prompting.Attached(moved_on=art.moved_on(ref, version),
-                                                    diff=diffs.get(ref.producer_step))
+            attached[ref.path] = prompting.Attached(
+                moved_on=art.moved_on(ref, version), diff=diffs.get(ref.producer_step),
+                unchanged_attempt=self._unchanged_attempt(ref, done))
         return attached
+
+    def _unchanged_attempt(self, ref, done: list[dict]) -> int | None:
+        """The attempt of ``ref``'s producer whose receipt says it changed nothing (#1205)."""
+        if not self._protections():
+            return None
+        try:
+            rows = [*receipts(self.store, self.flow_session), *done]
+        except (OSError, ValueError):
+            return None
+        found = [r for r in rows if r.get("step") == ref.producer_step
+                 and r.get("attempt") == ref.attempt]
+        return ref.attempt if found and found[-1].get("change") == patch_change.UNCHANGED else None
 
     def _read_only(self, step: dict, role: str) -> bool:
         """A ``no-edits`` step or a ``readonly`` role: one that must not change files."""
@@ -3417,6 +3430,12 @@ class FlowRunner:
             attempt += 1
         return None
 
+    async def _patch_change(self, step_id: str, done: list[dict], receipt: dict) -> str:
+        """The settled attempt's ``change`` (#1205): from the step's first attempt's baseline."""
+        first = await _settled_sync(self._first_attempt, step_id, [*done, receipt])
+        return await _settled_sync(patch_change.measure, self.store,
+                                   self._first_session(first), self.workspace)
+
     @staticmethod
     def _first_session(receipt: dict | None) -> str | None:
         """The first harness session an attempt ran: its baseline is the attempt's start.
@@ -3497,6 +3516,8 @@ class FlowRunner:
             version_binds=candidate is not None and self._version_binds(),
             reviewer_plan=reviewer_plan.record() if reviewer_plan is not None else None,
             no_edits=self._no_edits(terminal, terminal["role"]),
+            patch_change=(patch_change.classify(changed) if patch_change.declares_patch(step)
+                          and self._protections() else None),
             config=await _settled_sync(
                 config_evidence, self.workspace, changed, changed_complete=changed_complete),
             diff=await _settled_sync(
@@ -4394,6 +4415,8 @@ class FlowRunner:
             receipt["stop"] = _stop_record(stop, **({"refused": True} if stop.settled_refusal else {}))
             receipt["outputs"] = [] if receipt.get("no_edits", {}).get("result") == "changed" \
                 else receipt["outputs"]
+        if stop is None and patch_change.declares_patch(step) and self._protections():
+            receipt["change"] = await self._patch_change(step["id"], done, receipt)
         receipt.update(_timing(started))
         # What the attempt cost and how much context it used (#832); additive.
         receipt["measure"] = await _settled_sync(

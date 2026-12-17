@@ -633,7 +633,10 @@ flows:
 
 The protection today: a plain step whose turn the harness cut off at its token
 or request limit gets one continuation and is never counted as finished, see
-[cut-off turns](../workflows/long-running-steps.md#cut-off-turns).
+[cut-off turns](../workflows/long-running-steps.md#cut-off-turns). A step that
+outputs a `patch` also gets Garuda's own `change` measure on its receipt (and
+`patch_change` in its review packet), see
+[Garuda's diff of a patch](../workflows/prompting.md#garudas-diff-of-a-patch).
 
 ## flows.branching (in settings.yaml)
 

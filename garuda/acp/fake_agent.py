@@ -42,7 +42,7 @@ permission request with no tool call event; once answered, the `artifacts` answe
 multi-turn profiles for a long flow step's turn loop (each takes --state-file to count prompts
 across harness sessions, logging each prompt and session there; ids are unique per process):
 multi-turn (writes work-<n>.txt each turn, a progress block every turn, the requested artifact
-blocks from prompt --outputs-on onwards; --no-writes keeps the workspace unchanged), no-progress
+blocks from prompt --outputs-on onwards; --no-writes keeps the workspace unchanged, --write-file names the one file written, --writes-until N writes on the first N prompts only), no-progress
 (a progress block, no change and no outputs, every turn), max-tokens-then-done (its first turn
 ends `max_tokens`), max-tokens-always (every turn ends `max_tokens`, no blocks),
 max-tokens-with-blocks (its first turn gives every requested block but ends `max_tokens`), deny-end-turn (asks to edit, is refused, ends the turn `end_turn`; then
@@ -258,6 +258,11 @@ def main(argv: list[str] | None = None) -> int:
                         help="The `multi-turn` prompt (counted across sessions) that answers.")
     parser.add_argument("--no-writes", action="store_true",
                         help="`multi-turn` leaves the workspace unchanged.")
+    parser.add_argument("--write-file",
+                        help="`multi-turn` writes this one path (relative to the workspace) "
+                             "instead of work-<n>.txt.")
+    parser.add_argument("--writes-until", type=int, default=0,
+                        help="`multi-turn` writes only on prompts up to this count (0: always).")
     parser.add_argument("--approval-kind",
                         help="Request this ACP tool kind before producing the reply.")
     parser.add_argument("--approval-command",
@@ -417,7 +422,8 @@ def main(argv: list[str] | None = None) -> int:
                 if profile in MULTI_TURN_PROFILES:
                     _multi_turn(profile, call_id, params, cwd=session_cwd,
                                 state_file=args.state_file, outputs_on=args.outputs_on,
-                                writes=not args.no_writes)
+                                writes=not args.no_writes, write_file=args.write_file,
+                                writes_until=args.writes_until)
                     continue
                 _handle_prompt(
                     profile, call_id, params,
@@ -620,7 +626,8 @@ def _count_prompt(state_file: str | None, session_id: str, text: str) -> tuple[i
 
 
 def _multi_turn(profile: str, call_id: int, params: dict, *, cwd: str, state_file: str | None,
-                outputs_on: int, writes: bool) -> None:
+                outputs_on: int, writes: bool, write_file: str | None = None,
+                writes_until: int = 0) -> None:
     """The scripted multi-turn profiles (module docstring)."""
     session_id = params.get("sessionId", "")
     text = _prompt_text(params.get("prompt"))
@@ -641,8 +648,10 @@ def _multi_turn(profile: str, call_id: int, params: dict, *, cwd: str, state_fil
 
     progress = f'<garuda-artifact type="progress">\nturn {total}: wrote work-{total}.txt; next: more\n</garuda-artifact>'
     if profile == "multi-turn":
-        if writes and cwd:
-            with open(os.path.join(cwd, f"work-{total}.txt"), "w", encoding="utf-8") as handle:
+        if writes and cwd and (not writes_until or total <= writes_until):
+            target = os.path.join(cwd, write_file or f"work-{total}.txt")
+            os.makedirs(os.path.dirname(target), exist_ok=True)
+            with open(target, "w", encoding="utf-8") as handle:
                 handle.write(f"turn {total}\n")
         if total >= outputs_on:
             answer(blocks())
