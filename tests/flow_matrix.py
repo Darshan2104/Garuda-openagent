@@ -106,6 +106,8 @@ def _packaged(name: str) -> tuple:
 
 SHAPES: dict[str, Shape] = {s.name: s for s in (
     Shape("one-step", ({"id": "work", "role": "coder", "outputs": ["patch"]},), ("coder",)),
+    # A plain step that declares no outputs: nothing but the harness says when it is done.
+    Shape("plain-step", ({"id": "work", "role": "coder"},), ("coder",)),
     Shape("plan-build", (
         {"id": "plan", "role": "planner", "write_policy": "no-edits", "outputs": ["plan"]},
         {"id": "build", "role": "coder", "inputs": ["plan"], "outputs": ["patch"]},
@@ -627,6 +629,12 @@ async def run_pair(env: Env, *, bound: float = BOUND) -> Records:
 
 #: A (shape, fault, target) that breaks a rule on main: ``("rule N", "#120x", "why")``.
 KNOWN_GAPS: dict[tuple[str, str, str], tuple[str, str, str]] = {
+    ("plain-step", "cut-off", "coder"): (
+        "rule 2", "#1205",
+        "a step with no declared outputs whose only turn ended max_tokens is recorded done"),
+    ("plain-step", "refusal", "coder"): (
+        "rule 2", "untracked",
+        "a step with no declared outputs whose only turn ended refusal is recorded done"),
     ("plan-build", "denied-action", "planner"): (
         "rule 6", "untracked",
         "a read-only planner's refused edit leaves sneaky.txt in the workspace (the attempt "
@@ -643,6 +651,8 @@ DEFAULT_PAIRS: list[tuple[str, str, str]] = [
     ("one-step", "too-large", "coder"),
     ("one-step", "refusal", "coder"),
     ("one-step", "usage-limit", "coder"),
+    ("plain-step", "cut-off", "coder"),
+    ("plain-step", "refusal", "coder"),
     ("plan-build", "denied-action", "planner"),
     ("plan-build", "malformed", "coder"),
     ("plan-build", "refusal", "planner"),
