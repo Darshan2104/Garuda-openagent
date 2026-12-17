@@ -689,7 +689,7 @@ flows:
 
 | Key | Meaning |
 |---|---|
-| `flows.protections` | `true` or `false` (default `false`). A new flow gets a 30/120-minute silence watchdog on ACP steps, `infra_wait` where a process waits, and one automatic retry of a failed read-only step. The value is recorded per flow and a resume keeps it. An explicit key in the flow always wins. |
+| `flows.protections` | `true` or `false` (default `false`). A new flow gets a 30/120-minute silence watchdog on ACP steps, `infra_wait` where a process waits, one automatic retry of a failed read-only step, and an ACP step that repeats one failing tool call is ended, given one fresh harness session, then paused with `flow.step_repeated_failure`. The value is recorded per flow and a resume keeps it. An explicit key in the flow always wins. |
 
 See [Protections](../workflows/defining-flows.md#protections-flowsprotections)
 for what each launch gets. An invalid value is reported by `garuda doctor`; a
