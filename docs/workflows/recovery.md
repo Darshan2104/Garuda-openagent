@@ -270,8 +270,10 @@ failed this way (one wait for the group, not one failure per member), and a
 delegate step's lead, its citer, or a round where every worker failed this way.
 
 With `flows.protections: true` in the user-level `settings.yaml`, a flow that
-does not set `infra_wait` gets it on. An explicit `infra_wait: false` in the
-flow turns it off again. A resumed flow keeps the value it started with, and
+does not set `infra_wait` gets it on where a process waits: `garuda flow run`,
+its resume and the SDK. An explicit `infra_wait: false` in the flow turns it off
+again. A dashboard flow gets no default, because no process waits for it; its
+Resume runs the step again. A resumed flow keeps the value it started with, and
 `garuda run` parents and queued background runs never take it.
 
 The `garuda flow run` or `garuda flow resume` process (and the SDK's
@@ -317,7 +319,8 @@ Not in this version:
   Resume, but no process waits for it.
 - Quota recovery's scheduled job does not continue an unchecked flow whose
   waiting process died; run `garuda flow resume`.
-- There is no global default; the key is set per flow.
+- The `flows.protections` switch is the only global default; otherwise the key
+  is set per flow.
 - No failure breaker across different flows.
 - A parallel group runs again in full, also the members that succeeded.
 
