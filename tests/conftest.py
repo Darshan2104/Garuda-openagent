@@ -5,6 +5,13 @@ from pathlib import Path
 import pytest
 
 
+def pytest_configure(config):
+    config.addinivalue_line(
+        "markers",
+        "flow_matrix_full: the full flow failure matrix (every shape x fault x target, #1209); "
+        "skipped unless GARUDA_FLOW_MATRIX=full")
+
+
 class _FakeModeTables(dict):
     """Garuda's mode tables, plus the fake agent's modes for any other runtime id.
 
