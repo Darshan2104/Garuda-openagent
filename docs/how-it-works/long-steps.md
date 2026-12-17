@@ -142,7 +142,12 @@ to note in the progress block that they need approval.
 A plain step without `long_run` has no loop, but with `flows.protections: true`
 it gets one continuation when a turn ends at `max_tokens` or
 `max_turn_requests` and its outputs are not all present: one `[garuda]`
-prompt, never the repair wording, in the same session. A second cut-off, or a
+prompt, never the repair wording, in the same session. When the step has
+outputs the prompt asks for every output block again, complete, in the reply
+that finishes the task (outputs are read from the last reply only; a cut block
+is restarted from its opening tag). The policy covers plain ACP steps in a flow
+(`garuda flow run`, checked flows and their owned workers) and the terminal
+reviewer; parallel group members and `delegate` leads and workers do not get it. A second cut-off, or a
 closed session, stops the step with `flow.step_cut_off` (retried by `retries`,
 resumable). Garuda's stop-reason mapping is unchanged; this is flow policy only.
 

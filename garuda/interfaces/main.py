@@ -2601,7 +2601,8 @@ def run_flow(args) -> int:
                                  if last else "") + ")")
             if (type(receipt.get("continuations")) is int and receipt["continuations"] > 0
                     and not receipt.get("progress") and receipt.get("turn_loop_source") != "progress"):
-                extra += f", {receipt['continuations']} continuations"  # a cut-off step's (#1205)
+                n = receipt["continuations"]  # a cut-off step's (#1205)
+                extra += f", {n} continuation" + ("" if n == 1 else "s")
             if (isinstance(receipt.get("stop"), dict)
                     and receipt["stop"].get("code") == "flow.step_cut_off"):
                 extra += "; stop flow.step_cut_off"

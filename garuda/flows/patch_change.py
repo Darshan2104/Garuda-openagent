@@ -40,9 +40,9 @@ def measure(store, first_session: str | None, workspace) -> str:
 def unchanged_fact(step: str, attempt: int) -> str:
     """The ``[garuda]`` line beside a patch input whose producer changed nothing."""
     return (f"[garuda] Garuda measured no change in the workspace by step `{step}` (from its "
-            f"first attempt's baseline to the end of attempt {int(attempt)}; {SCOPE}). Its patch "
-            "describes no file change; that can be right if nothing needed changing, so check "
-            "it against the workspace.")
+            f"first attempt's baseline to the end of attempt {int(attempt)}; {SCOPE}); no "
+            "measured file change backs its patch. That can be right if nothing needed "
+            "changing, so check it against the workspace.")
 
 
 PACKET_UNCHANGED_LINE = (

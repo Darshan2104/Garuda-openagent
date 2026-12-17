@@ -204,6 +204,8 @@ async def test_the_packet_says_unchanged_and_the_reviewer_prompt_a_garuda_line(
     assert packet["patch_change"] == "unchanged"
     reviewer_prompt = next(p for s, _, p in seen if s == "review")
     assert patch_change.PACKET_UNCHANGED_LINE in reviewer_prompt
+    assert reviewer_prompt.count(patch_change.PACKET_UNCHANGED_LINE) == 1
+    assert UNCHANGED_LINE not in reviewer_prompt  # the packet line only, not the input fact
 
 
 def _packet(**kw):

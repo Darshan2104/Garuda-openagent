@@ -87,8 +87,8 @@ async def test_a_cut_off_turn_with_missing_outputs_continues_not_repairs(repo, t
     assert receipt["status"] == "done" and receipt["outputs"][0]["type"] == "summary"
     assert (receipt["turns"], receipt["continuations"], receipt["repairs"]) == (2, 1, [])
     second = _prompts(state)[1]
-    assert "Outputs still missing: summary." in second
-    assert "Give the output blocks when the task is done." in second
+    assert "give every output block again, complete: summary." in second
+    assert "write it again from its opening tag" in second
     assert "Do not change any files" not in second
 
 
@@ -146,6 +146,49 @@ async def test_after_the_continuation_a_missing_output_gets_the_repair(tmp_path)
     decision = await hook(_report(2, "forgot"))
     assert decision.reason == "repair" and hook.stop is None
     assert (await hook(_report(3, _block("summary")))).action == "finish"
+
+
+async def test_the_continuation_asks_for_every_block_again_not_only_the_missing(tmp_path):
+    hook = _hook(tmp_path, outputs=("plan", "summary"))
+    cut = _block("plan") + "\n" + _block("summary", "first half").rsplit("\n", 1)[0]
+    decision = await hook(_report(1, cut, stop="max_tokens"))
+    assert decision.reason == "cut_off"
+    prompt = decision.prompt
+    assert "give every output block again, complete: plan, summary." in prompt
+    assert "write it again from its opening tag" in prompt
+    assert "Earlier replies are not read for outputs" in prompt
+    assert "Outputs still missing" not in prompt and "first half" not in prompt
+    from garuda.flows import artifacts as art
+
+    assert art.instructions(["plan", "summary"]) in prompt
+    both = _block("plan") + "\n" + _block("summary")
+    assert (await hook(_report(2, both))).action == "finish"
+    assert hook.stop is None and hook.output == both
+
+
+async def test_a_second_reply_with_only_the_summary_goes_to_the_one_repair(tmp_path):
+    hook = _hook(tmp_path, outputs=("plan", "summary"))
+    first = _block("plan") + "\n<garuda-artifact type=\"summary\">\nhalf"
+    assert (await hook(_report(1, first, stop="max_tokens"))).reason == "cut_off"
+    decision = await hook(_report(2, _block("summary")))
+    assert decision.action == "next" and decision.reason == "repair"
+    assert "plan" in decision.prompt and "summary" in decision.prompt
+    assert "complete and well-formed" in decision.prompt
+    assert (await hook(_report(3, _block("summary")))).action == "finish"
+    assert hook.record()["repairs"][-1]["outcome"] == "failed"
+    assert "plan" not in hook.output  # only a summary: the engine stops output_missing
+
+
+async def test_a_block_cut_in_the_middle_is_written_again_not_continued(tmp_path):
+    cut = '<garuda-artifact type="summary">\nfirst half'
+    hook = _hook(tmp_path, outputs=("summary",))
+    decision = await hook(_report(1, cut, stop="max_tokens"))
+    assert decision.reason == "cut_off" and "opening tag" in decision.prompt
+    assert (await hook(_report(2, _block("summary", "whole")))).action == "finish"
+    other = _hook(tmp_path, outputs=("summary",))
+    await other(_report(1, cut, stop="max_tokens"))
+    rest = await other(_report(2, "second half\n</garuda-artifact>"))
+    assert rest.action == "next" and rest.reason == "repair"
 
 
 async def test_an_error_or_a_refusal_is_not_a_cut_off(tmp_path):
@@ -210,6 +253,12 @@ def test_the_stop_is_registered_everywhere():
     assert code in branching.ROUTABLE_STOPS
     assert code not in long_step.LOOP_STOPS  # not a long_run pause
     assert "protections" in FLOWS_SETTING_KEYS
+    from garuda.flows import memory
+
+    assert code in memory._PAUSES
+    js = (Path(__file__).resolve().parents[1]
+          / "garuda/interfaces/web/static/views_sessions.js").read_text()
+    assert js.count(f'"{code}"') == 2  # REPLACED_STOPS and FLOW_STOPS
 
 
 # --- the recorded switch ----------------------------------------------------------------
@@ -267,3 +316,13 @@ def test_an_invalid_value_is_off_and_leaves_branching_alone(tmp_path, monkeypatc
     assert protections.enabled() is False
     path.unlink()
     assert protections.enabled() is False
+
+
+async def test_flow_show_says_one_continuation_once(repo, tmp_path, monkeypatch, capsys):
+    from tests.test_patch_change import _show
+
+    _on(tmp_path, monkeypatch, "max-tokens-then-done")
+    result = await asyncio.wait_for(_runner(repo, outputs=()).run(), 90)
+    assert result.completed, result.stopped
+    out = await asyncio.to_thread(_show, result, monkeypatch, capsys)
+    assert out.count(", 1 continuation") == 1 and "1 continuations" not in out

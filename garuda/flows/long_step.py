@@ -735,6 +735,10 @@ class StepTurns:
                      "when the whole task is done.")
         return "\n".join(lines)
 
+    # Design: the engine reads outputs from the LAST reply only (``self.output``), so
+    # the continuation asks for every declared block whole in the finishing reply rather
+    # than stitching replies together; a half-written block is restarted from its opening
+    # tag, never continued (a continuation fragment could not parse).
     def _cut_off(self, report, problem) -> TurnDecision:
         """A plain step's turn the harness cut off: one continuation in the same session,
         then ``flow.step_cut_off``. The prompt holds only Garuda's own lines."""
@@ -747,12 +751,16 @@ class StepTurns:
             lines = [f"[garuda] Step `{step}`: your last turn {limit}.",
                      "[garuda] Continue the task from where you stopped, in this session."]
             if self.outputs:
-                missing = (problem or {}).get("missing")
-                if not missing:
-                    have = present_outputs(report.reply, self.outputs)
-                    missing = [o for o in self.outputs if o not in have]
-                lines.append("[garuda] Outputs still missing: " + ", ".join(missing) + ".")
-                lines.append("[garuda] Give the output blocks when the task is done.")
+                from garuda.flows import artifacts as art
+
+                lines += [
+                    "[garuda] In the reply that finishes the task, give every output block "
+                    "again, complete: " + ", ".join(self.outputs) + ".",
+                    "[garuda] A block cut off in your last turn is not continued: write it "
+                    "again from its opening tag.",
+                    "[garuda] Earlier replies are not read for outputs; only the blocks in "
+                    "that reply count.",
+                    art.instructions(self.outputs)]
             return TurnDecision.next("\n".join(lines), reason="cut_off")
         why = ("its session was no longer live" if not self._cut_continued
                else "it was cut off again after one continuation")

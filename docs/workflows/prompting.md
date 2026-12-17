@@ -124,7 +124,7 @@ baseline to the workspace when the attempt finished. The attempt's receipt gets
 `change: changed`, `unchanged` or `unknown` (no baseline, or it could not be
 read; never reported as unchanged), and `garuda flow show` prints it. Git-ignored
 files are not measured, so a step that changed only those measures `unchanged`;
-Python bytecode caches count. When it is `unchanged`, a later step that reads
+Python bytecode caches count unless git-ignored. When it is `unchanged`, a later step that reads
 that patch gets one `[garuda]` line saying so; that can be right when nothing
 needed changing, so nothing stops the flow on it. The packet of a reviewed
 step that declares `patch` carries the same value as `patch_change`, covered

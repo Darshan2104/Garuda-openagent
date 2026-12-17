@@ -1716,7 +1716,8 @@ class FlowRunner:
                     changed_complete=None if changed is None else True))
             attached[ref.path] = prompting.Attached(
                 moved_on=art.moved_on(ref, version), diff=diffs.get(ref.producer_step),
-                unchanged_attempt=self._unchanged_attempt(ref, done))
+                unchanged_attempt=(None if ref.producer_step == reviewed
+                                   else self._unchanged_attempt(ref, done)))
         return attached
 
     def _unchanged_attempt(self, ref, done: list[dict]) -> int | None:
