@@ -387,8 +387,8 @@ async def test_a_resume_with_the_switch_now_on_does_not_retry(repo):
 
 # --- what the switch added: record and `flow show` ------------------------------------------
 
-APPLIED = {"silence": {"silence_min": 30, "tool_silence_min": 120, "steps": ["plan", "build"]},
-           "infra_wait": True, "read_only_retry": ["plan"]}
+# The test config's roles are native: no ACP step, so no silence watchdog is recorded.
+APPLIED = {"infra_wait": True, "read_only_retry": ["plan"]}
 
 
 async def test_an_on_flow_records_what_it_got(repo):
@@ -401,9 +401,10 @@ def test_applied_leaves_out_what_the_flow_said_itself():
     flow = {"infra_wait": False, "limits": {"silence_min": 5}}
     steps = [{"id": "a", "role": "r", "retries": 1}, {"id": "b", "role": "r"},
              {"id": "c", "role": "r", "on_result": {}}]
-    assert protections.applied(flow, steps, read_only_ids={"a", "b", "c"}, refused=False) \
-        == {"read_only_retry": ["b"]}
-    assert protections.applied({}, steps, read_only_ids={"b"}, refused=True) \
+    acp = {"a", "b", "c"}
+    assert protections.applied(flow, steps, read_only_ids={"a", "b", "c"}, refused=False,
+                               acp_ids=acp) == {"read_only_retry": ["b"]}
+    assert protections.applied({}, steps, read_only_ids={"b"}, refused=True, acp_ids=acp) \
         == {"silence": {"silence_min": 30, "tool_silence_min": 120, "steps": ["a", "b", "c"]},
             "infra_wait": True}
     assert flow == {"infra_wait": False, "limits": {"silence_min": 5}}
@@ -414,9 +415,11 @@ def _on(rec):
 
 
 def test_show_line():
-    assert protections.show_line(_on(APPLIED)) == (
+    rec = {"silence": {"silence_min": 30, "tool_silence_min": 120, "steps": ["plan", "build"]},
+           **APPLIED}
+    assert protections.show_line(_on(rec)) == (
         "  protections: on when started (flows.protections): silence watchdog 30/120 min on "
-        "plan, build; infra_wait; one retry of a failed read-only step on plan")
+        "ACP steps plan, build; infra_wait; one retry of a failed read-only step on plan")
     assert protections.show_line({}) is None
     assert protections.show_line({"flow_protections_applied": APPLIED}) is None
     for bad in ("x", {"other": 1}, {"infra_wait": False}, {"read_only_retry": "plan"},
@@ -456,3 +459,48 @@ async def test_a_reviewed_flows_terminal_reviewer_is_not_listed_for_a_retry(repo
     runner = _runner(repo, _ok(repo), config=config)
     runner.protections = True
     assert runner._applied_protections()["read_only_retry"] == ["plan"]
+
+
+def test_a_native_step_is_not_listed_for_the_watchdog():
+    steps = [{"id": "a", "role": "r"}, {"id": "b", "role": "n"}]
+    out = protections.applied({}, steps, read_only_ids=set(), refused=False, acp_ids={"a"})
+    assert out["silence"]["steps"] == ["a"]
+    assert "silence" not in protections.applied({}, steps, read_only_ids=set(), refused=False,
+                                                acp_ids=set())
+
+
+def test_applied_without_the_infra_wait_default():
+    assert "infra_wait" not in protections.applied(
+        {}, [], read_only_ids=set(), refused=False, acp_ids=set(), infra_wait=False)
+
+
+def test_doctor_reports_an_invalid_protections_value():
+    from garuda.interfaces.onboarding import _global_settings_diagnostics
+    _write('flows:\n  protections: "yes"\n')
+    assert any("protections" in str(d) for d in _global_settings_diagnostics())
+
+
+def test_doctor_accepts_a_valid_protections_value():
+    from garuda.interfaces.onboarding import _global_settings_diagnostics
+    _write("flows:\n  protections: true\n")
+    assert not any("flows" in str(d) for d in _global_settings_diagnostics())
+
+
+async def test_a_dashboard_owned_flow_gets_no_infra_wait_default(repo):
+    import copy
+    runner = _runner(repo, _ok(repo))
+    runner.protections = True
+    assert runner._infra_wait_on() is True
+    runner.operation_binding = {"operation_id": "x"}
+    assert not runner._infra_wait_on()
+    assert "infra_wait" not in runner._applied_protections()
+    runner.flow = {**copy.deepcopy(runner.flow), "infra_wait": True}
+    assert runner._infra_wait_on() is True
+
+
+def test_infra_wait_message_without_a_waiting_process():
+    from garuda.flows import infra_wait
+    wait = {"n": 1, "delay_sec": 30, "waited_sec": 0, "resume_at": 0}
+    msg = infra_wait.message("f", wait, "R", waits=False)
+    assert "waits" not in msg and "R runs the step again" in msg
+    assert infra_wait.message("f", wait, "R", waits=True) == infra_wait.message("f", wait, "R")

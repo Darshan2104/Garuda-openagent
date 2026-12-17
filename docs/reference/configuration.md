@@ -230,8 +230,8 @@ may not be shorter than the flow's `silence_min`).
 | `flows.<name>` | mapping | none | `steps`, `description`, `limits`, `long_run`, `isolation`, `infra_wait` | One flow; a later layer's flow of the same name replaces it whole. |
 | `flows.<name>.description` | string | none | non-empty text | Shown in flow listings and on the dashboard. |
 | `flows.<name>.isolation` | string | `shared` | `shared`, `worktree` | `worktree` runs the flow in its own Git worktree from your checkout's `HEAD`. `garuda flow run NAME --isolation MODE` overrides it for one run; dashboard starts refuse `worktree` (`flow.isolation_unsupported`). Leaving the key out keeps the flow's definition digest. |
-| `flows.<name>.infra_wait` | boolean | `false` | `true`, `false` | `true` makes a step whose session failed on a network, provider or harness-crash error stop with the resumable `flow.infra_wait` instead of `flow.step_failed`; the `garuda flow run` or `garuda flow resume` process waits a bounded backoff (30 s, 2, 5, 10, then 15 min, at most 1 h in total) and runs the step again, without using its `retries`. Leaving the key out keeps today's behaviour and the flow's definition digest. See [Infrastructure failures](../workflows/recovery.md#infrastructure-failures-network-provider-harness-exit). |
-| `flows.<name>.limits` | mapping | none (no deadline and no silence watchdog) | at least one of `deadline_min`, `silence_min`, `tool_silence_min` | Default liveness limits for every step, in whole minutes. |
+| `flows.<name>.infra_wait` | boolean | `false` | `true`, `false` | `true` makes a step whose session failed on a network, provider or harness-crash error stop with the resumable `flow.infra_wait` instead of `flow.step_failed`; the `garuda flow run` or `garuda flow resume` process waits a bounded backoff (30 s, 2, 5, 10, then 15 min, at most 1 h in total) and runs the step again, without using its `retries`. Leaving the key out keeps today's behaviour (with [`flows.protections`](#flowsprotections-in-settingsyaml) on, it defaults to `true` for `garuda flow run`, its resume and the SDK, not for dashboard flows) and the flow's definition digest. See [Infrastructure failures](../workflows/recovery.md#infrastructure-failures-network-provider-harness-exit). |
+| `flows.<name>.limits` | mapping | none (no deadline and no silence watchdog; with [`flows.protections`](#flowsprotections-in-settingsyaml) on, a 30/120-minute silence watchdog on ACP steps) | at least one of `deadline_min`, `silence_min`, `tool_silence_min` | Default liveness limits for every step, in whole minutes. |
 | `flows.<name>.limits.deadline_min` | integer | none | 1 to 10080 (7 days) | A step's wall-clock budget; it stops with `flow.step_deadline`. A native step stops at its next turn boundary. |
 | `flows.<name>.limits.silence_min` | integer | none | 1 to 1440 | *ACP only.* How long the harness may send nothing while no tool call runs and no approval waits; it stops with `flow.step_silent`. |
 | `flows.<name>.limits.tool_silence_min` | integer | 120, or `silence_min` if that is longer, when `silence_min` is set | 1 to 1440, not shorter than `silence_min` | *ACP only.* The silence limit while a tool call is running. |
@@ -615,24 +615,6 @@ follow:
   `settings.yaml` is not read, and in a `garuda.yaml` it is refused with
   `config.conflict`.
 
-## flows.protections (in settings.yaml)
-
-`flows.protections` is the one user-level switch for Garuda's core flow
-protections. Off by default; read only from the global settings file
-(`~/.agent/settings.yaml`, or `GARUDA_GLOBAL_SETTINGS`), never from a project's
-`garuda.yaml`. A value that is not `true` or `false` is ignored (off) with a
-logged warning and does not affect `flows.branching`. The value a flow started
-with is recorded in the flow and a `garuda flow resume` uses that recorded
-value, not the current setting.
-
-```yaml
-# ~/.agent/settings.yaml
-flows:
-  protections: true
-```
-
-What it turns on: a silence watchdog, `infra_wait` and one retry of a failed read-only step ([Protections](../workflows/defining-flows.md#protections-flowsprotections)); a plain step whose turn the harness cut off at its token or request limit gets one continuation and is never counted as finished ([cut-off turns](../workflows/long-running-steps.md#cut-off-turns)); and a step that outputs a `patch` gets Garuda's own `change` measure on its receipt (and `patch_change` in its review packet, [Garuda's diff of a patch](../workflows/prompting.md#garudas-diff-of-a-patch)). `garuda run` parents and queued background runs never take the switch.
-
 ## flows.branching (in settings.yaml)
 
 Lets a flow step route on its result. It is off by default and is read only
@@ -653,9 +635,8 @@ flows:
 | `flows.branching` | `true` lets a flow step route on its result with `on_result` and `max_hops` ([Branch on a step result](../workflows/defining-flows.md#branch-on-a-step-result)). Default `false`: a flow that uses `on_result` or has a check step is refused before it starts with `flow.branching_disabled`. |
 | `flows.check_steps` | `true` lets a flow have a `check` step, a command Garuda runs whose exit status the flow routes on ([Check steps](../workflows/defining-flows.md#check-steps-run-a-command-and-branch-on-pass-or-fail)); it also needs `branching: true`. Default `false`: a flow with a check step is refused before it starts with `flow.check_steps_disabled`. |
 
-- `branching`, `check_steps`, [`protections`](#flowsprotections-in-settingsyaml) and
-  [`keep_awake`](#flowskeep_awake-in-settingsyaml)
-  are the keys read under `flows`; they can be set together. Any other key, or a
+- `branching`, `check_steps`, [`keep_awake`](#flowskeep_awake-in-settingsyaml) and
+  [`protections`](#flowsprotections-in-settingsyaml) are the keys read under `flows`; they can be set together. Any other key, or a
   value that is not `true` or `false`, is reported by `garuda doctor` as
   `settings.invalid`; a flow treats it as off (with a warning).
 - `garuda.yaml` still parses and checks `on_result` and `check` steps with the
@@ -678,7 +659,8 @@ flows:
 |---|---|
 | `flows.keep_awake` | `true` or `false` (default `false`). When `true`, a flow holds a sleep inhibitor: `caffeinate -i -w PID` on macOS, `systemd-inhibit` on Linux. When the tool is missing, Garuda prints one info line and the flow runs normally. |
 
-- `keep_awake`, [`branching` and `check_steps`](#flowsbranching-in-settingsyaml)
+- `keep_awake`, [`protections`](#flowsprotections-in-settingsyaml) and
+  [`branching` and `check_steps`](#flowsbranching-in-settingsyaml)
   are the keys read under `flows`; they can be set together. Each feature checks
   only its own value, so setting them together never makes any of them invalid.
   A key no feature reads, or a value that is not `true`/`false`, is reported by
@@ -691,6 +673,34 @@ flows:
   (both informational).
 - What holds the inhibitor and when it is released:
   [Keep the machine awake](../workflows/run-watch-resume.md#keep-the-machine-awake).
+
+
+## flows.protections (in settings.yaml)
+
+One switch for several flow protections. It is off by default and is read only
+from the global settings file (`~/.agent/settings.yaml`, or
+`GARUDA_GLOBAL_SETTINGS`); a project file cannot turn it on.
+
+```yaml
+# ~/.agent/settings.yaml
+flows:
+  protections: true
+```
+
+| Key | Meaning |
+|---|---|
+| `flows.protections` | `true` or `false` (default `false`). A new flow gets a 30/120-minute silence watchdog on ACP steps, `infra_wait` where a process waits, and one automatic retry of a failed read-only step. The value is recorded per flow and a resume keeps it. An explicit key in the flow always wins. |
+
+See [Protections](../workflows/defining-flows.md#protections-flowsprotections)
+for what each launch gets. An invalid value is reported by `garuda doctor`; a
+flow treats it as off.
+
+The switch also covers two step results (#1205): a plain step whose turn the harness
+cut off at its token or request limit gets one continuation and is never counted as
+finished ([cut-off turns](../workflows/long-running-steps.md#cut-off-turns)), and a
+step that outputs a `patch` gets Garuda's own `change` measure on its receipt and
+`patch_change` in its review packet
+([Garuda's diff of a patch](../workflows/prompting.md#garudas-diff-of-a-patch)).
 
 ## harnesses.managed_versions (in settings.yaml)
 

@@ -10,7 +10,8 @@ true`` in the global ``settings.yaml`` (:func:`garuda.config.agent_home.global_s
 - A resume uses the recorded value and never reads the live settings file, so flipping
   the switch between a stop and a resume changes nothing for that flow.
 - An explicit key in a flow always wins over a default the switch adds: the 30/120-minute
-  silence watchdog (:func:`default_limits`) and ``infra_wait`` (:func:`infra_wait_on`).
+  silence watchdog (:func:`default_limits`, enforced on ACP steps only) and ``infra_wait``
+  (:func:`infra_wait_on`, defaulted only where a process waits: not a dashboard-owned flow).
 - One automatic retry of a failed read-only plain step (:func:`default_retries`); a step
   that may edit is never retried automatically, and a mode that refuses retries gets none.
 - What the switch added is recorded under :data:`APPLIED_KEY` (:func:`applied`) and shown
@@ -39,7 +40,8 @@ _ID = re.compile(r"[A-Za-z0-9_.-]{1,64}\Z")
 _MAX_IDS = 50
 
 
-def _parse(raw) -> bool:
+def parse_settings(raw) -> bool:
+    """Validate the ``flows`` entry's ``protections`` key; raises ValueError when invalid."""
     from garuda.config.agent_home import FLOWS_SETTING_KEYS
 
     if raw is None:
@@ -61,7 +63,7 @@ def enabled() -> bool:
     from garuda.flows import branching
 
     try:
-        return _parse(branching._read_raw())
+        return parse_settings(branching._read_raw())
     except Exception as exc:  # noqa: BLE001 - an invalid setting is off, never a crash
         logger.warning("flows: ignored an invalid flows.protections setting: %s", str(exc)[:200])
         return False
@@ -120,15 +122,18 @@ def default_retries(step: dict, *, on: bool, read_only: bool, refused: bool) -> 
     return 0
 
 
-def applied(flow: dict, steps: list, *, read_only_ids, refused: bool) -> dict:
-    """What the switch (on) added to this flow; only non-empty entries. Reads only."""
+def applied(flow: dict, steps: list, *, read_only_ids, refused: bool, acp_ids,
+            infra_wait: bool = True) -> dict:
+    """What the switch (on) added to this flow; only non-empty entries. Reads only.
+
+    ``acp_ids`` are the role steps whose plan is ACP (the only steps the silence watchdog
+    covers); ``infra_wait`` says whether the infra-wait default applies to this launch."""
     out: dict = {}
-    silent = [s["id"] for s in steps
-              if "check" not in s and "signoff" not in s and default_limits(flow, s, True)]
+    silent = [s["id"] for s in steps if s["id"] in acp_ids and default_limits(flow, s, True)]
     if silent:
         out["silence"] = {"silence_min": SILENCE_MIN, "tool_silence_min": TOOL_SILENCE_MIN,
                           "steps": silent}
-    if "infra_wait" not in flow:
+    if infra_wait and "infra_wait" not in flow:
         out["infra_wait"] = True
     retry = [s["id"] for s in steps
              if s["id"] in read_only_ids and "retries" not in s
@@ -160,7 +165,7 @@ def show_line(meta) -> str | None:
                 or sil["tool_silence_min"] != TOOL_SILENCE_MIN
                 or type(sil["tool_silence_min"]) is not int or _ids(sil["steps"]) is None):
             return None
-        parts.append(f"silence watchdog {SILENCE_MIN}/{TOOL_SILENCE_MIN} min on "
+        parts.append(f"silence watchdog {SILENCE_MIN}/{TOOL_SILENCE_MIN} min on ACP steps "
                      + ", ".join(sil["steps"]))
     if "infra_wait" in rec:
         if rec["infra_wait"] is not True:
