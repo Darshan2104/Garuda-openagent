@@ -1740,10 +1740,21 @@ class FlowRunner:
         plain = [s for i, s in enumerate(self.steps) if s.get("role") and not any(
             k in s for k in ("parallel", "signoff", "delegate", "review", "check"))
             and not (reviewed and i == len(self.steps) - 1)]
+        def acp(s) -> bool:
+            if not s.get("role") or any(k in s for k in ("parallel", "delegate", "check", "signoff")):
+                return False
+            try:
+                plan = self._role_plan(s["role"], step=s["id"])
+            except Exception:  # noqa: BLE001 - unresolved: not listed
+                return False
+            return plan is not None and plan.kind == "acp"
+
         return protections.applied(
             self.flow, self.steps,
             read_only_ids={s["id"] for s in plain if self._read_only(s, s["role"])},
-            refused=self._retries_refused())
+            refused=self._retries_refused(),
+            acp_ids={s["id"] for s in self.steps if acp(s)},
+            infra_wait=self.operation_binding is None)
 
     def _prompt(self, step: dict, role: str, inputs, *, read_only: bool | None = None,
                 extra=None, attached=None, sizes: list | None = None) -> str:
@@ -1836,7 +1847,9 @@ class FlowRunner:
 
     def _infra_wait_on(self) -> bool:
         """Whether the infra wait applies: the flow's own key, else this run's switch value."""
-        return protections.infra_wait_on(self.flow, self.protections)
+        # The default only where a process waits: a dashboard-owned flow has none.
+        return protections.infra_wait_on(
+            self.flow, self.protections and self.operation_binding is None)
 
     def _infra_stop(self, step_id: str, failed: str, cause: dict | None) -> FlowStopped | None:
         """``flow.infra_wait`` for a step whose session failed on an infrastructure error,
@@ -1850,7 +1863,8 @@ class FlowRunner:
         except (OSError, ValueError):
             return None  # unclear: keep today's stop
         wait = infra_wait.plan(rows, step_id)
-        stop = FlowStopped(INFRA_WAIT_STOP, infra_wait.message(failed, wait, self._resume_hint()),
+        stop = FlowStopped(INFRA_WAIT_STOP, infra_wait.message(failed, wait, self._resume_hint(),
+                                               waits=self.operation_binding is None),
                            step=step_id, cause=cause)
         stop.wait = wait
         return stop

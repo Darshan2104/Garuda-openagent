@@ -758,10 +758,15 @@ An explicit key always wins, `retries: 0` included. A step that may edit is neve
 retried automatically, and neither is a step with `on_result`; only an explicit
 `retries` retries it.
 
-`garuda flow run` (and its resume), the SDK and dashboard flow starts take the
-switch. A checked flow (`--check`, or a checked dashboard start) and a flow under
-quota recovery get the watchdog and `infra_wait` but no automatic retry.
-`garuda run` parents (CLI or dashboard) and queued background runs get nothing.
+`garuda flow run` and its resume (checked or not) and the SDK get the watchdog
+and `infra_wait`. Dashboard flow starts get the watchdog and, when unchecked, the
+read-only retry, but not the `infra_wait` default, because no process waits for
+them; their Resume runs the step again. A checked flow and a flow under quota
+recovery get no automatic retry. `garuda run` parents (CLI or dashboard) and
+queued background runs get nothing. The watchdog applies to ACP steps only; a
+native step is not covered by it. The automatic retry covers every stop that
+`retries` retries, so a read-only step cut off at the output limit is also retried
+once that stop is retryable (intended).
 A flow keeps the value it started with: a resume does not read the setting again.
 `garuda flow show` prints `protections: on when started` and what came from it
 (`--json` adds a `protections` object).

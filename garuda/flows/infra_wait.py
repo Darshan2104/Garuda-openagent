@@ -100,7 +100,7 @@ def plan(rows: list[dict], step: str, *, now: float | None = None) -> dict:
     return {"n": n, "delay_sec": delay, "waited_sec": waited, "resume_at": now + delay}
 
 
-def message(failed: str, wait: dict, resume: str) -> str:
+def message(failed: str, wait: dict, resume: str, *, waits: bool = True) -> str:
     """The stop's message: what failed, why it reads as infrastructure, and what happens."""
     head = (f"{failed}; this looks like an infrastructure failure (network, provider or "
             "harness exit), not the task")
@@ -108,6 +108,10 @@ def message(failed: str, wait: dict, resume: str) -> str:
         return (f"{head}; it failed {wait['n']} times in a row and the {MAX_WAIT_SEC}s wait "
                 f"budget is used ({wait['waited_sec']}s waited), so Garuda stopped waiting; "
                 f"{resume} runs the step again")
+    if not waits:
+        return (f"{head}; no process is waiting for it; {resume} runs the step again (after "
+                f"the suggested {wait['delay_sec']}s, wait {wait['n']}, "
+                f"{wait['waited_sec'] + wait['delay_sec']}s of {MAX_WAIT_SEC}s)")
     return (f"{head}; the process that ran it waits {wait['delay_sec']}s and runs the step "
             f"again (wait {wait['n']}, {wait['waited_sec'] + wait['delay_sec']}s of "
             f"{MAX_WAIT_SEC}s); if that process stops, {resume} runs it")
