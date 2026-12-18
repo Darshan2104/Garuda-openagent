@@ -2309,6 +2309,22 @@ def _flow_verification_lines(store, flow_session: str, meta: dict) -> list[str]:
     return lines
 
 
+def _recorded_interruption(store, announced: list[str]) -> dict | None:
+    """The ``flow.interrupted`` or ``flow.quarantined`` stop an interrupted unchecked
+    run recorded (#1218), or None."""
+    from garuda.runtime.strict_store import StorageError
+
+    if not announced:
+        return None
+    try:
+        stop = store.load_meta(announced[-1]).get("flow_stop")
+    except (OSError, ValueError, KeyError, StorageError):
+        return None
+    if isinstance(stop, dict) and stop.get("code") in ("flow.interrupted", "flow.quarantined"):
+        return stop
+    return None
+
+
 async def _terminable(start, terminated: list[bool]):
     """Run a flow coroutine so SIGTERM cancels it like Ctrl-C does (#760).
 
@@ -2686,18 +2702,22 @@ def run_flow(args) -> int:
         # SIGTERM reached a point with no settled stop: the engine recorded the
         # flow `interrupted` and released what it proved closed (#760). An
         # unchecked run that settled its interrupted attempt (#1218) says how.
-        stop = None
-        if announced:
-            try:
-                stop = store.load_meta(announced[-1]).get("flow_stop")
-            except (OSError, ValueError, KeyError, StorageError):
-                stop = None
-        if isinstance(stop, dict) and stop.get("code") in ("flow.interrupted", "flow.quarantined"):
+        stop = _recorded_interruption(store, announced)
+        if stop is not None:
             print(f"Error: {stop['code']}: {stop.get('message')}", file=sys.stderr)
         else:
             print("Error: flow.interrupted: the flow was terminated before its step settled; "
                   "`garuda flow show` says what was kept", file=sys.stderr)
         return 143
+    except KeyboardInterrupt:
+        # Ctrl-C: asyncio.run cancelled the flow as SIGTERM does, then re-raises
+        # KeyboardInterrupt. A settled interruption (#1218) is printed like SIGTERM's;
+        # anything else ends as it always did.
+        stop = _recorded_interruption(store, announced)
+        if stop is None:
+            raise
+        print(f"Error: {stop['code']}: {stop.get('message')}", file=sys.stderr)
+        return 130
     except (GarudaConfigError, LeaseError, engine.FlowStopped, OSError, ValueError,
             KeyError) as exc:
         print(f"Error: {exc}", file=sys.stderr)

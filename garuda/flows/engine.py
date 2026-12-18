@@ -2825,7 +2825,11 @@ class FlowRunner:
                 # resume quarantines.
                 try:
                     stop = await self._settle_interruption(lineage)
-                except (Exception, asyncio.CancelledError):
+                except (Exception, asyncio.CancelledError) as settle_exc:
+                    logging.getLogger(__name__).warning(
+                        "flow %s: the interrupted attempt could not be settled (%s: %s); "
+                        "a resume quarantines it", self.flow_session,
+                        type(settle_exc).__name__, settle_exc)
                     stop = None
                 if stop is not None:
                     updates["flow_state"] = ("stopped" if stop["code"] == INTERRUPTED_STOP
@@ -2850,7 +2854,10 @@ class FlowRunner:
         with an intent and no receipt gets one receipt: ``stopped`` with
         ``flow.interrupted`` when :func:`garuda.flows.interruption.prove` shows no
         process the run started still lives (``flow resume`` runs it again),
-        else ``quarantined`` with why (never replayed).
+        else ``quarantined`` with why (never replayed). A delegate edit attempt
+        that began applying its workers' changes is never proved
+        (:func:`garuda.flows.interruption.attempt_proof`). A quarantined receipt
+        gets no worktree checkpoint: a survivor may still be writing.
         """
         from garuda.flows import interruption, launches, long_step
 
@@ -2866,15 +2873,17 @@ class FlowRunner:
             step = next((s for s in self.steps if s.get("id") == step_id), None) or {}
             launched = await _settled_sync(launches.read, self.dir, step_id, attempt)
             session_id = launched.get("session_id") if isinstance(launched, dict) else None
+            here = await _settled_sync(interruption.attempt_proof, proof, self.dir, step_id,
+                                       attempt)
             progress = self.dir / "progress" / f"{step_id}-{attempt}.jsonl"
             receipt = {
                 "index": intent.get("index"), "step": step_id, "role": step.get("role"),
                 "attempt": attempt, "session_id": session_id, "success": False,
                 "inputs": [], "outputs": [], "recorded_at": _now(), "role_plan": None,
-                "interruption": proof,
+                "interruption": here,
                 **({"progress": f"progress/{progress.name}"} if progress.is_file() else {}),
                 **long_step.recovered_fields(progress)}
-            if proof.get("proved") is True:
+            if here.get("proved") is True:
                 code = INTERRUPTED_STOP
                 message = (
                     f"step {step_id} (attempt {attempt}) was interrupted (SIGTERM or Ctrl-C); "
@@ -2885,17 +2894,17 @@ class FlowRunner:
                                stop=_stop_record(FlowStopped(code, message, step=step_id)))
             else:
                 code = "flow.quarantined"
-                survivors = proof.get("survivors") or []
+                survivors = here.get("survivors") or []
                 stop_them = (f"; stop process(es) {', '.join(str(pid) for pid in survivors)}"
                              if survivors else "")
                 message = (
                     f"step {step_id} (attempt {attempt}) was interrupted (SIGTERM or Ctrl-C) and "
                     "Garuda cannot prove every process it started has exited: "
-                    f"{proof.get('why')}. It is never replayed. Next: make sure nothing from it "
+                    f"{here.get('why')}. It is never replayed. Next: make sure nothing from it "
                     f"still runs{stop_them}, inspect the workspace (`git status`), then start a "
                     f"new flow: `garuda flow run {self.name}`")
                 receipt.update(status="quarantined", reason=message)
-            await self._record_step_receipt(receipt)
+            await self._record_step_receipt(receipt, checkpoint=code == INTERRUPTED_STOP)
             if code == INTERRUPTED_STOP and session_id:
                 await _settled_sync(_settle_interrupted_step, self.store, session_id)
             if first is None:
@@ -4158,13 +4167,14 @@ class FlowRunner:
 
         return str(live_status.path(self.dir, step["id"], attempt).resolve())
 
-    async def _record_step_receipt(self, receipt: dict) -> None:
+    async def _record_step_receipt(self, receipt: dict, *, checkpoint: bool = True) -> None:
         step, attempt = receipt["step"], receipt["attempt"]
         await _settled_sync(_write_once, self.dir / "receipts" / _receipt_name(step, attempt), receipt)
         await _settled_sync(_append, self.dir / JOURNAL,
                             {"event": "receipt", "step": step, "attempt": attempt, "at": _now()})
         await self._touch()
-        await self._checkpoint(step, attempt, receipt.get("status"))
+        if checkpoint:
+            await self._checkpoint(step, attempt, receipt.get("status"))
 
     async def _checkpoint(self, step: str, attempt: int, status) -> None:
         """Checkpoint a worktree flow's workspace once an attempt's receipt is durable.

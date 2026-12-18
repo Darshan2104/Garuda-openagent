@@ -56,22 +56,31 @@ closes the harness, then looks for any live process that still carries the
 token (`/proc` on Linux, one `ps -E` snapshot on macOS):
 
 - **None found**, and the step ran a host harness: the attempt is recorded
-  `stopped` with `flow.interrupted` and the proof, the command exits 143 on
-  SIGTERM, and `garuda flow resume FLOW_ID` runs the step again as a new
-  attempt.
+  `stopped` with `flow.interrupted` and the proof, the command prints that
+  stop and exits 143 on SIGTERM or 130 on Ctrl-C, and `garuda flow resume
+  FLOW_ID` runs the step again as a new attempt.
 - **Otherwise** (a process still carries the token, the scan was inconclusive,
-  or the step ran in Docker or was a native step): the attempt is
+  the step ran in Docker or was a native step, or a parallel editing step had
+  started writing the workers' changes): the attempt is
   **quarantined** with `flow.quarantined`, and the reason says what is
   uncertain. Garuda never runs it again, and `flow resume` refuses with the
   same reason. Make sure nothing from the step still runs (the reason names any
   process left), inspect the workspace (`git status`), then start a new flow.
+  In a [worktree flow](defining-flows.md#isolation-shared-or-worktree) the quarantined attempt gets
+  no checkpoint, because a process may still be writing, and `garuda sessions
+  merge` refuses the flow (`integration.flow_unsettled`).
 
 A step that was launched and never settled (a SIGKILL, a crash, a second
 signal, or a run with [scheduled quota recovery](#automatic-quota-recovery)
 turned on, which skips the scan) is quarantined the same way when you resume.
-The scan cannot see a child process that cleared its whole environment. A
-checked flow (`--check`) proves more, and makes every interruption resumable,
-including read-only steps in Docker.
+The scan sees only processes that inherited the token. It cannot see a child
+process that cleared its whole environment, or work a step handed to another
+long-lived service: a process started through an already running tmux server
+(`tmux new -d`), the Docker daemon (`docker run -d`), systemd (`systemd-run
+--user`) or launchd (`launchctl`, `open` on macOS) is that service's child, not
+the harness's, so it is outside the proof and may still run after a
+`flow.interrupted` stop. A checked flow (`--check`) proves more, and makes every
+interruption resumable, including read-only steps in Docker.
 
 - An interruption between two steps leaves no such step; resume continues.
 - A harness that refused to start (for example `role.start_failed` from a

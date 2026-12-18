@@ -1,6 +1,8 @@
 """An unchecked flow stopped by SIGTERM or Ctrl-C mid-step ends recorded (#1218)."""
 
 import asyncio
+import json
+import logging
 import os
 import subprocess
 import sys
@@ -40,7 +42,7 @@ def acp(tmp_path, monkeypatch):
     return lambda profile: _install_shim(tmp_path / "bin", profile=profile)
 
 
-async def _cancel_mid_turn(runner):
+async def _cancel_mid_turn(runner, before_cancel=None):
     """Start the flow, cancel it once its harness runs; the harness pids it recorded."""
     task = asyncio.ensure_future(runner.run())
     store = SessionStore()
@@ -51,6 +53,8 @@ async def _cancel_mid_turn(runner):
             break
         await asyncio.sleep(0.05)
     assert children, "the harness never started"
+    if before_cancel is not None:
+        before_cancel(runner)
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task
@@ -67,17 +71,20 @@ async def test_a_proved_interruption_is_a_stopped_attempt_that_resumes(repo, acp
 
     if sys.platform != "linux":  # the ps scan sees the whole host: keep it deterministic
         monkeypatch.setattr(ownership, "token_scan", lambda token, identity: ([], None))
+    checkpoints = _record_checkpoints(monkeypatch)
     runner = _runner(repo, launch_step, flow="one", config=ONE)
 
     children = await _cancel_mid_turn(runner)
 
     assert children and all(_pid_gone(c["pid"]) for c in children)
+    assert checkpoints == [("work", 1, "stopped")]
     assert LeaseStore().holders_of(repo) == []
     [receipt] = engine.receipts(runner.store, runner.flow_session)
     assert receipt["status"] == "stopped" and receipt["attempt"] == 1
     assert receipt["stop"]["code"] == "flow.interrupted"
     assert receipt["interruption"]["proved"] is True
     assert receipt["interruption"]["backend"] == "lineage-scan"
+    assert receipt["interruption"]["proved_facts"][0].startswith("each harness's process group")
     assert len(_events(runner, "intent")) == 1 and len(_events(runner, "receipt")) == 1
     meta = runner.store.load_meta(runner.flow_session)
     assert meta["flow_state"] == "stopped"
@@ -110,14 +117,26 @@ def test_the_harness_environment_carries_the_run_token(monkeypatch):
         assert child_environment()[ownership.LINEAGE_ENV] == lineage.token
 
 
-async def _quarantined(repo, monkeypatch, scan, config=ONE):
+def _record_checkpoints(monkeypatch):
+    seen = []
+
+    async def checkpoint(self, step, attempt, status):
+        seen.append((step, attempt, status))
+
+    monkeypatch.setattr(engine.FlowRunner, "_checkpoint", checkpoint)
+    return seen
+
+
+async def _quarantined(repo, monkeypatch, scan, config=ONE, before_cancel=None):
     from garuda.flows.launch import launch_step
 
     monkeypatch.setattr(ownership, "token_scan", scan)
+    checkpoints = _record_checkpoints(monkeypatch)
     runner = _runner(repo, launch_step, flow="one", config=config)
-    await _cancel_mid_turn(runner)
+    await _cancel_mid_turn(runner, before_cancel)
     [receipt] = engine.receipts(runner.store, runner.flow_session)
     assert receipt["status"] == "quarantined"
+    assert checkpoints == []  # survivors may still write: no worktree checkpoint
     assert receipt["interruption"]["proved"] is False
     assert "git status" in receipt["reason"] and "garuda flow run one" in receipt["reason"]
     meta = runner.store.load_meta(runner.flow_session)
@@ -159,6 +178,49 @@ async def test_a_docker_confined_step_is_never_proved(repo, acp, monkeypatch, fa
                                  config=config)
     assert "Docker container" in receipt["reason"]
     assert scans == []
+
+
+def _combine_record(status):
+    def write(runner):
+        from garuda.flows.delegate import progress_path
+
+        path = progress_path(runner.dir, "work", 1)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a") as handle:
+            for row in ({"event": "start", "attempt": 1},
+                        {"event": "combine", "status": status, "attempt": 1}):
+                handle.write(json.dumps(row) + "\n")
+    return write
+
+
+@pytest.mark.parametrize("status", ["applying", "applied"])
+async def test_a_delegate_edit_that_began_combining_is_never_proved(repo, acp, monkeypatch,
+                                                                     status):
+    """A clean scan does not prove an edit Garuda's own process was writing (#1227 review)."""
+    receipt = await _quarantined(repo, monkeypatch, lambda token, identity: ([], None),
+                                 before_cancel=_combine_record(status))
+    assert f"combine: {status}" in receipt["reason"]
+    assert "garuda flow resume" not in receipt["reason"]
+    assert receipt["interruption"]["survivors"] == []
+
+
+async def test_a_settle_failure_is_logged_and_leaves_the_attempt_for_resume(repo, acp,
+                                                                             monkeypatch, caplog):
+    from garuda.flows.launch import launch_step
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("scan exploded")
+
+    monkeypatch.setattr(interruption, "prove", broken)
+    runner = _runner(repo, launch_step, flow="one", config=ONE)
+    with caplog.at_level(logging.WARNING, logger="garuda.flows.engine"):
+        await _cancel_mid_turn(runner)
+    assert any("could not be settled" in r.getMessage() and "scan exploded" in r.getMessage()
+               for r in caplog.records)
+    assert engine.receipts(runner.store, runner.flow_session) == []
+    meta = runner.store.load_meta(runner.flow_session)
+    assert meta["flow_state"] == "interrupted" and "flow_stop" not in meta
+    assert engine.unsettled_attempts(runner.store, runner.flow_session) == [("work", 1)]
 
 
 async def test_a_custom_launcher_keeps_todays_records(repo, acp):
@@ -224,7 +286,28 @@ def test_an_attempt_with_no_recorded_launch_is_proved_by_a_clean_scan():
                                scan=lambda token, identity: seen.append((token, identity))
                                or ([], None))
     assert proof["proved"] is True and proof["launches"] == 0
+    assert proof["proved_facts"][0] == "no harness was launched"
+    assert not any("process group" in fact for fact in proof["proved_facts"])
     assert seen and seen[0][0] == "t" * 24 and seen[0][1]
+
+
+def test_attempt_proof_reads_the_last_combine_record(tmp_path):
+    from garuda.flows.delegate import progress_path
+
+    proved = {"version": 1, "proved": True, "backend": "lineage-scan"}
+    assert interruption.attempt_proof(proved, tmp_path, "work", 1) is proved  # no progress
+    path = progress_path(tmp_path, "work", 1)
+    path.parent.mkdir(parents=True)
+    rows = [{"event": "combine", "status": "applying"}, {"event": "combine", "status": "refused"}]
+    path.write_text("".join(json.dumps(r) + "\n" for r in rows))
+    assert interruption.attempt_proof(proved, tmp_path, "work", 1) is proved  # nothing applied
+    path.write_text(json.dumps({"event": "combine", "status": "applied"}) + "\n")
+    here = interruption.attempt_proof(proved, tmp_path, "work", 1)
+    assert here["proved"] is False and "combine: applied" in here["why"]
+    assert interruption.attempt_proof(proved, tmp_path, "work", 2) is proved  # another attempt
+    survivors = {"version": 1, "proved": False, "why": "live process(es) 9", "survivors": [9]}
+    here = interruption.attempt_proof(survivors, tmp_path, "work", 1)
+    assert here["survivors"] == [9] and here["why"].endswith("; live process(es) 9")
 
 
 def test_launch_scope_records_before_start_and_first_reason_wins():
@@ -265,12 +348,29 @@ def test_token_scan_finds_a_detached_carrier_until_it_is_reaped():
     assert ownership.token_scan(token, identity) == ([], None)
 
 
+def test_token_scan_reasons_leave_the_next_step_to_the_caller(monkeypatch):
+    """The flow's quarantine names its own next step, not `runtime recover`'s (#1227 review)."""
+    from garuda.runtime import recovery
+
+    monkeypatch.setattr(recovery, "_use_proc", lambda: False)
+    monkeypatch.setattr(ownership, "_ps_snapshot", lambda: (None, "no system ps"))
+    identity = "ps:Sat Dec  5 10:00:00 2026 py"
+    assert ownership.token_scan("t" * 24, identity) == (None, "no system ps")
+    survivors, why = ownership.descendant_scan({"pid": 4321, "identity": identity, "pgid": 4321})
+    assert survivors is None and why == f"no system ps; {ownership._NEXT}"
+    for bad in ("ps:garbage py", "nothing"):
+        survivors, why = ownership.token_scan("t" * 24, bad)
+        assert survivors is None and "garuda runtime recover" not in why
+
+
 # -- the CLI line ------------------------------------------------------------------------------
 
 
+@pytest.mark.parametrize("ctrl_c", [False, True])
 @pytest.mark.parametrize("stop", ["flow.interrupted", "flow.quarantined", None])
-def test_the_cli_prints_the_recorded_interruption(repo, monkeypatch, capsys, stop):
-    """`flow run` cancelled by SIGTERM prints the stop the engine recorded, else the old line."""
+def test_the_cli_prints_the_recorded_interruption(repo, monkeypatch, capsys, stop, ctrl_c):
+    """`flow run` cancelled by SIGTERM or Ctrl-C prints the stop the engine recorded; else
+    SIGTERM prints the old line and Ctrl-C ends as it always did."""
     import uuid
 
     from garuda.config import garuda_yaml as gy
@@ -288,12 +388,20 @@ def test_the_cli_prints_the_recorded_interruption(repo, monkeypatch, capsys, sto
             self.store.update_meta(flow_id, {"flow_stop": {
                 "code": stop, "step": "work", "message": "the recorded reason"}})
         self.on_started(flow_id)
-        raise asyncio.CancelledError
+        # asyncio.run re-raises KeyboardInterrupt after the first Ctrl-C cancelled the flow.
+        raise KeyboardInterrupt if ctrl_c else asyncio.CancelledError
 
     monkeypatch.setattr(FlowExecutionService, "run", cancelled)
-    code, out = _main(monkeypatch, capsys, "flow", "run", "one", "-t", "t",
-                      "--workspace", str(repo))
-    assert code == 143
+    argv = ("flow", "run", "one", "-t", "t", "--workspace", str(repo))
+    if ctrl_c and not stop:
+        from garuda.interfaces.main import main
+
+        monkeypatch.setattr(sys, "argv", ["garuda", *argv])
+        with pytest.raises(KeyboardInterrupt):
+            main()
+        return
+    code, out = _main(monkeypatch, capsys, *argv)
+    assert code == (130 if ctrl_c else 143)
     if stop:
         assert f"Error: {stop}: the recorded reason" in out
     else:

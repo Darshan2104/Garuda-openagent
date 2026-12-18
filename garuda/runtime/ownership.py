@@ -150,8 +150,13 @@ _EXITED_STATES = frozenset({"Z", "X", "x"})
 #: Every refusal of the descendant scan names what to do next (#1157).
 _NEXT = ("stop any process left from that run yourself, then run "
          "`garuda runtime recover` again; don't delete lease or capacity records by hand")
-_NO_SCAN = ("its owner has no recorded start identity this host can scan for "
-            f"(a /proc identity on Linux, a ps identity elsewhere); {_NEXT}")
+_NO_SCAN_WHY = ("its owner has no recorded start identity this host can scan for "
+                "(a /proc identity on Linux, a ps identity elsewhere)")
+_NO_SCAN = f"{_NO_SCAN_WHY}; {_NEXT}"
+
+
+def _then(why: str, next_step: str | None) -> str:
+    return f"{why}; {next_step}" if next_step else why
 
 
 def surviving_descendants(owner: dict) -> list[int] | None:
@@ -177,8 +182,8 @@ def surviving_descendants(owner: dict) -> list[int] | None:
 
 def descendant_scan(owner: dict) -> tuple[list[int] | None, str | None]:
     """:func:`surviving_descendants` plus, when it is ``None``, the reason."""
-    return token_scan(lineage_token(owner.get("pid"), owner.get("identity")),
-                      owner.get("identity"))
+    return _scan(lineage_token(owner.get("pid"), owner.get("identity")),
+                 owner.get("identity"), _NEXT)
 
 
 def token_scan(token: str, identity: str) -> tuple[list[int] | None, str | None]:
@@ -187,22 +192,29 @@ def token_scan(token: str, identity: str) -> tuple[list[int] | None, str | None]
     ``identity`` is a start identity (``linux:`` or ``ps:``) that floors the
     "started before" rule for a process whose environment is unreadable. A
     flow run scans its own lineage token with Garuda's own identity (#1218);
-    :func:`descendant_scan` scans a dead owner's.
+    :func:`descendant_scan` scans a dead owner's. A reason names no next step:
+    the caller says what to do (:func:`descendant_scan` adds ``garuda runtime
+    recover``'s).
     """
+    return _scan(token, identity, None)
+
+
+def _scan(token, identity, next_step: str | None) -> tuple[list[int] | None, str | None]:
+    """:func:`token_scan`, with ``next_step`` appended to the reasons that name one."""
     from garuda.runtime.recovery import _linux_stat, _use_proc
 
     if token is not None and identity.startswith("ps:") and not _use_proc():
-        return _ps_descendant_scan(identity, token)
+        return _ps_descendant_scan(identity, token, next_step)
     if (token is None or not os.path.isfile("/proc/self/environ")
             or not identity.startswith("linux:") or identity.count(":") != 2):
-        return None, _NO_SCAN
+        return None, _then(_NO_SCAN_WHY, next_step)
     _, boot_id, start = identity.split(":")
     try:
         owner_start = int(start)
         with open("/proc/sys/kernel/random/boot_id") as handle:
             current_boot = handle.read().strip()
     except (OSError, ValueError):
-        return None, _NO_SCAN
+        return None, _then(_NO_SCAN_WHY, next_step)
     if boot_id and current_boot and boot_id != current_boot:
         return [], None  # nothing started before this boot is still running
     uid = os.getuid()
@@ -359,7 +371,8 @@ def _ps_snapshot() -> tuple[list[tuple[int, int, int, str, int, str]] | None, st
     return rows, None
 
 
-def _ps_descendant_scan(identity: str, token: str) -> tuple[list[int] | None, str | None]:
+def _ps_descendant_scan(identity: str, token: str,
+                        next_step: str | None = _NEXT) -> tuple[list[int] | None, str | None]:
     """:func:`descendant_scan` from one ``ps`` snapshot, on a host without ``/proc`` (#1157).
 
     Mirrors the ``/proc`` scan: same-user processes only, exited (zombie)
@@ -371,10 +384,10 @@ def _ps_descendant_scan(identity: str, token: str) -> tuple[list[int] | None, st
     """
     owner_start = _ps_start(identity[len("ps:"):].split()[:5])
     if owner_start is None:
-        return None, f"its owner's recorded start time cannot be read; {_NEXT}"
+        return None, _then("its owner's recorded start time cannot be read", next_step)
     rows, why = _ps_snapshot()
     if rows is None:
-        return None, f"{why}; {_NEXT}"
+        return None, _then(why, next_step)
     table = {pid: (ppid, start) for pid, ppid, _uid, _stat, start, _command in rows}
 
     def older(pid: int) -> bool:
@@ -397,8 +410,8 @@ def _ps_descendant_scan(identity: str, token: str) -> tuple[list[int] | None, st
         if not text or (text.startswith("(") and text.endswith(")")):
             if older(pid):
                 continue
-            return None, (f"live process {pid} has an unreadable environment and cannot be "
-                          f"ruled out as a descendant; {_NEXT}")
+            return None, _then(f"live process {pid} has an unreadable environment and "
+                               "cannot be ruled out as a descendant", next_step)
         at = text.find(needle)
         if at >= 0 and token in text[at + len(needle):].split():
             found.append(pid)
