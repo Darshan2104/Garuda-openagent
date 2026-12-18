@@ -460,7 +460,7 @@ class _Delegate:
         self.settings = dict(step["delegate"])
         self.lead_plan, self.worker_plan, self.citer_plan = plans
         self.max_turns = self.settings["max_rounds"] + 1
-        self.limits = step_limits(runner.flow, step)
+        self.limits = step_limits(runner.flow, step, protections=runner.protections)
         self.progress = progress_path(runner.dir, step["id"], attempt)
         self.scratch_root = runner.dir / "delegate" / f"{step['id']}-{attempt}"
         ceiling = (self.worker_plan.harness or {}).get("max_parallel")
@@ -1060,7 +1060,7 @@ class _Delegate:
                 reason = "no harness capacity became free"
             else:
                 reason = "its session failed"
-                infra = (infra_wait.enabled(self.runner.flow)
+                infra = (self.runner._infra_wait_on()
                          and infra_wait.transient_cause(cause))
         elif wrote:
             reason = "it wrote to its scratch directory, so its notes are withheld"

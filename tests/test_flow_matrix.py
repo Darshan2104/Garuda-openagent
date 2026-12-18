@@ -104,8 +104,9 @@ def test_every_packaged_flow_is_in_the_matrix_or_has_a_typed_reason():
         assert reason.startswith(("config.", "flow.", "role.", "harness.")), (flow, reason)
 
 
-@pytest.mark.xfail(strict=True, reason="#1203: rule 1: a silent harness with no silence limit "
-                   "or deadline is never stopped, so the run never ends")
+@pytest.mark.xfail(strict=True, reason="#1203: rule 1: with flows.protections off, a silent "
+                   "harness with no silence limit or deadline is never stopped, so the run "
+                   "never ends")
 async def test_a_silent_harness_with_no_limit_ends_the_run(tmp_path, monkeypatch):
     env = fm.build_env(tmp_path, monkeypatch, "one-step", "silent", "coder", limits={})
     before = fm.fingerprint(env.repo)
