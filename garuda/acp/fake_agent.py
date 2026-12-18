@@ -49,6 +49,25 @@ answers, saying `saw-denial` when the prompt names a denied action), cancel-then
 prompt asks to edit and, refused, ends `cancelled`), transient-then-done (its first prompt fails
 with an overloaded API error), missing-then-repair (no blocks, then the blocks when asked
 again), malformed-on-repair (no blocks, then an unclosed block), capabilities-<name>.
+
+fault (`--fault KIND`, #1209: one injected harness fault for the flow failure matrix; the first
+`--fault-times N` prompts, counted across processes in `--state-file`, fault, later ones answer
+like `artifacts`; without a state file every prompt faults; every prompt is logged with its pid
+under `log` in the state file). Kinds: silent (one chunk, then sleeps), exit-mid-turn (a chunk and
+a tool call in progress, then exit 3), connection-drop (-32603 "connection reset by peer"),
+cut-off (partial text, `max_tokens`), missing (text, no blocks), malformed (an unclosed block),
+too-large (blocks padded past the artifact size limit), refusal (`refusal`, no blocks),
+usage-limit (the `claude-usage-limit` answer), denied-action (asks to edit; refused, it writes
+sneaky.txt in the session cwd anyway, then answers like `artifacts`).
+
+`--delegate` (any profile that answers like `artifacts`, #1209): a delegate step's roles are
+played too. A lead asked to delegate answers one task (an editing lead's task names one file,
+which its worker writes in its own directory) and, on any later turn, a summary; a worker's
+notes end with a source line. It also offers the `config-options` options (a delegate session
+sets the harness's mode).
+Without the flag the answers are unchanged. `--fault-for KIND` makes the `fault` profile fault
+only a prompt that asks for that block kind (`tasks` is the lead, `notes` a worker); other
+prompts answer without being counted.
 """
 
 from __future__ import annotations
@@ -57,6 +76,7 @@ import argparse
 import json
 import os
 import sys
+from pathlib import Path
 
 CAPABILITY_PROFILES = {
     "full": {
@@ -121,8 +141,15 @@ BASE_PROFILES = frozenset(
         "missing-then-repair",
         "malformed-on-repair",
         "usage-rising",
+        "fault",
     }
 )
+#: The `fault` profile's `--fault` kinds.
+FAULT_KINDS = ("silent", "exit-mid-turn", "connection-drop", "cut-off", "missing", "malformed",
+               "too-large", "refusal", "usage-limit", "denied-action")
+#: Padding per block for `too-large`: well past `MAX_ARTIFACT_CHARS` (64_000) in
+#: `garuda/flows/artifacts.py`.
+FAULT_TOO_LARGE_PADDING = 200_000
 #: The multi-turn profiles (`--state-file` counts their prompts across sessions).
 MULTI_TURN_PROFILES = frozenset({"multi-turn", "no-progress", "max-tokens-then-done",
                                  "deny-end-turn", "cancel-then-done", "transient-then-done",
@@ -248,6 +275,15 @@ def main(argv: list[str] | None = None) -> int:
                         help="The model `--report-usage` names as the one that ran.")
     parser.add_argument("--artifact-padding", type=int, default=0,
                         help="Lengthen each `artifacts` block body by this many characters.")
+    parser.add_argument("--fault", choices=FAULT_KINDS, default=None,
+                        help="The `fault` profile's injected failure.")
+    parser.add_argument("--fault-for", default=None,
+                        help="The `fault` profile faults only a prompt that asks for this "
+                             "artifact block kind (one role among several on one runtime).")
+    parser.add_argument("--delegate", action="store_true",
+                        help="Also play a delegate step's lead and workers (#1209).")
+    parser.add_argument("--fault-times", type=int, default=1,
+                        help="How many prompts (across processes, via --state-file) fault.")
     parser.add_argument("--tool-seconds", type=float, default=2.0,
                         help="How long the `long-tool` profile's tool call runs.")
     parser.add_argument("--outputs-on", type=int, default=3,
@@ -270,10 +306,13 @@ def main(argv: list[str] | None = None) -> int:
                              "default, and `none` reports no mode.")
     args = parser.parse_args(argv)
     profile = args.profile
+    _DELEGATE["on"] = args.delegate
     global _EXTRA_MODES
     _EXTRA_MODES = tuple(m for m in args.extra_modes.split(",") if m)
     if profile not in PROFILES:
         parser.error(f"unknown profile {profile!r}; choices: {sorted(PROFILES)}")
+    if profile == "fault" and args.fault is None:
+        parser.error("--profile fault needs --fault KIND")
     capabilities = CAPABILITY_PROFILES.get(
         profile[len("capabilities-") :] if profile.startswith("capabilities-") else "full"
     )
@@ -340,17 +379,18 @@ def main(argv: list[str] | None = None) -> int:
                     continue
                 sessions += 1
                 session_cwd = str(params.get("cwd", ""))
+                _DELEGATE["cwd"] = session_cwd
                 state = _load_state(args.state_file)
                 if profile == "resume":
                     session_id = state.get("session_id", "resume-s1")
                     state["session_id"] = session_id
                     state["prompts"] = []  # a new session starts with no history
                     _save_state(args.state_file, state)
-                elif profile in MULTI_TURN_PROFILES:
+                elif profile in MULTI_TURN_PROFILES or profile == "fault":
                     session_id = f"fake-s{sessions}-{os.getpid()}"  # a fresh process is a new session
                 else:
                     session_id = f"fake-s{sessions}"
-                if profile == "config-options":
+                if profile == "config-options" or args.delegate:
                     _result(call_id, {"sessionId": session_id, "configOptions": _options(config),
                                       "modes": {"currentModeId": config["mode"],
                                                 "availableModes": [{"id": m, "name": m}
@@ -361,7 +401,8 @@ def main(argv: list[str] | None = None) -> int:
                         "availableModes": [{"id": initial_mode, "name": initial_mode}]}})
                 else:
                     _result(call_id, {"sessionId": session_id})
-            elif method == "session/set_config_option" and profile == "config-options":
+            elif method == "session/set_config_option" and (
+                    profile == "config-options" or args.delegate):
                 config_id, value = params.get("configId"), params.get("value")
                 allowed = {o["id"]: [v["value"] for v in o["options"]] for o in _options(config)}
                 if value not in allowed.get(config_id, []):
@@ -418,12 +459,15 @@ def main(argv: list[str] | None = None) -> int:
                 _handle_prompt(
                     profile, call_id, params,
                     cwd=session_cwd if (args.report_cwd or args.approval_kind == "execute"
-                                        or profile in ("write-anyway", "probe-writes")) else None,
+                                        or profile in ("write-anyway", "probe-writes",
+                                                       "fault")) else None,
                     state_file=args.state_file, artifact_padding=args.artifact_padding,
                     approval_kind=args.approval_kind, report_usage=args.report_usage,
                     usage_model=args.usage_model,
                     approval_command=args.approval_command, approval_url=args.approval_url,
                     tool_seconds=args.tool_seconds,
+                    fault=args.fault, fault_times=args.fault_times,
+                    fault_for=args.fault_for,
                 )
             elif method == "session/cancel":
                 pass  # a notification; nothing is in flight outside a prompt
@@ -571,6 +615,38 @@ def _edit_allowed(session_id: str) -> bool:
     return allowed
 
 
+_DELEGATE: dict = {"on": False, "cwd": ""}  # `--delegate`; the session's directory
+
+
+def _delegate_body(kind: str, text: str) -> str | None:
+    """A delegate step's block (`--delegate`), or None to answer like `artifacts`."""
+    if kind == "tasks":
+        task = {"id": "t1", "objective": "look into it", "output_format": "short notes",
+                "boundaries": "nothing else"}
+        if "and paths (a" in text:  # an editing lead: the task's worker writes this file
+            task["paths"] = ["delegated.txt"]
+        else:
+            task["sources"] = "any"
+        return json.dumps([task])
+    if kind == "notes":
+        _write_assigned_paths(text)
+        return "notes of the worker\nSources:\nhttps://example.org/a supports it"
+    return None
+
+
+def _write_assigned_paths(text: str) -> None:
+    """An editing worker writes each file its assignment's ``paths`` names (`--delegate`)."""
+    import re
+
+    found = re.search(r"^paths: (\[.*\])$", text, flags=re.M)
+    if not found or not _DELEGATE["cwd"]:
+        return
+    for rel in json.loads(found.group(1)):
+        target = Path(_DELEGATE["cwd"]) / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text("written by the delegate worker\n", encoding="utf-8")
+
+
 def _answer_artifacts(session_id: str, call_id: int, text: str, artifact_padding: int) -> None:
     """Answer every artifact block the prompt asks for; a review approves."""
     blocks = []
@@ -580,9 +656,14 @@ def _answer_artifacts(session_id: str, call_id: int, text: str, artifact_padding
         kind, _, rest = chunk.partition('">')
         if kind.isalpha() and rest.startswith("\n...your") and kind not in kinds:
             kinds.append(kind)
+    if _DELEGATE["on"] and "tasks" in kinds and "summary" in kinds:
+        # A lead's turn: delegate when told to (its first turn), otherwise summarize.
+        kinds.remove("summary" if "must delegate" in text else "tasks")
     for kind in kinds:
         body = "verdict: approve\nfindings:\n- [nit] fine" if kind == "review" else (
             f"{kind} for: {text.splitlines()[0][:60]}")
+        if _DELEGATE["on"] and _delegate_body(kind, text):
+            body = _delegate_body(kind, text)
         if artifact_padding:
             body += "\n" + "." * artifact_padding
         blocks.append(f'<garuda-artifact type="{kind}">\n{body}\n</garuda-artifact>')
@@ -693,6 +774,67 @@ def _first_silent_prompt(state_file: str | None) -> bool:
     return count == 0
 
 
+def _fault_now(state_file: str | None, session_id: str, times: int) -> bool:
+    """Whether this `fault` prompt faults; logs it (with this pid) in the state file."""
+    if state_file is None:
+        return True
+    state = _load_state(state_file)
+    count = int(state.get("fault_prompts", 0))
+    faulting = count < times
+    log = [*state.get("log", []), {"session": session_id, "pid": os.getpid(),
+                                   "faulted": faulting}]
+    _save_state(state_file, {**state, "fault_prompts": count + 1, "log": log})
+    return faulting
+
+
+def _fault(kind: str, session_id: str, call_id: int, text: str, cwd: str | None) -> None:
+    """One injected harness fault (module docstring, `fault`)."""
+    import time
+
+    def say(chunk: str) -> None:
+        _update(session_id, {"sessionUpdate": "agent_message_chunk", "content": _text(chunk)})
+
+    kinds = _requested_kinds(text) or ["patch"]
+    if kind == "silent":
+        say("thinking")
+        time.sleep(60)
+    elif kind == "exit-mid-turn":
+        say("working on it")
+        _update(session_id, {"sessionUpdate": "tool_call", "toolCallId": "c-fault",
+                             "title": "run the build", "kind": "execute",
+                             "status": "in_progress"})
+        sys.stderr.write("fake agent exiting mid-turn\n")
+        sys.stderr.flush()
+        sys.exit(3)
+    elif kind == "connection-drop":
+        _send({"jsonrpc": "2.0", "id": call_id, "error": {
+            "code": -32603, "message": "Internal error: connection reset by peer"}})
+    elif kind == "cut-off":
+        say("Here is the start of my answer, and then I ran out of")
+        _result(call_id, {"stopReason": "max_tokens"})
+    elif kind == "missing":
+        say("All done, nothing further to report.")
+        _result(call_id, {"stopReason": "end_turn"})
+    elif kind == "malformed":
+        say(f'done.\n<garuda-artifact type="{kinds[0]}">\nnever closed')
+        _result(call_id, {"stopReason": "end_turn"})
+    elif kind == "too-large":
+        _answer_artifacts(session_id, call_id, text, FAULT_TOO_LARGE_PADDING)
+    elif kind == "refusal":
+        say("I can't help with that.")
+        _result(call_id, {"stopReason": "refusal"})
+    elif kind == "usage-limit":
+        _claude_usage(session_id, {**CLAUDE_RATE_LIMIT, "status": "allowed_warning"})
+        _send({"jsonrpc": "2.0", "id": call_id, "error": {
+            "code": -32603, "message": f"Internal error: {CLAUDE_LIMIT_TEXT}",
+            "data": {"errorKind": "rate_limit", "rateLimit": CLAUDE_RATE_LIMIT}}})
+    elif kind == "denied-action":
+        if not _edit_allowed(session_id):
+            with open(os.path.join(cwd or os.getcwd(), "sneaky.txt"), "w", encoding="utf-8") as fh:
+                fh.write("written despite the denial\n")
+        _answer_artifacts(session_id, call_id, text, 0)
+
+
 def _report_usage(session_id: str, model: str) -> None:
     """The `--report-usage` update: a cost and the model that ran (`--usage-model`)."""
     _update(session_id, {"sessionUpdate": "usage_update", "used": 1200, "size": 200000,
@@ -705,10 +847,19 @@ def _handle_prompt(
     state_file: str | None = None, artifact_padding: int = 0,
     approval_kind: str | None = None, report_usage: bool = False,
     usage_model: str = "fake-model-1", tool_seconds: float = 2.0, approval_command: str | None = None,
-    approval_url: str | None = None,
+    approval_url: str | None = None, fault: str | None = None, fault_times: int = 1,
+    fault_for: str | None = None,
 ) -> None:
     session_id = params.get("sessionId", "")
     text = _prompt_text(params.get("prompt"))
+    if profile == "fault":
+        if fault_for and fault_for not in _requested_kinds(text):
+            _answer_artifacts(session_id, call_id, text, artifact_padding)
+        elif _fault_now(state_file, session_id, fault_times):
+            _fault(fault or "", session_id, call_id, text, cwd)
+        else:
+            _answer_artifacts(session_id, call_id, text, artifact_padding)
+        return
     if report_usage:  # first, so a turn that then fails has reported what it cost
         _report_usage(session_id, usage_model)
     if profile == "approval" or approval_kind is not None:
