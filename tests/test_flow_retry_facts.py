@@ -428,6 +428,7 @@ async def test_the_resume_note_goes_to_one_attempt_only(repo):
 
 async def test_a_long_step_retry_gets_its_brief_not_the_facts_note(repo, tmp_path, monkeypatch):
     # The `long is None` guard: a long step's new attempt is told by its resume brief.
+    # (An editing ACP role with explicit retries: a read-only external role would need Docker.)
     from garuda.config import garuda_yaml as gy
     from garuda.flows.engine import FlowRunner
     from tests.test_long_step import _install
@@ -435,8 +436,8 @@ async def test_a_long_step_retry_gets_its_brief_not_the_facts_note(repo, tmp_pat
     _install(tmp_path, monkeypatch, "claude-usage-limit-legacy")
     _write("flows:\n  protections: true\n")
     config = {"version": 1,
-              "roles": {"planner": {"harness": "claude", "write_policy": "no-edits"}},
-              "flows": {"one": {"steps": [{"id": "plan", "role": "planner",
+              "roles": {"planner": {"harness": "claude"}},
+              "flows": {"one": {"steps": [{"id": "plan", "role": "planner", "retries": 1,
                                            "outputs": ["plan"], "long_run": {}}]}}}
     resolved = gy.resolve(gy.parse(config), None)
     answers = [StepResult(str(uuid.uuid4()), False, "", error="boom-long-unique",
@@ -451,7 +452,7 @@ async def test_a_long_step_retry_gets_its_brief_not_the_facts_note(repo, tmp_pat
 
     runner = FlowRunner(SessionStore(), repo, "one", resolved.config["flows"]["one"], resolved,
                         task="plan it", launcher=launch)
-    await runner.run()
-    assert len(prompts) == 2
+    result = await runner.run()
+    assert len(prompts) == 2, result.stopped
     assert "Garuda's record of attempt" not in prompts[1]
     assert "attempt-error" not in prompts[1]
