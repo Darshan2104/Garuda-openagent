@@ -17,6 +17,12 @@ or hand on.
 **Python:** 3.12+ · **License:** MIT · **Current release:** 1.2.0 ·
 **Docs:** [darshan2104.github.io/Garuda-openagent](https://darshan2104.github.io/Garuda-openagent/)
 
+![Terminal recording: garuda init writes the roles, then a plan-build-review flow on the practice repository. The reviewer sends the first build back, approves the second, and the test check passes.](https://raw.githubusercontent.com/Darshan2104/Garuda-openagent/main/docs/assets/demo.gif)
+
+*A real run, with idle time cut: a planner and a coder on Claude Haiku, a
+reviewer on Claude Sonnet. The reviewer sent the first build back, approved the
+second, and the tests passed.*
+
 ## Quick start
 
 Needs Python 3.12+, Git, and macOS or Linux (on Windows, use WSL 2). With
