@@ -286,3 +286,83 @@ def test_planted_bug_unknown_reported_as_unchanged_is_caught(tmp_path):
 
     assert_catches(scenario, Fault("unknown-as-unchanged", unknown_is_unchanged,
                                    "unknown became unchanged"), tmp_path / "planted")
+
+
+# --- mutations the review found uncaught --------------------------------------------------
+
+def test_the_reviewer_is_told_no_change_only_for_unchanged():
+    """M12: ``unknown`` (nothing measured) and ``changed`` never get the "no change" line."""
+    from garuda.flows import prompting
+
+    for value, told in (("unchanged", True), ("unknown", False), ("changed", False), (None, False)):
+        packet = _packet(**({"patch_change": value} if value else {}))
+        prompt = prompting.render_packet(packet)
+        assert (patch_change.PACKET_UNCHANGED_LINE in prompt) is told, value
+        assert ("measured no change" in prompt) is told, value
+
+
+async def test_a_stopped_patch_attempt_has_no_change(repo, tmp_path, monkeypatch):
+    """M5: only a done attempt is measured."""
+    _on(tmp_path, monkeypatch, "artifacts")
+
+    async def no_blocks(launch):
+        return StepResult(str(uuid.uuid4()), True, "I did it, no blocks")
+
+    seen = []
+    result = await asyncio.wait_for(
+        _flow(repo, seen, steps=STEPS[:1], launcher=no_blocks).run(), 120)
+    assert result.stopped is not None and result.stopped.code == "flow.output_missing"
+    receipt = _receipts(result)[("build", 1)]
+    assert receipt["status"] == "stopped" and "change" not in receipt
+
+
+async def test_a_failed_measure_is_unknown_and_the_attempt_stays_done(repo, tmp_path, monkeypatch):
+    """The plain step's measure never loses a done attempt's receipt."""
+    _on(tmp_path, monkeypatch, "artifacts")
+
+    def boom(self, step_id, done):
+        raise RuntimeError("records unreadable")
+
+    monkeypatch.setattr(FlowRunner, "_first_attempt", boom)
+    seen = []
+    result = await asyncio.wait_for(_flow(repo, seen, steps=STEPS[:1]).run(), 120)
+    assert result.completed, result.stopped
+    receipt = _receipts(result)[("build", 1)]
+    assert receipt["status"] == "done" and receipt["change"] == "unknown"
+
+
+async def test_the_fact_names_only_the_attempt_whose_patch_is_read(repo, monkeypatch):
+    """M7: the receipt of the attempt the input points at decides, not another attempt's."""
+    from types import SimpleNamespace
+
+    runner = _flow(repo, [])
+    runner.protections = True
+    monkeypatch.setattr(engine, "receipts", lambda *a, **k: [])
+    done = [{"step": "build", "attempt": 1, "change": "unchanged"},
+            {"step": "build", "attempt": 2, "change": "changed"},
+            {"step": "other", "attempt": 2, "change": "unchanged"}]
+    ref = SimpleNamespace(producer_step="build", attempt=2)
+    assert runner._unchanged_attempt(ref, done) is None
+    assert runner._unchanged_attempt(SimpleNamespace(producer_step="build", attempt=1),
+                                     done) == 1
+    runner.protections = False
+    assert runner._unchanged_attempt(SimpleNamespace(producer_step="build", attempt=1),
+                                     done) is None
+
+
+def test_a_delegate_lead_reading_an_unchanged_patch_is_told():
+    """M16: the delegate lead's input gets the same fact."""
+    from types import SimpleNamespace
+
+    from garuda.flows import prompting
+
+    ref = SimpleNamespace(type="patch", producer_step="build", attempt=1, path="p")
+    told = prompting.render_lead_input(ref, "patch text", "m" * 16, unchanged_attempt=1)
+    assert told.startswith(patch_change.unchanged_fact("build", 1) + "\n")
+    plain = prompting.render_lead_input(ref, "patch text", "m" * 16)
+    assert "measured no change" not in plain
+    step = {"id": "lead", "role": "coder", "delegate": {}}
+    prompt = prompting.assemble_lead(
+        task="t", flow="f", step=step, role="coder", inputs=[(ref, "patch text")], turn=1,
+        max_turns=2, max_workers=2, attached={"p": prompting.Attached(unchanged_attempt=1)})
+    assert prompt.count(patch_change.unchanged_fact("build", 1)) == 1

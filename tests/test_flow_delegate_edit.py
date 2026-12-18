@@ -249,6 +249,17 @@ async def test_a_delegate_edit_receipt_has_change_with_the_switch_on(repo):
     # the packet's `patch_change` is the same measure (`FlowRunner._patch_change`).
 
 
+async def test_a_stopped_delegate_edit_attempt_has_no_change(repo):
+    """M9: only a done delegate edit attempt is measured."""
+    _switch_on()
+    script = _script(**{f"{STEP}:lead-2": _tasks(_task("more", ["README.md"])),
+                        f"{STEP}:lead-2-repair": _tasks(_task("more", ["README.md"]))})
+    result = await _runner(repo, script).run()
+    assert result.stopped.code == "flow.output_missing"
+    receipt = _receipt(result)
+    assert receipt["status"] == "stopped" and "change" not in receipt
+
+
 async def test_a_failed_change_measure_is_unknown_and_never_unsettles_the_attempt(
         repo, monkeypatch):
     async def boom(*args, **kwargs):

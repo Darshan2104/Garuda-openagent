@@ -326,3 +326,55 @@ async def test_flow_show_says_one_continuation_once(repo, tmp_path, monkeypatch,
     assert result.completed, result.stopped
     out = await asyncio.to_thread(_show, result, monkeypatch, capsys)
     assert out.count(", 1 continuation") == 1 and "1 continuations" not in out
+
+
+async def test_a_refusal_after_the_continuation_stops_the_step(tmp_path):
+    """Never recorded done: the continuation's refusal leaves the work unfinished."""
+    for outputs in ((), ("summary",)):
+        hook = _hook(tmp_path, outputs=outputs)
+        assert (await hook(_report(1, "cut", stop="max_tokens"))).reason == "cut_off"
+        decision = await hook(_report(2, _block("summary"), stop="refusal"))
+        assert decision.action == "finish" and decision.reason == "refusal"
+        assert hook.stop["code"] == "flow.step_refused"
+        assert hook.record()["continuations"] == 1 and long_step.valid_record(hook.record())
+    # A refusal with no continuation before it is not this hook's to stop (#1216).
+    first = _hook(tmp_path)
+    assert (await first(_report(1, "no", stop="refusal"))).reason == "refusal"
+    assert first.stop is None
+
+
+async def test_a_resume_uses_the_value_the_flow_started_with(repo, tmp_path, monkeypatch):
+    """A real ``run(resume=True)``: started on, resumed with the setting off, the step
+    still gets the cut-off continuation (and the reverse)."""
+    state = _on(tmp_path, monkeypatch, "max-tokens-always")
+    result = await asyncio.wait_for(_runner(repo, outputs=()).run(), 120)
+    assert result.stopped is not None and result.stopped.code == "flow.step_cut_off"
+    assert len(_log(state)) == 2
+    _settings(protections=False)
+    resumed = await asyncio.wait_for(
+        _runner(repo, outputs=(), flow_session=result.flow_session).run(resume=True), 120)
+    assert resumed.stopped is not None and resumed.stopped.code == "flow.step_cut_off"
+    assert len(_log(state)) == 4  # attempt 2 also got its one continuation
+    second = [r for r in engine.receipts(SessionStore(), result.flow_session)
+              if r["attempt"] == 2]
+    assert second[0]["continuations"] == 1
+
+
+async def test_a_resume_of_a_flow_started_off_stays_off(repo, tmp_path, monkeypatch):
+    state = _install(tmp_path, monkeypatch, "max-tokens-always")
+    steps = [{"id": "build", "role": "coder", "outputs": []},
+             {"id": "after", "role": "coder", "outputs": ["summary"]}]
+    result = await asyncio.wait_for(_runner(repo, outputs=(), steps=steps).run(), 120)
+    # Off: the cut-off build counts as done; the next step's reply has no block.
+    assert result.stopped is not None and result.stopped.code == "flow.output_missing"
+    assert protections.META_KEY not in SessionStore().load_meta(result.flow_session)
+    _settings(protections=True)
+    before = len(_log(state))
+    resumed = await asyncio.wait_for(_runner(repo, outputs=(), steps=steps,
+                                             flow_session=result.flow_session).run(resume=True),
+                                     120)
+    assert resumed.stopped is not None and resumed.stopped.code == "flow.output_missing"
+    receipts = [r for r in engine.receipts(SessionStore(), result.flow_session)
+                if r["step"] == "after"]
+    assert "continuations" not in receipts[-1]  # no cut-off continuation: still off
+    assert len(_log(state)) - before == 2  # the one turn and its repair, as before

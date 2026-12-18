@@ -4467,7 +4467,13 @@ class FlowRunner:
             receipt["outputs"] = [] if receipt.get("no_edits", {}).get("result") == "changed" \
                 else receipt["outputs"]
         if stop is None and patch_change.declares_patch(step) and self.protections:
-            receipt["change"] = await self._patch_change(step["id"], done, receipt)
+            # Garuda's measure (#1205); any failure is ``unknown``, never a lost receipt.
+            try:
+                receipt["change"] = await self._patch_change(step["id"], done, receipt)
+            except asyncio.CancelledError:
+                raise
+            except Exception:  # noqa: BLE001 - an unmeasurable change is unknown
+                receipt["change"] = patch_change.UNKNOWN
         receipt.update(_timing(started))
         # What the attempt cost and how much context it used (#832); additive.
         receipt["measure"] = await _settled_sync(

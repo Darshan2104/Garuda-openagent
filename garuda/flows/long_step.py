@@ -579,7 +579,9 @@ class StepTurns:
             return self._after_error(report, changed)
         if report.stop_reason == "refusal":
             self.output = report.reply
-            if self.run is not None:
+            # A long step's refusal, or one after a cut-off continuation (#1205): the
+            # step's work is unfinished, so it is never recorded done.
+            if self.run is not None or self._cut_continued:
                 self.stop = {"code": REFUSED_STOP, "message":
                              f"step {self.spec['step']}: the model refused the task; a refusal is "
                              "never continued. `garuda flow resume` runs the step again"}

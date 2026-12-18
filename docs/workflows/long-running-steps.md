@@ -132,15 +132,17 @@ Garuda treats a turn the harness ended at its output token limit
 turn, so `garuda run` and the SDK are unchanged. In a flow, with
 `flows.protections: true` in your user-level
 [settings](../reference/configuration.md#flowsprotections-in-settingsyaml)
-(off by default), a plain step, with or without outputs, never counts such a
-turn as finished. It gets one continuation in the same session, a short
+(off by default), a plain step counts such a turn as finished only when every
+output it declares is in that reply, complete (a step without outputs never
+does). Otherwise it gets one continuation in the same session, a short
 `[garuda]` prompt that names the limit and asks the agent to carry on (and, if
 the step has outputs, to give every output block again, complete, in the reply
 that finishes the task: a block cut off in the last turn is written again from
 its opening tag, and earlier replies are not read for outputs). If that turn is
 cut off too, or the session is no longer live, the step stops with
 `flow.step_cut_off`; `garuda flow resume` runs it again and the step's
-`retries` retry it. A step with `long_run` keeps its own turn loop.
+`retries` retry it. A refusal in the continuation stops the step with
+`flow.step_refused`. A step with `long_run` keeps its own turn loop.
 
 The policy applies to an ACP step run in a flow (`garuda flow run`, a checked
 flow and its owned workers), including the terminal reviewer of a review loop
