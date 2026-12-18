@@ -423,3 +423,267 @@ def test_the_retry_of_a_failed_read_only_step_does_not_cover_the_code():
 
     assert CODE not in engine.RETRYABLE_STOPS
     assert protections.default_retries({"id": "r"}, on=True, read_only=True, refused=False) == 1
+
+
+# --- redact before bounding (#1206 part 4) -------------------------------------------------
+
+# Built at run time; each matches one of garuda/context/redact.py's own patterns.
+SECRETS = {
+    "github": "ghp_" + "Ab3" * 12,
+    "slack": "xoxb-" + "1234567890-" + "abcDEF" * 4,
+    "anthropic": "sk-" + "ant-" + "api03-" + "Zq9" * 13,
+    "aws": "AKIA" + "ABCD2345EFGH6789",
+}
+
+
+def _secret_command(secret):
+    # The old 160-character label bound fell 9 characters into the secret: short of its
+    # pattern, so the cut prefix was never redacted.
+    return "echo " + "x" * 145 + " " + secret
+
+
+def _secret_error(secret):
+    # The old 300-character error bound fell 10 characters into the secret.
+    return "z" * 289 + " " + secret + " tail of the error"
+
+
+def _leaks(text, secret):
+    return secret[:6] in text
+
+
+def _rewrite_watched_updates(monkeypatch, command, error):
+    """The fake's repeated call, as the watch sees it, carries ``command`` and ``error``."""
+    from garuda.acp.repeat_watch import RepeatWatch
+
+    real = RepeatWatch.observe
+
+    def observe(self, update):
+        if isinstance(update, dict) and isinstance(update.get("rawInput"), dict):
+            update = {**update, "rawInput": {**update["rawInput"], "command": command}}
+            if "content" in update:
+                update["content"] = [{"type": "content",
+                                      "content": {"type": "text", "text": error}}]
+        return real(self, update)
+
+    monkeypatch.setattr(RepeatWatch, "observe", observe)
+
+
+@pytest.mark.parametrize("name", sorted(SECRETS))
+async def test_a_secret_cut_by_the_old_bounds_is_redacted_everywhere(
+        repo, tmp_path, monkeypatch, capsys, name):
+    from garuda.flows import protections
+
+    secret = SECRETS[name]
+    state = _install(tmp_path, monkeypatch, "repeat-fail", "--repeat-turns", "2",
+                     "--repeat-count", "20")
+    _rewrite_watched_updates(monkeypatch, _secret_command(secret), _secret_error(secret))
+    _on(tmp_path)
+    result = await asyncio.wait_for(_runner(repo, outputs=()).run(), 120)
+    assert result.stopped is not None and result.stopped.code == CODE
+    store = SessionStore()
+    receipt = _settled(result, store)
+    rows = receipt["repeated_failure"]
+    assert len(rows) == 2
+    for row in rows:
+        assert row["call"].startswith("bash(echo x") and "[REDACTED:" in row["call"]
+        assert row["error"].endswith("[REDACTED:")  # redacted, then bounded at 300
+        assert not _leaks(json.dumps(row), secret), row
+    assert not _leaks(json.dumps(receipt), secret)
+    note = _log(state)[1]["prompt"]
+    assert "ended the last turn of step `build`" in note and "[REDACTED:" in note
+    assert not _leaks(note, secret)
+    assert not _leaks(str(result.stopped), secret)
+
+    code, shown = _main(monkeypatch, capsys, "flow", "show", result.flow_session,
+                        "--workspace", str(repo))
+    assert code == 0 and "repeated failure: 5x bash(echo x" in shown, shown
+    assert "[REDACTED:" in shown and not _leaks(shown, secret), shown
+    # The switch put the watch on the step (no repeat_watch key): recorded and shown.
+    assert store.load_meta(result.flow_session)[protections.APPLIED_KEY][
+        "repeat_watch"] == ["build"]
+    assert "repeated-failure watch on ACP steps build" in shown, shown
+
+
+def _watched_evidence(command, error):
+    """Real watch evidence for five identical failures of ``command`` with ``error``."""
+    from garuda.acp.repeat_watch import RepeatWatch
+
+    watch, evidence = RepeatWatch(), None
+    for i in range(5):
+        tool = f"c{i}"
+        watch.observe({"sessionUpdate": "tool_call", "toolCallId": tool, "kind": "execute",
+                       "status": "pending", "rawInput": {"command": command}})
+        evidence = watch.observe({
+            "sessionUpdate": "tool_call_update", "toolCallId": tool, "status": "failed",
+            "content": [{"type": "content", "content": {"type": "text", "text": error}}]})
+    assert evidence is not None
+    return evidence
+
+
+def test_the_watch_and_hook_together_never_leak_a_secret_prefix():
+    def scenario(root):
+        for secret in SECRETS.values():
+            evidence = _watched_evidence(_secret_command(secret), _secret_error(secret))
+            hook = _hook(root)
+            decision = asyncio.run(hook(_repeat_report(
+                1, AcpRepeatError("repeated", evidence=evidence))))
+            row, = hook.record()["repeated_failure"]
+            assert not _leaks(json.dumps(row), secret), "secret prefix leaked " + secret[:4]
+            assert not _leaks(decision.prompt, secret), "secret prefix leaked " + secret[:4]
+            # Checked after the leaks, so a bound-before-redact bug fails on the leak.
+            assert "[REDACTED:" in row["call"] and "[REDACTED:" in decision.prompt
+
+    assert_catches(scenario, Fault("bound-before-redact", _bound_first, r"secret prefix leaked"),
+                   Path(os.environ.get("TMPDIR", "/tmp")) / f"planted-{uuid.uuid4().hex}")
+
+
+def _bound_first(mp):
+    # Today's bug: the watch cut the label and the error before anyone redacted them.
+    from garuda.acp import repeat_watch
+
+    mp.setattr(repeat_watch, "_EVIDENCE_CAP", 300)
+    mp.setattr(repeat_watch, "_capped", lambda text: text[:300])
+    real = repeat_watch.call_label
+    mp.setattr(repeat_watch, "call_label", lambda call, limit=160: real(call))
+
+
+async def test_control_characters_never_reach_the_receipt_or_the_note(tmp_path):
+    marks = ("\x1b", "\x00", "\r", " ", "\x85", "\t", "\xa0")
+    evidence = _watched_evidence(
+        "echo a\x1b[31mb\x00c\rd e\x85f\tg\xa0h", "boom\x1b[0m x\x00y\rz w\x85v\tu\xa0t")
+    hook = _hook(tmp_path)
+    decision = await hook(_repeat_report(1, AcpRepeatError("repeated", evidence=evidence)))
+    row, = hook.record()["repeated_failure"]
+    for mark in marks:
+        assert mark not in row["call"] and mark not in row["error"], repr(mark)
+        assert mark not in decision.prompt, repr(mark)
+    assert row["call"].startswith("bash(echo a [31mb c d e f g h")
+    assert long_step.valid_record(hook.record())
+
+
+async def test_flow_show_redacts_a_stored_call_it_did_not_write(repo, tmp_path, monkeypatch,
+                                                               capsys):
+    # A hand-edited or older receipt: flow show redacts before it bounds, too.
+    _install(tmp_path, monkeypatch, "repeat-fail", "--repeat-turns", "2", "--repeat-count", "20")
+    _on(tmp_path)
+    result = await asyncio.wait_for(_runner(repo, outputs=()).run(), 120)
+    assert result.stopped.code == CODE
+    store = SessionStore()
+    path = next((engine.flow_dir(store, result.flow_session) / "receipts").iterdir())
+    receipt = json.loads(path.read_text())
+    secret = SECRETS["github"]
+    receipt["repeated_failure"][-1]["call"] = "bash(" + "x " * 140 + secret + ")\x1b[1m"
+    path.chmod(0o600)  # receipts are written read-only
+    path.write_text(json.dumps(receipt))
+    code, shown = _main(monkeypatch, capsys, "flow", "show", result.flow_session,
+                        "--workspace", str(repo))
+    assert code == 0 and "repeated failure: 5x bash(x x" in shown, shown
+    assert "[REDACTED:" in shown and not _leaks(shown, secret) and "\x1b" not in shown, shown
+
+
+# --- the repeat_watch key (#1206 part 4) ---------------------------------------------------
+
+def _keyed(repo, *, flow_key=None, step_key=None, outputs=(), **kw):
+    """A runner whose flow went through the garuda.yaml loader with the given keys."""
+    from garuda.config import garuda_yaml as gy
+    from garuda.flows.engine import FlowRunner
+    from garuda.flows.launch import launch_step
+
+    step = {"id": "build", "role": "coder", "outputs": list(outputs)}
+    if step_key is not None:
+        step["repeat_watch"] = step_key
+    flow = {"steps": [step]}
+    if flow_key is not None:
+        flow["repeat_watch"] = flow_key
+    resolved = gy.resolve(gy.parse({"version": 1, "roles": {"coder": {"harness": "fakeacp"}},
+                                    "flows": {"one": flow}}), None)
+    flow = json.loads(json.dumps(resolved.config["flows"]["one"]))
+    return FlowRunner(SessionStore(), repo, "one", flow, resolved, task="build it",
+                      launcher=launch_step, **kw)
+
+
+async def test_a_flow_key_false_turns_the_switch_s_watch_off(repo, tmp_path, monkeypatch):
+    from garuda.flows import protections
+
+    state = _install(tmp_path, monkeypatch, "repeat-fail", "--repeat-turns", "1",
+                     "--repeat-count", "8")
+    calls = _Calls(monkeypatch)
+    _on(tmp_path)
+    runner = _keyed(repo, flow_key=False)
+    result = await asyncio.wait_for(runner.run(), 120)
+    assert result.completed, result.stopped
+    assert runner.protections is True
+    receipt = _settled(result)
+    for key in ("turns", "rotations", "repeated_failure", "sessions", "repairs"):
+        assert key not in receipt
+    assert len(_log(state)) == 1 and "gave up" in receipt.get("output", "gave up")
+    assert calls.kwargs and all("repeat_watch" not in kw for kw in calls.kwargs)
+    step = runner.steps[0]
+    assert await runner._turn_spec(step, _Plan(), 1, None, []) is None
+    with_outputs = {**step, "outputs": ["summary"]}
+    spec = await runner._turn_spec(with_outputs, _Plan(), 1, None, [])
+    assert spec is not None and "repeat_watch" not in spec
+    applied = SessionStore().load_meta(result.flow_session).get(protections.APPLIED_KEY) or {}
+    assert "repeat_watch" not in applied
+
+
+async def test_a_step_key_wins_over_the_flow_key(repo, tmp_path, monkeypatch):
+    _install(tmp_path, monkeypatch, "repeat-fail")
+    off = _keyed(repo, flow_key=True, step_key=False)
+    off.launch_kind = "flow"
+    assert await off._turn_spec(off.steps[0], _Plan(), 1, None, []) is None
+    on = _keyed(repo, flow_key=False, step_key=True)
+    on.launch_kind = "flow"
+    assert (await on._turn_spec(on.steps[0], _Plan(), 1, None, []))["repeat_watch"] is True
+    flow_on = _keyed(repo, flow_key=True)
+    flow_on.launch_kind = "flow"
+    assert (await flow_on._turn_spec(flow_on.steps[0], _Plan(), 1, None, []))[
+        "repeat_watch"] is True
+    for runner in (off, on, flow_on):
+        runner.protections = True
+    assert await off._turn_spec(off.steps[0], _Plan(), 1, None, []) is None
+
+
+def test_the_key_decides_over_the_switch_and_a_planted_bug_is_caught(repo, tmp_path,
+                                                                     monkeypatch):
+    _install(tmp_path, monkeypatch, "repeat-fail")
+    runner = _keyed(repo, step_key=False)
+    runner.launch_kind, runner.protections = "flow", True
+
+    def scenario(root):
+        spec = asyncio.run(runner._turn_spec({**runner.steps[0], "outputs": ["summary"]},
+                                             _Plan(), 1, None, []))
+        assert "repeat_watch" not in spec, "the step's repeat_watch: false was ignored"
+
+    assert_catches(scenario, Fault("key-ignored", _key_ignored, r"repeat_watch: false"),
+                   Path(os.environ.get("TMPDIR", "/tmp")) / f"planted-{uuid.uuid4().hex}")
+
+
+def _key_ignored(mp):
+    from garuda.flows import protections
+
+    mp.setattr(protections, "repeat_watch_on", lambda flow, step, on: bool(on))
+
+
+async def test_a_step_key_true_watches_without_the_switch(repo, tmp_path, monkeypatch, capsys):
+    state = _install(tmp_path, monkeypatch, "repeat-fail", "--repeat-turns", "2",
+                     "--repeat-count", "20")
+    calls = _Calls(monkeypatch)
+    runner = _keyed(repo, step_key=True)
+    result = await asyncio.wait_for(runner.run(), 120)
+    assert runner.protections is False
+    assert result.stopped is not None and result.stopped.code == CODE
+    receipt = _settled(result)
+    assert receipt["stop"]["code"] == CODE and len(receipt["repeated_failure"]) == 2
+    assert receipt["rotations"] == 1 and len(_log(state)) == 2
+    assert [("repeat_watch" in kw) for kw in calls.kwargs] == [True]
+    code, shown = _main(monkeypatch, capsys, "flow", "show", result.flow_session,
+                        "--workspace", str(repo))
+    assert code == 0 and "protections:" not in shown, shown
+
+
+async def test_a_flow_without_the_key_keeps_its_switch_off_turns(repo, tmp_path, monkeypatch):
+    _install(tmp_path, monkeypatch, "repeat-fail")
+    runner = _keyed(repo)
+    assert "repeat_watch" not in runner.flow and "repeat_watch" not in runner.flow["steps"][0]
+    assert runner.flow == _runner(repo, outputs=()).flow

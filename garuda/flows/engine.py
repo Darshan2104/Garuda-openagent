@@ -1775,7 +1775,10 @@ class FlowRunner:
             read_only_ids={s["id"] for s in plain if self._read_only(s, s["role"])},
             refused=self._retries_refused(),
             acp_ids={s["id"] for s in self.steps if acp(s)},
-            infra_wait=self._infra_waits_here())
+            infra_wait=self._infra_waits_here(),
+            # Every role step's turns go through _turn_spec (#1206).
+            watch_ids={s["id"] for s in self.steps if s.get("role") and not any(
+                k in s for k in ("parallel", "signoff", "delegate", "check")) and acp(s)})
 
     def _prompt(self, step: dict, role: str, inputs, *, read_only: bool | None = None,
                 extra=None, attached=None, sizes: list | None = None) -> str:
@@ -3972,8 +3975,9 @@ class FlowRunner:
         """An ACP flow step's turn spec: its one repair turn (#819) when it declares
         outputs, and its turn loop with ``long_run``; None runs it as before.
         With ``flows.protections`` every ACP flow step gets a spec carrying
-        ``repeat_watch`` (#1206). Parallel members and delegate sessions build
-        their launches without this method and stay unwatched.
+        ``repeat_watch`` (#1206); a ``repeat_watch`` key on the step, else the flow,
+        decides instead (:func:`protections.repeat_watch_on`). Parallel members and
+        delegate sessions build their launches without this method and stay unwatched.
 
         A turn loop's spec also carries what its rotation brief needs beyond the
         attempt's progress file (:func:`garuda.flows.memory.rotation_brief`): the
@@ -3982,8 +3986,9 @@ class FlowRunner:
         """
         from garuda.flows import long_step, memory
 
+        watch = protections.repeat_watch_on(self.flow, step, self.protections)
         if (self.launch_kind != "flow" or plan is None or plan.kind != "acp"
-                or (long is None and not step.get("outputs") and not self.protections)):
+                or (long is None and not step.get("outputs") and not watch)):
             return None
         base, earlier, review = None, [], None
         if long is not None and attempt > 1:
@@ -4005,7 +4010,7 @@ class FlowRunner:
             step=step["id"], attempt=attempt, outputs=list(step.get("outputs", [])), run=long,
             progress_path=str((self.dir / "progress" / f"{step['id']}-{attempt}.jsonl").resolve()),
             baseline_session=base, earlier=earlier, review=review,
-            **({"repeat_watch": True} if self.protections else {}))
+            **({"repeat_watch": True} if watch else {}))
 
     def _status_path(self, step: dict, plan, attempt: int, limits) -> str | None:
         """An ACP flow step's status file (#856) when it asked for liveness limits or

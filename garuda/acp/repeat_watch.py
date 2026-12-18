@@ -58,7 +58,24 @@ MAX_LIVE_CALLS = 256
 MAX_FINGERPRINTS = 256
 MAX_DENIED = 256
 
-_EVIDENCE_BOUND = 300
+#: A safety cap on the evidence's call and error text. It is far above the
+#: bounds a consumer prints (300): a consumer redacts the whole text first and
+#: bounds it afterwards, so a secret is never cut short of its redaction pattern.
+_EVIDENCE_CAP = 8_000
+_TRAILING_WORD = re.compile(r"\S+\Z")
+
+
+def _capped(text: str) -> str:
+    """``text`` within :data:`_EVIDENCE_CAP`; a cut drops its partial last word.
+
+    A word cut at the cap could be a secret shortened below its redaction
+    pattern, so the cut never keeps one.
+    """
+    if len(text) <= _EVIDENCE_CAP:
+        return text
+    return _TRAILING_WORD.sub("", text[:_EVIDENCE_CAP]).rstrip()
+
+
 #: A lone trailing ``&`` (background), not ``&&``.
 _BACKGROUND = re.compile(r"(?<!&)&\s*$")
 #: The native tool each counted ACP kind stands for.
@@ -256,10 +273,10 @@ class RepeatWatch:
             self._counts.pop(fingerprint, None)
             return {
                 "kind": call.kind,
-                "call": call_label(mapped)[:_EVIDENCE_BOUND],
+                "call": _capped(call_label(mapped, limit=_EVIDENCE_CAP + 1)),
                 "count": count,
                 "outcome": digest[:16],
-                "error": error_summary(outcome, limit=_EVIDENCE_BOUND)[:_EVIDENCE_BOUND],
+                "error": _capped(error_summary(outcome, limit=_EVIDENCE_CAP + 1)),
                 "tool_call_id": call_id,
             }
         self._counts[fingerprint] = (digest, count)

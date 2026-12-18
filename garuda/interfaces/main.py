@@ -2603,8 +2603,11 @@ def run_flow(args) -> int:
             if isinstance(repeated, list) and repeated and isinstance(repeated[-1], dict) \
                     and type(repeated[-1].get("count")) is int \
                     and isinstance(repeated[-1].get("call"), str):
+                from garuda.flows.long_step import repeat_line
+
+                # Redacted again before the bound: the receipt may be hand-edited or old.
                 extra += (f"; repeated failure: {repeated[-1]['count']}x "
-                          f"{' '.join(repeated[-1]['call'].split())[:300]}")
+                          f"{repeat_line(repeated[-1]['call'], 300)}")
             if receipt.get("readonly_tier") == "separated":  # the opt-in tier (#1137)
                 extra += "; read-only: separated (a throwaway copy, not confined)"
             print(f"  {receipt['step']} (attempt {receipt['attempt']}): "

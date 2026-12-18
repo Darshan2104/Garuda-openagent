@@ -757,6 +757,18 @@ default, never read from a project file) gives a flow that does not say otherwis
   identical failure, given one fresh harness session, and paused with
   `flow.step_repeated_failure` if it happens again
   ([long steps](long-running-steps.md#a-tool-call-that-keeps-failing)).
+  `repeat_watch: false` on the flow or on a role step turns this off for it, and
+  `repeat_watch: true` turns it on without the switch (a step's key wins over the
+  flow's):
+
+  ```yaml
+  flows:
+    build:
+      repeat_watch: false        # no repeated-failure watch in this flow
+      steps:
+        - role: coder
+          repeat_watch: true     # except on this step
+  ```
 
 An explicit key always wins, `retries: 0` included. A step that may edit is never
 retried automatically, and neither is a step with `on_result`; only an explicit

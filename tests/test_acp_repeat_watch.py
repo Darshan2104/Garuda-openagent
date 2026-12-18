@@ -620,3 +620,29 @@ async def test_an_approval_parked_at_a_trip_is_withdrawn(tmp_path, monkeypatch, 
     assert spy["after_turn"] == [({}, {})]
     children = meta.get("runtime_children", [])
     assert children and all(_pid_gone(c["pid"]) for c in children)
+
+
+# --- evidence bounds (#1206 part 4): consumers redact first, so nothing cuts a secret here ---
+
+def test_a_long_call_and_error_come_back_whole_for_the_consumer_to_redact():
+    token = "ghp_" + "Ab3" * 12  # built at run time; 36 characters after the prefix
+    command = "echo " + "x" * 150 + " " + token + " " + "y" * 400
+    text = "z" * 290 + " " + token + " " + "w" * 400
+    evidence = _repeat(RepeatWatch(), 5, command=command, text=text)
+    assert evidence["call"] == f"bash({command})" and len(evidence["call"]) > 300
+    assert evidence["error"] == text and token in evidence["error"]
+
+
+def test_the_safety_cap_drops_a_cut_word_and_never_counts_differently():
+    from garuda.acp import repeat_watch
+
+    cap = repeat_watch._EVIDENCE_CAP
+    assert cap >= 8_000
+    token = "xoxb-" + "1234567890-" + "abcDEF" * 4
+    head = "a " * ((cap - 20) // 2)
+    command = head + token + " tail"
+    evidence = _repeat(RepeatWatch(), 5, command=command, text=head + token)
+    assert evidence is not None and evidence["count"] == 5
+    for value in (evidence["call"], evidence["error"]):
+        assert len(value) <= cap and token[:8] not in value
+        assert value.rstrip().endswith("a")

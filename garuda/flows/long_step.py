@@ -818,10 +818,17 @@ class StepTurns:
                             extra={"ignore_error": True})
 
 
-def _repeat_line(value, limit: int) -> str:
-    """Agent text for the evidence: redacted, control characters removed, one line, bounded."""
+def repeat_line(value, limit: int) -> str:
+    """Agent text for the evidence: redacted, control characters removed, one line, bounded.
+
+    The order matters: redaction runs on the whole text first, so a bound can
+    never cut a secret short of its pattern and leave its prefix behind.
+    """
     text = redact_text(str(value))[0]
     return " ".join(_CONTROL.sub(" ", text).split())[:limit]
+
+
+_repeat_line = repeat_line
 
 
 def _repeat_evidence(report) -> dict:

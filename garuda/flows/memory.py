@@ -555,7 +555,8 @@ _PAUSES = {
     "flow.step_max_turns": "paused at its long_run.max_turns",
     "flow.step_refused": "stopped because the model refused the task",
     "flow.step_repeated_failure": ("paused because the same tool call kept failing the same "
-                                   "way, even in a fresh harness session"),
+                                   "way: Garuda ended the turn and paused the step (after one "
+                                   "fresh harness session, when its harness could be restarted)"),
 }
 
 
