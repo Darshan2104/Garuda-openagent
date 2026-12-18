@@ -16,6 +16,11 @@ here instead, so a problem is reported before any run:
 
 A read-only ACP role runs in its Docker confinement image, whose adapter is not
 the host one, so it is not probed.
+
+Design advice (#1208, :mod:`garuda.config.flow_advice`) about the flows of the
+effective configuration follows the role rows. It is read from the definitions
+and the role plans only, launches and probes nothing, and never changes the
+exit code.
 """
 
 from __future__ import annotations
@@ -70,26 +75,30 @@ def _check_entry(role: str, entry: str, plan, catalog, *, probe: bool, probe_pla
     return _row(role, entry, plan, OK, f"{plan.runtime_id} {answer.version} offers {shown}")
 
 
-def check_roles(workspace, *, probe: bool = False, probe_plan=None) -> list[dict] | None:
-    """One row per role entry; ``None`` when there is no ``garuda.yaml``.
-
-    ``probe_plan(manifest, record, plan)`` answers like
-    :func:`garuda.acp.options_probe.check_plan` (the default).
-    """
-    from garuda.acp.catalog import RuntimeSettingsError
-    from garuda.agents.fallbacks import candidates
+def _load(workspace):
+    """``(resolved, catalog)``, or ``None`` without a ``garuda.yaml``."""
     from garuda.agents.setup import prepare_runtime_catalog
     from garuda.config import garuda_yaml as gy
-    from garuda.runtime.registry import RegistryError
-    from garuda.runtime.roles import RoleRefused, plan_role
 
-    if probe_plan is None:
-        from garuda.acp.options_probe import check_plan as probe_plan
     resolved = gy.load_effective(workspace)
     if resolved is None:
         return None
-    catalog = prepare_runtime_catalog(workspace)
-    rows = []
+    return resolved, prepare_runtime_catalog(workspace)
+
+
+def _role_rows(resolved, catalog, *, probe: bool, probe_plan) -> tuple[list[dict], set[str]]:
+    """The role rows, and the roles that may run on an external (ACP) harness.
+
+    A role is external when its plan or any fallback entry is ``acp``; that is
+    read from the plans alone, so it launches nothing.
+    """
+    from garuda.acp.catalog import RuntimeSettingsError
+    from garuda.agents.fallbacks import candidates
+    from garuda.runtime.registry import RegistryError
+    from garuda.runtime.roles import RoleRefused, plan_role
+
+    rows: list[dict] = []
+    external: set[str] = set()
     for name in sorted(resolved.config.get("roles", {})):
         role_config = replace(resolved, role=name)
         try:
@@ -99,6 +108,8 @@ def check_roles(workspace, *, probe: bool = False, probe_plan=None) -> list[dict
             rows.append({"role": name, "entry": "role", "harness": None, "model_id": None,
                          "status": ERROR, "code": getattr(exc, "code", None), "detail": str(exc)})
             continue
+        if plan.kind == "acp" or any(entry.kind == "acp" for entry in chain):
+            external.add(name)
         for index, entry in enumerate(chain):
             row = _check_entry(name, "role" if index == 0 else f"fallback {index}", entry,
                                catalog, probe=probe, probe_plan=probe_plan)
@@ -107,7 +118,41 @@ def check_roles(workspace, *, probe: bool = False, probe_plan=None) -> list[dict
                 row["status"] = WARNING
                 row["detail"] += "; a run moves on to the next fallback entry"
             rows.append(row)
-    return rows
+    return rows, external
+
+
+def check_roles(workspace, *, probe: bool = False, probe_plan=None) -> list[dict] | None:
+    """One row per role entry; ``None`` when there is no ``garuda.yaml``.
+
+    ``probe_plan(manifest, record, plan)`` answers like
+    :func:`garuda.acp.options_probe.check_plan` (the default).
+    """
+    if probe_plan is None:
+        from garuda.acp.options_probe import check_plan as probe_plan
+    loaded = _load(workspace)
+    if loaded is None:
+        return None
+    return _role_rows(*loaded, probe=probe, probe_plan=probe_plan)[0]
+
+
+def flow_advice_rows(resolved, external_roles, *, protections_on: bool) -> list[dict]:
+    """Design advice (#1208) for every flow of the effective configuration, by name."""
+    from garuda.config import flow_advice
+
+    flows = resolved.config.get("flows", {})
+    roles = resolved.config.get("roles", {})
+    checks = bool(resolved.config.get("checks"))
+    found: list[dict] = []
+    for name in sorted(flows):
+        found += flow_advice.advise(name, flows[name], roles=roles, external_roles=external_roles,
+                                    checks_configured=checks, protections_on=protections_on)
+    return found
+
+
+def _advice_row(item: dict) -> dict:
+    return {"role": None, "entry": None, "harness": None, "model_id": None, "status": "advice",
+            "code": item["code"], "detail": item["detail"], "flow": item["flow"],
+            "step": item["step"], "fix": item["fix"]}
 
 
 def render(rows: list[dict]) -> list[str]:
@@ -125,18 +170,24 @@ def run(args) -> int:
     import json
     import sys
 
+    from garuda.acp.options_probe import check_plan
+    from garuda.config import flow_advice
     from garuda.config.garuda_yaml import GarudaConfigError
 
     try:
-        rows = check_roles(args.workspace, probe=args.probe)
+        loaded = _load(args.workspace)
+        if loaded is None:
+            print("No garuda.yaml (user or project). `garuda init` proposes one.")
+            return 0
+        resolved, catalog = loaded
+        rows, external = _role_rows(resolved, catalog, probe=args.probe, probe_plan=check_plan)
     except GarudaConfigError as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 2
-    if rows is None:
-        print("No garuda.yaml (user or project). `garuda init` proposes one.")
-        return 0
+    advice = flow_advice_rows(resolved, external, protections_on=flow_advice.protections_on())
     if args.json:
-        print(json.dumps(rows, indent=2))
+        print(json.dumps(rows + [_advice_row(item) for item in advice], indent=2))
     else:
-        print("\n".join(render(rows)) if rows else "No roles to check.")
+        lines = render(rows) if rows else ["No roles to check."]
+        print("\n".join(lines + [flow_advice.render(item) for item in advice]))
     return 1 if any(row["status"] == ERROR for row in rows) else 0

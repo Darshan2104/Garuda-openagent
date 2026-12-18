@@ -1058,6 +1058,10 @@ class FlowRunner:
         #: start of :meth:`_run` (a new flow reads the user setting, a resume the value
         #: recorded in its meta). Nothing changes while it is False.
         self.protections: bool = False
+        #: Whether a process waits out a ``flow.infra_wait`` stop of this run and continues
+        #: it (#1203): set by :class:`~garuda.flows.service.FlowExecutionService`; None (a
+        #: runner built directly) keeps the earlier rule, see :meth:`_infra_waits_here`.
+        self.infra_waiter: bool | None = None
         #: A ``garuda flow follow`` round (#1139): ``{origin, round}`` published into
         #: meta at start, and the CI failures or review comments (already filtered,
         #: bounded and redacted) for the reviewed step's first attempt, fenced.
@@ -1757,21 +1761,35 @@ class FlowRunner:
         plain = [s for i, s in enumerate(self.steps) if s.get("role") and not any(
             k in s for k in ("parallel", "signoff", "delegate", "review", "check"))
             and not (reviewed and i == len(self.steps) - 1)]
+
         def acp(s) -> bool:
-            if not s.get("role") or any(k in s for k in ("parallel", "delegate", "check", "signoff")):
+            # The roles whose sessions get the step's limits: a role step's role, a
+            # parallel group's members (_run_group) and a delegate step's lead, workers
+            # and citer (delegate.py); listed when any of them runs on ACP.
+            if any(k in s for k in ("check", "signoff")):
                 return False
-            try:
-                plan = self._role_plan(s["role"], step=s["id"])
-            except Exception:  # noqa: BLE001 - unresolved: not listed
-                return False
-            return plan is not None and plan.kind == "acp"
+            if "parallel" in s:
+                roles = list(s["parallel"])
+            elif "delegate" in s:
+                roles = [r for r in ((s.get("delegate") or {}).get(k)
+                                     for k in ("lead", "worker", "citer")) if r]
+            else:
+                roles = [s["role"]] if s.get("role") else []
+            for role in roles:
+                try:
+                    plan = self._role_plan(role, step=s["id"])
+                except Exception:  # noqa: BLE001 - unresolved: not listed
+                    continue
+                if plan is not None and plan.kind == "acp":
+                    return True
+            return False
 
         return protections.applied(
             self.flow, self.steps,
             read_only_ids={s["id"] for s in plain if self._read_only(s, s["role"])},
             refused=self._retries_refused(),
             acp_ids={s["id"] for s in self.steps if acp(s)},
-            infra_wait=self.operation_binding is None)
+            infra_wait=self._infra_waits_here())
 
     def _prompt(self, step: dict, role: str, inputs, *, read_only: bool | None = None,
                 extra=None, attached=None, sizes: list | None = None) -> str:
@@ -1862,11 +1880,20 @@ class FlowRunner:
             return "`garuda flow resume`"
         return "the dashboard's Resume (`POST /api/scenarios/resume`)"
 
+    def _infra_waits_here(self) -> bool:
+        """Whether a process waits out this run's ``flow.infra_wait`` stop and continues it:
+        the service says so (``infra_waiter``: ``garuda flow run``/``resume`` and the SDK
+        wait; ``garuda flow follow`` rounds and quota recovery do not); unset, a runner
+        built directly keeps the earlier rule (no dashboard operation)."""
+        if self.infra_waiter is not None:
+            return bool(self.infra_waiter) and self.operation_binding is None
+        return self.operation_binding is None
+
     def _infra_wait_on(self) -> bool:
         """Whether the infra wait applies: the flow's own key, else this run's switch value."""
-        # The default only where a process waits: a dashboard-owned flow has none.
+        # The default only where a process waits for the stop.
         return protections.infra_wait_on(
-            self.flow, self.protections and self.operation_binding is None)
+            self.flow, self.protections and self._infra_waits_here())
 
     def _infra_stop(self, step_id: str, failed: str, cause: dict | None) -> FlowStopped | None:
         """``flow.infra_wait`` for a step whose session failed on an infrastructure error,
@@ -1881,7 +1908,7 @@ class FlowRunner:
             return None  # unclear: keep today's stop
         wait = infra_wait.plan(rows, step_id)
         stop = FlowStopped(INFRA_WAIT_STOP, infra_wait.message(failed, wait, self._resume_hint(),
-                                               waits=self.operation_binding is None),
+                                               waits=self._infra_waits_here()),
                            step=step_id, cause=cause)
         stop.wait = wait
         return stop
