@@ -47,7 +47,7 @@ from pathlib import Path
 from typing import Any
 
 from garuda.flows import artifacts as art
-from garuda.flows import measure, prompting
+from garuda.flows import measure, prompting, protections
 from garuda.workspace.confined_acp import Confinement, ConfinementRefused, require_image
 
 JOURNAL = "journal.jsonl"
@@ -183,9 +183,15 @@ class StepLimits:
             ("tool_silence_sec", self.tool_silence_sec)) if value is not None}
 
 
-def step_limits(flow: dict, step: dict) -> StepLimits | None:
-    """A step's limits: its own ``limits`` over its flow's, key by key; ``None`` if neither."""
-    merged = {**(flow.get("limits") or {}), **(step.get("limits") or {})}
+def step_limits(flow: dict, step: dict, *, protections: bool = False) -> StepLimits | None:
+    """A step's limits: its own ``limits`` over its flow's, key by key; ``None`` if neither.
+
+    ``protections`` adds the ``flows.protections`` silence defaults (#1203) under both.
+    """
+    from garuda.flows import protections as switch
+
+    merged = {**switch.default_limits(flow, step, protections),
+              **(flow.get("limits") or {}), **(step.get("limits") or {})}
     if not merged:
         return None
 
@@ -375,14 +381,13 @@ def _reported_match_reason(independence: dict) -> str | None:
             f"{match['runtime']}")
 
 
-def _infra_continuation(flow: dict, meta: dict) -> dict | None:
+def _infra_continuation(on: bool, meta: dict) -> dict | None:
     """The review round an unchecked flow stopped in with ``flow.infra_wait`` (#1051), so
     its resume runs the stopped step of that round again; ``None`` otherwise."""
-    from garuda.flows import infra_wait
 
     stop = meta.get("flow_stop") if isinstance(meta.get("flow_stop"), dict) else {}
     continuation = meta.get("flow_continuation")
-    if (infra_wait.enabled(flow) and stop.get("code") == INFRA_WAIT_STOP
+    if (on and stop.get("code") == INFRA_WAIT_STOP
             and isinstance(continuation, dict)
             and continuation.get("pending") == stop.get("step")):
         return continuation
@@ -1047,6 +1052,14 @@ class FlowRunner:
         #: A checked flow continued after its in-process quota wait
         #: (:mod:`garuda.flows.checked_quota`): its steps get the quota note or brief.
         self.quota_continued = False
+        #: The shared ``flows.protections`` switch (#1203) for this run: decided at the
+        #: start of :meth:`_run` (a new flow reads the user setting, a resume the value
+        #: recorded in its meta). Nothing changes while it is False.
+        self.protections: bool = False
+        #: Whether a process waits out a ``flow.infra_wait`` stop of this run and continues
+        #: it (#1203): set by :class:`~garuda.flows.service.FlowExecutionService`; None (a
+        #: runner built directly) keeps the earlier rule, see :meth:`_infra_waits_here`.
+        self.infra_waiter: bool | None = None
         #: A ``garuda flow follow`` round (#1139): ``{origin, round}`` published into
         #: meta at start, and the CI failures or review comments (already filtered,
         #: bounded and redacted) for the reviewed step's first attempt, fenced.
@@ -1712,6 +1725,56 @@ class FlowRunner:
         spec = self.resolved.config.get("roles", {}).get(role, {})
         return self._no_edits(step, role) or spec.get("permissions") == "readonly"
 
+    def _retries_refused(self) -> bool:
+        return retries_refused(verification=self.verification_request is not None,
+                               owned_parent=self.require_owned and not self.owned_flow,
+                               quota_recovery=self.quota_recovery is not None)
+
+    def _retries(self, step: dict) -> int:
+        """Automatic retries of a plain step: explicit ``retries``, else the switch's default."""
+        if "retries" in step or not self.protections:
+            return step.get("retries", 0)
+        return protections.default_retries(
+            step, on=True, read_only=self._read_only(step, step["role"]),
+            refused=self._retries_refused())
+
+    def _applied_protections(self) -> dict:
+        # Only steps that reach _run_with_retries: not a reviewed flow's terminal reviewer,
+        # which runs once per review round.
+        reviewed = any(s.get("review") for s in self.steps)
+        plain = [s for i, s in enumerate(self.steps) if s.get("role") and not any(
+            k in s for k in ("parallel", "signoff", "delegate", "review", "check"))
+            and not (reviewed and i == len(self.steps) - 1)]
+
+        def acp(s) -> bool:
+            # The roles whose sessions get the step's limits: a role step's role, a
+            # parallel group's members (_run_group) and a delegate step's lead, workers
+            # and citer (delegate.py); listed when any of them runs on ACP.
+            if any(k in s for k in ("check", "signoff")):
+                return False
+            if "parallel" in s:
+                roles = list(s["parallel"])
+            elif "delegate" in s:
+                roles = [r for r in ((s.get("delegate") or {}).get(k)
+                                     for k in ("lead", "worker", "citer")) if r]
+            else:
+                roles = [s["role"]] if s.get("role") else []
+            for role in roles:
+                try:
+                    plan = self._role_plan(role, step=s["id"])
+                except Exception:  # noqa: BLE001 - unresolved: not listed
+                    continue
+                if plan is not None and plan.kind == "acp":
+                    return True
+            return False
+
+        return protections.applied(
+            self.flow, self.steps,
+            read_only_ids={s["id"] for s in plain if self._read_only(s, s["role"])},
+            refused=self._retries_refused(),
+            acp_ids={s["id"] for s in self.steps if acp(s)},
+            infra_wait=self._infra_waits_here())
+
     def _prompt(self, step: dict, role: str, inputs, *, read_only: bool | None = None,
                 extra=None, attached=None, sizes: list | None = None) -> str:
         """The step's prompt (:func:`garuda.flows.prompting.assemble`); ``extra`` ends it.
@@ -1801,19 +1864,35 @@ class FlowRunner:
             return "`garuda flow resume`"
         return "the dashboard's Resume (`POST /api/scenarios/resume`)"
 
+    def _infra_waits_here(self) -> bool:
+        """Whether a process waits out this run's ``flow.infra_wait`` stop and continues it:
+        the service says so (``infra_waiter``: ``garuda flow run``/``resume`` and the SDK
+        wait; ``garuda flow follow`` rounds and quota recovery do not); unset, a runner
+        built directly keeps the earlier rule (no dashboard operation)."""
+        if self.infra_waiter is not None:
+            return bool(self.infra_waiter) and self.operation_binding is None
+        return self.operation_binding is None
+
+    def _infra_wait_on(self) -> bool:
+        """Whether the infra wait applies: the flow's own key, else this run's switch value."""
+        # The default only where a process waits for the stop.
+        return protections.infra_wait_on(
+            self.flow, self.protections and self._infra_waits_here())
+
     def _infra_stop(self, step_id: str, failed: str, cause: dict | None) -> FlowStopped | None:
         """``flow.infra_wait`` for a step whose session failed on an infrastructure error,
         in a flow that turned the wait on (#1051); ``None`` keeps today's stop."""
         from garuda.flows import infra_wait
 
-        if not infra_wait.enabled(self.flow) or not infra_wait.transient_cause(cause):
+        if not self._infra_wait_on() or not infra_wait.transient_cause(cause):
             return None
         try:
             rows = receipts(self.store, self.flow_session)
         except (OSError, ValueError):
             return None  # unclear: keep today's stop
         wait = infra_wait.plan(rows, step_id)
-        stop = FlowStopped(INFRA_WAIT_STOP, infra_wait.message(failed, wait, self._resume_hint()),
+        stop = FlowStopped(INFRA_WAIT_STOP, infra_wait.message(failed, wait, self._resume_hint(),
+                                               waits=self._infra_waits_here()),
                            step=step_id, cause=cause)
         stop.wait = wait
         return stop
@@ -2083,7 +2162,10 @@ class FlowRunner:
             **({"starter": self.starter_record} if self.starter_record is not None else {}),
             **({"flow_operation": self.operation_binding}
                if self.operation_binding is not None else {}),
-            **({"launch_kind": "run"} if self.launch_kind == "run" else {})})
+            **({"launch_kind": "run"} if self.launch_kind == "run" else {}),
+            **({protections.META_KEY: protections.record(True),
+                protections.APPLIED_KEY: self._applied_protections()}
+               if self.protections else {})})
         if self.quota_recovery_status is not None:
             self.store.update_meta(self.flow_session, {"quota_recovery": self.quota_recovery_status})
         elif self.require_owned:
@@ -2199,6 +2281,17 @@ class FlowRunner:
         from garuda.runtime.process_supervision import CleanupUncertain
         from garuda.runtime.session_state import finished, interrupted
 
+        if resume:
+            # The live settings file is not read on a resume: the flow keeps the value
+            # it started with (#1203).
+            try:
+                self.protections = protections.recorded(self.store.load_meta(self.flow_session))
+            except Exception:  # noqa: BLE001 - unreadable meta is off (fail closed)
+                self.protections = False
+        else:
+            self.protections = (protections.applies(
+                launch_kind=self.launch_kind, background=self.background_admission is not None)
+                and protections.enabled())
         checked_resume = resume and checked_checkpoint is not None and self.verification_cli_checks is not None
         crash_resume = (resume and crash is not None and checked_checkpoint is None
                         and self.verification_cli_checks is not None)
@@ -2271,7 +2364,7 @@ class FlowRunner:
                 raise FlowStopped("flow.verification_reconciliation_required",
                                   "owned flow verification requires recovery from its durable phase; "
                                   "steps and checks are never replayed automatically")
-            self._infra_continuation = (_infra_continuation(self.flow, prior)
+            self._infra_continuation = (_infra_continuation(self._infra_wait_on(), prior)
                                         or _edit_review_continuation(self.steps, prior))
             # No recovery decision before the flow is proved not live: a second
             # process resuming a flow that still runs would quarantine its running
@@ -2827,6 +2920,10 @@ class FlowRunner:
         from garuda.runtime.session_state import finished, interrupted, started
         from garuda.workspace.flow_evidence import OwnedFlowEvidence
 
+        try:
+            self.protections = protections.recorded(self.store.load_meta(self.flow_session))
+        except Exception:  # noqa: BLE001 - unreadable meta is off (fail closed)
+            self.protections = False
         phase, reference, manifest_reference, baseline = await _settled_sync(self._rerun_inputs)
         lease = WorkspaceLeaseGuard(self.workspace, self.flow_session, mode="mutating",
                                     ttl_sec=self.lease_ttl)
@@ -2952,7 +3049,7 @@ class FlowRunner:
         prompt = self._prompt(step, "reviewer", inputs, read_only=True, attached=attached,
                               sizes=sizes)
 
-        limits = step_limits(self.flow, step)
+        limits = step_limits(self.flow, step, protections=self.protections)
 
         async def one(role):
             return role, await self.launcher(StepLaunch(
@@ -2987,7 +3084,7 @@ class FlowRunner:
                                step=step["id"])
         # One shared cause (#1051): when every failed member failed on an infrastructure
         # error, the group waits once instead of failing (see _infra_stop).
-        infra = stop is None and infra_wait.enabled(self.flow) and any(
+        infra = stop is None and self._infra_wait_on() and any(
             not outcome.success for _, outcome in outcomes)
         failed_members: list[str] = []
         shared = None
@@ -3291,7 +3388,7 @@ class FlowRunner:
                            tried: dict, *, checkpoint=None) -> None:
         """Run ``step`` and its terminal reviewer until approval or the rounds run out."""
         from garuda.context.redact import redact_text
-        from garuda.flows import infra_wait, memory
+        from garuda.flows import memory
         from garuda.flows import review as rv
 
         spec = step["review"]
@@ -3342,7 +3439,7 @@ class FlowRunner:
         # whether the next thing to run is its reviewer or a new review round.
         keep_checkpoint = (self.quota_recovery is not None
                            or self.verification_cli_checks is not None
-                           or self.owned_flow or infra_wait.enabled(self.flow) or edit)
+                           or self.owned_flow or self._infra_wait_on() or edit)
         tier: dict = {}
         for pair in range(start, rounds + 1):
             for target in (step, terminal):
@@ -3704,7 +3801,7 @@ class FlowRunner:
                 launched = (self.dir / "receipts" / _receipt_name(step["id"], attempt)).exists()
                 if (stop.code not in RETRYABLE_STOPS or stop.settled_refusal or not launched
                         or attempt - await _settled_sync(self._infra_waits, step["id"])
-                        > step.get("retries", 0)):
+                        > self._retries(step)):
                     raise
             tried[step["id"]] = attempt
             attempt += 1
@@ -3960,9 +4057,8 @@ class FlowRunner:
     def _infra_waits(self, step_id: str) -> int:
         """The step's attempts that stopped for an infrastructure wait (#1051): they
         never count against its ``retries``. Always 0 with the wait off."""
-        from garuda.flows import infra_wait
 
-        if not infra_wait.enabled(self.flow):
+        if not self._infra_wait_on():
             return 0
         return sum(1 for r in receipts(self.store, self.flow_session)
                    if r.get("step") == step_id
@@ -4142,7 +4238,7 @@ class FlowRunner:
 
         role = step["role"]
         no_edits = self._no_edits(step, role)
-        limits = step_limits(self.flow, step)
+        limits = step_limits(self.flow, step, protections=self.protections)
         plan = self._role_plan(role, step=step["id"], no_edits=no_edits)
         long = long_step.long_run(self.flow, step) if self.launch_kind == "flow" else None
         if long is not None and (plan is None or plan.kind != "acp"):
