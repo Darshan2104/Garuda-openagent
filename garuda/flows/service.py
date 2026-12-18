@@ -97,6 +97,9 @@ def _recorded_worktree(meta: dict) -> tuple[dict | None, dict | None]:
 class FlowExecutionService:
     def __init__(self, store: SessionStore | None = None):
         self.store = store if store is not None else SessionStore()
+        #: Whether the current run or resume waits out a flow.infra_wait stop in this
+        #: process (wait_for_quota, not quota recovery); handed to each runner (#1203).
+        self._infra_waiter = False
         #: Passed to each flow runner this service starts (``FlowRunner.on_started``):
         #: called with the flow session id before the flow's first step (#981).
         self.on_started = None
@@ -117,6 +120,8 @@ class FlowExecutionService:
         "feedback"}``: the new flow records its link and its reviewed step's first
         attempt gets the fenced feedback. None is every other run, unchanged.
         """
+        # Only a run that waits out its stops here has a process behind flow.infra_wait.
+        self._infra_waiter = bool(wait_for_quota)
         outcome = await self._execute(name, task, workspace, starter_record=starter_record,
                                       checks=checks, isolation=isolation,
                                       **({"follow": follow} if follow is not None else {}))
@@ -448,6 +453,7 @@ class FlowExecutionService:
         """Resume a stopped flow. With ``wait_for_quota`` (as for :meth:`run`) a checked
         flow stopped by a Claude usage limit whose reset has not passed waits for it
         first, and a limit hit again waits again."""
+        self._infra_waiter = bool(wait_for_quota) and recovery_record is None
         if not wait_for_quota or recovery_record is not None:
             return await self._resume(flow_session, recovery_record=recovery_record,
                                       recovery_root=recovery_root)
@@ -780,6 +786,7 @@ class FlowExecutionService:
             # A checked flow continued after its in-process quota wait: its prompts
             # carry the quota note or brief, as a quota recovery continuation's do.
             runner.quota_continued = quota_continued
+            runner.infra_waiter = self._infra_waiter
             runner.on_started = self.on_started
             if follow is not None and not resumed:
                 runner.flow_follow = {"origin": follow["origin"], "round": follow["round"]}

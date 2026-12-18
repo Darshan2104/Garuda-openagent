@@ -739,7 +739,40 @@ does not count against `retries`.
 `review.max_rounds`) and the terminal reviewer of a reviewed flow. A checked
 flow, or one under automatic quota recovery, refuses a flow that sets it
 (`flow.retries_unsupported`). A `flow resume` after the retries ran out runs
-the step once more.
+the step once more. With [`flows.protections`](#protections-flowsprotections) on,
+a read-only plain step that sets no `retries` gets one automatic retry.
+
+## Protections (`flows.protections`)
+
+The user-level setting `flows.protections: true` (global `settings.yaml`, off by
+default, never read from a project file) gives a flow that does not say otherwise:
+
+- a silence watchdog on ACP steps: stopped after 30 minutes without a message
+  from the harness, 120 while a tool call runs ([long-running steps](long-running-steps.md));
+- `infra_wait` ([recovery](recovery.md#infrastructure-failures-network-provider-harness-exit));
+- one automatic retry of a failed read-only plain step (`write_policy: no-edits`
+  on the step or role, or a role with `permissions: readonly`), with the usual
+  retry note in its prompt.
+
+An explicit key always wins, `retries: 0` included. A step that may edit is never
+retried automatically, and neither is a step with `on_result`; only an explicit
+`retries` retries it.
+
+`garuda flow run` and its resume (checked or not) and the SDK get the watchdog
+and `infra_wait`. Dashboard flow starts get the watchdog and, when unchecked, the
+read-only retry, but not the `infra_wait` default, because no process waits for
+them; their Resume runs the step again. `garuda flow follow` rounds and quota
+recovery continuations do not get the `infra_wait` default either, for the same
+reason. The watchdog covers a parallel group's members and a delegate step's
+sessions too. A checked flow and a flow under quota
+recovery get no automatic retry. `garuda run` parents (CLI or dashboard) and
+queued background runs get nothing. The watchdog applies to ACP sessions only; a
+native step is not covered by it. The automatic retry covers every stop that
+`retries` retries, so a read-only step cut off at the output limit is also retried
+once that stop is retryable (intended).
+A flow keeps the value it started with: a resume does not read the setting again.
+`garuda flow show` prints `protections: on when started` and what came from it
+(`--json` adds a `protections` object).
 
 ## Branch on a step result
 

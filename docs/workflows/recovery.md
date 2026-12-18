@@ -248,7 +248,8 @@ Not in this version:
 
 ## Infrastructure failures (network, provider, harness exit)
 
-Off by default. Turn it on per flow in `garuda.yaml`:
+Off by default. Turn it on per flow in `garuda.yaml` (or for every flow with
+`flows.protections: true`, below):
 
 ```yaml
 flows:
@@ -268,6 +269,16 @@ candidate, in the same round), a parallel group when every member that failed
 failed this way (one wait for the group, not one failure per member), and a
 delegate step's lead, its citer, or a round where every worker failed this way.
 
+With `flows.protections: true` in the user-level `settings.yaml`, a flow that
+does not set `infra_wait` gets it on where a process waits: `garuda flow run`,
+`garuda flow resume` (checked or not) and the SDK's `start`/`resume`. An explicit
+`infra_wait: false` in the flow turns it off again. A dashboard flow, a
+`garuda flow follow` round and a quota recovery continuation get no default,
+because no process waits for them. With an explicit `infra_wait: true` they stop
+with `flow.infra_wait`, and the message says no process is waiting: the dashboard's
+Resume or `garuda flow resume` runs the step again. A resumed flow keeps the value it started with, and
+`garuda run` parents and queued background runs never take it.
+
 The `garuda flow run` or `garuda flow resume` process (and the SDK's
 `start`/`resume`) waits, then continues the flow exactly as `garuda flow
 resume` does, with the next attempt of the same step. While it waits it prints:
@@ -282,7 +293,23 @@ resume` does, with the next attempt of the same step. While it waits it prints:
   says the wait budget is used; `garuda flow resume FLOW_ID` runs the step
   again with a fresh budget.
 - **Not a retry.** An attempt that stopped with `flow.infra_wait` does not
-  use up the step's `retries`.
+  use up the step's `retries`. With `flows.protections` on, a failed read-only
+  plain step also gets one automatic retry
+  ([Protections](defining-flows.md#protections-flowsprotections)); an
+  explicit `retries` wins (the note says which kind of retry it is). With the
+  switch on, a retried plain step, and the first attempt of a `flow resume`
+  whose next step is a plain one, is also told what the previous attempt's
+  receipt recorded. Garuda's own facts are stated directly: why it runs again,
+  the stop code, the declared outputs it did not produce, the recorded cause,
+  the harness's `stop_reason` and, for a step that may edit, how many files
+  Garuda measured as changed in the workspace while that attempt ran (each
+  attempt's session measures from its own start, so edits by earlier attempts
+  are not counted, and a change anyone else made meanwhile is). The stop
+  message, the cause detail and up to 20 of those file names follow, redacted
+  again and fenced as data. The note is at most 1,500 characters: the error
+  text is trimmed first, then the file names. A reviewed step keeps its round
+  brief, a branching revisit is not a resume, and a long step gets its resume
+  brief instead.
 - **Unclear is a failure.** A usage limit, a deadline or silence stop, a
   refusal, a guard stop, an agent error that names none of the above, or a
   group or round where any failed member failed otherwise keeps today's
@@ -304,11 +331,13 @@ resume` does, with the next attempt of the same step. While it waits it prints:
 Not in this version:
 
 - The schedule and the cap are fixed; there is no setting for them.
-- A dashboard-started or queued (`--bg`) flow gets the resumable stop and its
-  Resume, but no process waits for it.
+- A dashboard-started or queued (`--bg`) flow, a `garuda flow follow` round and
+  a quota recovery continuation get the resumable stop, but no process waits for
+  it; its message says so.
 - Quota recovery's scheduled job does not continue an unchecked flow whose
   waiting process died; run `garuda flow resume`.
-- There is no global default; the key is set per flow.
+- The `flows.protections` switch is the only global default; otherwise the key
+  is set per flow.
 - No failure breaker across different flows.
 - A parallel group runs again in full, also the members that succeeded.
 
