@@ -140,8 +140,29 @@ The agent's completion is recorded separately as `self_check`:
 | `null` | No self-check reported |
 
 After a failed build, compile or test, a completion backed only by display
-commands is rejected until a passing check is included. `self_check` never
-counts as verification. For stricter completion checking, use
+commands is rejected until a passing check is included.
+
+A completion whose summary says the agent wrote, created, saved or updated a
+named file (for example "Wrote x-summary.md.") is rejected when the file does
+not exist and nothing in the session shows it being written. The rejection
+names the file and asks the agent to write it, or to correct the summary. Any
+of these counts as written:
+
+- the file exists in the workspace when the completion is checked;
+- a successful `write_file`, `edit`, `multi_edit` or `notebook_edit` on that path;
+- the session's workspace changes listing it;
+- a `bash` command whose text names it, such as `echo … > x-summary.md`.
+
+Git-ignored files count, because the check does not rely on the workspace
+changes alone. A summary that only mentions or describes a file ("read
+notes.md", "a summary of notes.md", "Settings are saved to config.json", "Wrote
+a test that checks out.md") is not a claim. The check runs before any verification commands, in every mode, and
+has no setting. It checks that the file was written, not what it contains, and
+a false claim to have updated a file that already exists is not caught.
+
+`self_check` never counts as verification.
+
+For stricter completion checking, use
 [`--mode eval` or `rigorous`](modes.md#run-modes).
 
 ## In a workflow
