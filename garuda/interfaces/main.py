@@ -2558,6 +2558,10 @@ def run_flow(args) -> int:
 
                 window = recovery.get("rate_limit_type") or "usage"
                 print(f"  Claude {window} limit resets at {reset_time_text(int(recovery['reset_at']))}")
+        from garuda.flows import protections as flow_protections
+
+        if (protections_line := flow_protections.show_line(meta)) is not None:
+            print(protections_line)
         for line in _flow_verification_lines(store, args.flow_session, meta):
             print(line)
         for line in _review_approval_lines(meta):
