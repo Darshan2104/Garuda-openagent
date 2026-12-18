@@ -102,7 +102,10 @@ exactly as stored, never HTML-escaped, inside a fence:
 
 - The `fence` marker is random, made once per prompt after the fenced text is
   known, and never occurs in it, so an earlier step cannot guess or write the
-  closing tag.
+  closing tag. The one exception is the retry note's `attempt-error` block
+  (`flows.protections`): its marker is not random but derived from the fenced
+  text itself (sha256) and checked against it, so the same records always give
+  the same note and the text still cannot contain its own closing tag.
 - Every line inside starts with `| `, so no line inside can pass for a
   `[garuda]` line or a tag. Only `[garuda]` lines come from Garuda.
 - The intro line says what the text is for: a `plan` is the approach to

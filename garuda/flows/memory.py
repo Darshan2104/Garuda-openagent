@@ -791,6 +791,9 @@ def _error_body(parts: list[tuple[str, str]], cap: int) -> str:
 
 
 def _error_marker(body: str) -> str:
+    """The ``attempt-error`` fence marker: not random but derived from ``body`` (sha256)
+    and checked against it (re-derived until it does not occur in ``body``), so the same
+    records give the same note and the fenced text cannot hold its own closing tag."""
     marker = hashlib.sha256(body.encode("utf-8", "surrogatepass")).hexdigest()[:16]
     i = 0
     while marker in body:

@@ -402,3 +402,56 @@ async def test_a_branching_revisit_is_not_called_a_resume(repo):
         ("build", 1), ("check", 1), ("fix", 1), ("check", 2)]
     second = fake.launches[-1].prompt
     assert "the flow was resumed" not in second and "Garuda's record of attempt 1" not in second
+
+
+async def test_the_resume_note_goes_to_one_attempt_only(repo):
+    # The flag is cleared when the first attempt starts: a later revisit in the same
+    # resumed run (check, attempt 2, routed with no note of its own) is not a resume.
+    from tests.test_flow_branching import BUILD, FIX, _check, _checks, _config
+    from tests.test_flow_branching import _patch as _branch_patch
+
+    _write("flows:\n  branching: true\n  protections: true\n")
+    loop = _config(BUILD, _check(max_hops=2, retries=0), FIX)
+    first = await _runner(repo, Fake(repo, {"build": _errored("build exploded")}),
+                          config=loop).run()
+    assert first.stopped is not None and first.stopped.code == "flow.step_failed"
+    fake = Fake(repo, {"build": _branch_patch, "check": _checks(False, True),
+                       "fix": _branch_patch})
+    result = await _runner(repo, fake, config=loop,
+                           flow_session=first.flow_session).run(resume=True)
+    assert result.completed, result.stopped
+    assert [(x.step_id, x.attempt) for x in fake.launches] == [
+        ("build", 2), ("check", 1), ("fix", 1), ("check", 2)]
+    assert "the flow was resumed" in fake.launches[0].prompt
+    assert all("the flow was resumed" not in x.prompt for x in fake.launches[1:])
+
+
+async def test_a_long_step_retry_gets_its_brief_not_the_facts_note(repo, tmp_path, monkeypatch):
+    # The `long is None` guard: a long step's new attempt is told by its resume brief.
+    from garuda.config import garuda_yaml as gy
+    from garuda.flows.engine import FlowRunner
+    from tests.test_long_step import _install
+
+    _install(tmp_path, monkeypatch, "claude-usage-limit-legacy")
+    _write("flows:\n  protections: true\n")
+    config = {"version": 1,
+              "roles": {"planner": {"harness": "claude", "write_policy": "no-edits"}},
+              "flows": {"one": {"steps": [{"id": "plan", "role": "planner",
+                                           "outputs": ["plan"], "long_run": {}}]}}}
+    resolved = gy.resolve(gy.parse(config), None)
+    answers = [StepResult(str(uuid.uuid4()), False, "", error="boom-long-unique",
+                          error_code="AcpRemoteError"),
+               StepResult(str(uuid.uuid4()), True, _block("plan", "p"))]
+    prompts = []
+
+    async def launch(request):
+        assert request.turns is not None  # the step runs with its turn loop
+        prompts.append(request.prompt)
+        return answers.pop(0)
+
+    runner = FlowRunner(SessionStore(), repo, "one", resolved.config["flows"]["one"], resolved,
+                        task="plan it", launcher=launch)
+    await runner.run()
+    assert len(prompts) == 2
+    assert "Garuda's record of attempt" not in prompts[1]
+    assert "attempt-error" not in prompts[1]
