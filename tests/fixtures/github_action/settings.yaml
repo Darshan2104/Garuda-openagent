@@ -1,0 +1,22 @@
+# The GitHub Action self-test's ~/.agent/settings.yaml: the fake ACP agent as three
+# trusted runtimes, one per role. A garuda.yaml cannot name an executable; only this
+# file can. `garuda-selftest-acp` is fake_acp_agent.py, installed on PATH by the workflow.
+runtimes:
+  - runtime_id: selftest-planner
+    kind: acp
+    command: [garuda-selftest-acp, --role, planner]
+    version: '1'
+    setup: Put tests/fixtures/github_action/fake_acp_agent.py on PATH as garuda-selftest-acp.
+    modes: {ask: readonly, edit: smart}
+  - runtime_id: selftest-coder
+    kind: acp
+    command: [garuda-selftest-acp, --role, coder]
+    version: '1'
+    setup: Put tests/fixtures/github_action/fake_acp_agent.py on PATH as garuda-selftest-acp.
+    modes: {ask: readonly, edit: smart}
+  - runtime_id: selftest-reviewer
+    kind: acp
+    command: [garuda-selftest-acp, --role, reviewer]
+    version: '1'
+    setup: Put tests/fixtures/github_action/fake_acp_agent.py on PATH as garuda-selftest-acp.
+    modes: {ask: readonly, edit: smart}

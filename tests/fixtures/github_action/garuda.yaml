@@ -1,0 +1,24 @@
+# The GitHub Action self-test's user garuda.yaml (.github/workflows/action-selftest.yml).
+# Every role runs on the fake ACP agent in fake_acp_agent.py, declared as three runtimes
+# in settings.yaml: no model, no network, no secrets. Each role has its own runtime, so
+# the reviewer is independent of the coder.
+#
+# plan-build-review is the packaged flow as `garuda init` copies it: without
+# `write_policy: no-edits`, which on an external harness needs a Docker confinement image.
+version: 1
+defaults:
+  role: coder
+roles:
+  planner: {harness: selftest-planner, permissions: smart}
+  coder: {harness: selftest-coder, permissions: smart}
+  reviewer: {harness: selftest-reviewer, permissions: smart}
+flows:
+  plan-build-review:
+    description: A plan, an implementation, and an independent review of it (self-test).
+    # The fake answers at once; a hang fails the flow in minutes, not at the job timeout.
+    limits: {silence_min: 2}
+    steps:
+      - {id: plan, role: planner, outputs: [plan]}
+      - {id: build, role: coder, inputs: [plan], outputs: [patch],
+         review: {by: reviewer, max_rounds: 2}}
+      - {id: review, role: reviewer, inputs: [plan, patch], outputs: [review]}

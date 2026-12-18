@@ -157,6 +157,7 @@ nav:
       - Command builder: guides/command-builder.md
       - Scheduled recovery (cron): features/scheduled-recovery.md
       - CI and scripts: features/ci-and-scripts.md
+      - GitHub Action: features/github-action.md
       - Recipes: features/recipes.md
       - HTTP service and ACP server: features/http-and-acp-server.md
       - Routing and handoff: features/routing-and-handoff.md
