@@ -736,9 +736,11 @@ failure, see [Infrastructure failures](recovery.md#infrastructure-failures-netwo
 does not count against `retries`.
 
 `retries` is refused on a parallel group, a reviewed step (use
-`review.max_rounds`) and the terminal reviewer of a reviewed flow. A checked
-flow, or one under automatic quota recovery, refuses a flow that sets it
-(`flow.retries_unsupported`). A `flow resume` after the retries ran out runs
+`review.max_rounds`) and the terminal reviewer of a reviewed flow. A flow
+under automatic quota recovery refuses a flow that sets it
+(`flow.retries_unsupported`), and so does a checked flow unless
+[`approvals.owned_shapes`](checked-flows.md#retries-parallel-groups-and-branching)
+is on. A `flow resume` after the retries ran out runs
 the step once more. With [`flows.protections`](#protections-flowsprotections) on,
 a read-only plain step that sets no `retries` gets one automatic retry.
 

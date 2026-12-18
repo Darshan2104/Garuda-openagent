@@ -100,9 +100,14 @@ DELEGATE_CLOSURE_KEYS = ("session_workspace_identity", "operation_id")
 
 
 def retries_refused(*, verification: bool, owned_parent: bool = False,
-                    quota_recovery: bool = False) -> bool:
-    """Whether a flow run in this mode refuses step ``retries`` (#810)."""
-    return verification or owned_parent or quota_recovery
+                    quota_recovery: bool = False, owned_shapes: bool = False) -> bool:
+    """Whether a flow run in this mode refuses step ``retries`` (#810).
+
+    ``owned_shapes`` (``approvals.owned_shapes``, #1207) lifts only the checked
+    refusal: a run parent, a queued background run and quota recovery refuse as
+    before whatever it says.
+    """
+    return (verification and not owned_shapes) or owned_parent or quota_recovery
 
 
 RETRY_NOTE = ("[garuda] An earlier attempt of this step failed. Its partial edits may already be "
@@ -1043,6 +1048,13 @@ class FlowRunner:
         #: (``approvals.confined_copies``, #1183); set by :meth:`_owned_delegate_gate`.
         self.confined_copies = False
         self._prior_attempts = {}
+        #: ``(step, attempt)`` -> the receipt of every attempt this run settled, as
+        #: written (#1207).
+        self._settled_receipts: dict = {}
+        #: ``(step, attempt)`` -> the receipt of a stopped attempt this run settled and
+        #: went past (a retried attempt, #1207; routed failures later): the final
+        #: coverage check counts it with the done receipts and the prior attempts.
+        self._walked_past: dict = {}
         self._owned_snapshot = None
         self._verification_quarantined = False
         self._interrupted_acceptance_receipts = None
@@ -1055,6 +1067,11 @@ class FlowRunner:
         #: start of :meth:`_run` (a new flow reads the user setting, a resume the value
         #: recorded in its meta). Nothing changes while it is False.
         self.protections: bool = False
+        #: ``approvals.owned_shapes`` (#1207) for this run: decided at the start of
+        #: :meth:`_run` for a checked CLI flow or a dashboard flow (a new flow reads
+        #: the user setting, a resume the value recorded in its meta). While it is
+        #: False a checked flow refuses step ``retries`` as before.
+        self.owned_shapes: bool = False
         #: Whether a process waits out a ``flow.infra_wait`` stop of this run and continues
         #: it (#1203): set by :class:`~garuda.flows.service.FlowExecutionService`; None (a
         #: runner built directly) keeps the earlier rule, see :meth:`_infra_waits_here`.
@@ -1725,9 +1742,13 @@ class FlowRunner:
         return self._no_edits(step, role) or spec.get("permissions") == "readonly"
 
     def _retries_refused(self) -> bool:
+        # A checked CLI flow is owned too (its verification request), but it is not a
+        # run parent or a queued run: with owned_shapes (#1207) only those still refuse.
         return retries_refused(verification=self.verification_request is not None,
-                               owned_parent=self.require_owned and not self.owned_flow,
-                               quota_recovery=self.quota_recovery is not None)
+                               owned_parent=(self.require_owned and not self.owned_flow
+                                             and not self.owned_shapes),
+                               quota_recovery=self.quota_recovery is not None,
+                               owned_shapes=self.owned_shapes)
 
     def _retries(self, step: dict) -> int:
         """Automatic retries of a plain step: explicit ``retries``, else the switch's default."""
@@ -2164,7 +2185,8 @@ class FlowRunner:
             **({"launch_kind": "run"} if self.launch_kind == "run" else {}),
             **({protections.META_KEY: protections.record(True),
                 protections.APPLIED_KEY: self._applied_protections()}
-               if self.protections else {})})
+               if self.protections else {}),
+            **({"flow_owned_shapes": True} if self.owned_shapes else {})})
         if self.quota_recovery_status is not None:
             self.store.update_meta(self.flow_session, {"quota_recovery": self.quota_recovery_status})
         elif self.require_owned:
@@ -2191,6 +2213,29 @@ class FlowRunner:
             from garuda.flows.delegate_edit import DISABLED_MESSAGE, DISABLED_STOP
 
             raise FlowStopped(DISABLED_STOP, DISABLED_MESSAGE, step=edit["id"])
+
+    def _owned_shapes_admitted(self, *, resume: bool) -> bool:
+        """``approvals.owned_shapes`` for this run (#1207), decided before any refusal.
+
+        Only a checked CLI flow or a dashboard flow (the kinds
+        :meth:`_owned_delegate_gate` admits) can have it. A new run reads the user
+        setting; a resume reads the value its flow recorded when it started, never
+        the live setting, and unreadable meta is off (fail closed).
+        """
+        from garuda.config import garuda_yaml
+
+        checked_cli = (self.verification_cli_checks is not None and self.operation_binding is None
+                       and self.background_admission is None and self.launch_kind == "flow"
+                       and self.quota_recovery is None)
+        dashboard = self.owned_flow and self.quota_recovery is None
+        if not (checked_cli or dashboard):
+            return False
+        if resume:
+            try:
+                return self.store.load_meta(self.flow_session).get("flow_owned_shapes") is True
+            except Exception:  # noqa: BLE001 - unreadable meta is off (fail closed)
+                return False
+        return garuda_yaml.owned_shapes_enabled(self.resolved.config)
 
     def _owned_delegate_gate(self) -> None:
         """Admit an owned flow's delegate step, or refuse it before the lease (#1172).
@@ -2291,6 +2336,7 @@ class FlowRunner:
             self.protections = (protections.applies(
                 launch_kind=self.launch_kind, background=self.background_admission is not None)
                 and protections.enabled())
+        self.owned_shapes = self._owned_shapes_admitted(resume=resume)
         checked_resume = resume and checked_checkpoint is not None and self.verification_cli_checks is not None
         crash_resume = (resume and crash is not None and checked_checkpoint is None
                         and self.verification_cli_checks is not None)
@@ -2310,13 +2356,16 @@ class FlowRunner:
             raise FlowStopped("flow.verification_reconciliation_required",
                               "a checked owned flow resumes only from its checkpoint")
         if retries_refused(verification=self.verification_request is not None,
-                           owned_parent=self.require_owned and not self.owned_flow,
-                           quota_recovery=self.quota_recovery is not None) and any(
+                           owned_parent=(self.require_owned and not self.owned_flow
+                                         and not self.owned_shapes),
+                           quota_recovery=self.quota_recovery is not None,
+                           owned_shapes=self.owned_shapes) and any(
                 step.get("retries") for step in self.steps):
-            # A checked flow accounts for every attempt in its evidence and
-            # checkpoints, a run parent or queued run is one attempt, and quota
-            # recovery continues from recorded stops; none of them knows about an
-            # automatic retry, so the combination is refused (#810). A
+            # A run parent or queued run is one attempt, and quota recovery
+            # continues from recorded stops; neither knows about an automatic
+            # retry, so the combination is refused (#810). A checked flow is
+            # refused too unless `approvals.owned_shapes` admitted it (#1207): then
+            # its evidence covers every retried attempt (`_walked_past`). A
             # dashboard-owned flow without checks retries as `garuda flow run`
             # does: every attempt is its own proved-closed owned worker.
             raise FlowStopped(RETRIES_UNSUPPORTED, RETRIES_UNSUPPORTED_MESSAGE)
@@ -2674,7 +2723,8 @@ class FlowRunner:
             if self.verification_request is not None:
                 try:
                     entries, attempts = await _settled_sync(self._checked_history)
-                    known = {(row["step"], row["attempt"]): row for row in done} | self._prior_attempts
+                    known = ({(row["step"], row["attempt"]): row for row in done}
+                             | self._prior_attempts | self._walked_past)
                     if known != {(row["step"], row["attempt"]): row for row in attempts}:
                         raise FlowStopped("flow.evidence_incomplete", "step attempt coverage is incomplete")
                     coverage = self._evidence_coverage(entries, attempts)
@@ -3703,6 +3753,11 @@ class FlowRunner:
                         or attempt - await _settled_sync(self._infra_waits, step["id"])
                         > self._retries(step)):
                     raise
+            # The stopped attempt this run walks past stays in the evidence
+            # coverage (#1207); without its settled receipt coverage fails closed.
+            walked = self._settled_receipts.get((step["id"], attempt))
+            if walked is not None:
+                self._walked_past[(step["id"], attempt)] = walked
             tried[step["id"]] = attempt
             attempt += 1
             extra = RETRY_NOTE
@@ -4012,6 +4067,8 @@ class FlowRunner:
     async def _record_step_receipt(self, receipt: dict) -> None:
         step, attempt = receipt["step"], receipt["attempt"]
         await _settled_sync(_write_once, self.dir / "receipts" / _receipt_name(step, attempt), receipt)
+        # As the coverage check reads it back from disk (#1207).
+        self._settled_receipts[(step, attempt)] = json.loads(json.dumps(receipt, sort_keys=True))
         await _settled_sync(_append, self.dir / JOURNAL,
                             {"event": "receipt", "step": step, "attempt": attempt, "at": _now()})
         await self._touch()

@@ -150,7 +150,7 @@ Attempt numbers come from the receipts on disk, so a retry gets the next free nu
 [garuda] An earlier attempt of this step failed. Its partial edits may already be in the workspace; inspect existing work before acting.
 ```
 
-`retries` is refused for checked flows, run parents and quota-recovered flows (`flow.retries_unsupported`): their evidence and checkpoints assume a stopped attempt ends the run.
+`retries` is refused for run parents and quota-recovered flows (`flow.retries_unsupported`), and for checked flows unless `approvals.owned_shapes` is on. With it on, each attempt of a checked flow is its own owned worker with its own receipt and evidence boundary, and the final evidence covers every attempt.
 
 ### Branching (`on_result`)
 

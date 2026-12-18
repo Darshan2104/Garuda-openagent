@@ -237,6 +237,40 @@ or your workspace overlap, the flow is refused before anything starts with
 Turn the setting off to run it as before. A flow run from a terminal without
 `--check` is not affected.
 
+## Retries, parallel groups and branching
+
+A checked flow refuses step `retries` (`flow.retries_unsupported`) unless
+`approvals.owned_shapes: true` is set in your user `garuda.yaml`. A project
+file may turn it off, never on.
+
+```yaml
+# ~/.agent/garuda.yaml
+approvals:
+  owned_shapes: true
+flows:
+  fix:
+    steps:
+      - {id: fix, role: coder, outputs: [patch], retries: 2}
+```
+
+```bash
+garuda flow run fix -t "Fix the failing parser test" --check "python -m pytest -q"
+```
+
+With the setting on:
+
+- Each attempt runs as its own supervised worker, with its own closure proof,
+  intent, receipt and evidence boundary.
+- The next attempt starts only after the previous one is proved closed. An
+  attempt whose closure is not proved quarantines the flow and is never retried.
+- The checks run once, on the final workspace.
+- A `flow resume` keeps the attempt budget and the setting the flow started
+  with, even if you changed the setting since.
+
+A dashboard start with checks runs them the same way, and its preview binds the
+setting: turning it off after a preview refuses the start. Run parents, queued
+background runs and quota recovery still refuse step retries.
+
 ## Review approval is bound to the candidate
 
 A reviewer's approval is bound to the build attempt it reviewed, that
@@ -275,7 +309,7 @@ records were proved (`committed`, `uncommitted`, `not_started`, `none` or
 |---|---|
 | `flow.verification_unavailable` | Not Linux |
 | `flow.parallel_verification_unavailable` | The flow has a parallel group |
-| `flow.retries_unsupported` | A step sets `retries`; the checked flow accounts for every attempt itself |
+| `flow.retries_unsupported` | A step sets `retries` and `approvals.owned_shapes` is off ([Retries](#retries-parallel-groups-and-branching)) |
 | `flow.delegate_verification_unavailable` | The flow has a delegate step and `approvals.owned_delegate` is off ([Delegate steps](#delegate-steps-in-a-checked-flow)) |
 | `flow.copy_confinement_unavailable` | `approvals.confined_copies` is on and this host cannot lock each session to its copy ([Lock each copy](#lock-each-copy-to-its-session)) |
 | `flow.branching_unsupported` | A step uses `on_result`, or the flow has a [check step](defining-flows.md#check-steps-run-a-command-and-branch-on-pass-or-fail). A check step is not verification: it never sets the verdict and never satisfies these checks |
@@ -306,8 +340,9 @@ verified. See
 ## Limits and gotchas
 
 - Configured `checks:` make every `garuda flow run` checked, including flows
-  with parallel groups or retries, which then refuse. Remove the key or move
-  the checks to `--check` on the runs that need them.
+  with parallel groups or retries, which then refuse (retries run when
+  `approvals.owned_shapes` is on). Remove the key or move the checks to
+  `--check` on the runs that need them.
 - A checked step that may run longer than one hour must set
   `limits.deadline_min`.
 - Quota recovery never runs checked flows; a checked flow waits out a Claude

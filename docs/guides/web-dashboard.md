@@ -460,7 +460,7 @@ Everything else is copy-only, with its reason: a read-only dashboard
 `flow.delegate_verification_unavailable` for a delegate step while
 `approvals.owned_delegate` is off,
 `flow.long_run_unsupported`, and `flow.retries_unsupported` for step retries in a
-checked flow), a step above the ceiling (`starter.permission_exceeds_ceiling`), a role the project
+checked flow while `approvals.owned_shapes` is off), a step above the ceiling (`starter.permission_exceeds_ceiling`), a role the project
 file chose (`starter.project_role`), or another readiness error. Preview and Copy
 always work. A flow with parallel groups stays CLI-only: its reason says
 "Parallel groups run only from the CLI" with the exact `garuda flow run` command
@@ -528,8 +528,9 @@ permission ceiling. Refusals, interruptions, liveness and quota stops are never
 retried, and an attempt whose cleanup is unproved quarantines the flow instead.
 The `retries` values are part of the preview digest, so an edited value refuses a
 start (`starter.preview_changed`) or a resume (`flow.resume_definition_changed`).
-A checked flow (configured or explicit checks) still refuses retries
-(`flow.retries_unsupported`), as a terminal run with `--check` does. The preview
+A checked flow (configured or explicit checks) refuses retries
+(`flow.retries_unsupported`) unless `approvals.owned_shapes` is on, as a
+terminal run with `--check` does; with it on, the preview binds the setting. The preview
 of a flow with retries lists, under **Before you start**, how many more times each
 such step may run. On the session page each attempt is listed: an attempt the
 engine ran again in the same run is marked **retry** (an attempt a resume ran is

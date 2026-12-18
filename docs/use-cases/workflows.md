@@ -322,7 +322,8 @@ a flow `isolation` other than `shared` (`starter.isolation_unsupported`),
 parallel groups (`starter.parallel_ownership_unavailable`: their members run
 in-process outside the owned worker supervision and approval broker), a
 `long_run` step on a non-ACP role (`flow.long_run_unsupported`) and step retries
-in a checked flow (`flow.retries_unsupported`, as with `--check`). Run those
+in a checked flow (`flow.retries_unsupported`, as with `--check`, unless
+`approvals.owned_shapes` is on). Run those
 with the equivalent command in a terminal. Step retries without checks run from
 the dashboard exactly as `garuda flow run` runs them, each attempt its own owned
 worker. A dashboard-started flow is never resumed automatically; it resumes

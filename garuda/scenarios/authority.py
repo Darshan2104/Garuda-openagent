@@ -105,14 +105,16 @@ def _checked(plan) -> bool:
                for check in getattr(plan, "checks", None) or ())
 
 
-def _owned_shape_blockers(name: str, flow: dict, block, *, checked: bool) -> None:
+def _owned_shape_blockers(name: str, flow: dict, block, *, checked: bool,
+                          owned_shapes: bool = False) -> None:
     """Flow shapes the owned engine refuses after admission, refused before it.
 
     Step ``retries`` follow the CLI rule (#810): a reviewed step, the terminal
     reviewer of a reviewed flow and a parallel group refuse them when the
     configuration loads (for every caller), and a checked flow refuses them with
     the engine's own ``flow.retries_unsupported``; a dashboard-owned flow without
-    checks runs them. A non-shared ``isolation`` refuses
+    checks runs them. With ``approvals.owned_shapes: true`` (``owned_shapes``,
+    #1207) a checked flow runs them too. A non-shared ``isolation`` refuses
     (``starter.isolation_unsupported``); parallel groups are refused below.
     Packaged flows have none of these shapes, so the packaged starters'
     authority is unchanged. Blockers are not part of the envelope or its digest.
@@ -121,7 +123,8 @@ def _owned_shape_blockers(name: str, flow: dict, block, *, checked: bool) -> Non
     from garuda.flows.engine import RETRIES_UNSUPPORTED, retries_refused
 
     for step in effective_flow_steps(flow):
-        if step.get("retries") and retries_refused(verification=checked):
+        if step.get("retries") and retries_refused(verification=checked,
+                                                   owned_shapes=owned_shapes):
             block(RETRIES_UNSUPPORTED,
                   f"Step {step['id']} sets retries: {step['retries']}, which a checked flow "
                   "never runs: its evidence and resume checkpoint assume a stopped attempt "
@@ -224,7 +227,13 @@ def flow_authority(plan, context, *, max_permission: str, server_epoch: str,
     #: Whether an owned delegate step is admitted (``approvals.owned_delegate``, #1172).
     delegated = False
     flow = context.flow or {"steps": []}
-    _owned_shape_blockers(plan.target, flow, block, checked=_checked(plan))
+    checked = _checked(plan)
+    shapes = _owned_shapes(context)
+    _owned_shape_blockers(plan.target, flow, block, checked=checked, owned_shapes=shapes)
+    # Checked step retries admitted by approvals.owned_shapes (#1207).
+    from garuda.config.garuda_yaml import effective_flow_steps
+
+    shaped = shapes and checked and any(s.get("retries") for s in effective_flow_steps(flow))
     for index, step in enumerate(flow.get("steps", [])):
         if step.get("parallel"):
             from garuda.flows.engine import PARALLEL_OWNED_REASON
@@ -284,11 +293,20 @@ def flow_authority(plan, context, *, max_permission: str, server_epoch: str,
                  # ... and approvals.confined_copies when it is on (#1183): turning it
                  # off after a preview changes the digest, so the start refuses.
                  **({"confined_copies": True} if delegated and _confined(context) and any(
-                     (s.get("delegate") or {}).get("mode") == "edit" for s in steps) else {})},
+                     (s.get("delegate") or {}).get("mode") == "edit" for s in steps) else {}),
+                 # Bound only when it admits a checked flow's retries (#1207): turning
+                 # it off after a preview changes the digest; unchanged otherwise.
+                 **({"owned_shapes": True} if shaped else {})},
         "capabilities": _capabilities(backend_available, approval_available),
     }
     return {"digest": digest(envelope), "can_start": not blockers,
             "envelope": envelope, "diagnostics": blockers}
+
+
+def _owned_shapes(context) -> bool:
+    from garuda.config.garuda_yaml import owned_shapes_enabled
+
+    return owned_shapes_enabled(getattr(getattr(context, "resolved", None), "config", None))
 
 
 def _confined(context) -> bool:
