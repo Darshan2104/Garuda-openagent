@@ -614,7 +614,9 @@ the fix. If you only have a code, search this page for it, or jump to
     step's files, its outputs). `flow.step_max_turns`: it used
     `long_run.max_turns`. A `long_run` step that reaches `long_run.max_hours`
     stops with `flow.step_deadline`. `flow.step_refused`: the model refused the
-    task, which is never continued. Read the step's progress file
+    task, which is never continued; a plain ACP step (no `long_run`) whose turn
+    ended `refusal` also stops with `flow.step_refused`, never retried, instead
+    of being recorded done. Read the step's progress file
     (`progress/STEP-ATTEMPT.jsonl` beside the flow's receipts, see `garuda flow
     show`) for each turn's stop reason, change and progress note, adjust the
     task or `long_run`, then `garuda flow resume FLOW_ID`. See
