@@ -761,9 +761,12 @@ retried automatically, and neither is a step with `on_result`; only an explicit
 `garuda flow run` and its resume (checked or not) and the SDK get the watchdog
 and `infra_wait`. Dashboard flow starts get the watchdog and, when unchecked, the
 read-only retry, but not the `infra_wait` default, because no process waits for
-them; their Resume runs the step again. A checked flow and a flow under quota
+them; their Resume runs the step again. `garuda flow follow` rounds and quota
+recovery continuations do not get the `infra_wait` default either, for the same
+reason. The watchdog covers a parallel group's members and a delegate step's
+sessions too. A checked flow and a flow under quota
 recovery get no automatic retry. `garuda run` parents (CLI or dashboard) and
-queued background runs get nothing. The watchdog applies to ACP steps only; a
+queued background runs get nothing. The watchdog applies to ACP sessions only; a
 native step is not covered by it. The automatic retry covers every stop that
 `retries` retries, so a read-only step cut off at the output limit is also retried
 once that stop is retryable (intended).
