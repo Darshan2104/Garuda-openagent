@@ -64,6 +64,154 @@ def has_numeric_contradiction(text: str, ratio: float = CONTRADICTION_RATIO) -> 
     return max(numbers) / min(numbers) > ratio
 
 
+# A summary's claim to have written a named file (#1220). The parser will never
+# be exact, so the gate rejects only a claimed file that is also missing with no
+# write sign (`CompletionVerifier._unwritten_claim`); the parser is tightened so
+# that a missing file that is only mentioned is not claimed either:
+#
+# - A write verb counts only in first-person or agentless past or perfect form:
+#   "Wrote", "I wrote", "Created", "have saved". Every word between the clause
+#   start and the verb must be in `_CLAIM_LEAD_WORDS`, so "Settings are saved",
+#   "The script wrote", "could not write" and "x.md was not created" claim nothing.
+# - A verb after a be-word (`_BE_WORDS`) earlier in the same sentence part is a
+#   description, even across "and" ("Settings are loaded and saved to x.json"),
+#   unless a first-person pronoun leads the verb ("x.md was empty and I wrote y.md").
+# - The claimed file is the verb's direct object ("Wrote the summary file x.md"),
+#   or the target after "to", "into" or "as". A file after a subject word ("of",
+#   "for", "about", "on", "from", "with", "using", "summarising", ...), an "-ing"
+#   word or any other preposition is what the write is about, not what was
+#   written. A "to"/"into"/"as" not followed by a file (after optional
+#   determiners) is an infinitive or a phrase ("to write results to out.csv",
+#   "as requested") and ends the object. So does a relative or subordinate clause
+#   ("that", "which", "if", ...): "Wrote a test that checks out.md" claims nothing.
+# - "Updated" takes only its direct object ("Updated the output name to
+#   out.csv" names a new value, not a written file), a negative object ("Wrote
+#   nothing to x.md") claims nothing, and a leading Markdown list marker or
+#   emphasis ("- Wrote x.md", "**Wrote** x.md") does not hide a claim.
+# - A be-word carries across commas within one sentence ("Notes are read, then
+#   saved to out.md" is a description); it resets only at ". ; : ! ?" or a newline.
+#
+# The token's extension must be a common file type (`_CLAIM_EXTENSIONS`), so
+# "1.2", "config.timeout" and "os.path.join" are not files.
+_FILE_TOKEN_RE = re.compile(
+    r"^[`'\"]?(?P<path>[\w./\\-]*\w\.(?P<ext>[A-Za-z][A-Za-z0-9]{0,7}))[`'\"]?[,)]?$"
+)
+_SENTENCE_PART_RE = re.compile(r"[.;:!?](?=\s|$)|\n")
+_PAST_WRITE_VERBS = frozenset("wrote created saved updated".split())
+_HAVE_WORDS = frozenset("have i've we've".split())
+_FIRST_PERSON = frozenset("i we i've we've".split())
+_CLAIM_LEAD_WORDS = _FIRST_PERSON | _HAVE_WORDS | frozenset(
+    "also then successfully just now finally already".split())
+_BE_WORDS = frozenset("is are was were be been being gets will".split())
+# Words that end the clause the verb's object is read from.
+_CLAUSE_JOINERS = frozenset("and or but then because while so after before".split())
+_TARGET_WORDS = frozenset("to into as".split())
+# An object that says nothing was written: "Wrote nothing to x.md", "Saved no changes".
+_NEGATIVE_OBJECTS = frozenset("nothing no none".split())
+# A Markdown list marker or quote before the verb: "- Wrote x.md", "1) Created y.md".
+_LIST_MARKER_RE = re.compile(r"^(?:[-*+>]|\d+[.)])$")
+# Words that may sit between "to"/"into"/"as" and the target file.
+_DETERMINERS = frozenset("the a an new file this its their our my your".split())
+# A relative or subordinate clause after the object: its files are not written.
+_OBJECT_STOP_WORDS = frozenset(
+    "that which who whom whose where when whenever if whether so unless until "
+    "since once".split())
+# A file after one of these is what the written thing is about, its source or
+# its location, not the file that was written: "a summary of notes.md", "tests
+# for utils.py", "notes on plan.md", "the import in main.py".
+_SUBJECT_WORDS = frozenset(
+    "of for about on from with using via like than against regarding describing "
+    "summarising summarizing covering per based in at under inside within near by "
+    "over across through without onto upon".split())
+_CLAIM_EXTENSIONS = frozenset("""
+    md markdown txt rst adoc tex org log csv tsv json jsonl ndjson yaml yml toml ini cfg
+    conf env xml html htm css scss sass less svg png jpg jpeg gif webp pdf ipynb py pyi
+    js mjs cjs jsx ts tsx vue svelte go rs java kt kts scala c h cc cpp cxx hpp cs swift
+    rb php pl lua r jl sh bash zsh ps1 bat sql proto graphql gradle lock patch diff dat
+    out bin gz zip tar parquet
+""".split())
+
+
+def _plain(word: str) -> str:
+    return word.lower().replace("\u2019", "'").strip("`'\",)*_")
+
+
+def _claimed_object(words: list[str], verb: str = "") -> list[str]:
+    """The files a write verb's object and to/into/as target name.
+
+    For "updated" only the direct object counts: its to/into/as target is
+    usually a new value ("Updated the output name to out.csv"), not a file that
+    was written. A negative object ("Wrote nothing to x.md") claims nothing.
+    """
+    claims: list[str] = []
+    state, taken = "object", False
+    if words and _plain(words[0]) in _NEGATIVE_OBJECTS:
+        return claims
+    for word in words:
+        plain = _plain(word)
+        if plain in _CLAUSE_JOINERS or plain in _OBJECT_STOP_WORDS or "(" in word:
+            break
+        if verb == "updated" and plain in _TARGET_WORDS:
+            break
+        token = _FILE_TOKEN_RE.match(word)
+        is_file = bool(token) and token.group("ext").lower() in _CLAIM_EXTENSIONS
+        if plain in _TARGET_WORDS:
+            state = "target"
+        elif is_file:
+            if state == "target" or (state == "object" and not taken):
+                claims.append(token.group("path"))
+                taken, state = True, "skip"
+        elif state == "target" and plain not in _DETERMINERS:
+            # "to write ...", "as requested": an infinitive or phrase, not a target.
+            break
+        elif plain in _SUBJECT_WORDS or plain.endswith("ing"):
+            state = "skip"
+        if word.endswith(","):
+            break
+    return claims
+
+
+def claimed_written_files(summary: str) -> list[str]:
+    """The files a ``task_complete`` summary says the agent wrote (#1220).
+
+    A heuristic, tuned to miss rather than over-read: a mention ("read notes.md",
+    "x-summary.md already existed", "a summary of notes.md"), a description
+    ("Settings are saved to x.json") and a negated or future write are not
+    claims. Over-reading is still safe: the gate rejects a claim only when the
+    file is missing and the session shows no sign of writing it.
+    """
+    claims: list[str] = []
+    for part in _SENTENCE_PART_RE.split(summary or ""):
+        words = part.split()
+        clause_start, seen_be = 0, False
+        for index, word in enumerate(words):
+            plain = _plain(word)
+            if index == clause_start and _LIST_MARKER_RE.match(word):
+                clause_start = index + 1
+                continue
+            if plain in _CLAUSE_JOINERS:
+                clause_start = index + 1
+                continue
+            if index and words[index - 1].endswith(","):
+                # A comma starts a new clause but not a new sentence: a be-word
+                # before it still makes a later verb a description.
+                clause_start = index
+            previous = _plain(words[index - 1]) if index else ""
+            is_verb = plain in _PAST_WRITE_VERBS or (
+                plain == "written" and previous in _HAVE_WORDS)
+            if not is_verb:
+                seen_be = seen_be or plain in _BE_WORDS
+                continue
+            lead = [_plain(w) for w in words[clause_start:index]]
+            first_person = any(w in _FIRST_PERSON for w in lead)
+            if any(w not in _CLAIM_LEAD_WORDS for w in lead) or (seen_be and not first_person):
+                continue
+            for path in _claimed_object(words[index + 1:], plain):
+                if path not in claims:
+                    claims.append(path)
+    return claims
+
+
 _APPROVE_WORDS = ("approve", "pass", "yes", "true", "ok", "accept")
 _REJECT_WORDS = ("reject", "fail", "no", "false", "deny")
 
@@ -388,6 +536,48 @@ def group_command(group: list[tuple[int, str]], index: int) -> str:
     return next(command for i, command in group if i == index)
 
 
+UNWRITTEN_CLAIM_FEEDBACK = (
+    "Completion rejected: your summary says you wrote {files}, but {it_does} not exist "
+    "in the workspace and nothing in this session wrote {it} — no successful write_file "
+    "or edit on {that_path}, and no shell command naming {it}. Write the {file} (for example "
+    "with write_file), then call task_complete again. If you did not write {it}, correct "
+    "the summary instead."
+)
+
+
+def _unwritten_claim_feedback(names: str, count: int) -> str:
+    one = count == 1
+    return UNWRITTEN_CLAIM_FEEDBACK.format(
+        files=names, it_does="it does" if one else "they do", it="it" if one else "them",
+        that_path="that path" if one else "those paths", file="file" if one else "files")
+
+
+def _rel_path(path: str, root: str) -> str:
+    """``path`` relative to the workspace root, without a leading ``./``."""
+    path = str(path).replace("\\", "/").strip()
+    if root and path.startswith(root + "/"):
+        path = path[len(root) + 1:]
+    while path.startswith("./"):
+        path = path[2:]
+    return path
+
+
+def _same_file(claim: str, written: str) -> bool:
+    """Equal, or one is the other with leading directories: summaries name basenames."""
+    return claim == written or written.endswith("/" + claim) or claim.endswith("/" + written)
+
+
+async def _may_exist(env: Environment, path: str) -> bool:
+    """False only when the environment says the file is not there."""
+    try:
+        await env.read_bytes(path, max_bytes=0)
+    except FileNotFoundError:
+        return False
+    except Exception:
+        return True  # unreadable, too large, or no such capability: not evidence of absence
+    return True
+
+
 class CompletionVerifier:
     @staticmethod
     def _has_authoritative_grader(config: AgentConfig) -> bool:
@@ -416,18 +606,20 @@ class CompletionVerifier:
         gate: CompletionGateState | None = None,
         workspace_delta_loader=None,
         latest_execution: dict | None = None,
+        session_writes: dict | None = None,
     ) -> VerificationResult:
         # A run whose entry point recorded a session baseline may complete only
         # when the verifier can read that exact record.  This is deliberately
         # here, at the decision point, rather than as runner-only metadata:
         # otherwise a broken record could still receive an approved
-        # task_complete verdict.  The delta's *contents* do not change the
-        # verdict — task_complete carries no file-change claim to check them
-        # against — they are attached as evidence (`VerificationResult.workspace`).
+        # task_complete verdict.  The delta is attached as evidence
+        # (`VerificationResult.workspace`) and is one of the signs the
+        # unwritten-file rule accepts (`_unwritten_claim`).
         if workspace_delta_loader is None:
             return await self._verify(
                 task, summary, verification_commands, env, config, permissions,
                 model, messages, answer_rationale, gate, latest_execution,
+                session_writes=session_writes,
             )
         try:
             # Git and hashing are blocking; keep them off the event loop.
@@ -443,15 +635,74 @@ class CompletionVerifier:
                 workspace={"attribution": "unavailable", "error": type(exc).__name__},
                 commands_unexamined=True,
             )
+        # An unattributable delta (non-repo, non-local) carries only its
+        # `attribution` reason — never an empty "nothing changed" list.
+        workspace = delta.to_evidence()
         result = await self._verify(
             task, summary, verification_commands, env, config, permissions,
             model, messages, answer_rationale, gate, latest_execution,
+            session_writes=session_writes, changed=workspace.get("changed"),
         )
         result.checklist = {**result.checklist, "workspace_baseline": True}
-        # An unattributable delta (non-repo, non-local) carries only its
-        # `attribution` reason — never an empty "nothing changed" list.
-        result.workspace = delta.to_evidence()
+        result.workspace = workspace
         return result
+
+    async def _unwritten_claim(
+        self,
+        summary: str,
+        env: Environment,
+        session_writes: dict | None,
+        changed: list | None,
+        checklist: dict,
+    ) -> "VerificationResult | None":
+        """Refuse a summary claiming a file that is missing and was never written (#1220).
+
+        Runs before verification commands and any judge, so the rejection is
+        unexamined. The parser (`claimed_written_files`) will never be exact, so a
+        claim is refused only when both hold: the file does not exist in the
+        workspace now (relative paths resolve against the workspace root), and
+        the session shows no write sign for it — a successful write-tool call on
+        that path, the session delta listing it, or a ``bash`` command whose text
+        contains its file name. A file that exists is never refused, whatever the
+        summary says; the accepted cost is that a false claim to have *updated*
+        an existing file is not caught. The delta alone is not a sign of absence:
+        it omits git-ignored files. When the caller gives no record the rule is
+        skipped, and an existence check that cannot be read counts as existing,
+        so ambiguity never rejects.
+        """
+        if session_writes is None:
+            return None
+        claims = claimed_written_files(summary)
+        if not claims:
+            return None
+        root = (getattr(env, "workspace_root", "") or "").rstrip("/")
+        written = [_rel_path(p, root) for p in session_writes.get("paths", ())] + \
+            [_rel_path(str(p), root) for p in changed or ()]
+        commands = list(session_writes.get("bash", ()))
+        missing = []
+        for claim in claims:
+            path = _rel_path(claim, root)
+            name = path.rsplit("/", 1)[-1]
+            if any(_same_file(path, w) for w in written):
+                continue
+            # The basename as a whole name, so "test_utils.py" does not stand
+            # for utils.py; a path prefix ("out/x.md", "/app/x.md") is fine.
+            named = re.compile(r"(?<![\w.-])" + re.escape(name) + r"(?![\w-])")
+            if any(named.search(command) for command in commands):
+                continue
+            if await _may_exist(env, claim):
+                continue
+            missing.append(claim)
+        checklist["claimed_files_written"] = not missing
+        if not missing:
+            return None
+        names = ", ".join(f"`{name}`" for name in missing)
+        return VerificationResult(
+            approved=False,
+            checklist=checklist,
+            feedback=_unwritten_claim_feedback(names, len(missing)),
+            commands_unexamined=True,
+        )
 
     async def _verify(
         self,
@@ -466,6 +717,9 @@ class CompletionVerifier:
         answer_rationale: str | None,
         gate: CompletionGateState | None,
         latest_execution: dict | None = None,
+        *,
+        session_writes: dict | None = None,
+        changed: list | None = None,
     ) -> VerificationResult:
         if not config.enable_verifier:
             return VerificationResult(approved=True, checklist={"disabled": True})
@@ -488,6 +742,9 @@ class CompletionVerifier:
                 feedback="Completion rejected: summary is too short. Explain what was done and how it was verified.",
                 commands_unexamined=True,
             )
+        unwritten = await self._unwritten_claim(summary, env, session_writes, changed, checklist)
+        if unwritten is not None:
+            return unwritten
 
         # A resubmission that drops the check it just failed is the cheapest way
         # past the gate, so it is refused before anything is executed.

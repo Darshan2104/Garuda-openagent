@@ -7,7 +7,9 @@ whether the run can end, according to its mode. In order:
    lazily) and refuse while any is outstanding.
 2. **Side-effect sweep** — kill processes this run started, so the gate observes the
    workspace an outside observer would.
-3. **Verification** — evidence, stability, and the LLM verdict, via ``CompletionVerifier``.
+3. **Verification** — evidence, stability, and the LLM verdict, via ``CompletionVerifier``,
+   which first refuses a summary claiming a file that does not exist and that
+   the session never wrote (:func:`session_writes`, #1220).
 
 Which of these actually run is the mode's decision (``core/modes.py``); in the
 default ``interactive`` posture only the structural checks do.
@@ -25,7 +27,7 @@ from dataclasses import dataclass, field
 from garuda.context.manager import ContextManager
 from garuda.core.contract import derive_contract
 from garuda.core.events import EventStore, EventType
-from garuda.core.evidence import is_discriminating
+from garuda.core.evidence import is_discriminating, is_side_effect_free
 from garuda.core.permissions import WRITE_TOOLS, PermissionEngine
 from garuda.core.side_effects import SideEffectLedger
 from garuda.core.verifier import CompletionGateState, CompletionVerifier
@@ -90,6 +92,45 @@ def latest_execution(events: EventStore, edits_since: int = 0) -> dict | None:
               and not payload.get("permission_denied")):
             latest["edited_after"] = True
     return latest
+
+
+#: Write tools whose ``path`` argument names the file they wrote. The other
+#: :data:`EDIT_TOOLS` apply a preview token, so their files are not in the call.
+_PATH_WRITE_TOOLS = frozenset({"write_file", "edit", "multi_edit", "notebook_edit"})
+
+
+def session_writes(events: EventStore) -> dict:
+    """What the session's event log says may have written files (#1220).
+
+    Returns ``{"paths", "bash"}``: the ``path`` of each write-tool call that
+    succeeded, and the text of each ``bash`` command that ran and is not known
+    to be side-effect free, whatever its exit code (a script can write and then
+    fail). Writes the log cannot name (a script, a subagent) need no entry: the
+    gate never rejects a claimed file that exists. The whole trail counts,
+    earlier turns included: the claim is checked against the session, as the
+    workspace delta is.
+    """
+    calls: dict[str, dict] = {}
+    paths: list[str] = []
+    bash: list[str] = []
+    for event in events.get_all():
+        payload = event.get("payload") or {}
+        kind = event.get("type")
+        if kind == EventType.TOOL_CALL.value and payload.get("id"):
+            calls[payload["id"]] = payload.get("arguments") or {}
+            continue
+        if kind != EventType.TOOL_RESULT.value or payload.get("permission_denied"):
+            continue
+        name = payload.get("name")
+        arguments = calls.get(payload.get("tool_call_id"), {})
+        if name == "bash":
+            command = arguments.get("command")
+            if isinstance(command, str) and not is_side_effect_free(command):
+                bash.append(command)
+        elif (name in _PATH_WRITE_TOOLS and not payload.get("is_error")
+              and isinstance(arguments.get("path"), str)):
+            paths.append(arguments["path"])
+    return {"paths": paths, "bash": bash}
 
 
 # Repair turns an invalid ``result`` gets before the run fails (H.12b). They are
@@ -218,6 +259,7 @@ class CompletionGate:
             gate=self.gate,
             workspace_delta_loader=self.workspace_delta_loader,
             latest_execution=latest_execution(self.events, self.run_start),
+            session_writes=session_writes(self.events),
         )
         payload = {
             "approved": result.approved,

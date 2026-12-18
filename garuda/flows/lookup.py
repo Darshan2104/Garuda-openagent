@@ -98,4 +98,8 @@ def shown(store, flow_session: str, meta: dict | None = None) -> dict:
         # The harness copies the flow was admitted with (#1056); absent unless
         # `harnesses.managed_versions` was on when it started.
         document = {**document, "harness_admission": meta["harness_admission"]}
+    records = {k: meta[k] for k in ("flow_protections", "flow_protections_applied")
+               if isinstance(meta.get(k), dict)}
+    if records:
+        document = {**document, "protections": records}
     return document
