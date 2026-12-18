@@ -1395,7 +1395,7 @@ var FLOW_STOPS = {
   "flow.step_refused": { text: "The long step paused: its harness refused to continue.", resume: true },
   "flow.step_failed": { text: "The step failed.", resume: true },
   "flow.output_missing": { text: "The step finished without a usable output.", resume: true },
-  "flow.interrupted": { text: "The step was interrupted by a signal after its workers were stopped.", resume: true },
+  "flow.interrupted": { text: "The step was interrupted by a signal after its processes were proved stopped.", resume: true },
   "flow.step_backstop": { text: "The step's worker did not stop in time, so the supervisor's backstop killed it and the step is quarantined.",
                           next: "Next: inspect the step's workspace; a step that runs this long must set limits.deadline_min." },
   "flow.quota_wait": { text: "The flow is waiting for its harness's usage limit to reset.", resume: true },

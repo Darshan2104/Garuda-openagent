@@ -263,3 +263,38 @@ def test_token_scan_finds_a_detached_carrier_until_it_is_reaped():
         child.kill()
         child.wait()
     assert ownership.token_scan(token, identity) == ([], None)
+
+
+# -- the CLI line ------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("stop", ["flow.interrupted", "flow.quarantined", None])
+def test_the_cli_prints_the_recorded_interruption(repo, monkeypatch, capsys, stop):
+    """`flow run` cancelled by SIGTERM prints the stop the engine recorded, else the old line."""
+    import uuid
+
+    from garuda.config import garuda_yaml as gy
+    from garuda.flows.service import FlowExecutionService
+    from tests.test_runtime_cli import _main
+
+    gy.user_path().parent.mkdir(parents=True, exist_ok=True)
+    gy.user_path().write_text("version: 1\nroles:\n  coder: {harness: native}\n"
+                              "flows:\n  one:\n    steps:\n      - {id: work, role: coder}\n")
+    flow_id = str(uuid.uuid4())
+
+    async def cancelled(self, *args, **kwargs):
+        self.store.begin(flow_id, "t", "m", "flow", str(repo))
+        if stop:
+            self.store.update_meta(flow_id, {"flow_stop": {
+                "code": stop, "step": "work", "message": "the recorded reason"}})
+        self.on_started(flow_id)
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(FlowExecutionService, "run", cancelled)
+    code, out = _main(monkeypatch, capsys, "flow", "run", "one", "-t", "t",
+                      "--workspace", str(repo))
+    assert code == 143
+    if stop:
+        assert f"Error: {stop}: the recorded reason" in out
+    else:
+        assert "Error: flow.interrupted: the flow was terminated before its step settled" in out
