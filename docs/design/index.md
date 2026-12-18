@@ -5,6 +5,8 @@ status; a proposed record has not been approved or implemented. They are
 kept for rationale and review history; current behavior belongs in the user,
 reference, and architecture documentation.
 
+- [Retries, parallel groups and branching in checked and dashboard flows](2026-12-18-owned-flow-shapes-design.md) — #1207 proposed: step retries, parallel groups as owned workers and `on_result` branching in checked CLI flows and dashboard starts behind `approvals.owned_shapes`.
+
 - [Owned delegate steps](2026-12-13-owned-delegate-steps-design.md) — #1172 implemented: delegate steps (research and edit mode) in checked CLI flows and dashboard starts behind `approvals.owned_delegate`.
 
 - [Quota-aware workflow continuation](2026-10-24-quota-auto-resume-design.md) — implemented hourly quota monitoring and continuation of interrupted Codex-backed flows.
