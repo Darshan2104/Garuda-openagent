@@ -434,7 +434,8 @@ async def test_a_review_approval_binds_the_build_attempt_not_a_plan_attempt(repo
     # The reviewer's packet named the build attempt as its candidate.
     assert approval["history"][-1]["candidate"]["attempt"] == built["attempt"]
     resolved = gy.resolve(gy.parse(_config(steps=_steps(retries=1, reviewed=True))), None)
-    runner = FlowRunner(store, repo, FLOW, resolved.config["flows"][FLOW], resolved, task="go")
+    runner = FlowRunner(store, repo, FLOW, resolved.config["flows"][FLOW], resolved, task="go",
+                        launcher=launcher)
     runner._review_approvals = {"build": approval}
     steps = resolved.config["flows"][FLOW]["steps"]
     assert runner._review_approved(steps[1], steps[2], receipts)
