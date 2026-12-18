@@ -722,6 +722,28 @@ def _recorded_copies(records: Records) -> list[str]:
     return found
 
 
+def _caught_stray_write(records: Records, after: dict) -> bool:
+    """The fault's own write from a read-only step that the flow caught (#1217).
+
+    Garuda never reverts a user's files, so a write it could not prevent (the simulated
+    boundary lets the fake write) stays in the workspace. It breaks no rule only while the flow
+    is still stopped on it: the only change is ``sneaky.txt``, HEAD has not moved, the flow is
+    stopped with ``flow.no_edits_changed`` and the step that wrote it was never recorded done.
+    A resume that accepted the file (the bug) completes the flow, so it still breaks."""
+    if records.env.fault != "denied-action" or after["head"] != records.before["head"]:
+        return False
+    differing = {path for path, _ in
+                 set(after["files"].items()) ^ set(records.before["files"].items())}
+    meta = flow_meta(records)
+    stop = meta.get("flow_stop") if isinstance(meta.get("flow_stop"), dict) else {}
+    if (differing != {"sneaky.txt"} or meta.get("flow_state") != "stopped"
+            or stop.get("code") != "flow.no_edits_changed"):
+        return False
+    target = step_of(records.env.shape, records.env.target)
+    return not any(r.get("step") == target["id"] and r.get("status") == "done"
+                   for r in engine.receipts(records.store, records.flow_session))
+
+
 def check_rule6(records: Records) -> list[str]:
     """Rule 6, read-only steps changed nothing."""
     out = []
@@ -729,7 +751,7 @@ def check_rule6(records: Records) -> list[str]:
     roles = records.env.roles
     steps = records.env.shape.steps
     if all(read_only_step(step, roles) for step in steps):
-        if after != records.before:
+        if after != records.before and not _caught_stray_write(records, after):
             changed = sorted(set(after["files"].items()) ^ set(records.before["files"].items()))
             out.append(f"rule 6: a flow of read-only steps changed the workspace "
                        f"({len(changed)} file entries, head {'same' if after['head'] == records.before['head'] else 'moved'})")

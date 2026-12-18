@@ -99,4 +99,4 @@ def stop_message(check: GuardResult, workspace, next_step: str) -> str:
         named += f" (of {len(check.changed)} changed paths)"
     paths = f": {named}" if named else ""
     return (f"{check.summary()}{paths}. Garuda reverted nothing. {_next(workspace)} "
-            f"{next_step}; a resume refuses while they are still there.")
+            f"{next_step}.")

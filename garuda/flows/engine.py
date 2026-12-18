@@ -1804,7 +1804,8 @@ class FlowRunner:
         """What follows a read-only step's ``flow.no_edits_changed`` once the user
         has removed or restored its paths (#1217)."""
         if self.operation_binding is None and self.verification_cli_checks is None:
-            return f"`garuda flow resume {self.flow_session}`"
+            return (f"`garuda flow resume {self.flow_session}` (a resume refuses while they are "
+                    "still there)")
         if self.verification_cli_checks is not None:
             return (f"start a new flow (`garuda flow run {self.name}`); a checked flow does not "
                     "resume from flow.no_edits_changed")
