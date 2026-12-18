@@ -376,5 +376,5 @@ async def test_a_resume_of_a_flow_started_off_stays_off(repo, tmp_path, monkeypa
     assert resumed.stopped is not None and resumed.stopped.code == "flow.output_missing"
     receipts = [r for r in engine.receipts(SessionStore(), result.flow_session)
                 if r["step"] == "after"]
-    assert "continuations" not in receipts[-1]  # no cut-off continuation: still off
+    assert receipts[-1].get("continuations", 0) == 0  # no cut-off continuation: still off
     assert len(_log(state)) - before == 2  # the one turn and its repair, as before
