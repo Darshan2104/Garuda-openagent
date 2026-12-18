@@ -1036,8 +1036,43 @@ evidence a read-only step cannot produce; the workaround is in
 no repair turn and cannot be `long_run`. See
 [The Garuda harness](../harness/index.md).
 
+## Design advice
+
+`garuda config check` also reads every flow in your `garuda.yaml` files (user
+and project) and prints advice about a flow that is valid but weak:
+
+```text
+[advice] flow f, step build: external role coder runs here with no silence limit or deadline; ... Fix: add limits: {silence_min: 30} ... (advice.no_silence_limit)
+```
+
+With `--json` each item is a row with `"status": "advice"` and a `code`.
+Advice never changes an exit code, refuses a flow or changes its definition (or
+its digest). Nothing is launched or probed for it, even with `--probe`.
+
+| Code | Shows when | Add |
+|---|---|---|
+| `advice.edit_unchecked` | a step may edit and no later step reviews or checks the result, and `checks:` is empty | `review: {by: ROLE}` on the step, a later check step, or `checks:` |
+| `advice.no_silence_limit` | a step runs a role on an external (ACP) harness, with no `limits` for silence or a deadline, and no `long_run` | `limits: {silence_min: 30}` (or `deadline_min`), or `flows: {protections: true}` |
+| `advice.output_unread` | a `patch`, `findings` or `review` output that no later step reads | the type in a later step's `inputs`, or remove it from `outputs` |
+| `advice.input_by_position` | a plain `plan` or `patch` input when several earlier steps output it | `inputs: [{type: plan, from: STEP}]` |
+| `advice.review_not_independent` | a review with `independent: false` | remove `independent: false`, and give the reviewer another harness or model |
+| `advice.retry_keeps_edits` | an editing step with `retries` and a flow without worktree isolation | `isolation: worktree`, or `write_policy: no-edits` |
+
+Notes:
+
+- A `--check` or `--isolation worktree` on the command line is
+  invisible to `config check`, so `edit_unchecked` and `retry_keeps_edits` can
+  show for a flow you always run with them. Put them in the file to silence it.
+- The silence advice is not shown while `flows.protections` is on in your
+  user-level `settings.yaml` (only on a Garuda that has that setting).
+- Packaged flows are not advised. They set no limits, so they rely on
+  `flows.protections` or on your own copy with `limits`
+  ([Change a packaged flow](#change-a-packaged-flow)).
+
 ## Limits and gotchas
 
+- A valid but weak flow gets [Design advice](#design-advice) from
+  `garuda config check`.
 - Changing a flow's definition changes its digest. A checked flow refuses to
   resume after its definition changed.
 - A flow is sequential apart from read-only parallel groups and a delegate
