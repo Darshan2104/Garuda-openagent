@@ -623,13 +623,14 @@ the fix. If you only have a code, search this page for it, or jump to
 ??? question "A flow stops with `flow.step_repeated_failure`"
 
     With `flows.protections` on, Garuda watched an ACP step's harness and saw
-    one tool call fail five times in one harness session with exactly the same result. This
+    one tool call fail five times in one turn with exactly the same result. This
     is detection after the fact: Garuda cannot block a harness's tool call, so
     it ended the turn (which closes the harness session) and sent one more turn
     in a fresh session with a note. The step paused because the same call failed
     the same way again (or the step's container cannot restart its harness).
     Calls that succeeded, failed differently, depend on the time, were denied by
-    Garuda or launched a detached process never count. Look at the call and its
+    Garuda or launched a detached process never count, and a wait or poll, or a
+    successful change, between attempts starts the count again. Look at the call and its
     error in `garuda flow show FLOW_ID` (`repeated_failure` in the receipt),
     fix the cause, then `garuda flow resume FLOW_ID` runs the step again. It is
     never retried or routed automatically.
@@ -1100,7 +1101,7 @@ A step stop ends the run with `[garuda] flow stopped: ...`, exit 3 (143 after SI
 | `flow.step_deadline` | The step ran past `limits.deadline_min` (or `long_run.max_hours`); Garuda cancelled the turn and stopped the agent. | Raise the limit in `garuda.yaml` if the work needs it, then `garuda flow resume FLOW`. |
 | `flow.step_silent` | The step's harness sent nothing for `limits.silence_min` (`tool_silence_min` while a tool ran), so Garuda stopped it. | Raise the limit if needed, then `garuda flow resume FLOW`. |
 | `flow.step_no_progress` | A `long_run` step paused after `no_progress_turns` turns with no change Garuda could measure. | Read the step's progress file, adjust the task or `long_run`, then `garuda flow resume FLOW`. |
-| `flow.step_repeated_failure` | With `flows.protections`, the same tool call failed the same way five times in one harness session, again after one fresh harness session. | Read the call in `garuda flow show`, fix its cause or change the task, then `garuda flow resume FLOW`. |
+| `flow.step_repeated_failure` | With `flows.protections`, the same tool call failed the same way five times in one turn, again after one fresh harness session. | Read the call in `garuda flow show`, fix its cause or change the task, then `garuda flow resume FLOW`. |
 | `flow.step_max_turns` | A `long_run` step used `long_run.max_turns`. | Raise `max_turns` if the work needs it, then `garuda flow resume FLOW`. |
 | `flow.step_refused` | The model refused the step's task; Garuda never continues a refusal by itself. | Change the task or role, then `garuda flow resume FLOW`. |
 | `flow.quota_wait` | A Claude step hit its usage limit; the flow paused with the reset time (`garuda flow show` prints it). It continues by itself only while quota recovery waits for it (a flow without checks started after `garuda recovery enable`) or its checked `garuda flow run` process is still waiting for the reset; the dashboard says which. Also refuses a resume while another process is waiting for that reset. | Run `garuda flow resume FLOW` after the reset, or stop the waiting process to resume now. |

@@ -988,6 +988,8 @@ class AcpRuntime:
         # Open the normalizer turn before RUNNING: if it refuses, the runtime
         # is not left mid-turn with nothing driving it.
         self._normalizer.new_turn()
+        if self._repeat_watch is not None:
+            self._repeat_watch.new_turn()  # counts are per turn (#1206)
         self._move(LifecycleState.RUNNING)
         self._turn += 1
         self._denied = []

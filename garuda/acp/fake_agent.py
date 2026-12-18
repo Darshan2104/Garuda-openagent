@@ -53,7 +53,9 @@ repeat-fail (a harness repeating one failing tool call inside a turn, #1206; wit
 counting prompts across sessions: prompts 1..--repeat-turns loop --repeat-count times, about
 0.05 s apart, then end `end_turn` with `gave up`; later prompts answer `done` or the requested
 artifact blocks; --repeat-mode picks the call: same, errors, calls, success, time, no-input,
-no-output, codex, read).
+no-output, codex, read; denied asks permission for each call, waits for the answer, then fails it
+like same; approval-after runs like same but, while its 5th call runs, asks a permission it never
+waits for, and after the loop only reads stdin until it closes).
 
 fault (`--fault KIND`, #1209: one injected harness fault for the flow failure matrix; the first
 `--fault-times N` prompts, counted across processes in `--state-file`, fault, later ones answer
@@ -287,7 +289,7 @@ def main(argv: list[str] | None = None) -> int:
                         help="repeat-fail: tool calls per looping turn.")
     parser.add_argument("--repeat-mode", default="same",
                         choices=("same", "errors", "calls", "success", "time", "no-input",
-                                 "no-output", "codex", "read"),
+                                 "no-output", "codex", "read", "denied", "approval-after"),
                         help="repeat-fail: the shape of the repeated call.")
     parser.add_argument("--fault", choices=FAULT_KINDS, default=None,
                         help="The `fault` profile's injected failure.")
@@ -759,6 +761,17 @@ def _repeat_call(mode: str, i: int, cwd: str) -> dict:
     return {"start": start, "end": end}
 
 
+def _repeat_ask(session_id: str, request_id: str, tool_id: str) -> None:
+    """repeat-fail: ask permission to run the repeated command as ``tool_id``."""
+    _send({"jsonrpc": "2.0", "id": request_id, "method": "session/request_permission",
+           "params": {"sessionId": session_id,
+                      "toolCall": {"toolCallId": tool_id, "title": "tool", "kind": "execute",
+                                   "rawInput": {"command": "ls /missing-dir"}},
+                      "options": [{"optionId": "allow", "name": "Allow", "kind": "allow_once"},
+                                  {"optionId": "reject", "name": "Reject",
+                                   "kind": "reject_once"}]}})
+
+
 def _repeat_fail(call_id: int, params: dict, *, cwd: str, state_file: str | None, turns: int,
                  count: int, mode: str, artifact_padding: int) -> None:
     """The repeat-fail profile (module docstring): a loop of one tool call, then ``gave up``."""
@@ -778,8 +791,24 @@ def _repeat_fail(call_id: int, params: dict, *, cwd: str, state_file: str | None
         tool_id = f"rf-{os.getpid()}-{total}-{i}"
         call = _repeat_call(mode, i, cwd or os.getcwd())
         _update(session_id, {**call["start"], "toolCallId": tool_id})
-        time.sleep(0.05)
+        if mode == "denied":
+            # Garuda answers before the call ends; a pause lets it note the answer.
+            _repeat_ask(session_id, f"perm-rf-{i}", tool_id)
+            while True:
+                reply = _read_frame()
+                if reply.get("id") == f"perm-rf-{i}" and "method" not in reply:
+                    break
+            time.sleep(0.2)
+        elif mode == "approval-after" and i == 5:
+            # Parked when the 5th failure ends the turn: never answered here.
+            _repeat_ask(session_id, "perm-rf-parked", f"{tool_id}-next")
+            time.sleep(0.3)
+        else:
+            time.sleep(0.05)
         _update(session_id, {**call["end"], "toolCallId": tool_id})
+    if mode == "approval-after":
+        while True:
+            _read_frame()  # until Garuda closes stdin (EOFError ends the fake)
     _update(session_id, {"sessionUpdate": "agent_message_chunk", "content": _text("gave up")})
     _result(call_id, {"stopReason": "end_turn"})
 

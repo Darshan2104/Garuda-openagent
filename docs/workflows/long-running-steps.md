@@ -100,7 +100,8 @@ loop; the step stops as any step would ([Recovery](recovery.md#usage-limits)).
 
 With `flows.protections: true`, every ACP flow step (a plain step too, not only
 a `long_run` step) is watched for one tool call that fails five times in one
-harness session with exactly the same result. Garuda cannot block a harness's tool call, so this
+turn with exactly the same result; a wait or poll, or a successful change, between
+attempts starts the count again. Garuda cannot block a harness's tool call, so this
 is detection after the fact: it cancels the turn, which closes the harness
 session, and sends one more turn in a fresh session of the same step (the task,
 a `[garuda]` note, and the call and its error as fenced data). If the same

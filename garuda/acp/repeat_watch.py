@@ -4,20 +4,38 @@ The native loop's ``RepeatFailureGuard`` refuses a call that keeps failing the
 same way. An ACP harness runs its own tools, so Garuda cannot block them; it
 can only notice the repeats after the fact. :class:`RepeatWatch` is fed the raw
 ``session/update`` dicts of one harness session and reports when one tool call
-has failed ``limit`` times with the same outcome, so the adapter can end the
-turn. It reuses the native guard's normalisation, digest and time-dependence
-rules rather than copying them.
+has failed ``limit`` times in one turn with the same input and the same
+outcome, so the adapter can end the turn. It reuses the native guard's
+normalisation, digest, time-dependence and may-mutate rules rather than
+copying them, and it must never end a turn the native guard would not have
+refused. So, as the native guard re-arms its recorded failures:
+
+- a shell wrapper (``bash -lc '<script>'``, as a string or Codex's
+  ``[shell, -c|-lc, script]`` list) is read as its script, and every rule
+  applies to the script; a command it cannot read is never counted;
+- the outcome is only what the update that ends the call reports (its content
+  text, else its ``rawOutput``); a call that ends without one is not counted;
+- every count starts again after a call that succeeded and may have changed
+  something (a shell command that is not side-effect free, an edit, or any
+  call of a kind the watch does not count), after any time-dependent call
+  (a wait or poll, the network, processes or services, a timeout), whether it
+  succeeded or failed, when the window after a detached launch closes, and at
+  the start of every turn (:meth:`RepeatWatch.new_turn`). A failed call clears
+  nothing.
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
+import shlex
 import time
 from collections import OrderedDict
 from typing import Any, Callable
 
+from garuda.acp.allow_list import SHELLS, command_of
 from garuda.acp.normalize import content_text, normalize_tool_kind
 from garuda.core.action_memo import call_label
 from garuda.core.repeat_guard import (
@@ -25,6 +43,7 @@ from garuda.core.repeat_guard import (
     depends_on_time,
     error_summary,
     launches_detached,
+    may_mutate,
     normalise_command,
     outcome_digest,
 )
@@ -48,11 +67,28 @@ _OUTPUT_KEYS = ("exit_code", "exitCode", "stdout", "stderr", "output",
                 "aggregated_output", "formatted_output", "error")
 
 
+#: Kinds whose success never changes what a later identical call would see.
+_READ_ONLY_KINDS = ("read", "search")
+
+
+def _unwrap_shell(command: str) -> str:
+    """The script of a ``bash -lc '<script>'`` string; anything else as it is."""
+    try:
+        parts = shlex.split(command)
+    except ValueError:
+        return command
+    if len(parts) == 3 and os.path.basename(parts[0]) in SHELLS and parts[1] in ("-c", "-lc"):
+        return parts[2]
+    return command
+
+
 def _command_text(raw_input: dict) -> str | None:
-    command = raw_input.get("command")
-    if isinstance(command, list) and command and all(isinstance(p, str) for p in command):
-        command = " ".join(command)
-    return command if isinstance(command, str) and command.strip() else None
+    """The command an ``execute`` call runs, its shell wrapper removed; ``None`` if unreadable."""
+    command = command_of({"rawInput": raw_input})
+    if command is None:
+        return None
+    command = _unwrap_shell(command)
+    return command if command.strip() else None
 
 
 def _raw_output_text(raw_output: Any) -> str:
@@ -73,13 +109,11 @@ def _raw_output_text(raw_output: Any) -> str:
 
 
 class _Call:
-    __slots__ = ("kind", "raw_input", "text", "raw_output")
+    __slots__ = ("kind", "raw_input")
 
     def __init__(self) -> None:
         self.kind: str | None = None
         self.raw_input: dict | None = None
-        self.text = ""
-        self.raw_output: Any = None
 
 
 class RepeatWatch:
@@ -106,6 +140,10 @@ class RepeatWatch:
         while len(self._denied) > MAX_DENIED:
             self._denied.popitem(last=False)
 
+    def new_turn(self) -> None:
+        """A turn starts: every count starts again (the issue is a loop inside one turn)."""
+        self._counts.clear()
+
     def observe(self, update: dict) -> dict | None:
         """Feed one ``session/update`` ``update``; evidence when a call hits the limit."""
         try:
@@ -121,6 +159,10 @@ class RepeatWatch:
         call_id = update.get("toolCallId")
         if not isinstance(call_id, str) or not call_id:
             return None
+        if self._detached_until is not None and self._clock() >= self._detached_until:
+            # The detached work's window ended: as native, every failure re-arms.
+            self._detached_until = None
+            self._counts.clear()
         call = self._calls.get(call_id)
         if call is None:
             call = self._calls[call_id] = _Call()
@@ -133,11 +175,6 @@ class RepeatWatch:
         raw_input = update.get("rawInput")
         if isinstance(raw_input, dict) and raw_input:
             call.raw_input = raw_input
-        text = content_text(update.get("content"))
-        if text.strip():
-            call.text = text
-        if update.get("rawOutput") is not None:
-            call.raw_output = update.get("rawOutput")
 
         mapped = self._mapped(call, call_id)
         if mapped is not None and self._launches_detached(call, mapped):
@@ -147,13 +184,29 @@ class RepeatWatch:
         if status not in ("completed", "failed"):
             return None
         self._calls.pop(call_id, None)  # judged once
-        if mapped is None or call_id in self._denied:
+        if call_id in self._denied:
+            return None  # it never ran
+        if mapped is None:
+            # Never counted; a success of any kind but a read or search may have
+            # changed something (fail-safe), so every count starts again.
+            if status == "completed" and call.kind not in _READ_ONLY_KINDS:
+                self._counts.clear()
+            return None
+        # Only the update that ends the call reports its outcome.
+        outcome = content_text(update.get("content"))
+        if not outcome.strip():
+            outcome = _raw_output_text(update.get("rawOutput"))
+        if depends_on_time(mapped, ToolResult(call_id, outcome, is_error=status == "failed")):
+            self._counts.clear()  # time passed, or state outside the workspace was probed
             return None
         fingerprint = self._fingerprint(call, mapped)
         if status == "completed":
-            self._counts.pop(fingerprint, None)
+            if may_mutate(mapped):
+                self._counts.clear()
+            else:
+                self._counts.pop(fingerprint, None)
             return None
-        return self._failed(call, call_id, mapped, fingerprint)
+        return self._failed(call, call_id, mapped, fingerprint, outcome)
 
     @staticmethod
     def _mapped(call: _Call, call_id: str) -> ToolCall | None:
@@ -191,11 +244,8 @@ class RepeatWatch:
         return hashlib.sha256(json.dumps(parts, default=str).encode("utf-8")).hexdigest()
 
     def _failed(self, call: _Call, call_id: str, mapped: ToolCall,
-                fingerprint: str) -> dict | None:
-        outcome = call.text if call.text.strip() else _raw_output_text(call.raw_output)
+                fingerprint: str, outcome: str) -> dict | None:
         if not outcome.strip():
-            return None
-        if depends_on_time(mapped, ToolResult(call_id, outcome, is_error=True)):
             return None
         if self._detached_until is not None and self._clock() < self._detached_until:
             return None
