@@ -536,3 +536,22 @@ async def test_stopping_the_dashboard_mid_attempt_and_owned_resume_continues(
     # The resume operation continued the same flow, under its recorded start.
     assert done["session_id"] == flow_id
     assert meta["flow_owned_shapes"] is True
+
+
+@linux
+async def test_with_protections_on_a_checked_retry_is_told_how_its_last_attempt_failed(
+        repo, monkeypatch):
+    """#1204's facts note reaches a checked flow's retried attempt (flows.protections on)."""
+    Path(os.environ["GARUDA_GLOBAL_SETTINGS"]).write_text("flows:\n  protections: true\n")
+    launcher = Owned({("plan", 1): _failed, "plan": _ok("plan", "p"), "build": _ok()})
+    _install(monkeypatch, launcher)
+    _write(_config())
+    outcome = await _run(repo)
+    assert outcome.flow.completed, outcome.flow.stopped
+    assert outcome.state["verification"]["status"] == "passed"
+    first, second = launcher.launches[0], launcher.launches[1]
+    assert (first.step_id, first.attempt, second.step_id, second.attempt) == ("plan", 1, "plan", 2)
+    assert engine.RETRY_NOTE not in first.prompt
+    assert engine.RETRY_NOTE in second.prompt
+    assert "stop code flow.step_failed" in second.prompt
+    assert "Garuda's record of attempt 1" in second.prompt

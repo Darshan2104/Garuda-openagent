@@ -1063,6 +1063,10 @@ class FlowRunner:
         #: A checked flow continued after its in-process quota wait
         #: (:mod:`garuda.flows.checked_quota`): its steps get the quota note or brief.
         self.quota_continued = False
+        #: Whether the next plain step attempt is the first of a ``flow resume`` (#1204): set
+        #: by :meth:`_run`, cleared as soon as any step attempt starts in this process. Only
+        #: that attempt (through :meth:`_run_with_retries`) is told the flow was resumed.
+        self._resume_note_pending = False
         #: The shared ``flows.protections`` switch (#1203) for this run: decided at the
         #: start of :meth:`_run` (a new flow reads the user setting, a resume the value
         #: recorded in its meta). Nothing changes while it is False.
@@ -2118,6 +2122,40 @@ class FlowRunner:
             review=review)
         return brief.render(new_marker(brief.bodies()))[:long_step.MAX_BRIEF]
 
+    def _previous_facts(self, step: dict, attempt: int, role: str, how: str) -> str | None:
+        """:func:`garuda.flows.memory.attempt_facts` for a plain step's previous attempt (#1204).
+
+        None when that attempt has no usable receipt; a record that cannot be read never
+        fails the step (its prompt is then today's).
+        """
+        try:
+            return self._build_previous_facts(step, attempt, role, how)
+        except Exception:  # noqa: BLE001 - a malformed record never fails the step
+            return None
+
+    def _build_previous_facts(self, step: dict, attempt: int, role: str, how: str) -> str | None:
+        from garuda.flows import memory
+
+        previous = next((r for r in receipts(self.store, self.flow_session)
+                         if isinstance(r, dict) and r.get("step") == step["id"]
+                         and r.get("attempt") == attempt - 1), None)
+        if not isinstance(previous, dict):
+            return None
+        editing = not self._read_only(step, role)
+        changed = total = None
+        session_id = previous.get("session_id")
+        if editing and isinstance(session_id, str) and session_id:
+            try:
+                meta = self.store.load_meta(session_id)
+                found, count = meta.get("delta_changed"), meta.get("delta_changed_total")
+                if isinstance(found, list) and all(isinstance(p, str) for p in found) \
+                        and type(count) is int:
+                    changed, total = found, count
+            except (OSError, ValueError, KeyError, TypeError, AttributeError):
+                changed = total = None
+        return memory.attempt_facts(previous, step=step, how=how, editing=editing,
+                                    changed=changed, changed_total=total)
+
     async def _stop_checkpoint(self, lease):
         from garuda.core.acceptance_records import digest
         from garuda.core.acceptance_work import AcceptanceWorkError
@@ -2337,6 +2375,7 @@ class FlowRunner:
                 launch_kind=self.launch_kind, background=self.background_admission is not None)
                 and protections.enabled())
         self.owned_shapes = self._owned_shapes_admitted(resume=resume)
+        self._resume_note_pending = bool(resume)
         checked_resume = resume and checked_checkpoint is not None and self.verification_cli_checks is not None
         crash_resume = (resume and crash is not None and checked_checkpoint is None
                         and self.verification_cli_checks is not None)
@@ -2692,6 +2731,7 @@ class FlowRunner:
                     continue  # completed before a resume: never run again
                 if "parallel" in step:
                     attempt = tried.get(step["id"], 0) + 1
+                    self._resume_note_pending = False
                     done.append(await self._run_group(step, done, attempt=attempt))
                     continue
                 if "signoff" in step:
@@ -2710,6 +2750,7 @@ class FlowRunner:
 
                     attempt = tried.get(step["id"], 0) + 1
                     run_step = run_edit if is_edit_delegate(step) else run_delegate
+                    self._resume_note_pending = False
                     done.append(await run_step(self, step, done, lease, attempt=attempt))
                     continue
                 if step.get("review"):
@@ -2941,6 +2982,7 @@ class FlowRunner:
         ``readonly`` roles, which run only in proven Docker confinement
         (C.8a). Source and snapshot must both be unchanged afterwards.
         """
+        self._resume_note_pending = False
         if self.require_owned:
             # Members launch in-process, concurrently, outside the owned worker,
             # its closure proof and the approval broker (see .context/decisions.md).
@@ -3410,6 +3452,7 @@ class FlowRunner:
                     # Round 2+: what Garuda recorded of the earlier rounds (#816).
                     prompt_extra = await self._round_brief(step, done, history, extra, rounds)
                 tried[target["id"]] = tried.get(target["id"], 0) + 1
+                self._resume_note_pending = False  # a review round never gets the resume note
                 if edit and target is step:
                     from garuda.flows.delegate_edit import run_edit
 
@@ -3742,9 +3785,13 @@ class FlowRunner:
         once more and never retries it again.
         """
         attempt = tried.get(step["id"], 0) + 1
+        # Only the first attempt of a real ``flow resume`` is told the flow was resumed
+        # (#1204): never a later retry, a review round or a branching revisit.
+        resume_facts = self._resume_note_pending
         while True:
             try:
-                return await self._run_step(step, done, lease, attempt=attempt, prompt_extra=extra)
+                return await self._run_step(step, done, lease, attempt=attempt, prompt_extra=extra,
+                                            resume_facts=resume_facts)
             except FlowStopped as stop:
                 # Only an attempt that launched and settled has a receipt; an
                 # input error before launch is never retried.
@@ -3761,6 +3808,7 @@ class FlowRunner:
             tried[step["id"]] = attempt
             attempt += 1
             extra = RETRY_NOTE
+            resume_facts = False
 
     def _receipt_order(self) -> dict:
         """``(step, attempt)`` -> the position of its receipt in the journal."""
@@ -3943,6 +3991,7 @@ class FlowRunner:
         from garuda.config.garuda_yaml import CHECK_STEP_DEFAULT_TIMEOUT_MIN
         from garuda.flows import check_step
 
+        self._resume_note_pending = False
         self._validate_operation_workspace()
         spec = step["check"]
         timeout_min = spec.get("timeout_min", CHECK_STEP_DEFAULT_TIMEOUT_MIN)
@@ -4180,11 +4229,15 @@ class FlowRunner:
 
     async def _run_step(self, step: dict, done: list[dict], lease, *, attempt: int = 1,
                         prompt_extra: str | prompting.Findings | prompting.Packet = "",
-                        review_admission=None) -> dict:
+                        review_admission=None, resume_facts: bool = False) -> dict:
+        """One attempt of a plain step. ``resume_facts``: this is the first attempt of a
+        ``flow resume`` (only :meth:`_run_with_retries` passes it), so with the switch on it
+        is told of its previous attempt (#1204)."""
         from garuda.runtime.owned_role import StepInterrupted
         from garuda.runtime.roles import RoleRefused
         from garuda.workspace.no_edits import NoEditsGuard
 
+        self._resume_note_pending = False
         self._validate_operation_workspace()
         if self.quota_recovery is not None:
             try:
@@ -4223,6 +4276,18 @@ class FlowRunner:
         if long is not None and prompt_extra == RETRY_NOTE:
             # A long step's retry note is its first prompt's only (see below).
             retry_note, prompt_extra = RETRY_NOTE, ""
+        facts_note = None
+        if long is None and self.protections and attempt > 1 and isinstance(prompt_extra, str):
+            if prompt_extra == RETRY_NOTE:
+                # A retried plain step is told how its last attempt failed (#1204); an
+                # automatic retry from the switch says so rather than "its retries".
+                how = "retry" if "retries" in step else "protection_retry"
+                facts = await _settled_sync(self._previous_facts, step, attempt, role, how)
+                if facts:
+                    prompt_extra = RETRY_NOTE + "\n\n" + facts
+            elif resume_facts and prompt_extra == "" and not quota_note:
+                facts_note = await _settled_sync(self._previous_facts, step, attempt, role,
+                                                 "resume")
         prompt = self._prompt(step, role, inputs, extra=prompt_extra, attached=attached,
                               sizes=sizes)
         notes: list[str] = []
@@ -4246,6 +4311,8 @@ class FlowRunner:
             notes += [note for note in (quota_note, retry_note, brief) if note]
         elif quota_note:
             notes.append(quota_note)
+        elif facts_note:
+            notes.append(facts_note)
         for note in notes:
             prompt += "\n\n" + note
             sizes.append({"part": "note", "chars": len(note) + 2})
