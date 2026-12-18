@@ -908,6 +908,9 @@ garuda config check --probe
 | `--probe` | Launch each external harness once, without a prompt, and check what it offers for the role model |
 | `--json` | One JSON document |
 
+Design advice about your flows follows the role rows as `[advice] ...` lines (with `--json`, rows with `status: advice` and a `code`); it never changes the exit code
+([Design advice](../workflows/defining-flows.md#design-advice)).
+
 Exit `1` on an error, `2` when the configuration cannot be loaded.
 
 ### `garuda config trust`

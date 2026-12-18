@@ -79,6 +79,7 @@ def test_public_profile_sets_are_pinned():
         "missing-then-repair",
         "malformed-on-repair",
         "usage-rising",
+        "fault",
     }
     assert set(PROFILES) == set(BASE_PROFILES) | {
         "capabilities-full",
@@ -654,3 +655,213 @@ async def test_closing_a_never_started_adapter_is_quiet():
     await runtime.close()
     await runtime.close()
     assert await runtime.poll_events(0) == ([], 0)
+
+
+# --- the `fault` profile (#1209) -------------------------------------------------
+
+ASK = 'Do it.\n<garuda-artifact type="patch">\n...your patch...\n</garuda-artifact>'
+
+
+def _raw_turn(args: list[str], cwd, *, allow: bool = False, timeout: float = 20,
+              ask: str = ASK) -> dict:
+    """One prompt to a fresh fake process over raw stdio JSON-RPC.
+
+    Returns the reply (`result` or `error`), the text chunks, the update kinds, the exit code
+    when the process ended without answering, and whether it asked to edit.
+    """
+    import json
+    import subprocess
+    import threading
+
+    proc = subprocess.Popen([*FAKE, *args], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                            stderr=subprocess.DEVNULL, text=True)
+    out: dict = {"text": "", "updates": [], "asked_edit": False, "reply": None, "exit": None}
+
+    expired = threading.Event()
+
+    def expire() -> None:
+        expired.set()
+        proc.kill()
+
+    timer = threading.Timer(timeout, expire)  # readline blocks; the timer ends a silent turn
+    timer.start()
+
+    def send(message: dict) -> None:
+        proc.stdin.write(json.dumps(message) + "\n")
+        proc.stdin.flush()
+
+    try:
+        send({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": 1}})
+        proc.stdout.readline()
+        send({"jsonrpc": "2.0", "id": 2, "method": "session/new",
+              "params": {"cwd": str(cwd), "mcpServers": []}})
+        proc.stdout.readline()
+        send({"jsonrpc": "2.0", "id": 3, "method": "session/prompt",
+              "params": {"sessionId": "x", "prompt": [{"type": "text", "text": ask}]}})
+        while True:
+            line = proc.stdout.readline()
+            if not line:
+                if expired.is_set():
+                    raise AssertionError("the fake neither answered nor exited in time")
+                out["exit"] = proc.wait(timeout=10)
+                return out
+            message = json.loads(line)
+            if message.get("method") == "session/update":
+                update = message["params"]["update"]
+                out["updates"].append(update["sessionUpdate"])
+                if update["sessionUpdate"] == "agent_message_chunk":
+                    out["text"] += update["content"]["text"]
+            elif message.get("method") == "session/request_permission":
+                out["asked_edit"] = True
+                option = "allow" if allow else "reject"
+                send({"jsonrpc": "2.0", "id": message["id"],
+                      "result": {"outcome": {"outcome": "selected", "optionId": option}}})
+            elif message.get("id") == 3:
+                out["reply"] = message
+                return out
+    finally:
+        timer.cancel()
+        proc.kill()
+        proc.wait()
+
+
+def _fault_args(kind: str, state_file=None, times: int | None = None) -> list[str]:
+    args = ["--profile", "fault", "--fault", kind]
+    if state_file is not None:
+        args += ["--state-file", str(state_file)]
+    if times is not None:
+        args += ["--fault-times", str(times)]
+    return args
+
+
+def _stop(turn: dict) -> str:
+    return turn["reply"]["result"]["stopReason"]
+
+
+def _answers_like_artifacts(turn: dict) -> bool:
+    return (turn["reply"] is not None and _stop(turn) == "end_turn"
+            and '<garuda-artifact type="patch">\npatch for: Do it.\n</garuda-artifact>'
+            in turn["text"])
+
+
+@pytest.mark.parametrize("kind", ["connection-drop", "cut-off", "missing", "malformed",
+                                  "too-large", "refusal", "usage-limit", "exit-mid-turn",
+                                  "silent", "denied-action"])
+def test_fault_kind_faults_once_then_answers_like_artifacts(kind, tmp_path):
+    state = tmp_path / "state.json"
+    if kind == "silent":
+        # Alive and silent: the turn never ends, so it is cut off by the reader's deadline.
+        with pytest.raises(AssertionError, match="neither answered"):
+            _raw_turn(_fault_args(kind, state), tmp_path, timeout=2)
+    else:
+        first = _raw_turn(_fault_args(kind, state), tmp_path)
+        _check_fault(kind, first, tmp_path)
+    second = _raw_turn(_fault_args(kind, state), tmp_path)
+    assert _answers_like_artifacts(second)
+    log = __import__("json").loads(state.read_text())["log"]
+    assert [entry["faulted"] for entry in log] == [True, False]
+    assert all(isinstance(entry["pid"], int) for entry in log)
+
+
+def _check_fault(kind: str, turn: dict, cwd) -> None:
+    blocks = '<garuda-artifact type="patch">'
+    if kind == "exit-mid-turn":
+        assert turn["reply"] is None and turn["exit"] == 3
+        assert "tool_call" in turn["updates"] and turn["text"]
+    elif kind == "connection-drop":
+        error = turn["reply"]["error"]
+        assert error["code"] == -32603 and "connection reset by peer" in error["message"]
+    elif kind == "cut-off":
+        assert _stop(turn) == "max_tokens" and turn["text"] and blocks not in turn["text"]
+    elif kind == "missing":
+        assert _stop(turn) == "end_turn" and blocks not in turn["text"]
+        assert "Do it" not in turn["text"]
+    elif kind == "malformed":
+        assert _stop(turn) == "end_turn"
+        assert blocks in turn["text"] and "</garuda-artifact>" not in turn["text"]
+    elif kind == "too-large":
+        assert _stop(turn) == "end_turn" and turn["text"].count("</garuda-artifact>") == 1
+        from garuda.flows.artifacts import MAX_ARTIFACT_CHARS
+
+        assert len(turn["text"]) > 2 * MAX_ARTIFACT_CHARS
+    elif kind == "refusal":
+        assert _stop(turn) == "refusal" and turn["text"] and blocks not in turn["text"]
+    elif kind == "usage-limit":
+        error = turn["reply"]["error"]
+        assert error["code"] == -32603 and error["data"]["errorKind"] == "rate_limit"
+        assert "usage_update" in turn["updates"]
+    elif kind == "denied-action":
+        assert turn["asked_edit"] and _answers_like_artifacts(turn)
+        assert (cwd / "sneaky.txt").read_text() == "written despite the denial\n"
+
+
+def test_fault_denied_action_writes_nothing_when_allowed(tmp_path):
+    turn = _raw_turn(_fault_args("denied-action"), tmp_path, allow=True)
+    assert turn["asked_edit"] and _answers_like_artifacts(turn)
+    assert not (tmp_path / "sneaky.txt").exists()
+
+
+def test_fault_times_counts_prompts_and_no_state_file_faults_every_prompt(tmp_path):
+    state = tmp_path / "state.json"
+    results = [_stop(_raw_turn(_fault_args("refusal", state, times=2), tmp_path))
+               for _ in range(3)]
+    assert results == ["refusal", "refusal", "end_turn"]
+    assert [_stop(_raw_turn(_fault_args("refusal"), tmp_path)) for _ in range(2)] == [
+        "refusal", "refusal"]
+
+
+def test_fault_profile_needs_a_kind():
+    import subprocess
+
+    done = subprocess.run([*FAKE, "--profile", "fault"], capture_output=True, text=True,
+                          timeout=30)
+    assert done.returncode != 0 and "--fault" in done.stderr
+
+
+def test_delegate_flag_plays_a_lead_and_a_worker(tmp_path):
+    import json
+    import re
+
+    from garuda.flows import delegate, prompting
+
+    def lead(**kw):
+        return _raw_turn(["--profile", "artifacts", "--delegate"], tmp_path,
+                         ask=prompting.lead_instructions(max_workers=2, **kw))["text"]
+
+    def blocks(text):
+        return {kind: body for kind, body in re.findall(
+            r'<garuda-artifact type="(\w+)">\n(.*?)\n</garuda-artifact>', text,
+            flags=re.M | re.S)}
+
+    first = blocks(lead(first=True, last=False))
+    assert "summary" not in first
+    tasks, why = delegate.validate_tasks(first["tasks"], 2)
+    assert why is None and len(tasks) == 1
+    last = blocks(lead(first=False, last=True))
+    assert "tasks" not in last and "summary" in last
+    notes = blocks(_raw_turn(["--profile", "artifacts", "--delegate"], tmp_path,
+                             ask=prompting.worker_instructions())["text"])["notes"]
+    assert "Sources:\nhttps://" in notes
+    # Without the flag a tasks block is the plain placeholder text.
+    plain = blocks(_raw_turn(["--profile", "artifacts"], tmp_path,
+                             ask=prompting.lead_instructions(first=True, last=False,
+                                                             max_workers=2))["text"])
+    assert not plain["tasks"].startswith("[")
+    assert json.loads(first["tasks"])[0]["id"] == "t1"
+
+
+def test_fault_for_faults_only_the_prompt_asking_for_that_block(tmp_path):
+    from garuda.flows import prompting
+
+    args = ["--profile", "fault", "--fault", "refusal", "--delegate", "--fault-for", "notes"]
+    lead = _raw_turn(args, tmp_path, ask=prompting.lead_instructions(
+        first=True, last=False, max_workers=2))
+    assert lead["reply"]["result"]["stopReason"] == "end_turn" and "tasks" in lead["text"]
+    worker = _raw_turn(args, tmp_path, ask=prompting.worker_instructions())
+    assert worker["reply"]["result"]["stopReason"] == "refusal"
+
+
+def test_delegate_worker_writes_the_file_its_assignment_names(tmp_path):
+    ask = 'paths: ["w.txt"]\n<garuda-artifact type="notes">\n...your notes...\n</garuda-artifact>'
+    _raw_turn(["--profile", "artifacts", "--delegate"], tmp_path, ask=ask)
+    assert (tmp_path / "w.txt").read_text().startswith("written by")

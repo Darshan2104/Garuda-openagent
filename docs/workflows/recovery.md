@@ -271,9 +271,12 @@ delegate step's lead, its citer, or a round where every worker failed this way.
 
 With `flows.protections: true` in the user-level `settings.yaml`, a flow that
 does not set `infra_wait` gets it on where a process waits: `garuda flow run`,
-its resume and the SDK. An explicit `infra_wait: false` in the flow turns it off
-again. A dashboard flow gets no default, because no process waits for it; its
-Resume runs the step again. A resumed flow keeps the value it started with, and
+`garuda flow resume` (checked or not) and the SDK's `start`/`resume`. An explicit
+`infra_wait: false` in the flow turns it off again. A dashboard flow, a
+`garuda flow follow` round and a quota recovery continuation get no default,
+because no process waits for them. With an explicit `infra_wait: true` they stop
+with `flow.infra_wait`, and the message says no process is waiting: the dashboard's
+Resume or `garuda flow resume` runs the step again. A resumed flow keeps the value it started with, and
 `garuda run` parents and queued background runs never take it.
 
 The `garuda flow run` or `garuda flow resume` process (and the SDK's
@@ -328,8 +331,9 @@ resume` does, with the next attempt of the same step. While it waits it prints:
 Not in this version:
 
 - The schedule and the cap are fixed; there is no setting for them.
-- A dashboard-started or queued (`--bg`) flow gets the resumable stop and its
-  Resume, but no process waits for it.
+- A dashboard-started or queued (`--bg`) flow, a `garuda flow follow` round and
+  a quota recovery continuation get the resumable stop, but no process waits for
+  it; its message says so.
 - Quota recovery's scheduled job does not continue an unchecked flow whose
   waiting process died; run `garuda flow resume`.
 - The `flows.protections` switch is the only global default; otherwise the key
