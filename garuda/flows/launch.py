@@ -54,10 +54,16 @@ async def launch_step(launch: StepLaunch) -> StepResult:
         from garuda.runtime.owned_role import launch_owned_step
 
         return await launch_owned_step(launch)
+    from garuda.runtime import lineage_scope
+
     plan = launch.role_plan
     if plan is not None and plan.kind == "acp":
-        return await _acp(launch)
-    return await _native(launch)
+        with lineage_scope.launch_scope(launch.step_id, launch.attempt, "acp"):
+            return await _acp(launch)
+    with lineage_scope.launch_scope(launch.step_id, launch.attempt, "native"):
+        lineage_scope.note_unscanned(
+            "a native step's tool processes do not carry the run's lineage token")
+        return await _native(launch)
 
 
 def _link(launch: StepLaunch, store, session_id: str) -> dict | None:

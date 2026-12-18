@@ -33,6 +33,7 @@ output or a no-edits change stops the flow.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import datetime as _dt
 import json
 import logging
@@ -2314,6 +2315,18 @@ class FlowRunner:
                             "sure nothing from it still runs, inspect the workspace "
                             f"(`git status`), then start a new flow: `garuda flow run {self.name}`",
                             step=first["step"])
+                    if isinstance(first.get("interruption"), dict):
+                        # SIGTERM or Ctrl-C stopped it and its processes were not
+                        # proved gone (#1218); its reason names why and what to do.
+                        raise FlowStopped(
+                            "flow.quarantined",
+                            first.get("reason")
+                            or f"{first['step']} (attempt {attempt}) was interrupted and Garuda "
+                            "cannot prove every process it started has exited; it is never "
+                            "replayed. Next: make sure nothing from it still runs, inspect the "
+                            "workspace (`git status`), then start a new flow: "
+                            f"`garuda flow run {self.name}`",
+                            step=first["step"])
                     raise FlowStopped(
                         "flow.quarantined",
                         f"{', '.join(held)} (attempt {attempt}) was launched but the flow's "
@@ -2335,7 +2348,21 @@ class FlowRunner:
         prior = None
         crash_intent = None
         confinement_stop = None
+        # An unchecked in-process run carries a lineage token into every harness it
+        # starts, so a cancellation can prove its attempt's processes gone (#1218).
+        lineage_stack = contextlib.ExitStack()
+        lineage = None
         try:
+            from garuda.flows.launch import launch_step
+
+            # Only Garuda's own launcher (not a test's stand-in patched over it)
+            # starts harnesses under the token.
+            if (not self.require_owned and self.quota_recovery is None
+                    and self.launcher is launch_step
+                    and getattr(launch_step, "__module__", None) == "garuda.flows.launch"):
+                from garuda.runtime import lineage_scope
+
+                lineage = lineage_stack.enter_context(lineage_scope.run_scope(self.flow_session))
             if self.require_owned:
                 self._owned_snapshot = (lease.snapshot_ownership() if lease._mode == "mutating"
                                         else lease.snapshot_lifetime())
@@ -2657,6 +2684,19 @@ class FlowRunner:
                 updates["flow_stop"] = dict(exc.stop)
             if self._interrupted_acceptance_receipts is not None:
                 updates["acceptance_receipts"] = self._interrupted_acceptance_receipts
+            if isinstance(exc, asyncio.CancelledError) and not uncertain and lineage is not None:
+                # SIGTERM or Ctrl-C in an unchecked run: settle the running attempt
+                # as stopped when its processes are proved gone, else quarantined.
+                # A failure or a second signal leaves the records above, which a
+                # resume quarantines.
+                try:
+                    stop = await self._settle_interruption(lineage)
+                except (Exception, asyncio.CancelledError):
+                    stop = None
+                if stop is not None:
+                    updates["flow_state"] = ("stopped" if stop["code"] == INTERRUPTED_STOP
+                                             else "quarantined")
+                    updates["flow_stop"] = stop
             await self._publish(
                 self.flow_session, updates,
                 terminal=isinstance(exc, asyncio.CancelledError) and not uncertain)
@@ -2664,9 +2704,69 @@ class FlowRunner:
                 await self.quota_recovery.interrupted(self, "flow interrupted; automatic replay refused")
             raise
         finally:
+            lineage_stack.close()
             await lease.release()
         result.receipts = receipts(self.store, self.flow_session)
         return result
+
+    async def _settle_interruption(self, lineage) -> dict | None:
+        """Settle an unchecked run's interrupted attempts (#1218); the flow's stop, or None.
+
+        Called after the cancellation ran every launcher's cleanup. Each attempt
+        with an intent and no receipt gets one receipt: ``stopped`` with
+        ``flow.interrupted`` when :func:`garuda.flows.interruption.prove` shows no
+        process the run started still lives (``flow resume`` runs it again),
+        else ``quarantined`` with why (never replayed).
+        """
+        from garuda.flows import interruption, launches, long_step
+
+        pending = await _settled_sync(unsettled_attempts, self.store, self.flow_session)
+        if not pending:
+            return None
+        proof = await _settled_sync(interruption.prove, lineage, pending)
+        entries = await _settled_sync(journal, self.store, self.flow_session)
+        first = None
+        for step_id, attempt in pending:
+            intent = next((e for e in entries if e.get("event") == "intent"
+                           and e.get("step") == step_id and e.get("attempt") == attempt), {})
+            step = next((s for s in self.steps if s.get("id") == step_id), None) or {}
+            launched = await _settled_sync(launches.read, self.dir, step_id, attempt)
+            session_id = launched.get("session_id") if isinstance(launched, dict) else None
+            progress = self.dir / "progress" / f"{step_id}-{attempt}.jsonl"
+            receipt = {
+                "index": intent.get("index"), "step": step_id, "role": step.get("role"),
+                "attempt": attempt, "session_id": session_id, "success": False,
+                "inputs": [], "outputs": [], "recorded_at": _now(), "role_plan": None,
+                "interruption": proof,
+                **({"progress": f"progress/{progress.name}"} if progress.is_file() else {}),
+                **long_step.recovered_fields(progress)}
+            if proof.get("proved") is True:
+                code = INTERRUPTED_STOP
+                message = (
+                    f"step {step_id} (attempt {attempt}) was interrupted (SIGTERM or Ctrl-C); "
+                    "Garuda proved every process it started has exited (no live process carries "
+                    "this run's lineage token), so "
+                    f"`garuda flow resume {self.flow_session}` runs it again as a new attempt")
+                receipt.update(status="stopped",
+                               stop=_stop_record(FlowStopped(code, message, step=step_id)))
+            else:
+                code = "flow.quarantined"
+                survivors = proof.get("survivors") or []
+                stop_them = (f"; stop process(es) {', '.join(str(pid) for pid in survivors)}"
+                             if survivors else "")
+                message = (
+                    f"step {step_id} (attempt {attempt}) was interrupted (SIGTERM or Ctrl-C) and "
+                    "Garuda cannot prove every process it started has exited: "
+                    f"{proof.get('why')}. It is never replayed. Next: make sure nothing from it "
+                    f"still runs{stop_them}, inspect the workspace (`git status`), then start a "
+                    f"new flow: `garuda flow run {self.name}`")
+                receipt.update(status="quarantined", reason=message)
+            await self._record_step_receipt(receipt)
+            if code == INTERRUPTED_STOP and session_id:
+                await _settled_sync(_settle_interrupted_step, self.store, session_id)
+            if first is None:
+                first = {"code": code, "step": step_id, "message": message}
+        return first
 
     def _rerun_inputs(self):
         """Prove an interrupted check phase may be run again (#772), read only.

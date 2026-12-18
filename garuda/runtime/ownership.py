@@ -177,10 +177,20 @@ def surviving_descendants(owner: dict) -> list[int] | None:
 
 def descendant_scan(owner: dict) -> tuple[list[int] | None, str | None]:
     """:func:`surviving_descendants` plus, when it is ``None``, the reason."""
+    return token_scan(lineage_token(owner.get("pid"), owner.get("identity")),
+                      owner.get("identity"))
+
+
+def token_scan(token: str, identity: str) -> tuple[list[int] | None, str | None]:
+    """Live same-user processes whose start environment carries ``token``, or None and why.
+
+    ``identity`` is a start identity (``linux:`` or ``ps:``) that floors the
+    "started before" rule for a process whose environment is unreadable. A
+    flow run scans its own lineage token with Garuda's own identity (#1218);
+    :func:`descendant_scan` scans a dead owner's.
+    """
     from garuda.runtime.recovery import _linux_stat, _use_proc
 
-    token = lineage_token(owner.get("pid"), owner.get("identity"))
-    identity = owner.get("identity")
     if token is not None and identity.startswith("ps:") and not _use_proc():
         return _ps_descendant_scan(identity, token)
     if (token is None or not os.path.isfile("/proc/self/environ")

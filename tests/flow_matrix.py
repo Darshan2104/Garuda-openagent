@@ -935,8 +935,6 @@ async def run_interrupt_pair(env: Env, *, bound: float = BOUND) -> tuple[Records
 _SNEAKY = ("a read-only {role}'s refused edit leaves sneaky.txt in the workspace (the attempt "
            "stops with flow.no_edits_changed), and the retried {role} is recorded done with "
            "the file still there")
-_UNCHECKED_KILL = ("an unchecked flow ended by SIGTERM stays 'interrupted' with an intent and "
-                   "no receipt; resume quarantines it and the flow records no stop code")
 #: A (shape, fault, target) that breaks a rule on main: ``("rule N", "#issue", "why")``.
 KNOWN_GAPS: dict[tuple[str, str, str], tuple[str, str, str]] = {
     ("plain-step", "cut-off", "coder"): (
@@ -957,18 +955,6 @@ KNOWN_GAPS: dict[tuple[str, str, str], tuple[str, str, str]] = {
         "rule 6", "#1217", _SNEAKY.format(role="scout")),
     ("packaged-reviewed-plan", "denied-action", "planner"): (
         "rule 6", "#1217", _SNEAKY.format(role="planner")),
-    ("plan-build", "interrupt", "coder"): ("rule 1", "#1218", _UNCHECKED_KILL),
-    ("reviewed-build", "interrupt", "coder"): ("rule 1", "#1218", _UNCHECKED_KILL),
-    ("parallel-merge", "interrupt", "reviewer"): ("rule 1", "#1218", _UNCHECKED_KILL),
-    ("delegate-research", "interrupt", "researcher"): ("rule 1", "#1218", _UNCHECKED_KILL),
-    ("delegate-edit", "interrupt", "coder"): ("rule 1", "#1218", _UNCHECKED_KILL),
-    ("branching-check", "interrupt", "checker"): ("rule 1", "#1218", _UNCHECKED_KILL),
-    ("signoff", "interrupt", "planner"): ("rule 1", "#1218", _UNCHECKED_KILL),
-    ("packaged-plan-only", "interrupt", "scout"): ("rule 1", "#1218", _UNCHECKED_KILL),
-    ("packaged-pair", "interrupt", "reviewer"): ("rule 1", "#1218", _UNCHECKED_KILL),
-    ("packaged-scout-plan-build-review", "interrupt", "scout"): ("rule 1", "#1218", _UNCHECKED_KILL),
-    ("packaged-reviewed-plan", "interrupt", "planner"): ("rule 1", "#1218", _UNCHECKED_KILL),
-    ("packaged-team-build", "interrupt", "qa"): ("rule 1", "#1218", _UNCHECKED_KILL),
 }
 
 #: The default set: every fault at least once, every shape at least once.

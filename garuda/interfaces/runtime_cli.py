@@ -1131,8 +1131,10 @@ async def run_acp_task(
         resume=resume_plan.source if resume_plan is not None else None,
         resume_all_projects=True)
     if confinement is not None and owned_container is None:
+        from garuda.runtime.lineage_scope import note_unscanned
         from garuda.workspace.confined_acp import preflight
 
+        note_unscanned("it ran in a Docker container, which is outside the process scan")
         try:
             preflight(workspace, confinement)
         except BaseException:

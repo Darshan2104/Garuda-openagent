@@ -2680,9 +2680,19 @@ def run_flow(args) -> int:
                 terminated))
     except asyncio.CancelledError:
         # SIGTERM reached a point with no settled stop: the engine recorded the
-        # flow `interrupted` and released what it proved closed (#760).
-        print("Error: flow.interrupted: the flow was terminated before its step settled; "
-              "`garuda flow show` says what was kept", file=sys.stderr)
+        # flow `interrupted` and released what it proved closed (#760). An
+        # unchecked run that settled its interrupted attempt (#1218) says how.
+        stop = None
+        if announced:
+            try:
+                stop = store.load_meta(announced[-1]).get("flow_stop")
+            except (OSError, ValueError, KeyError, StorageError):
+                stop = None
+        if isinstance(stop, dict) and stop.get("code") in ("flow.interrupted", "flow.quarantined"):
+            print(f"Error: {stop['code']}: {stop.get('message')}", file=sys.stderr)
+        else:
+            print("Error: flow.interrupted: the flow was terminated before its step settled; "
+                  "`garuda flow show` says what was kept", file=sys.stderr)
         return 143
     except (GarudaConfigError, LeaseError, engine.FlowStopped, OSError, ValueError,
             KeyError) as exc:
