@@ -46,7 +46,7 @@ from pathlib import Path
 from typing import Any
 
 from garuda.flows import artifacts as art
-from garuda.flows import measure, prompting
+from garuda.flows import measure, prompting, stray_changes
 from garuda.workspace.confined_acp import Confinement, ConfinementRefused, require_image
 
 JOURNAL = "journal.jsonl"
@@ -1800,6 +1800,17 @@ class FlowRunner:
             return "`garuda flow resume`"
         return "the dashboard's Resume (`POST /api/scenarios/resume`)"
 
+    def _stray_next_step(self) -> str:
+        """What follows a read-only step's ``flow.no_edits_changed`` once the user
+        has removed or restored its paths (#1217)."""
+        if self.operation_binding is None and self.verification_cli_checks is None:
+            return f"`garuda flow resume {self.flow_session}`"
+        if self.verification_cli_checks is not None:
+            return (f"start a new flow (`garuda flow run {self.name}`); a checked flow does not "
+                    "resume from flow.no_edits_changed")
+        return ("start a new flow from the dashboard; a dashboard flow does not resume "
+                "from flow.no_edits_changed")
+
     def _infra_stop(self, step_id: str, failed: str, cause: dict | None) -> FlowStopped | None:
         """``flow.infra_wait`` for a step whose session failed on an infrastructure error,
         in a flow that turned the wait on (#1051); ``None`` keeps today's stop."""
@@ -2516,6 +2527,12 @@ class FlowRunner:
             tried = {}
             for r in existing:
                 tried[r["step"]] = max(tried.get(r["step"], 0), r.get("attempt", 0))
+            if resume:
+                # A read-only step's stray change must be gone before anything runs (#1217).
+                stray_stop = await _settled_sync(stray_changes.refusal, existing, self.workspace,
+                                                 self._stray_next_step())
+                if stray_stop is not None:
+                    raise stray_stop
             steps = self.steps
             prior_approvals = ((await _settled_sync(self.store.load_meta, self.flow_session))
                                .get("review_approvals") if resume else None)
@@ -4299,7 +4316,10 @@ class FlowRunner:
             check = await _settled_sync(guard.check)
             receipt["no_edits"] = check.record()
             if not check.unchanged:
-                stop = FlowStopped("flow.no_edits_changed", check.summary(), step=step["id"])
+                stop = FlowStopped("flow.no_edits_changed",
+                                   stray_changes.stop_message(check, self.workspace,
+                                                              self._stray_next_step()),
+                                   step=step["id"])
         if stop is None and copy is not None and (copy_record or {}).get("result") != "unchanged":
             # A separated step that changed its own copy fails closed like a parallel
             # member that changed its snapshot: its output is withheld (#1137).

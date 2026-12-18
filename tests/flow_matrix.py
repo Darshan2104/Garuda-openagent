@@ -932,9 +932,6 @@ async def run_interrupt_pair(env: Env, *, bound: float = BOUND) -> tuple[Records
 
 # --- known gaps and the pairs -----------------------------------------------------------------------
 
-_SNEAKY = ("a read-only {role}'s refused edit leaves sneaky.txt in the workspace (the attempt "
-           "stops with flow.no_edits_changed), and the retried {role} is recorded done with "
-           "the file still there")
 _UNCHECKED_KILL = ("an unchecked flow ended by SIGTERM stays 'interrupted' with an intent and "
                    "no receipt; resume quarantines it and the flow records no stop code")
 #: A (shape, fault, target) that breaks a rule on main: ``("rule N", "#issue", "why")``.
@@ -945,18 +942,6 @@ KNOWN_GAPS: dict[tuple[str, str, str], tuple[str, str, str]] = {
     ("plain-step", "refusal", "coder"): (
         "rule 2", "#1216",
         "a step with no declared outputs whose only turn ended refusal is recorded done"),
-    ("plan-build", "denied-action", "planner"): (
-        "rule 6", "#1217",
-        "a read-only planner's refused edit leaves sneaky.txt in the workspace (the attempt "
-        "stops with flow.no_edits_changed), and the retried planner is recorded done with the "
-        "file still there"),
-    ("signoff", "denied-action", "planner"): ("rule 6", "#1217", _SNEAKY.format(role="planner")),
-    ("packaged-plan-only", "denied-action", "scout"): (
-        "rule 6", "#1217", _SNEAKY.format(role="scout")),
-    ("packaged-scout-plan-build-review", "denied-action", "scout"): (
-        "rule 6", "#1217", _SNEAKY.format(role="scout")),
-    ("packaged-reviewed-plan", "denied-action", "planner"): (
-        "rule 6", "#1217", _SNEAKY.format(role="planner")),
     ("plan-build", "interrupt", "coder"): ("rule 1", "#1218", _UNCHECKED_KILL),
     ("reviewed-build", "interrupt", "coder"): ("rule 1", "#1218", _UNCHECKED_KILL),
     ("parallel-merge", "interrupt", "reviewer"): ("rule 1", "#1218", _UNCHECKED_KILL),
