@@ -79,9 +79,14 @@ def child_environment(extra_env: dict[str, str] | None = None) -> dict[str, str]
     }
     # The owner's lineage token lets recovery prove no ACP descendant
     # outlived a dead owner before reclaiming its lease (#676). Not a secret.
+    from garuda.runtime.lineage_scope import current_token
     from garuda.runtime.ownership import LINEAGE_ENV
 
     env[LINEAGE_ENV] = os.environ.get(LINEAGE_ENV, "")
+    run_token = current_token()
+    if run_token is not None:
+        # An unchecked flow run's token (#1218): its interruption proof scans for it.
+        env[LINEAGE_ENV] = " ".join(value for value in (env[LINEAGE_ENV], run_token) if value)
     env.update(extra_env or {})
     return {key: value for key, value in env.items() if value}
 
