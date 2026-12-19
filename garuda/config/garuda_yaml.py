@@ -209,6 +209,12 @@ def _int(value, path, lo: int, hi: int) -> int:
     return value
 
 
+def _bool(value, path) -> bool:
+    if not isinstance(value, bool):
+        _fail(path, "must be true or false")
+    return value
+
+
 def _choice(value, path, choices) -> str:
     if value not in choices:
         _fail(path, f"must be one of {', '.join(choices)}")
@@ -388,7 +394,7 @@ def _step(value, path) -> dict:
     data = _mapping(value, path, ("id", "role", "parallel", "delegate", "signoff", "check",
                                   "write_policy", "inputs", "outputs", "retries", "review",
                                   "limits", "long_run", "prompt", "on_result", "max_hops",
-                                  "requirements_gate"))
+                                  "requirements_gate", "repeat_watch"))
     out: dict[str, Any] = {}
     if "id" in data:
         out["id"] = _name(data["id"], f"{path}.id")
@@ -453,6 +459,12 @@ def _step(value, path) -> dict:
         out["prompt"] = step_prompt(data["prompt"], f"{path}.prompt")
     if "review" in data:
         out["review"] = _review(data["review"], f"{path}.review")
+    if "repeat_watch" in data:
+        # Only when written, so a flow without it keeps its definition digest (#1206).
+        if "parallel" in out:
+            _fail(f"{path}.repeat_watch", "a parallel group cannot set repeat_watch; only a "
+                  "role step's harness turn is watched")
+        out["repeat_watch"] = _bool(data["repeat_watch"], f"{path}.repeat_watch")
     if "requirements_gate" in data:
         # Only when written, so a group without it keeps its definition digest (#1174).
         gate = data["requirements_gate"]
@@ -510,7 +522,8 @@ def _delegate_step(data: dict, out: dict, path: str) -> dict:
     one keeps its digest).
     ``outputs`` defaults to ``[notes, summary]`` and may only drop ``notes``;
     ``inputs``, ``prompt`` and ``limits`` are allowed; ``write_policy``,
-    ``review``, ``retries``, ``long_run``, ``on_result`` and ``max_hops`` are refused.
+    ``review``, ``retries``, ``long_run``, ``on_result``, ``max_hops`` and
+    ``repeat_watch`` are refused.
 
     ``mode: edit`` (#1136) is stored only when written, so every other definition
     keeps its digest: ``max_workers`` 1 to 8 (default 3), one worker round
@@ -520,7 +533,8 @@ def _delegate_step(data: dict, out: dict, path: str) -> dict:
     """
     spec = data["delegate"]
     edit = isinstance(spec, dict) and "mode" in spec
-    for key in ("write_policy", "review", "retries", "long_run", "on_result", "max_hops"):
+    for key in ("write_policy", "review", "retries", "long_run", "on_result", "max_hops",
+                "repeat_watch"):
         if key in data and not (edit and key == "review"):
             _fail(f"{path}.{key}", f"a delegate step cannot set {key}"
                   + (" (only a delegate step with mode: edit can be reviewed)"
@@ -940,7 +954,7 @@ def validate_flow_branches(steps: list[dict], *, path: str) -> None:
 
 def _flow(value, path) -> dict:
     data = _mapping(value, path, ("steps", "description", "limits", "long_run", "isolation",
-                                  "infra_wait"))
+                                  "infra_wait", "repeat_watch"))
     steps = data.get("steps")
     if not isinstance(steps, list) or not steps:
         _fail(f"{path}.steps", "must be a non-empty list")
@@ -974,6 +988,10 @@ def _flow(value, path) -> dict:
         if not isinstance(data["infra_wait"], bool):
             _fail(f"{path}.infra_wait", "must be true or false")
         out["infra_wait"] = data["infra_wait"]
+    if "repeat_watch" in data:
+        # Only when written: the repeated-failure watch on the flow's ACP role steps,
+        # over flows.protections; a step's own key wins (#1206).
+        out["repeat_watch"] = _bool(data["repeat_watch"], f"{path}.repeat_watch")
     return out
 
 
