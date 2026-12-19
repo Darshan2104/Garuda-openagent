@@ -554,6 +554,7 @@ _PAUSES = {
     "flow.step_deadline": "paused at its time limit",
     "flow.step_max_turns": "paused at its long_run.max_turns",
     "flow.step_refused": "stopped because the model refused the task",
+    "flow.step_cut_off": "was cut off at its token or request limit",
 }
 
 
