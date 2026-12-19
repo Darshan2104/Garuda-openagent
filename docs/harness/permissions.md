@@ -101,7 +101,8 @@ forces `readonly` over the agent's mode.
 |---|---|
 | `garuda chat` with a `smart` agent | You see `[garuda] Approve <action>? [y/N]` in the terminal |
 | A dashboard conversation | An approval button in the browser |
-| `garuda run`, `garuda run --bg`, a flow step | Nobody is there, so it is denied at once |
+| `garuda run`, `garuda run --bg`, a step of a flow started with `garuda flow run` | Nobody is there, so it is denied at once |
+| A step of a flow started from the dashboard, or a session of the [ACP server](../features/http-and-acp-server.md#acp-server) | It waits to be answered from the dashboard or with `garuda approvals answer`, for `approvals.park_timeout_sec` (300 seconds unless you set it), and is then denied |
 
 While a prompt waits, it can also be answered with `garuda approvals answer`
 or the dashboard ([Sessions](sessions.md#answer-approvals-from-elsewhere)).
