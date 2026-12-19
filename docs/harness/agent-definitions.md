@@ -1,5 +1,7 @@
 # Agent definitions
 
+Write one file that says how an agent behaves (its instructions, tools, permissions, limits and model) and run it by name with `--agent`.
+
 An agent definition is one YAML (or `agent.md`) file that bundles the
 harness settings the other pages in this section describe one by one: the
 [model](models.md), [instructions](project-instructions.md),
@@ -9,11 +11,10 @@ harness settings the other pages in this section describe one by one: the
 `build`, `plan` or `explore` agents ([Modes](modes.md#the-packaged-agents))
 don't fit a job.
 
-An **agent definition** says how one Garuda agent behaves: its instructions,
-tools, permissions, limits and model; the native runtime runs it as a
-**profile**, selected with `--agent`. This page explains the format and every
-field, for anyone writing or reviewing their own agents. For step-by-step
-recipes, see
+An **agent definition** says how one Garuda agent behaves; the native runtime
+runs it as a **profile**, selected with `--agent`. This page explains the
+format and every field, for anyone writing or reviewing their own agents. For
+step-by-step recipes, see
 [Level 3 · Teach it your project](../use-cases/customize.md#create-your-own-agent).
 
 !!! abstract "In short"
@@ -24,31 +25,69 @@ recipes, see
     - Every entry point (CLI, chat, dashboard, `garuda serve`, Python) resolves
       a name the same way.
     - Most fields shape Garuda's native runtime, which needs a provider API
-      key. On an external harness (Claude Code, Codex, ...) an agent can only
+      key or a local model. On an external harness (Claude Code, Codex, ...) an agent can only
       set effort, permission mode and added instructions
       ([below](#agents-on-roles-and-external-harnesses)).
 
+## Before you start
+
+- Garuda installed, and a model the native harness can call
+  ([Before you start](index.md#before-you-start)).
+- A place for the file: `~/.agent/agents/` for an agent of your own in every
+  project, or `.agent/agents/` inside one project.
+
 ## The smallest useful definition
 
-```yaml
-# ~/.agent/agents/careful-coder.yaml   (or .agent/agents/ in a project)
-version: 1
-extends: garuda/build
-instructions:
-  text: |
-    Make the smallest change that fixes the problem.
-```
+<div class="gd-steps" markdown>
 
-`garuda run --agent careful-coder` then uses everything from the packaged
-`build` agent, plus these instructions after its own. `garuda agent new NAME
---from garuda/build` writes this skeleton for you (add `--project` to write it
-into the project instead of your user directory).
+1.  **Write the file**
+
+    ```yaml title="~/.agent/agents/careful-coder.yaml"
+    version: 1
+    extends: garuda/build
+    instructions:
+      text: |
+        Make the smallest change that fixes the problem.
+    ```
+
+    The same file works in `.agent/agents/` in a project.
+    `garuda agent new NAME --from garuda/build` writes this skeleton for you
+    (add `--project` to write it into the project instead of your user
+    directory):
+
+    ```bash
+    garuda agent new careful-coder --from garuda/build
+    ```
+
+2.  **Check it**
+
+    ```bash
+    garuda agent check careful-coder
+    ```
+
+    ```text title="What you should see"
+    · agent.ok: user/careful-coder resolves (garuda/build -> user/careful-coder)
+        fix: Nothing to do.
+    ```
+
+3.  **Run it**
+
+    ```bash
+    garuda run --agent careful-coder -t "Fix the failing test in tests/test_parser.py"
+    ```
+
+    `garuda run --agent careful-coder` uses everything from the packaged
+    `build` agent, plus these instructions after its own.
+
+</div>
+
+Fuller definitions are under [Examples](#examples).
 
 ## Where agents come from
 
 ```mermaid
 flowchart LR
-  p[".agent/agents/<br/>.garuda/agents/<br/>(project)"] --> u["~/.agent/agents/<br/>(you)"] --> k["packaged<br/>build, plan, explore, investigate,<br/>reviewer, consult, harbor"]
+  p[".agent/agents/<br/>.garuda/agents/<br/>(project)"] -- "not found there" --> u["~/.agent/agents/<br/>(you)"] -- "not found there" --> k["packaged<br/>build, plan, explore, investigate,<br/>reviewer, consult, harbor"]
 ```
 
 - A bare name is looked up in that order; the first match wins, and
@@ -65,6 +104,11 @@ flowchart LR
   PATH` and `garuda agent migrate PATH` judge a file the same way.
 - `--agents-dir DIR` reads agents from `DIR` instead of the project's
   `.agent/agents` and `.garuda/agents` for one run.
+
+!!! warning "A project agent can replace a packaged one by name"
+    A bare name is looked up in the project first. In a repository you did not
+    write, run `garuda agent list` to see what it shadows, or name the
+    packaged agent in full, such as `--agent garuda/build`.
 
 ## extends and how settings merge
 
@@ -344,6 +388,70 @@ agent = SoftwareAgent(workspace=".", agent=spec.narrow(limits={"max_turns": 40})
   with a changed definition records both digests and leaves the earlier
   session as it was.
 
+## Examples
+
+### A reviewer that cannot edit
+
+Use this when you want a second opinion on code and need to be sure the agent
+changes nothing. The `read-only` preset gives it reading and search tools and
+no shell, and `readonly` permissions deny every write tool.
+
+```yaml title="~/.agent/agents/code-reviewer.yaml"
+version: 1
+description: Reviews code and reports problems; cannot edit
+instructions:
+  text: |
+    You are a code reviewer. Read the code the task names and list each
+    problem with its file and line, most serious first.
+    Do not rewrite code that works. Finish with task_complete.
+tools:
+  preset: read-only
+permissions:
+  mode: readonly
+limits:
+  max_turns: 40
+```
+
+```bash
+garuda agent check code-reviewer
+garuda run --agent code-reviewer -t "Review src/api/orders.py for missing error handling"
+```
+
+### A test fixer for unattended runs
+
+Use this when a task runs with nobody to answer questions, such as
+`garuda run` in a script. In such a run every "ask" is a denial, so the
+definition allows the commands the job needs, denies the ones it must never
+run, and caps turns and time.
+
+```yaml title=".agent/agents/test-fixer.yaml"
+version: 1
+extends: garuda/build
+instructions:
+  text: |
+    Fix the failing test the task names. Change as little as possible.
+    Never change a test to make it pass.
+permissions:
+  mode: smart
+  rules:
+    paths:
+      deny: [".env", "**/*.pem"]
+    bash:
+      allow_prefixes: ["python -m pytest", "git status", "git diff"]
+      deny: ['\bgit\s+push\b']
+limits:
+  max_turns: 60
+  deadline_sec: 1800
+```
+
+```bash
+garuda agent check test-fixer
+garuda run --agent test-fixer -t "Fix the failing test in tests/test_parser.py" --check "python -m pytest -q"
+```
+
+`garuda agent show test-fixer` prints every effective value and whether it
+came from this file, from `garuda/build` or from a default.
+
 ## Agents on roles and external harnesses
 
 A [role](../workflows/roles.md) can run under an agent with
@@ -375,15 +483,67 @@ the version 1 form would be refused just the same. If the
 result would behave differently, `--write` refuses; where it is only stricter,
 it waits for `--accept-tightening`.
 
-## See also
+## Limits and gotchas
 
-- [CLI reference: `garuda agent`](../reference/cli.md#garuda-agent-list) and
-  [Configuration reference](../reference/configuration.md)
-- Tutorial: [Create your own agent](../use-cases/customize.md#create-your-own-agent)
-- [Modes](modes.md), [Permissions](permissions.md), [Built-in tools](tools.md),
-  [Skills](skills.md), [Memory notes](memory.md), [Context management](context.md),
-  [Budgets and acceptance checks](budgets-and-checks.md)
-- [Workflows](../workflows/index.md): run an agent definition as a role, and
-  [Harness and workflows together](../guides/harness-and-workflows.md)
-- [Workspaces and sandboxes](workspaces.md): what the permission modes and
-  workspace kinds an agent sets actually protect
+!!! warning "Instructions ask; permissions enforce"
+    `instructions.text` is guidance to the model. For anything that must not
+    happen, use `permissions.rules` ([Permissions](permissions.md#rules)).
+
+!!! note "Most fields are for the native harness"
+    On an external harness an agent sets only effort, permission mode and
+    added instructions; any other field is refused by name
+    ([above](#agents-on-roles-and-external-harnesses)).
+
+!!! note "Common mistakes"
+    - Lists replace when settings merge. To change a parent's tool list, use
+      `tools.add` and `tools.remove`.
+    - Write `memory.notes: "off"` with quotes: a bare `off` is YAML `false`.
+    - `write_policy` and `hooks.*` are refused with `agent.unsupported_field`,
+      not ignored.
+
+## Next steps
+
+<div class="grid cards" markdown>
+
+-   :material-shield-check: **Permissions**
+
+    ---
+
+    The rules an agent's `permissions` block can set, and what they protect.
+
+    [:octicons-arrow-right-24: Permissions](permissions.md)
+
+-   :material-tools: **Built-in tools**
+
+    ---
+
+    Every tool you can add to or remove from an agent.
+
+    [:octicons-arrow-right-24: Built-in tools](tools.md)
+
+-   :material-book-open-variant: **Skills**
+
+    ---
+
+    Procedures an agent reads on demand.
+
+    [:octicons-arrow-right-24: Skills](skills.md)
+
+-   :material-source-branch: **Run an agent as a role**
+
+    ---
+
+    Use a definition in a workflow step.
+
+    [:octicons-arrow-right-24: Workflows](../workflows/index.md)
+
+</div>
+
+More: [CLI reference: `garuda agent`](../reference/cli.md#garuda-agent-list) ·
+[Configuration reference](../reference/configuration.md) ·
+Tutorial: [Create your own agent](../use-cases/customize.md#create-your-own-agent) ·
+[Modes](modes.md) · [Memory notes](memory.md) · [Context management](context.md) ·
+[Budgets and acceptance checks](budgets-and-checks.md) ·
+[Harness and workflows together](../guides/harness-and-workflows.md) ·
+[Workspaces and sandboxes](workspaces.md): what the permission modes and
+workspace kinds an agent sets actually protect
