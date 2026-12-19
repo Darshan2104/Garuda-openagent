@@ -5,7 +5,7 @@ Short explainers on how each part of Garuda works inside, one mechanism per post
 Garuda has two pillars. The native harness is Garuda's own agent loop: `garuda run` and `garuda chat` drive a model through tools, permissions, skills, MCP servers and recorded sessions. Multi-agent workflows are the second pillar: roles and flows in `garuda.yaml` run steps on external harnesses such as Claude Code and Codex over ACP, or on the native harness. The how-to pages explain how to use each feature. These posts explain what happens inside, in the order it happens.
 
 ```mermaid
-flowchart LR
+flowchart TD
   you["You<br/>CLI, dashboard or Python"] -->|"garuda run, garuda chat"| loop["Native harness<br/>turn loop"]
   you -->|"garuda flow run"| engine["Flow engine<br/>steps, journal, receipts"]
   loop -->|"each tool call"| screen["Permission screen"]

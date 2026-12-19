@@ -22,8 +22,8 @@ flowchart LR
 - Garuda installed in the Python environment your program runs in; see the
   [SDK overview](index.md#before-you-start).
 - The harness installed and logged in on this machine. `garuda runtime list`
-  shows the runtime ids you can use, and `garuda doctor` checks that each one
-  is ready.
+  shows the runtime ids you can use, and `garuda doctor --runtime claude`
+  checks that one is ready.
 
 ## Quick example
 
