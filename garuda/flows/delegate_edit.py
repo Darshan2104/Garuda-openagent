@@ -136,7 +136,7 @@ from pathlib import Path
 from typing import Any
 
 from garuda.flows import artifacts as art
-from garuda.flows import combine, measure, patch_change, prompting
+from garuda.flows import combine, measure, patch_change, prompting, stray_changes
 from garuda.flows.delegate import (
     ROLE_STOP,
     UNCHECKABLE_STOP,
@@ -1076,7 +1076,9 @@ async def _attempt(runner, step: dict, run: _EditDelegate, guard, session_id: st
     # Every session has settled: none of them may have touched the flow workspace.
     check = await _settled_sync(guard.check)
     if not check.unchanged:
-        stop = _stopped("flow.no_edits_changed", check.summary(), step["id"])
+        stop = _stopped("flow.no_edits_changed",
+                        stray_changes.stop_message(check, runner.workspace, runner._stray_next_step()),
+                        step["id"])
         run.combine_record = {"status": "not_applied", "reason": "flow.no_edits_changed"}
         await run._record({"event": "withdrawn", "attempt": attempt,
                            "reason": "flow.no_edits_changed"})

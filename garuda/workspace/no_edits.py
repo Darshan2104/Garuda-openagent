@@ -14,11 +14,17 @@ bound. Any difference, or a manifest that could not be taken or completed,
 means **changes detected**: the step's outputs are withheld, a flow stops,
 the evidence is recorded and nothing is reverted. Only a complete, identical
 manifest reads "no changes detected".
+
+The result also keeps a short per-path record of the change (``stray``): what
+each changed path was before (absent, or its type and mode) and a digest of what
+the step left. A resume reads it to refuse while the change is still there
+(:func:`still_there`, #1217); nothing here reverts or deletes a path.
 """
 
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import stat
 from dataclasses import dataclass, field
@@ -27,6 +33,8 @@ from pathlib import Path
 MAX_ENTRIES = 200_000
 MAX_METADATA_FILE_BYTES = 128 * 1024 * 1024
 LABEL = "guardrail, not confinement"
+#: At most this many changed paths are recorded per-path in ``GuardResult.stray``.
+MAX_STRAY = 1000
 
 
 class ManifestIncomplete(Exception):
@@ -162,10 +170,85 @@ def manifest(root, *, max_entries: int = MAX_ENTRIES) -> dict[str, tuple]:
     return out
 
 
+def _facts_digest(facts) -> str:
+    """A short stable digest of one manifest entry's facts."""
+    encoded = json.dumps(list(facts), sort_keys=True, default=str, separators=(",", ":"))
+    return hashlib.sha256(encoded.encode()).hexdigest()[:16]
+
+
+def _stray_entries(before: dict, after: dict, changed: list[str]) -> list[dict]:
+    out = []
+    for path in changed[:MAX_STRAY]:
+        was, now = before.get(path), after.get(path)
+        out.append({"path": path,
+                    "before": None if was is None else list(was[:2]),
+                    "after": None if now is None else _facts_digest(now)})
+    return out
+
+
+def _is_dir(facts) -> bool:
+    return (isinstance(facts, (list, tuple)) and len(facts) >= 2
+            and facts[0] == stat.S_IFDIR)
+
+
+def still_there(stray: list[dict], current: dict) -> list[dict]:
+    """The entries of ``stray`` whose change is still in ``current`` (a fresh
+    :func:`manifest`). An entry that cannot be read is treated as still there."""
+    left = []
+    for entry in stray:
+        try:
+            path, was, digest = entry["path"], entry["before"], entry["after"]
+        except (KeyError, TypeError):
+            left.append(entry)
+            continue
+        now = current.get(path)
+        if was is None:
+            there = now is not None
+        elif digest is None:
+            there = now is None
+        elif _is_dir(was) and _is_dir(now) and now[1] == was[1]:
+            # Its contents are tracked by their own entries; deleting a file
+            # inside changes the directory's times for good.
+            there = False
+        else:
+            there = now is not None and _facts_digest(now) == digest
+        if there:
+            left.append(entry)
+    return left
+
+
+def describe(stray: list[dict], limit: int = 20) -> str:
+    """``a.txt (added), docs/x.md (changed), old.txt (removed)`` and a count past ``limit``."""
+    paths = [str(e.get("path", "?")) for e in stray if isinstance(e, dict)]
+    shown = []
+    for entry in stray:
+        if not isinstance(entry, dict):
+            continue
+        path, was, digest = str(entry.get("path", "?")), entry.get("before"), entry.get("after")
+        if was is None:
+            label = "added"
+        elif digest is None:
+            label = "removed"
+        else:
+            if _is_dir(was) and any(p.startswith(path + "/") for p in paths):
+                continue
+            label = "changed"
+        shown.append(f"{path} ({label})")
+    text = ", ".join(shown[:limit])
+    if len(shown) > limit:
+        text += f" and {len(shown) - limit} more"
+    return text
+
+
 @dataclass
 class GuardResult:
     changed: list[str] = field(default_factory=list)
     reason: str = ""
+    #: Per changed path (sorted, at most :data:`MAX_STRAY`): ``{"path", "before":
+    #: [kind, mode] or None, "after": digest or None}``.
+    stray: list[dict] = field(default_factory=list)
+    #: Every changed path is in ``stray``.
+    stray_complete: bool = False
 
     @property
     def unchanged(self) -> bool:
@@ -180,7 +263,8 @@ class GuardResult:
     def record(self) -> dict:
         return {"result": "unchanged" if self.unchanged else "changed",
                 "changed": self.changed[:100], "changed_count": len(self.changed),
-                "reason": self.reason, "label": LABEL}
+                "reason": self.reason, "label": LABEL,
+                "stray": self.stray, "stray_complete": self.stray_complete}
 
 
 class NoEditsGuard:
@@ -203,7 +287,8 @@ class NoEditsGuard:
             return GuardResult(reason=f"attribution unknown: {exc}")
         paths = set(self.before) | set(after)
         changed = sorted(p for p in paths if self.before.get(p) != after.get(p))
-        return GuardResult(changed=changed)
+        return GuardResult(changed=changed, stray=_stray_entries(self.before, after, changed),
+                           stray_complete=len(changed) <= MAX_STRAY)
 
 
 async def deny_all(_action: str) -> bool:
