@@ -271,6 +271,40 @@ A dashboard start with checks runs them the same way, and its preview binds the
 setting: turning it off after a preview refuses the start. Run parents, queued
 background runs and quota recovery still refuse step retries.
 
+### Parallel groups
+
+With the same setting on, a checked flow runs a
+[parallel group](defining-flows.md#parallel-groups) instead of refusing it
+(`flow.parallel_verification_unavailable`):
+
+```yaml
+flows:
+  reviewed-fix:
+    steps:
+      - {id: reviews, parallel: [security, style], outputs: [review]}
+      - {id: fix, role: coder, inputs: [review]}
+```
+
+```bash
+garuda flow run reviewed-fix -t "Fix what the reviewers find" --check "python -m pytest -q"
+```
+
+- Each member runs as its own supervised worker, at the same time as the
+  others, read-only (an ACP member must be `permissions: readonly` and runs in
+  its Docker confinement; the copy tier never applies). Members run in the
+  workspace itself, not a snapshot, while the flow holds its exclusive lease;
+  if anything changed the workspace anyway the step stops with
+  `flow.parallel_changed`, which a checked flow cannot resume.
+- Every member's closure is proved before its reply is read; the attempt's one
+  evidence boundary comes after all of them. A member whose closure is not
+  proved quarantines the flow (`flow.cleanup_unproved`).
+- A member refused because its harness is at `max_parallel` waits for a slot
+  (up to 10 minutes, or the step's `limits.deadline_min`), then fails as a
+  member without a session.
+- A SIGTERM or Ctrl-C while members run stops the flow with `flow.interrupted`
+  once every member is proved closed; `flow resume` runs the whole group again.
+  A group attempt whose flow process died is never continued.
+
 ## Review approval is bound to the candidate
 
 A reviewer's approval is bound to the build attempt it reviewed, that
@@ -308,7 +342,7 @@ records were proved (`committed`, `uncommitted`, `not_started`, `none` or
 | Refusal | Why |
 |---|---|
 | `flow.verification_unavailable` | Not Linux |
-| `flow.parallel_verification_unavailable` | The flow has a parallel group |
+| `flow.parallel_verification_unavailable` | The flow has a parallel group and `approvals.owned_shapes` is off ([Parallel groups](#parallel-groups)) |
 | `flow.retries_unsupported` | A step sets `retries` and `approvals.owned_shapes` is off ([Retries](#retries-parallel-groups-and-branching)) |
 | `flow.delegate_verification_unavailable` | The flow has a delegate step and `approvals.owned_delegate` is off ([Delegate steps](#delegate-steps-in-a-checked-flow)) |
 | `flow.copy_confinement_unavailable` | `approvals.confined_copies` is on and this host cannot lock each session to its copy ([Lock each copy](#lock-each-copy-to-its-session)) |
@@ -340,7 +374,7 @@ verified. See
 ## Limits and gotchas
 
 - Configured `checks:` make every `garuda flow run` checked, including flows
-  with parallel groups or retries, which then refuse (retries run when
+  with parallel groups or retries, which then refuse (both run when
   `approvals.owned_shapes` is on). Remove the key or move the checks to
   `--check` on the runs that need them.
 - A checked step that may run longer than one hour must set

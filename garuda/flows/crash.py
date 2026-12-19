@@ -26,7 +26,8 @@ continues with the next attempt. If any fact cannot be proved nothing is
 written: the attempt stays quarantined and the refusal says what is uncertain
 and which command comes next. Unchecked CLI flows are never continued this way,
 and neither is a ``delegate`` step's attempt (#1172), which runs several owned
-sessions at once.
+sessions at once, nor an owned parallel group's attempt (#1207), which runs one
+owned worker per member.
 
 A **dashboard-started** (owned) flow, checked or not, runs every step in the
 same owned worker under the same subreaper and writes the same launch record,
@@ -39,6 +40,7 @@ the operation's owner are the dashboard process that ran it.
 from __future__ import annotations
 
 import datetime as _dt
+import glob
 
 from garuda.flows import engine, launches
 
@@ -202,6 +204,12 @@ def prove(store, flow_session: str, meta: dict, *, recover=None, owned: bool = F
         # single launch record: its crash is never continued.
         refuse("it is a delegate step's attempt, whose several owned sessions and their "
                "records are never continued after the flow's process died", new_flow)
+    if any((engine.flow_dir(store, flow_session) / launches.DIRECTORY).glob(
+            f"{glob.escape(step)}:*-{attempt}.json")):
+        # An owned parallel group's attempt (#1207): one owned worker per member,
+        # each with its own launch record, and none for the attempt itself.
+        refuse("it is a parallel group's attempt, whose several owned workers are never "
+               "continued after the flow's process died", new_flow)
     record = launches.read(engine.flow_dir(store, flow_session), step, attempt)
     if (record is None or record.get("backend") != "linux-subreaper"
             or not _identity(record.get("supervisor"))

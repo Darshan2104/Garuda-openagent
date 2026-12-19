@@ -320,7 +320,9 @@ A dashboard start (the same HTTP preview and start as the other starters, with
 `starter_id: run-flow`) refuses, at preview, flows the owned engine cannot run:
 a flow `isolation` other than `shared` (`starter.isolation_unsupported`),
 parallel groups (`starter.parallel_ownership_unavailable`: their members run
-in-process outside the owned worker supervision and approval broker), a
+in-process outside the owned worker supervision and approval broker; with
+`approvals.owned_shapes: true` each member runs as its own read-only owned
+worker instead and the group starts), a
 `long_run` step on a non-ACP role (`flow.long_run_unsupported`) and step retries
 in a checked flow (`flow.retries_unsupported`, as with `--check`, unless
 `approvals.owned_shapes` is on). Run those

@@ -1330,7 +1330,7 @@ class FlowRunner:
     def _check_confinement_images(self) -> None:
         for step in self.steps:
             if self.require_owned and "parallel" in step:
-                continue  # owned execution cannot launch parallel groups
+                continue  # owned: refused, or each member checked per attempt (owned_group)
             if "delegate" in step:
                 continue  # never confined: its roles are checked by _check_delegate_roles
             if "signoff" in step or "check" in step:
@@ -1411,7 +1411,7 @@ class FlowRunner:
 
     def _closed_step(self, outcome: StepResult, step: dict, attempt: int, role_record=None,
                      *, interrupted: bool = False, session_step: str | None = None,
-                     session_workspace: list | None = None) -> dict:
+                     session_workspace: list | None = None, member: bool = False) -> dict:
         """Keep only bound lifetime facts, never raw process output tails.
 
         Only an ``interrupted`` attempt (#760) may have closed as ``cancelled``:
@@ -1420,6 +1420,11 @@ class FlowRunner:
         #1172), which its closure names instead of the step id; its closure is
         bound as :meth:`_delegate_binding` says (``session_workspace``: the
         identity of the session's scratch directory, when the parent has it).
+        With ``member`` (#1207) ``session_step`` is an owned parallel group
+        member's launch id (``step:role``): it ran in the flow's workspace with no
+        scratch directory, so :meth:`_delegate_binding` does not apply; an ACP
+        member (always a no-edits role) must prove its containers absent, as a
+        no-edits role step does. Its return value is a role step's.
         """
         from garuda.core.acceptance_request import is_digest
 
@@ -1449,13 +1454,16 @@ class FlowRunner:
                 or not isinstance(process.get("command"), dict)):
             raise FlowStopped("flow.cleanup_unproved",
                               "step ended without bound descendant closure", step=step["id"])
-        if session_step is not None and not self._delegate_binding(closure, session_workspace):
+        delegate = session_step is not None and not member
+        if delegate and not self._delegate_binding(closure, session_workspace):
             raise FlowStopped("flow.cleanup_unproved",
                               "a delegate session's closure is not bound to this flow's "
                               "workspace, operation and scratch directory", step=step["id"])
         confinement = closure.get("confinement")
-        if session_step is None and isinstance(role_record, dict) and role_record.get("kind") == "acp" and (
-                self._no_edits(step, step["role"]) or role_record.get("permissions") == "readonly"):
+        if isinstance(role_record, dict) and role_record.get("kind") == "acp" and (
+                (member and session_step is not None)
+                or (session_step is None and (self._no_edits(step, step["role"])
+                                              or role_record.get("permissions") == "readonly"))):
             prefix = f"garuda-role-{outcome.session_id}"
             if confinement != {"backend": "docker", "absent": [f"{prefix}-probe", f"{prefix}-run"]}:
                 raise FlowStopped("flow.cleanup_unproved", "ACP container closure is unproved", step=step["id"])
@@ -1465,7 +1473,7 @@ class FlowRunner:
             "process": {key: process[key] for key in ("supervisor", "command", "cleanup",
                                                       "outcome", "exit_code")},
             **({key: closure[key] for key in DELEGATE_CLOSURE_KEYS if key in closure}
-               if session_step is not None else {}),
+               if delegate else {}),
             **({"confinement": confinement} if confinement is not None else {})}
 
     def _delegate_binding(self, closure: dict, session_workspace: list | None) -> bool:
@@ -1512,10 +1520,12 @@ class FlowRunner:
             receipt = by_attempt.pop(key, {})
             boundary = receipt.get("evidence_boundary")
             delegate = receipt.get("kind") == "delegate"
+            # A parallel group (#1207) by the step's definition, never by a receipt field.
+            group = "parallel" in by_id.get(key[0], {})
             stopped = (receipt.get("status") == "stopped" and self.verification_cli_checks is not None
                        and ((receipt.get("stop") or {}).get("code") in RESUMABLE_CHECKED_STOPS
                             or _settled_refusal(receipt)
-                            or (delegate and _delegate_refusal(receipt))))
+                            or ((delegate or group) and _delegate_refusal(receipt))))
             if (intent.get("event") != "intent" or recorded.get("event") != "receipt"
                     or key != (recorded.get("step"), recorded.get("attempt"))
                     or intent.get("index") != receipt.get("index")
@@ -1524,7 +1534,7 @@ class FlowRunner:
                     or type(key[1]) is not int
                     or not (stopped or (receipt.get("status") == "done" and receipt.get("success") is True))):
                 raise FlowStopped("flow.evidence_incomplete", "step receipt does not cover its intent")
-            if stopped and boundary is None and (
+            if stopped and boundary is None and not group and (
                     _unstarted_refusal(receipt)
                     or (receipt["stop"]["code"] == "workspace.readonly_unenforced"
                         and receipt.get("session_id") is None
@@ -1537,6 +1547,9 @@ class FlowRunner:
             if key in self._prior_attempts:
                 if receipt != self._prior_attempts[key]:
                     raise FlowStopped("flow.evidence_incomplete", "a settled step receipt changed")
+            elif group:
+                self._group_closures(receipt, by_id[key[0]], key[1],
+                                     interrupted=stopped and receipt["stop"]["code"] == INTERRUPTED_STOP)
             elif delegate:
                 self._delegate_closures(receipt, by_id[key[0]], key[1],
                                         interrupted=stopped and receipt["stop"]["code"] == INTERRUPTED_STOP,
@@ -1548,6 +1561,61 @@ class FlowRunner:
             coverage.append({"step": key[0], "attempt": key[1],
                              "boundary_digest": boundary["boundary_digest"]})
         return coverage
+
+    def _group_closures(self, receipt: dict, step: dict, attempt: int, *,
+                        interrupted: bool) -> None:
+        """Every member an owned parallel group attempt launched has its bound closure (#1207).
+
+        ``closures`` lists one proved closure per launched member, labelled with its
+        role and bound to its ``step:role`` launch id (:meth:`_closed_step` with
+        ``member``, using the member's recorded ``role_plan``). Every member names
+        one of the step's roles exactly once; a member with a session has exactly
+        the closure entry with its own role and session; a member without a session
+        is only a failed one with no outputs (refused before its worker started); a
+        closure without its member is refused. Only an interrupted attempt's members
+        may have closed as ``cancelled``, and only those it marks so.
+        """
+        def refuse(why: str):
+            raise FlowStopped("flow.evidence_incomplete", why, step=step["id"])
+
+        roles = step.get("parallel")
+        closures = receipt.get("closures")
+        members = receipt.get("members")
+        if (not isinstance(roles, list) or not isinstance(closures, list)
+                or not isinstance(members, list) or len(closures) > 512 or len(members) > 512):
+            refuse("a parallel group attempt does not list its members' closures")
+        by_role: dict[str, dict] = {}
+        for member in members:
+            if (not isinstance(member, dict) or not isinstance(member.get("role"), str)
+                    or member["role"] not in roles or member["role"] in by_role):
+                refuse("a parallel group member is malformed")
+            by_role[member["role"]] = member
+        if set(by_role) != set(roles):
+            refuse("a parallel group attempt does not name each of its members once")
+        closed: dict[str, str] = {}
+        for entry in closures:
+            if (not isinstance(entry, dict) or not isinstance(entry.get("label"), str)
+                    or entry["label"] not in by_role or entry["label"] in closed.values()
+                    or not isinstance(entry.get("session_id"), str) or not entry["session_id"]
+                    or entry["session_id"] in closed
+                    or (entry.get("interrupted") is True and not interrupted)):
+                refuse("a parallel group member's closure is malformed")
+            label = entry["label"]
+            if by_role[label].get("session_id") != entry["session_id"]:
+                refuse("a parallel group closure names no member with its session")
+            self._closed_step(StepResult(entry["session_id"], True, "", entry.get("closure")),
+                              step, attempt, by_role[label].get("role_plan"),
+                              interrupted=entry.get("interrupted") is True,
+                              session_step=f"{step['id']}:{label}", member=True)
+            closed[entry["session_id"]] = label
+        for role, member in by_role.items():
+            session = member.get("session_id")
+            if not session:
+                if member.get("success") is not False or member.get("outputs"):
+                    refuse("a parallel group member names no session")
+                continue  # refused before its worker started: nothing to close
+            if closed.get(session) != role:
+                refuse("a parallel group member has no proved closure")
 
     def _delegate_closures(self, receipt: dict, step: dict, attempt: int, *,
                            interrupted: bool, history: dict | None = None) -> None:
@@ -2732,7 +2800,7 @@ class FlowRunner:
                 if "parallel" in step:
                     attempt = tried.get(step["id"], 0) + 1
                     self._resume_note_pending = False
-                    done.append(await self._run_group(step, done, attempt=attempt))
+                    done.append(await self._run_group(step, done, attempt=attempt, lease=lease))
                     continue
                 if "signoff" in step:
                     # Re-read on every run and resume; it writes no receipt (#1053).
@@ -2974,16 +3042,23 @@ class FlowRunner:
         result.receipts = receipts(self.store, self.flow_session)
         return result
 
-    async def _run_group(self, step: dict, done: list[dict], *, attempt: int) -> dict:
+    async def _run_group(self, step: dict, done: list[dict], *, attempt: int,
+                         lease=None) -> dict:
         """A parallel review group on one immutable snapshot (C.8b).
 
         Every member reviews the same detached snapshot repository, never the
         workspace: native members run ``readonly`` and external ones must be
         ``readonly`` roles, which run only in proven Docker confinement
-        (C.8a). Source and snapshot must both be unchanged afterwards.
+        (C.8a). Source and snapshot must both be unchanged afterwards. An owned
+        flow admitted by ``approvals.owned_shapes`` (#1207) runs each member as an
+        owned worker under ``lease`` instead (:mod:`garuda.flows.owned_group`).
         """
         self._resume_note_pending = False
         if self.require_owned:
+            if self.owned_shapes:
+                from garuda.flows.owned_group import run_owned_group
+
+                return await run_owned_group(self, step, done, lease, attempt=attempt)
             # Members launch in-process, concurrently, outside the owned worker,
             # its closure proof and the approval broker (see .context/decisions.md).
             raise FlowStopped("flow.parallel_verification_unavailable",
