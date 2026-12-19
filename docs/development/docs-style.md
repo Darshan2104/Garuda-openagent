@@ -117,6 +117,15 @@ flow completed
 | `!!! warning` | Something that can lose work, cost money or weaken safety |
 | `??? question "…"` | A collapsed answer to a common question |
 
+### Before you start
+
+One line under the lead sentence saying what the reader needs. The `markdown`
+attribute makes links and backticks inside it work.
+
+```markdown
+<p class="gd-facts" markdown>**Before you start:** [install Garuda](../guides/getting-started.md) and log in to Claude Code.</p>
+```
+
 ### Labels
 
 Short inline labels: `<span class="gd-pill">Linux only</span>`,
