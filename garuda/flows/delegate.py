@@ -124,7 +124,7 @@ from typing import Any
 from garuda.config.garuda_yaml import ARTIFACTS
 from garuda.context.redact import redact_text
 from garuda.flows import artifacts as art
-from garuda.flows import measure, prompting
+from garuda.flows import measure, prompting, stray_changes
 
 ROLE_STOP = "flow.delegate_role_unsupported"
 TASKS_STOP = "flow.tasks_invalid"
@@ -1472,7 +1472,9 @@ async def run_delegate(runner, step: dict, done: list[dict], lease, *, attempt: 
         raise stopped from exc.exc
     check = await _settled_sync(guard.check)
     if not check.unchanged:
-        stop = _stopped("flow.no_edits_changed", check.summary(), step["id"])
+        stop = _stopped("flow.no_edits_changed",
+                        stray_changes.stop_message(check, runner.workspace, runner._stray_next_step()),
+                        step["id"])
         # Nothing this attempt produced is reused by a later one.
         await run._record({"event": "withdrawn", "attempt": attempt,
                            "reason": "flow.no_edits_changed"})
