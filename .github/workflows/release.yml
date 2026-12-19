@@ -1,0 +1,78 @@
+name: Release to PyPI
+
+# Publishing a GitHub release builds the package and uploads it to PyPI with
+# trusted publishing (OIDC): no API token is stored in this repository. The
+# PyPI project must list this workflow as a trusted publisher, with the
+# environment name `pypi`.
+#
+# Run it by hand (workflow_dispatch) to build and check the package without
+# uploading anything.
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: build and check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Build the sdist and the wheel
+        run: |
+          pip install build twine
+          python -m build --outdir dist
+          twine check --strict dist/*
+
+      - name: The release tag must match the package version
+        if: github.event_name == release
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          version=$(python -c "import tomllib; print(tomllib.load(open(pyproject.toml, rb))[project][version])")
+          if [ "${TAG#v}" != "$version" ]; then
+            echo "::error::release tag $TAG does not match pyproject.toml version $version"
+            exit 1
+          fi
+
+      - name: Install the wheel outside the checkout and run it
+        run: |
+          python -m venv /tmp/release-venv
+          /tmp/release-venv/bin/pip install dist/*.whl
+          cd /tmp
+          /tmp/release-venv/bin/garuda --version
+          /tmp/release-venv/bin/garuda starter example reconnect /tmp/reconnect-release-example
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+
+  publish:
+    name: publish to PyPI
+    if: github.event_name == release
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/project/garuda-openagent/
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist/
+
+      - uses: pypa/gh-action-pypi-publish@release/v1

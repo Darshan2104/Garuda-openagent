@@ -19,7 +19,21 @@ flowchart LR
 
 ## 1. Install
 
-=== "pip"
+=== "uv tool"
+
+    ```bash
+    uv tool install git+https://github.com/Darshan2104/Garuda-openagent
+    garuda --help
+    ```
+
+=== "pipx"
+
+    ```bash
+    pipx install git+https://github.com/Darshan2104/Garuda-openagent
+    garuda --help
+    ```
+
+=== "Checkout with pip"
 
     ```bash
     git clone https://github.com/Darshan2104/Garuda-openagent.git
@@ -30,7 +44,7 @@ flowchart LR
     garuda --help
     ```
 
-=== "uv"
+=== "Checkout with uv"
 
     ```bash
     git clone https://github.com/Darshan2104/Garuda-openagent.git
@@ -41,8 +55,12 @@ flowchart LR
     garuda --help
     ```
 
-If `garuda --help` lists the commands, Garuda is installed. Keep the virtual
-environment active (`source .venv/bin/activate`) in every new terminal.
+If `garuda --help` lists the commands, Garuda is installed. `uv tool` and
+`pipx` put `garuda` on your PATH in its own environment: nothing to clone or
+activate, and `uv tool upgrade garuda-openagent` (or `pipx upgrade
+garuda-openagent`) updates it. With a checkout, which you need to change
+Garuda itself or to copy from `examples/`, keep the virtual environment active
+(`source .venv/bin/activate`) in every new terminal.
 
 !!! note "Windows"
     Native Windows is not supported or tested in CI. Garuda relies on POSIX
