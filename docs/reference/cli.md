@@ -614,7 +614,9 @@ the flow can be watched from another shell while it runs; stdout is unchanged.
 
 Exit: `0` completed; `3` stopped (stderr names the stop code and the last
 stdout line is `{"flow_session": …, "state": "stopped", "code": …}`); `2`
-refused before the first step; `143` terminated (`flow.interrupted`). A Claude
+refused before the first step; `130` (Ctrl-C) or `143` (SIGTERM) interrupted
+(`flow.interrupted` when the step's processes are proved gone, so
+`garuda flow resume` runs the step again; `flow.quarantined` otherwise). A Claude
 step that hits its usage limit parks as `flow.quota_wait`; see
 [`garuda recovery enable`](#garuda-recovery-enable).
 
