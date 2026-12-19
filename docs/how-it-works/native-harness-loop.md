@@ -92,6 +92,7 @@ A run ends successfully in one of two ways.
 **Through `task_complete`.** When the sequential walk reaches a call to the terminal tool, the loop hands it to the terminal strategy instead of the tool runner. The default completion gate (`garuda/core/completion.py`) checks, depending on the mode:
 
 - that the call carries a summary of at least ten characters;
+- that a file the summary says was written ("Wrote out.md.") exists, or was written in this session by a write tool or a `bash` command naming it; this runs before any verification commands;
 - the acceptance contract, when it is on (`--mode eval`);
 - a sweep of background processes the run started, when that is on;
 - the `verification_commands` the call lists, which are run again against the workspace, under the same permission engine;

@@ -636,7 +636,7 @@ function attemptStopHtml(attempt, pauseKind, link, replacedBy) {
 /* What a replaced attempt's stop was, in a word (the full sentence follows). */
 var REPLACED_STOPS = {
   "flow.interrupted": "interrupted", "flow.step_deadline": "ran past its deadline",
-  "flow.step_silent": "went silent", "flow.step_failed": "failed",
+  "flow.step_silent": "went silent", "flow.step_failed": "failed", "flow.step_cut_off": "was cut off",
   "flow.output_missing": "finished without its output", "flow.artifact_malformed": "returned a malformed artifact",
   "flow.artifact_too_large": "returned an artifact over the size limit"
 };
@@ -1394,6 +1394,7 @@ var FLOW_STOPS = {
   "flow.step_max_turns": { text: "The long step paused: it used its whole turn budget.", resume: true },
   "flow.step_refused": { text: "The long step paused: its harness refused to continue.", resume: true },
   "flow.step_failed": { text: "The step failed.", resume: true },
+  "flow.step_cut_off": { text: "The step's turn was cut off at the harness's token or request limit, also after one continuation.", resume: true },
   "flow.output_missing": { text: "The step finished without a usable output.", resume: true },
   "flow.interrupted": { text: "The step was interrupted by a signal after its processes were proved stopped.", resume: true },
   "flow.step_backstop": { text: "The step's worker did not stop in time, so the supervisor's backstop killed it and the step is quarantined.",

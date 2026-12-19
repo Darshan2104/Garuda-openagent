@@ -940,9 +940,6 @@ KNOWN_GAPS: dict[tuple[str, str, str], tuple[str, str, str]] = {
     ("plain-step", "cut-off", "coder"): (
         "rule 2", "#1205",
         "a step with no declared outputs whose only turn ended max_tokens is recorded done"),
-    ("plain-step", "refusal", "coder"): (
-        "rule 2", "#1216",
-        "a step with no declared outputs whose only turn ended refusal is recorded done"),
     ("plan-build", "denied-action", "planner"): (
         "rule 6", "#1217",
         "a read-only planner's refused edit leaves sneaky.txt in the workspace (the attempt "

@@ -126,6 +126,20 @@ pattern. When Garuda cannot compute it, the fence says why. The terminal
 reviewer of that step gets no such block, because its review packet already
 has the diff.
 
+With `flows.protections: true` ([settings](../reference/configuration.md#flowsprotections-in-settingsyaml),
+off by default), Garuda also measures whether a step that outputs a `patch`
+changed anything: the same list as the review packet, from its first attempt's
+baseline to the workspace when the attempt finished. The attempt's receipt gets
+`change: changed`, `unchanged` or `unknown` (no baseline, or it could not be
+read; never reported as unchanged), and `garuda flow show` prints it. Git-ignored
+files are not measured, so a step that changed only those measures `unchanged`;
+Python bytecode caches count unless git-ignored. When it is `unchanged`, a later step that reads
+that patch gets one `[garuda]` line saying so; that can be right when nothing
+needed changing, so nothing stops the flow on it. The packet of a reviewed
+step that declares `patch` carries the same value as `patch_change`, covered
+by its digest, and the reviewer's prompt gets a `[garuda]` line when it is
+`unchanged`.
+
 ### Review packets
 
 Before each review Garuda freezes a **review packet**: the candidate (the

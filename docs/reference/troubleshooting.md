@@ -609,6 +609,17 @@ the fix. If you only have a code, search this page for it, or jump to
     to run the step again. See
     [Step limits](../workflows/long-running-steps.md#step-limits).
 
+??? question "A flow stops with `flow.step_cut_off`"
+
+    With `flows.protections: true`, the harness ended a step's turn at its
+    output token limit (`max_tokens`) or request limit (`max_turn_requests`)
+    before the step finished. Garuda sent one continuation in the same session
+    and the next turn was cut off too (or the session had closed), so the step
+    is not counted as done. Make the task smaller or raise the model's output
+    limit, then `garuda flow resume FLOW_ID`; a step with `retries` runs again
+    by itself. `garuda flow show` lists the step's continuation and the stop.
+    See [Long steps](../workflows/long-running-steps.md#cut-off-turns).
+
 ??? question "A flow stops with `flow.step_no_progress`, `flow.step_max_turns` or `flow.step_refused`"
 
     A `long_run` step paused itself. `flow.step_no_progress`: for
@@ -616,7 +627,9 @@ the fix. If you only have a code, search this page for it, or jump to
     step's files, its outputs). `flow.step_max_turns`: it used
     `long_run.max_turns`. A `long_run` step that reaches `long_run.max_hours`
     stops with `flow.step_deadline`. `flow.step_refused`: the model refused the
-    task, which is never continued. Read the step's progress file
+    task, which is never continued; a plain ACP step (no `long_run`) whose turn
+    ended `refusal` also stops with `flow.step_refused`, never retried, instead
+    of being recorded done. Read the step's progress file
     (`progress/STEP-ATTEMPT.jsonl` beside the flow's receipts, see `garuda flow
     show`) for each turn's stop reason, change and progress note, adjust the
     task or `long_run`, then `garuda flow resume FLOW_ID`. See
@@ -1088,6 +1101,7 @@ A step stop ends the run with `[garuda] flow stopped: ...`, exit 3 (143 after SI
 | `flow.step_deadline` | The step ran past `limits.deadline_min` (or `long_run.max_hours`); Garuda cancelled the turn and stopped the agent. | Raise the limit in `garuda.yaml` if the work needs it, then `garuda flow resume FLOW`. |
 | `flow.step_silent` | The step's harness sent nothing for `limits.silence_min` (`tool_silence_min` while a tool ran), so Garuda stopped it. | Raise the limit if needed, then `garuda flow resume FLOW`. |
 | `flow.step_no_progress` | A `long_run` step paused after `no_progress_turns` turns with no change Garuda could measure. | Read the step's progress file, adjust the task or `long_run`, then `garuda flow resume FLOW`. |
+| `flow.step_cut_off` | With `flows.protections: true`, a step's turn was cut off at the harness's token or request limit and was still cut off after its one continuation (or its session was no longer live). It is retried by the step's `retries`. | Make the task smaller or raise the model's output limit, then `garuda flow resume FLOW`. |
 | `flow.step_max_turns` | A `long_run` step used `long_run.max_turns`. | Raise `max_turns` if the work needs it, then `garuda flow resume FLOW`. |
 | `flow.step_refused` | The model refused the step's task; Garuda never continues a refusal by itself. | Change the task or role, then `garuda flow resume FLOW`. |
 | `flow.quota_wait` | A Claude step hit its usage limit; the flow paused with the reset time (`garuda flow show` prints it). It continues by itself only while quota recovery waits for it (a flow without checks started after `garuda recovery enable`) or its checked `garuda flow run` process is still waiting for the reset; the dashboard says which. Also refuses a resume while another process is waiting for that reset. | Run `garuda flow resume FLOW` after the reset, or stop the waiting process to resume now. |
@@ -1143,7 +1157,7 @@ A [sign-off step](../workflows/defining-flows.md#sign-off-steps) runs no agent: 
 
 ### Flow resume and recovery
 
-`garuda flow resume FLOW` never replays a step that has a receipt. A flow run without `--check` resumes after any settled stop, including a `flow.interrupted` stop recorded when Ctrl-C or SIGTERM interrupted a step whose processes were proved gone, and runs the first step that has no finished receipt, with the current `garuda.yaml`. It refuses a flow whose own process still runs (`flow.resume_in_progress`, nothing is written), a step that was launched and never settled or was interrupted without that proof (`flow.quarantined`) and a reviewed step without an approval (`flow.review_unresolved`). A checked flow resumes only from these stops before its checks began: `flow.step_failed`, `flow.output_missing`, `flow.artifact_malformed`, `flow.artifact_too_large`, `flow.review_invalid`, `flow.interrupted`, `flow.step_deadline`, `flow.step_silent`, `flow.step_no_progress`, `flow.step_max_turns`, `flow.step_refused`, `flow.quota_wait`, `flow.infra_wait`, `workspace.readonly_unenforced`, and a role refusal such as `role.start_failed`. It also continues a crashed attempt it can prove closed, and runs an interrupted check phase again. Every other checked stop refuses with `flow.stop_not_resumable`. Quarantined flows (`flow.cleanup_unproved`, `flow.evidence_incomplete`, `flow.evidence_unavailable`, `flow.step_backstop`) are never resumed. A dashboard-started flow resumes only from the dashboard.
+`garuda flow resume FLOW` never replays a step that has a receipt. A flow run without `--check` resumes after any settled stop, including a `flow.interrupted` stop recorded when Ctrl-C or SIGTERM interrupted a step whose processes were proved gone, and runs the first step that has no finished receipt, with the current `garuda.yaml`. It refuses a flow whose own process still runs (`flow.resume_in_progress`, nothing is written), a step that was launched and never settled or was interrupted without that proof (`flow.quarantined`) and a reviewed step without an approval (`flow.review_unresolved`). A checked flow resumes only from these stops before its checks began: `flow.step_failed`, `flow.output_missing`, `flow.artifact_malformed`, `flow.artifact_too_large`, `flow.review_invalid`, `flow.interrupted`, `flow.step_deadline`, `flow.step_silent`, `flow.step_no_progress`, `flow.step_max_turns`, `flow.step_refused`, `flow.step_cut_off`, `flow.quota_wait`, `flow.infra_wait`, `workspace.readonly_unenforced`, and a role refusal such as `role.start_failed`. It also continues a crashed attempt it can prove closed, and runs an interrupted check phase again. Every other checked stop refuses with `flow.stop_not_resumable`. Quarantined flows (`flow.cleanup_unproved`, `flow.evidence_incomplete`, `flow.evidence_unavailable`, `flow.step_backstop`) are never resumed. A dashboard-started flow resumes only from the dashboard.
 
 | Code | Meaning | What to do |
 |---|---|---|
