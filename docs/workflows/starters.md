@@ -1,5 +1,126 @@
 # Starters and ready-made workflows
 
+Run a ready-made flow on your own roles, with no flow to write.
+
+<p class="gd-facts" markdown>Before you start: roles defined with `garuda init`
+([Roles](roles.md#set-up-roles-with-garuda-init)) · a Git checkout with at
+least one commit</p>
+
+## Pick a flow
+
+Each card names a packaged flow, when to use it, and the command that runs it.
+Select a card for the flow's diagram and the roles it needs.
+
+<div class="grid cards" markdown>
+
+-   :material-map-outline: **A plan, nothing changed**
+
+    ---
+
+    Use it to see how a change would be made before anyone edits.
+
+    `garuda flow run plan-only -t "Plan a retry limit for the client"`
+
+    [:octicons-arrow-right-24: plan-only](#plan-only)
+
+-   :material-map-check-outline: **A plan a second model checks**
+
+    ---
+
+    Use it when the plan matters enough for a review of its own.
+
+    `garuda flow run reviewed-plan -t "Plan the move to the new config format"`
+
+    [:octicons-arrow-right-24: reviewed-plan](#reviewed-plan)
+
+-   :material-eye-outline: **Two reviews of the workspace at once**
+
+    ---
+
+    Use it to have two models review the code as it is; a lead merges their findings.
+
+    `garuda flow run dual-review -t "Review the login code for security problems"`
+
+    [:octicons-arrow-right-24: dual-review](#dual-review)
+
+-   :material-magnify: **An answer from the web, with citations**
+
+    ---
+
+    Use it for a question that splits into parts to look up separately.
+
+    `garuda flow run research -t "Compare the three main Python packaging tools"`
+
+    [:octicons-arrow-right-24: research](#research)
+
+-   :material-account-multiple: **A small change, reviewed**
+
+    ---
+
+    Use it for a fix or a small feature that another model should check.
+
+    `garuda flow run pair -t "Fix the off-by-one error in pagination, with a test"`
+
+    [:octicons-arrow-right-24: pair](#pair)
+
+-   :material-rocket-launch: **Plan, build, review**
+
+    ---
+
+    Use it for a change that should be planned first, then reviewed.
+
+    `garuda flow run plan-build-review -t "Add a --version flag"`
+
+    [:octicons-arrow-right-24: plan-build-review](#plan-build-review)
+
+-   :material-binoculars: **Look first, then plan, build, review**
+
+    ---
+
+    Use it in a codebase the agents do not know: a read-only scout goes first.
+
+    `garuda flow run scout-plan-build-review -t "Add a /health endpoint"`
+
+    [:octicons-arrow-right-24: scout-plan-build-review](#scout-plan-build-review)
+
+-   :material-hand-back-right-outline: **Approve the plan yourself**
+
+    ---
+
+    Use it when no code should be written until you sign off on the plan.
+
+    `garuda flow run gated-build -t "Change the export file format"`
+
+    [:octicons-arrow-right-24: gated-build](#gated-build)
+
+-   :material-account-group: **More checking before the final review**
+
+    ---
+
+    Use it for a risky change: QA and a second reviewer check the build before the final review.
+
+    `garuda flow run team-build -t "Rewrite the retry logic, with tests"`
+
+    [:octicons-arrow-right-24: team-build](#team-build)
+
+-   :material-call-split: **Several coders at once**
+
+    ---
+
+    Use it for speed, when the work splits into parts that touch separate files.
+
+    `garuda flow run split-build-review -t "Add a --json flag to export, with tests and docs"`
+
+    [:octicons-arrow-right-24: split-build-review](#split-build-review)
+
+</div>
+
+`garuda flow list` shows which of these are ready on your roles and what each
+still needs. [Which flow should I pick?](#which-flow-should-i-pick) compares
+their set-up.
+
+## What ships with Garuda
+
 You do not have to write a flow to use one. Garuda ships ten **packaged
 flows** that run on the roles you define, and five **starters**: guided
 journeys (plan a change, build and review, ask a specialist…) that take
@@ -581,3 +702,41 @@ hard-coded. See [The Garuda harness](../harness/index.md).
   starter on subscription logins.
 - [CLI reference](../reference/cli.md#garuda-starter-run): `garuda starter`.
 - [Defining a flow](defining-flows.md#change-a-packaged-flow).
+
+## Next steps
+
+<div class="grid cards" markdown>
+
+-   :material-rocket-launch: **Your first flow**
+
+    ---
+
+    Run plan, build and review step by step.
+
+    [:octicons-arrow-right-24: Start](first-flow.md)
+
+-   :material-file-tree: **Defining a flow**
+
+    ---
+
+    Copy a packaged flow and change it.
+
+    [:octicons-arrow-right-24: Read](defining-flows.md#change-a-packaged-flow)
+
+-   :material-view-grid-outline: **Examples gallery**
+
+    ---
+
+    Complete `garuda.yaml` files to copy.
+
+    [:octicons-arrow-right-24: Open](examples.md)
+
+-   :material-play-circle-outline: **Run, watch and resume**
+
+    ---
+
+    Follow a flow and continue it after it stops.
+
+    [:octicons-arrow-right-24: Read](run-watch-resume.md)
+
+</div>

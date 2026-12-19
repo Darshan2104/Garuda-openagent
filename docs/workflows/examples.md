@@ -2,7 +2,7 @@
 
 Ten small `garuda.yaml` files you can copy, each with the command to run it and what happens when you do.
 
-<p class="gd-facts">Before you start: Garuda installed and one harness logged in
+<p class="gd-facts" markdown>Before you start: Garuda installed and one harness logged in
 ([Install and first run](../guides/getting-started.md)) · a Git repository with
 at least one commit to run in · no API key, except for the
 [native harness example](#native-and-external)</p>
