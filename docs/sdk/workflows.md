@@ -69,7 +69,7 @@ A `FlowRun` has:
 | `async for event in run.events()` | Every `FlowEvent` of this run from its start, then new ones until it ends |
 | `await run.wait()` | The `FlowResult` once the flow completes or stops |
 | `run.done` | Whether the flow has ended |
-| `run.cancel()` | Cancel the flow; the engine records it as interrupted, as SIGTERM does for the CLI |
+| `run.cancel()` | Cancel the flow; the engine records it as interrupted, as SIGTERM does for the CLI. If the running step's processes are proved gone, it records a resumable `flow.interrupted` stop; otherwise the step is quarantined |
 
 `on_event` gets the same events as they happen; it can be a plain function or
 an `async` one. An `async` callback is awaited one event at a time, in event
@@ -144,7 +144,7 @@ with `code` and `message`:
 |---|---|---|
 | `FlowConfigInvalid` | `config.invalid`, ..., `config.not_project_file` | The layered `garuda.yaml` is invalid, or the path given is not the project's `garuda.yaml` |
 | `FlowNotFound` | `flow.session_not_found`, `flow.not_a_flow` | `get`, `trajectory` or `resume` names no flow in this project |
-| `FlowNotResumable` | `flow.already_completed`, `flow.stop_not_resumable`, `flow.quarantined`, `flow.interrupted_unsettled` | `resume` of a flow that is never resumed: it completed, its stop cannot continue, or a launched step never settled (for example the flow was cancelled mid-step). Start a new flow |
+| `FlowNotResumable` | `flow.already_completed`, `flow.stop_not_resumable`, `flow.quarantined`, `flow.interrupted_unsettled` | `resume` of a flow that is never resumed: it completed, its stop cannot continue, or a launched step never settled (for example the flow was cancelled mid-step and the step's processes were not proved gone). Start a new flow |
 | `FlowRefused` | `flow.unknown`, `flow.missing_roles`, `task.missing`, a busy workspace, ... | Anything else the CLI refuses |
 
 `resume` can also raise a plain `FlowRefused` that is not final:
