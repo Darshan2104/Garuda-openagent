@@ -1,5 +1,7 @@
 # Roles
 
+Give each job in a workflow its own harness, exact model and limits, once, in `garuda.yaml`.
+
 A **role** is a named job in `garuda.yaml`: which harness runs it, the exact
 model, the reasoning effort and the most it may do. Flows are written in terms
 of roles (`planner`, `coder`, `reviewer`, or any name you choose), and
@@ -11,8 +13,10 @@ reviewable settings rather than command-line flags.
 
 ## Quick example
 
-```yaml
-# ~/.agent/garuda.yaml
+Use this shape when Claude Code plans and reviews and Codex builds. Save it as
+`~/.agent/garuda.yaml`:
+
+```yaml title="garuda.yaml"
 version: 1
 defaults: {role: coder}
 roles:
@@ -41,6 +45,10 @@ roles:
 garuda config check --probe
 garuda run --role coder -t "Add input validation to the signup form"
 ```
+
+`config check --probe` confirms each harness offers the model and mode;
+`garuda run --role coder` runs one task as that role. To connect a harness
+first, see [Use your subscriptions](subscriptions.md).
 
 ## Set up roles with garuda init
 
@@ -220,6 +228,17 @@ long unattended flows.
 
 ## Read-only roles run in Docker
 
+There are three ways to keep a role on an external harness from editing. Pick
+by how strong the guarantee must be:
+
+| Way | What you write | What it guarantees | Needs |
+|---|---|---|---|
+| Confined | `permissions: readonly` or `write_policy: no-edits`, and `harnesses.<id>.confinement.image` | Enforced: the step runs in Docker with your workspace mounted read-only | Docker and an image you build |
+| Separated | The same role, and `harnesses.<id>.readonly_without_docker: copy` | Separation: the step runs on a throwaway copy and your workspace is compared afterwards. Not confined | Claude Code or Codex; flow steps only; not checked or dashboard-started flows |
+| Guardrail | `permissions: smart` with `harness_mode: default` (Claude Code) or `read-only` (Codex), and no `no-edits` | The harness asks before every change, and inside a flow nobody answers, so the change is denied | Nothing |
+
+A native role needs none of these: it uses Garuda's read-only tool guardrail.
+
 On an external harness, a role with `permissions: readonly` or
 `write_policy: no-edits` (and any no-edits step) runs only inside a Docker
 container that Garuda first proves is confined: your workspace mounted
@@ -297,15 +316,17 @@ non-ignored files; ignored files (`.env`, build output) are absent, and a
 workspace Garuda cannot snapshot (not Git, submodules, sparse checkout) refuses
 with `flow.snapshot_unavailable`.
 
-What each harness can do. This was checked against the installed adapters'
-own sources (claude-agent-acp 0.110.1, codex-acp 2.9.0, OpenCode 2.3.2) on
-2026-12-11; no harness was run live:
+??? note "What each harness can do in the separated tier"
 
-| Harness | Tier with the setting | Mode | What the adapter offers beyond it |
-| --- | --- | --- | --- |
-| Claude Code | copy + write and shell tools removed + ask-first mode + denied requests | `default` | The adapter passes `_meta.claudeCode.options` on `session/new` and `session/load` to the Claude Agent SDK. A separated session sends `disallowedTools` for `Bash`, `PowerShell`, `Write`, `Edit`, `MultiEdit` and `NotebookEdit`; no other session sends `_meta`. The adapter does not echo the request, so the session records what was asked, and the copy and the comparison stay the guarantee. Claude Code's own sandbox covers Bash only and has no single read-only switch. |
-| Codex | copy + Codex's own read-only sandbox + denied requests | `read-only` | `read-only` is Codex's OS sandbox (`readOnly`, no network). Its approval policy stays `on-request`, so escalation requests are asked and Garuda denies them. No option removes the shell or `apply_patch` tools. |
-| OpenCode | refused (`workspace.readonly_unenforced`) | none | `opencode acp` offers its primary agents as modes. The built-in `plan` agent denies edits but not shell, and there is no OS sandbox. A custom agent in config that denies edit and shell could work, but Garuda cannot classify one yet. |
+    What each harness can do. This was checked against the installed adapters'
+    own sources (claude-agent-acp 0.110.1, codex-acp 2.9.0, OpenCode 2.3.2) on
+    2026-12-11; no harness was run live:
+
+    | Harness | Tier with the setting | Mode | What the adapter offers beyond it |
+    | --- | --- | --- | --- |
+    | Claude Code | copy + write and shell tools removed + ask-first mode + denied requests | `default` | The adapter passes `_meta.claudeCode.options` on `session/new` and `session/load` to the Claude Agent SDK. A separated session sends `disallowedTools` for `Bash`, `PowerShell`, `Write`, `Edit`, `MultiEdit` and `NotebookEdit`; no other session sends `_meta`. The adapter does not echo the request, so the session records what was asked, and the copy and the comparison stay the guarantee. Claude Code's own sandbox covers Bash only and has no single read-only switch. |
+    | Codex | copy + Codex's own read-only sandbox + denied requests | `read-only` | `read-only` is Codex's OS sandbox (`readOnly`, no network). Its approval policy stays `on-request`, so escalation requests are asked and Garuda denies them. No option removes the shell or `apply_patch` tools. |
+    | OpenCode | refused (`workspace.readonly_unenforced`) | none | `opencode acp` offers its primary agents as modes. The built-in `plan` agent denies edits but not shell, and there is no OS sandbox. A custom agent in config that denies edit and shell could work, but Garuda cannot classify one yet. |
 
 With an image configured the setting has no effect: Docker is used exactly as
 above. A checked flow (`--check`) or a dashboard-started flow keeps requiring
@@ -382,7 +403,7 @@ garuda config check --probe
   reports what the installed adapter refuses. Read-only roles are not probed,
   because they run in their Docker image. It exits `1` on any error.
 
-```text
+```text title="What you should see"
 [ok] coder: claude haiku — claude 0.85.0 offers mode=acceptEdits, model=haiku
 [error] fast-coder: claude haiku — claude 0.85.0: role.option_missing: the agent offers no 'effort' option for model 'haiku' this session
 ```
@@ -408,6 +429,44 @@ read-only native role uses Garuda's read-only tool guardrail, not Docker. See
 - A reviewer must differ from the reviewed role in harness or model, and must
   not be one of its fallbacks or consult targets
   ([Review loops](defining-flows.md#review-loops)).
+
+## Next steps
+
+<div class="grid cards" markdown>
+
+-   :material-account-key: **Use your subscriptions**
+
+    ---
+
+    Install and log in to each harness, then mix them in one flow.
+
+    [:octicons-arrow-right-24: Connect them](subscriptions.md)
+
+-   :material-file-tree: **Defining a flow**
+
+    ---
+
+    Put your roles to work in steps, review loops and parallel groups.
+
+    [:octicons-arrow-right-24: Flow reference](defining-flows.md)
+
+-   :material-hammer-wrench: **Build your own workflow**
+
+    ---
+
+    A step-by-step tutorial from an empty file to your own flow.
+
+    [:octicons-arrow-right-24: Build one](build-your-own.md)
+
+-   :material-cog: **Configuration**
+
+    ---
+
+    Every workflow key in `garuda.yaml` in one place.
+
+    [:octicons-arrow-right-24: Configuration](configuration.md)
+
+</div>
 
 ## See also
 

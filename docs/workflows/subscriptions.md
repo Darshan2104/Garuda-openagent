@@ -41,7 +41,7 @@ flowchart LR
 ## Quick example
 
 Use this when Claude Code is already installed and logged in. One role, one
-task, no API key:
+task, no API key. Save the file as `~/.agent/garuda.yaml`:
 
 ```yaml title="garuda.yaml"
 version: 1
@@ -57,8 +57,8 @@ garuda runtime inspect claude
 garuda run --role coder -t "Add a /health endpoint that returns 200, with a test"
 ```
 
-Save the file as `~/.agent/garuda.yaml`. The rest of this page sets up each
-harness and then mixes two of them in one flow.
+The rest of this page sets up each harness and then mixes two of them in one
+flow.
 
 ## Connect a harness
 
@@ -402,7 +402,7 @@ roles:
     harness: codex
     model_id: gpt-6.2-sol
     permissions: smart
-    harness_mode: read-only    # Codex asks before every edit; unanswered in a flow, so it cannot edit
+    harness_mode: read-only    # asks before every edit, so it cannot edit in a flow
   coder:
     harness: claude
     model_id: sonnet

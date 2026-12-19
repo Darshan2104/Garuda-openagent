@@ -67,7 +67,7 @@ flowchart LR
             harness: codex
             model_id: gpt-5.6-sol
             permissions: smart
-            harness_mode: read-only    # asks before every edit; nobody answers in a flow, so it cannot edit
+            harness_mode: read-only    # asks before every edit, so it cannot edit in a flow
           coder:
             harness: codex
             model_id: gpt-6.2-sol
@@ -80,7 +80,7 @@ flowchart LR
             permissions: smart
             harness_mode: read-only
         flows:
-          plan-build-review:           # your copy replaces the packaged flow of the same name
+          plan-build-review:           # replaces the packaged flow of this name
             description: Plan, build and review in your checkout, without Docker.
             steps:
               - {id: plan, role: planner, outputs: [plan]}
@@ -106,7 +106,8 @@ flowchart LR
 
     `garuda doctor` checks that each harness your roles use is installed and
     logged in. `config check --probe` starts each harness once, without a
-    prompt, and confirms the model and mode each role asks for:
+    prompt, and confirms the model and mode each role asks for. With the
+    Claude Code setup the lines look like this:
 
     ```text title="What you should see"
     [ok] coder: claude sonnet — claude 0.110.1 offers mode=acceptEdits, model=sonnet
@@ -183,6 +184,11 @@ Each part does one job:
 - **`permissions`** is a ceiling. `auto` lets the harness decide what to ask;
   in a flow step nobody answers, so a request it does ask is denied.
   `approvals.allow` lists shell commands a step may run anyway.
+- **No `permissions` line** (the coder `garuda init` writes) means the role
+  may do at most `smart`: it edits files, and anything else it asks for, such
+  as running your tests, is denied in a flow. To let the coder run tests
+  itself, give it `permissions: auto` and an `approvals.allow` list
+  ([Commands a flow step may run without you](roles.md#commands-a-flow-step-may-run-without-you)).
 - **`harness_mode`** picks the harness's own permission mode. `default`
   (Claude Code) and `read-only` (Codex) ask before every change, so a planner
   or reviewer cannot edit inside a flow.

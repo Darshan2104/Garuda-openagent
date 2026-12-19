@@ -47,9 +47,8 @@ flowchart LR
 
     !!! tip "Let `garuda init` write a starting file"
         `garuda init` looks for harnesses on your `PATH`, proposes four
-        standard roles (`scout`, `planner`, `coder`, `reviewer`) with copies
-        of the ready-made flows, shows the file and asks before it writes. An
-        existing file is backed up first.
+        standard roles (`scout`, `planner`, `coder`, `reviewer`), shows the
+        file and asks before it writes. An existing file is backed up first.
 
         | Option | What it does |
         |---|---|
@@ -75,12 +74,12 @@ flowchart LR
             model_id: sonnet
             permissions: auto          # an unattended step must be able to edit
             approvals:
-              allow: ["python -m pytest*"]   # the coder may run your tests without asking
+              allow: ["python -m pytest*"]   # tests the coder may run
           reviewer:
             harness: claude
             model_id: opus             # another model than the coder
             permissions: smart
-            harness_mode: default      # asks before every change; nobody answers in a flow, so it cannot edit
+            harness_mode: default      # asks before every change, so it cannot edit in a flow
         ```
 
     === "Codex"
@@ -93,12 +92,12 @@ flowchart LR
             model_id: gpt-6.2-sol
             permissions: auto          # an unattended step must be able to edit
             approvals:
-              allow: ["python -m pytest*"]   # the coder may run your tests without asking
+              allow: ["python -m pytest*"]   # tests the coder may run
           reviewer:
             harness: codex
             model_id: gpt-5.6-sol      # another model than the coder
             permissions: smart
-            harness_mode: read-only    # asks before every edit; nobody answers in a flow, so it cannot edit
+            harness_mode: read-only    # asks before every edit, so it cannot edit in a flow
         ```
 
     Three things to notice:
@@ -110,6 +109,8 @@ flowchart LR
       Change the pattern to your own test command.
     - **The reviewer uses another model.** A reviewer on the same harness and
       model as the coder is refused (`flow.review_not_independent`).
+    - **The reviewer's `harness_mode`** makes the harness ask before every
+      change. Nobody answers inside a flow, so the reviewer cannot edit.
 
     The rest of this page shows the Claude Code file. With Codex, keep your
     two role blocks and add the same `flows:` section.
@@ -127,12 +128,12 @@ flowchart LR
         model_id: sonnet
         permissions: auto          # an unattended step must be able to edit
         approvals:
-          allow: ["python -m pytest*"]   # the coder may run your tests without asking
+          allow: ["python -m pytest*"]   # tests the coder may run
       reviewer:
         harness: claude
         model_id: opus             # another model than the coder
         permissions: smart
-        harness_mode: default      # asks before every change; nobody answers in a flow, so it cannot edit
+        harness_mode: default      # asks before every change, so it cannot edit in a flow
     flows:
       feature:
         description: Build one small feature.
@@ -156,12 +157,12 @@ flowchart LR
         model_id: sonnet
         permissions: auto          # an unattended step must be able to edit
         approvals:
-          allow: ["python -m pytest*"]   # the coder may run your tests without asking
+          allow: ["python -m pytest*"]   # tests the coder may run
       reviewer:
         harness: claude
         model_id: opus             # another model than the coder
         permissions: smart
-        harness_mode: default      # asks before every change; nobody answers in a flow, so it cannot edit
+        harness_mode: default      # asks before every change, so it cannot edit in a flow
     flows:
       feature:
         description: Build one small feature, then review it.
@@ -223,7 +224,8 @@ flowchart LR
         ([Step limits](long-running-steps.md#step-limits)).
 
         To require it for every run in one repository, put it in a *project*
-        `garuda.yaml` at the repository root and trust that file once:
+        `garuda.yaml` at the repository root and trust that file (again after
+        every edit of it):
 
         ```yaml title="garuda.yaml (in the repository)"
         version: 1
@@ -360,12 +362,12 @@ flowchart LR
         model_id: haiku            # swapped from sonnet
         permissions: auto          # an unattended step must be able to edit
         approvals:
-          allow: ["python -m pytest*"]   # the coder may run your tests without asking
+          allow: ["python -m pytest*"]   # tests the coder may run
       reviewer:
         harness: claude
         model_id: opus             # another model than the coder
         permissions: smart
-        harness_mode: default      # asks before every change; nobody answers in a flow, so it cannot edit
+        harness_mode: default      # asks before every change, so it cannot edit in a flow
     flows:
       feature:
         description: Plan, build one small feature, then review it.
