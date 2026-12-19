@@ -19,6 +19,21 @@ file (`--project` proposes the project's checks), `garuda config show` prints
 the effective configuration and where each value came from, and
 `garuda config check` checks every role and fallback before a run.
 
+Keys of `~/.agent/settings.yaml` (models, routing, runtimes, `capacity`,
+`agents.project_ceiling` and the rest) are listed under
+[settings.yaml keys at a glance](#settingsyaml-keys-at-a-glance); where each file
+lives is in [Where settings live](../harness/index.md#where-settings-live). For the
+narrative explanation of roles and flows, see
+[Roles and flows: garuda.yaml](../workflows/configuration.md)
+and [Workflows](../workflows/index.md).
+
+A native agent's own budgets (`limits.max_turns`, `limits.deadline_sec`, and
+the stuck-run limits `limits.repeat_failure_steer_after`,
+`limits.repeat_failure_block_after`, `limits.repeat_failure_stop_after` and
+`limits.no_tool_stop_after`) are not `garuda.yaml` keys: they live in the
+[agent definition](../harness/agent-definitions.md) a role names with
+`roles.<name>.agent`.
+
 ## garuda.yaml at a glance
 
 Ten top-level sections. Only `version` is required.
@@ -138,20 +153,6 @@ offers. The `planner` and `reviewer` roles are `write_policy: no-edits`, so on
 an external harness they need a
 [confinement image or the separated tier](../workflows/roles.md#read-only-roles-run-in-docker)
 before they run.
-
-Keys of `~/.agent/settings.yaml` (models, routing, runtimes, `capacity`,
-`agents.project_ceiling` and the rest) are covered in the
-[Where settings live](../harness/index.md#where-settings-live). For the
-narrative explanation of roles and flows, see
-[Roles and flows: garuda.yaml](../workflows/configuration.md)
-and [Workflows](../workflows/index.md).
-
-A native agent's own budgets (`limits.max_turns`, `limits.deadline_sec`, and
-the stuck-run limits `limits.repeat_failure_steer_after`,
-`limits.repeat_failure_block_after`, `limits.repeat_failure_stop_after` and
-`limits.no_tool_stop_after`) are not `garuda.yaml` keys: they live in the
-[agent definition](../harness/agent-definitions.md) a role names with
-`roles.<name>.agent`.
 
 ## Rules for the whole file
 

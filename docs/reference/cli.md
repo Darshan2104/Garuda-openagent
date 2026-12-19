@@ -24,7 +24,7 @@ are in the [Configuration reference](configuration.md).
 | [Runtimes](#runtimes) | [`runtime list`](#garuda-runtime-list), [`inspect`](#garuda-runtime-inspect), [`handoff`](#garuda-runtime-handoff), [`resume`](#garuda-runtime-resume), [`recover`](#garuda-runtime-recover), [`reclaim`](#garuda-runtime-reclaim), [`install`](#garuda-runtime-install), [`support`](#garuda-runtime-support) | Inspect harnesses, recover a session, collect a support bundle |
 | [Evaluation](#evaluation) | [`eval dual-model report`](#garuda-eval-dual-model-report) | Build an offline paired-trial report |
 
-The three commands a new reader needs first:
+The first command to try, on each harness:
 
 === "Native harness"
 
