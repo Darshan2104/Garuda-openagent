@@ -148,6 +148,15 @@ flowchart LR
 ```
 ```
 
+Three things break or spoil a diagram, and neither the site build nor the
+link check catches them, so look at the page in a browser:
+
+- `call` and `end` are reserved words. As a node id they stop the diagram
+  from rendering, and the page shows its source instead.
+- An edge label that ends in `=` must be in quotes. Quote every edge label.
+- A wide left-to-right diagram shrinks to fit, so its text gets tiny. Past
+  about six boxes, draw it top-down (`flowchart TD`).
+
 The interactive explainers (the path chooser, the flow stepper and others) are
 plain HTML blocks with a `data-gd-explainer` attribute. Their script is
 `docs/assets/javascripts/explainers.js`; each block must still read correctly
