@@ -22,7 +22,7 @@ works on your task with Garuda's tools. **Workflows** run several agents as
 **roles** (a planner, a coder, a reviewer) in a **flow**. Use either one
 alone, or both together.
 
-<div class="grid cards" markdown>
+<div class="grid cards gd-three" markdown>
 
 -   :material-robot: **Native harness**
 

@@ -37,7 +37,8 @@ a link to a heading that no longer exists.
 ### Cards
 
 Use a card grid for choices and for "Next steps". A card with exactly one
-link is clickable as a whole.
+link is clickable as a whole. Add `gd-three` to the classes
+(`grid cards gd-three`) for three cards in a row on wide screens.
 
 ```markdown
 <div class="grid cards" markdown>

@@ -375,6 +375,13 @@ body[data-md-color-scheme="slate"] .md-typeset .md-button--primary {
   font-size: 0.8em;
 }
 
+/* Three cards in a row on wide screens: <div class="grid cards gd-three" markdown>. */
+@media screen and (min-width: 60em) {
+  .md-typeset .grid.gd-three {
+    grid-template-columns: repeat(3, 1fr);
+  }
+}
+
 /* ---------- Numbered steps: <div class="gd-steps" markdown> around an ordered list ---------- */
 
 .md-typeset .gd-steps > ol {
