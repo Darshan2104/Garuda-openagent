@@ -404,6 +404,8 @@ def test_a_restart_reason_names_the_stop_and_how_the_step_runs_again():
         "attempt 3 paused after turns in which Garuda measured no progress")
     assert "paused at its time limit (flow.step_deadline)" in reason("flow.step_deadline")
     assert "paused at its long_run.max_turns" in reason("flow.step_max_turns")
+    assert "was cut off at its token or request limit (flow.step_cut_off)" in reason(
+        "flow.step_cut_off")
     assert reason("flow.step_failed", "retry") == (
         "attempt 3 stopped (flow.step_failed); this is an automatic retry of the step "
         "(its retries)")
