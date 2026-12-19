@@ -2599,6 +2599,15 @@ def run_flow(args) -> int:
                                  + (f" at {receipt['last_turn_at']}"
                                     if isinstance(receipt.get("last_turn_at"), str) else "")
                                  if last else "") + ")")
+            if (type(receipt.get("continuations")) is int and receipt["continuations"] > 0
+                    and not receipt.get("progress") and receipt.get("turn_loop_source") != "progress"):
+                n = receipt["continuations"]  # a cut-off step's (#1205)
+                extra += f", {n} continuation" + ("" if n == 1 else "s")
+            if (isinstance(receipt.get("stop"), dict)
+                    and receipt["stop"].get("code") == "flow.step_cut_off"):
+                extra += "; stop flow.step_cut_off"
+            if receipt.get("change") in ("changed", "unchanged", "unknown"):
+                extra += f"; change: {receipt['change']}"  # Garuda's measure of a patch (#1205)
             repeated = receipt.get("repeated_failure")  # a call that kept failing (#1206)
             if isinstance(repeated, list) and repeated and isinstance(repeated[-1], dict) \
                     and type(repeated[-1].get("count")) is int \

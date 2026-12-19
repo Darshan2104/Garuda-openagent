@@ -53,7 +53,7 @@ DONE = "done"
 #: A step's own failure or unusable output: the stops ``retries`` would retry.
 #: Refusals, no-edits violations, interruptions, liveness and quota stops never route.
 ROUTABLE_STOPS = frozenset({"flow.step_failed", "flow.output_missing", "flow.artifact_too_large",
-                            "flow.artifact_malformed"})
+                            "flow.artifact_malformed", "flow.step_cut_off"})
 RESULTS = frozenset({DONE}) | ROUTABLE_STOPS
 #: A check step's results (#1138): its command's exit status, measured by Garuda.
 CHECK_PASSED = "check.passed"

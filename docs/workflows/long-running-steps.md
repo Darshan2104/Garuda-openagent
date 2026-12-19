@@ -142,6 +142,32 @@ repair does not give good blocks, the original stop stands
 (`flow.output_missing`, `flow.artifact_malformed`, `flow.artifact_too_large`).
 This applies to every ACP step with outputs, with or without `long_run`.
 
+## Cut-off turns
+
+Garuda treats a turn the harness ended at its output token limit
+(`max_tokens`) or request limit (`max_turn_requests`) as an ordinary finished
+turn, so `garuda run` and the SDK are unchanged. In a flow, with
+`flows.protections: true` in your user-level
+[settings](../reference/configuration.md#flowsprotections-in-settingsyaml)
+(off by default), a plain step counts such a turn as finished only when every
+output it declares is in that reply, complete (a step without outputs never
+does). Otherwise it gets one continuation in the same session, a short
+`[garuda]` prompt that names the limit and asks the agent to carry on (and, if
+the step has outputs, to give every output block again, complete, in the reply
+that finishes the task: a block cut off in the last turn is written again from
+its opening tag, and earlier replies are not read for outputs). If that turn is
+cut off too, or the session is no longer live, the step stops with
+`flow.step_cut_off`; `garuda flow resume` runs it again and the step's
+`retries` retry it. A refusal in the continuation stops the step with
+`flow.step_refused`. A step with `long_run` keeps its own turn loop.
+
+The policy applies to an ACP step run in a flow (`garuda flow run`, a checked
+flow and its owned workers), including the terminal reviewer of a review loop
+(it runs once per review round and is not retried by `retries`). It does not
+apply to the members of a parallel group, to the lead or workers of a
+`delegate` step, or to `garuda run`.
+`garuda flow show` lists the continuation and the stop.
+
 ## Live status
 
 While a step runs, `garuda flow show FLOW_ID` prints what it is doing now,

@@ -24,7 +24,7 @@ says what happened.
 
 | What happened | `flow show` says | What to do |
 |---|---|---|
-| A step failed, gave no usable output, or hit its `limits` or a `long_run` pause | `flow.step_failed`, `flow.output_missing`, `flow.step_deadline`, `flow.step_silent`, `flow.step_no_progress`, `flow.step_max_turns`, `flow.step_repeated_failure`, … | `garuda flow resume FLOW_ID` |
+| A step failed, gave no usable output, or hit its `limits` or a `long_run` pause | `flow.step_failed`, `flow.output_missing`, `flow.step_deadline`, `flow.step_silent`, `flow.step_no_progress`, `flow.step_max_turns`, `flow.step_cut_off`, `flow.step_repeated_failure`, … | `garuda flow resume FLOW_ID` |
 | A Claude step hit its usage limit, flow without checks | `flow.quota_wait`, `paused on a usage limit until …` | After the reset, `garuda flow resume FLOW_ID`, or let [scheduled recovery](#automatic-quota-recovery) continue it |
 | A Claude step hit its usage limit, checked flow | `paused on a usage limit until …; resumes after the reset` | Nothing: the `flow run` process waits and continues ([details](#usage-limits-in-checked-flows)) |
 | A Codex step hit its usage limit | `flow.step_failed` with a usage-limit `cause:` | `garuda flow resume FLOW_ID` once your quota is back, or let scheduled recovery continue it |

@@ -315,7 +315,8 @@ def test_the_spec_adds_repeat_watch_only_when_asked_and_validates_it():
     for bad in (False, 1, "yes", None):
         assert not long_step._valid_spec({**plain, "repeat_watch": bad})
     assert not long_step._valid_spec({**plain, "other": True})
-    assert long_step._OPTIONAL_SPEC_KEYS == frozenset({"repeat_watch"})
+    # #1205 (merged first) added cut_off as the other optional key.
+    assert long_step._OPTIONAL_SPEC_KEYS == frozenset({"cut_off", "repeat_watch"})
     assert long_step.repeat_kw(watched) and not long_step.repeat_kw(plain)
 
 
@@ -383,7 +384,8 @@ async def test_switch_off_spec_for_a_step_with_outputs_is_todays(repo, tmp_path,
     assert spec is not None and "repeat_watch" not in spec and long_step._valid_spec(spec)
     runner.protections = True
     watched = await runner._turn_spec(step, _Plan(), 1, None, [])
-    assert watched == {**spec, "repeat_watch": True}
+    # The switch also adds #1205's cut_off continuation to a plain step's spec.
+    assert watched == {**spec, "cut_off": True, "repeat_watch": True}
     plain = {"id": "p", "role": "coder"}
     assert (await runner._turn_spec(plain, _Plan(), 1, None, []))["repeat_watch"] is True
     runner.protections = False
@@ -619,7 +621,9 @@ async def test_a_flow_key_false_turns_the_switch_s_watch_off(repo, tmp_path, mon
     assert len(_log(state)) == 1 and "gave up" in receipt.get("output", "gave up")
     assert calls.kwargs and all("repeat_watch" not in kw for kw in calls.kwargs)
     step = runner.steps[0]
-    assert await runner._turn_spec(step, _Plan(), 1, None, []) is None
+    # The switch still gives the step #1205's cut_off spec, but no repeat watch.
+    spec = await runner._turn_spec(step, _Plan(), 1, None, [])
+    assert spec is not None and spec["cut_off"] is True and "repeat_watch" not in spec
     with_outputs = {**step, "outputs": ["summary"]}
     spec = await runner._turn_spec(with_outputs, _Plan(), 1, None, [])
     assert spec is not None and "repeat_watch" not in spec
@@ -641,7 +645,9 @@ async def test_a_step_key_wins_over_the_flow_key(repo, tmp_path, monkeypatch):
         "repeat_watch"] is True
     for runner in (off, on, flow_on):
         runner.protections = True
-    assert await off._turn_spec(off.steps[0], _Plan(), 1, None, []) is None
+    # Under the switch the step gets #1205's cut_off spec, never the repeat watch.
+    spec = await off._turn_spec(off.steps[0], _Plan(), 1, None, [])
+    assert spec["cut_off"] is True and "repeat_watch" not in spec
 
 
 def test_the_key_decides_over_the_switch_and_a_planted_bug_is_caught(repo, tmp_path,

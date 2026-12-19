@@ -93,6 +93,13 @@ UNSUPPORTED_STOP = "flow.long_run_unsupported"
 REPEATED_FAILURE_STOP = "flow.step_repeated_failure"
 LOOP_STOPS = (NO_PROGRESS_STOP, MAX_TURNS_STOP, REFUSED_STOP, "flow.step_deadline",
               REPEATED_FAILURE_STOP)
+#: A plain step's turn cut off by the harness's token or request limit and not finished
+#: after its one continuation (#1205, behind ``flows.protections``). Not a ``long_run``
+#: pause: it is retried by ``retries``. It is recorded like a loop stop.
+CUT_OFF_STOP = "flow.step_cut_off"
+CUT_OFF_REASONS = ("max_tokens", "max_turn_requests")
+#: Every stop the turn hook may record on a step's receipt record.
+RECORDED_STOPS = LOOP_STOPS + (CUT_OFF_STOP,)
 #: Repeat evidence kept per attempt, and its bounds.
 MAX_REPEATS = 2
 _REPEAT_TEXT = 300
@@ -100,7 +107,7 @@ _REPEAT_KEYS = {"turn", "kind", "call", "count", "outcome", "error"}
 _HEX16 = re.compile(r"[0-9a-f]{16}")
 _CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]")
 #: Keys a turn spec may add to the base set; each must be exactly ``True``.
-_OPTIONAL_SPEC_KEYS = frozenset({"repeat_watch"})
+_OPTIONAL_SPEC_KEYS = frozenset({"cut_off", "repeat_watch"})
 #: Rotate when the harness reports its context at least this full.
 CONTEXT_ROTATE = 0.8
 #: Transient harness errors the loop rides out per attempt, and the back-off before each.
@@ -191,17 +198,20 @@ def with_deadline(limits, run: LongRun):
 def turn_spec(*, step: str, attempt: int, outputs: list[str], run: LongRun | None,
               progress_path: str | None, baseline_session: str | None,
               earlier: list[dict] | None = None, review: dict | None = None,
-              repeat_watch: bool = False) -> dict:
+              cut_off: bool = False, repeat_watch: bool = False) -> dict:
     """The JSON-safe spec a launcher (or an owned worker) builds :class:`StepTurns` from.
 
     ``earlier`` (:func:`garuda.flows.memory.earlier_attempts`) and ``review``
     (:func:`garuda.flows.memory.review_context`) are the step's records the
-    rotation brief needs beyond the attempt's own progress file.
+    rotation brief needs beyond the attempt's own progress file. ``cut_off`` adds the
+    key of the same name (only when True): a turn cut off by a token or request limit
+    gets one continuation (#1205).
     """
     spec = {"step": step, "attempt": attempt, "outputs": list(outputs),
             "long_run": run.record() if run is not None else None,
             "progress_path": progress_path, "baseline_session": baseline_session,
-            "memory": {"earlier": list(earlier or []), "review": review}}
+            "memory": {"earlier": list(earlier or []), "review": review},
+            **({"cut_off": True} if cut_off else {})}
     if repeat_watch:
         spec["repeat_watch"] = True
     return spec
@@ -242,6 +252,10 @@ def _valid_memory(memory) -> bool:
                                          or count(review["reviewed_attempt"])))))
 
 
+_SPEC_KEYS = {"step", "attempt", "outputs", "long_run", "progress_path", "baseline_session",
+              "memory"}
+
+
 def _valid_spec(spec) -> bool:
     from garuda.config.garuda_yaml import ARTIFACTS
 
@@ -249,10 +263,8 @@ def _valid_spec(spec) -> bool:
         return value is None or (isinstance(value, str) and 0 < len(value) <= limit)
 
     run = spec.get("long_run") if isinstance(spec, dict) else None
-    base = {"step", "attempt", "outputs", "long_run", "progress_path", "baseline_session",
-            "memory"}
     return (isinstance(spec, dict)
-            and base <= set(spec) and set(spec) - base <= _OPTIONAL_SPEC_KEYS
+            and _SPEC_KEYS <= set(spec) and set(spec) - _SPEC_KEYS <= _OPTIONAL_SPEC_KEYS
             and all(spec[key] is True for key in set(spec) & _OPTIONAL_SPEC_KEYS)
             and _valid_memory(spec["memory"])
             and isinstance(spec["step"], str) and type(spec["attempt"]) is int
@@ -468,6 +480,8 @@ class StepTurns:
         self._repeat_nudged = False
         self.harness_sessions: list[str | None] = []
         self._repairing = False
+        self.cut_off = spec.get("cut_off") is True
+        self._cut_continued = False
         self._before_repair = ""
         self._transient = 0
         self._last_hash: str | None = None
@@ -495,7 +509,8 @@ class StepTurns:
 
     def record(self) -> dict | None:
         """The receipt's additive fields, or None when the step ran one plain turn."""
-        if self.run is None and not self.repairs and not self.repeats:
+        if (self.run is None and not self.repairs and not self._cut_continued
+                and not self.repeats and self.stop is None):
             return None
         out: dict[str, Any] = {
             # The first harness sessions in order (the count is ``rotations`` + 1).
@@ -604,7 +619,9 @@ class StepTurns:
             return self._after_error(report, changed)
         if report.stop_reason == "refusal":
             self.output = report.reply
-            if self.run is not None:
+            # A long step's refusal, or one after a cut-off continuation (#1205): the
+            # step's work is unfinished, so it is never recorded done.
+            if self.run is not None or self._cut_continued:
                 self.stop = {"code": REFUSED_STOP, "message":
                              f"step {self.spec['step']}: the model refused the task; a refusal is "
                              "never continued. `garuda flow resume` runs the step again"}
@@ -613,6 +630,8 @@ class StepTurns:
         if problem is None and (self.outputs or report.stop_reason == "end_turn"):
             return TurnDecision.finish("outputs" if self.outputs else "end_turn")
         if self.run is None:
+            if self.cut_off and report.stop_reason in CUT_OFF_REASONS:
+                return self._cut_off(report, problem)
             # Repair-only: one repair of a finished turn's blocks, then today's stop.
             if problem is not None and report.live:
                 return self._repair(report, problem)
@@ -789,6 +808,40 @@ class StepTurns:
                      "when the whole task is done.")
         return "\n".join(lines)
 
+    # Design: the engine reads outputs from the LAST reply only (``self.output``), so
+    # the continuation asks for every declared block whole in the finishing reply rather
+    # than stitching replies together; a half-written block is restarted from its opening
+    # tag, never continued (a continuation fragment could not parse).
+    def _cut_off(self, report, problem) -> TurnDecision:
+        """A plain step's turn the harness cut off: one continuation in the same session,
+        then ``flow.step_cut_off``. The prompt holds only Garuda's own lines."""
+        step = self.spec["step"]
+        if not self._cut_continued and report.live:
+            self._cut_continued = True
+            self.continuations += 1
+            limit = ("stopped at its output token limit" if report.stop_reason == "max_tokens"
+                     else "reached the harness's request limit")
+            lines = [f"[garuda] Step `{step}`: your last turn {limit}.",
+                     "[garuda] Continue the task from where you stopped, in this session."]
+            if self.outputs:
+                from garuda.flows import artifacts as art
+
+                lines += [
+                    "[garuda] In the reply that finishes the task, give every output block "
+                    "again, complete: " + ", ".join(self.outputs) + ".",
+                    "[garuda] A block cut off in your last turn is not continued: write it "
+                    "again from its opening tag.",
+                    "[garuda] Earlier replies are not read for outputs; only the blocks in "
+                    "that reply count.",
+                    art.instructions(self.outputs)]
+            return TurnDecision.next("\n".join(lines), reason="cut_off")
+        why = ("its session was no longer live" if not self._cut_continued
+               else "it was cut off again after one continuation")
+        self.stop = {"code": CUT_OFF_STOP, "message":
+                     f"step {step}: the turn stopped with {report.stop_reason} before the step "
+                     f"finished ({why}). `garuda flow resume` runs the step again"}
+        return TurnDecision.finish("cut_off")
+
     def _repair(self, report, problem) -> TurnDecision:
         from garuda.flows import artifacts as art
 
@@ -910,7 +963,7 @@ def valid_record(record) -> bool:
             and (record.get("progress") is None or (isinstance(record["progress"], str)
                                                     and len(record["progress"]) <= 512))
             and (stop is None or (isinstance(stop, dict) and set(stop) == {"code", "message"}
-                                  and stop["code"] in LOOP_STOPS
+                                  and stop["code"] in RECORDED_STOPS
                                   and isinstance(stop["message"], str)
                                   and len(stop["message"]) <= 2048)))
 

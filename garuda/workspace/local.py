@@ -157,6 +157,9 @@ class LocalEnvironment:
         launch = asyncio.create_task(asyncio.create_subprocess_shell(
             command,
             cwd=str(workdir),
+            # A one-shot command sees end of input, never Garuda's stdin or the
+            # user's terminal: a stray stdin read must not hang to the timeout (#1219).
+            stdin=asyncio.subprocess.DEVNULL,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
             env=env,
