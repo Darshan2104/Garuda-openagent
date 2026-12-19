@@ -73,7 +73,7 @@ def _config_sources(workspace: Path) -> dict:
     return out
 
 
-def _limits(flow: dict | None) -> dict:
+def _limits(flow: dict | None, *, owned_shapes: bool = False) -> dict:
     if flow is None:
         return {"max_role_invocations": 1, "review_pairs": 0, "cost": "unknown"}
     invocations, pairs = 0, 0
@@ -106,8 +106,9 @@ def _limits(flow: dict | None) -> dict:
             rounds = step["review"].get("max_rounds", 1)
             pairs += rounds + 1
             invocations += 2 * rounds
-    if any("on_result" in step for step in flow["steps"]):
-        # A branching flow (#1054) visits steps more than once: every route taken
+    if owned_shapes and any("on_result" in step for step in flow["steps"]):
+        # With approvals.owned_shapes on (#1207; off, the estimate is as before),
+        # a branching flow (#1054) visits steps more than once: every route taken
         # from a step with max_hops counts one hop, and branching.validate proves
         # the other moves acyclic, so at most one pass over the steps happens
         # between two counted hops: 1 + the sum of every step's max_hops passes.
@@ -486,7 +487,7 @@ def _assemble(entry: Starter, inputs: dict, root: Path, context: LaunchContext, 
               "starter_version": entry.version, "workspace": str(root), "kind": kind,
               "target": target, "inputs": inputs, "task": task, "sources": sources,
               "bindings": bindings, "options": options, "flow": flow, "provenance": provenance,
-              "checks": checks, "limits": _limits(flow), "equivalent_command": shlex.join(argv)}
+              "checks": checks, "limits": _limits(flow, owned_shapes=gy.owned_shapes_enabled(resolved.config)), "equivalent_command": shlex.join(argv)}
     return LaunchPlan(**values, digest=digest(values)), context
 
 

@@ -556,3 +556,30 @@ async def test_with_protections_on_a_checked_retry_is_told_how_its_last_attempt_
     assert engine.RETRY_NOTE in second.prompt
     assert "stop code flow.step_failed" in second.prompt
     assert "Garuda's record of attempt 1" in second.prompt
+
+
+@linux
+@pytest.mark.parametrize("first", [False, True])
+async def test_turning_the_setting_over_after_a_preview_refuses_the_start(dashboard, first):
+    """flows.protections gives a checked flow's read-only step a default retry only
+    while approvals.owned_shapes admits retries; no step names retries, so the preview
+    binds the setting itself: turning it on or off after the preview refuses the start."""
+    ctx = dashboard
+    Path(os.environ["GARUDA_GLOBAL_SETTINGS"]).write_text("flows:\n  protections: true\n")
+    steps = [{"id": "plan", "role": "reviewer", "outputs": ["plan"]},  # native, no-edits
+             {"id": "build", "role": "coder", "inputs": ["plan"]}]
+    checks = [{"run": "true"}]
+    _write(_config(flag=not first, steps=steps, checks=checks))
+    other = await _preview(ctx)
+    _write(_config(flag=first, steps=steps, checks=checks))
+    preview = await _preview(ctx)
+    assert preview["authority"]["can_start"], preview["authority"]["diagnostics"]
+    assert ("owned_shapes" in preview["authority"]["envelope"]["flow"]) is first
+    # The authority itself binds the setting (on main both digests were equal).
+    assert preview["authority"]["digest"] != other["authority"]["digest"]
+    _write(_config(flag=not first, steps=steps, checks=checks))
+    response = await _call(ctx, "/api/scenarios/start", method="POST", body=_start_body(
+        preview, str(uuid.uuid4()), starter="run-flow", inputs=INPUTS))
+    assert response.status == 409, _body(response)
+    assert _body(response)["error"]["code"] in {"starter.preview_changed",
+                                                "starter.authority_changed"}

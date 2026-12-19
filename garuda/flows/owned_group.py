@@ -89,6 +89,14 @@ async def run_owned_group(runner, step: dict, done: list[dict], lease, *, attemp
     inputs = await runner._inputs(step, done)
     attached = await runner._attachments(inputs, done)
     version = await runner._version_for_flow()
+    # The attempt's own launch record names it a group's (its members each write
+    # their own under ``<step>:<role>``), so a crashed flow's proof
+    # (:func:`garuda.flows.crash.prove`) refuses it for what it is. Best effort:
+    # without it the proof still refuses, for want of a launch record.
+    from garuda.flows import launches
+
+    await _settled_sync(launches.write, runner.dir, step_id, attempt,
+                        {"kind": launches.GROUP_KIND, "members": list(members)})
     await _settled_sync(_append, runner.dir / JOURNAL,
                         {"event": "intent", "index": step["index"], "step": step_id,
                          "attempt": attempt, "at": _now()})
@@ -275,6 +283,12 @@ async def run_owned_group(runner, step: dict, done: list[dict], lease, *, attemp
     check = await _settled_sync(source_guard.check)
     receipt["source_check"] = check.record()
     if not check.unchanged:
+        if stop is not None and stop.code == INTERRUPTED_STOP:
+            # A read-only member changed the workspace and then the attempt was
+            # interrupted: the change is never resumed past (flow.parallel_changed is
+            # final in a checked or dashboard flow), and the receipt keeps saying the
+            # attempt was interrupted, as its members' closures do (_group_closures).
+            receipt["interrupted"] = True
         stop = FlowStopped("flow.parallel_changed", "a parallel reviewer changed the source",
                            step=step_id)
     # The attempt's one evidence boundary, after every member closed and the source check.

@@ -54,7 +54,9 @@ CLI request:
   (``flow.delegate_verification_unavailable``);
 - ``approvals.owned_shapes`` (#1207) is off unless set and a project may turn it
   off, never on; while it is off a checked or dashboard-started flow with step
-  ``retries`` is refused before anything starts (``flow.retries_unsupported``);
+  ``retries`` (``flow.retries_unsupported``), a parallel group
+  (``flow.parallel_verification_unavailable``) or ``on_result`` routes
+  (``flow.branching_unsupported``) is refused;
 - ``approvals.confined_copies`` (#1183) is off unless set and a project may turn
   it off, never on; while it is on each session of an owned ``delegate`` step
   with ``mode: edit`` can write only its own copy, and a host that cannot confine
@@ -1601,9 +1603,11 @@ def owned_shapes_enabled(config: dict | None) -> bool:
     """``approvals.owned_shapes`` of a resolved configuration: off unless set true (#1207).
 
     On, a checked CLI flow (``garuda flow run --check``) and a dashboard flow start
-    run step ``retries``: each attempt is its own owned worker whose closure is
-    proved before the next attempt starts. A resume reads the value the flow
-    recorded when it started, never this setting.
+    run step ``retries`` (each attempt its own owned worker, proved closed before
+    the next starts), parallel groups (each member its own read-only owned worker)
+    and ``on_result`` routes in a flow without a check step (each visit an owned
+    attempt). A resume reads the value the flow recorded when it started, never
+    this setting.
     """
     return ((config or {}).get("approvals") or {}).get("owned_shapes") is True
 

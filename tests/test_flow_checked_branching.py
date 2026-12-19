@@ -315,6 +315,9 @@ async def test_max_hops_used_up_stops_finally_without_checks(repo, monkeypatch, 
     _write(_config())
     outcome = await _run(repo)
     assert outcome.flow.stopped.code == branching.MAX_HOPS_STOP
+    # The stop names the only next step a checked flow has (review fix: never a resume).
+    assert "final in a checked or dashboard flow" in str(outcome.flow.stopped)
+    assert "garuda flow resume" not in str(outcome.flow.stopped)
     flow_id = outcome.flow.flow_session
     store = SessionStore()
     assert launcher.ran() == [("build", 1), ("test", 1), ("fix", 1), ("test", 2), ("fix", 2),
@@ -450,9 +453,14 @@ def test_the_preview_estimate_counts_every_hop_of_a_branching_flow():
         "max_role_invocations": 2, "review_pairs": 0, "cost": "unknown",
         "note": "Configured flow steps/review retries; excludes runtime fallbacks and consults."}
     # Three visits per pass, and at most 1 + 2 passes (test's max_hops is 2).
-    branched = _limits(flow(LOOP))
+    branched = _limits(flow(LOOP), owned_shapes=True)
     assert branched["max_role_invocations"] == 3 * (1 + 2)
     assert "max_hops" in branched["note"]
     # A reviewed step's loop counts in every pass (build and its review round, qa,
     # fixer, the reviewer step); 1 + 1 passes (qa's max_hops is 1).
-    assert _limits(flow(REVIEWED))["max_role_invocations"] == (3 + 1 + 1 + 1) * (1 + 1)
+    assert _limits(flow(REVIEWED), owned_shapes=True)["max_role_invocations"] == (
+        (3 + 1 + 1 + 1) * (1 + 1))
+    # With the setting off the estimate (and so the plan digest) is exactly main's.
+    assert _limits(flow(LOOP)) == {
+        "max_role_invocations": 3, "review_pairs": 0, "cost": "unknown",
+        "note": "Configured flow steps/review retries; excludes runtime fallbacks and consults."}

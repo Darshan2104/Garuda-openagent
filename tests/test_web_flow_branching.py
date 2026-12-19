@@ -214,7 +214,8 @@ async def test_a_check_step_keeps_its_blocker_whatever_the_setting(dashboard, fl
     _write(_config(flag=flag, steps=CHECK_STEP))
     authority = (await _preview(ctx))["authority"]
     assert authority["can_start"] is False
-    assert "owned_shapes" not in authority["envelope"]["flow"]
+    # The setting is bound whenever it is on (review fix); the blocker never changes.
+    assert ("owned_shapes" in authority["envelope"]["flow"]) is (flag is True)
     assert [r for r in authority["diagnostics"] if r["code"] == branching.UNSUPPORTED_STOP] == [
         _blocker("on_result or a check step")]
 

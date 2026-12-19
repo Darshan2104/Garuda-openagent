@@ -533,7 +533,10 @@ The `retries` values are part of the preview digest, so an edited value refuses 
 start (`starter.preview_changed`) or a resume (`flow.resume_definition_changed`).
 A checked flow (configured or explicit checks) refuses retries
 (`flow.retries_unsupported`) unless `approvals.owned_shapes` is on, as a
-terminal run with `--check` does; with it on, the preview binds the setting. The preview
+terminal run with `--check` does. Whenever the setting is on, the preview binds it
+(it also decides whether `flows.protections` gives a checked flow's read-only steps
+their default retry), so turning it on or off after a preview refuses the start
+(`starter.authority_changed`). The preview
 of a flow with retries lists, under **Before you start**, how many more times each
 such step may run. On the session page each attempt is listed: an attempt the
 engine ran again in the same run is marked **retry** (an attempt a resume ran is

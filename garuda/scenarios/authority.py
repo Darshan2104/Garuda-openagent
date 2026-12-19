@@ -234,14 +234,12 @@ def flow_authority(plan, context, *, max_permission: str, server_epoch: str,
     checked = _checked(plan)
     shapes = _owned_shapes(context)
     _owned_shape_blockers(plan.target, flow, block, checked=checked, owned_shapes=shapes)
-    # Checked step retries, parallel groups, and on_result routes in a flow without
-    # a check step (part 3), admitted by approvals.owned_shapes (#1207).
-    from garuda.config.garuda_yaml import effective_flow_steps
-
-    shaped = shapes and ((checked and any(s.get("retries") for s in effective_flow_steps(flow)))
-                         or any(s.get("parallel") for s in flow.get("steps", []))
-                         or (any("on_result" in s for s in flow.get("steps", []))
-                             and not any("check" in s for s in flow.get("steps", []))))
+    # approvals.owned_shapes (#1207) is bound whenever it is on: besides the shapes
+    # it admits (checked retries, parallel groups, on_result routes), it decides
+    # whether a checked flow's steps get flows.protections' default retries, which
+    # no flow definition names. Turning it on or off after a preview changes the
+    # digest, so the start refuses; with it off the envelope is unchanged.
+    shaped = shapes
     for index, step in enumerate(flow.get("steps", [])):
         if step.get("parallel") and not shapes:
             from garuda.flows.engine import PARALLEL_OWNED_REASON
@@ -304,9 +302,7 @@ def flow_authority(plan, context, *, max_permission: str, server_epoch: str,
                  # off after a preview changes the digest, so the start refuses.
                  **({"confined_copies": True} if delegated and _confined(context) and any(
                      (s.get("delegate") or {}).get("mode") == "edit" for s in steps) else {}),
-                 # Bound only when it admits a checked flow's retries, a parallel
-                 # group or on_result routes (#1207): turning it off after a preview changes the digest;
-                 # unchanged otherwise.
+                 # Bound whenever it is on (#1207, see `shaped` above); absent when off.
                  **({"owned_shapes": True} if shaped else {})},
         "capabilities": _capabilities(backend_available, approval_available),
     }

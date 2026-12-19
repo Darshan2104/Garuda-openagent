@@ -40,7 +40,6 @@ the operation's owner are the dashboard process that ran it.
 from __future__ import annotations
 
 import datetime as _dt
-import glob
 
 from garuda.flows import engine, launches
 
@@ -204,13 +203,12 @@ def prove(store, flow_session: str, meta: dict, *, recover=None, owned: bool = F
         # single launch record: its crash is never continued.
         refuse("it is a delegate step's attempt, whose several owned sessions and their "
                "records are never continued after the flow's process died", new_flow)
-    if any((engine.flow_dir(store, flow_session) / launches.DIRECTORY).glob(
-            f"{glob.escape(step)}:*-{attempt}.json")):
-        # An owned parallel group's attempt (#1207): one owned worker per member,
-        # each with its own launch record, and none for the attempt itself.
+    record = launches.read(engine.flow_dir(store, flow_session), step, attempt)
+    if isinstance(record, dict) and record.get("kind") == launches.GROUP_KIND:
+        # An owned parallel group's attempt (#1207), as its own record says: one
+        # owned worker per member, each with its own launch record.
         refuse("it is a parallel group's attempt, whose several owned workers are never "
                "continued after the flow's process died", new_flow)
-    record = launches.read(engine.flow_dir(store, flow_session), step, attempt)
     if (record is None or record.get("backend") != "linux-subreaper"
             or not _identity(record.get("supervisor"))
             or not _identity(record.get("parent_owner"))

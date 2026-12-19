@@ -1556,7 +1556,9 @@ class FlowRunner:
                     raise FlowStopped("flow.evidence_incomplete", "a settled step receipt changed")
             elif group:
                 self._group_closures(receipt, by_id[key[0]], key[1],
-                                     interrupted=stopped and receipt["stop"]["code"] == INTERRUPTED_STOP)
+                                     interrupted=stopped and (
+                                         receipt["stop"]["code"] == INTERRUPTED_STOP
+                                         or receipt.get("interrupted") is True))
             elif delegate:
                 self._delegate_closures(receipt, by_id[key[0]], key[1],
                                         interrupted=stopped and receipt["stop"]["code"] == INTERRUPTED_STOP,
@@ -4226,9 +4228,13 @@ class FlowRunner:
                 raise FlowStopped(
                     br.MAX_HOPS_STOP,
                     f"step {sid} (attempt {attempt}) gave {result}, which routes to {target}, "
-                    f"but its max_hops of {step['max_hops']} is used up. `garuda flow resume` "
-                    + ("runs it once more" if not br.is_success(result)
-                       else "continues once its max_hops is raised"),
+                    f"but its max_hops of {step['max_hops']} is used up. "
+                    + (("This stop is final in a checked or dashboard flow: raise max_hops "
+                        "and start a new flow")
+                       if self.require_owned else
+                       "`garuda flow resume` "
+                       + ("runs it once more" if not br.is_success(result)
+                          else "continues once its max_hops is raised")),
                     step=sid, cause=failure.cause if failure is not None else None)
             state["hops"][sid] = hops + 1
             state["path"].append({"step": sid, "attempt": attempt, "result": result,

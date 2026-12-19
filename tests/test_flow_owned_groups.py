@@ -729,24 +729,125 @@ def test_coverage_chooses_the_group_check_by_the_steps_definition(repo):
 # --- crash ------------------------------------------------------------------------------------
 
 
-def test_a_crashed_group_attempt_is_never_continued(tmp_path):
+@pytest.mark.parametrize("owned", [False, True])
+def test_a_crashed_group_attempt_is_never_continued(tmp_path, owned):
+    """A checked CLI flow's and a dashboard flow's (``owned``) crashed group attempt."""
+    from garuda.flows import launches
+
     store = SessionStore()
     flow_id = str(uuid.uuid4())
     flow_dir = engine.flow_dir(store, flow_id)
     (flow_dir / "launches").mkdir(parents=True)
     (flow_dir / engine.JOURNAL).write_text(json.dumps(
         {"event": "intent", "index": 0, "step": "group", "attempt": 1}) + "\n")
+    (flow_dir / "launches" / "group-1.json").write_text(json.dumps(
+        {"version": 1, "step": "group", "attempt": 1, "kind": launches.GROUP_KIND,
+         "members": MEMBERS}))
     (flow_dir / "launches" / "group:qa-1.json").write_text(json.dumps(
         {"version": 1, "step": "group:qa", "attempt": 1, "backend": "linux-subreaper"}))
-    meta = {"publication_policy": {"kind": "flow-verification"}, "flow": {"name": FLOW},
-            "flow_state": "interrupted", "flow_stop": {"code": crash.OWNER_LOST}}
+    meta = {"publication_policy": {"kind": "owned-flow" if owned else "flow-verification"},
+            "flow": {"name": FLOW}, "flow_state": "interrupted",
+            "flow_stop": {"code": crash.OWNER_LOST},
+            **({"flow_operation": {"operation_id": str(uuid.uuid4())}} if owned else {})}
     before = sorted((p.relative_to(flow_dir), p.read_bytes()) for p in flow_dir.rglob("*")
                     if p.is_file())
     with pytest.raises(FlowStopped) as stopped:
-        crash.prove(store, flow_id, meta)
+        crash.prove(store, flow_id, meta, owned=owned)
     assert stopped.value.code == crash.UNSETTLED
     assert "parallel group's attempt" in str(stopped.value)
     assert "stays quarantined and is never replayed" in str(stopped.value)
     after = sorted((p.relative_to(flow_dir), p.read_bytes()) for p in flow_dir.rglob("*")
                    if p.is_file())
     assert after == before
+
+
+def test_only_a_group_attempt_is_refused_as_a_groups(tmp_path):
+    """Member-like ``<step>:<label>`` launch records alone (a delegate session's, say)
+    never get the group wording: only the attempt's own group record does."""
+    store = SessionStore()
+    flow_id = str(uuid.uuid4())
+    flow_dir = engine.flow_dir(store, flow_id)
+    (flow_dir / "launches").mkdir(parents=True)
+    (flow_dir / engine.JOURNAL).write_text(json.dumps(
+        {"event": "intent", "index": 0, "step": "research", "attempt": 1}) + "\n")
+    (flow_dir / "launches" / "research:r1-us-1.json").write_text(json.dumps(
+        {"version": 1, "step": "research:r1-us", "attempt": 1, "backend": "linux-subreaper"}))
+    meta = {"publication_policy": {"kind": "flow-verification"}, "flow": {"name": FLOW},
+            "flow_state": "interrupted", "flow_stop": {"code": crash.OWNER_LOST}}
+    with pytest.raises(FlowStopped) as stopped:
+        crash.prove(store, flow_id, meta)
+    assert stopped.value.code == crash.UNSETTLED
+    assert "parallel group" not in str(stopped.value)
+
+
+@linux
+async def test_a_group_attempt_writes_its_own_group_launch_record(repo, monkeypatch):
+    from garuda.flows import launches
+
+    launcher = Owned(_table())
+    _install(monkeypatch, launcher)
+    _write(_config())
+    outcome = await _run(repo)
+    assert outcome.flow.completed, outcome.flow.stopped
+    record = launches.read(engine.flow_dir(SessionStore(), outcome.flow.flow_session),
+                           "group", 1)
+    assert record["kind"] == launches.GROUP_KIND and record["members"] == MEMBERS
+
+
+@linux
+async def test_a_write_then_an_interrupt_stops_the_group_finally(repo, monkeypatch):
+    """A member writes to the workspace, then the attempt is interrupted: the stop is
+    flow.parallel_changed (final), never a resumable flow.interrupted, and the receipt
+    says the attempt was interrupted, as its interrupted member's closure does."""
+    started = asyncio.Event()
+
+    def writes(launch, session):
+        (Path(launch.workspace) / "planted.txt").write_text("x\n")
+        return _ok("review", REVIEW)(launch, session)
+
+    launcher = Owned(_table({"group:qa": writes, ("group:second", 1): _held(started),
+                             "started": started}))
+    _install(monkeypatch, launcher)
+    _write(_config())
+    outcome = await (await _interrupt(repo, launcher))
+    assert outcome.flow.stopped.code == "flow.parallel_changed"
+    flow_id = outcome.flow.flow_session
+    store = SessionStore()
+    (group,) = engine.receipts(store, flow_id)
+    assert group["status"] == "stopped" and group["stop"]["code"] == "flow.parallel_changed"
+    assert group["interrupted"] is True
+    assert [c["label"] for c in group["closures"] if c.get("interrupted")] == ["second"]
+    assert group["source_check"]["result"] != "unchanged"
+    assert not store.load_meta(flow_id).get("flow_resume_checkpoint")
+
+
+@linux
+async def test_a_cancel_during_the_capacity_wait_settles_and_resume_runs_the_group(
+        repo, monkeypatch):
+    """The second member waits for capacity (no worker started) when the flow is
+    stopped: the attempt settles flow.interrupted with that member sessionless, and a
+    resume runs the whole group again."""
+    from garuda.flows import delegate
+    from garuda.runtime.capacity import CapacityUnavailable
+
+    monkeypatch.setattr(delegate, "CAPACITY_POLL_SEC", 0.05)
+    waiting = asyncio.Event()
+
+    def full(launch, session):
+        waiting.set()
+        raise CapacityUnavailable("no slot")
+
+    launcher = Owned(_table({("group:second", 1): full, "started": waiting}))
+    _install(monkeypatch, launcher)
+    _write(_config())
+    outcome = await (await _interrupt(repo, launcher))
+    assert outcome.flow.stopped.code == engine.INTERRUPTED_STOP
+    flow_id = outcome.flow.flow_session
+    store = SessionStore()
+    (first,) = engine.receipts(store, flow_id)
+    second = next(m for m in first["members"] if m["role"] == "second")
+    assert second["session_id"] is None and second["success"] is False
+    assert [c["label"] for c in first["closures"]] == ["qa"]
+    resumed = await _resume(flow_id)
+    assert resumed.flow.completed, resumed.flow.stopped
+    assert _journal(store, flow_id) == _pairs(("group", 1), ("group", 2), ("build", 1))
