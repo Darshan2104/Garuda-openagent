@@ -86,6 +86,12 @@ garuda config check --probe
       opt-in settings those packaged flows need, with independent reviewers
       ([details](../workflows/roles.md#roles-and-opt-in-settings-for-packaged-flows)).
       For example, `garuda init --flows gated-build,split-build-review`.
+    - With every role on one harness, name two models so the reviewer differs
+      from the coder:
+      `garuda init --flows plan-build-review --model claude=sonnet --model claude=opus`.
+      A plain `garuda init` leaves every role on the harness's default model,
+      and a reviewed flow such as `plan-build-review` then stops with
+      `flow.review_not_independent`.
 
     ??? note "How the read-only roles are proposed without a Docker image"
 

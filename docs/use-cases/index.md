@@ -31,7 +31,7 @@ Codex subscriptions you already have, with no provider API key.
 
     ---
 
-    <span class="gd-pill gd-pill--brand">No API key</span> <span class="gd-pill">About 45 minutes</span>
+    <span class="gd-pill gd-pill--brand">No API key</span> <span class="gd-pill">Docker</span> <span class="gd-pill">About 45 minutes</span>
 
     One `garuda.yaml` with seven roles and three flows of your own: one vendor
     plans or builds, the other reviews and can send the work back.
@@ -134,7 +134,7 @@ The most common tasks, with the command each recipe is built around.
 |---|---|---|
 | Understand a codebase without changing it | [Level 1](explore.md#ask-questions-about-a-codebase) | `garuda run --mode readonly -t "…"` |
 | Fix a failing test | [Level 2](change-code.md#fix-a-bug-with-a-git-safety-net) | `garuda run -t "…"` |
-| Count a run done only if my tests pass | [Level 2](change-code.md#verify-the-result-with-your-own-check) | `garuda run --check "pytest -q" -t "…"` |
+| Count a run done only if my tests pass | [Level 2](change-code.md#verify-the-result-with-your-own-check) | `garuda run --check "python -m pytest -q" -t "…"` |
 | Use my Claude Code or Codex subscription | [Level 5](teams.md#set-up-your-roles) | `garuda init`, then `garuda run --role coder -t "…"` |
 | Plan, build and review one change | [Level 5](teams.md#run-a-plan-build-review-flow) | `garuda flow run plan-build-review -t "…"` |
 | Try a packaged workflow on an example project | [Ready-to-use workflows](workflows.md) | `garuda starter list` |
@@ -158,9 +158,17 @@ roles and flows.
     [Your first flow](../workflows/first-flow.md) step by step.
 
     ```bash
-    garuda init
+    garuda init --flows plan-build-review --model claude=sonnet --model claude=opus
     garuda doctor
     ```
+
+    The two `--model` options put the coder on Sonnet and the reviewer on
+    Opus. A flow refuses a reviewer that runs on the same harness and model
+    as the coder (`flow.review_not_independent`), and a plain `garuda init`
+    leaves every role on the harness's default model.
+
+    Only have Codex? Use the Codex tab of
+    [Your first flow](../workflows/first-flow.md#run-it) instead.
 
 2.  **Run a packaged workflow**
 
@@ -185,8 +193,7 @@ roles and flows.
 
 !!! note "Native harness or subscription harness"
     A plain `garuda run`, `garuda chat`, `--agent`, `--mode` and recipes run
-    Garuda's own agent loop (the native harness), which calls a model with a
-    provider API key. Most of Levels 1 to 3 use it. With only a Claude Code or
+    on Garuda's native harness, which calls a model with a provider API key. Most of Levels 1 to 3 use it. With only a Claude Code or
     Codex subscription, run tasks as [roles](teams.md#run-a-task-as-a-role)
     or with `--runtime claude`, and use flows ([Level 5](teams.md),
     [worked example](codex-and-claude.md)). Each recipe says which it needs.
@@ -233,7 +240,7 @@ Feature pages: [Run and chat](../harness/run-and-chat.md), [Budgets and checks](
 | [Fix a bug, with Git as a safety net](change-code.md#fix-a-bug-with-a-git-safety-net) | `garuda run -t "…"` |
 | [Approve risky actions myself](change-code.md#chat-and-approve-risky-actions-yourself) | `garuda chat` |
 | [Work in a browser](change-code.md#work-with-the-agent-in-your-browser) | `garuda web --allow-workspace .` |
-| [Count it done only if my tests pass](change-code.md#verify-the-result-with-your-own-check) | `garuda run --check "pytest -q" -t "…"` |
+| [Count it done only if my tests pass](change-code.md#verify-the-result-with-your-own-check) | `garuda run --check "python -m pytest -q" -t "…"` |
 | [Have the agent gather evidence](change-code.md#make-garuda-prove-the-fix) | `garuda run --mode rigorous -t "…"` |
 | [Run untrusted code](change-code.md#run-untrusted-code-in-docker) | `garuda run --workspace-kind docker --no-network -t "…"` |
 | [Limit writes and network](change-code.md#limit-writes-and-network-with-the-os-sandbox) | `garuda run --workspace-kind sandbox -t "…"` |
@@ -287,7 +294,7 @@ Feature pages: [Roles](../workflows/roles.md), [Defining flows](../workflows/def
 | [Set up roles](teams.md#set-up-your-roles) | `garuda init`, `garuda doctor` |
 | [Run as a role](teams.md#run-a-task-as-a-role) | `garuda run --role coder -t "…"` |
 | [Plan, build and review in one go](teams.md#run-a-plan-build-review-flow) | `garuda flow run plan-build-review -t "…"` |
-| [Verify a whole flow](teams.md#run-a-plan-build-review-flow) | `garuda flow run plan-build-review -t "…" --check "pytest -q"` |
+| [Verify a whole flow](teams.md#run-a-plan-build-review-flow) | `garuda flow run plan-build-review -t "…" --check "python -m pytest -q"` |
 | [Write my own flow](teams.md#write-your-own-flow) | `garuda config show --flow <name>` |
 | [Let one step work for hours](teams.md#let-one-step-work-for-hours) | `long_run:` on a flow step |
 | [Undo a flow step's edits](codex-and-claude.md#7-inspect-and-recover) | `garuda flow rollback <flow> --to N` |
