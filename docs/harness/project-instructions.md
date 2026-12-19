@@ -1,8 +1,15 @@
 # Project instructions (AGENTS.md)
 
-Teach the harness your project's rules with instruction files. Text in
-`AGENTS.md` (or `GARUDA.md`) at the project root is added to the agent's
-instructions on every native run in that workspace.
+Write your project's rules once in `AGENTS.md`, and every native run in that project reads them.
+
+Text in `AGENTS.md` (or `GARUDA.md`) at the project root is added to the
+agent's instructions on every native run in that workspace.
+
+## Before you start
+
+- Garuda installed, and a model the native harness can call
+  ([Before you start](index.md#before-you-start)).
+- A project directory you can add a file to.
 
 ## When to use it
 
@@ -11,19 +18,38 @@ touch `migrations/`", "the API lives in `src/api/`".
 
 ## Quick example
 
-```markdown
-# Notes for coding agents
+<div class="gd-steps" markdown>
 
-- Run the tests with `make test`. Never run `make deploy`.
-- The API is in `src/api/`; the background worker is in `src/worker/`.
-- Keep functions under 50 lines and add a test for every bug fix.
-```
+1.  **Write the file**
 
-Save it as `AGENTS.md` at the project root, then check what the agent sees:
+    Save this as `AGENTS.md` at the project root:
 
-```bash
-garuda agent prompt build
-```
+    ```markdown title="AGENTS.md"
+    # Notes for coding agents
+
+    - Run the tests with `make test`. Never run `make deploy`.
+    - The API is in `src/api/`; the background worker is in `src/worker/`.
+    - Keep functions under 50 lines and add a test for every bug fix.
+    ```
+
+2.  **Check what the agent sees**
+
+    ```bash
+    garuda agent prompt build
+    ```
+
+    The command prints the prompt of the `build` agent section by section.
+    Your file is one of the sections.
+
+3.  **Run a task as usual**
+
+    ```bash
+    garuda run -t "Fix the failing test in tests/test_parser.py"
+    ```
+
+    No flag is needed: the file loads on every native run in this workspace.
+
+</div>
 
 ## How to use it
 
@@ -40,10 +66,13 @@ The packaged agents (`build`, `plan`, `explore`) are older-format profiles and
 do not load `~/.agent/AGENTS.md`. To get it, run your own version 1 agent that
 extends one of them:
 
-```yaml
-# ~/.agent/agents/mine.yaml
+```yaml title="~/.agent/agents/mine.yaml"
 version: 1
 extends: garuda/build
+```
+
+```bash
+garuda run --agent mine -t "Fix the failing test in tests/test_parser.py"
 ```
 
 Only root files load. Nested `AGENTS.md` files in subdirectories, and
@@ -101,13 +130,67 @@ code:
 | — | Turn on the browser tool or language servers |
 
 A project's MCP servers start only after `garuda mcp trust`
-([MCP servers](mcp.md)). Before running Garuda in someone else's repository,
-read its `AGENTS.md`, `.agent/agents/`, `.agent/mcp.json`,
-`.agent/settings.yaml` and `garuda.yaml`: a project agent can replace a
-packaged one by name, and instructions can ask for anything.
+([MCP servers](mcp.md)).
+
+!!! warning "Read a cloned repository's files before you run in it"
+    Before running Garuda in someone else's repository, read its `AGENTS.md`,
+    `.agent/agents/`, `.agent/mcp.json`, `.agent/settings.yaml` and
+    `garuda.yaml`: a project agent can replace a packaged one by name, and
+    instructions can ask for anything.
 
 Instructions are guidance, not enforcement. Use
 [permission rules](permissions.md) for anything that must not happen.
+
+## Examples
+
+### Keep the agent out of a directory
+
+Use this when one directory must never change, such as generated database
+migrations. Say so in `AGENTS.md`, and back it with a permission rule, because
+instructions alone are only guidance.
+
+```markdown title="AGENTS.md"
+# Notes for coding agents
+
+- Never edit anything under `migrations/`. Ask a person to generate migrations.
+- Run the tests with `make test` before you finish.
+```
+
+```yaml title=".agent/agents/careful.yaml"
+version: 1
+extends: garuda/build
+permissions:
+  mode: smart
+  rules:
+    paths:
+      deny: ["migrations/**"]   # never read or write these
+```
+
+```bash
+garuda agent check careful
+garuda run --agent careful -t "Add a created_at field to the Order model"
+```
+
+A `deny` path rule covers reads as well as writes. See
+[Permissions](permissions.md#rules).
+
+### Load CLAUDE.md as well as AGENTS.md
+
+Use this when the project already keeps its rules in `CLAUDE.md` for another
+coding agent and you want the native harness to read both files.
+
+```yaml title=".agent/agents/both-files.yaml"
+version: 1
+extends: garuda/build
+memory:
+  project: [AGENTS.md, CLAUDE.md]
+  project_mode: all        # load every listed file, not only the first found
+```
+
+```bash
+garuda agent prompt both-files
+garuda run --agent both-files -t "Explain how this project is organized"
+```
 
 ## In a workflow
 
@@ -120,14 +203,51 @@ harness as a labelled block in the first message. See
 
 ## Limits and gotchas
 
-- Text past `memory.max_chars` is silently useless to the agent; keep the file
-  short and move procedures into [skills](skills.md).
-- `GARUDA.md` is ignored when `AGENTS.md` exists, unless `project_mode: all`.
+!!! note "Keep the file short"
+    Text past `memory.max_chars` is silently useless to the agent; keep the
+    file short and move procedures into [skills](skills.md).
 
-## See also
+!!! note "Only the first file loads by default"
+    `GARUDA.md` is ignored when `AGENTS.md` exists, unless `project_mode: all`.
 
-- [CLI reference: `garuda agent prompt`](../reference/cli.md#garuda-agent-prompt),
-  [Configuration reference](../reference/configuration.md)
-- Tutorial: [Give Garuda project instructions](../use-cases/customize.md#give-garuda-project-instructions)
-- [Agent definitions](agent-definitions.md#what-goes-into-the-prompt),
-  [Skills](skills.md), [Memory notes](memory.md)
+## Next steps
+
+<div class="grid cards" markdown>
+
+-   :material-robot: **Agent definitions**
+
+    ---
+
+    Bundle instructions, tools and permissions into your own agent.
+
+    [:octicons-arrow-right-24: Agent definitions](agent-definitions.md#what-goes-into-the-prompt)
+
+-   :material-book-open-variant: **Skills**
+
+    ---
+
+    Move long procedures out of `AGENTS.md` into files read on demand.
+
+    [:octicons-arrow-right-24: Skills](skills.md)
+
+-   :material-brain: **Memory notes**
+
+    ---
+
+    Let the agent propose facts to keep, and accept the ones you want.
+
+    [:octicons-arrow-right-24: Memory notes](memory.md)
+
+-   :material-shield-check: **Permissions**
+
+    ---
+
+    Enforce what instructions can only ask for.
+
+    [:octicons-arrow-right-24: Permissions](permissions.md)
+
+</div>
+
+More: [CLI reference: `garuda agent prompt`](../reference/cli.md#garuda-agent-prompt) ·
+[Configuration reference](../reference/configuration.md) ·
+Tutorial: [Give Garuda project instructions](../use-cases/customize.md#give-garuda-project-instructions)

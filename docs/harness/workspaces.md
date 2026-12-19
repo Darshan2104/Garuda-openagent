@@ -1,10 +1,18 @@
 # Workspaces and sandboxes
 
-Where commands run: local, tmux, Docker, the OS sandbox, and worktrees. The
-**workspace** is the directory the agent works in (`--workspace`, default the
-current directory). The **workspace kind** (`--workspace-kind`) decides where
-its commands execute, and **isolation** (`--isolation`) decides which Git
-checkout it edits.
+Choose where the agent's commands run: on your machine, in tmux, in Docker, in an OS sandbox, or in its own Git worktree.
+
+Three settings decide it. The **workspace** is the directory the agent works
+in (`--workspace`, default the current directory). The **workspace kind**
+(`--workspace-kind`) decides where its commands execute. **Isolation**
+(`--isolation`) decides which Git checkout it edits.
+
+## Before you start
+
+- A project directory, ideally under Git, with existing changes committed.
+- Docker installed and running for the `docker` and `remote` kinds, and for
+  `garuda sessions merge`.
+- tmux 3.2 or newer for the `tmux` kind.
 
 ## When to use it
 
@@ -18,11 +26,58 @@ checkout it edits.
 | Work inside a container you already run | `container` |
 | Let two sessions edit one repository | `--isolation worktree` |
 
+```mermaid
+flowchart LR
+  q1{"Do you trust the code<br/>in this repository?"}
+  q1 -->|"no"| docker["Docker workspace<br/>with --no-network"]
+  q1 -->|"yes"| q2{"Will two sessions<br/>edit it at once?"}
+  q2 -->|"yes"| wt["--isolation worktree"]
+  q2 -->|"no"| q3{"Only reading?"}
+  q3 -->|"yes"| ro["Local, --mode readonly<br/>or --no-edits"]
+  q3 -->|"no"| local["Local, smart permissions"]
+  click docker "#docker" "Docker"
+  click wt "#git-worktrees" "Git worktrees"
+  click ro "#check-that-a-run-changed-nothing" "Check that a run changed nothing"
+  click local "#local-and-tmux" "Local and tmux"
+```
+
 ## Quick example
 
-```bash
-garuda run --workspace . --workspace-kind docker --docker-image python:3.12 --no-network -t "Run the test suite"
-```
+Pick the kind that fits the job.
+
+=== "Local"
+
+    The default. Commands run as you, in the workspace directory.
+
+    ```bash
+    garuda run --workspace . -t "Fix the failing test in tests/test_parser.py"
+    ```
+
+=== "Docker"
+
+    Commands run in a container with the workspace mounted at `/workspace`
+    and no network.
+
+    ```bash
+    garuda run --workspace . --workspace-kind docker --docker-image python:3.12 --no-network -t "Run the test suite"
+    ```
+
+=== "OS sandbox"
+
+    Commands run under Bubblewrap (Linux) or Seatbelt (macOS), which limit
+    writes and network.
+
+    ```bash
+    garuda run --workspace . --workspace-kind sandbox --mode readonly -t "Inspect this project"
+    ```
+
+=== "Git worktree"
+
+    The session edits its own checkout on its own branch.
+
+    ```bash
+    garuda run --isolation worktree --name docstrings -t "Add docstrings to src/calc"
+    ```
 
 ## How to use it
 
@@ -221,6 +276,41 @@ ownership and quarantine work is described for contributors in
 - [ ] Add `--check COMMAND`, or `--no-edits` when nothing may change.
 - [ ] Afterwards, inspect `garuda sessions show latest` and the diff.
 
+## Examples
+
+### Run an untrusted repository's tests
+
+Use this for a repository you have just cloned and do not trust. Commands
+run in Docker with no network, and the empty MCP file stops the repository's
+own MCP servers from starting on your host.
+
+```bash
+echo '{}' > ~/empty-mcp.json
+garuda run --workspace . --workspace-kind docker --docker-image python:3.12 --no-network \
+  --mcp-config ~/empty-mcp.json -t "Run the test suite and summarize the failures"
+```
+
+### Let two tasks edit one repository
+
+Use this when a second task should not wait for the first. Each session gets
+its own worktree and branch; you check and merge each one when it is done.
+
+```bash
+garuda run --bg --isolation worktree --name docstrings -t "Add docstrings to src/calc"
+garuda run --bg --isolation worktree --name type-hints -t "Add type hints to src/calc"
+garuda sessions
+garuda sessions merge docstrings --check "python -m pytest -q"
+```
+
+### Prove that a question changed nothing
+
+Use this when a run must leave the project exactly as it was.
+
+```bash
+garuda run --no-edits -t "Explain how errors are reported to the user"
+echo "exit code: $?"   # 3 means the workspace changed and the output was withheld
+```
+
 ## In a workflow
 
 External harnesses run only in a `local` workspace; a read-only external role
@@ -231,17 +321,53 @@ this page.
 
 ## Limits and gotchas
 
-- With any kind, Garuda itself, model calls, MCP servers, web tools and
-  project hooks or tools run on the host.
-- The OS sandbox does not stop reads of host files.
-- `--allow-unsandboxed` removes the sandbox rather than falling back to one.
+!!! warning "Some things always run on the host"
+    With any kind, Garuda itself, model calls, MCP servers, web tools and
+    project hooks or tools run on the host. Docker contains the agent's
+    workspace commands, not these.
 
-## See also
+!!! warning "The OS sandbox is not full confinement"
+    - The OS sandbox does not stop reads of host files.
+    - `--allow-unsandboxed` removes the sandbox rather than falling back to
+      one.
 
-- How it works: [How workspaces isolate commands](../how-it-works/workspaces.md).
-- [CLI reference: `garuda run`](../reference/cli.md#garuda-run),
-  [`garuda sessions merge`](../reference/cli.md#garuda-sessions-merge)
-- Tutorials: [Run untrusted code in Docker](../use-cases/change-code.md#run-untrusted-code-in-docker),
-  [Let two tasks edit at once](../use-cases/parallel.md#let-two-tasks-edit-at-once)
-- [Permissions](permissions.md), [Sessions](sessions.md),
-  [Configuration reference](../reference/configuration.md)
+!!! note "A worktree is not confinement"
+    A worktree is a separate place to edit. The agent still runs as you and
+    can reach anything else your user can.
+
+## Next steps
+
+<div class="grid cards" markdown>
+
+-   :material-shield-check: **Permissions**
+
+    ---
+
+    Screen each tool call inside the workspace you picked.
+
+    [:octicons-arrow-right-24: Permissions](permissions.md)
+
+-   :material-history: **Sessions**
+
+    ---
+
+    Merge a worktree session, or recover a crashed one.
+
+    [:octicons-arrow-right-24: Sessions](sessions.md)
+
+-   :material-check-decagram: **Budgets and checks**
+
+    ---
+
+    Add `--check` so the result is verified, not assumed.
+
+    [:octicons-arrow-right-24: Budgets and acceptance checks](budgets-and-checks.md)
+
+</div>
+
+More: How it works: [How workspaces isolate commands](../how-it-works/workspaces.md) ·
+[CLI reference: `garuda run`](../reference/cli.md#garuda-run) ·
+[`garuda sessions merge`](../reference/cli.md#garuda-sessions-merge) ·
+Tutorials: [Run untrusted code in Docker](../use-cases/change-code.md#run-untrusted-code-in-docker),
+[Let two tasks edit at once](../use-cases/parallel.md#let-two-tasks-edit-at-once) ·
+[Configuration reference](../reference/configuration.md)
