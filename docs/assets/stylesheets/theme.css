@@ -375,10 +375,14 @@ body[data-md-color-scheme="slate"] .md-typeset .md-button--primary {
   font-size: 0.8em;
 }
 
+.md-typeset .grid.cards > :is(ul, ol) > li {
+  min-width: 0;
+}
+
 /* Three cards in a row on wide screens: <div class="grid cards gd-three" markdown>. */
 @media screen and (min-width: 60em) {
   .md-typeset .grid.gd-three {
-    grid-template-columns: repeat(3, 1fr);
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
 
@@ -485,6 +489,10 @@ body[data-md-color-scheme="slate"] .md-typeset .gd-steps > ol > li::before {
   font-size: 0.9rem;
 }
 
+.md-typeset .gd-hero > p:last-child {
+  margin-bottom: 0;
+}
+
 .md-typeset .gd-hero .md-button {
   margin: 0.2rem 0.4rem 0.2rem 0;
   border-color: var(--gd-border);
@@ -516,7 +524,8 @@ body[data-md-color-scheme="slate"] .md-typeset .gd-hero .md-button--primary {
   font-size: 1rem;
 }
 
-.md-typeset .gd-eyebrow {
+.md-typeset .gd-eyebrow,
+.md-typeset .gd-hero p.gd-eyebrow {
   margin: 0 0 0.6rem;
   color: var(--gd-brand);
   font-size: 0.66rem;
