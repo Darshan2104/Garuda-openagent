@@ -169,7 +169,8 @@ the reviewed step.
   file, ignored ones included, and the repository's refs, `HEAD`, hooks, config
   and index). If anything differs, the flow stops with `flow.no_edits_changed`,
   the step's output is withheld and the changes are left for you to inspect.
-  This is a guardrail, not confinement.
+  A `garuda flow resume` refuses while that change is still there and never
+  reverts it (#1217). This is a guardrail, not confinement.
 
 An agent that still tries to edit and ends its turn when denied fails the step
 with `flow.step_failed`, and the message says it tried to change files in a

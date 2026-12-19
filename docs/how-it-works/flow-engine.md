@@ -92,7 +92,7 @@ sequenceDiagram
     ```
 
 4. **Launch.** The engine asks the lease for a capability scoped to this one attempt (`lease.delegate`) and hands it to the launcher. `launch_step` in `garuda/flows/launch.py` runs a native step through the native agent loop and an external one over ACP. Either way the step is its own session with its own baseline and delta. When the attempt ends, the capability is revoked, so no step can keep the workspace.
-5. **Checks after the run.** A `no-edits` step is compared before and after with `NoEditsGuard`; any change stops the flow with `flow.no_edits_changed`. A step in the separated tier (#1137) ran against a throwaway copy under `flow/snapshots/<step>-<n>` instead of the workspace: the workspace is compared whatever its write policy, a change to the copy also stops it with `flow.no_edits_changed`, and the copy is deleted (`copy_check`, `copy_removed` and `readonly_tier: separated` in the receipt). The workspace version is recorded again.
+5. **Checks after the run.** A `no-edits` step is compared before and after with `NoEditsGuard`; any change stops the flow with `flow.no_edits_changed`, naming the changed paths. A resume refuses, launching nothing, while that recorded change is still in the workspace, and never reverts it (#1217). A step in the separated tier (#1137) ran against a throwaway copy under `flow/snapshots/<step>-<n>` instead of the workspace: the workspace is compared whatever its write policy, a change to the copy also stops it with `flow.no_edits_changed`, and the copy is deleted (`copy_check`, `copy_removed` and `readonly_tier: separated` in the receipt). The workspace version is recorded again.
 6. **Outputs.** Declared outputs are read only from the structured `<garuda-artifact>` blocks at the end of the step's final output. Each one is redacted, bounded and stored once. A missing block stops the flow with `flow.output_missing`.
 7. **Receipt.** The receipt is written with exclusive create and owner-read-only mode (`0400`), then a `receipt` line is appended to the journal.
 
@@ -169,11 +169,13 @@ Anything that ends the flow early raises `FlowStopped`, which carries a stable c
 | `flow_state` | When |
 | --- | --- |
 | `completed` | every step settled `done` |
-| `stopped` | a step stopped with a code; `flow_stop` records the code, step and message |
+| `stopped` | a step stopped with a code; `flow_stop` records the code, step and message (`flow.interrupted` is shown as interrupted) |
 | `interrupted` | the process was cancelled or crashed mid-flow |
-| `quarantined` | a launched attempt has no receipt, or cleanup or evidence could not be proved |
+| `quarantined` | a launched attempt has no receipt or was interrupted without proof, or cleanup or evidence could not be proved |
 
 Two kinds of stop come from the step's own limits. With `limits` set, a step that runs past `deadline_min` stops with `flow.step_deadline`, and one whose harness sends nothing for `silence_min` stops with `flow.step_silent`. While a tool call is running, `tool_silence_min` applies instead; if you set only `silence_min`, it defaults to the larger of that and 120 minutes. A Claude usage limit stops the step with `flow.quota_wait` instead of `flow.step_failed`; see [How quota recovery works](quota-recovery.md).
+
+A flow run without `--check` (from the CLI or the SDK) enters a run lineage scope (`garuda/runtime/lineage_scope.py`) that mints one token for the run; `child_environment` in `garuda/acp/client.py` adds it to every ACP harness's `GARUDA_OWNER_LINEAGE`, and descendants inherit it. When Ctrl-C or SIGTERM cancels a step, every launcher's cleanup runs first, then `FlowRunner._settle_interruption` asks `garuda/flows/interruption.py` for a proof: `token_scan` in `garuda/runtime/ownership.py` looks for a live process carrying the token (`/proc` on Linux, one `ps -E` snapshot on macOS), re-scanning for up to two seconds. A clean scan gives the attempt a `stopped` receipt with `flow.interrupted` and the proof under `interruption`, so resume runs it again. Survivors, an inconclusive scan, a Docker launch or a native step give a `quarantined` receipt whose reason says what is uncertain, and the flow stops `flow.quarantined`. Nothing is signalled by the proof. A descendant that cleared its whole environment does not carry the token, and neither does work handed to another long-lived service (a process started through an already running tmux server, the Docker daemon, systemd or launchd is that service's child), so the scan cannot see either; a checked flow's Linux subreaper proves more for the first. A delegate edit attempt whose progress reached `combine: applying` is never proved (`interruption.attempt_proof`), since Garuda's own process writes the combination. A quarantined interruption receipt gets no worktree checkpoint, and `garuda sessions merge` refuses the quarantined flow. The scope is skipped for a run with scheduled quota recovery, which keeps the older rule below.
 
 ## 9. Resume
 
@@ -181,7 +183,7 @@ Two kinds of stop come from the step's own limits. With `limits` set, a step tha
 
 1. It tries to take the lease. If another process holds it, and that holder is this flow's own live process (same pid and start identity), it refuses with `flow.resume_in_progress` and writes nothing.
 2. `recover()` reads the journal. For every intent with no receipt it writes a `quarantined` receipt: the worker stopped after the step launched, so the step may have half-edited files.
-3. If any attempt is quarantined, the resume stops with `flow.quarantined`. Garuda cannot prove that step's process tree is gone for a flow run without `--check`, so it tells you to inspect the workspace and start a new flow.
+3. If any attempt is quarantined, the resume stops with `flow.quarantined`. For a flow run without `--check`, a launched attempt the interruption did not settle (a SIGKILL, a crash) has no proof its process tree is gone, so it tells you to inspect the workspace and start a new flow. An attempt settled as `flow.interrupted` has a receipt and is not quarantined.
 4. Otherwise every step with a `done` receipt is skipped, and the flow continues with the first step that has none. A reviewed step with a receipt but no recorded approval of that exact candidate stops with `flow.review_unresolved`.
 
 A step's `retries` budget counts all its attempts, including those before the resume: a resume after the retries ran out runs the step once more and never retries it again. A checked flow resumes from its saved checkpoint instead, and can settle a crashed attempt once its whole process tree is proved gone; see [How checked flows prove the result](checked-flows.md).

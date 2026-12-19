@@ -301,6 +301,11 @@ idempotent, and release validates the full owner identity and epoch.
 (global `settings.yaml`, off by default): one refcounted `caffeinate -w` or
 `systemd-inhibit` process per Garuda process, entered by `FlowRunner.run`,
 `FlowRunner.rerun_checks` and the checked usage-limit wait, released on every exit path; best effort only.
+`runtime/lineage_scope.py` holds the lineage token of one flow run without
+`--check`: `FlowRunner.run` enters its run scope, each step launch records
+itself (a Docker or native launch is marked unscanned), and
+`acp/client.py` `child_environment` adds the token to every ACP harness's
+`GARUDA_OWNER_LINEAGE`. Outside a scope it changes nothing.
 `runtime/managed_harnesses.py` holds the optional `harnesses.managed_versions`
 store (global `settings.yaml`, off by default): `garuda runtime install`
 (`npm install --prefix` per version plus a `current` pin), the launch
@@ -374,6 +379,12 @@ and authorized `build-review` checks under its retained lease. A protected
 completed flow is read back only if its commit, terminal receipts, and parent
 publication agree. Unfinished phases are classified read-only; resume refuses
 uncertain or incomplete publication without replay.
+`flows/interruption.py` proves an interrupted unchecked attempt's processes
+gone after Ctrl-C or SIGTERM: it refuses an unscanned launch, then re-scans
+for the run's lineage token with `runtime/ownership.py` `token_scan` for up to
+two seconds. `FlowRunner._settle_interruption` turns a proof into a `stopped`
+`flow.interrupted` receipt and anything else into a `quarantined` one. It
+never signals a process.
 `flows/lookup.py` resolves, lists and shows flow sessions (read only) for
 `garuda flow show/resume` and `garuda.sdk.Flows`, with the CLI's refusal codes.
 `flows/trajectory.py` is the read-only study view of a flow run behind

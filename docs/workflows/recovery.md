@@ -29,12 +29,15 @@ says what happened.
 | A Claude step hit its usage limit, checked flow | `paused on a usage limit until …; resumes after the reset` | Nothing: the `flow run` process waits and continues ([details](#usage-limits-in-checked-flows)) |
 | A Codex step hit its usage limit | `flow.step_failed` with a usage-limit `cause:` | `garuda flow resume FLOW_ID` once your quota is back, or let scheduled recovery continue it |
 | Ctrl-C or SIGTERM during a step, checked flow | `flow.interrupted` | `garuda flow resume FLOW_ID` runs the step again |
-| Ctrl-C, SIGTERM or a kill during a step, flow without checks | `interrupted`, or still `running` after a kill | Resume refuses (`flow.quarantined`): make sure nothing from the step still runs, inspect the workspace, start a new flow |
+| Ctrl-C or SIGTERM during a step, flow without checks, step's processes proved gone | `flow.interrupted` | `garuda flow resume FLOW_ID` runs the step again as a new attempt |
+| Ctrl-C or SIGTERM during a step, flow without checks, not proved (a process still runs, the scan was inconclusive, or a Docker or native step) | `flow.quarantined`, with what is uncertain | Resume refuses with the same reason: make sure nothing from the step still runs, inspect the workspace, start a new flow |
+| The `garuda` process was killed outright (SIGKILL, out of memory, reboot), flow without checks | still `running` | Resume refuses (`flow.quarantined`): make sure nothing from the step still runs, inspect the workspace, start a new flow |
 | The `garuda` process was killed outright (SIGKILL, out of memory, reboot), checked flow | still `running` | `garuda flow resume FLOW_ID` continues once Garuda proves the step's processes are gone ([Crash continuation](#crash-continuation-checked-flows)) |
 | The flow waits at a [sign-off step](defining-flows.md#sign-off-steps) | `flow.signoff_wait`, `sign-off pending at …` | `garuda flow signoff FLOW_ID` to see and answer it, then `garuda flow resume FLOW_ID` |
 | A sign-off was rejected with no note or no rounds left, or its `timeout_min` passed | `flow.signoff_rejected`, `flow.signoff_expired` | Resume stops again and never approves; start a new flow |
 | A sign-off flow was started while `approvals.signoff_steps` is off, or its sign-off records under the flow's `signoffs/` folder cannot be read | `flow.signoff_disabled`, `flow.signoff_unreadable` | Turn the setting on in your user config, or inspect the records; nothing was approved. Start a new flow if a record is damaged |
 | A worker of a parallel editing step failed (no notes, outside its paths, unreadable copy) | `flow.step_failed` with cause `delegate.workers_failed`; nothing applied | `garuda flow resume FLOW_ID` runs only the failed workers again |
+| A read-only (`no-edits`) step changed the workspace | `flow.no_edits_changed`, naming the changed paths | Nothing is reverted: remove or restore the paths yourself, then `garuda flow resume FLOW_ID` (it refuses, naming the paths, while they are still there); a checked or dashboard flow cannot resume: start a new flow |
 | A parallel editing step was interrupted after it started writing the workers' changes | `flow.quarantined` (`flow.delegate_combine_recorded` only if Garuda's records disagree and a later attempt would start) | Resume refuses: inspect the workspace (`git status`), then start a new flow |
 | The reviewer still requested changes after the last round | `flow.review_changes_requested` | Resume refuses; start a new flow, perhaps with a higher `max_rounds` |
 | The flow was started from the dashboard | any stop | Resume it on the dashboard; `garuda flow resume` refuses with `flow.operation_managed` |
@@ -48,11 +51,37 @@ with `flow.resume_in_progress` and changes nothing.
 ## Interruptions and quarantine
 
 In a flow **without checks**, steps run inside the `garuda flow run` process.
-A step that was launched but has no receipt (Ctrl-C, SIGTERM or a kill during
-the step) is **quarantined**: Garuda cannot prove the step's harness is gone,
-so it never runs that step again, and `flow resume` refuses with
-`flow.quarantined`, naming the step and attempt. Check that nothing from the
-step still runs, inspect the workspace (`git status`), then start a new flow.
+Each harness a step starts gets a token for the run in `GARUDA_OWNER_LINEAGE`,
+and its child processes inherit it. On Ctrl-C or SIGTERM during a step, Garuda
+closes the harness, then looks for any live process that still carries the
+token (`/proc` on Linux, one `ps -E` snapshot on macOS):
+
+- **None found**, and the step ran a host harness: the attempt is recorded
+  `stopped` with `flow.interrupted` and the proof, the command prints that
+  stop and exits 143 on SIGTERM or 130 on Ctrl-C, and `garuda flow resume
+  FLOW_ID` runs the step again as a new attempt.
+- **Otherwise** (a process still carries the token, the scan was inconclusive,
+  the step ran in Docker or was a native step, or a parallel editing step had
+  started writing the workers' changes): the attempt is
+  **quarantined** with `flow.quarantined`, and the reason says what is
+  uncertain. Garuda never runs it again, and `flow resume` refuses with the
+  same reason. Make sure nothing from the step still runs (the reason names any
+  process left), inspect the workspace (`git status`), then start a new flow.
+  In a [worktree flow](defining-flows.md#isolation-shared-or-worktree) the quarantined attempt gets
+  no checkpoint, because a process may still be writing, and `garuda sessions
+  merge` refuses the flow (`integration.flow_unsettled`).
+
+A step that was launched and never settled (a SIGKILL, a crash, a second
+signal, or a run with [scheduled quota recovery](#automatic-quota-recovery)
+turned on, which skips the scan) is quarantined the same way when you resume.
+The scan sees only processes that inherited the token. It cannot see a child
+process that cleared its whole environment, or work a step handed to another
+long-lived service: a process started through an already running tmux server
+(`tmux new -d`), the Docker daemon (`docker run -d`), systemd (`systemd-run
+--user`) or launchd (`launchctl`, `open` on macOS) is that service's child, not
+the harness's, so it is outside the proof and may still run after a
+`flow.interrupted` stop. A checked flow (`--check`) proves more, and makes every
+interruption resumable, including read-only steps in Docker.
 
 - An interruption between two steps leaves no such step; resume continues.
 - A harness that refused to start (for example `role.start_failed` from a
@@ -360,8 +389,10 @@ Claude-only, so a native step whose provider refuses for quota stops with
 
 ## Limits and gotchas
 
-- A flow without checks cannot resume a step interrupted mid-way. For
-  unattended flows, add `--check` (Linux) so interruptions are resumable.
+- A flow without checks resumes a step interrupted mid-way only when Garuda
+  proved its processes gone; a kill, a crash or a Docker step is never
+  resumed. For unattended flows, add `--check` (Linux) so interruptions are
+  resumable.
 - Resume reads `garuda.yaml` as it is now. A checked flow refuses if the flow
   definition, the configuration sources or the workspace changed.
 - `flow rollback` changes the candidate, so a checked flow will not resume
