@@ -1,5 +1,7 @@
 # Terminal-Bench via Harbor
 
+See how Garuda scores on Terminal-Bench with a plan → build → review flow, and run the benchmark yourself.
+
 [Terminal-Bench](https://www.tbench.ai/) tasks ask an agent to finish a real
 job in a Linux container; a hidden grader then runs its own tests. Garuda runs
 these tasks through [Harbor](https://github.com/laude-institute/harbor). This
@@ -75,7 +77,38 @@ of the agent's self-report.
 
 ## Next steps
 
-- [Evaluation](index.md): trajectories, ablations and offline evidence
-- [Your first flow](../workflows/first-flow.md): the plan → build → review flow
-  used for these results
-- [SpreadsheetBench](spreadsheet-bench.md) and [PDF and OfficeQA](pdf-officeqa.md)
+<div class="grid cards" markdown>
+
+-   :material-chart-box-outline: **Evaluation**
+
+    ---
+
+    Trajectories, ablations and offline evidence.
+
+    [:octicons-arrow-right-24: Evaluation](index.md)
+
+-   :material-rocket-launch: **Your first flow**
+
+    ---
+
+    The plan → build → review flow used for these results.
+
+    [:octicons-arrow-right-24: Start](../workflows/first-flow.md)
+
+-   :material-table: **SpreadsheetBench**
+
+    ---
+
+    Spreadsheet tasks through the same Harbor agent.
+
+    [:octicons-arrow-right-24: SpreadsheetBench](spreadsheet-bench.md)
+
+-   :material-file-document-outline: **PDF and OfficeQA**
+
+    ---
+
+    Document reading and structured extraction.
+
+    [:octicons-arrow-right-24: PDF and OfficeQA](pdf-officeqa.md)
+
+</div>

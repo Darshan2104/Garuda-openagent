@@ -1,24 +1,41 @@
 # Recipes
 
+Save a short sequence of native agent steps in one YAML file and run it again with different details.
+
 A recipe is a YAML file that lists native agent steps to run in order, with
 parameters you fill in on the command line. `garuda recipe run` checks the
 whole file first, then runs the steps one after another, passing each step's
 answer to the next.
+
+```mermaid
+flowchart LR
+  file["Recipe file<br/>+ --param values"] -->|"checked first"| s1["Step 1<br/>agent: plan"]
+  s1 -->|"final message"| s2["Step 2<br/>agent: build"]
+  s2 -->|"final message"| s3["Step 3<br/>agent: build"]
+  s3 --> out["Printed result<br/>per step"]
+```
 
 ## When to use it
 
 Use a recipe when you repeat the same short sequence on Garuda's native
 harness, such as plan, then build, then test, and only the details change.
 
-Use a [flow](../workflows/index.md) instead when steps should run on Claude
-Code or Codex, when you want typed outputs between steps, independent review,
-acceptance checks or resume after a stop. Recipes have none of those.
+!!! note "Recipe or flow?"
+    Use a [flow](../workflows/index.md) instead when steps should run on Claude
+    Code or Codex, when you want typed outputs between steps, independent
+    review, acceptance checks or resume after a stop. Recipes have none of
+    those.
+
+## Before you start
+
+Recipe steps run the native loop, so you need a provider API key. A Claude Code
+or Codex subscription alone cannot run a recipe.
 
 ## Quick example
 
 Save this as `fix-and-test.yaml`:
 
-```yaml
+```yaml title="fix-and-test.yaml"
 name: fix-and-test
 description: Analyze an issue, implement a fix, and run tests
 parameters:
@@ -43,7 +60,46 @@ Run it:
 garuda recipe run fix-and-test.yaml --param issue="Login fails when the email has uppercase letters" --param test_command="pytest -q"
 ```
 
+Each step's final message is printed under a marker:
+
+```text title="What you should see"
+--- Step 1 (ok) ---
+(the plan step's final message)
+--- Step 2 (ok) ---
+(the build step's final message)
+--- Step 3 (ok) ---
+(the test step's final message)
+```
+
 Recipe steps run the native loop, so this needs a provider API key.
+
+## Example: a read-only review before every release
+
+Use this when the same two questions are asked of every release branch and
+nothing should be edited. Both steps run in `readonly` mode:
+
+```yaml title="release-review.yaml"
+name: release-review
+description: Map what changed, then look for risks
+parameters:
+  - name: area
+    type: string
+    required: true
+steps:
+  - agent: explore
+    mode: readonly
+    prompt: "List the files under {{area}} and summarize what each one does"
+  - agent: reviewer
+    mode: readonly
+    prompt: "Using the summary above, list the riskiest code in {{area}} and say why"
+```
+
+```bash
+garuda recipe run release-review.yaml --param area=src/api
+```
+
+The second step receives the first step's summary under
+`## Prior step output`.
 
 ## The file
 
@@ -107,16 +163,49 @@ Every refusal prints `Error: CODE: message` and exits `2` before any step runs.
 
 ## Limits and gotchas
 
-- Steps are not saved as separate sessions, and a recipe cannot be resumed.
-  Run it again, or use a flow.
+!!! warning "A recipe cannot be resumed"
+    Steps are not saved as separate sessions, and a recipe cannot be resumed.
+    Run it again, or use a flow.
+
 - Steps share context only through the appended prior output, not the
   conversation.
 - `type` on a parameter is not checked; every value is substituted as text.
 - There is no `--json` output. Parse the step markers or use a flow.
 
-## See also
+## Next steps
 
-- [Agent definitions](../harness/agent-definitions.md): make the agents your steps use.
-- [Defining flows](../workflows/defining-flows.md): the multi-harness alternative.
-- [CLI reference: `garuda recipe run`](../reference/cli.md#garuda-recipe-run).
-- [Tutorial: run a multi-step recipe](../use-cases/automate.md#run-a-multi-step-recipe).
+<div class="grid cards" markdown>
+
+-   :material-school: **Tutorial: run a multi-step recipe**
+
+    ---
+
+    Write a recipe and run it, step by step.
+
+    [:octicons-arrow-right-24: Follow the tutorial](../use-cases/automate.md#run-a-multi-step-recipe)
+
+-   :material-account-cog-outline: **Agent definitions**
+
+    ---
+
+    Make the agents your steps use.
+
+    [:octicons-arrow-right-24: Agent definitions](../harness/agent-definitions.md)
+
+-   :material-sitemap-outline: **Defining flows**
+
+    ---
+
+    The alternative that runs on Claude Code and Codex, with review and resume.
+
+    [:octicons-arrow-right-24: Defining flows](../workflows/defining-flows.md)
+
+-   :material-console: **`garuda recipe run`**
+
+    ---
+
+    Every flag, in the CLI reference.
+
+    [:octicons-arrow-right-24: CLI reference](../reference/cli.md#garuda-recipe-run)
+
+</div>
