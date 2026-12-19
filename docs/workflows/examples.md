@@ -1,61 +1,647 @@
-# Examples
+# Examples gallery
 
-The repository's
-[`examples/`](https://github.com/Darshan2104/Garuda-openagent/tree/main/examples)
-folder holds runnable workflow projects. Each folder has a `garuda.yaml` to
-copy, the exact commands, and the output to expect. All of them run on
-Claude Code logins and need no API key.
+Ten small `garuda.yaml` files you can copy, each with the command to run it and what happens when you do.
 
-Pick the one closest to what you want, run it as is, then change it.
+<p class="gd-facts" markdown>Before you start: Garuda installed and one harness logged in
+([Install and first run](../guides/getting-started.md)) · a Git repository with
+at least one commit to run in · no API key, except for the
+[native harness example](#native-and-external)</p>
 
-## How to run any example
+## Pick an example
 
-Every example uses your **user** file, `~/.agent/garuda.yaml`, and the
-practice repository that `garuda starter example` creates:
+<div class="grid cards" markdown>
 
-```bash
-mkdir -p ~/.agent
-cp -n examples/review-loop/garuda.yaml ~/.agent/garuda.yaml
-garuda config check --probe
-garuda starter example reconnect ~/garuda-reconnect
-cd ~/garuda-reconnect
-```
+-   :material-account: **One agent, one role**
 
-`cp -n` never overwrites an existing file. If you already have one, merge the
-example's `roles` and `flows` into it. `config check --probe` should print
-`[ok]` for every role; `role.model_unavailable` means your plan does not offer
-that model id, so pick another. The task used throughout is:
+    ---
 
-```bash
-garuda flow run reviewed-build -t "Add observable disconnected/reconnecting/connected status to RetryClient, with tests"
-garuda flow show latest
-```
+    The smallest file: one role on Claude Code, no flow.
+
+    [:octicons-arrow-right-24: single-agent-claude](#single-agent-claude)
+
+-   :material-account-multiple: **Plan, build and review on two subscriptions**
+
+    ---
+
+    Claude Code plans and reviews, Codex builds.
+
+    [:octicons-arrow-right-24: two-subscriptions](#two-subscriptions)
+
+-   :material-test-tube: **One coder, your tests decide**
+
+    ---
+
+    Run your test command after the build; fix and run again until it passes.
+
+    [:octicons-arrow-right-24: fix-until-green](#fix-until-green)
+
+-   :material-repeat: **A reviewer loop with a round limit**
+
+    ---
+
+    A second model sends the change back, at most twice.
+
+    [:octicons-arrow-right-24: review-loop](#review-loop)
+
+-   :material-eye-outline: **A read-only audit**
+
+    ---
+
+    An agent reads the code and reports findings. It may not change a file.
+
+    [:octicons-arrow-right-24: read-only-audit](#read-only-audit)
+
+-   :material-puzzle-outline: **Native harness beside an external one**
+
+    ---
+
+    A provider model builds on Garuda's own loop; Claude Code reviews.
+
+    [:octicons-arrow-right-24: native-and-external](#native-and-external)
+
+-   :material-clock-outline: **A long step that survives usage limits**
+
+    ---
+
+    One step works for hours in its own worktree and continues after a pause.
+
+    [:octicons-arrow-right-24: long-run-worktree](#long-run-worktree)
+
+-   :material-check-decagram: **A checked flow**
+
+    ---
+
+    Your tests run once at the end and decide whether the result is verified.
+
+    [:octicons-arrow-right-24: checked-flow](#checked-flow)
+
+-   :material-source-pull: **Publish a pull request**
+
+    ---
+
+    Push the approved work as a branch and open a pull request.
+
+    [:octicons-arrow-right-24: publish-a-pull-request](#publish-a-pull-request)
+
+-   :material-magnify: **Research the web with several agents**
+
+    ---
+
+    A lead hands questions to parallel workers and writes a cited summary.
+
+    [:octicons-arrow-right-24: research-flow](#research-flow)
+
+</div>
 
 ## At a glance
 
 | Example | Shape | Needs |
 |---|---|---|
 | [single-agent-claude](#single-agent-claude) | One role, no flow | Claude Code |
-| [plan-build-review](#plan-build-review) | Plan → build → review, checked | Claude Code; Linux for `--check` |
+| [two-subscriptions](#two-subscriptions) | Plan → build → review, a different harness per step | Claude Code and Codex |
+| [fix-until-green](#fix-until-green) | Build → test command ⇄ fix | Claude Code; two settings turned on |
 | [review-loop](#review-loop) | Build ⇄ review rounds | Claude Code |
-| [parallel-review](#parallel-review) | Build, two reviewers at once, merge | Claude Code, Docker and an image |
-| [mixed-harnesses](#mixed-harnesses) | A different harness per step | Claude Code and OpenCode (or Codex) |
+| [read-only-audit](#read-only-audit) | One read-only step | Claude Code; one setting, or Docker and an image |
+| [native-and-external](#native-and-external) | Native coder, external reviewer | A provider API key and Claude Code |
 | [long-run-worktree](#long-run-worktree) | One step for hours in its own worktree | Claude Code; Docker to merge |
-| [dashboard-flow](#dashboard-flow) | Start and drive a flow from the browser | Claude Code; Linux to start flows |
+| [checked-flow](#checked-flow) | Plan → build → review, then your checks | Claude Code; Linux |
+| [publish-a-pull-request](#publish-a-pull-request) | Reviewed build in a worktree, then a pull request | Claude Code, the GitHub CLI, one setting |
 | [research-flow](#research-flow) | A lead delegates web research to parallel subagents, then a citation pass | Claude Code with web search and fetch |
 
-## single-agent-claude
+More runnable folders are listed under [More example folders](#more-example-folders).
 
+## How to run any example
+
+Every `garuda.yaml` on this page is a **user** file. Save it as
+`~/.agent/garuda.yaml`, or merge its `roles` and `flows` into the file you
+already have.
+
+<div class="gd-steps" markdown>
+
+1.  **Save the file and check it**
+
+    ```bash
+    mkdir -p ~/.agent
+    garuda config check
+    garuda flow list
+    ```
+
+    `garuda config check` reads the file without starting a harness. It prints
+    one line per role and `[advice]` lines for weak designs, such as a step
+    with no silence limit. `garuda flow list` shows your flow beside the
+    packaged ones.
+
+    ```text title="What you should see"
+    [not-checked] coder: claude sonnet — settable on a proven adapter; run with --probe to check what the installed harness offers
+    [not-checked] reviewer: claude opus — settable on a proven adapter; run with --probe to check what the installed harness offers
+    ```
+
+2.  **Check the models your plan offers**
+
+    ```bash
+    garuda config check --probe
+    ```
+
+    `--probe` starts each harness once, without a prompt. It should print
+    `[ok]` for every role. `role.model_unavailable` means your plan does not
+    offer that model id, so pick another.
+
+3.  **Run it in a practice repository**
+
+    ```bash
+    garuda starter example reconnect ~/garuda-reconnect
+    cd ~/garuda-reconnect
+    garuda flow run reviewed-build -t "Add observable disconnected/reconnecting/connected status to RetryClient, with tests"
+    garuda flow show latest
+    ```
+
+    `garuda starter example` creates a small Git repository to practise in.
+    Any repository of your own with at least one commit works too.
+    Every flag of `garuda flow run` is in the
+    [CLI reference](../reference/cli.md#garuda-flow-run).
+
+</div>
+
+!!! tip "Copy from the repository instead"
+    The repository's
+    [`examples/`](https://github.com/Darshan2104/Garuda-openagent/tree/main/examples)
+    folder holds several of these as runnable projects, each with a
+    `garuda.yaml`, the exact commands and the output to expect. Copy one with
+    `cp -n examples/review-loop/garuda.yaml ~/.agent/garuda.yaml`; `cp -n`
+    never overwrites an existing file.
+
+## One agent, one role { #single-agent-claude }
+
+Use it to try a [role](roles.md) on its own before you build a flow.
 [Folder](https://github.com/Darshan2104/Garuda-openagent/tree/main/examples/single-agent-claude).
-One role, `coder`, on Claude Code with `haiku`, set as `defaults.role`. It is
-the smallest useful `garuda.yaml` and shows a [role](roles.md) on its own:
+
+```yaml title="garuda.yaml"
+version: 1
+defaults: {role: coder}      # `garuda run -t ...` uses this role: no API key needed
+roles:
+  coder:
+    harness: claude          # Claude Code, on your subscription login
+    model_id: haiku          # exact Claude Code model id: haiku, sonnet, opus, or a full id
+    effort: low
+    permissions: smart       # may edit files; other actions ask you (denied with no terminal)
+```
 
 ```bash
 garuda run -t "Summarize this repository in three short bullet points. Do not edit any file."
 garuda sessions show latest
 ```
 
-## plan-build-review
+**What happens:** one Claude Code session answers the task, and
+`garuda sessions show latest` prints its record.
+
+## Plan, build and review on two subscriptions { #two-subscriptions }
+
+Use it when you pay for both Claude Code and Codex and want one to check the
+other: Claude Code plans and reviews, Codex builds.
+
+```yaml title="garuda.yaml"
+version: 1
+roles:
+  planner:
+    harness: claude
+    model_id: sonnet
+    permissions: smart
+    harness_mode: default    # asks before every change; unanswered in a flow, so it cannot edit
+  coder:
+    harness: codex
+    model_id: gpt-6.2-sol
+    effort: high
+    permissions: auto        # an unattended flow step must be able to edit
+  reviewer:
+    harness: claude
+    model_id: opus           # another harness than the coder, so the review is independent
+    permissions: smart
+    harness_mode: default
+flows:
+  two-subscriptions:
+    description: Claude Code plans, Codex builds, Claude Code reviews.
+    limits: {silence_min: 30}          # stop a step whose harness is silent for 30 minutes
+    steps:
+      - {id: plan, role: planner, outputs: [plan]}
+      - id: build
+        role: coder
+        inputs: [plan]
+        outputs: [patch]
+        review: {by: reviewer, max_rounds: 1}   # one more build round if changes are requested
+      - {id: review, role: reviewer, inputs: [plan, patch], outputs: [review]}
+```
+
+```bash
+garuda flow run two-subscriptions -t "Add a /health endpoint that returns the app version, with a test"
+```
+
+**What happens:** the planner writes a plan, Codex builds from it, and the
+reviewer approves or sends its findings back to Codex once.
+
+```text title="What you should see"
+[garuda] plan (attempt 1): done
+[garuda] build (attempt 1): done
+[garuda] review (attempt 1): done
+[garuda] review_approved after 1 round(s) (a review, not verification)
+[garuda] verification: unavailable
+```
+
+To swap the harnesses, change each role's `harness` and `model_id`; the flow
+stays the same. [Use your subscriptions](subscriptions.md) covers logins, and
+[Worked example: Codex and Claude](../use-cases/codex-and-claude.md) runs
+every packaged flow this way.
+
+## One coder, your tests decide { #fix-until-green }
+
+Use it for "make the tests pass": one coder builds, Garuda runs your test
+command, and a failure goes back to the coder with the test output, at most
+three times. A [check step](defining-flows.md#check-steps-run-a-command-and-branch-on-pass-or-fail)
+starts no agent and works on macOS and Linux. It needs two settings turned on
+in your user settings file first:
+
+```yaml title="~/.agent/settings.yaml"
+flows:
+  branching: true
+  check_steps: true
+```
+
+```yaml title="garuda.yaml"
+version: 1
+roles:
+  coder:
+    harness: claude
+    model_id: sonnet
+    permissions: auto
+flows:
+  fix-until-green:
+    description: Build, run the tests, fix what fails, run them again.
+    limits: {silence_min: 30}
+    steps:
+      - {id: build, role: coder, outputs: [patch]}
+      - id: test
+        check: {run: "python -m pytest -q", timeout_min: 20}
+        outputs: [findings]                # Garuda's record of the run
+        on_result: {check.failed: fix}     # tests failed: run fix
+        max_hops: 3                        # at most three fix rounds
+      - id: fix
+        role: coder
+        inputs: [findings]
+        outputs: [patch]
+        on_result: {done: test}            # then run the tests again
+```
+
+```bash
+garuda flow run fix-until-green -t "Fix the failing test in tests/test_retry.py"
+garuda flow show latest
+```
+
+**What happens:** the flow ends when the test command exits 0. `flow show`
+prints the path it took, for example
+`path: build#1 -done-> test#1 -check.failed-> fix#1 -done-> test#2 ...`. After
+three failed rounds it stops with `flow.max_hops_reached`, and
+`garuda flow resume latest` gives it one more.
+
+!!! note
+    A check step routes the flow. It is not verification: only a
+    [checked flow](#checked-flow) can make a result **verified**.
+
+## A reviewer loop with a round limit { #review-loop }
+
+Use it for any change you want a second model to look at before you do.
+[Folder](https://github.com/Darshan2104/Garuda-openagent/tree/main/examples/review-loop).
+
+```yaml title="garuda.yaml"
+version: 1
+roles:
+  coder:
+    harness: claude
+    model_id: sonnet
+    permissions: auto
+    approvals:
+      allow: ["python -m pytest*"]   # commands the coder may run without you
+  reviewer:
+    harness: claude
+    model_id: opus
+    permissions: smart
+    harness_mode: default    # asks before every change; unanswered in a flow, so it cannot edit
+flows:
+  reviewed-build:
+    description: Build, then review; the coder fixes requested changes, up to three rounds in all.
+    steps:
+      - id: build
+        role: coder
+        outputs: [patch]
+        review: {by: reviewer, max_rounds: 2}   # 0-10; 2 means up to 3 build rounds
+      - {id: review, role: reviewer, inputs: [patch], outputs: [review]}
+```
+
+```bash
+garuda flow run reviewed-build -t "Add observable disconnected/reconnecting/connected status to RetryClient, with tests"
+```
+
+**What happens:** this is the smallest [review loop](defining-flows.md#review-loops).
+The Opus reviewer is independent of the Sonnet coder. With `max_rounds: 2`
+the coder gets up to three build rounds. If the last round still requests
+changes, the flow stops with `flow.review_changes_requested` (exit 3).
+
+## A read-only audit { #read-only-audit }
+
+Use it to get a report on existing code (a security review, a map of a
+module) with a guarantee that the flow stops if the agent changes anything.
+
+```yaml title="garuda.yaml"
+version: 1
+harnesses:
+  claude:
+    readonly_without_docker: copy    # run read-only steps on a throwaway copy, without Docker
+roles:
+  auditor:
+    harness: claude
+    model_id: opus
+    permissions: smart
+    write_policy: no-edits           # this role may not change files
+flows:
+  audit:
+    description: Read the code and report findings. Nothing is changed.
+    limits: {silence_min: 30}
+    steps:
+      - {id: audit, role: auditor, write_policy: no-edits, outputs: [findings]}
+```
+
+```bash
+garuda flow run audit -t "Review the login and session code for security problems. List each finding with its file and line."
+garuda flow show latest
+```
+
+**What happens:** the auditor works on a throwaway copy of your workspace with
+its write and shell tools removed, and Garuda compares your workspace before
+and after. `flow show` prints
+`read-only: separated (a throwaway copy, not confined)`. A change stops the
+flow with `flow.no_edits_changed`.
+
+!!! warning "Separated is not confined"
+    `readonly_without_docker: copy` protects your workspace, not the rest of
+    your machine. For the stronger tier, build a Docker image with the harness
+    logged in and name it in `harnesses.claude.confinement.image` instead; see
+    [Read-only roles run in Docker](roles.md#read-only-roles-run-in-docker).
+    A checked flow and a dashboard flow always need the image.
+
+## Native harness beside an external one { #native-and-external }
+
+Use it when you want a cheap provider model to do the building on Garuda's
+[native harness](../harness/index.md) and a subscription model to review it.
+
+```yaml title="garuda.yaml"
+version: 1
+roles:
+  coder:
+    harness: native          # Garuda's own loop; needs the provider's API key
+    model_id: openrouter/deepseek/deepseek-v4-flash-0731
+  reviewer:
+    harness: claude          # Claude Code, on your subscription login
+    model_id: opus
+    permissions: smart
+    harness_mode: default
+flows:
+  native-build:
+    description: A provider model builds on the native harness; Claude Code reviews.
+    limits: {silence_min: 30}          # applies to the external reviewer
+    steps:
+      - id: build
+        role: coder
+        outputs: [patch]
+        review: {by: reviewer, max_rounds: 1}
+      - {id: review, role: reviewer, inputs: [patch], outputs: [review]}
+```
+
+```bash
+export OPENROUTER_API_KEY=YOUR_KEY
+garuda flow run native-build -t "Add a --dry-run flag to the export command, with a test"
+```
+
+**What happens:** the build step runs on Garuda's own loop with the provider
+model, and Claude Code reviews the change. A native `model_id` is a provider
+model string; use one your provider offers.
+
+!!! note "What differs for a native role"
+    `harness_mode` and `approvals` apply to external harnesses only, so leave
+    them out. A native step cannot be a `long_run` step, and its outputs must
+    be inside the final summary the agent gives when it completes. See
+    [With the native harness](defining-flows.md#with-the-native-harness).
+
+## A long step that survives usage limits { #long-run-worktree }
+
+Use it for an overnight build or a large port that you will not watch.
+[Folder](https://github.com/Darshan2104/Garuda-openagent/tree/main/examples/long-run-worktree).
+
+```yaml title="garuda.yaml"
+version: 1
+roles:
+  coder:
+    harness: claude
+    model_id: sonnet
+    permissions: auto
+    approvals:
+      allow: ["python -m pytest*"]
+flows:
+  overnight:
+    description: One long build step in an isolated worktree, with time and silence limits.
+    isolation: worktree        # your checkout is untouched until you merge
+    infra_wait: true           # wait and run the step again after a network or provider failure
+    limits: {silence_min: 30}  # every step: stop after 30 minutes with no output
+    steps:
+      - id: build
+        role: coder
+        outputs: [summary]
+        limits: {deadline_min: 600, tool_silence_min: 120}
+        long_run:
+          max_hours: 8           # whole budget for the step
+          session_turns: 15      # start a fresh harness session after 15 turns...
+          session_hours: 2       # ...or after 2 hours
+          max_turns: 150
+          no_progress_turns: 3   # pause after 3 turns with no measurable change
+```
+
+```bash
+garuda recovery enable
+garuda flow run overnight -t "Add observable disconnected/reconnecting/connected status to RetryClient, with tests for every transition"
+garuda flow show latest
+```
+
+**What happens:** the coder works turn after turn in its own worktree, with a
+fresh session every 15 turns or 2 hours
+([`long_run`](long-running-steps.md#long-steps-the-turn-loop) and
+[`limits`](long-running-steps.md#step-limits)). When Claude Code hits its
+usage limit the flow stops with `flow.quota_wait`, and the hourly job that
+`garuda recovery enable` installed continues it after the reset
+([Recovery](recovery.md#usage-limits)). Run `garuda recovery enable` before
+you start the flow: only flows started after it are covered.
+
+Merge the result with a checked, Docker-run merge, then remove the
+[worktree](long-running-steps.md#worktree-isolation-and-checkpoints):
+
+```bash
+garuda sessions merge FLOW_ID --check "python -m pytest -q -p no:cacheprovider" --image my-checks
+garuda sessions remove-worktree FLOW_ID
+```
+
+The default check image has no pytest, so the folder's README builds
+`my-checks` first.
+
+## A checked flow { #checked-flow }
+
+<span class="gd-pill">Linux only</span>
+
+Use it when the result must pass a bar you stand behind: your test command
+runs once after every step and review has settled, and only it can make the
+result **verified**.
+
+```yaml title="garuda.yaml"
+version: 1
+roles:
+  planner:
+    harness: claude
+    model_id: sonnet
+    permissions: smart
+    harness_mode: default
+  coder:
+    harness: claude
+    model_id: opus
+    permissions: auto
+    approvals:
+      allow: ["python -m pytest*"]
+  reviewer:
+    harness: claude
+    model_id: sonnet
+    permissions: smart
+    harness_mode: default
+flows:
+  checked-build:
+    description: Plan, build and review; your checks decide verification.
+    limits: {deadline_min: 90, silence_min: 30}   # a checked step that may pass one hour needs a deadline
+    steps:
+      - {id: plan, role: planner, outputs: [plan]}
+      - id: build
+        role: coder
+        inputs: [plan]
+        outputs: [patch]
+        review: {by: reviewer, max_rounds: 1}
+      - {id: review, role: reviewer, inputs: [plan, patch], outputs: [review]}
+```
+
+```bash
+garuda flow run checked-build -t "Add a --version flag" --check "python -m pytest -q"
+```
+
+**What happens:** each step runs in a supervised worker, then the check runs
+against the final workspace.
+
+```text title="What you should see"
+[garuda] review_approved after 1 round(s) (a review, not verification)
+[garuda] verification: passed (user-request)
+```
+
+On macOS the command refuses with `flow.verification_unavailable` before any
+step starts; run the flow without `--check` and run your tests yourself. To
+check every run instead of one, list the command under `checks:` in the file;
+see [Checked flows](checked-flows.md).
+
+## Publish a pull request { #publish-a-pull-request }
+
+Use it when the approved work should go to GitHub as a pull request, not into
+your checkout. Publishing is off until your user settings file turns it on,
+and it needs the [GitHub CLI](https://cli.github.com/) logged in.
+
+```yaml title="~/.agent/settings.yaml"
+publish:
+  enabled: true
+  remote: origin
+```
+
+```yaml title="garuda.yaml"
+version: 1
+roles:
+  coder:
+    harness: claude
+    model_id: sonnet
+    permissions: auto
+  reviewer:
+    harness: claude
+    model_id: opus
+    permissions: smart
+    harness_mode: default
+flows:
+  build-for-pr:
+    description: A reviewed build in its own worktree, ready to publish.
+    isolation: worktree        # publish needs a worktree flow
+    limits: {silence_min: 30}
+    steps:
+      - id: build
+        role: coder
+        outputs: [patch]
+        review: {by: reviewer, max_rounds: 2}
+      - {id: review, role: reviewer, inputs: [patch], outputs: [review]}
+```
+
+```bash
+garuda flow run build-for-pr -t "Fix the rounding error in the invoice total, with a test"
+garuda flow publish latest
+garuda flow follow latest --once
+```
+
+**What happens:** `flow publish` prints exactly what it will push, asks
+`[y/N]`, pushes the branch `garuda/<flow id>` and opens the pull request.
+`flow follow` reads the pull request once; a failing required check or a
+comment from an allowed author starts a reviewed round. Garuda never merges a
+pull request. See [Publish and follow a pull request](publish-and-follow.md).
+
+## Research the web with several agents { #research-flow }
+
+Use it for a question that splits into parts that can be looked up
+independently. The flow itself is packaged, so this file defines only its
+three roles.
+[Folder](https://github.com/Darshan2104/Garuda-openagent/tree/main/examples/research-flow).
+
+```yaml title="garuda.yaml"
+version: 1
+roles:
+  lead:
+    harness: claude
+    model_id: opus           # plans, writes each worker's task and the summary
+    permissions: smart
+  researcher:
+    harness: claude
+    model_id: sonnet         # one per task: a cheaper model for the many sessions
+    permissions: smart
+  citer:
+    harness: claude
+    model_id: sonnet         # matches the summary's claims to sources in the notes
+    permissions: smart
+harnesses:
+  claude:
+    max_parallel: 4          # lets a round's four workers run together
+```
+
+```bash
+garuda flow run research -t "How do the EU AI Act's obligations for general-purpose AI models differ from the US approach as of 2026?"
+```
+
+**What happens:** the packaged [`research` flow](research-flows.md) runs: the
+lead hands tasks to the workers, they search the web at the same time, and a
+citation pass adds sources to the summary. It does not use the practice
+repository: run it in any small directory (a Git repository is not needed),
+from a terminal and without `--check`.
+
+!!! warning "Cost"
+    A research run starts many sessions and costs many times a single run; see
+    [Cost](research-flows.md#cost).
+
+## More example folders
+
+These folders in the repository are runnable as they are. Each README has the
+`garuda.yaml`, the commands and the output to expect.
+
+### plan-build-review
 
 [Folder](https://github.com/Darshan2104/Garuda-openagent/tree/main/examples/plan-build-review).
 Fable plans, Opus builds, Fable reviews; one extra review round; your tests
@@ -67,19 +653,7 @@ harness mode asks before every change and a flow step answers nothing.
 garuda flow run plan-build-review-local -t "Add observable disconnected/reconnecting/connected status to RetryClient, with tests" --check "python -m pytest -q"
 ```
 
-## review-loop
-
-[Folder](https://github.com/Darshan2104/Garuda-openagent/tree/main/examples/review-loop).
-The smallest [review loop](defining-flows.md#review-loops): a Sonnet coder and
-an independent Opus reviewer with `max_rounds: 2`, so up to three build
-rounds. If the last round still requests changes, the flow stops with
-`flow.review_changes_requested` (exit 3).
-
-```bash
-garuda flow run reviewed-build -t "Add observable disconnected/reconnecting/connected status to RetryClient, with tests"
-```
-
-## parallel-review
+### parallel-review
 
 [Folder](https://github.com/Darshan2104/Garuda-openagent/tree/main/examples/parallel-review).
 A coder builds; `security` (Opus) and `tests` (Sonnet) review the result at
@@ -97,7 +671,7 @@ garuda flow run fan-out-review -t "Add observable disconnected/reconnecting/conn
 To read one member only, a later step can ask for
 `inputs: [{type: findings, from: "audit:security"}]`.
 
-## mixed-harnesses
+### mixed-harnesses
 
 [Folder](https://github.com/Darshan2104/Garuda-openagent/tree/main/examples/mixed-harnesses).
 Claude Code plans (Sonnet) and reviews (Opus); OpenCode builds with the model
@@ -110,24 +684,7 @@ garuda runtime inspect opencode
 garuda flow run mixed-build -t "Add observable disconnected/reconnecting/connected status to RetryClient, with tests"
 ```
 
-## long-run-worktree
-
-[Folder](https://github.com/Darshan2104/Garuda-openagent/tree/main/examples/long-run-worktree).
-One coder step with [`long_run`](long-running-steps.md#long-steps-the-turn-loop)
-(fresh session every 15 turns or 2 hours, pause after 3 turns without
-progress) and [`limits`](long-running-steps.md#step-limits), in its own
-[worktree](long-running-steps.md#worktree-isolation-and-checkpoints). Merge
-the result with a checked, Docker-run merge:
-
-```bash
-garuda flow run overnight -t "Add observable disconnected/reconnecting/connected status to RetryClient, with tests for every transition"
-garuda sessions merge FLOW_ID --check "python -m pytest -q -p no:cacheprovider" --image my-checks
-garuda sessions remove-worktree FLOW_ID
-```
-
-The default check image has no pytest, so the README builds `my-checks` first.
-
-## dashboard-flow
+### dashboard-flow
 
 [Folder](https://github.com/Darshan2104/Garuda-openagent/tree/main/examples/dashboard-flow).
 A reviewed build to start, watch, approve and resume from the dashboard's
@@ -142,42 +699,59 @@ The reviewer's approval requests appear on the page; answer within 5 minutes.
 A flow started there is resumed only there (`flow.operation_managed` from the
 CLI). See [Watch in the dashboard](run-watch-resume.md#watch-in-the-dashboard).
 
-## research-flow
-
-[Folder](https://github.com/Darshan2104/Garuda-openagent/tree/main/examples/research-flow).
-Roles for the packaged [`research` flow](research-flows.md): an Opus `lead`,
-Sonnet `researcher` and `citer`, all `permissions: smart`, and
-`harnesses.claude.max_parallel: 4` so a round's four workers run together. It
-defines no flow of its own and does not use the practice repository: run it in
-any small directory (a Git repository is not needed), from a terminal and
-without `--check`.
-
-```bash
-garuda flow run research -t "How do the EU AI Act's obligations for general-purpose AI models differ from the US approach as of 2026?"
-```
-
-A research run starts many sessions and costs many times a single run; see
-[Cost](research-flows.md#cost).
-
 ## With the native harness
 
-None of the examples needs an API key. To try a step on Garuda's own loop,
-change that role to `harness: native` with a provider `model_id` and set the
-provider's key; drop `harness_mode` and `approvals`, which apply to external
-harnesses only, and do not use it for the `long_run` step. See
-[The Garuda harness](../harness/index.md).
+None of the examples needs an API key, except
+[native-and-external](#native-and-external). To try a step of any other
+example on Garuda's own loop, change that role to `harness: native` with a
+provider `model_id` and set the provider's key; drop `harness_mode` and
+`approvals`, which apply to external harnesses only, and do not use it for the
+`long_run` step. See [The Garuda harness](../harness/index.md).
 
 ## Limits and gotchas
 
-- The examples were run end to end on Garuda's fake harness in its test suite;
-  the outputs in the READMEs come from those runs or from real runs where
-  stated. Model names depend on your plan.
+- The example folders were run end to end on Garuda's fake harness in its test
+  suite; the outputs in the READMEs come from those runs or from real runs
+  where stated. Model names depend on your plan.
 - A configured `checks:` key in your `garuda.yaml` makes every flow checked,
-  which breaks `parallel-review` and `research-flow`.
+  which breaks `fix-until-green`, `parallel-review` and `research-flow`.
+- One user file holds all your roles. Two examples that define a `coder`
+  differently cannot both be pasted whole: keep one `coder`, or rename one.
 
-## See also
+## Next steps
 
-- [Your first flow](first-flow.md) and [Defining a flow](defining-flows.md).
-- [Worked example: Codex and Claude](../use-cases/codex-and-claude.md).
-- [Python SDK examples](../sdk/examples.md).
-- [CLI reference](../reference/cli.md#garuda-flow-run).
+<div class="grid cards" markdown>
+
+-   :material-rocket-launch: **Your first flow**
+
+    ---
+
+    The plan, build and review example, explained line by line.
+
+    [:octicons-arrow-right-24: Start](first-flow.md)
+
+-   :material-file-tree: **Defining a flow**
+
+    ---
+
+    Every key a step can take: inputs, review loops, branching, isolation.
+
+    [:octicons-arrow-right-24: Read](defining-flows.md)
+
+-   :material-package-variant: **Ready-made flows**
+
+    ---
+
+    Ten packaged flows that run on your roles, with no flow to write.
+
+    [:octicons-arrow-right-24: Pick one](starters.md)
+
+-   :material-language-python: **Python SDK examples**
+
+    ---
+
+    Run the same flows from a Python program.
+
+    [:octicons-arrow-right-24: Open](../sdk/examples.md)
+
+</div>
