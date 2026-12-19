@@ -447,7 +447,7 @@ Native steps run, show, export and resume like external ones. Their measure
 counts model calls as `turns`, and a native step's transcript (messages and tool output) is never exported; it
 contributes its record and usage only. Native permission rules decide what a
 native step may do; `approvals.allow` does not apply. See
-[The Garuda harness](../harness/index.md).
+[The native harness](../harness/index.md).
 
 ## Keep the machine awake
 

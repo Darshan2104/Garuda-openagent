@@ -99,7 +99,7 @@ sequenceDiagram
     S-->>P: ready (pid, start identity)
     P->>P: record launch intent
     P->>S: activate role worker
-    S->>W: spawn (native loop or ACP harness)
+    S->>W: spawn (native harness or ACP harness)
     W-->>P: lease actions over a private control channel
     W-->>S: exits
     S->>S: signal and reap the tree until ECHILD

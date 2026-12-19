@@ -23,7 +23,7 @@ a feature needs:
 
 | Runs on | Meaning | What you need |
 |---|---|---|
-| Native (API key) | Garuda's own model loop and its tools: `garuda run` without a role or `--runtime`, `garuda chat`, `garuda serve`, `garuda recipe run`, the Python SDK and dashboard conversations | A provider API key (Anthropic, OpenAI, OpenRouter, …), or a local OpenAI-compatible model configured as a `settings.yaml` alias with `api_base`. A Claude Code or Codex subscription login is not one, and the native loop refuses subscription credentials by design |
+| Native (API key) | Garuda's own model loop and its tools: `garuda run` without a role or `--runtime`, `garuda chat`, `garuda serve`, `garuda recipe run`, the Python SDK and dashboard conversations | A provider API key (Anthropic, OpenAI, OpenRouter, …), or a local OpenAI-compatible model configured as a `settings.yaml` alias with `api_base`. A Claude Code or Codex subscription login is not one, and the native harness refuses subscription credentials by design |
 | Harness | An external coding harness over ACP: Claude Code (`claude-agent-acp`), Codex, opencode, … through a `garuda.yaml` role or `--runtime` | The harness installed and logged in with its own CLI |
 | Native or harness | Works on either; the harness form needs no API key | Either of the above |
 | Any | No model involved, or flows and roles on whichever harness their roles name | Nothing beyond the roles you use |

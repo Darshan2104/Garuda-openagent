@@ -1,6 +1,6 @@
 # SpreadsheetBench
 
-Run the SpreadsheetBench tasks against Garuda's native loop through Harbor.
+Run the SpreadsheetBench tasks against Garuda's native harness through Harbor.
 
 SpreadsheetBench is an eval-only Harbor target; it does not add a core Garuda product feature.
 

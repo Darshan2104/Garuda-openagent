@@ -224,7 +224,7 @@ the reference: `harness_mode`, `approvals`, `limits.silence_min`,
 `limits.tool_silence_min` and `long_run` (a flow-level `long_run` skips native
 steps; a step-level one refuses at start with `flow.long_run_unsupported`). A
 native role's `model_id` is a provider model string. See
-[The Garuda harness](../harness/index.md).
+[The native harness](../harness/index.md).
 
 ## Limits and gotchas
 
@@ -232,7 +232,7 @@ native role's `model_id` is a provider model string. See
   merge of flows.
 - Editing a flow changes its digest, and a checked flow refuses to resume
   after its definition changed.
-- Settings for the native loop (models, MCP, hooks, routing) belong in
+- Settings for the native harness (models, MCP, hooks, routing) belong in
   `settings.yaml`, not here.
 
 ## Next steps

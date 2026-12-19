@@ -275,7 +275,7 @@ roles:
 
 See [Roles](../workflows/roles.md#with-the-native-harness),
 [Defining a flow](../workflows/defining-flows.md#with-the-native-harness) and
-[The Garuda harness](../harness/index.md).
+[The native harness](../harness/index.md).
 
 ## Run a task directly on ACP
 
@@ -512,7 +512,7 @@ export never launch a harness or query its login/quota state.
 
 - **Dashboard:** the Runtimes board lists and inspects catalog entries, previews
   and prepares handoffs, shows workspace deltas, and runs recovery. A
-  dashboard chat runs on the native loop or, picked under **Runtimes** in the
+  dashboard chat runs on the native harness or, picked under **Runtimes** in the
   Chat page's model list, on a ready harness through the `garuda run --runtime <harness>`
   path ([Chat on a runtime](web-dashboard.md#chat-on-a-runtime)).
 - **SDK:** `SoftwareAgent(runtime="codex")` runs one ACP turn in a fresh

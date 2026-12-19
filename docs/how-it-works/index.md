@@ -44,7 +44,7 @@ New to Garuda's internals? Read these four first, in this order. They cover one 
 
 3.  **[How Garuda drives another harness over ACP](acp.md)**
 
-    How Claude Code or Codex takes the place of the native loop.
+    How Claude Code or Codex takes the place of the native harness.
 
 4.  **[How a flow runs, step by step](flow-engine.md)**
 

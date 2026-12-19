@@ -81,7 +81,7 @@ cancelled or times out: see
 | `--no-edits` | Run read-only and compare the workspace afterwards; exit `3` if it changed |
 | `--mode eval` | Native completion gates that require evidence before the run may finish |
 | `--deadline-sec N` | Wall-clock budget |
-| `--max-turns N` | Turn budget (native loop only) |
+| `--max-turns N` | Turn budget (native harness only) |
 | `--max-run-tokens N`, `--max-run-cost-usd X` | Token and reported-spend caps for the whole native run tree |
 | `--bg` | Queue the run and print only the session id |
 | `--name NAME` | Name the session so later commands can find it. Names are unique in a project (`session.name_taken`) |
@@ -109,7 +109,7 @@ done
 garuda sessions show "$id" --json | jq '{label, verification}'
 ```
 
-Without `--role` or `--runtime`, `garuda run` uses the native loop and needs a
+Without `--role` or `--runtime`, `garuda run` uses the native harness and needs a
 provider API key. With `--role NAME` or `--runtime claude` it runs on that
 harness instead: then `--max-turns` and the spend caps are refused
 (`run.acp_limit_unenforceable`), `--mode eval` adds no native gates, and

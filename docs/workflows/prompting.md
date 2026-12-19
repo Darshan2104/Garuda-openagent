@@ -269,7 +269,7 @@ A native step gets the same assembled prompt as its task, including the step
 `prompt`. Its answer is the final summary it gives on completion, so the
 artifact blocks the output instructions ask for must be in that summary. The
 role's agent definition, skills and project instructions apply as for any
-native run. See [The Garuda harness](../harness/index.md).
+native run. See [The native harness](../harness/index.md).
 
 ## Limits and gotchas
 

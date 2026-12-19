@@ -187,7 +187,7 @@ advice codes is in
 | Symptom | Likely cause and fix |
 |---|---|
 | `garuda: command not found` | The virtual environment is not active. Activate it or add its `bin` to `PATH` |
-| Missing credential or provider authentication error | The native loop needs an API key for the selected model (the default model uses `OPENROUTER_API_KEY`). A Claude Code or Codex login is not an API key: run those through a role or `--runtime` |
+| Missing credential or provider authentication error | The native harness needs an API key for the selected model (the default model uses `OPENROUTER_API_KEY`). A Claude Code or Codex login is not an API key: run those through a role or `--runtime` |
 | `harness.cli_missing` | The harness a role uses is not installed. Install it, or change the role |
 | `harness.logged_out` | Log in with the harness's own CLI (for Codex, `codex login`), then run again |
 | `config.invalid` | A bad value in `garuda.yaml`; the message names its path |

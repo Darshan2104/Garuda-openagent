@@ -448,7 +448,7 @@ Native steps are recovered by the same rules: intents, receipts, quarantine
 and crash proofs do not depend on the harness. The usage-limit pause is
 Claude-only, so a native step whose provider refuses for quota stops with
 `flow.step_failed`; resume it when the provider accepts calls again. See
-[The Garuda harness](../harness/index.md).
+[The native harness](../harness/index.md).
 
 ## Limits and gotchas
 

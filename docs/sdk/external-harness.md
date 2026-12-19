@@ -1,6 +1,6 @@
 # Run an external harness from Python
 
-Pass `runtime=` to run a task on Claude Code, Codex or another external harness instead of Garuda's native loop, with no provider API key: the harness uses its own login.
+Pass `runtime=` to run a task on Claude Code, Codex or another external harness instead of Garuda's native harness, with no provider API key: the harness uses its own login.
 
 Garuda launches the harness over the Agent Client Protocol (ACP), sends your
 task as one turn, records the session and returns an `AgentResult`.

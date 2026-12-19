@@ -16,7 +16,7 @@ another, let rules pick the runtime, and add a second model.
 - **Garuda installed.** See the [Quickstart](../overview/quickstart.md).
 - **For the external-harness recipes:** only the vendor CLI and its own login.
   [Install a harness](#install-a-harness) shows how.
-- **For the native-loop recipes:** a provider API key. Those are the recipes
+- **For the native harness recipes:** a provider API key. Those are the recipes
   that start from or run Garuda's own native model loop (handoff from a native
   session, context forks, the collection model, the ACP editor server,
   debugging and code-cell tools, `--mode eval`); the facts line under each
@@ -202,7 +202,7 @@ eligibility rules; this standalone example does not enroll a flow in recovery.
 - **Headless runs deny approvals.** Run in an interactive terminal to answer
   the harness's requests yourself.
 - **A mistyped or disabled runtime is refused** before anything starts.
-- **A failed start can move to the native loop.** If an installed harness
+- **A failed start can move to the native harness.** If an installed harness
   fails to **start** and the workspace is unchanged, Garuda moves the session
   once to `fallback_runtime` (native by default) and records why in the
   session. The native run then uses your model API key.
@@ -272,7 +272,7 @@ still escape pattern matching; keep credentials out of commands and evidence.
 <p class="gd-facts">Changes: session ownership only</p>
 
 **Use it when** a run was interrupted, or a harness finished and you want
-Garuda's native loop to continue.
+Garuda's native harness to continue.
 
 ```mermaid
 stateDiagram-v2
@@ -542,7 +542,7 @@ See
 
 ## Add a cheaper model for investigation
 
-<p class="gd-facts">Configured in: <code>~/.agent/settings.yaml</code> · Off by default · Native loop: needs a provider API key</p>
+<p class="gd-facts">Configured in: <code>~/.agent/settings.yaml</code> · Off by default · Native harness: needs a provider API key</p>
 
 **Use it when** the main model spends many turns reading and searching, and a
 faster model could gather evidence in parallel.
@@ -587,7 +587,7 @@ they are not prepaid maxima.
 
 ## Use Garuda from an ACP editor
 
-<p class="gd-facts">Garuda acts as the agent side of an ACP session over stdio · Native loop: needs a provider API key</p>
+<p class="gd-facts">Garuda acts as the agent side of an ACP session over stdio · Native harness: needs a provider API key</p>
 
 **Use it when** an ACP-capable editor should use Garuda's native agent.
 
@@ -622,7 +622,7 @@ turn still ends with `stopReason: cancelled`.
 
 ## Debug an agent-launched Python script
 
-<p class="gd-facts">Native loop: needs a provider API key · Workspace: local only</p>
+<p class="gd-facts">Native harness: needs a provider API key · Workspace: local only</p>
 
 **Use it when** the agent should set a breakpoint in a failing Python script
 and step through it.
@@ -695,7 +695,7 @@ workspaces refuse debugging; their ordinary tools keep their existing requiremen
 
 ## Benchmark and evaluate
 
-<p class="gd-facts">For: measuring Garuda, not day-to-day work · Native loop: needs a provider API key</p>
+<p class="gd-facts">For: measuring Garuda, not day-to-day work · Native harness: needs a provider API key</p>
 
 **Use it when** you measure how well Garuda completes a task, not for
 day-to-day work.
@@ -732,7 +732,7 @@ controlled comparisons.
 
 ## Aggregate tool results in a confined Python cell
 
-<p class="gd-facts">Native loop: needs a provider API key · Workspace: Docker, remote Docker or Linux sandbox</p>
+<p class="gd-facts">Native harness: needs a provider API key · Workspace: Docker, remote Docker or Linux sandbox</p>
 
 **Use it when** the agent should combine several tool results in a few lines
 of Python instead of one model turn per result.

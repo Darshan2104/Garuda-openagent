@@ -92,7 +92,7 @@ it makes no Docker, remote workspace, vendor adapter or live-model integration c
 | Ignored config | `garuda_yaml.load_text` refuses a misspelled role field before inference | Pass |
 | Denied reviewer command | Native tool dispatch preserves a declared denial and does not create the command's marker | Pass |
 | No-edits startup changes | `NoEditsGuard` captures before synthetic startup and detects its metadata write | Pass |
-| Partial output | Native loop executes well-formed prefix arguments despite `finish_reason=length` | Expected-fail / not yet guarded |
+| Partial output | Native harness executes well-formed prefix arguments despite `finish_reason=length` | Expected-fail / not yet guarded |
 | Stale edits | EditTool refuses an obsolete text precondition and preserves current bytes | Pass |
 | Unmatched intent | Flow recovery persists a quarantined receipt for a launch without closure | Pass |
 | Quota race | Two contenders observe waiting; the quota store admits only one dispatch claim | Pass |
@@ -155,7 +155,7 @@ This is a **deterministic fixture with scripted delays, not a latency or quality
 claim**. Scripts make two calls per child, each sleeping for the configured delay
 and reporting 120 invented tokens and zero dollars. No provider client is
 constructed; no provider calls or charges occur. The root `SpendGate` settles
-those synthetic usage reports through the normal native loop.
+those synthetic usage reports through the normal native harness.
 
 Four disjoint file rewrites and four same-file rewrites each run in fresh
 temporary repositories. N=1 integrates after each batch of one, so the next

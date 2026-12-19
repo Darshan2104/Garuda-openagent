@@ -28,7 +28,7 @@ harness, such as plan, then build, then test, and only the details change.
 
 ## Before you start
 
-Recipe steps run the native loop, so you need a provider API key. A Claude Code
+Recipe steps run the native harness, so you need a provider API key. A Claude Code
 or Codex subscription alone cannot run a recipe.
 
 ## Quick example
@@ -71,7 +71,7 @@ Each step's final message is printed under a marker:
 (the test step's final message)
 ```
 
-Recipe steps run the native loop, so this needs a provider API key.
+Recipe steps run the native harness, so this needs a provider API key.
 
 ## Example: a read-only review before every release
 

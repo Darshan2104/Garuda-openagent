@@ -65,7 +65,7 @@ garuda doctor
 - All four roles go on Claude Code when it is installed; otherwise they are
   spread over the harnesses it finds, and it says so.
 - `--model HARNESS=ID` (repeatable) fills in an exact model id for a harness.
-  For the native loop, use `garuda init --model native=YOUR_PROVIDER_MODEL`.
+  For the native harness, use `garuda init --model native=YOUR_PROVIDER_MODEL`.
 - Without a confinement image, the scout, planner and reviewer are read-only
   by a guardrail, not by Docker: `permissions: smart`, `harness_mode: default`
   and a narrow `approvals.allow` list, so every edit asks and is denied inside
@@ -419,7 +419,7 @@ needs that provider's API key; a project file may set one only after
 `garuda config trust`. `effort`, `permissions` and `agent` apply exactly as the
 matching `garuda run` flags; `harness_mode` and `approvals` do not apply, and a
 read-only native role uses Garuda's read-only tool guardrail, not Docker. See
-[The Garuda harness](../harness/index.md).
+[The native harness](../harness/index.md).
 
 ## Limits and gotchas
 

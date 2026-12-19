@@ -16,7 +16,7 @@ programs and HTTP clients.
 - **Garuda installed** and one working run. See the
   [Quickstart](../overview/quickstart.md).
 - **A provider API key** for recipes, the shell and CI examples, `garuda serve`
-  and the SDK's default runtime: they run Garuda's native loop.
+  and the SDK's default runtime: they run Garuda's native harness.
 - **Logged-in Codex or Claude Code**, with roles set up
   ([Level 5](teams.md#set-up-your-roles)), for quota recovery. Recovery of
   Codex flows needs the host Codex ACP adapter version 2.1.1.
@@ -111,14 +111,14 @@ flow artifacts, independent review or a new session/resume engine.
 
 **Use it when** another program decides what to do with the result.
 
-The shell, JSON and Actions examples run Garuda's native loop and need a
+The shell, JSON and Actions examples run Garuda's native harness and need a
 provider API key. If your `garuda.yaml` sets `defaults: {role: …}` on an
 external harness, `garuda run` uses that harness instead: `--mode eval` then
 adds none of the native completion gates (the run reports what the harness
 ended with, plus any `--check` or trusted project checks), and `--mode
 readonly` needs the harness's Docker confinement image
 (`workspace.readonly_unenforced` otherwise). Pass `--runtime native` to pin the
-native loop.
+native harness.
 
 === "Shell script"
 
@@ -318,8 +318,8 @@ Add `--trajectory run.jsonl` to also save the events to a file after the run.
 - A headless run has nobody to answer approvals, so risky actions are denied
   and recorded.
 - With `defaults: {role: …}` on an external harness, `garuda run` uses that
-  harness, not the native loop (see the start of this recipe). Pass
-  `--runtime native` to pin the native loop.
+  harness, not the native harness (see the start of this recipe). Pass
+  `--runtime native` to pin the native harness.
 - More exit codes, checks and budgets for scripts are in
   [CI and scripts](../features/ci-and-scripts.md).
 
@@ -574,7 +574,7 @@ Off macOS, `--backend launchd` is refused without saving that backend. A
 
 ## Call Garuda from Python
 
-<p class="gd-facts">Async API · Runs the same native loop as the CLI (needs a provider API key), or one external harness with <code>runtime=</code></p>
+<p class="gd-facts">Async API · Runs the same native harness as the CLI (needs a provider API key), or one external harness with <code>runtime=</code></p>
 
 **Use it when** Garuda is one part of a larger Python program.
 
@@ -656,7 +656,7 @@ A conversation keeps one session across turns. Close it when you are done.
     harness) and any `mode=` other than the default `standard` or `interactive`.
     The SDK runs the harness in the mode its default permission allows, so a
     `readonly` request is refused rather than run wider; `eval` and `rigorous`
-    gates exist only in the native loop. For a confined readonly harness run, use
+    gates exist only in the native harness. For a confined readonly harness run, use
     `garuda run --runtime <id> --mode readonly`.
     The SDK starts the harness on this host against the local workspace, so a
     `workspace_kind=` other than `"local"`, a `docker_image=` or a `docker_host=`
@@ -721,7 +721,7 @@ A conversation keeps one session across turns. Close it when you are done.
 
 - `SoftwareAgent.run` returns a result with `success`, `turns`,
   `final_message` and, when the agent has an output schema, `output`.
-- The default runtime is the native loop, as in the CLI. `runtime=` runs one
+- The default runtime is the native harness, as in the CLI. `runtime=` runs one
   turn on an external harness instead.
 - To run a whole flow (your `garuda.yaml` roles and steps) from Python, use
   `Flows`:
@@ -763,7 +763,7 @@ For workspace-policy refusals, raise `WorkspaceAccessDenied` from
 retain the permission engine's configured root.
 
 `SoftwareAgent` also accepts `model=`, `workspace_kind=` (for example
-`"docker"`) and `docker_image=` for the native loop, and `runtime=` to run one
+`"docker"`) and `docker_image=` for the native harness, and `runtime=` to run one
 turn on an
 [external harness](advanced.md#run-a-task-with-claude-code-codex-or-another-harness),
 which refuses the native-only model, agent and Docker options with
@@ -795,7 +795,7 @@ for multi-turn work there.
 <p class="gd-facts">Native runtime · Opt-in · The result stays authoritative</p>
 
 Pass `on_delta` to `SoftwareAgent.run` or `Conversation.run` to receive the
-same `LiveDelta` fragments the native loop forwards while a model call streams.
+same `LiveDelta` fragments the native harness forwards while a model call streams.
 The callable may be synchronous or async; `delta.kind` is `text`, `reasoning`,
 or `discard`.
 
@@ -838,7 +838,7 @@ launches.
 **Use it when** an editor plugin, service, or another language needs to submit
 tasks.
 
-`garuda serve` jobs run Garuda's native loop, so they need a provider API key.
+`garuda serve` jobs run Garuda's native harness, so they need a provider API key.
 Start the server with a token you choose:
 
 ```bash

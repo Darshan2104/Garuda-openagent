@@ -43,8 +43,7 @@ tools, permissions, workspace and session (`garuda run`, `garuda chat`).
 [Harness and workflows](../guides/harness-and-workflows.md), then the
 [Native harness](../harness/index.md) and [Workflows](../workflows/index.md) sections.
 
-A **harness** is the program that runs an agent. The **native harness** (also
-called the native loop) is Garuda's own. An **external harness** is another
+A **harness** is the program that runs an agent. The **native harness** is Garuda's own. An **external harness** is another
 coding agent, such as Claude Code or Codex, that Garuda launches and drives.
 
 ### Do I need an API key?

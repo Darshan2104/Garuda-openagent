@@ -10,7 +10,7 @@ Garuda can serve its native harness to other programs in two ways:
   Client Protocol (ACP) session over stdio, so an ACP-capable editor can use
   Garuda's native agent.
 
-Both run Garuda's native loop and need a provider API key. Neither runs flows
+Both run Garuda's native harness and need a provider API key. Neither runs flows
 or external harnesses. (Garuda is also an ACP *client*: that is how it drives
 Claude Code and Codex. See [Connecting harnesses over ACP](../guides/external-harnesses.md).)
 
@@ -23,7 +23,7 @@ Claude Code and Codex. See [Connecting harnesses over ACP](../guides/external-ha
 
 ## Before you start
 
-- A provider API key: both servers run the native loop.
+- A provider API key: both servers run the native harness.
 - For `garuda serve`: a long random bearer token for anything other than a
   quick local try.
 - For the ACP server: an editor that can start an ACP agent command.
@@ -189,8 +189,8 @@ server with exit code 2.
 
 ## Limits and gotchas
 
-!!! note "Native loop only"
-    Both servers run only the native loop. To serve flows, call the CLI (see
+!!! note "Native harness only"
+    Both servers run only the native harness. To serve flows, call the CLI (see
     [CI and scripts](ci-and-scripts.md)) or start them from the
     [web dashboard](../guides/web-dashboard.md).
 

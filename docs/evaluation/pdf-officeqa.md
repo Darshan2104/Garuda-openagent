@@ -1,6 +1,6 @@
 # PDF and OfficeQA evaluation
 
-Run document-reading benchmarks against Garuda's native loop through Harbor.
+Run document-reading benchmarks against Garuda's native harness through Harbor.
 
 PDF and OfficeQA targets are eval-only Harbor adapters. They exercise document reading and structured extraction in a task-provided environment.
 

@@ -822,13 +822,13 @@ roles:
 
 ## Isolate a native editing worker
 
-!!! note "Native loop, Python API only"
+!!! note "Native harness, Python API only"
     This section and the editing-worker sections after it are for Python
-    callers of Garuda's native loop, which needs a provider API key. Roles
+    callers of Garuda's native harness, which needs a provider API key. Roles
     and flows on Claude Code or Codex don't use them; skip to
     [Move runtime limits into garuda.yaml](#move-runtime-limits-into-garudayaml).
 
-**Use it when** a Python program drives the native loop and a child agent
+**Use it when** a Python program drives the native harness and a child agent
 should edit a separate copy that you check before integrating.
 
 This opt-in Python API defaults to one editing worker at a time, with bounded

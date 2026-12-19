@@ -313,7 +313,7 @@ Docs: [Troubleshooting](troubleshooting.md), [External harnesses](../guides/exte
 | `garuda runtime support --session latest --select causes,identities --preview` | Preview a smaller selection before exporting it |
 
 `garuda runtime handoff` moves a native session, so it needs a session that
-the native loop produced.
+the native harness produced.
 
 ## Interfaces and automation
 

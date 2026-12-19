@@ -81,7 +81,7 @@ The refusal list exists because an ACP harness runs its own loop, its own model 
 | `extra_tools`, `register_tool`, `load_project_tools=True` | `ToolsUnsupportedOnRuntime` | the harness never sees Garuda's in-process tools |
 | `model`, `reasoning_model`, `collection_model`, `model_binding`, a non-default `agent` | `OptionsUnsupportedOnRuntime` | the harness uses its own configured model and agent |
 | `mcp_config` | `OptionsUnsupportedOnRuntime` | Garuda does not forward MCP servers to a harness |
-| `mode` other than `standard` or `interactive` | `OptionsUnsupportedOnRuntime` | `eval` and `rigorous` gates exist only in the native loop; `readonly` would run wider than asked |
+| `mode` other than `standard` or `interactive` | `OptionsUnsupportedOnRuntime` | `eval` and `rigorous` gates exist only in the native harness; `readonly` would run wider than asked |
 | `workspace_kind`, `docker_image`, `docker_host` | `OptionsUnsupportedOnRuntime` | the SDK runs the harness on this host in the local workspace |
 | `resume`, `resume_all_projects`, `events` on `SoftwareAgent.run` | `OptionsUnsupportedOnRuntime` | each ACP run is a fresh harness session |
 

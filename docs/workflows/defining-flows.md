@@ -229,7 +229,7 @@ the reviewed step.
   files.
 - Its requests to change files or run changing commands are refused. On an
   external harness it runs in [Docker confinement](roles.md#read-only-roles-run-in-docker);
-  on the native loop, with read-only permissions.
+  on the native harness, with read-only permissions.
 - Afterwards Garuda compares the workspace with a manifest taken before (every
   file, ignored ones included, and the repository's refs, `HEAD`, hooks, config
   and index). If anything differs, the flow stops with `flow.no_edits_changed`,
@@ -1115,7 +1115,7 @@ native step can be held back by the native completion checker, which asks for
 evidence a read-only step cannot produce; the workaround is in
 [Level 5](../use-cases/teams.md#run-a-plan-build-review-flow). Native steps get
 no repair turn and cannot be `long_run`. See
-[The Garuda harness](../harness/index.md).
+[The native harness](../harness/index.md).
 
 ## Design advice
 

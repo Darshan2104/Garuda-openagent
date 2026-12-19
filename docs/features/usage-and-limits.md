@@ -144,7 +144,7 @@ the cost a provider bills on a streamed call, which is how `garuda run` and
     the cap is reached can overshoot it. For a model whose cost is not
     reported, set `--max-run-tokens` as well.
 
-!!! note "Native loop only"
+!!! note "Native harness only"
     Both flags are refused on an external harness
     (`run.acp_limit_unenforceable`). A Claude Code or Codex run is bounded by
     `--deadline-sec` and by a flow step's `limits` instead; see

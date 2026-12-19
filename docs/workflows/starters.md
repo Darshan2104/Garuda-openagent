@@ -682,7 +682,7 @@ steps (`research`, `split-build-review`), and a `long_run` step on a native role
 Starters use whatever roles you configured, so a role with `harness: native`
 works in any of them. For native-only roles, choose the model during set-up
 with `garuda init --model native=YOUR_PROVIDER_MODEL`; no example model is
-hard-coded. See [The Garuda harness](../harness/index.md).
+hard-coded. See [The native harness](../harness/index.md).
 
 ## Limits and gotchas
 

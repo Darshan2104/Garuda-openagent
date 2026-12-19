@@ -181,7 +181,7 @@ before they run.
   disagrees with `capacity`, or a CLI flag that contradicts the selected role),
   `config.unsupported_version`, `config.project_widening` (a project tried to
   add or raise something only you may set) and `config.project_untrusted`.
-- **Native loop.** Keys marked *Native loop only* matter only when a role runs
+- **Native harness.** Keys marked *Native harness only* matter only when a role runs
   on Garuda's own model loop (`harness: native`), which needs a provider API
   key. Keys marked *ACP only* apply only to external harnesses.
 
@@ -265,7 +265,7 @@ the project defines may not set `fallback`, `consult` or a non-empty
 |---|---|---|---|---|
 | `roles` | mapping | none | role name to role | The roles runs and flow steps can use. |
 | `roles.<name>` | mapping | none | the keys below | One role; a project role of the same name replaces yours, narrowed as above. |
-| `roles.<name>.harness` | name | required | `native`, a built-in ACP harness id, or a `runtimes:` id or alias from `settings.yaml` | The runtime the role runs on. `native` is Garuda's own model loop (*Native loop only*: needs a provider API key or a local model alias with `api_base`). An unknown or disabled harness refuses when the role is used. |
+| `roles.<name>.harness` | name | required | `native`, a built-in ACP harness id, or a `runtimes:` id or alias from `settings.yaml` | The runtime the role runs on. `native` is Garuda's own model loop (*Native harness only*: needs a provider API key or a local model alias with `api_base`). An unknown or disabled harness refuses when the role is used. |
 | `roles.<name>.model_id` | string | the harness's own default (for `native`, your configured model) | an exact model id, used as written | On `native`, a provider model string or a `settings.yaml` model alias, which a project file may set only once trusted; a string equal to an alias's `model` uses that alias's `api_base` ([local models](../harness/models.md#use-a-local-model)). On an ACP harness it is set with `session/set_config_option` on a proven adapter version, and the agent must offer the exact id. Must be in `harnesses.<id>.allowed_models` when that is set. |
 | `roles.<name>.effort` | string | the harness's or model's default | `minimal`, `low`, `medium`, `high` | Reasoning effort. Native runs use it as `--reasoning-effort`; ACP runs set it only on a proven adapter version. |
 | `roles.<name>.permissions` | string | unset (the run's own mode; an ACP run with no role setting may do at most `smart`) | `readonly`, `smart`, `auto`, `yolo` (most to least restrictive) | The role's permission ceiling; the stricter of it and the run's own mode applies. Layers intersect. `readonly` on an ACP harness needs `confinement`. |
@@ -277,7 +277,7 @@ the project defines may not set `fallback`, `consult` or a non-empty
 | `roles.<name>.fallback` | list of mappings | none | entries with `harness` and `model_id` | Harnesses to try, in order, before the run starts, when the role's own harness is missing, logged out, out of quota or no longer offers the model. User-only: a project may only remove entries, keeping the order. An entry keeps the role's effort, permissions, write policy and agent. |
 | `roles.<name>.fallback[].harness` | name | required | a harness id, as for `harness` | The fallback entry's harness. |
 | `roles.<name>.fallback[].model_id` | string | the harness's own default | an exact model id | The fallback entry's model; must be in that harness's `allowed_models` when set. |
-| `roles.<name>.consult` | list of names | none | other role names, no duplicates | *Native loop only* in practice: the roles this role may ask one question each through the `consult` tool. External askers are not offered the tool today (`consult.transport_unsupported`), and flow steps attach no consult host. A role cannot consult itself, and every name must be a role. User-only: a project may keep a subset. |
+| `roles.<name>.consult` | list of names | none | other role names, no duplicates | *Native harness only* in practice: the roles this role may ask one question each through the `consult` tool. External askers are not offered the tool today (`consult.transport_unsupported`), and flow steps attach no consult host. A role cannot consult itself, and every name must be a role. User-only: a project may keep a subset. |
 | `roles.<name>.approvals` | mapping | none | `allow` | *ACP only.* Approval settings for unattended flow steps of this role. |
 | `roles.<name>.approvals.allow` | list of strings | required when `approvals` is set | at most 32 distinct shell-glob patterns, each at most 200 characters, starting with a literal program name, with no semicolon, ampersand, pipe, backtick, dollar sign, `>`, `<`, parenthesis, backslash or line break | Shell commands an editing flow step of this role may run without a person. `[]` allows nothing. User-only: a project may repeat a subset of your patterns or `[]`. Never used by no-edits or read-only steps, parallel groups or `garuda run`. |
 
@@ -555,7 +555,7 @@ See [Check time limits](../workflows/checked-flows.md#check-time-limits).
 Limits for consults (one role asking another a question mid-task). At every
 layer the smaller value wins: a project value can only lower yours (or the
 default below when you set none), and a higher one is ignored rather than
-refused. The whole section is *Native loop
+refused. The whole section is *Native harness
 only* in practice, since only native askers are offered the `consult` tool
 today.
 
@@ -567,8 +567,8 @@ today.
 | `consults.max_question_chars` | integer | 4000 | 1 to 100000 | Longest question accepted. |
 | `consults.max_brief_tokens` | integer | 2048 | 1 to 32768 | Longest brief sent with the question, counted as 4 characters per token. |
 | `consults.max_answer_chars` | integer | 8000 | 1 to 100000 | Longest answer returned; a longer one is cut to this length. |
-| `consults.max_turns` | integer | 4 | 1 to 50 | *Native loop only.* Turns a native consulted role may take. |
-| `consults.max_output_tokens` | integer | 2048 | 1 to 32768 | *Native loop only.* Output tokens per model call of a native consulted role. |
+| `consults.max_turns` | integer | 4 | 1 to 50 | *Native harness only.* Turns a native consulted role may take. |
+| `consults.max_output_tokens` | integer | 2048 | 1 to 32768 | *Native harness only.* Output tokens per model call of a native consulted role. |
 
 ```yaml
 version: 1

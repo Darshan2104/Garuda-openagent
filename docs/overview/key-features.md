@@ -35,7 +35,7 @@ One agent on one task. Section: [Native harness](../harness/index.md).
 
     ---
 
-    Garuda's own agent loop (the native loop), on any LiteLLM provider with
+    Garuda's own agent loop (the native harness), on any LiteLLM provider with
     an API key, or on a local OpenAI-compatible model server with no key.
 
     [:octicons-arrow-right-24: Models and providers](../harness/models.md) ·

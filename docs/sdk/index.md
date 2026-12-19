@@ -268,4 +268,4 @@ methods are `async`; call them from `asyncio.run(...)` or your own event loop.
 
 </div>
 
-Also: [The Garuda harness](../harness/index.md), [Multi-agent workflows](../workflows/index.md), [CLI reference](../reference/cli.md).
+Also: [The native harness](../harness/index.md), [Multi-agent workflows](../workflows/index.md), [CLI reference](../reference/cli.md).

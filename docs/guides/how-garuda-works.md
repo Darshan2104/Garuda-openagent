@@ -301,7 +301,7 @@ Lease
 MCP
 :   Model Context Protocol. Lets Garuda use tools from external MCP servers.
 
-Native harness (native loop)
+Native harness
 :   Garuda's own model-and-tool loop, which calls a model provider's API
     directly. It needs a provider API key or a local model.
 

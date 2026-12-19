@@ -156,7 +156,7 @@ garuda run --mode eval -t "Fix the date parsing bug in src/dates.py and show it 
 ## In a workflow
 
 A native role's `permissions` sets the permission mode, and a role can name an
-agent with `agent:`. The run-mode checks (`eval`, `rigorous`) are native-loop
+agent with `agent:`. The run-mode checks (`eval`, `rigorous`) are native harness
 features: on an external runtime `garuda run --mode eval` refuses with
 `run.options_unsupported`. See [Workflows](../workflows/index.md).
 

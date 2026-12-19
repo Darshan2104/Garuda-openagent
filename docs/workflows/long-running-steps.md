@@ -296,7 +296,7 @@ boundary. The silence limits, `long_run` and the repair turn are for ACP
 steps only: a flow-level `long_run` skips native steps, and a step-level one
 refuses at start with `flow.long_run_unsupported`. A native step already runs
 its own multi-turn loop within one attempt; see
-[The Garuda harness](../harness/index.md).
+[The native harness](../harness/index.md).
 
 ## Limits and gotchas
 

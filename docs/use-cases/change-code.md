@@ -571,7 +571,7 @@ garuda run --max-run-tokens 400000 --max-run-cost-usd 2 -t "Refactor the cache m
   an oversized prompt) does not count as unpriced. A streamed call (the live
   terminal output) keeps the cost the provider reported, so a dollar cap also
   works while text streams.
-- Both caps bound Garuda's native loop only. An ACP runtime makes its own model
+- Both caps bound Garuda's native harness only. An ACP runtime makes its own model
   calls, so `garuda run` refuses either flag there and capped native runs refuse
   ACP consult targets with `consult.spend_unsupported`; a
   token cap below 1 or a cost that is not a finite amount above 0 is refused too.
@@ -682,7 +682,7 @@ There is no command to run: the guard is on by default.
 
 **What happens**
 
-The native loop counts failures per call across the whole session, not only in
+The native harness counts failures per call across the whole session, not only in
 a row, so a failing call interleaved with working ones is still caught. A call
 is identified by the tool name plus its exact arguments, together with the
 result it failed with: its exit code and output. The one exception is a
@@ -1057,7 +1057,7 @@ ordinary response behavior.
 
 ### Show model output live from your own driver
 
-Code that calls the native loop directly can pass a delta consumer. Each model
+Code that calls the native harness directly can pass a delta consumer. Each model
 call then streams, while tools, permissions, the completion gate and accounting
 still act on the complete response:
 
@@ -1130,7 +1130,7 @@ are reported.
     repeated snapshots are counted once. Raised errors retain their original type
     and carry the same usage attributes, including when fallback fails.
 
-    Native loop and auxiliary failures each produce one `model_call_failed` event
+    Native harness and auxiliary failures each produce one `model_call_failed` event
     with `outcome: failed`, never a `model_response`, so transcripts and exports show
     no empty reply. Its `usage_unknown` list names fields missing from any attempt.
     The session metrics and usage ledger count known subtotals once and expose unknown

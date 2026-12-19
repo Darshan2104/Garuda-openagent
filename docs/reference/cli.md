@@ -61,7 +61,7 @@ when a public command or flag is missing from this page.
 `garuda --version` prints the installed version, plus the git commit when Garuda
 runs from a checkout.
 
-!!! note "Native loop or external harness"
+!!! note "Native harness or external harness"
 
     Commands that run Garuda's own model loop (`garuda run` without a role or
     `--runtime`, `garuda chat`, `garuda serve`, `garuda recipe run`,
@@ -95,7 +95,7 @@ name.
 ### `garuda run`
 
 Run one headless task. Without `--role` or `--runtime` the task runs on the
-native loop (API key needed). With `--role NAME` it runs as that `garuda.yaml`
+native harness (API key needed). With `--role NAME` it runs as that `garuda.yaml`
 role (its harness, exact model, effort and permission ceiling); with
 `--runtime ID` on a trusted runtime such as `claude` or `codex`.
 
@@ -122,12 +122,12 @@ garuda run --resume retry-fix --as codex -t "Review what the last session change
     | `--allow-cross-project-context` | Grant `--with-id` sessions from other projects without asking (headless) |
     | `--role NAME` | Run as a `garuda.yaml` role: its harness, exact model, effort and permissions |
     | `--harness-mode MODE` | Run the selected external role in this mode of its harness for this run (Claude Code `acceptEdits`, Codex `read-only`, …); it must fit the role's permissions (`role.mode_exceeds_permissions`) and needs a role (`role.mode_needs_role`) |
-    | `--model MODEL` | Reasoning model, `provider/model` (alias of `--reasoning-model`; explicit beats environment and bindings). Native loop |
-    | `--reasoning-model MODEL` | The reasoning model: owns the controller loop and all mutations. Native loop |
-    | `--collection-model MODEL` | Optional collection model for bounded read-only investigation jobs (needs collection enabled in trusted settings). Native loop |
+    | `--model MODEL` | Reasoning model, `provider/model` (alias of `--reasoning-model`; explicit beats environment and bindings). Native harness |
+    | `--reasoning-model MODEL` | The reasoning model: owns the controller loop and all mutations. Native harness |
+    | `--collection-model MODEL` | Optional collection model for bounded read-only investigation jobs (needs collection enabled in trusted settings). Native harness |
     | `--no-collection` | Turn the collection role off for this run |
-    | `--reasoning-effort LEVEL` | `minimal`, `low`, `medium` or `high` extended thinking (cross-provider). Native loop |
-    | `--thinking-budget TOKENS` | Anthropic extended-thinking budget in tokens (enables thinking). Native loop |
+    | `--reasoning-effort LEVEL` | `minimal`, `low`, `medium` or `high` extended thinking (cross-provider). Native harness |
+    | `--thinking-budget TOKENS` | Anthropic extended-thinking budget in tokens (enables thinking). Native harness |
 
 === "Workspace"
 
@@ -135,7 +135,7 @@ garuda run --resume retry-fix --as codex -t "Review what the last session change
     |---|---|
     | `--workspace DIR` | Workspace root (default: current directory). A missing path refuses with `workspace.missing`, a file with `workspace.not_directory` (exit 2) |
     | `--isolation MODE` | `shared` (default, unless garuda.yaml `sessions.isolation` sets another): edit the workspace; `worktree`: a linked Git worktree on branch `garuda/<session>` (merge it with `garuda sessions merge`); `auto`: a worktree only while another session edits. Uncommitted source changes are not carried over. Not confinement |
-    | `--workspace-kind KIND` | `local` (default), `sandbox`, `tmux`, `docker`, `remote` or `container`. ACP roles require `local`; the other kinds are for the native loop |
+    | `--workspace-kind KIND` | `local` (default), `sandbox`, `tmux`, `docker`, `remote` or `container`. ACP roles require `local`; the other kinds are for the native harness |
     | `--container NAME_OR_ID` | With `--workspace-kind container` (required there, refused otherwise): the running container every native tool acts in. Garuda never creates, stops or removes it ([use case](../use-cases/change-code.md#work-inside-a-container-that-is-already-running)) |
     | `--container-workdir PATH` | Absolute working directory inside `--container` (default: the image's `WORKDIR`, else `/`) |
     | `--docker-image IMAGE` | Container image for `docker` and `remote` (default `ubuntu:22.04`) |
@@ -154,7 +154,7 @@ garuda run --resume retry-fix --as codex -t "Review what the last session change
     | `--agent-file PATH` | Run a definition file instead of a named agent; selects a source and grants no trust (a file inside the workspace is project content) |
     | `--agents-dir DIR` | Profiles directory to use instead of `.agent/agents` and `.garuda/agents` (built-ins still apply) |
     | `--runtime ID` | A trusted runtime id or project alias. Naming one, including `native`, pins it; omitted, routing rules may choose (native is the default) |
-    | `--mode MODE` | Run posture: `interactive` (default), `readonly`, `eval` or `rigorous` (`standard` = `interactive`). The completion gates are native-loop features: `eval` and `rigorous` on an ACP runtime refuse with `run.options_unsupported` |
+    | `--mode MODE` | Run posture: `interactive` (default), `readonly`, `eval` or `rigorous` (`standard` = `interactive`). The completion gates are native harness features: `eval` and `rigorous` on an ACP runtime refuse with `run.options_unsupported` |
     | `--permission-mode MODE` | `smart`, `readonly`, `auto` or `yolo`; overrides the mode and profile. With a role, it can only lower the role's `permissions` |
     | `--no-edits` | Run with read-only permissions and compare the workspace afterwards; if it changed, output is withheld (exit 3). ACP runs require Docker confinement (`workspace.readonly_unenforced` otherwise) |
     | `--check COMMAND` | An acceptance check to run after the session (repeatable); its result is the session's verification |
@@ -165,7 +165,7 @@ garuda run --resume retry-fix --as codex -t "Review what the last session change
 
     | Flag | Use |
     |---|---|
-    | `--max-turns N` | Agent turn limit. Native loop; refused on an ACP runtime (`run.acp_limit_unenforceable`) |
+    | `--max-turns N` | Agent turn limit. Native harness; refused on an ACP runtime (`run.acp_limit_unenforceable`) |
     | `--deadline-sec N` | Wall-clock budget. Native: the agent paces itself and reserves turns to finish. ACP: the turn is cancelled when it runs out and the session fails with `run.deadline_exceeded` |
     | `--max-run-tokens N` | Token budget (N ≥ 1) shared by the whole native run tree; calls reserve before sending. Refused on an ACP runtime |
     | `--max-run-cost-usd X` | Stop admitting model calls once reported spend reaches X (finite, > 0); unreported cost stops admission unless `--max-run-tokens` is set. Refused on an ACP runtime |
@@ -179,7 +179,7 @@ garuda run --resume retry-fix --as codex -t "Review what the last session change
 
     | Flag | Use |
     |---|---|
-    | `--persistent-shell` | Keep one shell alive across `bash` calls (local workspace, native loop) |
+    | `--persistent-shell` | Keep one shell alive across `bash` calls (local workspace, native harness) |
     | `--no-post-edit-diagnostics` | Skip the syntax check after `edit`/`write_file` |
     | `--no-post-edit-lint` | Skip the fast Python (ruff) lint after file edits |
     | `--no-bootstrap` | Skip the session-start environment probe |
@@ -229,7 +229,7 @@ Exit: `0` when you end the session.
 
 ### `garuda recipe run`
 
-Run a multi-step YAML recipe on the native loop (API key needed). An invalid
+Run a multi-step YAML recipe on the native harness (API key needed). An invalid
 recipe, step agent or parameter refuses before any step runs with a typed
 `recipe.*` error (exit 2). See
 [Run a multi-step recipe](../use-cases/automate.md#run-a-multi-step-recipe).
@@ -1205,7 +1205,7 @@ garuda web --allow-workspace . --max-permission smart --no-browser
 
 ### `garuda serve`
 
-Run the authenticated JSON-RPC job service on the native loop (API key
+Run the authenticated JSON-RPC job service on the native harness (API key
 needed). Methods are listed in
 [Call Garuda over HTTP](../use-cases/automate.md#call-garuda-over-http).
 

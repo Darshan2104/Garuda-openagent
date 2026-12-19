@@ -49,7 +49,7 @@ that were not run as failures, the rate over the full set is 28 of 66
 ## Run it yourself (native loop)
 
 The adapter in this repository, `garuda.eval.harbor_adapter:GarudaHarborAgent`,
-runs Garuda's **native loop** with a provider API key, not a flow:
+runs Garuda's **native harness** with a provider API key, not a flow:
 
 ```bash
 pip install -e ".[eval]"
