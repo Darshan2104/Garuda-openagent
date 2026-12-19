@@ -1,19 +1,38 @@
 # How Garuda works
 
+The one-page mental model: who does the work, what the agent may do, where commands run, when work counts as done, and what gets recorded.
+
 Garuda is the **runtime around a coding agent**. You give it a task. It decides
 who does the work, where commands run, what the agent may do, when the work
-counts as done, and it records everything in a session. This page is the
-one-page mental model for anyone starting out: read it before the task guides,
-or come back to it when a term in another page is unclear.
+counts as done, and it records everything in a session. Read this page before
+the task guides, or come back to it when a term in another page is unclear.
+
+## Quick example
+
+One command, and the five decisions Garuda makes for it. Use this shape when
+one agent should fix something and your tests should have the last word.
+
+```bash
+garuda run -t "Fix the failing test in tests/test_parser.py" --check "python -m pytest -q"
+```
+
+| Step | What Garuda decides for this command |
+|---|---|
+| 1 · Runtime | No `--runtime` or `--role` is given, so the task goes to your `defaults.role` if you set one, else to the native harness (the rows below assume that) |
+| 2 · Profile and permissions | The `build` profile, which may edit files; every tool call is screened by the permission mode |
+| 3 · Workspace | The current directory, with commands run on your machine (`local`) |
+| 4 · Completion | The `interactive` run mode's checks decide when the agent may stop |
+| 5 · Session | The run is saved; then `python -m pytest -q` runs and sets the session's verification to `passed` or `failed` |
 
 ## Two parts: the harness and workflows
 
 Garuda has two parts that you can use alone or together:
 
-- The **harness** runs one agent on one task: the model, its tools, what it
-  may do, where its commands run, when its work counts as done, and the
-  session that records it. `garuda run` and `garuda chat` use it. See the
-  [Harness](../harness/index.md) section.
+- The **harness** (the native harness: Garuda's own agent) runs one agent on
+  one task: the model, its tools, what it may do, where its commands run,
+  when its work counts as done, and the session that records it. `garuda run`
+  and `garuda chat` use it. See the [Native harness](../harness/index.md)
+  section.
 - **Workflows** name roles in `garuda.yaml` (a harness such as Claude Code,
   Codex or the native harness, plus an exact model) and chain them into flows:
   plan, build, review, with checks and recovery. `garuda flow run` uses them.
@@ -25,10 +44,10 @@ Click a step to jump to its explanation.
 
 ```mermaid
 flowchart LR
-  task(["Your task"]) --> runtime{"1 · Runtime"}
-  runtime --> perm["2 · Profile and permissions<br/>screen each action"]
-  perm --> work["3 · Workspace<br/>runs the action"]
-  work --> checks{"4 · Completion<br/>checks"}
+  task(["Your task"]) --> runtime{"1 · Runtime<br/>who does the work"}
+  runtime -- "each action" --> perm["2 · Profile and permissions<br/>screen each action"]
+  perm -- "allowed" --> work["3 · Workspace<br/>runs the action"]
+  work -- "agent says done" --> checks{"4 · Completion<br/>checks"}
   checks -- "not yet" --> perm
   checks -- accepted --> session[("5 · Session<br/>record")]
   click runtime "#1-runtime-who-does-the-work"
@@ -47,7 +66,7 @@ itself; only a check you add verifies it.
 | | Native (default) | External harness (ACP) |
 |---|---|---|
 | Who drives | Garuda's own model-and-tool loop | Claude Code, Codex, Cursor, OpenCode, Pi, Goose, or oh-my-pi |
-| Credentials | An API key for your model provider | Your own login to the vendor's CLI |
+| Credentials | An API key for your model provider, or a local model | Your own login to the vendor's CLI |
 | Permission rules | Enforced by Garuda on every tool call | The harness acts with its own authority |
 | "Done" means | Garuda's completion checks accepted the result | The harness ended its turn. Garuda does **not** verify it unless you add a check |
 | Recorded | Messages, events, baseline, workspace delta, metrics | Normalized events, baseline, and workspace delta |
@@ -202,6 +221,22 @@ see [Level 4](../use-cases/parallel.md).
 
 ## 6. Roles and flows: several agents on one task
 
+--8<-- "docs/_snippets/flow-stepper.md"
+
+```mermaid
+flowchart LR
+  task(["Your task"]) --> plan["plan<br/>planner"]
+  plan -- "plan" --> build["build<br/>coder"]
+  build -- "patch" --> review["review<br/>reviewer"]
+  review -- "changes requested" --> build
+  review -- "approved" --> checks{"Your checks"}
+  checks -- "pass" --> done(["Verified"])
+  click plan "../../workflows/roles/" "Roles"
+  click build "../../workflows/defining-flows/" "Defining a flow"
+  click review "../../workflows/defining-flows/#review-loops" "Review loops"
+  click checks "../../workflows/checked-flows/" "Checked flows"
+```
+
 Once you use more than one model or harness, name **roles** in
 `~/.agent/garuda.yaml`: which harness and exact model a `planner`, `coder` or
 `reviewer` uses, with what permissions. A **flow** runs roles in order on one
@@ -266,9 +301,9 @@ Lease
 MCP
 :   Model Context Protocol. Lets Garuda use tools from external MCP servers.
 
-Native loop
+Native harness (native loop)
 :   Garuda's own model-and-tool loop, which calls a model provider's API
-    directly and needs a provider API key.
+    directly. It needs a provider API key or a local model.
 
 Profile
 :   The tools, permission rules and system prompt a native run uses, chosen
@@ -296,10 +331,43 @@ Worktree session
 
 ## Next steps
 
-- [Install and first run](getting-started.md): put the model into practice.
-- [Your first flow](../workflows/first-flow.md): roles and a plan → build → review flow.
-- [Harness](../harness/index.md): every part of a single run, page by page.
-- [Workflows](../workflows/index.md): roles, flows, checks and recovery.
-- [Permissions](../harness/permissions.md) and
-  [Workspaces and sandboxes](../harness/workspaces.md): what each permission
-  mode and workspace kind does and does not protect.
+<div class="grid cards" markdown>
+
+-   :material-download: **Install and first run**
+
+    ---
+
+    Put the model into practice: install, connect a model, run a task.
+
+    [:octicons-arrow-right-24: Install](getting-started.md)
+
+-   :material-account-group: **Your first flow**
+
+    ---
+
+    Roles and a plan → build → review flow, line by line.
+
+    [:octicons-arrow-right-24: Your first flow](../workflows/first-flow.md)
+
+-   :material-robot: **Native harness**
+
+    ---
+
+    Every part of a single run, page by page.
+
+    [:octicons-arrow-right-24: Native harness](../harness/index.md)
+
+-   :material-shield-check: **Permissions and workspaces**
+
+    ---
+
+    What each permission mode and workspace kind does and does not protect.
+
+    [:octicons-arrow-right-24: Permissions](../harness/permissions.md) ·
+    [Workspaces and sandboxes](../harness/workspaces.md)
+
+</div>
+
+More: [Workflows](../workflows/index.md) covers roles, flows, checks and
+recovery, and [Harness and workflows together](harness-and-workflows.md)
+shows how the two parts combine.
