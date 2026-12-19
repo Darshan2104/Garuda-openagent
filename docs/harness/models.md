@@ -203,7 +203,7 @@ from Starters or Flows. No request is sent.
 
 - A provider outside Garuda's key table (for example Bedrock or Vertex, which
   use cloud credentials) is not checked.
-- A subscription login is never a native-loop credential: models on LiteLLM's
+- A subscription login is never a native harness credential: models on LiteLLM's
   `chatgpt/` and `github_copilot/` providers are refused.
 
 ### Thinking and output settings for one run

@@ -14,7 +14,7 @@ Find what you have in the first column. Every path starts after
 | A model provider API key (OpenRouter, Anthropic, OpenAI and others) | Native harness | `garuda run --mode readonly -t "Explain how this project is organized"` | [Native harness](../harness/index.md) |
 | A local model server, and no account | Native harness with a local model | `garuda run --model local -t "Explain how this project is organized"` | [Use a local model](../harness/models.md#use-a-local-model) |
 | A Claude Code subscription | A role on the `claude` harness | `garuda run --role coder -t "Fix the failing date parser test"` | [Use your subscriptions](../workflows/subscriptions.md) |
-| A Codex (ChatGPT) subscription | A role on the `codex` harness | `garuda run --role coder -t "Fix the failing date parser test"` | [Connecting harnesses over ACP](../guides/external-harnesses.md) |
+| A Codex (ChatGPT) subscription | A role on the `codex` harness | `garuda run --role coder -t "Fix the failing date parser test"` | [Use your subscriptions](../workflows/subscriptions.md) |
 | Two or more subscriptions | A workflow: one harness per role | `garuda flow run plan-build-review -t "Add a /health endpoint, with a test"` | [Your first flow](../workflows/first-flow.md) |
 | An API key or local model, and a subscription | Garuda's own agent as one role in a team | `garuda run --role scout -t "Where is the retry logic?"` | [Harness and workflows together](../guides/harness-and-workflows.md) |
 
@@ -183,16 +183,26 @@ garuda flow run plan-build-review -t "Add a /health endpoint, with a test"
 reviewer on Claude Code and the coder on Codex, so the review is independent.
 Run a flow in a Git checkout with at least one commit.
 
-To write the roles and the flow yourself, start from this file:
+To write the roles and the flow yourself, start from this file. It is
+smaller than what `garuda init` writes: three roles and no `scout`, the
+reviewer on `opus` instead of `sonnet`, and one flow of its own named
+`build-and-review` with one review round (`max_rounds: 1`) instead of the
+packaged `plan-build-review` with two. Run it with
+`garuda flow run build-and-review -t "…"`.
 
 ```yaml title="~/.agent/garuda.yaml"
 version: 1
 roles:
   planner:  {harness: claude, model_id: sonnet, permissions: smart, harness_mode: default}
-  coder:    {harness: codex, model_id: gpt-6.2-sol, permissions: auto}
+  coder:
+    harness: codex
+    model_id: gpt-6.2-sol
+    permissions: auto
+    approvals: {allow: ["python -m pytest*"]}   # tests the coder may run
   reviewer: {harness: claude, model_id: opus, permissions: smart, harness_mode: default}
 flows:
   build-and-review:
+    limits: {silence_min: 30}   # stop a step whose harness is silent for 30 minutes
     steps:
       - {id: plan, role: planner, outputs: [plan]}
       - id: build
@@ -202,6 +212,9 @@ flows:
         review: {by: reviewer, max_rounds: 1}
       - {id: review, role: reviewer, inputs: [plan, patch], outputs: [review]}
 ```
+
+`garuda config check` prints one `[advice]` line about the review step for
+this file (`advice.edit_unchecked`). Advice never blocks a run.
 
 ??? question "Which other coding agents can be a harness?"
     Garuda ships seven external harnesses. Use the id in a role's `harness:`

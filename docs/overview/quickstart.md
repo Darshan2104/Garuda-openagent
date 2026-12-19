@@ -6,11 +6,13 @@ Install Garuda and run your first task in about five minutes, on Garuda's own ag
     Python 3.12+, Git, and macOS or Linux (on Windows, use WSL 2). Plus one of:
     a model provider API key, a local OpenAI-compatible model server, or a
     Claude Code or Codex login (these need Node.js 22+).
+    For the test check, pytest in the Python you use for the project, so that
+    `python -m pytest -q` works there.
     Model calls use your subscription quota or cost money.
 
 ## 1. Install Garuda
 
-=== "uv"
+=== "uv tool"
 
     ```bash
     uv tool install git+https://github.com/Darshan2104/Garuda-openagent
@@ -105,8 +107,15 @@ matches what you have. Not sure? [Choose your path](choose-your-path.md).
 
     </div>
 
-    Ready to let it change code? Drop `--mode readonly` and add a check:
-    `garuda run -t "Fix the failing test" --check "python -m pytest -q"`.
+    Ready to let it change code? Stay in the practice repository, drop
+    `--mode readonly` and add your tests as a check:
+
+    ```bash
+    garuda run -t "Add observable disconnected/reconnecting/connected status to RetryClient, with tests" --check "python -m pytest -q"
+    ```
+
+    Garuda runs the check after the agent finishes and prints
+    `[garuda] verification: passed (user-request)` only when the tests pass.
 
 === "Workflows on your subscriptions"
 
@@ -149,10 +158,15 @@ matches what you have. Not sure? [Choose your path](choose-your-path.md).
         ```
 
         ```text title="What you should see"
+        [garuda] proposed /home/you/.agent/garuda.yaml:
+          harnesses found: claude, codex
+          flows: plan-build-review
+          role scout: claude, model sonnet
           role planner: claude, model sonnet
           role coder: codex, model gpt-6.2-sol
           role reviewer: claude, model sonnet
           independent review: reviewer runs as claude · sonnet; coder as codex · gpt-6.2-sol
+          ...
         ```
 
         With only Claude Code, give two models, and the reviewer gets the
@@ -161,6 +175,14 @@ matches what you have. Not sure? [Choose your path](choose-your-path.md).
         ```bash
         garuda init --flows plan-build-review --model claude=haiku --model claude=sonnet --yes
         ```
+
+        !!! note "Only Codex?"
+            Both commands above need Claude Code. Without it, `garuda init`
+            stops with `init.model_unused`, and a Codex-only `garuda init`
+            proposes read-only roles that need a Docker image. Save the
+            hand-written file from the Codex tab of
+            [Your first flow](../workflows/first-flow.md) instead,
+            then go on with step 3.
 
         `garuda init` writes `~/.agent/garuda.yaml`: the roles, the packaged
         flows that use them, and `coder` as the default role. Run it without
@@ -205,7 +227,7 @@ matches what you have. Not sure? [Choose your path](choose-your-path.md).
     </div>
 
     !!! note "Verify with your tests"
-        Add `--check "uvx pytest -q"` to `garuda flow run` and the flow ends
+        Add `--check "python -m pytest -q"` to `garuda flow run` and the flow ends
         with `verification: passed` only when the tests pass. `--check` on a
         flow needs Linux. On macOS, leave it out and run your tests yourself
         after the flow.
