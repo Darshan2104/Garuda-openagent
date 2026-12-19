@@ -1884,6 +1884,23 @@ class FlowRunner:
             return "`garuda flow resume`"
         return "the dashboard's Resume (`POST /api/scenarios/resume`)"
 
+    async def _refused_turn(self, outcome: StepResult, plan) -> bool:
+        """Whether a flow ACP step's last harness turn ended ``refusal`` (#1216).
+
+        An owned worker reports the stop reason only for a failed step, so a
+        ``None`` falls back to the step session's own event trail; unreadable is no.
+        """
+        if self.launch_kind != "flow" or plan is None or plan.kind != "acp":
+            return False
+        reason = outcome.stop_reason
+        if reason is None:
+            try:
+                trail = await _settled_sync(measure.activity, self.store, outcome.session_id)
+            except Exception:
+                return False
+            reason = trail.get("stop_reason")
+        return reason == "refusal"
+
     def _infra_waits_here(self) -> bool:
         """Whether a process waits out this run's ``flow.infra_wait`` stop and continues it:
         the service says so (``infra_waiter``: ``garuda flow run``/``resume`` and the SDK
@@ -4555,6 +4572,13 @@ class FlowRunner:
                     stop = FlowStopped(exc.code, str(exc), step=step["id"])
                     break
                 receipt["outputs"].append(ref.to_dict())
+        if stop is None and await self._refused_turn(outcome, plan):
+            # A refused reply is never the step's work, even with its blocks (#1216).
+            stop = FlowStopped(REFUSED_STOP,
+                               f"step {step['id']}: the model refused the task; a refusal is "
+                               f"never continued. {self._resume_hint()} runs the step again",
+                               step=step["id"])
+            receipt["outputs"] = []
         receipt["status"] = "done" if stop is None else "stopped"
         if stop is not None:
             receipt["stop"] = _stop_record(stop, **({"refused": True} if stop.settled_refusal else {}))
