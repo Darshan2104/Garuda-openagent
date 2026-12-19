@@ -1,42 +1,5 @@
-/* Garuda documentation styles: landing hero, level badges, command builder.
+/* Garuda documentation styles: level badges and the command builder (the look of the site is in theme.css).
    Colors come from Material's theme variables so light and dark modes both work. */
-
-.gd-hero {
-  clear: both;
-  margin: 0 0 1.5rem;
-  padding: 1.6rem 1.4rem;
-  border-radius: 0.6rem;
-  background: linear-gradient(
-    135deg,
-    var(--md-primary-fg-color) 0%,
-    var(--md-primary-fg-color--dark) 100%
-  );
-  color: var(--md-primary-bg-color);
-}
-
-.gd-hero h1 {
-  margin: 0 0 0.4rem;
-  color: inherit;
-  font-weight: 700;
-}
-
-.gd-hero p {
-  margin: 0 0 1rem;
-  max-width: 42rem;
-  font-size: 0.85rem;
-}
-
-.md-typeset .gd-hero .md-button {
-  margin: 0.2rem 0.4rem 0.2rem 0;
-  border-color: var(--md-primary-bg-color);
-  color: var(--md-primary-bg-color);
-}
-
-.md-typeset .gd-hero .md-button--primary {
-  background-color: var(--md-accent-fg-color);
-  border-color: var(--md-accent-fg-color);
-  color: #1a1a1a;
-}
 
 /* Difficulty badge shown at the top of each use-case level. */
 .md-typeset .gd-level {
