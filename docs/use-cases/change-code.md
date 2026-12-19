@@ -1,6 +1,22 @@
 # Level 2 · Change code
 
-<span class="gd-level">Level 2</span> Garuda edits files and runs commands.
+<span class="gd-level">Level 2</span> Let Garuda edit files and run commands, accept the result only when your own check passes, and choose how much of your machine it can touch.
+
+**After this level you can:**
+
+- fix a bug with Git as the way back;
+- approve risky actions yourself, in a terminal chat or in the browser;
+- count a run as done only when your test command passes;
+- run code you don't trust in Docker or an OS sandbox, with caps on time, turns and cost.
+
+## Before you start
+
+- Garuda is installed and has a model for the native harness (a provider API
+  key or a local model, see [Models](../harness/models.md)), or a
+  [role](teams.md#run-a-task-as-a-role) on Claude Code or Codex.
+- A Git repository with a clean tree, so `git diff` shows only Garuda's work.
+- Docker, for the two container recipes only.
+
 Start on your own machine with Git as a safety net. Move to Docker when the
 code isn't yours to trust.
 
@@ -14,15 +30,37 @@ flowchart LR
   click docker "#run-untrusted-code-in-docker"
 ```
 
-!!! note "Native loop or external harness"
+!!! note "Native harness or external harness"
     Unless a recipe says otherwise, the commands here run Garuda's native
-    agent loop, which needs a provider API key (`--model`, `--mode`, `--agent`,
+    harness (its own agent loop), which needs a provider API key (`--model`, `--mode`, `--agent`,
     `garuda chat`, the dashboard chat, Docker and sandbox workspaces, the
     token and dollar caps, streaming previews). With a Claude Code or Codex
     subscription, run the task as a [role](teams.md#run-a-task-as-a-role) or
     with `--runtime claude`: `--check`, `--deadline-sec`, `--name`, `@name`
     and `--with` work there too, and the harness edits on your machine with
     its own tools.
+
+## Recipes on this page
+
+| Recipe | Use it when | Command |
+|---|---|---|
+| [Fix a bug with a Git safety net](#fix-a-bug-with-a-git-safety-net) | You have a known bug or failing test in a repository you trust | `garuda run -t "…"` |
+| [Preserve files and line endings when editing](#preserve-files-and-line-endings-when-editing) | Your files use CRLF or mixed line endings | the `edit` and `write_file` tools |
+| [Chat and approve risky actions yourself](#chat-and-approve-risky-actions-yourself) | You want to steer the work turn by turn | `garuda chat --workspace .` |
+| [Work with the agent in your browser](#work-with-the-agent-in-your-browser) | You prefer a visual chat with diffs and approval buttons | `garuda web --allow-workspace . --max-permission smart` |
+| [Verify the result with your own check](#verify-the-result-with-your-own-check) | "Done" should mean your test command passes | `garuda run --check "python -m pytest -q" -t "…"` |
+| [Inspect post-edit diagnostics](#inspect-post-edit-diagnostics) | Your own Python code calls the edit tools | `result.metadata["diagnostics"]` |
+| [Make Garuda prove the fix](#make-garuda-prove-the-fix) | The agent should gather evidence before it stops | `garuda run --mode rigorous -t "…"` |
+| [Run untrusted code in Docker](#run-untrusted-code-in-docker) | The repository or its tests aren't yours to trust | `garuda run --workspace-kind docker --no-network -t "…"` |
+| [Work inside a container that is already running](#work-inside-a-container-that-is-already-running) | The real environment is a running container | `garuda run --workspace-kind container --container my-dev -t "…"` |
+| [Limit writes and network with the OS sandbox](#limit-writes-and-network-with-the-os-sandbox) | You want less risk than a local run but can't use Docker | `garuda run --workspace-kind sandbox -t "…"` |
+| [Refuse edits to files that changed since they were read](#refuse-edits-to-files-that-changed-since-they-were-read) | Files may change under the agent | `edit: {contract: versioned}` in an agent |
+| [Cap time, turns, and cost](#cap-time-turns-and-cost) | A run should stay small and predictable | `garuda run --deadline-sec 900 --max-turns 30 -t "…"` |
+| [Stop a run repeating the same failing call](#stop-a-run-repeating-the-same-failing-call) | A model keeps re-running a command that fails the same way | on by default; `limits:` in an agent |
+| [Name a session and build on it](#name-a-session-and-build-on-it) | A later task should know what an earlier one did | `garuda run -t "… @fix-tests …"` |
+| [Use a different model for one run](#use-a-different-model-for-one-run) | You want another model or more reasoning for one task | `garuda run --model provider/model -t "…"` |
+| [Inspect retry and failed-call usage](#inspect-retry-and-failed-call-usage) | Your code needs the usage of every attempt of a model call | `response.attempt_usage` |
+| [Preview a Python import migration](#preview-a-python-import-migration) | You rename an imported name across several Python files | the `python_codemod` tool |
 
 ## Fix a bug with a Git safety net
 
@@ -36,9 +74,8 @@ garuda run -t "Fix the failing test in tests/test_parser.py, then run it to conf
 git diff
 ```
 
-Start from a clean tree (or commit first) so `git diff` shows only Garuda's
-work. Keep the result with `git commit`; throw it away with `git restore .`
-and delete any new files that `git status` lists.
+Keep the result with `git commit`; throw it away with `git restore .` and
+delete any new files that `git status` lists.
 
 **What happens**
 
@@ -52,17 +89,30 @@ and delete any new files that `git status` lists.
 - Garuda records the starting state, so the session's changes stay separate
   from edits that were already there.
 
+**Watch for**
+
+- Start from a clean tree (or commit first) so `git diff` shows only Garuda's
+  work.
+- `garuda run` has nobody to ask, so a risky command is denied, not paused.
+
 ## Preserve files and line endings when editing
+
+<p class="gd-facts">Applies to: local and OS-sandbox workspaces · Nothing to turn on</p>
+
+**Use it when** your files use CRLF, bare CR or mixed line endings and an edit
+must not rewrite them.
 
 Local and OS-sandbox workspaces preserve original text line endings. For example,
 an agent can issue these tool calls:
 
-```json
+```json title="Tool calls"
 [
   {"tool":"write_file","arguments":{"path":"example.txt","content":"alpha\r\nbeta\r\ngamma\r\n"}},
   {"tool":"edit","arguments":{"path":"example.txt","old_string":"beta","new_string":"BETA"}}
 ]
 ```
+
+**What happens**
 
 The bytes become `b"alpha\r\nBETA\r\ngamma\r\n"`. Bare CR and mixed endings
 also survive outside the replacement. When `old_string` matches only after
@@ -70,28 +120,34 @@ ignoring indentation, the new lines take the line ending of the lines they
 replace and every other line keeps its own ending. `multi_edit` uses the same
 local read/write path, and versioned edits hash the original endings, including across paged reads.
 
-`edit` and `multi_edit` refuse a file that is not valid UTF-8 on every
-workspace kind, rather than writing back text whose undecodable bytes were
-replaced. Change such a file with `bash`, using a tool that keeps its encoding.
+**Watch for**
 
-Local writes validate UTF-8, write and fsync a sibling staging file, then replace
-the destination. An unencodable string (such as a lone JSON surrogate) returns a
-tool error and keeps the destination unchanged. When staging is available, a
-full-disk failure before replacement or failed replacement also preserves the
-destination. Existing mode bits and file symlinks are preserved;
-new files use the normal umask. Staging files named `.garuda-write-<hex>.tmp` are
-visible to watchers and Git during writes and may remain after SIGKILL.
-Replacement creates a new inode: hard-link aliases
-retain the previous contents, and ownership, ACLs and extended attributes are not
-copied. Atomic replacement needs directory permission as well as destination
-write permission. If staging creation fails with EACCES, EPERM or EROFS for an
-existing writable regular file, Garuda falls back to truncating and writing the
-already-encoded bytes in place. This allows edits in non-writable directories,
-but a mid-write I/O error can leave a partial or empty file. Encoding failures
-still preserve the original file. Symlink loops return tool errors.
-This does not lock out concurrent writers or guarantee rollback after cancellation.
-Docker/remote uploads clean host staging files on failure, but retain `docker cp`
-destination semantics.
+- `edit` and `multi_edit` refuse a file that is not valid UTF-8 on every
+  workspace kind, rather than writing back text whose undecodable bytes were
+  replaced. Change such a file with `bash`, using a tool that keeps its
+  encoding.
+- This does not lock out concurrent writers or guarantee rollback after
+  cancellation.
+
+??? note "How local writes are staged, and what a replacement does not keep"
+
+    Local writes validate UTF-8, write and fsync a sibling staging file, then replace
+    the destination. An unencodable string (such as a lone JSON surrogate) returns a
+    tool error and keeps the destination unchanged. When staging is available, a
+    full-disk failure before replacement or failed replacement also preserves the
+    destination. Existing mode bits and file symlinks are preserved;
+    new files use the normal umask. Staging files named `.garuda-write-<hex>.tmp` are
+    visible to watchers and Git during writes and may remain after SIGKILL.
+    Replacement creates a new inode: hard-link aliases
+    retain the previous contents, and ownership, ACLs and extended attributes are not
+    copied. Atomic replacement needs directory permission as well as destination
+    write permission. If staging creation fails with EACCES, EPERM or EROFS for an
+    existing writable regular file, Garuda falls back to truncating and writing the
+    already-encoded bytes in place. This allows edits in non-writable directories,
+    but a mid-write I/O error can leave a partial or empty file. Encoding failures
+    still preserve the original file. Symlink loops return tool errors.
+    Docker/remote uploads clean host staging files on failure, but retain `docker cp`
+    destination semantics.
 
 ## Chat and approve risky actions yourself
 
@@ -111,7 +167,9 @@ garuda chat --workspace .
   `[garuda] Approve <action>? [y/N]`. Anything but `y` or `yes` denies it.
   The prompt appears when the profile's own permission mode is `smart`, as
   with the default `build` profile; other profiles deny asks.
-- Press ++enter++ on an empty line, or ++ctrl+d++, to finish.
+- Press ++enter++ on an empty line, or ++ctrl+d++, to finish. ++ctrl+c++
+  cancels the turn and ends the chat with `Bye.`; the session is saved as
+  `cancelled`.
 - Away from that terminal? While the prompt waits, you can answer it from
   another one, or from the dashboard's Approvals page. See
   [answer an approval from elsewhere](parallel.md#answer-an-approval-from-another-terminal-or-the-browser).
@@ -132,12 +190,20 @@ garuda web --allow-workspace . --max-permission smart
 
 **What happens**
 
-- The dashboard can start native conversations, but only in directories you
+- The dashboard can start native conversations in the directories you
   listed with `--allow-workspace` (repeat the flag for more).
 - A browser request can ask for `--max-permission` or something stricter,
   never looser.
+- The Chat **Model** picker also lists the external harnesses that are
+  installed and logged in, so you can chat on Claude Code or Codex from the
+  browser. See [Chat on a runtime](../guides/web-dashboard.md#chat-on-a-runtime).
 - You can attach files or URLs as grounding. They are saved under `grounding/`
   in the workspace and read by the agent with its normal tools.
+
+**Watch for**
+
+- The dashboard starts conversations only in directories you listed with
+  `--allow-workspace`.
 - If the browser abandons an approval, Garuda denies it instead of waiting
   forever.
 
@@ -154,7 +220,7 @@ says so".
 garuda run --name fix-tests -t "Fix the failing tests by changing src/ only" --check "python -m pytest -q"
 ```
 
-```text
+```text title="What you should see"
 [garuda] verification: passed (user-request)
 ```
 
@@ -169,10 +235,18 @@ garuda run --name fix-tests -t "Fix the failing tests by changing src/ only" --c
 - Without a check, verification reads `unavailable`. Checks can also come
   from your `garuda.yaml` or a project file you trusted; see
   [Level 5](teams.md#require-checks-for-every-run-in-this-project).
+
+**Watch for**
+
 - A check can't pass if it changes the code it checks, or if the session
   changed the test setup it relies on (for example `conftest.py` for pytest).
 
 ## Inspect post-edit diagnostics
+
+<p class="gd-facts">For: Python code that calls the tools directly · Advisory, not verification</p>
+
+**Use it when** your own Python code calls the edit tools and you want to know
+whether a syntax checker ran on the edited file.
 
 Native `write_file`, `edit` and `multi_edit` keep successful, clean edits quiet.
 Direct tool callers can inspect advisory checker state without treating silence
@@ -200,24 +274,31 @@ async def demo():
 asyncio.run(demo())
 ```
 
+**What happens**
+
 Each checker reports `available` (`None` if unobserved), `ran`, `source_version`,
 `status` and `duration_ms`. A missing executable is `unavailable`; crashes,
 timeouts and observed content changes are `error`. Compare the digest with the
 current file before reusing a result. Diagnostic lists and text are bounded;
 `complete: false` discloses omitted details.
 
-On violations, `edit` and `multi_edit` can compare known pre-edit content.
-Diagnostics are `introduced` against a clean baseline, or `preexisting` when
-the same diagnostic and its source prefix are unchanged. Ruff can also identify
-new diagnostic identities against a complete baseline. Changed/moved matches,
-failed or incomplete baselines, baselines over 64 KiB and Node module ambiguity
-stay `unknown`. Whole-file writes do not read a baseline and use `unknown`.
-Clean edits do not run baseline checkers.
+??? note "How a diagnostic is labelled introduced, preexisting or unknown"
 
-This state is returned to direct tool callers; it is not an acceptance receipt
-or a persisted session verification result. Use an authorized
-[`--check`](#verify-the-result-with-your-own-check) for acceptance verification.
-Project-aware commands retain their existing trust requirements.
+    On violations, `edit` and `multi_edit` can compare known pre-edit content.
+    Diagnostics are `introduced` against a clean baseline, or `preexisting` when
+    the same diagnostic and its source prefix are unchanged. Ruff can also identify
+    new diagnostic identities against a complete baseline. Changed/moved matches,
+    failed or incomplete baselines, baselines over 64 KiB and Node module ambiguity
+    stay `unknown`. Whole-file writes do not read a baseline and use `unknown`.
+    Clean edits do not run baseline checkers.
+
+**Watch for**
+
+- This state is returned to direct tool callers; it is not an acceptance
+  receipt or a persisted session verification result. Use an authorized
+  [`--check`](#verify-the-result-with-your-own-check) for acceptance
+  verification.
+- Project-aware commands retain their existing trust requirements.
 
 ## Make Garuda prove the fix
 
@@ -238,6 +319,8 @@ garuda run --mode rigorous -t "Fix the date parsing bug and show evidence that i
 | `eval` | Acceptance criteria, an LLM judge, and evidence that is discriminating and stable | About two model calls per completion attempt |
 | `rigorous` | Everything in `eval`, plus a plan → execute → critique → repair cycle | More than `eval` |
 
+**What happens**
+
 If a check fails, the agent goes back to work instead of finishing.
 
 Interactive and readonly runs allow a summary without evidence. To inspect that
@@ -253,9 +336,14 @@ a verification command examined by the gate that runs the work or asserts on it.
 Otherwise it records `self_check: no_evidence`; display-only commands such as
 `cat` or `ls`, tool results, workspace changes, and summary claims do not count.
 After a failed build, compile or test, a completion verified only by display
-commands is rejected until a passing check is included. The run summary and dashboard show the same status; exit
-code 0 still means completion was accepted. Choose eval or rigorous for required
-evidence, and `--check` for independent verification.
+commands is rejected until a passing check is included. The run summary and
+dashboard show the same status.
+
+**Watch for**
+
+- Exit code 0 still means completion was accepted, not that evidence was
+  found. Choose eval or rigorous for required evidence, and `--check` for
+  independent verification.
 
 ## Run untrusted code in Docker
 
@@ -276,7 +364,10 @@ garuda run --workspace-kind docker --docker-image python:3.12 --no-network -t "R
 - Default limits are 2 GiB of memory and 2 CPUs. Change them with
   `--docker-memory 4g --docker-cpus 4`.
 - The default image is `ubuntu:22.04`. Pick one that already has your toolchain.
-- This is a native-loop workspace. A role on an external harness refuses it
+
+**Watch for**
+
+- This is a native-harness workspace. A role on an external harness refuses it
   before starting (`role.workspace_unsupported`); a read-only external run
   uses its own [confinement image](teams.md#keep-a-role-from-changing-anything)
   instead.
@@ -333,6 +424,9 @@ garuda run --workspace-kind container --container my-dev --container-workdir /ap
 - Writes and edits run as the container's exec user: an edited file keeps its
   owner, group and mode, and a new file gets that user's ownership and default
   mode.
+
+**Watch for**
+
 - `bash_background` needs `python3` in the container. Without it, the tool
   says background tasks are unavailable there.
 - The `--workspace` directory on the host only anchors the session (leases,
@@ -370,6 +464,9 @@ garuda run --workspace-kind sandbox --allow-network -t "Install the dependencies
 
 - Linux uses Bubblewrap and macOS uses Seatbelt to restrict writes and network.
 - Network is **denied** by default. `--allow-network` permits it for one run.
+
+**Watch for**
+
 - If no sandbox backend is available, Garuda refuses to start.
 
 !!! danger "Know the limits"
@@ -385,8 +482,7 @@ garuda run --workspace-kind sandbox --allow-network -t "Install the dependencies
 another tool writes to the tree) and a still-matching replacement must not
 land on content the agent never saw.
 
-```yaml
-# .garuda/agents/careful.yaml
+```yaml title=".garuda/agents/careful.yaml"
 version: 1
 extends: garuda/build
 tools:
@@ -414,6 +510,9 @@ garuda run --agent careful -t "Rename the retry setting in config.py"
   unknown and the agent reads the file again.
 - With the default `legacy` contract, edits work as before. A token is
   optional there and checked only when given.
+
+**Watch for**
+
 - The check runs on the content the edit itself reads. A writer that changes
   the file in the moment between that read and the write is not prevented.
 
@@ -425,7 +524,10 @@ garuda run --agent careful -t "Rename the retry setting in config.py"
 
 ```bash
 garuda run --deadline-sec 900 --max-turns 30 -t "Fix the flaky test in tests/test_cache.py"
+garuda run --max-run-tokens 400000 --max-run-cost-usd 2 -t "Refactor the cache module"
 ```
+
+**What happens**
 
 - `--deadline-sec` sets a wall-clock budget. The agent paces itself against it
   and keeps turns in reserve to finish cleanly. Rigorous mode shares one
@@ -437,7 +539,7 @@ garuda run --deadline-sec 900 --max-turns 30 -t "Fix the flaky test in tests/tes
   launch. When it runs out, Garuda sends the harness `session/cancel`, stops its
   process, and exits with status 1:
 
-    ```text
+    ```text title="What you should see"
     Error: the run exceeded --deadline-sec 900; the ACP turn was cancelled and the agent stopped
     ```
 
@@ -458,102 +560,109 @@ garuda run --deadline-sec 900 --max-turns 30 -t "Fix the flaky test in tests/tes
 - `--max-run-tokens` caps tokens across the whole native run tree: the main
   calls, summaries, the verifier, collection workers, rigorous mode's plan and
   critic, and every native subagent and native consult (including advisors)
-  share one budget.
-  Each call sends an output `max_tokens` ceiling. Main calls can reduce it to
-  the remaining budget after the full prompt estimate, including tool schemas,
-  but require at least the smaller of that ceiling and 1,024 tokens. With
-  thinking enabled, the minimum adds the thinking budget plus one token, up to
-  the ceiling. Auxiliary calls (summaries, verifier, contract, critic, and buffer
-  queries) require their full requested ceiling, or 4,096 tokens when unset;
-  they are refused instead of shortened. Provider thinking requirements count
-  toward admission, including through model wrappers. LiteLLM clamps ceilings
-  to a known model `max_output_tokens` limit; unknown limits leave them unchanged.
-  The gate reserves the prompt estimate plus the output ceiling under one lock.
-  Without a token cap, an unset `max_tokens` stays unset.
-  Prompt counts remain estimates. A failed stream can trigger a second full
-  non-streaming call inside the same reservation, roughly doubling one call's
-  spend. Transport retries also re-send the request. Actual reported usage is
-  charged even when it exceeds the reservation. A call whose provider reports no token
-  usage is charged that estimate. When the budget is gone the run stops with
-  `spend_limit`, and the session records the final `spend_gate` snapshot.
-  A spend refusal during forced final submission also reports `spend_limit`
-  with its cause, instead of telling you to raise `--max-turns`.
+  share one budget. When the budget is gone the run stops with `spend_limit`,
+  and the session records the final `spend_gate` snapshot.
 - `--max-run-cost-usd` stops admitting calls once provider-reported spend
   reaches the amount. It is a stop, not a prepaid maximum: a call in flight
   can overshoot. If a completed call returns no provider-reported cost, the
   dollar budget cannot be enforced for that model and no further calls are
   admitted, unless `--max-run-tokens` is also set; use it for models whose
   pricing is unavailable. A call the provider rejected outright (for example
-  an oversized prompt) does not count as unpriced.
+  an oversized prompt) does not count as unpriced. A streamed call (the live
+  terminal output) keeps the cost the provider reported, so a dollar cap also
+  works while text streams.
 - Both caps bound Garuda's native loop only. An ACP runtime makes its own model
   calls, so `garuda run` refuses either flag there and capped native runs refuse
   ACP consult targets with `consult.spend_unsupported`; a
   token cap below 1 or a cost that is not a finite amount above 0 is refused too.
 
-```bash
-garuda run --max-run-tokens 400000 --max-run-cost-usd 2 -t "Refactor the cache module"
-```
+??? note "How the token cap reserves and charges tokens"
 
-- A resumed run (`--resume`) with these flags continues from the source
-  session's recorded tree spend (`spend_gate` in its `meta.json`) instead of
-  starting at zero; the new session records what it inherited under
-  `spend_inherited`. If the source recorded no spend (it ran without these
-  flags), prior spend is unknown: a dollar-only budget then refuses to admit
-  calls, and a token budget starts from zero and says so.
-- Capped runs checkpoint each reservation before sending and each settlement.
-  Failed calls that report dollars without token counts retain the known price
-  and charge estimated tokens. Definite rejections and explicitly reported zero
-  tokens keep their existing accounting behavior.
+    Each call sends an output `max_tokens` ceiling. Main calls can reduce it to
+    the remaining budget after the full prompt estimate, including tool schemas,
+    but require at least the smaller of that ceiling and 1,024 tokens. With
+    thinking enabled, the minimum adds the thinking budget plus one token, up to
+    the ceiling. Auxiliary calls (summaries, verifier, contract, critic, and buffer
+    queries) require their full requested ceiling, or 4,096 tokens when unset;
+    they are refused instead of shortened. Provider thinking requirements count
+    toward admission, including through model wrappers. LiteLLM clamps ceilings
+    to a known model `max_output_tokens` limit; unknown limits leave them unchanged.
+    The gate reserves the prompt estimate plus the output ceiling under one lock.
+    Without a token cap, an unset `max_tokens` stays unset.
+    Prompt counts remain estimates. A failed stream can trigger a second full
+    non-streaming call inside the same reservation, roughly doubling one call's
+    spend. Transport retries also re-send the request. Actual reported usage is
+    charged even when it exceeds the reservation. A call whose provider reports no token
+    usage is charged that estimate.
+    A spend refusal during forced final submission also reports `spend_limit`
+    with its cause, instead of telling you to raise `--max-turns`.
 
-  After a crash, resume charges interrupted calls their reserved token estimate
-  and records their cost as unknown (`spend_inherited.source: spend_checkpoint`).
-  Cancelled or unknown-outcome failed calls are also charged their reservation
-  with unknown cost, even if they may never have been sent. Definite rejections
-  (context overflow or integer HTTP 4xx except 408) without usage release the
-  reservation without charge. A dollar-only cap refuses further calls while
-  any such cost is unknown: one unknown-outcome failure is enough. Use
-  `--max-run-tokens` to bound continued work. If a
-  reservation cannot be checkpointed, the call is refused before sending with
-  `Run stopped fail-closed: run-tree spend could not be recorded (<detail>)`.
-  This reports a recording failure rather than an exhausted budget; the result
-  retains `spend_limit: checkpoint` and the session-end reason is `spend_limit`.
-- A transient failure retried successfully still costs tokens. For example,
-  an unreported 500 followed by a success reporting 20 prompt and 4 output
-  tokens charges 44 tokens: 24 reported plus 20 for the failed request. Each
-  attempt without usage, except a definite failed rejection, adds the largest
-  reported prompt size in the call, or the reservation estimate when unavailable. Its cost
-  remains unknown, so a dollar-only cap stops further calls; include
-  `--max-run-tokens` to continue within a token budget. This is a lower bound:
-  unreported output from a failed stream is not counted.
-- Cancelling an active retry charges at least that attempt's own reservation
-  on top of known earlier usage. For example, 3,400 tokens reported before a
-  retry with a 4,773-token reservation charges 8,173 tokens when that retry is
-  cancelled without usage. The reservation increase counts as estimated usage;
-  known dollars remain recorded and the final cost stays unknown.
+??? note "Resumed runs, crashes, retries and cancellation under a cap"
+
+    - A resumed run (`--resume`) with these flags continues from the source
+      session's recorded tree spend (`spend_gate` in its `meta.json`) instead of
+      starting at zero; the new session records what it inherited under
+      `spend_inherited`. If the source recorded no spend (it ran without these
+      flags), prior spend is unknown: a dollar-only budget then refuses to admit
+      calls, and a token budget starts from zero and says so.
+    - Capped runs checkpoint each reservation before sending and each settlement.
+      Failed calls that report dollars without token counts retain the known price
+      and charge estimated tokens. Definite rejections and explicitly reported zero
+      tokens keep their existing accounting behavior.
+
+      After a crash, resume charges interrupted calls their reserved token estimate
+      and records their cost as unknown (`spend_inherited.source: spend_checkpoint`).
+      Cancelled or unknown-outcome failed calls are also charged their reservation
+      with unknown cost, even if they may never have been sent. Definite rejections
+      (context overflow or integer HTTP 4xx except 408) without usage release the
+      reservation without charge. A dollar-only cap refuses further calls while
+      any such cost is unknown: one unknown-outcome failure is enough. Use
+      `--max-run-tokens` to bound continued work. If a
+      reservation cannot be checkpointed, the call is refused before sending with
+      `Run stopped fail-closed: run-tree spend could not be recorded (<detail>)`.
+      This reports a recording failure rather than an exhausted budget; the result
+      retains `spend_limit: checkpoint` and the session-end reason is `spend_limit`.
+    - A transient failure retried successfully still costs tokens. For example,
+      an unreported 500 followed by a success reporting 20 prompt and 4 output
+      tokens charges 44 tokens: 24 reported plus 20 for the failed request. Each
+      attempt without usage, except a definite failed rejection, adds the largest
+      reported prompt size in the call, or the reservation estimate when unavailable. Its cost
+      remains unknown, so a dollar-only cap stops further calls; include
+      `--max-run-tokens` to continue within a token budget. This is a lower bound:
+      unreported output from a failed stream is not counted.
+    - Cancelling an active retry charges at least that attempt's own reservation
+      on top of known earlier usage. For example, 3,400 tokens reported before a
+      retry with a 4,773-token reservation charges 8,173 tokens when that retry is
+      cancelled without usage. The reservation increase counts as estimated usage;
+      known dollars remain recorded and the final cost stays unknown.
 
 Inspect the selected limits and recorded spend with `garuda sessions show <id>`
 (or `--json` for the structured `spend` block). For example, after a resumed run
 with unpriced calls:
 
-```text
+```text title="What you should see"
 garuda sessions show <id>
 Spend: native_run_tree; caps: tokens=400000, USD=2; settled tokens: 1200; reserved tokens: 0; cost: unknown; known settled USD (lower bound): 0.03
   cost_unknown_calls: 2; prior_spend_unknown: False; interrupted_calls: 0; unknown_outcome_calls: 0; unreported_failed_attempts: 0; estimated_token_calls: 0; refused: 0
   inherited: spend_gate; tokens: 800
 ```
 
-Dollar caps are stops based on reported spend; unknown cost is shown as unknown,
-never zero. Known settled dollars remain visible as a labelled lower bound,
-including when outstanding reservations or contradictory uncertainty counters or
-inheritance indicate unknown cost.
-The dashboard Sessions and Usage views show these caps, settled/reserved tokens,
-unknown-cost counts, inheritance and the `native_run_tree` scope. Usage shows
-snapshots from up to 200 recent sessions separately from its rolling-window
-ledger totals: resumed trees overlap, so snapshot rows must not be summed.
-Legacy sessions say spend is not recorded; malformed snapshots say unreadable.
-Older snapshots with core spend totals remain readable; counters added later
-default to zero when absent, while invalid recorded counters remain unreadable.
-Snapshots are the last persisted checkpoint, not a live provider bill.
+??? note "How spend is shown in the dashboard and for older sessions"
+
+    Dollar caps are stops based on reported spend; unknown cost is shown as unknown,
+    never zero. Known settled dollars remain visible as a labelled lower bound,
+    including when outstanding reservations or contradictory uncertainty counters or
+    inheritance indicate unknown cost.
+    The dashboard Sessions and Usage views show these caps, settled/reserved tokens,
+    unknown-cost counts, inheritance and the `native_run_tree` scope. Usage shows
+    snapshots from up to 200 recent sessions separately from its rolling-window
+    ledger totals: resumed trees overlap, so snapshot rows must not be summed.
+    Legacy sessions say spend is not recorded; malformed snapshots say unreadable.
+    Older snapshots with core spend totals remain readable; counters added later
+    default to zero when absent, while invalid recorded counters remain unreadable.
+    Snapshots are the last persisted checkpoint, not a live provider bill.
+
+**Watch for**
 
 - Check the `[garuda] reasoning=…` line at startup to confirm the model.
 - Start with the default mode. `eval` and `rigorous` add model calls.
@@ -569,6 +678,9 @@ Snapshots are the last persisted checkpoint, not a live provider bill.
 **Use it when** a model, often a small local one, keeps re-running a command
 that fails the same way every time, for example `ls -la /workspace` when the
 directory does not exist, or keeps answering without calling any tool.
+There is no command to run: the guard is on by default.
+
+**What happens**
 
 The native loop counts failures per call across the whole session, not only in
 a row, so a failing call interleaved with working ones is still caught. A call
@@ -595,62 +707,66 @@ call. It escalates in three steps:
 Legitimate retries keep working. A call is refused, or counted toward the
 stop, only when repeating it cannot change the result:
 
-- A call whose result may depend on time or outside state is never blocked,
-  even when it fails the same way every time: a command that waits (`sleep`,
-  `timeout`, a `while`/`until` loop), a network client or URL (`curl`, `nc`,
-  `localhost`), a process, port or service probe (`ps`, `ss`, `docker`,
-  `systemctl`), inline code that sleeps or opens sockets, a call that timed
-  out, and any tool not known to read only the workspace (`task_output`, web,
-  browser, debugger and MCP tools). After 3 identical failures it gets a
-  different steer instead: wait once with a bound (one retry loop with a
-  deadline, or `task_output` with `wait_seconds`) rather than checking once
-  per turn.
-- For 5 minutes after a command that launches detached work (`nohup`,
-  `setsid`, `docker ... -d`, `systemctl start`), no call is blocked, since the
-  service may still be coming up. When the 5 minutes are over, every recorded
-  call runs once more before it can be blocked.
-- A call whose result changes between attempts starts the count again.
-- Calls made from inside one `code_cell` count at most once per cell and are
-  never blocked within that cell, so a retry loop in a cell cannot trip a
-  refusal by itself.
-- A call refused for lack of access is not counted, since access can be
-  granted while the run goes on.
-- A call that succeeds is forgotten, so successful identical reads are never
-  blocked.
-- A changed command or different arguments have their own count.
-- A successful call that may change the workspace (a file write or edit, or a
-  shell command that is not a known read-only command) lets every recorded call
-  run once more, because it may now behave differently, and cancels a stop
-  requested earlier in the same response. If it fails the same way again, its
-  count carries on and the next identical attempt is blocked. A failed attempt
-  at a change does not count as a change.
-- While background work started by the agent is running (`bash_background` or
-  a shell command ending in `&`), calls are not blocked, since that work may
-  change the result. The steer still applies, as the wait-once note. When
-  that work ends, every recorded call runs once more, as after a change to the
-  workspace.
-- `task_complete` is never blocked; the completion gate handles rejected
-  submissions.
+??? note "Which calls are never blocked, and what resets the count"
+
+    - A call whose result may depend on time or outside state is never blocked,
+      even when it fails the same way every time: a command that waits (`sleep`,
+      `timeout`, a `while`/`until` loop), a network client or URL (`curl`, `nc`,
+      `localhost`), a process, port or service probe (`ps`, `ss`, `docker`,
+      `systemctl`), inline code that sleeps or opens sockets, a call that timed
+      out, and any tool not known to read only the workspace (`task_output`, web,
+      browser, debugger and MCP tools). After 3 identical failures it gets a
+      different steer instead: wait once with a bound (one retry loop with a
+      deadline, or `task_output` with `wait_seconds`) rather than checking once
+      per turn.
+    - For 5 minutes after a command that launches detached work (`nohup`,
+      `setsid`, `docker ... -d`, `systemctl start`), no call is blocked, since the
+      service may still be coming up. When the 5 minutes are over, every recorded
+      call runs once more before it can be blocked.
+    - A call whose result changes between attempts starts the count again.
+    - Calls made from inside one `code_cell` count at most once per cell and are
+      never blocked within that cell, so a retry loop in a cell cannot trip a
+      refusal by itself.
+    - A call refused for lack of access is not counted, since access can be
+      granted while the run goes on.
+    - A call that succeeds is forgotten, so successful identical reads are never
+      blocked.
+    - A changed command or different arguments have their own count.
+    - A successful call that may change the workspace (a file write or edit, or a
+      shell command that is not a known read-only command) lets every recorded call
+      run once more, because it may now behave differently, and cancels a stop
+      requested earlier in the same response. If it fails the same way again, its
+      count carries on and the next identical attempt is blocked. A failed attempt
+      at a change does not count as a change.
+    - While background work started by the agent is running (`bash_background` or
+      a shell command ending in `&`), calls are not blocked, since that work may
+      change the result. The steer still applies, as the wait-once note. When
+      that work ends, every recorded call runs once more, as after a change to the
+      workspace.
+    - `task_complete` is never blocked; the completion gate handles rejected
+      submissions.
 
 Responses that call no tool are counted the same way. The first two get the
 usual reminder to call a tool or `task_complete`; from the third a specific
 note counts them and says when the run will end; after 5 in a row the run winds
 down with session-end reason `no_tool_calls`. Any tool call resets the count.
 
-The generic nudges escalate too. Three identical responses in a row, or three
-all-failing tool steps in a row, still get the general note; if the pattern
-carries on, every further three get a stronger note (for failures, one that
-lists the recent failing calls and their errors) instead of the same text
-again.
+??? note "Generic nudges and what the session log records"
 
-Each step shows in the session log as a `repeated_failure` event. Its `action`
-is `steer`, `block` or `stop`; for a call it carries the call, its error and the
-counts, and for tool-free responses it has `kind: no_tool_response`. A stop
-also records a `budget` event with stage `final_turn` and the reason.
+    The generic nudges escalate too. Three identical responses in a row, or three
+    all-failing tool steps in a row, still get the general note; if the pattern
+    carries on, every further three get a stronger note (for failures, one that
+    lists the recent failing calls and their errors) instead of the same text
+    again.
+
+    Each step shows in the session log as a `repeated_failure` event. Its `action`
+    is `steer`, `block` or `stop`; for a call it carries the call, its error and the
+    counts, and for tool-free responses it has `kind: no_tool_response`. A stop
+    also records a `budget` event with stage `final_turn` and the reason.
 
 Change the thresholds in an agent definition, or set `0` to turn a step off:
 
-```yaml
+```yaml title="In an agent definition"
 limits:
   repeat_failure_steer_after: 3   # identical failures before the steer
   repeat_failure_block_after: 4   # identical failures before the call is refused
@@ -658,8 +774,13 @@ limits:
   no_tool_stop_after: 5           # tool-free responses in a row before it winds down
 ```
 
-In Python, set the same fields on `AgentConfig`. With blocking off, the run is
-never stopped by the repeated-failure guard.
+In Python, set the same fields on `AgentConfig`.
+
+**Watch for**
+
+- With blocking off, the run is never stopped by the repeated-failure guard.
+- A retry that changes only indentation counts as a new call, so it starts its
+  own count.
 
 ## Name a session and build on it
 
@@ -674,7 +795,7 @@ garuda run --no-edits -t "In two sentences, explain what @fix-tests changed and 
 garuda run --with fix-tests --with add-docs -t "Write the release note for these changes"
 ```
 
-```text
+```text title="What you should see"
 [garuda] tagged: fix-tests (native · openrouter/deepseek/deepseek-v4-flash-0731)
 ```
 
@@ -687,10 +808,14 @@ garuda run --with fix-tests --with add-docs -t "Write the release note for these
   **brief**: its task, state, changed files, checks and final answer. The
   transcript is never attached. The brief arrives as labelled data, not as
   instructions.
+
+**Watch for**
+
 - A session from another project needs its full ID, `--with-id FULL_ID`, and
   your permission: Garuda asks in a terminal, or you pass
   `--allow-cross-project-context` in a script.
-- In `garuda chat`, `@name` works in any message.
+
+In `garuda chat`, `@name` works in any message.
 
 !!! tip "Brief or resume?"
     `--resume` continues the conversation itself, with the full history.
@@ -701,11 +826,16 @@ garuda run --with fix-tests --with add-docs -t "Write the release note for these
 
 <p class="gd-facts">Needs: the provider's API key</p>
 
+**Use it when** you want another model, or more reasoning, for a single task
+without changing your defaults.
+
 ```bash
 export ANTHROPIC_API_KEY=...   # placeholder
 garuda run --model anthropic/MODEL_ID -t "Refactor utils.py into smaller functions"
 garuda run --reasoning-effort high -t "Find the race condition in the job queue"
 ```
+
+**What happens**
 
 - Replace `MODEL_ID` with the provider's model name. `--model` accepts any
   LiteLLM `provider/model` name and beats model environment variables and
@@ -720,8 +850,7 @@ To change the default for every run, see [Configuration](../harness/models.md#ho
 
 <p class="gd-facts">Needs: a local OpenAI-compatible server (for example `mlx_lm.server` on port 8080)</p>
 
-```yaml
-# ~/.agent/settings.yaml
+```yaml title="~/.agent/settings.yaml"
 models:
   local:
     model: openai/qwen3.5-4b-mlx-4bit
@@ -733,11 +862,16 @@ garuda run --model local -t "Explain what utils.py does"
 garuda web --allow-workspace .   # Chat → Model: local (ready)
 ```
 
+**What happens**
+
 - No `OPENAI_API_BASE` or `OPENAI_API_KEY` is needed: the alias's `api_base`
   applies wherever the model is named, including a role's
   `model_id: openai/qwen3.5-4b-mlx-4bit`.
 - Add `model_bindings: {local: {reasoning: local}}` and
   `model_bindings_default: local` to make it the default everywhere.
+
+**Watch for**
+
 - With neither a key nor a local alias, Garuda refuses with
   `model.credential_missing` before sending a request, and names the variable
   to set. Details: [Local OpenAI-compatible models](../harness/models.md#use-a-local-model).
@@ -809,50 +943,52 @@ ordinary path, without terminal control codes. No-edits runs also keep that path
 so outputs can be withheld if their check fails. A model without a streaming API
 still works through `complete()`.
 
-Rich is optional. With it, the preview shows the last terminal-height-minus-one
-wrapped lines; without it, a bounded single-line preview shows the latest text.
-Previews refresh at most ten times per second. Dumb terminals (or an unset
-`TERM`) show completed responses without previews or preview erase codes. The full
-assembled response is always printed. For `run`, final output that repeats any
-already rendered response is suppressed, including when the run exhausts its turn budget.
-ACP does not attach this native consumer.
-Dashboard chat and opt-in SDK callbacks use the same loop consumer.
+??? note "Terminal details, and labelled subagent output for SDK callers"
 
-SDK callers can opt into labelled child output. Group fragments by source so
-child text stays separate from the parent's answer:
+    Rich is optional. With it, the preview shows the last terminal-height-minus-one
+    wrapped lines; without it, a bounded single-line preview shows the latest text.
+    Previews refresh at most ten times per second. Dumb terminals (or an unset
+    `TERM`) show completed responses without previews or preview erase codes. The full
+    assembled response is always printed. For `run`, final output that repeats any
+    already rendered response is suppressed, including when the run exhausts its turn budget.
+    ACP does not attach this native consumer.
+    Dashboard chat and opt-in SDK callbacks use the same loop consumer.
 
-```python
-from collections import defaultdict
-from garuda.sdk.software_agent import SoftwareAgent
+    SDK callers can opt into labelled child output. Group fragments by source so
+    child text stays separate from the parent's answer:
 
-text_by_source = defaultdict(str)
-labels = {}
+    ```python
+    from collections import defaultdict
+    from garuda.sdk.software_agent import SoftwareAgent
 
-def on_delta(delta):
-    # None is the parent's own call; child sources are session ids.
-    labels[delta.source] = (delta.agent, delta.depth)
-    if delta.kind == "discard":
-        text_by_source[delta.source] = ""
-    elif delta.kind == "text":
-        text_by_source[delta.source] += delta.text
+    text_by_source = defaultdict(str)
+    labels = {}
 
-agent = SoftwareAgent(workspace=".")
-result = await agent.run(
-    "Delegate an investigation to harbor, then summarize it",
-    on_delta=on_delta,
-    subagent_deltas=True,
-)
-```
+    def on_delta(delta):
+        # None is the parent's own call; child sources are session ids.
+        labels[delta.source] = (delta.agent, delta.depth)
+        if delta.kind == "discard":
+            text_by_source[delta.source] = ""
+        elif delta.kind == "text":
+            text_by_source[delta.source] += delta.text
 
-`subagent_deltas` defaults to false and requires `on_delta` when enabled. The
-parent's deltas have `source=None`, `agent=None`, `depth=0`. Child deltas carry
-session id, resolved profile and delegation depth; nested labels preserve the
-innermost child. Editing-worker sources are candidate ids. Concurrent workers
-interleave by scheduling while retaining order within each source. Discard
-clears only the current call for its source; applications keeping a full history
-should track call boundaries separately. Each conversation turn must opt in
-again. Consult and collection children are excluded. Terminal and dashboard
-previews group ordinary subagents separately from the parent.
+    agent = SoftwareAgent(workspace=".")
+    result = await agent.run(
+        "Delegate an investigation to harbor, then summarize it",
+        on_delta=on_delta,
+        subagent_deltas=True,
+    )
+    ```
+
+    `subagent_deltas` defaults to false and requires `on_delta` when enabled. The
+    parent's deltas have `source=None`, `agent=None`, `depth=0`. Child deltas carry
+    session id, resolved profile and delegation depth; nested labels preserve the
+    innermost child. Editing-worker sources are candidate ids. Concurrent workers
+    interleave by scheduling while retaining order within each source. Discard
+    clears only the current call for its source; applications keeping a full history
+    should track call boundaries separately. Each conversation turn must opt in
+    again. Consult and collection children are excluded. Terminal and dashboard
+    previews group ordinary subagents separately from the parent.
 
 ### Watch subagents work live
 
@@ -871,32 +1007,34 @@ plain backend uses one erasable line; the parent wins when both have text.
 Child text and labels are reduced to printable characters; newlines become spaces.
 Each line shows the newest text that fits the terminal width.
 
-Each child's line clears when its model call completes or fails, on session end,
-or on its labelled discard. Parent response/tool/user/session events clear all
-children; budget and metric events do not. Turn exit clears everything. Clearing
-happens before child tools run, and terminal approval prompts suspend every live
-preview in the process, including streaming siblings. The thinking spinner yields
-to previews and resumes when the last preview clears. Approval presentation stops
-and restarts it even with `--no-stream`, adding terminal control bytes around the
-prompt. After a cancelled prompt, previews resume while its orphan stdin reader
-may remain; the next approval discards that reader's line before asking again.
+??? note "When child lines clear, where forwarding is off, and how child spend is counted"
 
-`--no-stream` disables both parent and child previews. Quiet, JSON, non-TTY,
-dumb/unset `TERM` and run's no-edits mode keep child forwarding off. Dashboard
-chat always enables it: collapsed **harbor · depth 1 · writing…** rows open to
-show child tails, with expansion preserved across polls. It retains at most four
-sources, 1,000 characters each and 64-character labels. Completion, stop, job
-cancel and settlement clear them. A parent-event anchor rejects stale snapshots.
+    Each child's line clears when its model call completes or fails, on session end,
+    or on its labelled discard. Parent response/tool/user/session events clear all
+    children; budget and metric events do not. Turn exit clears everything. Clearing
+    happens before child tools run, and terminal approval prompts suspend every live
+    preview in the process, including streaming siblings. The thinking spinner yields
+    to previews and resumes when the last preview clears. Approval presentation stops
+    and restarts it even with `--no-stream`, adding terminal control bytes around the
+    prompt. After a cancelled prompt, previews resume while its orphan stdin reader
+    may remain; the next approval discards that reader's line before asking again.
 
-These tails never become the parent answer or persisted events. Completed child
-responses and the existing subagent handoff remain authoritative. Enabling
-forwarding selects the child's streaming transport, so child `model_response`
-events gain `live_coverage` and any existing stream/consumer error metadata.
-Child spend follows the parent streaming path's usage semantics: if a provider
-omits stream usage, attempts are charged at estimated prompt size with unknown cost.
-The SDK remains opt-in. Consults stay excluded because their answers can be
-withheld by a post-run workspace check; collection is auxiliary maintenance.
-Reasoning and tool arguments never appear in live previews.
+    `--no-stream` disables both parent and child previews. Quiet, JSON, non-TTY,
+    dumb/unset `TERM` and run's no-edits mode keep child forwarding off. Dashboard
+    chat always enables it: collapsed **harbor · depth 1 · writing…** rows open to
+    show child tails, with expansion preserved across polls. It retains at most four
+    sources, 1,000 characters each and 64-character labels. Completion, stop, job
+    cancel and settlement clear them. A parent-event anchor rejects stale snapshots.
+
+    These tails never become the parent answer or persisted events. Completed child
+    responses and the existing subagent handoff remain authoritative. Enabling
+    forwarding selects the child's streaming transport, so child `model_response`
+    events gain `live_coverage` and any existing stream/consumer error metadata.
+    Child spend follows the parent streaming path's usage semantics: if a provider
+    omits stream usage, attempts are charged at estimated prompt size with unknown cost.
+    The SDK remains opt-in. Consults stay excluded because their answers can be
+    withheld by a post-run workspace check; collection is auxiliary maintenance.
+    Reasoning and tool arguments never appear in live previews.
 
 ### Watch assistant text in dashboard chat
 
@@ -953,6 +1091,11 @@ above, dashboard chat attaches it for its preview, and SDK callers opt in with
 
 ## Inspect retry and failed-call usage
 
+<p class="gd-facts">For: Python code that calls the model helpers · No new option</p>
+
+**Use it when** your own code needs to know what each attempt of a model call
+used, including attempts that failed.
+
 Using `model` and `messages` from the model-helper example above:
 
 ```python
@@ -966,33 +1109,46 @@ else:
     print(response.attempt_usage)
 ```
 
+**What happens**
+
 `usage` is the known subtotal across every attempt in this logical call.
 `attempt_usage` contains entries such as
 `{"usage": {"prompt_tokens": 10, "cost_usd": 0.1}, "outcome": "failed"}`.
 An attempt with no reported usage has `"usage": {}`; it is unknown, not free.
 If another attempt reports $0.30, the subtotal is $0.40 only when both amounts
-are reported. A missing invoice leaves the known subtotal incomplete. Ambiguous
-zero token fields normalized by LiteLLM also remain unknown.
+are reported.
 
-`complete_streaming()` includes interrupted-stream usage alongside its ordinary
-fallback call. Stream usage reports are snapshots of the same attempt, so
-repeated snapshots are counted once. Raised errors retain their original type
-and carry the same usage attributes, including when fallback fails.
+**Watch for**
 
-Native loop and auxiliary failures each produce one `model_call_failed` event
-with `outcome: failed`, never a `model_response`, so transcripts and exports show
-no empty reply. Its `usage_unknown` list names fields missing from any attempt.
-The session metrics and usage ledger count known subtotals once and expose unknown
-coverage separately; usage views label incomplete cost as partial or unknown.
-No new option is needed, and retry counts and fallback behavior stay the same.
+- A missing invoice leaves the known subtotal incomplete. Ambiguous zero token
+  fields normalized by LiteLLM also remain unknown.
+
+??? note "Streaming calls, raised errors and the session log"
+
+    `complete_streaming()` includes interrupted-stream usage alongside its ordinary
+    fallback call. Stream usage reports are snapshots of the same attempt, so
+    repeated snapshots are counted once. Raised errors retain their original type
+    and carry the same usage attributes, including when fallback fails.
+
+    Native loop and auxiliary failures each produce one `model_call_failed` event
+    with `outcome: failed`, never a `model_response`, so transcripts and exports show
+    no empty reply. Its `usage_unknown` list names fields missing from any attempt.
+    The session metrics and usage ledger count known subtotals once and expose unknown
+    coverage separately; usage views label incomplete cost as partial or unknown.
+    No new option is needed, and retry counts and fallback behavior stay the same.
 
 ## Preview a Python import migration
+
+<p class="gd-facts">Opt-in tool · Native harness · Preview first, then apply</p>
+
+**Use it when** you rename an imported name across several Python files and
+want to review every diff before anything is written.
 
 The opt-in `python_codemod` tool renames an imported API name across an explicit
 list of Python files. Add it to a native agent definition (see
 [agent definitions](customize.md#create-your-own-agent)):
 
-```yaml
+```yaml title="Agent definition"
 version: 1
 extends: garuda/build
 tools:
@@ -1001,7 +1157,7 @@ tools:
 
 Ask the agent to call it with these arguments:
 
-```json
+```json title="python_codemod arguments: preview"
 {
   "action": "preview",
   "paths": ["client.py", "worker.py"],
@@ -1011,43 +1167,87 @@ Ask the agent to call it with these arguments:
 }
 ```
 
+**What happens**
+
 For `from api import fetch`, preview proposes `from api import fetch_one` and
 updates unambiguous `fetch(...)` references in that file. For
 `from api import fetch as load`, it changes the imported name and retains `load`.
 Review each diff, SHA-256 `before_digest`, and `issues`, then explicitly apply:
 
-```json
+```json title="python_codemod arguments: apply"
 {"action": "apply", "preview_token": "<exact token returned by preview>"}
 ```
 
-Preview reads through the Environment and parses on the host without executing
-workspace code or requiring Python in a container. It preserves comments,
-spacing, line endings, and all text outside replaced name tokens. The limits are
-16 relative `.py` paths, 128 KiB per input/output file, and 1,000 replacements
-across the plan. Only ASCII rename identifiers and UTF-8 source without a BOM
-are supported. Strings and attribute names remain unchanged and are listed as
-skipped; shadowed/rebound names, star imports, dynamic lookup, nested target
-imports, uncertain token positions, and syntax errors block the entire plan.
-This tool does not resolve symbols across modules or migrate `module.fetch`.
+**Watch for**
 
-Apply screens each selected path through the current read/write permission
-engine and checks every original byte digest before the first write, including
-files with no changes. Tokens are single-use after admission, bound to the same
-session context and Environment instance; only the latest four previews are
-retained in memory, and resume requires a fresh preview. Read-only mode refuses
-the tool, including preview. Existing default edit tools are unchanged.
+- Shadowed or rebound names, star imports, dynamic lookup, nested target
+  imports, uncertain token positions and syntax errors block the entire plan.
+- The tool does not resolve symbols across modules or migrate `module.fetch`.
+- Read-only mode refuses the tool, including preview.
+- A token is single-use, and a resumed session needs a fresh preview.
 
-A failed write restores every attempted file, including a partially written
-failing file, and verifies restoration by reading it back. The report gives
-per-file `status`, `write`, and `restoration` results, distinguishing restored,
-unattempted, and unknown restoration. Cancellation settles the active write and
-attempts restoration before propagating. This is a bounded restoration protocol,
-not a filesystem transaction: other processes can observe intermediate writes,
-and concurrent external writers, process death, or an unavailable Environment
-can prevent restoration. Review any `restoration_failed` report before continuing.
+??? note "Limits, permissions and what happens when a write fails"
+
+    Preview reads through the Environment and parses on the host without executing
+    workspace code or requiring Python in a container. It preserves comments,
+    spacing, line endings, and all text outside replaced name tokens. The limits are
+    16 relative `.py` paths, 128 KiB per input/output file, and 1,000 replacements
+    across the plan. Only ASCII rename identifiers and UTF-8 source without a BOM
+    are supported. Strings and attribute names remain unchanged and are listed as
+    skipped; shadowed/rebound names, star imports, dynamic lookup, nested target
+    imports, uncertain token positions, and syntax errors block the entire plan.
+    This tool does not resolve symbols across modules or migrate `module.fetch`.
+
+    Apply screens each selected path through the current read/write permission
+    engine and checks every original byte digest before the first write, including
+    files with no changes. Tokens are single-use after admission, bound to the same
+    session context and Environment instance; only the latest four previews are
+    retained in memory, and resume requires a fresh preview. Read-only mode refuses
+    the tool, including preview. Existing default edit tools are unchanged.
+
+    A failed write restores every attempted file, including a partially written
+    failing file, and verifies restoration by reading it back. The report gives
+    per-file `status`, `write`, and `restoration` results, distinguishing restored,
+    unattempted, and unknown restoration. Cancellation settles the active write and
+    attempts restoration before propagating. This is a bounded restoration protocol,
+    not a filesystem transaction: other processes can observe intermediate writes,
+    and concurrent external writers, process death, or an unavailable Environment
+    can prevent restoration. Review any `restoration_failed` report before continuing.
 
 ## Next steps
 
-- [Level 3 · Teach it your project](customize.md): make every run understand your project.
-- [Level 5 · Build a team of roles](teams.md): plan, build and review with independent roles.
-- [Workspaces and sandboxes](../harness/workspaces.md): workspace kinds and their limits.
+<div class="grid cards" markdown>
+
+-   :material-school-outline: **Level 3 · Teach it your project**
+
+    ---
+
+    Make every run understand your project.
+
+    [:octicons-arrow-right-24: Next level](customize.md)
+
+-   :material-account-group-outline: **Level 5 · Build a team of roles**
+
+    ---
+
+    Plan, build and review with independent roles.
+
+    [:octicons-arrow-right-24: Open](teams.md)
+
+-   :material-shield-lock-outline: **Workspaces and sandboxes**
+
+    ---
+
+    Workspace kinds and their limits.
+
+    [:octicons-arrow-right-24: Read](../harness/workspaces.md)
+
+-   :material-speedometer: **Budgets and checks**
+
+    ---
+
+    Deadlines, turn and spend caps, and acceptance checks in full.
+
+    [:octicons-arrow-right-24: Read](../harness/budgets-and-checks.md)
+
+</div>

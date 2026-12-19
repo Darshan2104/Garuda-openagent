@@ -1,8 +1,25 @@
 # Level 1 · Explore safely
 
-<span class="gd-level">Level 1</span> These recipes ask Garuda only to read.
-Read-only runs block Garuda's file-writing tools and allow only inspection
-commands such as `ls`, `cat`, `grep`, `rg`, `head`, and `tree`.
+<span class="gd-level">Level 1</span> Ask Garuda questions about a project, get a review or a plan, and read documents, without letting it change a file.
+
+**After this level you can:**
+
+- ask how an unfamiliar repository is organized and where things happen;
+- have Garuda check that a run changed nothing (`--no-edits`);
+- get a review of your uncommitted changes, or a plan, before any edit;
+- continue an earlier session and browse past runs in the dashboard.
+
+## Before you start
+
+- Garuda is installed: `garuda --version` prints a version. See the
+  [Quickstart](../overview/quickstart.md).
+- A model for the native harness (a provider API key, see
+  [Models](../harness/models.md)), or a [role](teams.md#run-a-task-as-a-role)
+  on Claude Code or Codex.
+
+These recipes ask Garuda only to read. Read-only runs block Garuda's
+file-writing tools and allow only inspection commands such as `ls`, `cat`,
+`grep`, `rg`, `head`, and `tree`.
 
 !!! info "Read-only is a guardrail, not a sandbox"
     Read-only runs still execute on your machine and can read files your user
@@ -14,7 +31,7 @@ commands such as `ls`, `cat`, `grep`, `rg`, `head`, and `tree`.
     you, and use a [Docker workspace](change-code.md#run-untrusted-code-in-docker)
     for code you don't trust.
 
-!!! note "These recipes use Garuda's native model loop"
+!!! note "These recipes use Garuda's native harness"
     A plain `garuda run` (or one with `--agent` or `--mode`) runs Garuda's own
     agent loop, which calls a model with your provider API key. To use a
     Claude Code or Codex subscription instead, run the task as a
@@ -26,6 +43,22 @@ commands such as `ls`, `cat`, `grep`, `rg`, `head`, and `tree`.
     external harness runs only inside a
     [Docker confinement image](../workflows/roles.md#read-only-roles-run-in-docker).
     `garuda sessions` and the dashboard work for every run.
+
+## Recipes on this page
+
+| Recipe | Use it when | Command |
+|---|---|---|
+| [Ask questions about a codebase](#ask-questions-about-a-codebase) | You want a map of an unfamiliar repository | `garuda run --mode readonly -t "…"` |
+| [Outline Python before reading bodies](#outline-python-before-reading-bodies) | You want the declarations of a large Python file first | `read_file` with `outline: true` |
+| [Investigate without filling the main conversation](#investigate-without-filling-the-main-conversation) | A question needs a lot of reading, but the run only needs the answer | `garuda run --agent build -t "Use the investigate subagent to …"` |
+| [Make sure a run changes nothing](#make-sure-a-run-changes-nothing) | You need to know the project was left as it was | `garuda run --no-edits -t "…"` |
+| [Review your uncommitted changes](#review-your-uncommitted-changes) | You want a second pair of eyes before committing | `garuda run --agent reviewer --mode readonly -t "…"` |
+| [Plan a change before making it](#plan-a-change-before-making-it) | You want to agree on an approach first | `garuda run --agent plan -t "…"` |
+| [Ask a follow-up question](#ask-a-follow-up-question) | You want to keep going without repeating the context | `garuda run --mode readonly --resume latest -t "…"` |
+| [Read PDFs and spreadsheets](#read-pdfs-and-spreadsheets) | The answer is in a document, not in code | `garuda run --mode readonly -t "Summarize docs/design.pdf …"` |
+| [Cite a web page by its source](#cite-a-web-page-by-its-source) | An answer depends on a page outside the repository | `garuda run -t "Fetch https://… and …, citing the page"` |
+| [Search large trees without flooding the context](#search-large-trees-without-flooding-the-context) | A pattern matches thousands of lines | `garuda run --mode readonly -t "Find every call to …"` |
+| [Browse past runs in the dashboard](#browse-past-runs-in-the-dashboard) | You want to see a run's turns, tool calls and diffs | `garuda web --read-only` |
 
 ## Ask questions about a codebase
 
@@ -58,7 +91,10 @@ garuda run --mode readonly -t "Explain how this project is organized and where t
 
 ## Outline Python before reading bodies
 
-Use an outline to locate relevant declarations before asking for source ranges:
+<p class="gd-facts">Read-only · Native harness · Python files (<code>.py</code>, <code>.pyi</code>)</p>
+
+**Use it when** a Python file is large and you want to locate the relevant
+declarations before asking for source ranges.
 
 ```bash
 garuda run --mode readonly -t "Use read_file with outline=true on garuda/tools/files.py, then read the raw ranges for ReadFileTool.execute and explain its behavior"
@@ -66,9 +102,11 @@ garuda run --mode readonly -t "Use read_file with outline=true on garuda/tools/f
 
 The native agent can call `read_file` with these arguments:
 
-```json
+```json title="read_file arguments"
 {"path": "garuda/tools/files.py", "outline": true}
 ```
+
+**What happens**
 
 The result lists qualified definitions, normalized signatures, decorators and
 imports with original inclusive line ranges. Each hidden body has a named range;
@@ -80,22 +118,27 @@ for this feature.
 
 Retrieve a body using an ordinary read, for example:
 
-```json
+```json title="read_file arguments"
 {"path": "garuda/tools/files.py", "offset": 40, "limit": 30}
 ```
 
-Use the ranges in your actual outline; line numbers change as files change.
-Outline reads carry partial source evidence and never count as having read a
-hidden body. Read relevant raw source before editing. Each outline request
-reads current workspace text again; only deterministic AST results are cached
-by digest and settings. An outline's identity does not lock a later range read
-to that version.
+**Watch for**
 
-Outline mode supports `.py` and `.pyi` with the host Python parser. Unsupported
-languages, invalid syntax, source above 1 MiB or outlines above the output bounds
-return a fallback message and no outline. Omit `outline` to read raw source;
-`outline=true` cannot be combined with `offset` or `limit`. Existing raw reads
-and their paging behavior are unchanged.
+- Use the ranges in your actual outline; line numbers change as files change.
+- Outline reads carry partial source evidence and never count as having read a
+  hidden body. Read relevant raw source before editing.
+- Outline mode supports `.py` and `.pyi` with the host Python parser.
+  Unsupported languages, invalid syntax, source above 1 MiB or outlines above
+  the output bounds return a fallback message and no outline.
+- `outline=true` cannot be combined with `offset` or `limit`. Omit `outline`
+  to read raw source. Existing raw reads and their paging behavior are
+  unchanged.
+
+??? note "How outlines are cached"
+
+    Each outline request reads current workspace text again; only
+    deterministic AST results are cached by digest and settings. An outline's
+    identity does not lock a later range read to that version.
 
 ## Investigate without filling the main conversation
 
@@ -133,7 +176,7 @@ exactly as it was.
 garuda run --no-edits -t "Explain how errors are reported to the user"
 ```
 
-```text
+```text title="What you should see"
 [garuda] no-edits: no changes detected (guardrail, not confinement)
 ```
 
@@ -145,19 +188,23 @@ garuda run --no-edits -t "Explain how errors are reported to the user"
   There Garuda allows one-time requests to run, read, search or fetch, and
   denies edits. Without an image the run refuses before it starts:
 
-    ```text
+    ```text title="What you should see without an image"
     Error: workspace.readonly_unenforced: this harness has no confinement image configured (harnesses.<id>.confinement.image in your garuda.yaml)
     ```
 
 - Before the run, Garuda records every file (ignored ones too) with its mode
   and change time, plus the Git refs, `HEAD`, hooks, config and index. After
   the run and everything it started have exited, it compares again.
+
+**Watch for**
+
 - If anything changed, or the comparison couldn't finish, you see **changes
   detected**: the answer is withheld, the exit status is `3`, and the changed
   paths are recorded. Nothing is reverted, so you can inspect them.
+- `--no-edits` checks the workspace in place, so it can't be combined with
+  `--isolation`.
 
-`--no-edits` checks the workspace in place, so it can't be combined with
-`--isolation`. More in
+More in
 [Check that a run changed nothing](../harness/workspaces.md#check-that-a-run-changed-nothing).
 
 ## Review your uncommitted changes
@@ -165,8 +212,6 @@ garuda run --no-edits -t "Explain how errors are reported to the user"
 <p class="gd-facts">Read-only · Runs on: your machine · Needs: Git</p>
 
 **Use it when** you want a second pair of eyes before committing.
-
-Read-only runs can't call `git`, so save the diff to a file first:
 
 ```bash
 git diff HEAD > review.diff
@@ -178,6 +223,11 @@ rm review.diff
 
 - The built-in `reviewer` profile reads the diff and the files it touches.
 - You get a list of findings. Its built-in tools can't edit files.
+
+**Watch for**
+
+- Read-only runs can't call `git`, so save the diff to a file first, as the
+  commands above do.
 
 !!! tip
     Ask for a format you can act on, such as "group findings by severity" or
@@ -225,9 +275,12 @@ garuda run --mode readonly --resume latest -t "Now explain how errors are report
 - Garuda saves a new session linked to the old one; nothing is overwritten.
 - To continue on another runtime, add `--as`, for example
   `garuda run --resume latest --as claude -t "…"`: the new run gets a brief of
-  the old session instead of its transcript. `--as` without `--resume` is
-  refused (`session.as_needs_resume`), and so is a `--role` on another
-  harness than `--as` names (`config.conflict`).
+  the old session instead of its transcript.
+
+**Watch for**
+
+- `--as` without `--resume` is refused (`session.as_needs_resume`), and so is
+  a `--role` on another harness than `--as` names (`config.conflict`).
 
 To see everything about one session (its state, verification, queue,
 approvals, and flow), run `garuda sessions show latest`.
@@ -265,7 +318,7 @@ garuda run -t "Fetch https://docs.python.org/3/whatsnew/3.13.html and list the r
   the connection is pinned to the address that was checked.
 - The page text arrives under a short source block, for example:
 
-  ```text
+  ```text title="What the agent receives"
   Source: https://docs.python.org/3/whatsnew/3.13.html
   Fetched: 2026-11-06T09:14:02Z · HTTP 200 · text/html · charset utf-8 (header)
   Last-Modified: unknown
@@ -287,43 +340,45 @@ garuda run -t "Fetch https://docs.python.org/3/whatsnew/3.13.html and list the r
   `SERPAPI_API_KEY` is set, otherwise DuckDuckGo) and the retrieval time. A
   failing provider is reported, not replaced by the other one.
 
-To return to a section in a later turn, ask the agent to retain the rendered
-page. These are `web_fetch` arguments (replace the reference with the one the
-first call returns):
+??? note "Return to a section of the page in a later turn"
 
-```json
-{"url": "https://docs.python.org/3/whatsnew/3.13.html", "retain": true, "max_bytes": 2000}
-```
+    Ask the agent to retain the rendered page. These are `web_fetch` arguments
+    (replace the reference with the one the first call returns):
 
-```json
-{"ref": "web:<returned digest>", "section": 2, "offset": 0, "max_bytes": 2000}
-```
+    ```json title="web_fetch arguments"
+    {"url": "https://docs.python.org/3/whatsnew/3.13.html", "retain": true, "max_bytes": 2000}
+    ```
 
-The retained result's visible header lists up to 16 section titles, indices and
-character ranges. Follow its `next sections_from` value to discover later
-sections without refetching:
+    ```json title="web_fetch arguments"
+    {"ref": "web:<returned digest>", "section": 2, "offset": 0, "max_bytes": 2000}
+    ```
 
-```json
-{"ref": "web:<returned digest>", "sections_from": 16, "max_bytes": 2000}
-```
+    The retained result's visible header lists up to 16 section titles,
+    indices and character ranges. Follow its `next sections_from` value to
+    discover later sections without refetching:
 
-`sections_from` defaults to zero and changes only the inventory window. A
-`next sections_from None` header means all indexed sections have been listed.
-`section` is zero-based; `offset` counts characters within that section (or
-within the whole body if `section` is absent). Follow the visible `next offset`
-for the next body page; `None` means the retained selection has ended. Ranges
-exclude headers and truncation markers. SDK callers can also inspect
-`web_source.sections` for full per-section omission evidence and
-`web_source.next_offset` (`null` at the end). The final boundary stays unknown
-if the source was cut short. The inventory cap of 128 sections does not remove
-text from the body.
+    ```json title="web_fetch arguments"
+    {"ref": "web:<returned digest>", "sections_from": 16, "max_bytes": 2000}
+    ```
 
-Retention is opt-in and bounded: 5 MB per snapshot, 16 entries / 8 MB per session,
-64 entries / 16 MB per process, including provenance bytes. The snapshot keeps
-the extraction before `max_bytes` clipping, with its original retrieval time
-and body digest. Eviction or a process restart makes the reference unavailable;
-a miss returns an error and never refetches. Dashboard URL grounding also saves
-the source header and exposes the same metadata on its source record.
+    `sections_from` defaults to zero and changes only the inventory window. A
+    `next sections_from None` header means all indexed sections have been
+    listed. `section` is zero-based; `offset` counts characters within that
+    section (or within the whole body if `section` is absent). Follow the
+    visible `next offset` for the next body page; `None` means the retained
+    selection has ended. Ranges exclude headers and truncation markers. SDK
+    callers can also inspect `web_source.sections` for full per-section
+    omission evidence and `web_source.next_offset` (`null` at the end). The
+    final boundary stays unknown if the source was cut short. The inventory
+    cap of 128 sections does not remove text from the body.
+
+    Retention is opt-in and bounded: 5 MB per snapshot, 16 entries / 8 MB per
+    session, 64 entries / 16 MB per process, including provenance bytes. The
+    snapshot keeps the extraction before `max_bytes` clipping, with its
+    original retrieval time and body digest. Eviction or a process restart
+    makes the reference unavailable; a miss returns an error and never
+    refetches. Dashboard URL grounding also saves the source header and
+    exposes the same metadata on its source record.
 
 ## Search large trees without flooding the context
 
@@ -336,7 +391,7 @@ most of the hits, or matches sit inside minified one-line files.
 garuda run --mode readonly -t "Find every call to legacy_auth and group them by module"
 ```
 
-```text
+```text title="What the agent's grep returns"
 ./src/api/login.py:12:    token = legacy_auth(user)
 ./src/api/session.py:40:    if legacy_auth(user, refresh=True):
 (results capped at 100)
@@ -381,6 +436,9 @@ garuda web --read-only
 
 - A local dashboard opens in your browser. It binds to loopback only and is
   protected by a generated capability token.
+
+**Watch for**
+
 - History-only mode can't start conversations, hand off sessions, or run
   recovery.
 
@@ -390,6 +448,30 @@ another session store. To talk to the agent from the browser, see
 
 ## Next steps
 
-- [Level 2 · Change code](change-code.md): let Garuda edit files, with Git as a safety net.
-- [Workspaces and sandboxes](../harness/workspaces.md): what read-only does and doesn't guarantee.
-- [Level 5 · Build a team of roles](teams.md): run read-only roles on Claude Code or Codex.
+<div class="grid cards" markdown>
+
+-   :material-file-edit-outline: **Level 2 · Change code**
+
+    ---
+
+    Let Garuda edit files, with Git as a safety net.
+
+    [:octicons-arrow-right-24: Next level](change-code.md)
+
+-   :material-shield-lock-outline: **Workspaces and sandboxes**
+
+    ---
+
+    What read-only does and doesn't guarantee.
+
+    [:octicons-arrow-right-24: Read](../harness/workspaces.md)
+
+-   :material-account-group-outline: **Level 5 · Build a team of roles**
+
+    ---
+
+    Run read-only roles on Claude Code or Codex.
+
+    [:octicons-arrow-right-24: Open](teams.md)
+
+</div>

@@ -1,5 +1,15 @@
 # Evaluation
 
+Measure Garuda on benchmarks, record what a run did as a trajectory, and compare configurations on the same tasks.
+
+| You want to | Go to |
+|---|---|
+| Save one run's events to a file | [Records and trajectories](#records-and-trajectories) |
+| Run a public benchmark | [Benchmarks](#benchmarks) |
+| Replay recorded failures without a model | [Offline incident evidence](#offline-incident-evidence) |
+| Compare one model against two | [Dual-model evaluation](#dual-model-evaluation) |
+| Check that an installed harness still answers | [Live harness smoke tests](#live-harness-smoke-tests) |
+
 Evaluation stays outside the core product loop. Harbor runs pin `--mode eval`
 so completion evidence is measured under the strict gate stack, and Garuda can
 export those recorded events as ATIF-v1.7 trajectories.
@@ -22,9 +32,33 @@ steps; the other calls add to `final_metrics` without a step of their own.
 
 ## Benchmarks
 
-- [Terminal-Bench](terminal-bench.md): plan → build → review results on Terminal-Bench 2.1 and terminal-bench@5
-- [SpreadsheetBench](spreadsheet-bench.md)
-- [PDF / OfficeQA](pdf-officeqa.md)
+<div class="grid cards" markdown>
+
+-   :material-console: **Terminal-Bench**
+
+    ---
+
+    Plan → build → review results on Terminal-Bench 2.1 and terminal-bench@5, and how to run it.
+
+    [:octicons-arrow-right-24: Terminal-Bench](terminal-bench.md)
+
+-   :material-table: **SpreadsheetBench**
+
+    ---
+
+    Spreadsheet tasks through the same Harbor agent.
+
+    [:octicons-arrow-right-24: SpreadsheetBench](spreadsheet-bench.md)
+
+-   :material-file-document-outline: **PDF / OfficeQA**
+
+    ---
+
+    Document reading and structured extraction.
+
+    [:octicons-arrow-right-24: PDF and OfficeQA](pdf-officeqa.md)
+
+</div>
 
 For docker-free harness experiments:
 
@@ -216,3 +250,33 @@ session, or else `null`. `reported_version` is the adapter version from the
 handshake, which can differ from the discovered `version`, and is `null` when
 the adapter reports none. Both are `null` for skipped and timed-out runs, and
 no extra prompt is sent to learn them.
+
+## Next steps
+
+<div class="grid cards" markdown>
+
+-   :material-console: **Terminal-Bench**
+
+    ---
+
+    Results and the commands to run the benchmark yourself.
+
+    [:octicons-arrow-right-24: Terminal-Bench](terminal-bench.md)
+
+-   :material-scale-balance: **Dual-model routing**
+
+    ---
+
+    Paired reports, task mixes and release thresholds.
+
+    [:octicons-arrow-right-24: Dual-model routing](dual-model-routing.md)
+
+-   :material-gauge: **Usage, cost and limits**
+
+    ---
+
+    How Garuda counts tokens and cost for every run.
+
+    [:octicons-arrow-right-24: Usage and limits](../features/usage-and-limits.md)
+
+</div>

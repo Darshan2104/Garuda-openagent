@@ -1,5 +1,7 @@
 # Routing and handoff
 
+Choose which runtime a session starts on, skip a harness that has reached its limit, and move a session to another runtime later.
+
 A Garuda session runs on one **runtime** at a time: the native harness
 (`native`) or an external harness such as `claude` or `codex`. This page covers
 how Garuda picks the runtime a session starts on, how a role skips a harness
@@ -16,6 +18,13 @@ later.
   it: [hand it off](#hand-off-a-native-session), or
   [continue it elsewhere](#continue-on-another-runtime).
 
+## Before you start
+
+- For `claude`, `codex` and other external runtimes: the harness installed and
+  logged in with its own CLI. See
+  [Connecting harnesses over ACP](../guides/external-harnesses.md).
+- For `native`: a provider API key.
+
 ## Quick example
 
 ```bash
@@ -23,6 +32,20 @@ garuda runtime list
 garuda run --runtime codex -t "Fix the failing tests" --check "python -m pytest -q"
 garuda run --resume latest --as claude -t "Finish the remaining TODOs"
 ```
+
+The first command shows what is installed. A harness that is not installed
+reads like this, with the install steps in its warning:
+
+```text title="What you should see"
+claude (acp): unavailable
+  version: unknown
+  auth: unknown
+  capabilities: cancel, prompt
+  warning: executable not found: claude-agent-acp. 1. Install Node.js 22+ and Claude Code, then authenticate with your Claude Pro/Max login. …
+```
+
+The second runs one task on Codex. The third starts a new session on Claude
+Code that continues from the last one.
 
 ## Choose the starting runtime
 
@@ -37,8 +60,7 @@ flowchart LR
 (`--role NAME`, or `defaults.role` in `garuda.yaml`) runs on its own harness.
 Without either, rules in your global `~/.agent/settings.yaml` may choose:
 
-```yaml
-# ~/.agent/settings.yaml
+```yaml title="~/.agent/settings.yaml"
 routing:
   default_runtime: native
   fallback_runtime: native
@@ -74,8 +96,7 @@ aliases to runtimes you already trust.
 The classifier is consulted only when no `--runtime`, role or rule chose a
 runtime. It is off unless your global settings turn it on:
 
-```yaml
-# ~/.agent/settings.yaml
+```yaml title="~/.agent/settings.yaml"
 routing:
   default_runtime: native
   classifier:
@@ -125,6 +146,27 @@ An unknown limit never blocks a harness. The choice is made once, before the
 first prompt. For a flow already stopped by a limit, see
 [scheduled recovery](scheduled-recovery.md).
 
+### Example: a coder that moves to Claude Code when Codex is used up
+
+Use this when one subscription often runs out in the middle of the day:
+
+```yaml title="garuda.yaml"
+roles:
+  coder:
+    harness: codex
+    model_id: gpt-5.6-sol
+    fallback: [{harness: claude, model_id: sonnet}]
+```
+
+```bash
+garuda run --role coder -t "Add a /health endpoint and a test for it"
+garuda sessions show latest --json
+```
+
+When the run started on the fallback, `initial_selection` in the JSON says
+`source: fallback`, names Codex in `fallback_from` and gives the reason.
+[Fallbacks](../workflows/roles.md#fallbacks) explains the order and what an entry keeps from the role.
+
 ## Hand off a native session
 
 `garuda runtime handoff` moves a native session to an external harness in one
@@ -138,8 +180,16 @@ garuda runtime handoff --session latest --to codex
 garuda runtime handoff --session latest --to codex --confirm
 ```
 
-The first command only previews. A session an external runtime already owns
-refuses with `runtime.handoff_external_source`. The native runtime as target refuses with `runtime.handoff_native_target`, a resolved runtime that is not external with `runtime.handoff_not_external`, and an unknown or disabled target with `runtime selection refused`. The preview refuses the same targets `--confirm` does. Every refusal exits 2 with the reason on stderr.
+The first command only previews. The preview refuses the same targets
+`--confirm` does, and every refusal exits `2` with the reason on stderr, so a
+script can tell a refused handoff from one that happened.
+
+| Refusal | When |
+|---|---|
+| `runtime.handoff_external_source` | An external runtime already owns the session |
+| `runtime.handoff_native_target` | The target is the native runtime |
+| `runtime.handoff_not_external` | The target resolves to a runtime that is not external |
+| `runtime selection refused` | The target is unknown or disabled |
 
 ## Continue on another runtime
 
@@ -179,17 +229,52 @@ agent a second opinion at checkpoints (`advisor:` in an agent definition). See
 
 ## Limits and gotchas
 
-- An external harness runs as its own process with its own permissions.
-  Garuda's modes, sandboxes and completion gates do not apply inside it.
+!!! warning "An external harness has its own permissions"
+    An external harness runs as its own process with its own permissions.
+    Garuda's modes, sandboxes and completion gates do not apply inside it.
+
 - Handoff starts from a **native** session. To move a harness session, use
   `--resume --as`.
 - In the Python SDK, `Conversation.switch_runtime()` moves an ACP conversation
   to another harness; see [External harnesses from Python](../sdk/external-harness.md).
 
-## See also
+## Next steps
 
-- How it works: [How Garuda drives another harness over ACP](../how-it-works/acp.md).
-- [Connecting harnesses over ACP](../guides/external-harnesses.md).
-- [Sessions](../harness/sessions.md#resume-a-conversation) and [Recovery after a stop](../workflows/recovery.md).
-- [CLI reference: runtimes](../reference/cli.md#runtimes).
-- [Tutorial: Level 7 · Advanced](../use-cases/advanced.md).
+<div class="grid cards" markdown>
+
+-   :material-school: **Tutorial: Level 7 · Advanced**
+
+    ---
+
+    Handoffs, fallbacks and routing rules as recipes you can copy.
+
+    [:octicons-arrow-right-24: Follow the tutorial](../use-cases/advanced.md)
+
+-   :material-connection: **Connecting harnesses over ACP**
+
+    ---
+
+    Install and log in to Claude Code, Codex and the other harnesses.
+
+    [:octicons-arrow-right-24: External harnesses](../guides/external-harnesses.md)
+
+-   :material-restore: **Recovery after a stop**
+
+    ---
+
+    What to do when a flow or a session stops part way.
+
+    [:octicons-arrow-right-24: Recovery](../workflows/recovery.md)
+
+-   :material-cog-outline: **How ACP works**
+
+    ---
+
+    How Garuda drives another harness, and what it records.
+
+    [:octicons-arrow-right-24: How it works](../how-it-works/acp.md)
+
+</div>
+
+More: [resume a conversation](../harness/sessions.md#resume-a-conversation)
+and the [runtime commands](../reference/cli.md#runtimes).
