@@ -375,6 +375,12 @@ body[data-md-color-scheme="slate"] .md-typeset .md-button--primary {
   font-size: 0.8em;
 }
 
+/* A card's command is a teaser; its copy button would cover the text. */
+.md-typeset .grid.cards .md-code__button,
+.md-typeset .grid.cards .md-clipboard {
+  display: none;
+}
+
 .md-typeset .grid.cards > :is(ul, ol) > li {
   min-width: 0;
 }

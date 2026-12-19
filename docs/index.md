@@ -88,24 +88,10 @@ what you already have and gives you the first command.
 
 ## How it fits together
 
---8<-- "docs/_snippets/fit-together.md"
-
 You give Garuda a task. It goes to one agent on the native harness, or to a
-flow whose steps each run as a role.
+flow whose steps each run as a role. Pick a path to see it.
 
-```mermaid
-flowchart TD
-  you(["Your task"])
-  you -- "garuda run" --> one["Native harness<br/>one agent"]
-  you -- "garuda flow run" --> flow["Workflow<br/>plan, build, review"]
-  flow -- "approved" --> checks{"Your checks"}
-  one -- "saved" --> session[("Sessions")]
-  checks -- "saved" --> session
-  click one "harness/" "Native harness"
-  click flow "workflows/" "Workflows"
-  click checks "workflows/checked-flows/" "Checked flows"
-  click session "harness/sessions/" "Sessions"
-```
+--8<-- "docs/_snippets/fit-together.md"
 
 In a workflow, the planner writes a plan, the coder turns it into a patch,
 and the reviewer approves it or sends it back to the coder. Each flow step
