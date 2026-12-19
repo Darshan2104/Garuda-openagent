@@ -1,12 +1,13 @@
 # Ready-to-use workflows
 
-Garuda Starters package five common journeys around the roles, flows, checks,
-sessions and workspace controls you already configure, so you get a real result
-without writing a flow. This page is for anyone with roles set up, on
-subscription harnesses or the native loop. Starters use your configured
-harnesses and models. Preview shows the effective bindings, readiness, supplied
-sources, review policy and the exact quoted equivalent Garuda command; starting
-work is always explicit.
+Garuda Starters are five packaged journeys (ask a role, plan a change, plan from feedback, build and review, run with a role) that give you a real result without writing a flow.
+
+Starters sit on top of the roles, flows, checks, sessions and workspace
+controls you already configure, and use your configured harnesses and models.
+This page is for anyone with roles set up, on subscription harnesses or the
+native harness. Preview shows the effective bindings, readiness, supplied
+sources, review policy and the exact quoted equivalent Garuda command;
+starting work is always explicit.
 
 | Starter | Runs | Changes files? |
 |---|---|---|
@@ -16,58 +17,90 @@ work is always explicit.
 | `build-review` | `plan-build-review` (or `pair` with a selected plan) | Yes |
 | `run-with-role` | One role run (default: `coder`), optionally checked | Yes |
 
-**Before you start:** log in to at least one harness with its own CLI (or
-configure a native provider), then let `garuda init` propose your roles; see
-[Set up and try the reconnect example](#set-up-and-try-the-reconnect-example).
-
-## Preview or start in the dashboard
-
-```bash
-garuda web --read-only --allow-workspace .
+```mermaid
+flowchart LR
+  ask["ask-role<br/>ask a question"] --> answer(["An answer,<br/>nothing changed"])
+  plan["plan-change or<br/>plan-feedback"] -- "plan" --> result["starter result<br/>read the plan"]
+  result -- "you choose to build it" --> build["build-review<br/>pair variant"]
+  build -- "patch and review" --> done(["Changes in your<br/>working tree"])
+  role["run-with-role<br/>one role, optional check"] --> done
 ```
 
-Open the printed token URL and choose **Starters**. Select a journey and
-workspace, fill its fields, then **Preview command** and **Copy command**.
-Run the copied command explicitly in a terminal. The read-only dashboard never
-shows **Start flow**. The preview shows configured
-roles, permission posture, readiness/remedies, source digests, review policy,
-invocation bounds and unknown cost. Changing inputs invalidates the preview;
-preview again after source/configuration changes. The equivalent command uses
-the ordinary flow/run CLI and records an ordinary session. Use
-`garuda starter run` with the same fields to also record structured inputs/source provenance
-and recompile at launch.
+Planning never starts implementation. You pick the plan and start the build
+yourself.
 
-On Linux, start the dashboard without `--read-only` to run a flow-kind preview
-from the browser:
+## Before you start
 
-```bash
-garuda web --allow-workspace . --max-permission smart
-```
+- Garuda installed. See [Install](../guides/getting-started.md).
+- At least one harness logged in with its own CLI (Claude Code, Codex or
+  another), or a native provider and its credential.
+- Roles. `garuda init` proposes them; the steps below run it.
+- For an ACP role that must change nothing (the scout, planner and reviewer),
+  a Docker confinement image. The steps below explain the choices.
 
-After preview, **Start flow** appears only when the selected flow is ready and
-its requested step permissions fit the dashboard ceiling. The browser sends a
-fresh UUIDv4 operation plus the preview and server-authority digests. Garuda
-durably admits that operation, recompiles its sources and configuration, and
-revalidates them under the flow lease before the first child. Repeated clicks or
-HTTP retries with the same operation return the same flow. A stale preview is
-refused and asks for a new preview; an interrupted or restarted operation is
-reported from durable evidence and is never automatically replayed. Follow its
-link in **Sessions** for steps, approvals and final evidence. Run-kind journeys
-show **Start run** (`run-with-role`) or **Ask role** (`ask-role`) under the same
-rules; they run as one owned parent with one role step. Worktree/auto isolation
-and background queue starts are supported on Linux. Background runs continue
-after dashboard shutdown, with durable approvals in the inbox; see
-[Web dashboard](../guides/web-dashboard.md#starters).
+## Quick example
 
-Use **Sessions** to follow the resulting flow or role run. Its starter panel
-shows recorded identities, artifacts, historical verification, review and
-selected-session coverage separately. A completed validated plan offers
-**Preview implementation of this plan**, which opens the `pair` build form with
-that plan selected; it neither previews nor launches automatically. Missing
-evidence remains unknown; ordinary runs disclose absent starter provenance.
-See [Web dashboard](../guides/web-dashboard.md#starters).
+Create the example project, set up roles and preview one starter. Nothing here
+calls a model until you run a starter without `--preview`.
+
+<div class="gd-steps" markdown>
+
+1.  **Create the example project and run its tests**
+
+    ```bash
+    garuda starter example reconnect ~/garuda-reconnect
+    cd ~/garuda-reconnect
+    python -m pytest
+    ```
+
+    The command creates a small retry client (`client.py`, `test_client.py`,
+    `pyproject.toml`, `AGENTS.md`) and commits it to a new local Git
+    repository.
+
+2.  **Let Garuda propose your roles**
+
+    ```bash
+    garuda init
+    ```
+
+    Review the proposal and confirm it in the terminal. To also get the
+    roles and opt-in settings the other packaged flows need, run
+    `garuda init --flows all`.
+
+3.  **See which starters are ready**
+
+    ```bash
+    garuda starter list
+    ```
+
+    ```text title="What you should see before roles are set up"
+    ask-role           needs-setup  Ask a configured role a question; not checked
+    build-review       needs-setup  Build with an independent review; not checked
+    plan-change        needs-setup  Plan a scoped change; not checked
+    plan-feedback      needs-setup  Turn feedback into a plan; not checked
+    run-with-role      needs-setup  Run a task as a chosen role; not checked
+    Run `garuda starter run <id> --preview` to see what a starter needs.
+    ```
+
+    With roles, logins and confinement images in place, the starters you can
+    run show `ready`.
+
+4.  **Preview a plan, then run it**
+
+    ```bash
+    garuda starter show plan-change
+    garuda starter run plan-change --goal "Add reconnect status using the current client" --exclude "Transport rewrite" --constraints "Preserve retry behavior" --source client.py --preview
+    ```
+
+    The preview starts nothing. Run the last command again without
+    `--preview` to produce a plan, then go to [Plan a change](#plan-a-change)
+    to read it and build it.
+
+</div>
 
 ## Set up and try the reconnect example
+
+The quick example above, in full.
 
 Install and authenticate an official supported harness using its own CLI, or
 configure a native provider and its credential. Garuda does not import vendor
@@ -82,7 +115,7 @@ files/directories and links, creates only the selected project, and initializes
 and commits its local Git repository. It neither installs dependencies nor runs
 an agent. Git initialization failure leaves the new directory for inspection.
 
-```bash
+```bash title="All the commands of the quick example"
 garuda starter example reconnect ~/garuda-reconnect
 cd ~/garuda-reconnect
 python -m pytest
@@ -101,6 +134,14 @@ The task is to add observable disconnected/reconnecting/connected status and
 new transition tests while retaining retry attempts and delays. Existing tests
 protect retry behavior; passing them alone does not prove the new feature.
 Neither the project nor these docs contain a staged agent result.
+
+!!! warning "Read-only roles on Claude Code or Codex need Docker"
+    An ACP step that must change nothing runs only inside a Docker
+    confinement image you configure. Without one it refuses with
+    `workspace.readonly_unenforced`. The paragraph below has the detail; the
+    opt-in alternative without Docker is the
+    [separated tier](../workflows/roles.md#read-only-steps-without-docker-the-separated-tier),
+    which covers read-only flow steps and reviewers.
 
 `garuda init` proposes a read-only scout: confined when you have configured a
 confinement image, otherwise an ask-first guardrail on Claude Code that runs
@@ -288,6 +329,53 @@ snapshot; another writer can cause output withholding. Garuda does not certify
 that the model read each supplied source or that its answer is correct. Inspect
 `starter result reconnect-question`; withheld answers remain withheld.
 
+## Preview or start in the dashboard
+
+```bash
+garuda web --read-only --allow-workspace .
+```
+
+Open the printed token URL and choose **Starters**. Select a journey and
+workspace, fill its fields, then **Preview command** and **Copy command**.
+Run the copied command explicitly in a terminal. The read-only dashboard never
+shows **Start flow**. The preview shows configured
+roles, permission posture, readiness/remedies, source digests, review policy,
+invocation bounds and unknown cost. Changing inputs invalidates the preview;
+preview again after source/configuration changes. The equivalent command uses
+the ordinary flow/run CLI and records an ordinary session. Use
+`garuda starter run` with the same fields to also record structured inputs/source provenance
+and recompile at launch.
+
+On Linux, start the dashboard without `--read-only` to run a flow-kind preview
+from the browser:
+
+```bash
+garuda web --allow-workspace . --max-permission smart
+```
+
+After preview, **Start flow** appears only when the selected flow is ready and
+its requested step permissions fit the dashboard ceiling. The browser sends a
+fresh UUIDv4 operation plus the preview and server-authority digests. Garuda
+durably admits that operation, recompiles its sources and configuration, and
+revalidates them under the flow lease before the first child. Repeated clicks or
+HTTP retries with the same operation return the same flow. A stale preview is
+refused and asks for a new preview; an interrupted or restarted operation is
+reported from durable evidence and is never automatically replayed. Follow its
+link in **Sessions** for steps, approvals and final evidence. Run-kind journeys
+show **Start run** (`run-with-role`) or **Ask role** (`ask-role`) under the same
+rules; they run as one owned parent with one role step. Worktree/auto isolation
+and background queue starts are supported on Linux. Background runs continue
+after dashboard shutdown, with durable approvals in the inbox; see
+[Web dashboard](../guides/web-dashboard.md#starters).
+
+Use **Sessions** to follow the resulting flow or role run. Its starter panel
+shows recorded identities, artifacts, historical verification, review and
+selected-session coverage separately. A completed validated plan offers
+**Preview implementation of this plan**, which opens the `pair` build form with
+that plan selected; it neither previews nor launches automatically. Missing
+evidence remains unknown; ordinary runs disclose absent starter provenance.
+See [Web dashboard](../guides/web-dashboard.md#starters).
+
 ## Run a configured flow
 
 The five starters each run a fixed flow or role. To run your own flow, name it:
@@ -316,28 +404,29 @@ options join the effective checks, which run at flow finalization on Linux. The
 equivalent command is the ordinary `garuda flow run NAME --task …` with the same
 compiled task.
 
-A dashboard start (the same HTTP preview and start as the other starters, with
-`starter_id: run-flow`) refuses, at preview, flows the owned engine cannot run:
-a flow `isolation` other than `shared` (`starter.isolation_unsupported`),
-parallel groups (`starter.parallel_ownership_unavailable`: their members run
-in-process outside the owned worker supervision and approval broker), a
-`long_run` step on a non-ACP role (`flow.long_run_unsupported`) and step retries
-in a checked flow (`flow.retries_unsupported`, as with `--check`). Run those
-with the equivalent command in a terminal. Step retries without checks run from
-the dashboard exactly as `garuda flow run` runs them, each attempt its own owned
-worker. A dashboard-started flow is never resumed automatically; it resumes
-explicitly through the dashboard's owned resume, under the plan and authority its
-start admitted ([Resume a dashboard flow](../guides/web-dashboard.md#resume-a-dashboard-flow)),
-and `garuda flow resume` refuses it with `flow.operation_managed`. A flow
-whose step was running when the dashboard's server was killed (SIGKILL, the OOM
-killer) or the machine rebooted resumes the same way once the restarted dashboard
-proves that step's process tree is gone (its supervisor, worker and lease owner
-dead, no process carrying the dead dashboard's lineage, nothing holding the
-workspace): the crashed attempt is settled as a stopped `flow.interrupted`
-attempt with its proof and the step runs again. When anything cannot be proved,
-the resume refuses `flow.interrupted_unsettled`, naming what is uncertain and what
-to do next, and the attempt is never replayed
-([After a hard kill](../guides/web-dashboard.md#resume-a-dashboard-flow)).
+??? note "Starting `run-flow` from the dashboard: what is refused, and how it resumes"
+    A dashboard start (the same HTTP preview and start as the other starters, with
+    `starter_id: run-flow`) refuses, at preview, flows the owned engine cannot run:
+    a flow `isolation` other than `shared` (`starter.isolation_unsupported`),
+    parallel groups (`starter.parallel_ownership_unavailable`: their members run
+    in-process outside the owned worker supervision and approval broker), a
+    `long_run` step on a non-ACP role (`flow.long_run_unsupported`) and step retries
+    in a checked flow (`flow.retries_unsupported`, as with `--check`). Run those
+    with the equivalent command in a terminal. Step retries without checks run from
+    the dashboard exactly as `garuda flow run` runs them, each attempt its own owned
+    worker. A dashboard-started flow is never resumed automatically; it resumes
+    explicitly through the dashboard's owned resume, under the plan and authority its
+    start admitted ([Resume a dashboard flow](../guides/web-dashboard.md#resume-a-dashboard-flow)),
+    and `garuda flow resume` refuses it with `flow.operation_managed`. A flow
+    whose step was running when the dashboard's server was killed (SIGKILL, the OOM
+    killer) or the machine rebooted resumes the same way once the restarted dashboard
+    proves that step's process tree is gone (its supervisor, worker and lease owner
+    dead, no process carrying the dead dashboard's lineage, nothing holding the
+    workspace): the crashed attempt is settled as a stopped `flow.interrupted`
+    attempt with its proof and the step runs again. When anything cannot be proved,
+    the resume refuses `flow.interrupted_unsettled`, naming what is uncertain and what
+    to do next, and the attempt is never replayed
+    ([After a hard kill](../guides/web-dashboard.md#resume-a-dashboard-flow)).
 
 ## Inspect, interrupt and recover
 
@@ -389,8 +478,46 @@ Its adapter may be installed only inside the image. The parent verifies the
 read-only source mount and owns the container until removal is proved; no host
 runtime or host vendor credentials are substituted.
 
+## When something goes wrong
+
+| You see | What it means | What to do |
+|---|---|---|
+| `starter.missing_roles` | The starter's flow names roles you have not defined (the message lists them) | Run `garuda init` |
+| `needs-setup` in `garuda starter list` | Something the starter needs is missing, such as a role, a harness CLI, a confinement image or an independent reviewer | Run the starter with `--preview` to see what it needs |
+| `workspace.readonly_unenforced` | A no-edits ACP step has no Docker confinement image | Configure an image; see [role confinement](teams.md#keep-a-role-from-changing-anything) |
+| `build-review` stays `needs-setup` on one harness | Coder and reviewer have the same harness and model | Use one of the three remedies under [Build and review](#build-and-review) |
+| `starter.input_invalid: unknown fields: ['options']` | A flow starter was given `--check`, `--name`, `--bg` or `--isolation` | Run the equivalent `garuda flow run` command yourself |
+| `flow.operation_managed` | `garuda flow resume` on a flow the dashboard started | [Resume it from the dashboard](../guides/web-dashboard.md#resume-a-dashboard-flow) |
+
+More help: [what to do when a flow stops](../workflows/recovery.md#what-to-do-when-a-flow-stops)
+and [common first-run failures](../features/diagnostics.md#common-first-run-failures).
+
 ## Next steps
 
-- [Worked example: Codex and Claude](codex-and-claude.md): every starter run on subscription logins, with results.
-- [Write your own flow](teams.md#write-your-own-flow): change or add flows in `garuda.yaml`.
-- [Web dashboard → Starters](../guides/web-dashboard.md#starters): preview and start from the browser.
+<div class="grid cards" markdown>
+
+-   :material-account-switch: **Codex and Claude together**
+
+    ---
+
+    Every starter run on subscription logins, with results.
+
+    [:octicons-arrow-right-24: Worked example](codex-and-claude.md)
+
+-   :material-pencil-ruler: **Write your own flow**
+
+    ---
+
+    Change or add flows in `garuda.yaml`.
+
+    [:octicons-arrow-right-24: Level 5](teams.md#write-your-own-flow)
+
+-   :material-monitor-dashboard: **Starters in the dashboard**
+
+    ---
+
+    Preview and start from the browser.
+
+    [:octicons-arrow-right-24: Web dashboard](../guides/web-dashboard.md#starters)
+
+</div>
