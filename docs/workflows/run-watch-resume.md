@@ -367,10 +367,13 @@ Press ++ctrl+c++ in the terminal running `garuda flow run`, or send it SIGTERM.
 - A **checked** flow cancels the step, proves its worker tree closed, records
   a settled `flow.interrupted` stop and exits 143 on SIGTERM.
   `garuda flow resume` reruns that step.
-- A flow **without checks** cannot prove the step's harness is gone, so the
-  interrupted step is quarantined and the flow cannot be resumed; inspect the
-  workspace and start a new flow. An interruption between two steps leaves
-  nothing quarantined.
+- A flow **without checks** closes the step's harness and scans for any
+  process still carrying the run's token. If none is left, it records a
+  settled `flow.interrupted` stop and `garuda flow resume` reruns the step.
+  Otherwise (or for a Docker or native step) the step is quarantined with a
+  reason that says what is uncertain; inspect the workspace and start a new
+  flow ([details](recovery.md#interruptions-and-quarantine)). An interruption
+  between two steps leaves nothing quarantined.
 - A flow started from the dashboard stops when the dashboard stops; resume
   it from its session page.
 
