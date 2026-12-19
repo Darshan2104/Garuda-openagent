@@ -43,6 +43,18 @@ class AcpSilenceError(AcpTimeoutError):
     liveness = "silence"
 
 
+class AcpRepeatError(AcpError):
+    """The opt-in repeat watch ended a turn that repeated one failing tool call.
+
+    Not an :class:`AcpTimeoutError`: a flow's ``after_turn`` hook still sees it.
+    ``evidence`` is plain (not redacted); the message carries no agent text.
+    """
+
+    def __init__(self, message: str, *, evidence: dict | None = None):
+        super().__init__(message)
+        self.evidence = dict(evidence or {})
+
+
 class AcpProtocolError(AcpError):
     """Framing, JSON, or envelope violated the contract."""
 

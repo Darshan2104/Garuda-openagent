@@ -181,6 +181,7 @@ def classify_exception(exc: BaseException) -> tuple[str, str]:
         AcpExitError,
         AcpProtocolError,
         AcpRemoteError,
+        AcpRepeatError,
         AcpTimeoutError,
         AcpUsageLimitError,
     )
@@ -192,6 +193,8 @@ def classify_exception(exc: BaseException) -> tuple[str, str]:
         return f"acp.remote.{suffix}", "agent-response"
     if isinstance(exc, AcpTimeoutError):
         return "acp.timeout", "agent-transport"
+    if isinstance(exc, AcpRepeatError):
+        return "acp.repeated_failure", "agent-runtime"
     if isinstance(exc, AcpExitError):
         return "acp.process_exit", "agent-process"
     if isinstance(exc, AcpCancelledError):

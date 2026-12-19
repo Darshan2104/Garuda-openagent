@@ -635,6 +635,21 @@ the fix. If you only have a code, search this page for it, or jump to
     task or `long_run`, then `garuda flow resume FLOW_ID`. See
     [Long steps](../workflows/long-running-steps.md#long-steps-the-turn-loop).
 
+??? question "A flow stops with `flow.step_repeated_failure`"
+
+    With `flows.protections` on, Garuda watched an ACP step's harness and saw
+    one tool call fail five times in one turn with exactly the same result. This
+    is detection after the fact: Garuda cannot block a harness's tool call, so
+    it ended the turn (which closes the harness session) and sent one more turn
+    in a fresh session with a note. The step paused because the same call failed
+    the same way again (or the step's container cannot restart its harness).
+    Calls that succeeded, failed differently, depend on the time, were denied by
+    Garuda or launched a detached process never count, and a wait or poll, or a
+    successful change, between attempts starts the count again. Look at the call and its
+    error in `garuda flow show FLOW_ID` (`repeated_failure` in the receipt),
+    fix the cause, then `garuda flow resume FLOW_ID` runs the step again. It is
+    never retried or routed automatically.
+
 ??? question "A long flow step looks stuck"
 
     `garuda flow show FLOW_ID` prints its live status: the step and attempt,
@@ -881,6 +896,7 @@ the same place means the harness failed without a numbered error.
 | `acp.timeout` | A call to an external harness over ACP passed its deadline, for example the startup handshake (`initialize exceeded its 30s deadline`). Recorded as the turn's failure code and as a cause in `garuda runtime support`. In a flow, a silent step is reported as `flow.step_silent` instead. | For a slow start, raise `harnesses.ID.handshake_timeout_sec` in your user `garuda.yaml` (5 to 600). Otherwise run again, or `garuda flow resume FLOW` for a flow step. |
 | `acp.process_exit` | The external harness process exited unexpectedly; the record keeps its exit code and the end of its stderr. | Check the harness on its own (`garuda doctor --runtime ID`, or run its CLI), then run again or `garuda flow resume FLOW`. |
 | `acp.cancelled` | A pending call to the harness was cancelled: the run was stopped (Ctrl-C, a cancel, a flow stop), or the agent ended its turn cancelled, often after Garuda denied an action it asked for. | Nothing if you stopped it. If an action was denied, see `permission.denied`, then run the task again. |
+| `acp.repeated_failure` | The opt-in repeat watch ended a harness turn: one tool call failed the same way, with the same result, as many times as the watch's limit. Garuda cannot block the harness's own tool, so it ended the turn and stopped the agent. Only a caller that asked for the watch can see it. | Read the step's last events for the failing call, fix what it needs (a missing path, a tool, a permission), then run the task again. |
 | `permission.denied` | Garuda's permission broker denied an action the agent requested, and the turn ended. Recorded as a cause (boundary `permission-broker`) in the session's evidence. | Answer approvals where someone can (`garuda chat`, the dashboard, `garuda approvals answer`), or allow the action in the role's or agent's rules if it should be allowed. |
 
 ### Roles
@@ -1102,6 +1118,7 @@ A step stop ends the run with `[garuda] flow stopped: ...`, exit 3 (143 after SI
 | `flow.step_silent` | The step's harness sent nothing for `limits.silence_min` (`tool_silence_min` while a tool ran), so Garuda stopped it. | Raise the limit if needed, then `garuda flow resume FLOW`. |
 | `flow.step_no_progress` | A `long_run` step paused after `no_progress_turns` turns with no change Garuda could measure. | Read the step's progress file, adjust the task or `long_run`, then `garuda flow resume FLOW`. |
 | `flow.step_cut_off` | With `flows.protections: true`, a step's turn was cut off at the harness's token or request limit and was still cut off after its one continuation (or its session was no longer live). It is retried by the step's `retries`. | Make the task smaller or raise the model's output limit, then `garuda flow resume FLOW`. |
+| `flow.step_repeated_failure` | With `flows.protections`, the same tool call failed the same way five times in one turn, again after one fresh harness session. | Read the call in `garuda flow show`, fix its cause or change the task, then `garuda flow resume FLOW`. |
 | `flow.step_max_turns` | A `long_run` step used `long_run.max_turns`. | Raise `max_turns` if the work needs it, then `garuda flow resume FLOW`. |
 | `flow.step_refused` | The model refused the step's task; Garuda never continues a refusal by itself. | Change the task or role, then `garuda flow resume FLOW`. |
 | `flow.quota_wait` | A Claude step hit its usage limit; the flow paused with the reset time (`garuda flow show` prints it). It continues by itself only while quota recovery waits for it (a flow without checks started after `garuda recovery enable`) or its checked `garuda flow run` process is still waiting for the reset; the dashboard says which. Also refuses a resume while another process is waiting for that reset. | Run `garuda flow resume FLOW` after the reset, or stop the waiting process to resume now. |
@@ -1157,7 +1174,7 @@ A [sign-off step](../workflows/defining-flows.md#sign-off-steps) runs no agent: 
 
 ### Flow resume and recovery
 
-`garuda flow resume FLOW` never replays a step that has a receipt. A flow run without `--check` resumes after any settled stop, including a `flow.interrupted` stop recorded when Ctrl-C or SIGTERM interrupted a step whose processes were proved gone, and runs the first step that has no finished receipt, with the current `garuda.yaml`. It refuses a flow whose own process still runs (`flow.resume_in_progress`, nothing is written), a step that was launched and never settled or was interrupted without that proof (`flow.quarantined`) and a reviewed step without an approval (`flow.review_unresolved`). A checked flow resumes only from these stops before its checks began: `flow.step_failed`, `flow.output_missing`, `flow.artifact_malformed`, `flow.artifact_too_large`, `flow.review_invalid`, `flow.interrupted`, `flow.step_deadline`, `flow.step_silent`, `flow.step_no_progress`, `flow.step_max_turns`, `flow.step_refused`, `flow.step_cut_off`, `flow.quota_wait`, `flow.infra_wait`, `workspace.readonly_unenforced`, and a role refusal such as `role.start_failed`. It also continues a crashed attempt it can prove closed, and runs an interrupted check phase again. Every other checked stop refuses with `flow.stop_not_resumable`. Quarantined flows (`flow.cleanup_unproved`, `flow.evidence_incomplete`, `flow.evidence_unavailable`, `flow.step_backstop`) are never resumed. A dashboard-started flow resumes only from the dashboard.
+`garuda flow resume FLOW` never replays a step that has a receipt. A flow run without `--check` resumes after any settled stop, including a `flow.interrupted` stop recorded when Ctrl-C or SIGTERM interrupted a step whose processes were proved gone, and runs the first step that has no finished receipt, with the current `garuda.yaml`. It refuses a flow whose own process still runs (`flow.resume_in_progress`, nothing is written), a step that was launched and never settled or was interrupted without that proof (`flow.quarantined`) and a reviewed step without an approval (`flow.review_unresolved`). A checked flow resumes only from these stops before its checks began: `flow.step_failed`, `flow.output_missing`, `flow.artifact_malformed`, `flow.artifact_too_large`, `flow.review_invalid`, `flow.interrupted`, `flow.step_deadline`, `flow.step_silent`, `flow.step_no_progress`, `flow.step_max_turns`, `flow.step_refused`, `flow.step_cut_off`, `flow.step_repeated_failure`, `flow.quota_wait`, `flow.infra_wait`, `workspace.readonly_unenforced`, and a role refusal such as `role.start_failed`. It also continues a crashed attempt it can prove closed, and runs an interrupted check phase again. Every other checked stop refuses with `flow.stop_not_resumable`. Quarantined flows (`flow.cleanup_unproved`, `flow.evidence_incomplete`, `flow.evidence_unavailable`, `flow.step_backstop`) are never resumed. A dashboard-started flow resumes only from the dashboard.
 
 | Code | Meaning | What to do |
 |---|---|---|
@@ -1277,6 +1294,7 @@ These come from the dashboard's owned flow gateway (start, preview or Resume but
 | `run.cancelled` | The run was stopped by Ctrl-C (exit 130) or SIGTERM (exit 143); the session is recorded `cancelled` and parked approvals are withdrawn. | Nothing; run again if needed. |
 | `run.deadline_exceeded` | Session error code: an ACP run passed `--deadline-sec`, or a flow step's native worker ran out of its deadline; the turn was cancelled. | Raise `--deadline-sec` (or the step's `limits.deadline_min`) and run again. |
 | `run.silence_exceeded` | Session error code of a flow step whose harness was silent past `limits.silence_min`; the flow itself stops with `flow.step_silent`. | Raise the step's silence limit, then `garuda flow resume FLOW`. |
+| `run.repeated_failure` | Session error code of a run whose harness repeated one failing tool call until the opt-in repeat watch ended the turn (`stop_reason: repeated_failure`). | See `acp.repeated_failure`. |
 | `run.owner_lost` | Recorded by `garuda runtime recover`: the run's process exited without settling, and recovery proved it gone and recorded the session interrupted. | Inspect the workspace and run the task again (or continue it with `garuda run --resume S -t "..."`). |
 | `run.options_unsupported` | `garuda run --mode eval` or `--mode rigorous` on an ACP runtime (a role on an external harness, `--runtime`, or routing): their completion gates exist only in the native loop, so the run is refused before any session exists, foreground and `--bg` (the SDK refuses the same with `sdk.options_unsupported`). A background worker whose classifier picks an ACP runtime settles `refused` with this code. | Use `--runtime native` or a native role for eval gates, or `--mode interactive` (or `readonly`) on the harness. |
 | `run.acp_limit_unenforceable` | A background run's worker refused because the runtime chosen at run time (by the classifier) is ACP, which cannot enforce `--max-turns`, an invalid `--deadline-sec` or the spend caps. `sessions show` reads `refused`. | Drop those limits, or name a native runtime with `--runtime`. |
