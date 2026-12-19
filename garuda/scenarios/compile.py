@@ -106,6 +106,15 @@ def _limits(flow: dict | None) -> dict:
             rounds = step["review"].get("max_rounds", 1)
             pairs += rounds + 1
             invocations += 2 * rounds
+    if any("on_result" in step for step in flow["steps"]):
+        # A branching flow (#1054) visits steps more than once: every route taken
+        # from a step with max_hops counts one hop, and branching.validate proves
+        # the other moves acyclic, so at most one pass over the steps happens
+        # between two counted hops: 1 + the sum of every step's max_hops passes.
+        invocations *= 1 + sum(step.get("max_hops", 0) for step in flow["steps"])
+        return {"max_role_invocations": invocations, "review_pairs": pairs, "cost": "unknown",
+                "note": "Configured flow steps/review retries, times 1 + the flow's max_hops "
+                        "total (on_result routes); excludes runtime fallbacks and consults."}
     return {"max_role_invocations": invocations, "review_pairs": pairs, "cost": "unknown",
             "note": "Configured flow steps/review retries; excludes runtime fallbacks and consults."}
 

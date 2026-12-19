@@ -116,7 +116,9 @@ def _owned_shape_blockers(name: str, flow: dict, block, *, checked: bool,
     checks runs them. With ``approvals.owned_shapes: true`` (``owned_shapes``,
     #1207) a checked flow runs them too. A non-shared ``isolation`` refuses
     (``starter.isolation_unsupported``); parallel groups are refused below unless
-    ``owned_shapes`` admits them.
+    ``owned_shapes`` admits them. ``on_result`` routes (#1054) are refused
+    unless ``owned_shapes`` admits them (#1207 part 3); a check step (#1138) is
+    refused whatever the setting: its command runs outside any owned worker.
     Packaged flows have none of these shapes, so the packaged starters'
     authority is unchanged. Blockers are not part of the envelope or its digest.
     """
@@ -132,13 +134,14 @@ def _owned_shape_blockers(name: str, flow: dict, block, *, checked: bool,
                   "ends the run.",
                   f"Remove the step's retries or the checks; `garuda flow run {name}` without "
                   "--check runs them.")
-    if any("on_result" in step or "check" in step for step in flow.get("steps", [])):
+    routes = any("on_result" in step for step in flow.get("steps", []))
+    checks = any("check" in step for step in flow.get("steps", []))
+    if checks or (routes and not owned_shapes):
         from garuda.flows.branching import UNSUPPORTED_STOP
 
         block(UNSUPPORTED_STOP,
               f"Flow {name} routes on step results ("
-              + ("on_result or a check step" if any("check" in step for step in flow.get("steps", []))
-                 else "on_result")
+              + ("on_result or a check step" if checks else "on_result")
               + "), which a dashboard start does not run yet: owned evidence and resume "
               "assume steps run in list order.",
               f"Run `garuda flow run {name}` from a terminal without checks.")
@@ -231,11 +234,14 @@ def flow_authority(plan, context, *, max_permission: str, server_epoch: str,
     checked = _checked(plan)
     shapes = _owned_shapes(context)
     _owned_shape_blockers(plan.target, flow, block, checked=checked, owned_shapes=shapes)
-    # Checked step retries, and parallel groups, admitted by approvals.owned_shapes (#1207).
+    # Checked step retries, parallel groups, and on_result routes in a flow without
+    # a check step (part 3), admitted by approvals.owned_shapes (#1207).
     from garuda.config.garuda_yaml import effective_flow_steps
 
     shaped = shapes and ((checked and any(s.get("retries") for s in effective_flow_steps(flow)))
-                         or any(s.get("parallel") for s in flow.get("steps", [])))
+                         or any(s.get("parallel") for s in flow.get("steps", []))
+                         or (any("on_result" in s for s in flow.get("steps", []))
+                             and not any("check" in s for s in flow.get("steps", []))))
     for index, step in enumerate(flow.get("steps", [])):
         if step.get("parallel") and not shapes:
             from garuda.flows.engine import PARALLEL_OWNED_REASON
@@ -298,8 +304,8 @@ def flow_authority(plan, context, *, max_permission: str, server_epoch: str,
                  # off after a preview changes the digest, so the start refuses.
                  **({"confined_copies": True} if delegated and _confined(context) and any(
                      (s.get("delegate") or {}).get("mode") == "edit" for s in steps) else {}),
-                 # Bound only when it admits a checked flow's retries or a parallel
-                 # group (#1207): turning it off after a preview changes the digest;
+                 # Bound only when it admits a checked flow's retries, a parallel
+                 # group or on_result routes (#1207): turning it off after a preview changes the digest;
                  # unchanged otherwise.
                  **({"owned_shapes": True} if shaped else {})},
         "capabilities": _capabilities(backend_available, approval_available),

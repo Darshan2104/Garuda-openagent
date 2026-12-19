@@ -84,7 +84,10 @@ Layers apply in order: package default, user file, project file, command line.
   step `retries`, from a terminal or a dashboard start, each attempt in its own
   supervised worker, and run a [parallel group](checked-flows.md#parallel-groups)
   (also from an unchecked dashboard start), each member in its own read-only
-  supervised worker. A project file may turn it off, never on.
+  supervised worker. It also lets them run a flow whose steps use
+  [`on_result`](checked-flows.md#branching), each visit in its own supervised
+  worker; a flow with a check step stays refused. A project file may turn it
+  off, never on.
 - `approvals.confined_copies` (off by default, Linux with Landlock and
   unprivileged user namespaces) locks each
   session of such an editing delegate step to its own copy of the workspace:

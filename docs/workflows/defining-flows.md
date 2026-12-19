@@ -864,9 +864,13 @@ flows keep their digest.
 **Not yet supported** (refused): `on_result` on a reviewed step or the
 terminal reviewer, routing on a review verdict, parallel groups or delegate
 steps in a flow that uses `on_result`, `on_result` with `retries` on the same
-step, a reviewed step as a branch step, and running a branching flow checked
-(`--check` or `checks:` in `garuda.yaml`), from the dashboard or under quota
-recovery (`flow.branching_unsupported`). With the setting off, a flow that
+step, a reviewed step as a branch step, and running a branching flow under
+quota recovery (`flow.branching_unsupported`). A checked run (`--check` or
+`checks:` in `garuda.yaml`) or a dashboard start refuses it too unless
+[`approvals.owned_shapes: true`](checked-flows.md#branching) is set in your user
+`garuda.yaml`; then every visit runs as its own supervised worker, with the same
+routes and hop limits, and the checks run once on the final workspace. With the
+setting off, a flow that
 uses `on_result` is refused before it starts (`flow.branching_disabled`).
 A flow that uses `on_result` cannot have a [sign-off step](#sign-off-steps)
 yet: a route could skip the sign-off or re-run the step it approved, and a
@@ -942,7 +946,10 @@ routed to by `check.failed` is also told which check attempt sent it there.
 
 **A check step is not verification.** It never sets a flow's verification
 verdict and never satisfies a [checked flow's](checked-flows.md) checks; a
-flow with a check step cannot run checked at all (`flow.branching_unsupported`).
+flow with a check step cannot run checked or from the dashboard at all
+(`flow.branching_unsupported`), even with `approvals.owned_shapes` on: its
+command runs outside any supervised worker, with no closure proof or evidence
+boundary.
 
 **How it runs** (the short design):
 

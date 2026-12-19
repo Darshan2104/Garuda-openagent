@@ -2481,9 +2481,15 @@ class FlowRunner:
                                or self.quota_recovery is not None):
             # Checked evidence, owned resume and quota continuations assume steps
             # run in list order; the first version of branching refuses them (#1054).
-            from garuda.flows.branching import UNSUPPORTED_STOP, unsupported_message
+            # `approvals.owned_shapes` admits a checked or dashboard flow (#1207 part
+            # 3): every visit is an owned attempt and a routed failure stays in the
+            # coverage (`_walked_past`). A check step's command runs outside any owned
+            # worker (no closure, no evidence boundary), so it stays refused.
+            from garuda.flows.branching import UNSUPPORTED_STOP, is_check, unsupported_message
 
-            raise FlowStopped(UNSUPPORTED_STOP, unsupported_message(self.steps))
+            if not (self.owned_shapes and self.quota_recovery is None
+                    and not any(is_check(step) for step in self.steps)):
+                raise FlowStopped(UNSUPPORTED_STOP, unsupported_message(self.steps))
         if self.require_owned and any("delegate" in step for step in self.steps):
             self._owned_delegate_gate()
         gate = next((step for step in self.steps if "signoff" in step), None)
@@ -4001,6 +4007,11 @@ class FlowRunner:
                                         "flow %s: could not record the branch path",
                                         self.flow_session)
                             raise
+                        # The routed failure this run walks past stays in the evidence
+                        # coverage (#1207 part 3), as a retried attempt does.
+                        walked = self._settled_receipts.get((sid, attempt))
+                        if walked is not None:
+                            self._walked_past[(sid, attempt)] = walked
                         tried[sid] = attempt
                         result, failure = stop.code, stop
                     else:

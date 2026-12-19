@@ -305,6 +305,46 @@ garuda flow run reviewed-fix -t "Fix what the reviewers find" --check "python -m
   once every member is proved closed; `flow resume` runs the whole group again.
   A group attempt whose flow process died is never continued.
 
+### Branching
+
+With the same setting on (and `flows: {branching: true}` in `settings.yaml`, as
+from a terminal), a checked flow runs a flow whose steps route on their results
+([`on_result`](defining-flows.md#branch-on-a-step-result)) instead of refusing it
+(`flow.branching_unsupported`):
+
+```yaml
+flows:
+  fix-loop:
+    steps:
+      - {id: build, role: coder, outputs: [patch]}
+      - {id: test, role: tester, inputs: [patch], outputs: [notes],
+         on_result: {flow.step_failed: fix}, max_hops: 2}
+      - {id: fix, role: coder, outputs: [patch], on_result: {done: test}}
+```
+
+```bash
+garuda flow run fix-loop -t "Fix the failing parser test" --check "python -m pytest -q"
+```
+
+- Every visit is its own attempt: a supervised worker with its own closure
+  proof, intent, receipt and evidence boundary. A routed failure stays in the
+  evidence, as a retried attempt does.
+- Routes, hop counts and `max_hops` are the same as from a terminal. A route
+  is taken only on Garuda's own receipt (`done` or a step failure from an
+  attempt that ran and settled), never on a refusal. An attempt whose closure
+  is not proved quarantines the flow and is never routed.
+- The checks run once, after the last visit, on the final workspace.
+- A stop and `flow resume` continue the path with the same hop counts and the
+  setting the flow started with.
+- `flow.max_hops_reached` is final in a checked flow: the checks never run and
+  no resume checkpoint is kept, so start a new flow (raise `max_hops` first).
+- A flow with a [check step](defining-flows.md#check-steps-run-a-command-and-branch-on-pass-or-fail)
+  stays refused whatever the setting: its command runs outside any supervised
+  worker, with no closure proof and no evidence boundary.
+
+A dashboard start runs it the same way (see
+[the web dashboard](../guides/web-dashboard.md)).
+
 ## Review approval is bound to the candidate
 
 A reviewer's approval is bound to the build attempt it reviewed, that
@@ -346,7 +386,7 @@ records were proved (`committed`, `uncommitted`, `not_started`, `none` or
 | `flow.retries_unsupported` | A step sets `retries` and `approvals.owned_shapes` is off ([Retries](#retries-parallel-groups-and-branching)) |
 | `flow.delegate_verification_unavailable` | The flow has a delegate step and `approvals.owned_delegate` is off ([Delegate steps](#delegate-steps-in-a-checked-flow)) |
 | `flow.copy_confinement_unavailable` | `approvals.confined_copies` is on and this host cannot lock each session to its copy ([Lock each copy](#lock-each-copy-to-its-session)) |
-| `flow.branching_unsupported` | A step uses `on_result`, or the flow has a [check step](defining-flows.md#check-steps-run-a-command-and-branch-on-pass-or-fail). A check step is not verification: it never sets the verdict and never satisfies these checks |
+| `flow.branching_unsupported` | A step uses `on_result` and `approvals.owned_shapes` is off ([Branching](#branching)), or the flow has a [check step](defining-flows.md#check-steps-run-a-command-and-branch-on-pass-or-fail) (whatever the setting). A check step is not verification: it never sets the verdict and never satisfies these checks |
 | `flow.step_backstop` (quarantine) | A step ran past one hour without `limits.deadline_min` ([Step limits](long-running-steps.md#step-limits)) |
 
 ## Merge a checked worktree flow
