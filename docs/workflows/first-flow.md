@@ -21,6 +21,9 @@ flowchart LR
   [Use your subscriptions](subscriptions.md) has the commands.
 - A Git checkout with at least one commit. The steps use a small practice
   repository.
+- Python with pytest, so that `python -m pytest -q` works in the project.
+  Stock macOS has no `python` command: use the project's virtual environment
+  or adjust the command.
 - Linux if you want `--check` on a flow. On macOS, leave `--check` out.
 - About 10 minutes plus the agents' time.
 
@@ -82,6 +85,7 @@ flowchart LR
         flows:
           plan-build-review:           # replaces the packaged flow of this name
             description: Plan, build and review in your checkout, without Docker.
+            limits: {silence_min: 30}  # stop a step whose harness is silent for 30 minutes
             steps:
               - {id: plan, role: planner, outputs: [plan]}
               - id: build
@@ -94,7 +98,10 @@ flowchart LR
 
         `garuda init` on a machine with only Codex proposes read-only roles
         that need a Docker image, which is why this tab writes the file by
-        hand.
+        hand. With this file, `garuda config check` prints one `[advice]`
+        line about the review step (`advice.edit_unchecked`). That is
+        expected: the reviewer is kept from editing by its ask-first mode,
+        and advice never blocks a run.
 
 2.  **Check before you run**
 
@@ -141,8 +148,10 @@ flowchart LR
 
     `flow run` prints one line per step attempt, the review result and the
     verification, then one JSON line with the flow's ID. It exits `0` when
-    the flow completed, `3` when it stopped, and `2` when it refused to start
-    (an unknown flow, a missing role, an invalid `garuda.yaml`).
+    the flow completed, `3` when it stopped, `2` when it refused to start
+    (an unknown flow, a missing role, an invalid `garuda.yaml`), and `130`
+    or `143` when it was interrupted by Ctrl-C or SIGTERM
+    ([Run a flow](run-watch-resume.md#run-a-flow)).
 
     !!! tip "Let your tests decide (Linux)"
         Add `--check "python -m pytest -q"` to the command. `--check`
@@ -180,7 +189,7 @@ Print the flow you just ran with `garuda config show --flow plan-build-review`.
 Each part does one job:
 
 - **`harness` and `model_id`** pick who does the work. Any step can use any
-  harness: Claude Code, Codex, OpenCode or Garuda's native loop.
+  harness: Claude Code, Codex and others, or the native harness.
 - **`permissions`** is a ceiling. `auto` lets the harness decide what to ask;
   in a flow step nobody answers, so a request it does ask is denied.
   `approvals.allow` lists shell commands a step may run anyway.

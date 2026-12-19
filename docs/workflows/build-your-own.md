@@ -26,6 +26,9 @@ flowchart LR
     cd ~/garuda-reconnect
     ```
 
+- Python with pytest, so that `python -m pytest -q` works in the project.
+  Stock macOS has no `python` command: use the project's virtual environment
+  or adjust the command.
 - About 15 minutes, plus the agents' time when you run the flow.
 
 ## Build it step by step
@@ -100,7 +103,7 @@ flowchart LR
             harness_mode: read-only    # asks before every edit, so it cannot edit in a flow
         ```
 
-    Three things to notice:
+    Four things to notice:
 
     - **`permissions: auto` on the coder.** Nobody answers approval requests
       inside a flow, so a request the harness asks is denied. `auto` lets the
@@ -142,6 +145,10 @@ flowchart LR
             role: coder
             outputs: [patch]
     ```
+
+    `garuda config check` on this file prints an `[advice]` line about a
+    missing silence limit (`advice.no_silence_limit`). That is expected until
+    step 5 adds the limit; advice never blocks a run.
 
 4.  **Add a review round with a limit**
 
@@ -317,9 +324,11 @@ flowchart LR
         {"flow_session": "5d4e57e4-…", "state": "completed"}
         ```
 
-    The command exits `0` when the flow completed, `3` when it stopped and
-    `2` when it refused to start. The coder's changes are in your working
-    tree, ready to read with `git diff` and commit.
+    The command exits `0` when the flow completed, `3` when it stopped,
+    `2` when it refused to start, and `130` or `143` when it was interrupted
+    by Ctrl-C or SIGTERM ([Run a flow](run-watch-resume.md#run-a-flow)). The
+    coder's changes are in your working tree, ready to read with `git diff`
+    and commit.
 
 8.  **Watch it**
 
@@ -424,9 +433,11 @@ flowchart LR
     ([Isolation](defining-flows.md#isolation-shared-or-worktree)).
 
 ??? question "Can a step use Garuda's own native harness?"
-    Yes. Give a role `harness: native` and a provider model string as
-    `model_id`. That role calls the model provider directly and needs its API
-    key; the other roles keep their own logins. See
+    Yes. Give a role `harness: native`. Its `model_id` is a provider model
+    string or the name of a model alias from `~/.agent/settings.yaml`. That
+    role calls the model directly, so it needs a provider API key or a local
+    model; the other roles keep their own logins. See
+    [Models: in a workflow](../harness/models.md#in-a-workflow) and
     [Use the native harness as a role](../guides/external-harnesses.md#use-the-native-harness-as-a-role).
 
 ??? question "Can the flow loop until the tests pass?"
