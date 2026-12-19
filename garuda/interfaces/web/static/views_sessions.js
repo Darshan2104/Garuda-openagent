@@ -1392,6 +1392,7 @@ var FLOW_STOPS = {
   "flow.step_silent": { text: "The step's harness went silent for longer than its silence limit.", resume: true },
   "flow.step_no_progress": { text: "The long step paused: its turns made no measurable progress.", resume: true },
   "flow.step_max_turns": { text: "The long step paused: it used its whole turn budget.", resume: true },
+  "flow.step_repeated_failure": { text: "The step paused: the same tool call kept failing the same way, so Garuda ended the turn and paused the step (after one fresh session, when its harness could be restarted).", resume: true },
   "flow.step_refused": { text: "The long step paused: its harness refused to continue.", resume: true },
   "flow.step_failed": { text: "The step failed.", resume: true },
   "flow.step_cut_off": { text: "The step's turn was cut off at the harness's token or request limit, also after one continuation.", resume: true },
