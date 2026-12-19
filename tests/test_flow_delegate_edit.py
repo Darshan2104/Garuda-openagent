@@ -227,6 +227,51 @@ async def test_a_reviewer_directly_after_the_step_gets_a_diff_of_every_workers_f
     assert "| === README.md" not in prompt
 
 
+def _switch_on():
+    """``flows.protections`` is read from the user-level settings when a flow starts."""
+    Path(os.environ["GARUDA_GLOBAL_SETTINGS"]).write_text("flows:\n  protections: true\n")
+
+
+async def test_a_delegate_edit_receipt_has_no_change_with_the_switch_off(repo):
+    script = _script()
+    result = await _runner(repo, script).run()
+    assert result.completed, result.stopped
+    assert "change" not in _receipt(result)
+
+
+async def test_a_delegate_edit_receipt_has_change_with_the_switch_on(repo):
+    _switch_on()
+    script = _script()
+    result = await _runner(repo, script).run()
+    assert result.completed, result.stopped
+    assert _receipt(result)["change"] == "changed"
+    # A plain `review` step here is not a review loop, so there is no packet to agree with:
+    # the packet's `patch_change` is the same measure (`FlowRunner._patch_change`).
+
+
+async def test_a_stopped_delegate_edit_attempt_has_no_change(repo):
+    """M9: only a done delegate edit attempt is measured."""
+    _switch_on()
+    script = _script(**{f"{STEP}:lead-2": _tasks(_task("more", ["README.md"])),
+                        f"{STEP}:lead-2-repair": _tasks(_task("more", ["README.md"]))})
+    result = await _runner(repo, script).run()
+    assert result.stopped.code == "flow.output_missing"
+    receipt = _receipt(result)
+    assert receipt["status"] == "stopped" and "change" not in receipt
+
+
+async def test_a_failed_change_measure_is_unknown_and_never_unsettles_the_attempt(
+        repo, monkeypatch):
+    async def boom(*args, **kwargs):
+        raise OSError("cannot read")
+
+    monkeypatch.setattr(FlowRunner, "_patch_change", boom)
+    _switch_on()
+    result = await _runner(repo, _script()).run()
+    assert result.completed, result.stopped
+    assert _receipt(result)["change"] == "unknown"
+
+
 async def test_the_prompts_carry_paths_fenced_and_garudas_rules(repo):
     script = _script()
     result = await _runner(repo, script).run()

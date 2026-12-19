@@ -136,7 +136,7 @@ from pathlib import Path
 from typing import Any
 
 from garuda.flows import artifacts as art
-from garuda.flows import combine, measure, prompting
+from garuda.flows import combine, measure, patch_change, prompting
 from garuda.flows.delegate import (
     ROLE_STOP,
     UNCHECKABLE_STOP,
@@ -1135,6 +1135,14 @@ async def _attempt(runner, step: dict, run: _EditDelegate, guard, session_id: st
     if stop is not None:
         receipt["stop"] = _stop_record(stop, **({"refused": True}
                                                 if stop.settled_refusal else {}))
+    if runner.protections and stop is None and patch_change.declares_patch(step):
+        # The same measure as a plain step (#1205). The work may already be applied, so
+        # no failure here unsettles the attempt: it is ``unknown``, never ``unchanged``.
+        try:
+            receipt["change"] = await runner._patch_change(step["id"], run.done, receipt)
+        except Exception:  # noqa: BLE001
+            _reraise_cancellation()
+            receipt["change"] = patch_change.UNKNOWN
     receipt.update(_timing(started))
     prompt, sizes = run.first_prompt or ("", [])
     try:

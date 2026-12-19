@@ -686,7 +686,7 @@ def build_packet(*, task: str, step: dict, reviewer: dict, spec: dict, candidate
                  changed_total: int | None = None, version_binds: bool = True,
                  config: dict | None = None, diff: dict | None = None,
                  attempts: dict | None = None, earlier_reviews: dict | None = None,
-                 checks: list | None = None) -> dict:
+                 checks: list | None = None, patch_change: str | None = None) -> dict:
     """The bounded evidence a reviewer is given, with a digest of it.
 
     Built from the reviewed step's own receipt and session records; a manifest
@@ -758,6 +758,8 @@ def build_packet(*, task: str, step: dict, reviewer: dict, spec: dict, candidate
     }
     if earlier_reviews is not None:
         packet["earlier_reviews"] = earlier_reviews
+    if patch_change is not None:  # #1205: Garuda's measure; absent with the switch off
+        packet["patch_change"] = patch_change
     packet["digest"] = "sha256:" + hashlib.sha256(
         json.dumps(packet, sort_keys=True, default=str).encode()).hexdigest()
     return packet

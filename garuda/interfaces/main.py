@@ -2599,6 +2599,15 @@ def run_flow(args) -> int:
                                  + (f" at {receipt['last_turn_at']}"
                                     if isinstance(receipt.get("last_turn_at"), str) else "")
                                  if last else "") + ")")
+            if (type(receipt.get("continuations")) is int and receipt["continuations"] > 0
+                    and not receipt.get("progress") and receipt.get("turn_loop_source") != "progress"):
+                n = receipt["continuations"]  # a cut-off step's (#1205)
+                extra += f", {n} continuation" + ("" if n == 1 else "s")
+            if (isinstance(receipt.get("stop"), dict)
+                    and receipt["stop"].get("code") == "flow.step_cut_off"):
+                extra += "; stop flow.step_cut_off"
+            if receipt.get("change") in ("changed", "unchanged", "unknown"):
+                extra += f"; change: {receipt['change']}"  # Garuda's measure of a patch (#1205)
             if receipt.get("readonly_tier") == "separated":  # the opt-in tier (#1137)
                 extra += "; read-only: separated (a throwaway copy, not confined)"
             print(f"  {receipt['step']} (attempt {receipt['attempt']}): "
