@@ -16,6 +16,7 @@ three parts on one page.
 | [Command builder](../guides/command-builder.md) | Click through choices to build one `garuda run` command | Harness, and single runs on an external harness |
 | [Scheduled recovery](scheduled-recovery.md) | Continue Codex and Claude Code flows after their usage limit resets, on an hourly schedule | Workflows |
 | [CI and scripts](ci-and-scripts.md) | Exit codes, JSON output, checks and budgets for shell scripts, your own cron jobs and CI | Both |
+| [GitHub Action](github-action.md) | Label an issue and Garuda opens a reviewed pull request from a GitHub-hosted runner | Workflows |
 | [Recipes](recipes.md) | A fixed list of native agent steps in a YAML file, with parameters | Harness |
 | [HTTP service and ACP server](http-and-acp-server.md) | Submit native runs over JSON-RPC HTTP, or use Garuda as the agent in an ACP editor | Harness |
 | [Routing and handoff](routing-and-handoff.md) | Pick the starting runtime by rule, skip a harness at its limit, move a session to another runtime | Both |
@@ -32,6 +33,7 @@ applies to either.
 | You want to | Go to |
 |---|---|
 | Run Garuda every night, or in a GitHub Actions job | [CI and scripts](ci-and-scripts.md) |
+| Turn a labelled issue into a reviewed pull request | [GitHub Action](github-action.md) |
 | Let a flow that hit a Claude Code or Codex limit continue on its own | [Scheduled recovery](scheduled-recovery.md) |
 | Call Garuda from another program over the network | [HTTP service and ACP server](http-and-acp-server.md) |
 | Call Garuda from Python | [Python SDK](../sdk/index.md) |
