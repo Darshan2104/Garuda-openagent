@@ -268,7 +268,7 @@ role run from **Starters** (**Run a task as a chosen role**) is named after its
 
 **Start flow** appears only in write mode on Linux, for a flow the owned engine
 runs (no step retries in a flow with checks, no `isolation` other than `shared`,
-no parallel group, no delegate step, no `long_run` on a non-ACP role), with every step within the
+no parallel group unless `approvals.owned_shapes` is on, no delegate step, no `long_run` on a non-ACP role), with every step within the
 ceiling and readiness without errors. Whether a flow can start is the server's
 answer (`start.supported` on **Flows**, the preview's authority); the page adds
 no rule of its own. It sends the `run-flow` starter's preview and authority digests
@@ -456,13 +456,15 @@ The start's transport and mode refusals apply too (`unauthorized`,
 Everything else is copy-only, with its reason: a read-only dashboard
 (`dashboard.read_only`), a host without the Linux supervisor
 (`starter.ownership_unavailable`), an unsupported flow shape
-(`starter.isolation_unsupported`, `starter.parallel_ownership_unavailable`,
+(`starter.isolation_unsupported`, `starter.parallel_ownership_unavailable` while
+`approvals.owned_shapes` is off,
 `flow.delegate_verification_unavailable` for a delegate step while
 `approvals.owned_delegate` is off,
 `flow.long_run_unsupported`, and `flow.retries_unsupported` for step retries in a
-checked flow), a step above the ceiling (`starter.permission_exceeds_ceiling`), a role the project
+checked flow while `approvals.owned_shapes` is off), a step above the ceiling (`starter.permission_exceeds_ceiling`), a role the project
 file chose (`starter.project_role`), or another readiness error. Preview and Copy
-always work. A flow with parallel groups stays CLI-only: its reason says
+always work. A flow with parallel groups stays CLI-only unless you set
+`approvals.owned_shapes: true` in your user `~/.agent/garuda.yaml`: its reason says
 "Parallel groups run only from the CLI" with the exact `garuda flow run` command
 (with your task once previewed). A flow with a delegate step, such as the
 packaged `research` flow, stays CLI-only the same way unless you set
@@ -528,8 +530,9 @@ permission ceiling. Refusals, interruptions, liveness and quota stops are never
 retried, and an attempt whose cleanup is unproved quarantines the flow instead.
 The `retries` values are part of the preview digest, so an edited value refuses a
 start (`starter.preview_changed`) or a resume (`flow.resume_definition_changed`).
-A checked flow (configured or explicit checks) still refuses retries
-(`flow.retries_unsupported`), as a terminal run with `--check` does. The preview
+A checked flow (configured or explicit checks) refuses retries
+(`flow.retries_unsupported`) unless `approvals.owned_shapes` is on, as a
+terminal run with `--check` does; with it on, the preview binds the setting. The preview
 of a flow with retries lists, under **Before you start**, how many more times each
 such step may run. On the session page each attempt is listed: an attempt the
 engine ran again in the same run is marked **retry** (an attempt a resume ran is
@@ -538,10 +541,19 @@ so in **Step in flight**, and an earlier failed attempt reads as history,
 "failed · replaced by attempt 2", once a later attempt succeeds. Approvals belong
 to the flow's operation, so every attempt's asks show in the same operation panel.
 
-Parallel groups stay copy-only: their members run concurrently in-process on a
-snapshot, outside the owned worker supervision, closure proof and approval broker
-every owned attempt needs. The equivalent `garuda flow run NAME` command runs
-them.
+With `approvals.owned_shapes: true`, **Start flow** also starts a flow with a
+parallel group, checked or not. The preview scopes each member as a no-edits role
+against the ceiling and binds the setting (turning it off after a preview refuses
+the start, and refuses an owned resume). Each member runs as its own owned worker
+in the workspace, read-only and with no approval broker (every ask is denied),
+and its closure is bound to the operation's workspace. Stop during the group
+settles it as `flow.interrupted`; **Resume** runs the whole group again. See
+[Parallel groups](../workflows/checked-flows.md#parallel-groups).
+
+With the setting off (the default), parallel groups stay copy-only: their
+members run concurrently in-process on a snapshot, outside the owned worker
+supervision, closure proof and approval broker every owned attempt needs. The
+equivalent `garuda flow run NAME` command runs them.
 
 ## Starters
 
