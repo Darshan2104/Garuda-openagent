@@ -16,12 +16,31 @@ each step in full.
 
 ## 1. Install Garuda
 
-```bash
-git clone https://github.com/Darshan2104/Garuda-openagent.git && cd Garuda-openagent
-python3.12 -m venv .venv && source .venv/bin/activate
-python -m pip install -e .
-garuda --help
-```
+=== "uv"
+
+    ```bash
+    uv tool install git+https://github.com/Darshan2104/Garuda-openagent
+    garuda --help
+    ```
+
+=== "pipx"
+
+    ```bash
+    pipx install git+https://github.com/Darshan2104/Garuda-openagent
+    garuda --help
+    ```
+
+=== "From a checkout"
+
+    ```bash
+    git clone https://github.com/Darshan2104/Garuda-openagent.git && cd Garuda-openagent
+    python3.12 -m venv .venv && source .venv/bin/activate
+    python -m pip install -e .
+    garuda --help
+    ```
+
+The first two put a `garuda` command on your PATH in its own environment, with
+nothing to clone or activate. Use a checkout to change Garuda itself.
 
 ## 2. Connect a model
 
@@ -30,14 +49,16 @@ garuda --help
     ```bash
     npm install -g @anthropic-ai/claude-code @agentclientprotocol/claude-agent-acp@0.110.1
     claude auth login
-    mkdir -p ~/.agent && cp -n examples/single-agent-claude/garuda.yaml ~/.agent/garuda.yaml
+    garuda init --flows plan-build-review --model claude=haiku --model claude=sonnet --yes
     garuda runtime inspect claude
     garuda config check --probe
     ```
 
-    The copied file defines one role, `coder`, on Claude Code with the `haiku`
-    model, and makes it the default. Garuda never reads your login; it only
-    launches the adapter that uses it.
+    `garuda init` writes `~/.agent/garuda.yaml`: a planner and a coder on
+    `haiku`, an independent reviewer on `sonnet` (the second `--model`), and
+    the packaged flows that use them, with `coder` as the default role. Run it
+    without `--yes` to read the proposal first. Garuda never reads your login;
+    it only launches the adapter that uses it.
 
 === "Codex"
 
@@ -65,9 +86,30 @@ garuda --help
 
     This runs Garuda's own agent loop. The default model is DeepSeek through
     OpenRouter; pick another with `--model provider/model` or `GARUDA_MODEL`
-    ([providers](../guides/getting-started.md#3-connect-a-model)). A local
-    OpenAI-compatible server needs no key: see
-    [Use a local model](../harness/models.md#use-a-local-model).
+    ([providers](../guides/getting-started.md#3-connect-a-model)).
+
+=== "Local model (no account)"
+
+    Start any server that speaks the OpenAI chat-completions API and supports
+    tool calls (llama.cpp's `llama-server --jinja`, `mlx_lm.server`, LM Studio,
+    vLLM), then point Garuda at it:
+
+    ```yaml
+    # ~/.agent/settings.yaml
+    models:
+      local:
+        model: openai/MODEL_NAME          # the name your server reports
+        api_base: http://127.0.0.1:8080/v1
+        timeout_sec: 900
+    model_bindings:
+      local:
+        reasoning: local
+    model_bindings_default: local
+    ```
+
+    No key and no login: this also runs Garuda's own agent loop, against your
+    own server. Small models answer slowly and make more mistakes;
+    see [Use a local model](../harness/models.md#use-a-local-model).
 
 ## 3. Run one task (the harness or a single role)
 
@@ -80,23 +122,26 @@ garuda sessions show latest
 
 The run prints the role and model, the agent's tool calls and its answer, and
 saves a session. With a Claude Code or Codex login, the task runs as your
-default role on that harness; with the API key path it runs on Garuda's native
-harness, and you add `--mode readonly` to the run. See
+default role on that harness; with an API key or a local model it runs on
+Garuda's native harness, and you add `--mode readonly` to the run. See
 [Harness](../harness/index.md) and [Sessions](../harness/sessions.md).
 
 ## 4. Run a plan → build → review flow (workflows)
 
-Swap in the three-role example (Claude Code; back up your own file first if
-you have one), then run it on the practice repository:
+The roles and the flow came from `garuda init` in step 2 (Claude Code). Run
+them on the practice repository:
 
 ```bash
-cd /path/to/Garuda-openagent     # your Garuda checkout
-cp examples/plan-build-review/garuda.yaml ~/.agent/garuda.yaml
 cd ~/garuda-reconnect
-garuda config check --probe
-garuda flow run plan-build-review-local -t "Add observable disconnected/reconnecting/connected status to RetryClient, with tests" --check "python -m pytest -q"
+garuda flow run plan-build-review -t "Add observable disconnected/reconnecting/connected status to RetryClient, with tests" --check "uvx pytest -q"
 garuda flow show latest
 ```
+
+`--check` is the command that decides whether the work is done; `uvx pytest`
+runs the example's tests without installing anything (from a checkout, use
+`python -m pytest -q`). The
+[plan-build-review example](https://github.com/Darshan2104/Garuda-openagent/tree/main/examples/plan-build-review)
+is a three-role configuration as a file you can copy and edit.
 
 You will see each step finish (`plan`, `build`, `review`), the reviewer's
 verdict, and `verification: passed` when your tests pass.
