@@ -1,16 +1,143 @@
 # Configuration reference
 
-Every key `garuda.yaml` accepts, with its type, default, allowed values and how
-the user and project files combine. Your own file lives next to your global
-settings, normally `~/.agent/garuda.yaml` (the folder of
-`GARUDA_GLOBAL_SETTINGS` when that is set); a project file is `garuda.yaml` at
-the project root, which is the Git checkout root (a linked worktree maps to its
-main repository's root, and a folder outside Git is its own root). A project
-file's checks and native model strings apply only after `garuda config trust`
-covers its exact bytes. `garuda init` proposes a user file (`--project`
-proposes the project's checks), `garuda config show` prints the effective
-configuration and where each value came from, and `garuda config check` checks
-every role and fallback before a run.
+Every key that `garuda.yaml` and `settings.yaml` accept, with its type, default and allowed values.
+
+Garuda reads two kinds of file. `garuda.yaml` holds roles, flows and checks:
+what runs and in which order. `settings.yaml` holds models, hooks and the
+opt-in switches for your machine.
+
+| File | Where | Holds |
+|---|---|---|
+| User `garuda.yaml` | `~/.agent/garuda.yaml` (next to your global settings; the folder of `GARUDA_GLOBAL_SETTINGS` when that is set) | Your harnesses, roles, flows, checks and limits |
+| Project `garuda.yaml` | The project root, which is the Git checkout root (a linked worktree maps to its main repository's root, and a folder outside Git is its own root) | Project roles, flows and checks; it can only narrow what your file allows |
+| Global `settings.yaml` | `~/.agent/settings.yaml` (or the path in `GARUDA_GLOBAL_SETTINGS`) | Models, routing, hooks, capacity and opt-in switches ([list](#settingsyaml-keys-at-a-glance)) |
+| Project `settings.yaml` | `.agent/settings.yaml` in the project | Project defaults; it cannot turn on anything that runs code |
+
+A project file's checks and native model strings apply only after
+`garuda config trust` covers its exact bytes. `garuda init` proposes a user
+file (`--project` proposes the project's checks), `garuda config show` prints
+the effective configuration and where each value came from, and
+`garuda config check` checks every role and fallback before a run.
+
+## garuda.yaml at a glance
+
+Ten top-level sections. Only `version` is required.
+
+```text title="garuda.yaml sections"
+garuda.yaml
+├── version        required, always 1
+├── defaults       role used when you pass no --role
+├── harnesses      per harness: allowed models, parallel runs, confinement
+├── roles          a job: harness + model + permissions (+ fallback, agent)
+├── flows          a workflow: ordered steps run by roles
+│   └── steps      role | parallel | delegate | signoff | check
+├── checks         commands that verify a run or a checked flow
+├── check_limits   time limits for checks
+├── consults       limits for one role asking another
+├── sessions       default isolation, checkpoint retention
+└── approvals      approval timeout and opt-in flow features
+```
+
+| Section | What it sets | Jump to |
+|---|---|---|
+| `version` | The schema version | [version](#version) |
+| `defaults` | The default role | [defaults](#defaults) |
+| `harnesses` | Limits and confinement per harness | [harnesses](#harnesses) |
+| `roles` | Harness, model, effort and permissions for one job | [roles](#roles) |
+| `flows` | Steps, reviews, retries, limits and branches | [flows](#flows) |
+| `checks` | Acceptance commands | [checks](#checks) |
+| `check_limits` | Check timeouts | [check_limits](#check_limits) |
+| `consults` | Consult limits | [consults](#consults) |
+| `sessions` | Session isolation and retention | [sessions](#sessions) |
+| `approvals` | Parked-approval timeout and opt-in step kinds | [approvals](#approvals) |
+
+### A complete small example
+
+A user file that touches every section: three roles on two subscriptions and
+one flow that plans, builds and reviews a small change such as "add a /health
+endpoint". Save it as `~/.agent/garuda.yaml`, then check it without running
+anything.
+
+```yaml title="garuda.yaml"
+version: 1
+
+defaults:
+  role: coder                     # used when you pass no --role
+
+harnesses:
+  claude:
+    max_parallel: 2               # at most two Claude Code runs at once
+  codex: {}
+
+roles:
+  planner:
+    harness: claude
+    model_id: sonnet
+    write_policy: no-edits
+    description: Writes the plan; never edits.
+  coder:
+    harness: codex
+    permissions: auto
+    fallback:
+      - {harness: claude, model_id: sonnet}
+  reviewer:
+    harness: claude
+    model_id: opus
+    permissions: smart
+    write_policy: no-edits
+
+flows:
+  health-endpoint:
+    description: Plan, build and review one small change.
+    limits: {deadline_min: 120, silence_min: 30}
+    steps:
+      - {id: plan, role: planner, outputs: [plan]}
+      - id: build
+        role: coder
+        inputs: [plan]
+        outputs: [patch, summary]
+        review: {by: reviewer, max_rounds: 2}
+      - id: review
+        role: reviewer
+        inputs: [plan, patch]
+        outputs: [review]
+
+checks:
+  - python -m pytest -q
+
+check_limits:
+  timeout_sec: 1800
+
+consults:
+  max_per_session: 3
+
+sessions:
+  isolation: worktree
+  keep_days: 30
+
+approvals:
+  park_timeout_sec: 900
+```
+
+```bash
+garuda config check
+garuda flow list
+```
+
+```text title="What you should see"
+[not-checked] coder: codex — settable on a proven adapter; run with --probe to check what the installed harness offers
+[not-checked] coder (fallback 1): claude sonnet — settable on a proven adapter; run with --probe to check what the installed harness offers
+[not-checked] planner: claude sonnet — read-only: runs in its Docker confinement image, which is not probed
+[not-checked] reviewer: claude opus — read-only: runs in its Docker confinement image, which is not probed
+```
+
+`garuda flow list` then shows `health-endpoint` with source `user` beside the
+packaged flows. `not-checked` means the file is valid and nothing was launched;
+`garuda config check --probe` starts each harness once to check the models it
+offers. The `planner` and `reviewer` roles are `write_policy: no-edits`, so on
+an external harness they need a
+[confinement image or the separated tier](../workflows/roles.md#read-only-roles-run-in-docker)
+before they run.
 
 Keys of `~/.agent/settings.yaml` (models, routing, runtimes, `capacity`,
 `agents.project_ceiling` and the rest) are covered in the
@@ -269,6 +396,10 @@ may not be shorter than the flow's `silence_min`).
 | `flows.<name>.steps[].retries` | integer | 0 | 0 to 10 | Extra attempts for a plain step that failed or gave no usable output. Refused on a parallel group, a reviewed step and the terminal reviewer of a reviewed flow; checked flows refuse a flow that sets it (`flow.retries_unsupported`). |
 | `flows.<name>.steps[].on_result` | mapping | none | `done`, `flow.step_failed`, `flow.output_missing`, `flow.artifact_malformed`, `flow.artifact_too_large`, `flow.step_cut_off` to a step id of this flow | The step to run next for that result of this step's attempt ([Branch on a step result](../workflows/defining-flows.md#branch-on-a-step-result)). Needs [`flows.branching`](#flowsbranching-in-settingsyaml) on, else the flow is refused before it starts (`flow.branching_disabled`). Refused at load: an unknown result or target, a route to the step itself or to the terminal reviewer, a loop without `max_hops`, a graph that cannot reach the end, on a reviewed step, the terminal reviewer, a parallel group or a delegate step, with `retries`, and in a flow with a parallel group or a delegate step, or with a sign-off step (`config.branching_signoff_unsupported`). Checked, dashboard and quota-recovered runs refuse it (`flow.branching_unsupported`). Stored only when written, so other flows keep their digest. |
 | `flows.<name>.steps[].check` | string or mapping | none | `run`, `cwd`, `env` as in a [`checks:`](#checks) entry, plus `timeout_min` (1 to 120, default 15) | A check step: Garuda runs the command in the flow's workspace and launches no agent; its result is `check.passed` (exit 0) or `check.failed` ([Check steps](../workflows/defining-flows.md#check-steps-run-a-command-and-branch-on-pass-or-fail)). Needs [`flows.check_steps`](#flowsbranching-in-settingsyaml) and `flows.branching` on (`flow.check_steps_disabled`, `flow.branching_disabled`). The step may also set only `id`, `outputs: [findings]`, `on_result` (`check.passed`, `check.failed`) and `max_hops`. Refused at load: `mode: docker`, another step key, and a check step in a reviewed flow. In a project file, the flow needs trust and is withheld until trusted. Stored only as written. |
+| `flows.<name>.steps[].check.run` | string or list of strings | required | a shell command string, or a non-empty argv list | The command of a check step, as [`checks[].run`](#checks). A bare string for `check` is the same as `{run: STRING}`. |
+| `flows.<name>.steps[].check.cwd` | string | `.` | a relative path inside the repository, without `..` | Where the check step's command runs. |
+| `flows.<name>.steps[].check.env` | mapping | none | variable names to non-empty strings | Added to the environment of the check step's command. |
+| `flows.<name>.steps[].check.timeout_min` | integer | 15 | 1 to 120 | How long the check step's command may run, in whole minutes. |
 | `flows.<name>.steps[].max_hops` | integer | none | 1 to 10 | How many times this step's `on_result` routes may be taken in one flow; one more stops the flow with `flow.max_hops_reached` (resumable). Every loop must pass through a step that sets it. Refused without `on_result`. |
 | `flows.<name>.steps[].review` | mapping | none | `by`, `max_rounds`, `independent`, `gate`, `verify_reported_model` | Has the flow's last step review this step and send it back with findings. |
 | `flows.<name>.steps[].review.by` | name | required when `review` is set | the role of the flow's last step | The terminal reviewer. It must not be the step's own role (on a delegate step with `mode: edit`, its lead or worker role), and the last step must output `review`. |
@@ -521,6 +652,66 @@ project) each one is refused with `config.conflict` and a pointer to
 never removes anything from `settings.yaml`, and running it twice changes
 nothing.
 
+## settings.yaml keys at a glance
+
+Every top-level key the global `settings.yaml` reads, and the page that
+explains it. `garuda doctor` validates the file and reports a bad value as
+`settings.invalid` with the key.
+
+| Key | What it sets | Explained in |
+|---|---|---|
+| `models` | Named model aliases, including local models with an `api_base` | [Use a local model](../harness/models.md#use-a-local-model) |
+| `model_bindings`, `model_bindings_default` | Named bindings, each with a `reasoning` alias and an optional `collection` alias, and the binding used when nothing else picks one (default `default`) | [Name your models in settings](../harness/models.md#name-your-models-in-settings) |
+| `model_binding` | In a project's `.agent/settings.yaml`: picks one of your bindings. A project cannot define models, bindings or an `api_base` | [How the model is chosen](../harness/models.md#how-the-model-is-chosen) |
+| `collection` | The cheaper collection model for read-only investigation jobs | [A cheaper model for investigation](../harness/subagents.md#a-cheaper-model-for-investigation) |
+| `routing` | Rules that choose the starting runtime when you name none | [Choose the starting runtime](../features/routing-and-handoff.md#choose-the-starting-runtime) |
+| `runtimes` | Manifests for your own ACP harnesses | [Custom ACP servers](../guides/external-harnesses.md#custom-acp-servers) |
+| `disabled_runtimes`, `runtime_refs` | Harness ids turned off, and project aliases for runtime ids | [External harnesses](../guides/external-harnesses.md) |
+| `capacity` | A map of runtime id to a positive integer: how many runs of that runtime may be active at once | [Runtime capacity](../features/usage-and-limits.md#runtime-capacity) |
+| `agents.project_ceiling` | The loosest permission a project agent or project role may have: `readonly`, `smart` (default), `auto` or `yolo` | [Project agents and the ceiling](../harness/permissions.md#project-agents-and-the-ceiling) |
+| `hooks`, `reminders` | Shell hooks around tool calls and sessions, and conditional reminders | [Hooks](../harness/hooks.md) |
+| `trust_project_hooks` | `true` or `false` (default `false`): run hooks and reminders a project's own `settings.yaml` declares. Global file only | [Project hooks](../harness/hooks.md#project-hooks) |
+| `load_project_tools` | `true` or `false` (default `false`): import `.agent/tools/*.py`, which runs repository code. Global file only; `--load-project-tools` overrides it for one run | [Opting in](../harness/python-tools.md#opting-in) |
+| `language_servers` | Language servers for the `lsp` tool and post-edit diagnostics | [Language servers](../harness/language-servers.md#configuration) |
+| `mcp_merge` | `true` (default) merges the project MCP config with your global one; `false` uses the first file found. Read from the project's `settings.yaml`; the `GARUDA_MCP_MERGE` environment variable wins | [MCP servers](../harness/mcp.md) |
+| `observability.trace_detail` | `metadata` (default) or `commands`: how much of an external harness's run the saved trail keeps. Your settings only; an unknown value keeps `metadata` | [Study traces](../features/usage-and-limits.md#study-traces) |
+| `browser` | Turns on the `browser` tool | [browser](#browser-in-settingsyaml) |
+| `notify` | Tells you when a flow stops or waits | [notify](#notify-in-settingsyaml) |
+| `publish`, `follow` | `garuda flow publish` and `garuda flow follow` | [publish and follow](#publish-and-follow-in-settingsyaml) |
+| `flows.branching`, `flows.check_steps` | Result routing and check steps in flows | [flows.branching](#flowsbranching-in-settingsyaml) |
+| `flows.keep_awake` | Keep the machine awake while a flow runs | [flows.keep_awake](#flowskeep_awake-in-settingsyaml) |
+| `flows.protections` | One switch for several flow protections | [flows.protections](#flowsprotections-in-settingsyaml) |
+| `harnesses.managed_versions` | Side-by-side harness versions | [harnesses.managed_versions](#harnessesmanaged_versions-in-settingsyaml) |
+| `runtime.tree_cleanup` | Stop a step's leftover processes | [runtime.tree_cleanup](#runtimetree_cleanup-in-settingsyaml) |
+
+A small global file that allows two Claude Code runs at once, turns on two flow
+switches and keeps each tool call's command in saved trails:
+
+```yaml title="~/.agent/settings.yaml"
+capacity:
+  claude: 2
+flows:
+  protections: true
+  keep_awake: true
+observability:
+  trace_detail: commands
+```
+
+## Environment variables
+
+| Variable | Purpose |
+|---|---|
+| `GARUDA_GLOBAL_SETTINGS` | Read the global settings from this path instead of `~/.agent/settings.yaml`. Your user `garuda.yaml` is read from the same folder |
+| `GARUDA_SESSIONS_DIR` | Keep the session store here instead of `~/.agent/sessions` |
+| `GARUDA_REASONING_MODEL`, `GARUDA_MODEL` | The native reasoning model; `GARUDA_REASONING_MODEL` beats the older `GARUDA_MODEL`, and `--model` beats both |
+| `GARUDA_COLLECTION_MODEL` | The native collection model, used only when collection is enabled |
+| `GARUDA_MODEL_MAX_CONCURRENCY` | Cap on concurrent model calls per provider |
+| `GARUDA_TOKEN_PRICES` | Price overrides for cost figures in reports ([details](../harness/models.md#environment-variables)) |
+| `GARUDA_MCP_MERGE` | `1`, `true`, `yes` or `on` merges project and global MCP configs; `0`, `false`, `no` or `off` uses the first file found. Beats `mcp_merge` |
+| `GARUDA_SERVE_TOKEN` | Bearer token for `garuda serve` when `--token` is not passed |
+| `GARUDA_RECOVERY_ROOT` | The private store of [`garuda recovery`](cli.md#quota-recovery); export it before enabling recovery and before starting flows |
+| `GARUDA_NOTIFY_EVENT`, `GARUDA_NOTIFY_FLOW` | Set by Garuda in the environment of a [`notify.command`](#notify-in-settingsyaml); not read by Garuda |
+
 ## browser (in settings.yaml)
 
 The built-in `browser` tool lets a native agent use a web browser through a
@@ -756,3 +947,40 @@ runtime:
 - How it works and what it does not cover:
   [Stop a step's leftover processes](../workflows/run-watch-resume.md#stop-a-steps-leftover-processes).
 
+## Next steps
+
+<div class="grid cards" markdown>
+
+-   :material-account-cog: **Roles**
+
+    ---
+
+    Pick a harness, model and permissions for each job.
+
+    [:octicons-arrow-right-24: Define roles](../workflows/roles.md)
+
+-   :material-sitemap: **Define a flow**
+
+    ---
+
+    Steps, artifacts, reviews, retries and branches, with examples.
+
+    [:octicons-arrow-right-24: Write a flow](../workflows/defining-flows.md)
+
+-   :material-console: **CLI reference**
+
+    ---
+
+    `garuda init`, `config show`, `config check` and every other command.
+
+    [:octicons-arrow-right-24: Look up a command](cli.md#configuration-and-setup)
+
+-   :material-lifebuoy: **Troubleshooting**
+
+    ---
+
+    What `config.invalid` and the other codes mean.
+
+    [:octicons-arrow-right-24: Find a code](troubleshooting.md#setup-and-configuration)
+
+</div>
