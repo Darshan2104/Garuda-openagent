@@ -157,10 +157,18 @@ link check catches them, so look at the page in a browser:
 - A wide left-to-right diagram shrinks to fit, so its text gets tiny. Past
   about six boxes, draw it top-down (`flowchart TD`).
 
-The interactive explainers (the path chooser, the flow stepper and others) are
-plain HTML blocks with a `data-gd-explainer` attribute. Their script is
-`docs/assets/javascripts/explainers.js`; each block must still read correctly
-with scripts turned off.
+The interactive explainers are blocks kept in `docs/_snippets/` and pulled
+into a page with one line. Their script is
+`docs/assets/javascripts/explainers.js`; each block still reads correctly
+with scripts turned off. Links inside a block are relative, so each block
+works only at one depth:
+
+| Block | Line to add | Where it may go |
+|---|---|---|
+| How Garuda fits together | `--8<-- "docs/_snippets/fit-together.md"` | A page directly in `docs/` (the home page) |
+| Which path is for me | `--8<-- "docs/_snippets/path-chooser.md"` | A page one folder below `docs/` |
+| A flow, step by step | `--8<-- "docs/_snippets/flow-stepper.md"` | A page one folder below `docs/` |
+| How a tool call is screened | `--8<-- "docs/_snippets/tool-call-screening.md"` | A page one folder below `docs/` |
 
 ## Rules
 
