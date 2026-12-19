@@ -128,6 +128,9 @@ In more detail, in the order the code checks:
 5. **Limits.** `no_progress_turns` stale turns in a row pause the step with
    `flow.step_no_progress`. Reaching `max_hours` pauses it with
    `flow.step_deadline`; reaching `max_turns` with `flow.step_max_turns`.
+   With `flows.protections`, a turn the repeat watch ended (one tool call
+   failing the same way five times) gets one fresh session and a note; a second
+   one pauses the step with `flow.step_repeated_failure`.
 6. **Rotation.** The session is rotated when it reached `session_turns` or
    `session_hours`, when the harness reports its context at least 80% full,
    or when the harness closed the session.

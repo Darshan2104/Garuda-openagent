@@ -12,6 +12,9 @@ true`` in the global ``settings.yaml`` (:func:`garuda.config.agent_home.global_s
 - An explicit key in a flow always wins over a default the switch adds: the 30/120-minute
   silence watchdog (:func:`default_limits`, enforced on ACP steps only) and ``infra_wait``
   (:func:`infra_wait_on`, defaulted only where a process waits: not a dashboard-owned flow).
+- The repeated-failure watch on ACP role steps (:func:`repeat_watch_on`): a
+  ``repeat_watch`` key on the step, else on the flow, turns it off (``false``) or on
+  (``true``, also without the switch).
 - One automatic retry of a failed read-only plain step (:func:`default_retries`); a step
   that may edit is never retried automatically, and a mode that refuses retries gets none.
 - What the switch added is recorded under :data:`APPLIED_KEY` (:func:`applied`) and shown
@@ -111,6 +114,15 @@ def infra_wait_on(flow: dict, on: bool) -> bool:
     return bool(on)
 
 
+def repeat_watch_on(flow: dict, step: dict, on: bool) -> bool:
+    """Whether an ACP role step's turns carry the repeated-failure watch (#1206): the
+    step's ``repeat_watch`` key, else the flow's, else ``on``. Reads the definitions only."""
+    for source in (step, flow):
+        if "repeat_watch" in source:
+            return source["repeat_watch"] is True
+    return bool(on)
+
+
 def default_retries(step: dict, *, on: bool, read_only: bool, refused: bool) -> int:
     """The automatic retries of a plain step: an explicit ``retries`` always wins, else
     :data:`READ_ONLY_RETRIES` for a read-only step under the switch (never in a mode that
@@ -123,11 +135,13 @@ def default_retries(step: dict, *, on: bool, read_only: bool, refused: bool) -> 
 
 
 def applied(flow: dict, steps: list, *, read_only_ids, refused: bool, acp_ids,
-            infra_wait: bool = True) -> dict:
+            infra_wait: bool = True, watch_ids=()) -> dict:
     """What the switch (on) added to this flow; only non-empty entries. Reads only.
 
     ``acp_ids`` are the role steps whose plan is ACP (the only steps the silence watchdog
-    covers); ``infra_wait`` says whether the infra-wait default applies to this launch."""
+    covers); ``infra_wait`` says whether the infra-wait default applies to this launch;
+    ``watch_ids`` are the ACP role steps whose turns the repeated-failure watch can cover
+    (a step or flow ``repeat_watch`` key, not the switch, decides for its own steps)."""
     out: dict = {}
     silent = [s["id"] for s in steps if s["id"] in acp_ids and default_limits(flow, s, True)]
     if silent:
@@ -140,6 +154,10 @@ def applied(flow: dict, steps: list, *, read_only_ids, refused: bool, acp_ids,
              and default_retries(s, on=True, read_only=True, refused=refused) == READ_ONLY_RETRIES]
     if retry:
         out["read_only_retry"] = retry
+    watched = [s["id"] for s in steps
+               if s["id"] in watch_ids and "repeat_watch" not in s and "repeat_watch" not in flow]
+    if watched:
+        out["repeat_watch"] = watched
     return out
 
 
@@ -155,7 +173,8 @@ def show_line(meta) -> str | None:
     if not recorded(meta):
         return None
     rec = meta.get(APPLIED_KEY)
-    if type(rec) is not dict or not set(rec) <= {"silence", "infra_wait", "read_only_retry"}:
+    if type(rec) is not dict or not set(rec) <= {"silence", "infra_wait", "read_only_retry",
+                                                 "repeat_watch"}:
         return None
     parts = []
     if "silence" in rec:
@@ -176,5 +195,10 @@ def show_line(meta) -> str | None:
         if ids is None:
             return None
         parts.append("one retry of a failed read-only step on " + ", ".join(ids))
+    if "repeat_watch" in rec:
+        ids = _ids(rec["repeat_watch"])
+        if ids is None:
+            return None
+        parts.append("repeated-failure watch on ACP steps " + ", ".join(ids))
     line = "  protections: on when started (flows.protections)"
     return line + (": " + "; ".join(parts) if parts else "")
