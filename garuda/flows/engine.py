@@ -46,7 +46,7 @@ from pathlib import Path
 from typing import Any
 
 from garuda.flows import artifacts as art
-from garuda.flows import measure, prompting, protections, stray_changes
+from garuda.flows import measure, patch_change, prompting, protections, stray_changes
 from garuda.workspace.confined_acp import Confinement, ConfinementRefused, require_image
 
 JOURNAL = "journal.jsonl"
@@ -63,7 +63,7 @@ INTERRUPTED_STOP = "flow.interrupted"
 # to its ``retries`` (#810). Refusals, no-edits violations, interruptions,
 # quota waits and input errors never do.
 RETRYABLE_STOPS = frozenset({"flow.step_failed", "flow.output_missing", "flow.artifact_too_large",
-                             "flow.artifact_malformed"})
+                             "flow.artifact_malformed", "flow.step_cut_off"})
 #: Where ``retries`` is refused before the lease (#810): a checked flow (CLI
 #: ``--check`` or a checked dashboard start), an owned run parent or queued
 #: background run, and quota recovery. A dashboard-owned flow without checks
@@ -132,12 +132,15 @@ PAUSING_LIMIT_RUNTIMES = frozenset({"claude"})
 NO_PROGRESS_STOP = "flow.step_no_progress"
 MAX_TURNS_STOP = "flow.step_max_turns"
 REFUSED_STOP = "flow.step_refused"
+#: A plain step's turn cut off twice by a token or request limit (#1205,
+#: ``flows.protections``). Unlike the pauses above it IS retried by ``retries``.
+CUT_OFF_STOP = "flow.step_cut_off"
 RESUMABLE_CHECKED_STOPS = {"workspace.readonly_unenforced", "flow.step_failed", "flow.output_missing",
                            "flow.artifact_malformed", "flow.artifact_too_large",
                            "flow.review_invalid", INTERRUPTED_STOP, DEADLINE_STOP, SILENT_STOP,
                            # A delegate lead's unusable tasks block (#1172): like output_missing.
                            "flow.tasks_invalid",
-                           NO_PROGRESS_STOP, MAX_TURNS_STOP, REFUSED_STOP, "flow.quota_wait",
+                           NO_PROGRESS_STOP, MAX_TURNS_STOP, REFUSED_STOP, CUT_OFF_STOP, "flow.quota_wait",
                            "flow.infra_wait",
                            # A sign-off step's wait (#1053): no attempt, only its own records.
                            "flow.signoff_wait"}
@@ -1051,6 +1054,10 @@ class FlowRunner:
         #: A checked flow continued after its in-process quota wait
         #: (:mod:`garuda.flows.checked_quota`): its steps get the quota note or brief.
         self.quota_continued = False
+        #: Whether the next plain step attempt is the first of a ``flow resume`` (#1204): set
+        #: by :meth:`_run`, cleared as soon as any step attempt starts in this process. Only
+        #: that attempt (through :meth:`_run_with_retries`) is told the flow was resumed.
+        self._resume_note_pending = False
         #: The shared ``flows.protections`` switch (#1203) for this run: decided at the
         #: start of :meth:`_run` (a new flow reads the user setting, a resume the value
         #: recorded in its meta). Nothing changes while it is False.
@@ -1715,9 +1722,23 @@ class FlowRunner:
                     review_diff_evidence, self.store, base, self.workspace, changed,
                     changed_total=None if changed is None else len(changed),
                     changed_complete=None if changed is None else True))
-            attached[ref.path] = prompting.Attached(moved_on=art.moved_on(ref, version),
-                                                    diff=diffs.get(ref.producer_step))
+            attached[ref.path] = prompting.Attached(
+                moved_on=art.moved_on(ref, version), diff=diffs.get(ref.producer_step),
+                unchanged_attempt=(None if ref.producer_step == reviewed
+                                   else self._unchanged_attempt(ref, done)))
         return attached
+
+    def _unchanged_attempt(self, ref, done: list[dict]) -> int | None:
+        """The attempt of ``ref``'s producer whose receipt says it changed nothing (#1205)."""
+        if not self.protections:
+            return None
+        try:
+            rows = [*receipts(self.store, self.flow_session), *done]
+        except (OSError, ValueError):
+            return None
+        found = [r for r in rows if r.get("step") == ref.producer_step
+                 and r.get("attempt") == ref.attempt]
+        return ref.attempt if found and found[-1].get("change") == patch_change.UNCHANGED else None
 
     def _read_only(self, step: dict, role: str) -> bool:
         """A ``no-edits`` step or a ``readonly`` role: one that must not change files."""
@@ -1874,6 +1895,23 @@ class FlowRunner:
                     "resume from flow.no_edits_changed")
         return ("start a new flow from the dashboard; a dashboard flow does not resume "
                 "from flow.no_edits_changed")
+
+    async def _refused_turn(self, outcome: StepResult, plan) -> bool:
+        """Whether a flow ACP step's last harness turn ended ``refusal`` (#1216).
+
+        An owned worker reports the stop reason only for a failed step, so a
+        ``None`` falls back to the step session's own event trail; unreadable is no.
+        """
+        if self.launch_kind != "flow" or plan is None or plan.kind != "acp":
+            return False
+        reason = outcome.stop_reason
+        if reason is None:
+            try:
+                trail = await _settled_sync(measure.activity, self.store, outcome.session_id)
+            except Exception:
+                return False
+            reason = trail.get("stop_reason")
+        return reason == "refusal"
 
     def _infra_waits_here(self) -> bool:
         """Whether a process waits out this run's ``flow.infra_wait`` stop and continues it:
@@ -2109,6 +2147,40 @@ class FlowRunner:
             review=review)
         return brief.render(new_marker(brief.bodies()))[:long_step.MAX_BRIEF]
 
+    def _previous_facts(self, step: dict, attempt: int, role: str, how: str) -> str | None:
+        """:func:`garuda.flows.memory.attempt_facts` for a plain step's previous attempt (#1204).
+
+        None when that attempt has no usable receipt; a record that cannot be read never
+        fails the step (its prompt is then today's).
+        """
+        try:
+            return self._build_previous_facts(step, attempt, role, how)
+        except Exception:  # noqa: BLE001 - a malformed record never fails the step
+            return None
+
+    def _build_previous_facts(self, step: dict, attempt: int, role: str, how: str) -> str | None:
+        from garuda.flows import memory
+
+        previous = next((r for r in receipts(self.store, self.flow_session)
+                         if isinstance(r, dict) and r.get("step") == step["id"]
+                         and r.get("attempt") == attempt - 1), None)
+        if not isinstance(previous, dict):
+            return None
+        editing = not self._read_only(step, role)
+        changed = total = None
+        session_id = previous.get("session_id")
+        if editing and isinstance(session_id, str) and session_id:
+            try:
+                meta = self.store.load_meta(session_id)
+                found, count = meta.get("delta_changed"), meta.get("delta_changed_total")
+                if isinstance(found, list) and all(isinstance(p, str) for p in found) \
+                        and type(count) is int:
+                    changed, total = found, count
+            except (OSError, ValueError, KeyError, TypeError, AttributeError):
+                changed = total = None
+        return memory.attempt_facts(previous, step=step, how=how, editing=editing,
+                                    changed=changed, changed_total=total)
+
     async def _stop_checkpoint(self, lease):
         from garuda.core.acceptance_records import digest
         from garuda.core.acceptance_work import AcceptanceWorkError
@@ -2303,6 +2375,7 @@ class FlowRunner:
             self.protections = (protections.applies(
                 launch_kind=self.launch_kind, background=self.background_admission is not None)
                 and protections.enabled())
+        self._resume_note_pending = bool(resume)
         checked_resume = resume and checked_checkpoint is not None and self.verification_cli_checks is not None
         crash_resume = (resume and crash is not None and checked_checkpoint is None
                         and self.verification_cli_checks is not None)
@@ -2661,6 +2734,7 @@ class FlowRunner:
                     continue  # completed before a resume: never run again
                 if "parallel" in step:
                     attempt = tried.get(step["id"], 0) + 1
+                    self._resume_note_pending = False
                     done.append(await self._run_group(step, done, attempt=attempt))
                     continue
                 if "signoff" in step:
@@ -2679,6 +2753,7 @@ class FlowRunner:
 
                     attempt = tried.get(step["id"], 0) + 1
                     run_step = run_edit if is_edit_delegate(step) else run_delegate
+                    self._resume_note_pending = False
                     done.append(await run_step(self, step, done, lease, attempt=attempt))
                     continue
                 if step.get("review"):
@@ -2909,6 +2984,7 @@ class FlowRunner:
         ``readonly`` roles, which run only in proven Docker confinement
         (C.8a). Source and snapshot must both be unchanged afterwards.
         """
+        self._resume_note_pending = False
         if self.require_owned:
             # Members launch in-process, concurrently, outside the owned worker,
             # its closure proof and the approval broker (see .context/decisions.md).
@@ -3378,6 +3454,7 @@ class FlowRunner:
                     # Round 2+: what Garuda recorded of the earlier rounds (#816).
                     prompt_extra = await self._round_brief(step, done, history, extra, rounds)
                 tried[target["id"]] = tried.get(target["id"], 0) + 1
+                self._resume_note_pending = False  # a review round never gets the resume note
                 if edit and target is step:
                     from garuda.flows.delegate_edit import run_edit
 
@@ -3525,6 +3602,12 @@ class FlowRunner:
             attempt += 1
         return None
 
+    async def _patch_change(self, step_id: str, done: list[dict], receipt: dict) -> str:
+        """The settled attempt's ``change`` (#1205): from the step's first attempt's baseline."""
+        first = await _settled_sync(self._first_attempt, step_id, [*done, receipt])
+        return await _settled_sync(patch_change.measure, self.store,
+                                   self._first_session(first), self.workspace)
+
     @staticmethod
     def _first_session(receipt: dict | None) -> str | None:
         """The first harness session an attempt ran: its baseline is the attempt's start.
@@ -3605,6 +3688,8 @@ class FlowRunner:
             version_binds=candidate is not None and self._version_binds(),
             reviewer_plan=reviewer_plan.record() if reviewer_plan is not None else None,
             no_edits=self._no_edits(terminal, terminal["role"]),
+            patch_change=(patch_change.classify(changed) if patch_change.declares_patch(step)
+                          and self.protections else None),
             config=await _settled_sync(
                 config_evidence, self.workspace, changed, changed_complete=changed_complete),
             diff=await _settled_sync(
@@ -3710,9 +3795,13 @@ class FlowRunner:
         once more and never retries it again.
         """
         attempt = tried.get(step["id"], 0) + 1
+        # Only the first attempt of a real ``flow resume`` is told the flow was resumed
+        # (#1204): never a later retry, a review round or a branching revisit.
+        resume_facts = self._resume_note_pending
         while True:
             try:
-                return await self._run_step(step, done, lease, attempt=attempt, prompt_extra=extra)
+                return await self._run_step(step, done, lease, attempt=attempt, prompt_extra=extra,
+                                            resume_facts=resume_facts)
             except FlowStopped as stop:
                 # Only an attempt that launched and settled has a receipt; an
                 # input error before launch is never retried.
@@ -3724,6 +3813,7 @@ class FlowRunner:
             tried[step["id"]] = attempt
             attempt += 1
             extra = RETRY_NOTE
+            resume_facts = False
 
     def _receipt_order(self) -> dict:
         """``(step, attempt)`` -> the position of its receipt in the journal."""
@@ -3906,6 +3996,7 @@ class FlowRunner:
         from garuda.config.garuda_yaml import CHECK_STEP_DEFAULT_TIMEOUT_MIN
         from garuda.flows import check_step
 
+        self._resume_note_pending = False
         self._validate_operation_workspace()
         spec = step["check"]
         timeout_min = spec.get("timeout_min", CHECK_STEP_DEFAULT_TIMEOUT_MIN)
@@ -3994,8 +4085,10 @@ class FlowRunner:
         """
         from garuda.flows import long_step, memory
 
-        if (self.launch_kind != "flow" or plan is None or plan.kind != "acp"
-                or (long is None and not step.get("outputs"))):
+        if self.launch_kind != "flow" or plan is None or plan.kind != "acp":
+            return None
+        cut = long is None and self.protections
+        if long is None and not step.get("outputs") and not cut:
             return None
         base, earlier, review = None, [], None
         if long is not None and attempt > 1:
@@ -4016,7 +4109,7 @@ class FlowRunner:
         return long_step.turn_spec(
             step=step["id"], attempt=attempt, outputs=list(step.get("outputs", [])), run=long,
             progress_path=str((self.dir / "progress" / f"{step['id']}-{attempt}.jsonl").resolve()),
-            baseline_session=base, earlier=earlier, review=review)
+            baseline_session=base, earlier=earlier, review=review, cut_off=cut)
 
     def _status_path(self, step: dict, plan, attempt: int, limits) -> str | None:
         """An ACP flow step's status file (#856) when it asked for liveness limits or
@@ -4141,11 +4234,15 @@ class FlowRunner:
 
     async def _run_step(self, step: dict, done: list[dict], lease, *, attempt: int = 1,
                         prompt_extra: str | prompting.Findings | prompting.Packet = "",
-                        review_admission=None) -> dict:
+                        review_admission=None, resume_facts: bool = False) -> dict:
+        """One attempt of a plain step. ``resume_facts``: this is the first attempt of a
+        ``flow resume`` (only :meth:`_run_with_retries` passes it), so with the switch on it
+        is told of its previous attempt (#1204)."""
         from garuda.runtime.owned_role import StepInterrupted
         from garuda.runtime.roles import RoleRefused
         from garuda.workspace.no_edits import NoEditsGuard
 
+        self._resume_note_pending = False
         self._validate_operation_workspace()
         if self.quota_recovery is not None:
             try:
@@ -4184,6 +4281,18 @@ class FlowRunner:
         if long is not None and prompt_extra == RETRY_NOTE:
             # A long step's retry note is its first prompt's only (see below).
             retry_note, prompt_extra = RETRY_NOTE, ""
+        facts_note = None
+        if long is None and self.protections and attempt > 1 and isinstance(prompt_extra, str):
+            if prompt_extra == RETRY_NOTE:
+                # A retried plain step is told how its last attempt failed (#1204); an
+                # automatic retry from the switch says so rather than "its retries".
+                how = "retry" if "retries" in step else "protection_retry"
+                facts = await _settled_sync(self._previous_facts, step, attempt, role, how)
+                if facts:
+                    prompt_extra = RETRY_NOTE + "\n\n" + facts
+            elif resume_facts and prompt_extra == "" and not quota_note:
+                facts_note = await _settled_sync(self._previous_facts, step, attempt, role,
+                                                 "resume")
         prompt = self._prompt(step, role, inputs, extra=prompt_extra, attached=attached,
                               sizes=sizes)
         notes: list[str] = []
@@ -4207,6 +4316,8 @@ class FlowRunner:
             notes += [note for note in (quota_note, retry_note, brief) if note]
         elif quota_note:
             notes.append(quota_note)
+        elif facts_note:
+            notes.append(facts_note)
         for note in notes:
             prompt += "\n\n" + note
             sizes.append({"part": "note", "chars": len(note) + 2})
@@ -4436,9 +4547,10 @@ class FlowRunner:
                 receipt.setdefault("progress", f"progress/{progress.name}")
                 receipt.update(recovered)
         loop_stop = (outcome.turns or {}).get("stop")
-        if stop is None and isinstance(loop_stop, dict) and loop_stop.get("code") in long_step.LOOP_STOPS:
+        if stop is None and isinstance(loop_stop, dict) and loop_stop.get("code") in long_step.RECORDED_STOPS:
             # The step's own turn loop paused it (no progress, max_hours, max_turns)
-            # or stopped it on a refusal: resumable, never retried.
+            # or stopped it on a refusal: resumable, never retried. A cut-off stop
+            # (flow.step_cut_off, #1205) is resumable and retried by ``retries``.
             cause = await _settled_sync(self._step_cause, outcome) if not outcome.success else None
             stop = FlowStopped(loop_stop["code"], str(loop_stop.get("message") or ""),
                                step=step["id"], cause=cause)
@@ -4481,11 +4593,26 @@ class FlowRunner:
                     stop = FlowStopped(exc.code, str(exc), step=step["id"])
                     break
                 receipt["outputs"].append(ref.to_dict())
+        if stop is None and await self._refused_turn(outcome, plan):
+            # A refused reply is never the step's work, even with its blocks (#1216).
+            stop = FlowStopped(REFUSED_STOP,
+                               f"step {step['id']}: the model refused the task; a refusal is "
+                               f"never continued. {self._resume_hint()} runs the step again",
+                               step=step["id"])
+            receipt["outputs"] = []
         receipt["status"] = "done" if stop is None else "stopped"
         if stop is not None:
             receipt["stop"] = _stop_record(stop, **({"refused": True} if stop.settled_refusal else {}))
             receipt["outputs"] = [] if receipt.get("no_edits", {}).get("result") == "changed" \
                 else receipt["outputs"]
+        if stop is None and patch_change.declares_patch(step) and self.protections:
+            # Garuda's measure (#1205); any failure is ``unknown``, never a lost receipt.
+            try:
+                receipt["change"] = await self._patch_change(step["id"], done, receipt)
+            except asyncio.CancelledError:
+                raise
+            except Exception:  # noqa: BLE001 - an unmeasurable change is unknown
+                receipt["change"] = patch_change.UNKNOWN
         receipt.update(_timing(started))
         # What the attempt cost and how much context it used (#832); additive.
         receipt["measure"] = await _settled_sync(

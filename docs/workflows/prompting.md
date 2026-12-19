@@ -74,7 +74,13 @@ A writable step gets, in order:
    rules for `plan`, `patch` and `review` blocks.
 6. One of: the reviewer's findings or a round brief (a reviewed step's next
    round), the review packet (the reviewer), or a one-line note (a retry, a
-   continuation after a quota pause, a resume brief of a long step).
+   continuation after a quota pause, a resume brief of a long step). With
+   `flows.protections` on, a retried plain step's note, or the first attempt
+   of a `flow resume` of a plain step, is followed by the previous attempt's
+   stop code and Garuda's facts, then its own `[garuda]` line naming a fence
+   that holds the error text and the names of files changed in the workspace
+   while that attempt ran (redacted, as data), within 1,500 characters
+   ([Recovery](recovery.md)).
 
 A read-only step starts differently, so the raw task ("Fix …") does not invite
 an edit it may not make: `[garuda] The overall task is:`, the task, the role
@@ -96,7 +102,10 @@ exactly as stored, never HTML-escaped, inside a fence:
 
 - The `fence` marker is random, made once per prompt after the fenced text is
   known, and never occurs in it, so an earlier step cannot guess or write the
-  closing tag.
+  closing tag. The one exception is the retry note's `attempt-error` block
+  (`flows.protections`): its marker is not random but derived from the fenced
+  text itself (sha256) and checked against it, so the same records always give
+  the same note and the text still cannot contain its own closing tag.
 - Every line inside starts with `| `, so no line inside can pass for a
   `[garuda]` line or a tag. Only `[garuda]` lines come from Garuda.
 - The intro line says what the text is for: a `plan` is the approach to
@@ -116,6 +125,20 @@ file and 32 KiB in all, with no excerpt for a file that matches a secret
 pattern. When Garuda cannot compute it, the fence says why. The terminal
 reviewer of that step gets no such block, because its review packet already
 has the diff.
+
+With `flows.protections: true` ([settings](../reference/configuration.md#flowsprotections-in-settingsyaml),
+off by default), Garuda also measures whether a step that outputs a `patch`
+changed anything: the same list as the review packet, from its first attempt's
+baseline to the workspace when the attempt finished. The attempt's receipt gets
+`change: changed`, `unchanged` or `unknown` (no baseline, or it could not be
+read; never reported as unchanged), and `garuda flow show` prints it. Git-ignored
+files are not measured, so a step that changed only those measures `unchanged`;
+Python bytecode caches count unless git-ignored. When it is `unchanged`, a later step that reads
+that patch gets one `[garuda]` line saying so; that can be right when nothing
+needed changing, so nothing stops the flow on it. The packet of a reviewed
+step that declares `patch` carries the same value as `patch_change`, covered
+by its digest, and the reviewer's prompt gets a `[garuda]` line when it is
+`unchanged`.
 
 ### Review packets
 

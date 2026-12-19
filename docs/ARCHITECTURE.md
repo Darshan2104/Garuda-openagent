@@ -1159,6 +1159,10 @@ fastest way to learn the system.
    rejection returns to the loop with what was not shown. The judge excludes
    fork-inherited messages from conversation evidence; historical checks never
    verify the new candidate. Commands run by the gate observe the current environment.
+   A summary claiming a named file was written is refused, before any verification
+   command runs, when the file does not exist and neither the session's event log
+   (`completion.session_writes`) nor the workspace delta shows it being written
+   (#1220); it is an unexamined rejection.
    Refusals that never judge the commands use `record_unexamined_rejection`:
    unresolved acceptance criteria, invalid summaries, unavailable workspace baselines,
    policy denials, raised `answer_check` hooks, and unreachable or unparseable LLM

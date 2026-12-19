@@ -73,6 +73,8 @@ def test_public_profile_sets_are_pinned():
         "multi-turn",
         "no-progress",
         "max-tokens-then-done",
+        "max-tokens-always",
+        "max-tokens-with-blocks",
         "deny-end-turn",
         "cancel-then-done",
         "transient-then-done",

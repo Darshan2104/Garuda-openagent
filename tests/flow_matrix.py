@@ -961,9 +961,6 @@ KNOWN_GAPS: dict[tuple[str, str, str], tuple[str, str, str]] = {
     ("plain-step", "cut-off", "coder"): (
         "rule 2", "#1205",
         "a step with no declared outputs whose only turn ended max_tokens is recorded done"),
-    ("plain-step", "refusal", "coder"): (
-        "rule 2", "#1216",
-        "a step with no declared outputs whose only turn ended refusal is recorded done"),
     ("plan-build", "interrupt", "coder"): ("rule 1", "#1218", _UNCHECKED_KILL),
     ("reviewed-build", "interrupt", "coder"): ("rule 1", "#1218", _UNCHECKED_KILL),
     ("parallel-merge", "interrupt", "reviewer"): ("rule 1", "#1218", _UNCHECKED_KILL),
