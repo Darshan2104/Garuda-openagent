@@ -32,7 +32,7 @@ alone, or both together.
     every tool call. Needs a provider API key or a local model.
 
     ```bash
-    garuda run -t "Fix the failing test"
+    garuda run -t "…"
     ```
 
     [:octicons-arrow-right-24: Native harness](harness/index.md)
@@ -45,7 +45,7 @@ alone, or both together.
     their own logins. <span class="gd-pill gd-pill--brand">No API key</span>
 
     ```bash
-    garuda flow run plan-build-review -t "…"
+    garuda flow run pair -t "…"
     ```
 
     [:octicons-arrow-right-24: Workflows](workflows/index.md)
@@ -64,6 +64,10 @@ alone, or both together.
     [:octicons-arrow-right-24: Harness and workflows together](guides/harness-and-workflows.md)
 
 </div>
+
+`pair` is the smallest packaged flow: a coder and a reviewer. The flow most
+pages use adds a planner:
+`garuda flow run plan-build-review -t "Add a /health endpoint, with a test"`.
 
 Not sure which fits? [Choose your path](overview/choose-your-path.md) asks
 what you already have and gives you the first command.
@@ -90,23 +94,22 @@ You give Garuda a task. It goes to one agent on the native harness, or to a
 flow whose steps each run as a role.
 
 ```mermaid
-flowchart LR
-  you(["You: a task"]) --> one["Native harness<br/>one agent, Garuda's tools"]
-  you --> flow{"Workflow<br/>a flow in garuda.yaml"}
-  flow --> plan["plan<br/>planner"]
-  plan -- "plan" --> build["build<br/>coder"]
-  build -- "patch" --> review["review<br/>reviewer"]
-  review -- "changes requested" --> build
-  review -- "approved" --> checks{"Your checks"}
-  one --> session[("Sessions<br/>and dashboard")]
-  checks --> session
+flowchart TD
+  you(["Your task"])
+  you -- "garuda run" --> one["Native harness<br/>one agent"]
+  you -- "garuda flow run" --> flow["Workflow<br/>plan, build, review"]
+  flow -- "approved" --> checks{"Your checks"}
+  one -- "saved" --> session[("Sessions")]
+  checks -- "saved" --> session
   click one "harness/" "Native harness"
   click flow "workflows/" "Workflows"
   click checks "workflows/checked-flows/" "Checked flows"
   click session "harness/sessions/" "Sessions"
 ```
 
-Each flow step runs as its role, on that role's harness and model. A
+In a workflow, the planner writes a plan, the coder turns it into a patch,
+and the reviewer approves it or sends it back to the coder. Each flow step
+runs as its role, on that role's harness and model. A
 **harness** is the program that runs an agent. A role can run on an
 **external harness** (Claude Code, Codex and others, driven over the Agent
 Client Protocol, ACP, with their own login) or on the **native harness** (with
@@ -115,7 +118,7 @@ session you can inspect, resume or hand on.
 
 | | Native harness | External harness in a workflow |
 |---|---|---|
-| What runs the agent | Garuda's own model-and-tool loop | Claude Code, Codex, OpenCode and others, launched by Garuda |
+| What runs the agent | Garuda's own agent: it calls the model and runs the tools | Claude Code, Codex and [others](workflows/subscriptions.md#what-each-harness-supports), launched by Garuda |
 | Credentials | A provider API key, or a local model | The vendor CLI's own login (your subscription) |
 | Who enforces permissions | Garuda, on every tool call | The harness, within the mode Garuda allows |
 | Tools, skills, MCP, hooks | Garuda's, configured by you | The harness's own |
@@ -129,10 +132,15 @@ Use it when you want a second model to check the first one's work.
 version: 1
 roles:
   planner:  {harness: claude, model_id: sonnet, permissions: smart, harness_mode: default}
-  coder:    {harness: codex, model_id: gpt-6.2-sol, permissions: auto}
+  coder:
+    harness: codex
+    model_id: gpt-6.2-sol
+    permissions: auto
+    approvals: {allow: ["python -m pytest*"]}   # tests the coder may run
   reviewer: {harness: claude, model_id: opus, permissions: smart, harness_mode: default}
 flows:
   build-and-review:
+    limits: {silence_min: 30}   # stop a step whose harness is silent for 30 minutes
     steps:
       - {id: plan, role: planner, outputs: [plan]}
       - id: build
@@ -142,6 +150,8 @@ flows:
         review: {by: reviewer, max_rounds: 1}
       - {id: review, role: reviewer, inputs: [plan, patch], outputs: [review]}
 ```
+
+Run a flow in a Git checkout with at least one commit:
 
 ```bash
 garuda config check --probe
@@ -159,7 +169,8 @@ garuda flow run build-and-review -t "Add a /health endpoint that returns status 
 
 The planner writes a plan, the coder turns it into a patch, and the reviewer
 reads both. If the reviewer asks for changes, the coder gets one more round
-(`max_rounds: 1`). Verification stays `unavailable` until you add a check you
+(`max_rounds: 1`). `garuda config check` prints one `[advice]` line about the
+review step (`advice.edit_unchecked`); advice never blocks a run. Verification stays `unavailable` until you add a check you
 trust, such as `--check "python -m pytest -q"` (on a flow, checks need Linux).
 [Your first flow](workflows/first-flow.md) explains every line.
 

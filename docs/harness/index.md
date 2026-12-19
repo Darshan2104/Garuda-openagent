@@ -1,6 +1,6 @@
 # The native harness
 
-Run one coding agent with Garuda's own agent loop: `garuda run` for one task, `garuda chat` to work turn by turn.
+Run one coding agent with the native harness, Garuda's own agent: `garuda run` for one task, `garuda chat` to work turn by turn.
 
 You give the native harness a task. It calls a model, runs the tools the
 model asks for (read, edit, shell, search, web and more), screens every call
@@ -8,15 +8,19 @@ against your permissions, and keeps going until the work is done or a budget
 runs out. Every run is saved as a session you can inspect, resume or fork.
 
 This section covers the native harness on its own. Multi-agent workflows,
-which run steps on Claude Code, Codex or this harness, are in
-[Workflows](../workflows/index.md).
+which run steps on Claude Code, Codex and
+[others](../workflows/subscriptions.md#what-each-harness-supports) or on this
+harness, are in [Workflows](../workflows/index.md).
 
 ## Before you start
 
 - **Garuda installed.** `garuda --version` prints a version. If it does not,
   see [Install and first run](../guides/getting-started.md).
 - **A project directory**, ideally a Git repository with a clean working tree,
-  so you can review what a run changed with `git diff`.
+  so you can review what a run changed with `git diff`. The steps below make
+  a small practice repository.
+- **Python with pytest** for the check in step 4, so that
+  `python -m pytest -q` works in the project.
 - **A model the harness can call**: see the next heading.
 
 ### What it needs
@@ -34,7 +38,9 @@ Without either, Garuda refuses before any request is sent, with
 `model.credential_missing` and the ways out.
 
 !!! note "A subscription is not an API key"
-    An external harness (Claude Code, Codex, OpenCode) is different: it uses
+    An external harness (Claude Code, Codex and
+    [others](../workflows/subscriptions.md#what-each-harness-supports)) is
+    different: it uses
     its own CLI login or subscription and its own tools, and Garuda drives it
     over ACP. To use a subscription you already pay for, go to
     [Use your subscriptions](../workflows/subscriptions.md). None of the pages
@@ -80,10 +86,21 @@ Without either, Garuda refuses before any request is sent, with
         Replace `MODEL_NAME` with the name your server serves. The model must
         support tool (function) calling.
 
-2.  **Ask a read-only question about a repository**
+2.  **Make a practice repository**
 
     ```bash
-    cd /path/to/project
+    garuda starter example reconnect ~/garuda-reconnect
+    cd ~/garuda-reconnect
+    ```
+
+    This writes a small Python project in a new Git repository with one
+    commit: a retry client (`client.py`) and its tests (`test_client.py`),
+    which pass. You can also `cd` to a project of your own and change the
+    tasks below to fit it.
+
+3.  **Ask a read-only question about the repository**
+
+    ```bash
     garuda run --mode readonly -t "Explain how this project is organized"
     ```
 
@@ -98,11 +115,11 @@ Without either, Garuda refuses before any request is sent, with
     The answer prints at the end. `--mode readonly` denies Garuda's write
     tools, so nothing in the project is edited.
 
-3.  **Make one change, with a check you trust**
+4.  **Make one change, with a check you trust**
 
     ```bash
     git status   # start from a clean tree so you can review the diff
-    garuda run --name fix-parser -t "Fix the failing test in tests/test_parser.py" --check "python -m pytest -q"
+    garuda run --name add-status -t "Add observable disconnected/reconnecting/connected status to RetryClient, with tests" --check "python -m pytest -q"
     git diff
     ```
 
@@ -114,20 +131,20 @@ Without either, Garuda refuses before any request is sent, with
     [garuda] verification: passed (user-request)
     ```
 
-4.  **Look at the session**
+5.  **Look at the session**
 
     ```bash
     garuda sessions
-    garuda sessions show fix-parser
+    garuda sessions show add-status
     ```
 
     `garuda sessions` lists this project's recent runs. `garuda sessions show`
     prints one in full: state, outcome, verification, spend and more.
 
-5.  **Resume it**
+6.  **Resume it**
 
     ```bash
-    garuda run --resume fix-parser -t "Also add a regression test for the parser fix" --check "python -m pytest -q"
+    garuda run --resume add-status -t "Also add a test that the status is disconnected after every attempt fails" --check "python -m pytest -q"
     ```
 
     The agent gets the earlier conversation back and continues in a new,
@@ -144,15 +161,14 @@ Without either, Garuda refuses before any request is sent, with
 Each turn goes around this loop. Select a box to open its page.
 
 ```mermaid
-flowchart LR
-  task["Your task"] -->|"prompt"| model["Model"]
-  model -->|"asks for"| tc["Tool call"]
-  tc -->|"checked by"| perm["Permission screen"]
-  perm -->|"allowed: runs in"| ws["Workspace"]
-  ws -->|"tool result"| model
-  perm -.->|"denied: refusal"| model
-  model -->|"finishes"| res["Result and checks"]
-  res -->|"saved as"| sess["Session"]
+flowchart TD
+  model["Model<br/>reads your task"] -- "asks for" --> tc["Tool call"]
+  tc -- "screened by" --> perm{"Permissions"}
+  perm -- "allowed" --> ws["Workspace<br/>runs the call"]
+  ws -- "result" --> model
+  perm -.->|"denied"| model
+  model -- "finished" --> res["Your checks"]
+  res -- "saved as" --> sess[("Session")]
   click model "models/" "Models and providers"
   click tc "tools/" "Built-in tools"
   click perm "permissions/" "Permissions"

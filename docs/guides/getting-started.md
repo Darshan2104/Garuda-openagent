@@ -8,13 +8,14 @@ source to use, see [Choose your path](../overview/choose-your-path.md).
 
 !!! info "Before you start"
     - Python 3.12 or newer, Git, and macOS or Linux (on Windows, use WSL 2).
-    - One model source: a Claude Code, Codex or OpenCode login, a model
-      provider API key, or a local OpenAI-compatible model server.
-    - For Claude Code, Codex or OpenCode: Node.js 22+ with npm.
+    - One model source: a login for a coding agent (Claude Code, Codex and
+      [others](../workflows/subscriptions.md#what-each-harness-supports)), a
+      model provider API key, or a local OpenAI-compatible model server.
+    - For Claude Code, Codex, OpenCode and Pi: Node.js 22+ with npm.
 
 ```mermaid
 flowchart LR
-  A["1 · Install"] --> B["2 · Choose how<br/>models run"] --> C["3 · Connect<br/>a model"] --> D["4 · First run"] --> E["5 · Find the<br/>session"] --> F["6 · Continue it"]
+  A["1 Install"] --> B["2 Choose"] --> C["3 Connect"] --> D["4 Run"] --> E["5 Find"] --> F["6 Continue"]
   click A "#1-install" "Install"
   click B "#2-choose-how-models-run" "Choose how models run"
   click C "#3-connect-a-model" "Connect a model"
@@ -162,13 +163,12 @@ Garuda does not ship a model. Each run goes to one of two kinds of runtime:
 
 | | External harness | Native harness |
 |---|---|---|
-| What runs the agent | Claude Code, Codex or OpenCode, launched by Garuda over ACP | Garuda's own agent loop, calling a model API |
+| What runs the agent | Claude Code, Codex and [others](../workflows/subscriptions.md#what-each-harness-supports), launched by Garuda over ACP | Garuda's own agent, calling a model API |
 | What you need | Node.js 22+, the vendor CLI logged in with your own account, and (for Claude Code and Codex) its ACP adapter | A provider API key, such as `OPENROUTER_API_KEY`, or a local OpenAI-compatible model configured as an alias with `api_base` |
 | Cost | Your subscription or the vendor's own billing | Per-token API charges |
 | Works for | `garuda run` with a role or `--runtime`, flows, the dashboard's flows, role runs and Chat on a logged-in harness, the Python SDK | Everything, including `garuda chat`, the dashboard's Chat page, `garuda serve` jobs, recipes, subagents, MCP servers and `--mode eval`/`rigorous` |
 
-The **native harness** is also called the native loop in these docs. Most
-people start with a harness they already pay for. You can use both: a
+Most people start with a harness they already pay for. You can use both: a
 flow can mix them step by step. The full split is in
 [API key or subscription](../harness/index.md#what-it-needs).
 
@@ -414,13 +414,13 @@ Work down this list; each step narrows the problem:
 
     [:octicons-arrow-right-24: Examples](../workflows/examples.md)
 
--   :material-tools: **The harness, page by page**
+-   :material-tools: **The native harness, page by page**
 
     ---
 
     Models, tools, permissions, workspaces, checks and sessions for one run.
 
-    [:octicons-arrow-right-24: Harness](../harness/index.md)
+    [:octicons-arrow-right-24: The native harness](../harness/index.md)
 
 -   :material-stairs: **Tutorials**
 
