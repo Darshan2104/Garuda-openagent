@@ -17,32 +17,43 @@ or hand on.
 **Python:** 3.12+ · **License:** MIT · **Current release:** 1.2.0 ·
 **Docs:** [darshan2104.github.io/Garuda-openagent](https://darshan2104.github.io/Garuda-openagent/)
 
+![Terminal recording: garuda init writes the roles, then a plan-build-review flow on the practice repository. The reviewer sends the first build back, approves the second, and the test check passes.](https://raw.githubusercontent.com/Darshan2104/Garuda-openagent/main/docs/assets/demo.gif)
+
+*A real run, with idle time cut: a planner and a coder on Claude Haiku, a
+reviewer on Claude Sonnet. The reviewer sent the first build back, approved the
+second, and the tests passed.*
+
 ## Quick start
 
-Needs Python 3.12+, Git, and macOS or Linux (on Windows, use WSL 2). With a
-Claude Code subscription (Node.js 22+), no API key:
+Needs Python 3.12+, Git, and macOS or Linux (on Windows, use WSL 2). With
+[uv](https://docs.astral.sh/uv/) and a Claude Code subscription (Node.js 22+),
+no clone and no API key:
 
 ```bash
-git clone https://github.com/Darshan2104/Garuda-openagent.git && cd Garuda-openagent
-python3.12 -m venv .venv && source .venv/bin/activate && python -m pip install -e .
+uv tool install git+https://github.com/Darshan2104/Garuda-openagent
 npm install -g @anthropic-ai/claude-code @agentclientprotocol/claude-agent-acp@0.110.1
 claude auth login
-mkdir -p ~/.agent && cp -n examples/single-agent-claude/garuda.yaml ~/.agent/garuda.yaml
-garuda config check --probe
+garuda init --flows plan-build-review --model claude=haiku --model claude=sonnet --yes
+garuda starter example reconnect ~/garuda-reconnect && cd ~/garuda-reconnect
 garuda run -t "Summarize this repository in three short bullet points. Do not edit any file."
 ```
 
-Then run a planner, coder and reviewer as one flow with the
-[plan-build-review example](examples/plan-build-review/):
+`pipx install git+https://github.com/Darshan2104/Garuda-openagent` installs the
+same `garuda` command. `garuda init` writes `~/.agent/garuda.yaml`: a planner
+and a coder on `haiku`, an independent reviewer on `sonnet`, and the flows that
+use them. Then run all three as one flow on the practice repository:
 
 ```bash
-garuda flow run plan-build-review-local -t "Fix the failing test" --check "python -m pytest -q"
+garuda flow run plan-build-review -t "Add observable disconnected/reconnecting/connected status to RetryClient, with tests"
 garuda flow show latest
 garuda web --allow-workspace .
 ```
 
-The [Quick start](docs/overview/quickstart.md) also covers Codex and the
-API-key path; [Install and first run](docs/guides/getting-started.md)
+No subscription? A local OpenAI-compatible model server needs no account and
+no key: see [Quick start](docs/overview/quickstart.md#2-connect-a-model).
+
+The [Quick start](docs/overview/quickstart.md) also covers Codex, the API-key
+path and installing from a checkout; [Install and first run](docs/guides/getting-started.md)
 explains every step. Model calls use your subscription quota or cost money.
 
 Use Docker for untrusted work. Permission rules and the `sandbox` workspace
