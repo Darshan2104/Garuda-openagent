@@ -55,7 +55,7 @@ at least one commit to run in · no API key, except for the
 
     ---
 
-    A provider model builds on Garuda's own loop; Claude Code reviews.
+    A provider model builds on the native harness; Claude Code reviews.
 
     [:octicons-arrow-right-24: native-and-external](#native-and-external)
 
@@ -102,7 +102,7 @@ at least one commit to run in · no API key, except for the
 | [fix-until-green](#fix-until-green) | Build → test command ⇄ fix | Claude Code; two settings turned on |
 | [review-loop](#review-loop) | Build ⇄ review rounds | Claude Code |
 | [read-only-audit](#read-only-audit) | One read-only step | Claude Code; one setting, or Docker and an image |
-| [native-and-external](#native-and-external) | Native coder, external reviewer | A provider API key and Claude Code |
+| [native-and-external](#native-and-external) | Native coder, external reviewer | A provider API key or a local model, and Claude Code |
 | [long-run-worktree](#long-run-worktree) | One step for hours in its own worktree | Claude Code; Docker to merge |
 | [checked-flow](#checked-flow) | Plan → build → review, then your checks | Claude Code; Linux |
 | [publish-a-pull-request](#publish-a-pull-request) | Reviewed build in a worktree, then a pull request | Claude Code, the GitHub CLI, one setting |
@@ -129,12 +129,22 @@ already have.
     `garuda config check` reads the file without starting a harness. It prints
     one line per role and `[advice]` lines for weak designs, such as a step
     with no silence limit. `garuda flow list` shows your flow beside the
-    packaged ones.
+    packaged ones. The roles and the flow name are the ones in the example you
+    saved. For the [review-loop](#review-loop) example they print these lines
+    (the packaged flows in the list are left out here):
 
-    ```text title="What you should see"
+    ```text title="What you should see (review-loop example)"
     [not-checked] coder: claude sonnet — settable on a proven adapter; run with --probe to check what the installed harness offers
     [not-checked] reviewer: claude opus — settable on a proven adapter; run with --probe to check what the installed harness offers
+    [advice] flow reviewed-build, step review: this step may edit and nothing after it reviews or checks the result (a --check on garuda flow run would also cover it, but config check cannot see the command line). Fix: add review: {by: reviewer} on the step, a later check step, or checks: in garuda.yaml (and write_policy: no-edits if the step need not edit). (advice.edit_unchecked)
+    reviewed-build           user      2 step(s)  roles: coder, reviewer
     ```
+
+    Advice never blocks a run, and the examples leave some on purpose. The
+    usual one is `advice.edit_unchecked`: a reviewer is kept from editing by
+    its ask-first mode, not by `write_policy: no-edits`, which on an external
+    harness needs Docker or a throwaway copy (see the
+    [read-only audit](#read-only-audit)).
 
 2.  **Check the models your plan offers**
 
@@ -148,6 +158,11 @@ already have.
 
 3.  **Run it in a practice repository**
 
+    Each example shows its own run command under its file. Use that command:
+    the flow name and the task differ from one example to the next. For the
+    [review-loop](#review-loop) example, whose flow is `reviewed-build`, the
+    whole sequence is:
+
     ```bash
     garuda starter example reconnect ~/garuda-reconnect
     cd ~/garuda-reconnect
@@ -155,7 +170,9 @@ already have.
     garuda flow show latest
     ```
 
-    `garuda starter example` creates a small Git repository to practise in.
+    For another example, replace the `garuda flow run` line with that
+    example's command. `garuda starter example` creates a small Git
+    repository to practise in.
     Any repository of your own with at least one commit works too.
     Every flag of `garuda flow run` is in the
     [CLI reference](../reference/cli.md#garuda-flow-run).
@@ -212,6 +229,8 @@ roles:
     model_id: gpt-6.2-sol
     effort: high
     permissions: auto        # an unattended flow step must be able to edit
+    approvals:
+      allow: ["python -m pytest*"]   # commands the coder may run without you
   reviewer:
     harness: claude
     model_id: opus           # another harness than the coder, so the review is independent
@@ -327,6 +346,7 @@ roles:
 flows:
   reviewed-build:
     description: Build, then review; the coder fixes requested changes, up to three rounds in all.
+    limits: {silence_min: 30}          # stop a step whose harness is silent for 30 minutes
     steps:
       - id: build
         role: coder
@@ -395,7 +415,7 @@ Use it when you want a cheap provider model to do the building on Garuda's
 version: 1
 roles:
   coder:
-    harness: native          # Garuda's own loop; needs the provider's API key
+    harness: native          # the native harness; needs the provider's API key
     model_id: openrouter/deepseek/deepseek-v4-flash-0731
   reviewer:
     harness: claude          # Claude Code, on your subscription login
@@ -419,9 +439,11 @@ export OPENROUTER_API_KEY=YOUR_KEY
 garuda flow run native-build -t "Add a --dry-run flag to the export command, with a test"
 ```
 
-**What happens:** the build step runs on Garuda's own loop with the provider
-model, and Claude Code reviews the change. A native `model_id` is a provider
-model string; use one your provider offers.
+**What happens:** the build step runs on the native harness with the provider
+model, and Claude Code reviews the change. A native role needs a provider API
+key or a local model. Its `model_id` is a provider model string (use one your
+provider offers) or the name of a model alias from `~/.agent/settings.yaml`
+([Models: in a workflow](../harness/models.md#in-a-workflow)).
 
 !!! note "What differs for a native role"
     `harness_mode` and `approvals` apply to external harnesses only, so leave
@@ -486,7 +508,8 @@ garuda sessions remove-worktree FLOW_ID
 ```
 
 The default check image has no pytest, so the folder's README builds
-`my-checks` first.
+`my-checks` first. The merge mounts the checkout read-only, so
+`-p no:cacheprovider` stops pytest from trying to write its cache.
 
 ## A checked flow { #checked-flow }
 
@@ -703,10 +726,12 @@ CLI). See [Watch in the dashboard](run-watch-resume.md#watch-in-the-dashboard).
 
 None of the examples needs an API key, except
 [native-and-external](#native-and-external). To try a step of any other
-example on Garuda's own loop, change that role to `harness: native` with a
-provider `model_id` and set the provider's key; drop `harness_mode` and
-`approvals`, which apply to external harnesses only, and do not use it for the
-`long_run` step. See [The Garuda harness](../harness/index.md).
+example on the native harness, change that role to `harness: native`. Its
+`model_id` is a provider model string or the name of a model alias from
+`~/.agent/settings.yaml`, and the role needs the provider's API key or a local
+model. Drop `harness_mode` and `approvals`, which apply to external harnesses
+only, and do not use it for the `long_run` step. See
+[The native harness](../harness/index.md).
 
 ## Limits and gotchas
 

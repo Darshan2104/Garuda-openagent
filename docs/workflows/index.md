@@ -2,10 +2,29 @@
 
 Run several coding agents as one team: one plans, one builds, one reviews, and your tests decide whether the result counts.
 
+## Before you start
+
+- **Garuda installed** and a Git checkout with at least one commit to work in.
+  See [Install and first run](../guides/getting-started.md).
+- **At least one harness installed and logged in with its own CLI**: Claude
+  Code, Codex, OpenCode or
+  [another supported harness](subscriptions.md#what-each-harness-supports).
+  Garuda launches the harness over ACP and never reads or stores your vendor
+  login. See [Use your subscriptions](subscriptions.md).
+- **No API key**, unless a role uses the native harness (`harness: native`).
+  That role calls a model directly, so it needs a provider API key or a local
+  model.
+- **Linux** if you want *checked* flows (`--check`). On macOS a flow runs
+  without checks, and you run your tests yourself.
+- **Docker and an image you built** only for read-only roles on an external
+  harness (see [Read-only roles run in Docker](roles.md#read-only-roles-run-in-docker)).
+
+## What a workflow is
+
 A **workflow** has three parts:
 
-- A **role** is a named job: which harness runs it (Claude Code, Codex, or
-  Garuda's own native harness), the exact model, and the most it may do.
+- A **role** is a named job: which harness runs it (Claude Code, Codex and
+  others, or the native harness), the exact model, and the most it may do.
 - A **step** is one piece of work done by one role, such as "write a plan" or
   "review the change". Each step runs as its own session.
 - A **flow** is a fixed list of steps. The steps hand typed results (a plan, a
@@ -21,12 +40,11 @@ unattended and pick up where it left off after an interruption.
 
 ```mermaid
 flowchart LR
-  task(["your task"]) --> plan["plan<br/>planner"]
-  plan -- "plan" --> build["build<br/>coder"]
-  build -- "patch" --> review["review<br/>reviewer"]
-  review -- "changes requested<br/>(up to max_rounds)" --> build
-  review -- "approved" --> checks{"checks<br/>your tests"}
-  checks -- "pass" --> done(["verified"])
+  plan["plan"] -- "plan" --> build["build"]
+  build -- "patch" --> review["review"]
+  review -- "changes" --> build
+  review -- "approved" --> checks{"checks"}
+  checks -- "pass" --> verified(["verified"])
   click plan "defining-flows/" "Defining a flow"
   click build "roles/" "Roles"
   click review "defining-flows/#review-loops" "Review loops"
@@ -41,21 +59,6 @@ flowchart LR
    build step runs again, up to the limit you set.
 4. Your checks (for example your test suite) run last. A review is an opinion;
    only checks make a result **verified**.
-
-## Before you start
-
-- **Garuda installed** and a Git checkout with at least one commit to work in.
-  See [Install and first run](../guides/getting-started.md).
-- **At least one harness installed and logged in with its own CLI**: Claude
-  Code, Codex, OpenCode or oh-my-pi. Garuda launches the harness over ACP and
-  never reads or stores your vendor login. See
-  [Use your subscriptions](subscriptions.md).
-- **No API key**, unless a role uses `harness: native` (Garuda's own agent
-  loop), which calls a model provider directly and needs that provider's key.
-- **Linux** if you want *checked* flows (`--check`). On macOS a flow runs
-  without checks, and you run your tests yourself.
-- **Docker and an image you built** only for read-only roles on an external
-  harness (see [Read-only roles run in Docker](roles.md#read-only-roles-run-in-docker)).
 
 ## A five-minute first flow
 
@@ -80,6 +83,7 @@ roles:
 flows:
   reviewed-build:
     description: Build, then review; the coder fixes requested changes.
+    limits: {silence_min: 30}  # stop a step whose harness is silent for 30 minutes
     steps:
       - id: build
         role: coder
@@ -96,6 +100,10 @@ garuda flow list
 garuda flow run reviewed-build -t "Add a --version flag with a test"
 garuda flow show latest
 ```
+
+`config check` prints one `[advice]` line for the review step
+(`advice.edit_unchecked`). That is expected here: the reviewer is kept from
+editing by its ask-first mode, and advice never blocks a run.
 
 `flow run` prints one line per step attempt, the review result, the
 verification and a closing JSON line:
@@ -277,16 +285,19 @@ counts as verified.
 
 </div>
 
-To see how workflows relate to Garuda's own agent loop, read
+To see how workflows relate to the native harness, read
 [Harness and workflows together](../guides/harness-and-workflows.md).
 
 ## With the native harness
 
-Any role can use `harness: native`, so a step runs on Garuda's own agent loop
-instead of an external harness. That needs a provider API key and an exact
-provider model string as `model_id`, and it brings the native loop's tools,
-permission rules, skills and MCP servers to that step. Native and external
-steps mix freely in one flow. See [The Garuda harness](../harness/index.md) and
+Any role can use `harness: native`, so a step runs on the native harness
+instead of an external harness. A native role needs a provider API key or a
+local model. Its `model_id` is a provider model string or the name of a model
+alias from `~/.agent/settings.yaml`
+([Models: in a workflow](../harness/models.md#in-a-workflow)). The step gets
+the native harness's tools, permission rules, skills and MCP servers. Native
+and external steps mix freely in one flow. See
+[The native harness](../harness/index.md) and
 [Use the native harness as a role](../guides/external-harnesses.md#use-the-native-harness-as-a-role).
 
 ## Limits and gotchas

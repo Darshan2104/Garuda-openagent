@@ -94,7 +94,7 @@ parts: install, log in, check, define a role, choose a model.
       version: 0.110.1
       auth: authenticated
       executable: /usr/local/bin/claude-agent-acp
-      capabilities: prompt, cancel
+      capabilities: cancel, prompt
     claude: logged in
       quota: shown only when the harness reports it
       subscription use is governed by the vendor's policy
@@ -150,7 +150,7 @@ parts: install, log in, check, define a role, choose a model.
       version: 2.9.0
       auth: authenticated
       executable: /usr/local/bin/codex-acp
-      capabilities: prompt, cancel
+      capabilities: cancel, prompt
     codex: logged in
       quota: shown only when the harness reports it
       subscription use is governed by the vendor's policy
@@ -214,7 +214,10 @@ parts: install, log in, check, define a role, choose a model.
 
 === "Cursor Agent"
 
-    **1. Install** the Cursor Agent CLI. Garuda launches `agent acp`.
+    **1. Install** the Cursor Agent CLI by following Cursor's own
+    instructions. Garuda's built-in entry for this harness names no install
+    command; see [Vendor setup](../guides/external-harnesses.md#vendor-setup). Garuda launches `agent acp`, so check
+    that the `agent` command works:
 
     ```bash
     agent --version
@@ -256,7 +259,9 @@ parts: install, log in, check, define a role, choose a model.
     pi-acp --version
     ```
 
-    **2. Log in** to Pi itself, with Pi's own CLI.
+    **2. Log in** to Pi itself, with Pi's own CLI. Garuda's built-in entry
+    for this harness names no login command; see [Vendor setup](../guides/external-harnesses.md#vendor-setup) and
+    Pi's own instructions.
 
     **3. Check that Garuda sees it.** The login shows as unknown.
 
@@ -280,13 +285,17 @@ parts: install, log in, check, define a role, choose a model.
 
 === "Goose"
 
-    **1. Install** the Goose CLI. Garuda launches `goose acp`.
+    **1. Install** the Goose CLI by following Goose's own instructions.
+    Garuda's built-in entry for this harness names no install command; see
+    [Vendor setup](../guides/external-harnesses.md#vendor-setup). Garuda launches `goose acp`, so check that the
+    `goose` command works:
 
     ```bash
     goose --version
     ```
 
-    **2. Log in** with Goose's own CLI.
+    **2. Log in** with Goose's own CLI. The built-in entry names no login
+    command either.
 
     **3. Check that Garuda sees it.** The login shows as unknown.
 
@@ -310,8 +319,10 @@ parts: install, log in, check, define a role, choose a model.
 
 === "oh-my-pi (omp)"
 
-    **1. Install** omp. Garuda launches `omp acp`. This is a separate harness
-    from Pi.
+    **1. Install** omp by following its own instructions. Garuda's built-in
+    entry for this harness names no install command; see
+    [Vendor setup](../guides/external-harnesses.md#vendor-setup). Garuda launches `omp acp`, so check that the `omp`
+    command works. This is a separate harness from Pi.
 
     ```bash
     omp --version
@@ -356,15 +367,23 @@ parts: install, log in, check, define a role, choose a model.
 
 ### What each harness supports
 
-| Harness | `harness:` | Garuda checks the login | Garuda sets model, effort and mode | Lowest `permissions` it runs under |
+**Id** is the value you write after `harness:` in a role.
+
+| Harness | Id | Login check | Sets model, effort, mode | Lowest `permissions` |
 |---|---|---|---|---|
-| Claude Code | `claude` | Yes (`claude auth status --json`) | Yes | `smart` (`readonly` needs [Docker](roles.md#read-only-roles-run-in-docker)) |
-| Codex | `codex` | Yes (`codex login status`) | Yes | `smart` (`readonly` needs [Docker](roles.md#read-only-roles-run-in-docker)) |
-| OpenCode | `opencode` | No, shows `unknown` | No | `auto` |
-| Cursor Agent | `cursor` | No, shows `unknown` | No | `yolo` |
-| Pi | `pi` | No, shows `unknown` | No | `yolo` |
-| Goose | `goose` | No, shows `unknown` | No | `yolo` |
-| oh-my-pi | `omp` | No, shows `unknown` | No | `yolo` |
+| Claude Code | `claude` | Yes | Yes | `smart` |
+| Codex | `codex` | Yes | Yes | `smart` |
+| OpenCode | `opencode` | No | No | `auto` |
+| Cursor Agent | `cursor` | No | No | `yolo` |
+| Pi | `pi` | No | No | `yolo` |
+| Goose | `goose` | No | No | `yolo` |
+| oh-my-pi | `omp` | No | No | `yolo` |
+
+- **Login check:** Garuda checks the login with `claude auth status --json`
+  and `codex login status`. Every other harness shows its login as `unknown`.
+- **Lowest `permissions`:** the lowest level the harness runs under. On
+  Claude Code and Codex, `readonly` works too, but needs
+  [Docker](roles.md#read-only-roles-run-in-docker).
 
 ### Check everything at once
 
@@ -386,8 +405,10 @@ garuda config check --probe
   model, effort and mode each role asks for:
 
 ```text title="What you should see"
-[ok] coder: claude opus — claude 0.110.1 offers effort=high, mode=auto, model=opus
+[ok] coder: claude sonnet — claude 0.110.1 offers effort=high, mode=auto, model=sonnet
 ```
+
+That line is for the `coder` role from the Claude Code tab above.
 
 ## Mix subscriptions in one flow
 
@@ -441,8 +462,11 @@ flowchart LR
   review -- "changes requested<br/>(max 2 more rounds)" --> build
 ```
 
-To swap the two, change only the `harness` and `model_id` lines. The flow
-stays the same.
+The roles can be assigned either way. The [home page](../index.md), the
+[quickstart](../overview/quickstart.md) and the
+[examples gallery](examples.md#two-subscriptions) show the reverse: Claude
+Code plans and reviews, Codex builds. To swap the two, change only the
+`harness` and `model_id` lines. The flow stays the same.
 
 ### Why the reviewer runs on a different model
 
@@ -519,7 +543,8 @@ Where to read more:
 
 ??? question "Do I need an API key?"
     No. Each harness uses the login you made with its own CLI. Only a role
-    with `harness: native` (Garuda's own agent loop) needs a provider API key.
+    on the native harness (`harness: native`) calls a model directly, and it
+    needs a provider API key or a local model.
 
 ??? question "Can Garuda see my login or my token?"
     No. Garuda runs the vendor's documented status command (for example
