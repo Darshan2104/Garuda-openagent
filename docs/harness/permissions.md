@@ -1,9 +1,11 @@
 # Permissions
 
-How every tool call is allowed, asked about, or denied. Before the harness
-runs any tool call, a permission engine screens it: the tool name, the paths
-it names and, for shell tools, the command text. The result is **allow**,
-**ask** (a person must approve) or **deny**. The strictest answer wins.
+Decide which tool calls the agent may make freely, which need your approval, and which are always refused.
+
+Before the harness runs any tool call, a permission engine screens it: the
+tool name, the paths it names and, for shell tools, the command text. The
+result is **allow**, **ask** (a person must approve) or **deny**. The
+strictest answer wins.
 
 ## When to use it
 
@@ -13,27 +15,67 @@ it names and, for shell tools, the command text. The result is **allow**,
 
 ## Quick example
 
-```yaml
-# .agent/agents/careful.yaml
-version: 1
-extends: garuda/build
-permissions:
-  mode: smart
-  rules:
-    paths:
-      deny: [".env", "**/*.pem", "secrets/**"]   # never read or write these
-      ask: ["src/**"]                            # needs approval
-    bash:
-      allow_prefixes: ["git diff", "git status"] # skip the ask step
-      deny: ['\bgit\s+push\b']                   # regex; deny always wins
-```
+<div class="gd-steps" markdown>
 
-```bash
-garuda agent check careful
-garuda chat --agent careful --workspace .
-```
+1.  **Write the rules in an agent definition**
+
+    ```yaml title=".agent/agents/careful.yaml"
+    version: 1
+    extends: garuda/build
+    permissions:
+      mode: smart
+      rules:
+        paths:
+          deny: [".env", "**/*.pem", "secrets/**"]   # never read or write these
+          ask: ["src/**"]                            # needs approval
+        bash:
+          allow_prefixes: ["git diff", "git status"] # skip the ask step
+          deny: ['\bgit\s+push\b']                   # regex; deny always wins
+    ```
+
+2.  **Check the definition**
+
+    ```bash
+    garuda agent check careful
+    ```
+
+    A mistake in a rule is reported here, before anything runs.
+
+3.  **Chat with that agent**
+
+    ```bash
+    garuda chat --agent careful --workspace .
+    ```
+
+    An edit under `src/` now shows an approval prompt, `.env` cannot be read,
+    and `git push` is refused.
+
+</div>
 
 ## How to use it
+
+### How a call is screened
+
+Every tool call goes through the same four stages. Pick a call and a
+permission mode below to see the outcome.
+
+--8<-- "docs/_snippets/tool-call-screening.md"
+
+In plain words:
+
+1. **The tool itself.** If a tool rule names the tool, that rule decides, in
+   every mode. Otherwise `readonly` denies Garuda's write tools. A deny here
+   ends the screening.
+2. **The arguments.** A shell command goes through the command screen: your
+   command rules and the built-in refusals and asks. Every path the call
+   names goes through your path rules.
+3. **Strictest wins.** Deny beats ask, and ask beats allow.
+4. **The outcome.** An allowed call runs. An "ask" waits for a person; with
+   nobody to answer, it is a denial. A denied call returns an error to the
+   model, and the run continues.
+
+The longer version, with the code paths, is in
+[How a tool call gets screened](../how-it-works/permissions.md).
 
 ### Permission modes
 
@@ -159,8 +201,7 @@ so Garuda checks the workspace afterwards.
 An agent defined inside the repository cannot set a permission mode above
 your ceiling, `smart` unless you raise it (`agent.project_widening`):
 
-```yaml
-# ~/.agent/settings.yaml
+```yaml title="~/.agent/settings.yaml"
 agents:
   project_ceiling: smart   # readonly | smart | auto | yolo
 ```
@@ -174,6 +215,57 @@ Each of its calls must pass both its own rules and its parent's effective
 permissions; the stricter decision wins, and an approval is asked once,
 through the parent.
 
+## Examples
+
+### Keep secrets out of reach
+
+Use this in any project that has credentials on disk. A path deny rule
+covers the file tools, `grep`, `ls` and a shell command that names the file.
+
+```yaml title=".agent/agents/no-secrets.yaml"
+version: 1
+extends: garuda/build
+permissions:
+  rules:
+    paths:
+      deny: [".env", "**/*.pem", "secrets/**"]
+```
+
+```bash
+garuda run --agent no-secrets -t "Add a /health endpoint to src/api/app.py and a test for it"
+```
+
+### A headless run that can never push or touch migrations
+
+Use this for `garuda run` in a script. Nobody can answer an "ask" there, so
+use `deny` for what must never happen, and keep the files the task has to
+edit out of `ask`.
+
+```yaml title=".agent/agents/ci-fixer.yaml"
+version: 1
+extends: garuda/build
+permissions:
+  mode: smart
+  rules:
+    paths:
+      deny: [".env", "migrations/**"]
+    bash:
+      deny: ['\bgit\s+push\b']
+```
+
+```bash
+garuda agent check ci-fixer
+garuda run --agent ci-fixer -t "Fix the failing test in tests/test_parser.py" --check "python -m pytest -q"
+```
+
+### Look, don't touch
+
+Use the `readonly` mode for one run when you only want answers.
+
+```bash
+garuda run --permission-mode readonly -t "Summarize the open TODOs"
+```
+
 ## In a workflow
 
 A native role's `permissions` key sets the permission mode, and a
@@ -184,23 +276,65 @@ apply inside it. See [Workflows](../workflows/index.md).
 
 ## Limits and gotchas
 
-- Permission rules screen what the agent **asks** to do. They are not a
-  sandbox: shell indirection and broad commands can reach paths that were never
-  named. Use a [Docker workspace](workspaces.md#docker) for untrusted code.
-- In `garuda run`, an "ask" is a denial. A rule set that asks for everything
-  makes a headless run unable to work.
-- `auto` and `yolo` skip path rules entirely; only tool rules remain.
-- A malformed argument (a non-string `command`, `cwd` or file `path`, or a NUL
-  byte in one) is refused as a tool error in every mode, including `yolo`.
-- A misspelled browser action in a tool rule (`browser:clik`) refuses the
-  definition.
+!!! warning "Rules are not a sandbox"
+    Permission rules screen what the agent **asks** to do. Shell indirection
+    and broad commands can reach paths that were never named. Use a
+    [Docker workspace](workspaces.md#docker) for untrusted code.
 
-## See also
+!!! warning "`auto` and `yolo` skip path and command rules"
+    In `auto` and `yolo`, path rules, command rules and the built-in
+    refusals are skipped entirely; only tool rules remain. Use them only
+    inside a boundary you trust independently.
 
-- How it works: [How a tool call gets screened](../how-it-works/permissions.md).
-- [CLI reference: `garuda run`](../reference/cli.md#garuda-run),
-  [Configuration reference](../reference/configuration.md)
-- Tutorial: [Create your own agent](../use-cases/customize.md#create-your-own-agent)
-- [Modes](modes.md), [Workspaces and sandboxes](workspaces.md),
-  [Hooks](hooks.md) for rules easier to write as a script,
-  [Browser tool](browser.md#permissions)
+!!! note "Other limits"
+    - In `garuda run`, an "ask" is a denial. A rule set that asks for
+      everything makes a headless run unable to work.
+    - A malformed argument (a non-string `command`, `cwd` or file `path`, or
+      a NUL byte in one) is refused as a tool error in every mode, including
+      `yolo`.
+    - A misspelled browser action in a tool rule (`browser:clik`) refuses the
+      definition.
+
+## Next steps
+
+<div class="grid cards" markdown>
+
+-   :material-cube-outline: **Workspaces and sandboxes**
+
+    ---
+
+    Add a real boundary: run commands in Docker or the OS sandbox.
+
+    [:octicons-arrow-right-24: Workspaces and sandboxes](workspaces.md)
+
+-   :material-tune: **Modes**
+
+    ---
+
+    Read-only, plan and build, and how `--mode` sets permissions.
+
+    [:octicons-arrow-right-24: Modes](modes.md)
+
+-   :material-robot: **Agent definitions**
+
+    ---
+
+    Where permission rules live, next to tools and limits.
+
+    [:octicons-arrow-right-24: Agent definitions](agent-definitions.md)
+
+-   :material-hook: **Hooks and reminders**
+
+    ---
+
+    Write a rule as a script when a pattern is not enough.
+
+    [:octicons-arrow-right-24: Hooks and reminders](hooks.md)
+
+</div>
+
+More: How it works: [How a tool call gets screened](../how-it-works/permissions.md) ·
+[CLI reference: `garuda run`](../reference/cli.md#garuda-run) ·
+[Configuration reference](../reference/configuration.md) ·
+Tutorial: [Create your own agent](../use-cases/customize.md#create-your-own-agent) ·
+[Browser tool](browser.md#permissions)

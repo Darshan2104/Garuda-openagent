@@ -146,18 +146,18 @@ Each turn goes around this loop. Select a box to open its page.
 ```mermaid
 flowchart LR
   task["Your task"] -->|"prompt"| model["Model"]
-  model -->|"asks for"| call["Tool call"]
-  call -->|"checked by"| perm["Permission screen"]
+  model -->|"asks for"| tc["Tool call"]
+  tc -->|"checked by"| perm["Permission screen"]
   perm -->|"allowed: runs in"| ws["Workspace"]
   ws -->|"tool result"| model
   perm -.->|"denied: refusal"| model
-  model -->|"finishes"| done["Result and checks"]
-  done -->|"saved as"| sess["Session"]
+  model -->|"finishes"| res["Result and checks"]
+  res -->|"saved as"| sess["Session"]
   click model "models/" "Models and providers"
-  click call "tools/" "Built-in tools"
+  click tc "tools/" "Built-in tools"
   click perm "permissions/" "Permissions"
   click ws "workspaces/" "Workspaces and sandboxes"
-  click done "budgets-and-checks/" "Budgets and acceptance checks"
+  click res "budgets-and-checks/" "Budgets and acceptance checks"
   click sess "sessions/" "Sessions"
 ```
 
