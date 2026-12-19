@@ -6,19 +6,29 @@ A bigger Codex model plans and reviews, and a smaller one scouts and codes.
 Claude Sonnet plans, builds or reviews across vendors. Each section shows the
 command, what happened when it ran, and where to see it in the dashboard.
 
-<span class="gd-pill gd-pill--brand">No API key</span> <span class="gd-pill">About 45 minutes</span> <span class="gd-pill">macOS or Linux</span>
+The read-only roles on this page (scouts, planners and reviewers) need
+Docker, or the
+[`readonly_without_docker: copy`](../workflows/roles.md#read-only-steps-without-docker-the-separated-tier)
+opt-in. [Your first flow](../workflows/first-flow.md) is the path that needs
+neither.
+
+<span class="gd-pill gd-pill--brand">No API key</span> <span class="gd-pill">Docker</span> <span class="gd-pill">About 45 minutes</span> <span class="gd-pill">macOS or Linux</span>
 
 ```mermaid
 flowchart LR
-  task(["Your task"]) --> plan["plan<br/>claude-planner<br/>(Claude Sonnet)"]
-  plan -- "plan" --> build["build<br/>coder<br/>(Codex, smaller model)"]
-  build -- "patch" --> review["review<br/>reviewer<br/>(Codex, bigger model)"]
-  review -- "changes requested:<br/>findings go back" --> build
-  review -- "approved" --> done(["Changes in your<br/>working tree"])
+  task(["Task"]) --> plan["plan<br/>Claude"]
+  plan -- "plan" --> build["build<br/>Codex"]
+  build -- "patch" --> review["review<br/>Codex"]
+  review -- "findings" --> build
+  review -- "approved" --> result(["Result"])
 ```
 
 The diagram shows `cross-vendor-build`, one of the three flows you define in
-section 1. The other two swap who plans, builds and reviews.
+section 1: Claude Sonnet plans (role `claude-planner`), the smaller Codex
+model builds (`coder`) and the bigger Codex model reviews (`reviewer`). When
+the review requests changes, its findings go back to the coder; when it
+approves, the changes are in your working tree. The other two flows swap who
+plans, builds and reviews.
 
 | Section | What you do | Changes files? |
 |---|---|---|
@@ -31,11 +41,15 @@ section 1. The other two swap who plans, builds and reviews.
 | [7. Inspect and recover](#7-inspect-and-recover) | Resume a stopped flow, undo a step's edits | Optional |
 
 !!! note "Tested with"
-    Codex adapter `@agentclientprotocol/codex-acp` 2.1.1 (`gpt-6.1-sol` and
-    `gpt-5.6-sol`, effort `high`) and Claude Code adapter
-    `@agentclientprotocol/claude-agent-acp` 0.85.0 (`sonnet`, which ran as
-    Sonnet 5.5), on macOS. Models write different code on every run; the
-    results below are examples, not fixtures.
+    The results on this page were recorded on macOS with an older adapter
+    pair: Codex adapter `@agentclientprotocol/codex-acp` 2.1.1 (`gpt-6.1-sol`
+    as the bigger model and `gpt-5.6-sol` as the smaller one, effort `high`)
+    and Claude Code adapter `@agentclientprotocol/claude-agent-acp` 0.85.0
+    (`sonnet`, which ran as Sonnet 5.5). The commands and the `garuda.yaml`
+    below use the current pair, 2.9.0 and 0.110.1: the versions Garuda's
+    other pages install and its code lists as supported for role options.
+    On 2.9.0 the bigger Codex model is `gpt-6.2-sol`. Models write different
+    code on every run; the results below are examples, not fixtures.
     Garuda now runs the read-only steps inside a Docker image you provide;
     section 1 sets that up.
 
@@ -61,7 +75,8 @@ subscriptions.
 1.  **Install the adapters and check both logins**
 
     ```bash
-    npm install -g @agentclientprotocol/codex-acp@2.9.0 @agentclientprotocol/claude-agent-acp@0.85.0
+    npm install -g @agentclientprotocol/claude-agent-acp@0.110.1
+    npm install -g @agentclientprotocol/codex-acp@2.9.0
     codex login status
     claude auth status
     garuda doctor --runtime codex
@@ -69,25 +84,30 @@ subscriptions.
     ```
 
     `garuda doctor` should show `codex 2.9.0 … logged in` and
-    `claude 0.85.0 … logged in`. Garuda reads only the status commands'
+    `claude 0.110.1 … logged in`. Garuda reads only the status commands'
     answers, never either login. A mistyped `--runtime` id fails
     `garuda doctor` with `harness.unknown`, which lists the harness ids
     Garuda knows.
 
     ??? note "Which adapter versions to install"
-        Install the adapter versions on which Garuda has proven it can set a
+        Install adapter versions on which Garuda has proven it can set a
         role's model, effort and
-        [harness mode](../workflows/roles.md#a-roles-harness-mode).
-        Codex ACP 2.9.0 offers `gpt-6.2-sol`. Version 2.1.1 remains proven for
-        role options and is the only Codex adapter with proof for quota-bound
-        recovery and consult forwarding, so install `codex-acp@2.1.1` instead
-        if you want flows to
-        [continue after a quota reset](automate.md#continue-quota-stopped-codex-and-claude-flows)
-        (this walkthrough ran on 2.1.1). Claude Code adapter 0.110.1 is also
-        proven for role options and offers Haiku 5.5 with effort levels and
-        `auto`; this walkthrough ran on 0.85.0. Garuda refuses explicit role
-        options on unproven versions before prompting
-        (`role.options_unproven`).
+        [harness mode](../workflows/roles.md#a-roles-harness-mode): Codex
+        ACP 2.9.0 or 2.1.1, and Claude Code adapter 0.110.1 or 0.85.0. This
+        page installs 2.9.0 and 0.110.1, as the rest of these docs do.
+
+        Codex ACP 2.9.0 offers `gpt-6.2-sol`. Version 2.1.1 does not, but it
+        is the only Codex adapter with proof for quota-bound recovery and
+        consult forwarding. So install `codex-acp@2.1.1` instead if you want
+        flows to
+        [continue after a quota reset](automate.md#continue-quota-stopped-codex-and-claude-flows),
+        and write `gpt-6.1-sol` where the file below says `gpt-6.2-sol`
+        (this walkthrough ran on 2.1.1).
+
+        Claude Code adapter 0.110.1 offers Haiku 5.5 with effort levels and
+        `auto`; this walkthrough ran on 0.85.0, which remains proven for role
+        options. Garuda refuses explicit role options on unproven versions
+        before prompting (`role.options_unproven`).
 
 2.  **Save the roles and flows**
 
@@ -100,7 +120,7 @@ subscriptions.
     defaults: {role: coder}
     harnesses:
       codex:
-        allowed_models: [gpt-6.1-sol, gpt-5.6-sol]
+        allowed_models: [gpt-6.2-sol, gpt-5.6-sol]
         confinement: {image: my-codex-acp:latest}    # your image, for the no-edits roles
       claude:
         allowed_models: [sonnet]
@@ -109,10 +129,10 @@ subscriptions.
       # Codex: the bigger model plans and reviews, the smaller one scouts and codes.
       scout:    {harness: codex, model_id: gpt-5.6-sol, effort: high, permissions: smart,
                  write_policy: no-edits, agent: read-only}
-      planner:  {harness: codex, model_id: gpt-6.1-sol, effort: high, permissions: smart,
+      planner:  {harness: codex, model_id: gpt-6.2-sol, effort: high, permissions: smart,
                  write_policy: no-edits, agent: read-only}
       coder:    {harness: codex, model_id: gpt-5.6-sol, effort: high, permissions: auto}
-      reviewer: {harness: codex, model_id: gpt-6.1-sol, effort: high, permissions: smart,
+      reviewer: {harness: codex, model_id: gpt-6.2-sol, effort: high, permissions: smart,
                  write_policy: no-edits, agent: read-only}
       # Claude Code: a second vendor that plans, builds or reviews.
       claude-planner:  {harness: claude, model_id: sonnet, effort: high, permissions: smart,
@@ -149,8 +169,11 @@ subscriptions.
     - **`harnesses`** lists the models each harness may run and the Docker
       image its read-only roles run in.
     - **`roles`** gives each job a harness, an exact model, an effort and what
-      it may do. The Claude adapter offers model aliases (`sonnet`, `opus`,
-      `haiku`), not full IDs, so `sonnet` is the exact value to use.
+      it may do. Claude Code takes aliases (`sonnet`, `opus`, `haiku`) or a
+      full id; this page uses `sonnet`. Codex takes exact model ids: this
+      page uses `gpt-6.2-sol` as the bigger model and `gpt-5.6-sol` as the
+      smaller one. Pick models your plan offers; `garuda config check --probe`
+      (step 4) shows what each harness offers.
     - **`flows`** chains roles into steps. A `review` on a step names the
       reviewer and how many more rounds it may ask for.
 
@@ -322,11 +345,11 @@ garuda starter list
 
 | Workflow | Roles that ran | What happened |
 |---|---|---|
-| Ask a role | reviewer (Codex 6.1) | Answered from `client.py` with line citations, and pointed out that the question used the wrong method name. Nothing changed. |
-| Plan a change | scout (Codex 5.6) → planner (Codex 6.1) | Notes, then a plan with a transition table and test list. Nothing changed. |
-| Build and review the plan | coder (Codex 5.6) ⇄ reviewer (Codex 6.1) | Status tracking implemented, 6 → 21 tests, approved in round 1. |
+| Ask a role | reviewer (bigger Codex model) | Answered from `client.py` with line citations, and pointed out that the question used the wrong method name. Nothing changed. |
+| Plan a change | scout (smaller Codex model) → planner (bigger) | Notes, then a plan with a transition table and test list. Nothing changed. |
+| Build and review the plan | coder (smaller) ⇄ reviewer (bigger) | Status tracking implemented, 6 → 21 tests, approved in round 1. |
 | Plan from feedback | scout → planner | A plan to expose the last failure reason and attempt count. |
-| Run with a role | coder (Codex 5.6) | Asked one clarifying question; a follow-up implemented it with tests. |
+| Run with a role | coder (smaller Codex model) | Asked one clarifying question; a follow-up implemented it with tests. |
 | Plan, build, review | planner → coder ⇄ reviewer | `--json` output for wordfreq, 11 tests, approved in round 1. |
 
 **Ask a role** (read-only; the default `reviewer`):
@@ -429,7 +452,7 @@ garuda flow run plan-build-review -t "Add a max_total_delay option: reconnect() 
 
 The changes stay in your working tree for you to finish or discard. Review
 approval is not verification either way: to have Garuda run your tests against
-the result, add `--check "python -m pytest"`. That needs the Linux supervisor;
+the result, add `--check "python -m pytest -q"`. That needs the Linux supervisor;
 see [Level 5](teams.md#run-a-plan-build-review-flow).
 
 ## 5. Switch harness modes
@@ -480,7 +503,9 @@ Open the printed token URL.
   results, approval requests and errors, and each approval with its outcome.
   **Models used** shows the context snapshot each turn reported. For Claude,
   that includes the model that actually ran (`claude-sonnet-5-5`) and its
-  estimated cost.
+  estimated cost. These snapshots were recorded on the older adapter pair
+  (see the "Tested with" note at the top); whether 0.110.1 and 2.9.0 report them
+  is not yet confirmed.
 - **Setup** shows each role's permissions and write policy, harness mode and
   agent.
 - **Usage** counts these snapshots as left out, because they report
@@ -589,7 +614,7 @@ and [common first-run failures](../features/diagnostics.md#common-first-run-fail
   elsewhere it refuses with `flow.verification_unavailable` before any step) and starting flows, background
   runs or worktrees from the dashboard. The CLI's `--bg` and
   `--isolation worktree` work on macOS too.
-- **Not available with subscriptions alone:** recipes run native agents, and
+- **Not available with subscriptions alone:** recipes run on the native harness, and
   consults are started by native roles. Both need a configured native model.
 
 ## Next steps
