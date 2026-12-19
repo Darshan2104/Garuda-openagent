@@ -1,6 +1,28 @@
 # How the SDK maps onto the runtime
 
-The Python SDK in `garuda.sdk` is a thin layer over the same code paths the CLI uses: `SoftwareAgent.run` is one `garuda run`, and `Conversation` holds one session open across turns.
+The Python SDK in `garuda.sdk` is a thin layer over the same code paths the CLI uses: `SoftwareAgent.run` is one `garuda run`, `Conversation` holds one session open across turns, and `Flows` is `garuda flow run`, `show` and `resume`.
+
+```mermaid
+flowchart TD
+    agent["SoftwareAgent.run<br/>one task"] -->|"runtime= argument"| pick{"Which harness?"}
+    conv["Conversation.run<br/>many turns, one session"] -->|"runtime= argument"| pick
+    flows["Flows.start / run / resume"] -->|same service as the CLI| service["FlowExecutionService"]
+    service -->|each step, by its role| pick
+    pick -->|native| native["Garuda's own agent loop"]
+    pick -->|claude, codex, ...| acp["ACP adapter<br/>drives the external harness"]
+    native -->|saved as| record["Session record<br/>garuda sessions, dashboard"]
+    acp -->|saved as| record
+    click agent "../../sdk/harness/" "Run the harness from Python"
+    click conv "../../sdk/conversations/" "Conversations"
+    click flows "../../sdk/workflows/" "Run workflows from Python"
+    click native "../native-harness-loop/" "How the native harness runs a task"
+    click acp "../acp/" "How Garuda drives another harness over ACP"
+    click service "../flow-engine/" "How a flow runs, step by step"
+```
+
+## In one paragraph
+
+The SDK adds no second engine. `SoftwareAgent.run` calls the function behind `garuda run`, `Conversation` opens a session the way `garuda chat` does and keeps it open, and `Flows` calls the service behind `garuda flow run`. With `runtime="claude"` or another harness id, the SDK starts that harness over ACP instead of Garuda's own loop. Every run is saved as an ordinary session, so the CLI and the dashboard can read it. Options a harness would silently ignore are refused before anything starts.
 
 **In brief**
 
@@ -14,27 +36,43 @@ The Python SDK in `garuda.sdk` is a thin layer over the same code paths the CLI 
 ## The two objects
 
 ```python
+import asyncio
+
 from garuda.sdk import Conversation, SoftwareAgent
 
-agent = SoftwareAgent(workspace=".", runtime="claude")
-result = await agent.run("List the Python files and say what each does. Do not edit anything.")
-print(result.success, result.metadata["session_id"])
 
-conversation = Conversation(workspace=".", runtime="claude", approval_handler=answer)
-first = await conversation.run("Which function retries the connection?")
-second = await conversation.run("How many attempts does it make by default?")
-await conversation.close()
+async def answer(action: str) -> bool:
+    print("[approval] denied:", action)
+    return False
+
+
+async def main():
+    agent = SoftwareAgent(workspace=".", runtime="claude")
+    result = await agent.run("List the Python files and say what each does. Do not edit anything.")
+    print(result.success, result.metadata["session_id"])
+
+    conversation = Conversation(workspace=".", runtime="claude", approval_handler=answer)
+    try:
+        first = await conversation.run("Which function retries the connection?")
+        second = await conversation.run("How many attempts does it make by default?")
+        print(first.final_message, second.final_message, sep="\n")
+    finally:
+        await conversation.close()
+
+
+asyncio.run(main())
 ```
 
-This mirrors `examples/python-sdk/run_agent.py`. `SoftwareAgent` holds settings; each `run` call is a separate session. `Conversation` holds one live session and keeps context between `run` calls until you `close` it. `SoftwareAgent.conversation()` builds a `Conversation` with the agent's settings.
+It prints whether the harness ended its turn and the session id, then the two answers of the conversation. This mirrors `examples/python-sdk/run_agent.py`. `SoftwareAgent` holds settings; each `run` call is a separate session. `Conversation` holds one live session and keeps context between `run` calls until you `close` it. `SoftwareAgent.conversation()` builds a `Conversation` with the agent's settings.
 
 ## Before anything runs: validation
 
-Both `run` methods check their inputs first, in `garuda/sdk/errors.py`:
+Both `run` methods check their inputs first, in this order:
 
-1. `require_local_workspace`: a local workspace must be an existing directory, or the run raises `WorkspaceMissing` or `WorkspaceNotDirectory`, as the CLI does.
-2. Live deltas (`on_delta`) are native-only, and `subagent_deltas=True` needs `on_delta`.
-3. For a non-native runtime, `refuse_unservable_tools` and `refuse_unservable_options` run.
+1. Live deltas (`on_delta`) are native-only, and `subagent_deltas=True` needs `on_delta`; either mistake raises `ValueError`.
+2. `require_local_workspace` (`garuda/sdk/errors.py`): a local workspace must be an existing directory, or the run raises `WorkspaceMissing` or `WorkspaceNotDirectory`, as the CLI does.
+3. `SoftwareAgent.run` checks a `fork` request (`fork` needs `fork_at`, cannot be combined with `resume`, and is native-only).
+4. For a non-native runtime, `refuse_unservable_tools` and `refuse_unservable_options` run (`garuda/sdk/errors.py`).
 
 The refusal list exists because an ACP harness runs its own loop, its own model and its own tools. Each of these would be dropped while the run still reported success, so the SDK refuses instead:
 
@@ -107,6 +145,40 @@ The conversation keeps one adapter, one harness process and one harness session 
 
 A start that fails or is cancelled closes the half-started adapter and settles the record, so the next turn starts a fresh harness.
 
+## Flows
+
+`Flows` (`garuda/sdk/flows.py`) is the SDK face of `garuda flow run`, `garuda flow resume` and `garuda flow show`. It holds no engine of its own.
+
+```python
+import asyncio
+
+from garuda.sdk import Flows
+
+
+async def main():
+    run = await Flows(".").start("plan-build-review", "Add a /health endpoint")
+    async for event in run.events():
+        print(event.kind, event.step or "", event.code or "")
+    result = await run.wait()
+    print(result.state, result.stop.code if result.stop else "")
+
+
+asyncio.run(main())
+```
+
+Use this shape when a program should start a flow and follow it step by step; it prints one line per event, then the flow's recorded state and stop code.
+
+1. **Start.** `Flows.start` checks the task and the workspace, then calls `FlowExecutionService.run` with `wait_for_quota=True`, the same call the CLI makes. Anything the CLI would report as `Error: CODE: message` is raised as a `FlowRefused` with that code (`_refusal`): `FlowConfigInvalid` for a refused `garuda.yaml`, a plain `FlowRefused` for an unknown flow name (`flow.unknown`) or missing roles (`flow.missing_roles`).
+2. **Admission.** The flow runs as a task on your event loop. `start` returns a `FlowRun` as soon as the engine admits the flow (`FlowRunner.on_started`), before the first step, so `flow_id` is known early. Cancelling `start`, `run` or `resume` before it returns cancels the flow it was starting and waits for the engine to settle it: no step runs afterwards, and an admitted flow is recorded interrupted with its lease released.
+3. **Events.** While the flow runs, a watcher reads the flow's journal about five times a second (`POLL_INTERVAL`) and turns each new intent line into `step_started` and each receipt line into `step_finished`. A wait in place sends `paused`: with code `flow.quota_wait` when a checked flow waits out a Claude usage limit, and with code `flow.infra_wait` when a flow waits out a network, provider or harness-crash failure; `reset_at` is when it continues. An `async` `on_event` callback is awaited one event at a time, in order, and `wait()` returns only after it was given `finished`. A callback that raises is detached; the flow goes on.
+4. **Result.** `FlowResult` is read back from the flow session's record and receipts (`_recorded`); nothing is inferred. A flow that started and then stopped is a result with `stop` set, not an exception.
+5. **Resume.** `Flows.resume` resolves the flow the way the CLI does (an unknown flow session raises `FlowNotFound`) and calls `FlowExecutionService.resume`. A completed flow, a stop that cannot continue, and a flow whose launched step never settled (`flow.quarantined`, `flow.interrupted_unsettled`) raise `FlowNotResumable`: start a new flow. Other refusals (`flow.resume_quota_wait`, `flow.recovery_required`, `flow.operation_managed`) stay plain `FlowRefused`: act or wait, then resume again.
+6. **Cancel.** `FlowRun.cancel()`, or cancelling `wait()`, cancels the flow's task. The engine handles it as it handles SIGTERM for `garuda flow run`: a step whose processes are proved gone gets a resumable `flow.interrupted` stop, otherwise the step is quarantined. See [How a flow runs, step by step](flow-engine.md#8-stops).
+
+`Flows.get`, `Flows.trajectory` and `Flows.list_flows` only read (`garuda/flows/lookup.py`); `trajectory` returns exactly what `garuda flow show FLOW --json` prints.
+
+A flow with `isolation: worktree` reports its worktree through Garuda's logger (`open_session` in `garuda/interfaces/session_service.py`). The SDK writes nothing to your program's stderr.
+
 ## What the session record looks like
 
 Every SDK run, native or ACP, writes an ordinary session record, so the CLI can read it:
@@ -124,10 +196,42 @@ An ACP run's record carries `model: acp:claude`, the mode the harness was confir
 - **Fail closed on approvals.** Without a handler, nobody is there to say yes, so the answer is no, and it is audited. A harness never hangs waiting for an answer that cannot come.
 - **Honest results.** `success` on an ACP result means the harness ended its turn. Proof that the work is right comes from checks, not from the SDK.
 
-## Read next
+## Next steps
 
-- How to use it: [SDK](../sdk/index.md).
-- [How the native harness runs a task](native-harness-loop.md): what `agent.run` does.
-- [How Garuda drives another harness over ACP](acp.md): what the adapter does with each turn.
-- [How sessions are recorded and resumed](sessions.md): what `resume=` reads.
-- [How a tool call gets screened](permissions.md): where `approval_handler` answers come in.
+<div class="grid cards" markdown>
+
+-   :material-language-python: **Start using the SDK**
+
+    ---
+
+    Install, a first program, and a table of what the SDK can and cannot do.
+
+    [:octicons-arrow-right-24: Python SDK overview](../sdk/index.md)
+
+-   :material-robot-outline: **Run the harness from Python**
+
+    ---
+
+    `SoftwareAgent` arguments, `run()` parameters and the result.
+
+    [:octicons-arrow-right-24: Run the harness](../sdk/harness.md)
+
+-   :material-sitemap-outline: **Run workflows from Python**
+
+    ---
+
+    `Flows`: start, follow, read and resume `garuda.yaml` flows, with typed errors.
+
+    [:octicons-arrow-right-24: Run workflows from Python](../sdk/workflows.md)
+
+-   :material-code-braces: **Copy a complete program**
+
+    ---
+
+    Small scripts for one task, a conversation, a custom tool, an external harness and a flow.
+
+    [:octicons-arrow-right-24: SDK examples](../sdk/examples.md)
+
+</div>
+
+Also: [How the native harness runs a task](native-harness-loop.md) (what `agent.run` does), [How Garuda drives another harness over ACP](acp.md) (what the adapter does with each turn), [How sessions are recorded and resumed](sessions.md) (what `resume=` reads) and [How a tool call gets screened](permissions.md) (where `approval_handler` answers come in).

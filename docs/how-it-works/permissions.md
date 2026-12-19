@@ -2,6 +2,27 @@
 
 The path a native tool call takes from the model's request to allow, ask or deny, and what happens to an "ask" while it waits for an answer.
 
+```mermaid
+flowchart TD
+  req["The model asks for a tool call"] --> tool{"Does a tool rule or the mode deny this tool?"}
+  tool -- "deny" --> denied["Denied: the model gets an error result"]
+  tool -- "no" --> args["Screen the arguments: command text and paths"]
+  args --> strict{"Strictest of the tool and argument decisions"}
+  strict -- "deny" --> denied
+  strict -- "ask" --> broker["Approval broker: park the request, wait for one answer"]
+  strict -- "allow" --> run["Before-tool hooks, then the tool runs"]
+  broker -- "allowed" --> run
+  broker -- "denied, timeout or disconnect" --> denied
+  click tool "../../harness/permissions/#permission-modes" "Permission modes"
+  click args "../../harness/permissions/#rules" "Rules"
+  click broker "../../harness/permissions/#who-answers-ask" "Who answers ask"
+  click run "../../harness/hooks/#hook-events" "Hook events"
+```
+
+## In one paragraph
+
+Before a native tool call runs, one permission engine decides whether to allow it, ask a person, or deny it. It looks at the tool itself, then at the call's arguments: the command text and every path it names. When several rules apply, the strictest one wins. An "ask" is parked with the session's approval broker until someone answers; no answer counts as a denial. The model always gets a result, so a denied call does not end the run.
+
 **In brief**
 
 - One `PermissionEngine` per run (`garuda/core/permissions.py`) screens every native tool call before it runs. It returns one of three decisions: `allow`, `ask` or `deny`.
@@ -54,20 +75,7 @@ In `readonly`, the shell is not simply switched off. A command is allowed when t
 
 ## The decision, step by step
 
-```mermaid
-flowchart TD
-  A[Tool call] --> B{Tool rule or mode denies tool?}
-  B -- deny --> X[Denied: error result]
-  B -- no --> C[Argument screen: command, paths]
-  C --> D[Strictest of tool and argument decisions]
-  D -- deny --> X
-  D -- ask --> E[Approval broker]
-  D -- allow --> F[Before-tool hooks, then run]
-  E -- allowed --> F
-  E -- denied, timeout, disconnect --> X
-```
-
-`PermissionEngine.decide` works in this order:
+The diagram at the top of the page shows the whole path. `PermissionEngine.decide` works in this order:
 
 1. **The tool itself.** If `tool_rules` names the tool, that rule is the tool decision, in any mode. Otherwise `readonly` denies the tools in `READONLY_DENIED_TOOLS`, and everything else is allowed at this stage. A deny here ends the decision.
 2. **The arguments.** What is screened depends on the tool:
@@ -146,10 +154,42 @@ A subagent started with `invoke_subagent` gets a `DelegatedPermissionEngine`. Ev
 - **Fail closed.** No answerer, a timeout, a lost requester, an audit write failure or an unparseable command all end in deny or ask, never in allow.
 - **Honest limits.** The engine docstring states the gap plainly: argument screening cannot see a command's results, so `grep '' .` can still print a denied file. That is why `docs/ARCHITECTURE.md` lists permission rules as guardrails and Docker as the confinement boundary.
 
-## Read next
+## Next steps
 
-- How-to: [permissions](../harness/permissions.md)
-- How-to: [hooks](../harness/hooks.md)
-- [How the native harness runs a task](native-harness-loop.md)
-- [How workspaces isolate commands](workspaces.md)
-- [How Garuda drives another harness over ACP](acp.md)
+<div class="grid cards" markdown>
+
+-   :material-layers-triple: **Next explainer: how the harness manages context**
+
+    ---
+
+    What the model sees on each call, and what happens when the window fills.
+
+    [:octicons-arrow-right-24: Read it](context.md)
+
+-   :material-shield-key: **How-to: permissions**
+
+    ---
+
+    Pick a mode, write rules, and answer asks from a terminal or the dashboard.
+
+    [:octicons-arrow-right-24: Permissions](../harness/permissions.md)
+
+-   :material-hook: **How-to: hooks**
+
+    ---
+
+    Run your own command before or after a tool call.
+
+    [:octicons-arrow-right-24: Hooks](../harness/hooks.md)
+
+-   :material-docker: **How workspaces isolate commands**
+
+    ---
+
+    Rules are guardrails. A sandbox or container is the real boundary.
+
+    [:octicons-arrow-right-24: Read it](workspaces.md)
+
+</div>
+
+Also: [how the native harness runs a task](native-harness-loop.md), [how Garuda drives another harness over ACP](acp.md).

@@ -2,6 +2,23 @@
 
 Where the agent's shell commands and file edits actually run, what each workspace kind does and does not contain, and how a worktree session's work gets back into your branch.
 
+```mermaid
+flowchart LR
+  tools["bash, read_file, edit and the other tools"] -- "call" --> env["Environment: one small interface"]
+  env -- "local" --> local["A subprocess on your machine: path checks only"]
+  env -- "sandbox" --> sandbox["The same, inside an OS sandbox: bubblewrap or Seatbelt"]
+  env -- "tmux" --> tmux["One long-lived shell in a tmux pane"]
+  env -- "docker, remote, container" --> docker["docker exec inside a container"]
+  click local "../../harness/workspaces/#local-and-tmux" "Local and tmux"
+  click sandbox "../../harness/workspaces/#os-sandbox" "OS sandbox"
+  click tmux "../../harness/workspaces/#local-and-tmux" "Local and tmux"
+  click docker "../../harness/workspaces/#docker" "Docker"
+```
+
+## In one paragraph
+
+Tools never start processes themselves. They call one small interface, the environment, and the workspace kind you choose decides what is behind it: a plain subprocess, an OS sandbox, a tmux shell or a container. That is why one setting moves a whole run into Docker. Only the sandbox and the container kinds contain what a command can touch; `local` and `tmux` check file-tool paths and nothing more. A Git worktree gives a session its own place to edit, and `garuda sessions merge` brings that work back through a checked ref without changing your checkout.
+
 **In brief**
 
 - Tools never start processes themselves. They call one small interface, the *environment*, and the workspace kind decides what is behind it.
@@ -34,14 +51,7 @@ The bash tool calls `execute`; `read_file`, `edit` and the other file tools call
 | `remote` | a container on the Docker daemon named by `DOCKER_HOST` | as `docker`, on another host |
 | `container` | a container someone else started (`--container NAME_OR_ID`) | whatever that container already provides; Garuda only attaches |
 
-```mermaid
-flowchart LR
-    T[bash / read_file / edit] --> E[Environment]
-    E --> L[local: subprocess]
-    E --> S[sandbox: bwrap or sandbox-exec]
-    E --> X[tmux: send keys to a pane]
-    E --> D[docker / remote / container: docker exec]
-```
+The diagram at the top of the page shows the same split.
 
 ## Local: path checks and process groups
 
@@ -153,9 +163,42 @@ The result is a ref, `refs/garuda/integration/<session>`, plus the `git merge --
 - **Kill the whole tree.** Process groups, in-container timeouts and executor records all exist because agents start long-running children, and an orphaned dev server or test runner keeps holding ports, locks and CPU.
 - **You own your branch.** Merge publishes a ref and prints a command. It never moves your checkout, so a bad result costs you nothing until you choose to apply it.
 
-## Read next
+## Next steps
 
-- How-to: [Workspaces](../harness/workspaces.md)
-- [How sessions are recorded and resumed](sessions.md): leases and worktree sessions on disk
-- [How a tool call gets screened](permissions.md): the checks that run before a command reaches the environment
-- [How checked flows prove the result](checked-flows.md): evidence and checks in workflows
+<div class="grid cards" markdown>
+
+-   :material-lan-connect: **Next explainer: how Garuda drives another harness over ACP**
+
+    ---
+
+    Running Claude Code, Codex and other agents as child processes.
+
+    [:octicons-arrow-right-24: Read it](acp.md)
+
+-   :material-folder-cog: **How-to: workspaces**
+
+    ---
+
+    Choose a workspace kind and see what each one guarantees.
+
+    [:octicons-arrow-right-24: Workspaces](../harness/workspaces.md)
+
+-   :material-source-branch: **How-to: Git worktrees**
+
+    ---
+
+    Let two sessions edit one repository, then merge with a check.
+
+    [:octicons-arrow-right-24: Git worktrees](../harness/workspaces.md#git-worktrees)
+
+-   :material-check-decagram: **How checked flows prove the result**
+
+    ---
+
+    The workflow side: evidence and checks bound to the exact candidate.
+
+    [:octicons-arrow-right-24: Read it](checked-flows.md)
+
+</div>
+
+Also: [how sessions are recorded and resumed](sessions.md) (leases and worktree sessions on disk), [how a tool call gets screened](permissions.md) (the checks that run before a command reaches the environment).

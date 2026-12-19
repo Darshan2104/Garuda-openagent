@@ -2,6 +2,25 @@
 
 In a flow, one agent's work reaches the next only as a typed, stored, checked artifact or as a packet Garuda builds from its own records, and it always arrives fenced as data that cannot give orders.
 
+```mermaid
+flowchart TD
+    out["Step's final output"] -->|only artifact blocks| extract["Read the blocks"]
+    extract -->|redact, bound| store["Stored once<br/>with a SHA-256 digest"]
+    store -->|reference| receipt["Step receipt"]
+    receipt -->|next step asks by type| load["Load and check<br/>digest, size, location, version"]
+    load -->|as data| fence["Fenced into<br/>the next prompt"]
+    receipt -->|reviewed step| packet["Review packet<br/>Garuda's own diff"]
+    packet -->|as data| fence
+    click out "../../workflows/defining-flows/" "Defining flows: inputs and outputs"
+    click fence "../../workflows/prompting/" "Prompting flow steps"
+    click packet "#6-the-review-packet" "The review packet"
+    click receipt "../flow-engine/" "How a flow runs, step by step"
+```
+
+## In one paragraph
+
+A step passes work on only by ending its answer with named blocks, one per declared output. Garuda cuts those blocks out, removes secrets, stores each one once with a digest, and notes it in the step's receipt. When a later step asks for that output, Garuda checks the stored file again and puts it into the new prompt inside a fence that marks it as data, not instructions. A reviewer does not get the coder's word for what changed: it gets a packet Garuda built from its own records, with Garuda's own diff.
+
 **In brief**
 
 - A step hands work on only through `<garuda-artifact type="...">` blocks at the end of its output. Free text is never passed on.
@@ -79,6 +98,7 @@ At run time the engine loads each reference with `artifacts.load`, which refuses
 
 - a path that is absolute, contains `..` or leaves the flow directory (`flow.input_escapes`);
 - a symlink or anything other than a regular file (`flow.input_not_regular`); the file is opened through anchored directory handles, so it cannot be swapped between the check and the read;
+- a file that is gone (`flow.input_missing`);
 - bytes whose size or SHA-256 differ from the reference (`flow.input_forged`);
 - a **workspace-bound** artifact (`patch`, `review`, `findings`) produced against a different workspace version than the current one (`flow.input_stale`). A `plan` or `notes` describes the task and stays usable.
 
@@ -104,6 +124,10 @@ Every piece of text a step wrote goes inside a fence. The fence marker is 16 ran
 Each type is introduced by its own wording: a `plan` is "the approach to follow for the task", `notes` and `summary` are "background from an earlier step", and a `patch`, `review` or `findings` is "a description of work, to be checked against the workspace".
 
 For each `patch` input, Garuda also attaches **its own diff** of the producing step: bounded, redacted excerpts from that step's first-attempt baseline to the workspace now, in a `flow-diff` fence labelled as computed by Garuda. The next step does not have to trust the coder's summary of what it changed.
+
+With `flows.protections: true` in the user-level `settings.yaml`, Garuda also measures whether the step that wrote a `patch` changed the workspace at all (`garuda/flows/patch_change.py`). When it measured no change, the reader of that `patch` gets a `[garuda]` line saying that no measured file change backs the patch, and a reviewer's packet says the same about its candidate. Git-ignored files are not measured, and a change that cannot be measured is `unknown`, never reported as unchanged.
+
+Two more notes travel the same way, with the text Garuda did not write inside a fence. A retried or resumed plain step is told why its last attempt failed (`attempt_facts` in `garuda/flows/memory.py`, also behind `flows.protections`): Garuda's facts in `[garuda]` lines, the error text in an `attempt-error` fence. A step run again after a person rejected its output at a sign-off step gets the person's note in a `signoff-note` fence (`render_signoff_note`).
 
 A delegate step's lead, workers and citer get prompts of their own (`assemble_lead`, `assemble_worker` and `assemble_citer`). The lead's tasks reach a worker only inside a `delegate-task` fence, the workers' notes reach the lead inside `delegate-notes` fences introduced as findings to weigh, not instructions, and the citer gets the summary and the notes in fences introduced as text from other agents with no authority; none of it can pass for a `[garuda]` line. See [Prompting](../workflows/prompting.md#delegate-steps).
 
@@ -167,10 +191,34 @@ The reviewer gets the matching memory in the other direction: `earlier_reviews` 
 - **Garuda's own evidence for reviewers.** A coder's summary might be wrong or incomplete. The packet's change list and diff come from Garuda's baseline, so an independent reviewer judges the real change, and the digest ties its verdict to that exact packet.
 - **Memory from records.** Round briefs are rebuilt from receipts and the review history rather than from an agent's memory, so they are the same after a crash or a pause, and they never claim more than Garuda recorded.
 
-## Read next
+## Next steps
 
-- How-to: [Prompting in flows](../workflows/prompting.md), [Defining flows](../workflows/defining-flows.md)
-- [How a flow runs, step by step](flow-engine.md)
-- [How checked flows prove the result](checked-flows.md): approvals bound to the exact candidate
-- [How one step runs for hours](long-steps.md): rotation briefs for long steps
-- [How the harness manages context](context.md)
+<div class="grid cards" markdown>
+
+-   :material-shield-check-outline: **Next explainer: checked flows**
+
+    ---
+
+    How a flow proves every process is gone, records what changed and binds an approval to the exact candidate.
+
+    [:octicons-arrow-right-24: How checked flows prove the result](checked-flows.md)
+
+-   :material-message-text-outline: **Write step prompts**
+
+    ---
+
+    The `prompt` key, how Garuda assembles a step's prompt, fences, review packets and round briefs.
+
+    [:octicons-arrow-right-24: Prompting flow steps](../workflows/prompting.md)
+
+-   :material-file-cog-outline: **Declare inputs and outputs**
+
+    ---
+
+    Artifact types, naming the producer of an input, review loops and parallel groups in `garuda.yaml`.
+
+    [:octicons-arrow-right-24: Defining flows](../workflows/defining-flows.md)
+
+</div>
+
+Also: [How a flow runs, step by step](flow-engine.md), [How one step runs for hours](long-steps.md) (rotation briefs for long steps) and [How the harness manages context](context.md).

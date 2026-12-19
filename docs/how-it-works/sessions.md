@@ -2,6 +2,25 @@
 
 What Garuda writes to disk while a native run works, and how a later run continues from it without trusting stale facts.
 
+```mermaid
+flowchart LR
+  run["garuda run or garuda chat"] -- "writes as it works" --> dir["Session directory: meta.json, events.jsonl, messages.json, state.json"]
+  run -- "holds while it edits" --> lease["Workspace lease: one editor at a time"]
+  dir -- "--resume" --> resumed["New session that continues the saved conversation"]
+  dir -- "--fork" --> fork["New session from an earlier point; inherited facts marked stale"]
+  dir -- "--with" --> brief["A short brief attached to another run"]
+  click run "../../harness/run-and-chat/" "Run and chat"
+  click dir "../../harness/sessions/#what-is-recorded-about-a-session" "What is recorded about a session"
+  click lease "../../harness/workspaces/#when-a-run-dies" "When a run dies"
+  click resumed "../../harness/sessions/#resume-a-conversation" "Resume a conversation"
+  click fork "../../harness/sessions/#fork-from-an-earlier-point" "Fork from an earlier point"
+  click brief "../../harness/sessions/#reuse-what-another-session-did-briefs" "Briefs"
+```
+
+## In one paragraph
+
+Every native run is saved as a session: a directory with the run's metadata, an event log, the full message list and a small working-state card. Events are appended as they happen and the rest is saved at the start of each turn, so a killed run loses at most the turn in progress. Resuming never reopens the old session. It starts a new one that loads the saved messages and links back to the old one, after proving the old run is no longer alive. A lease file makes sure only one session edits a workspace at a time.
+
 **In brief**
 
 - Every run gets a session directory. Events are appended as they happen; the transcript and working state are saved at the start of every turn.
@@ -80,6 +99,8 @@ A single status word could not tell "still running" from "killed while running".
 
 `SessionStore.finish` writes the final `messages.json`, then merges the status (`success` or `failed`), turn count, the first 2,000 characters of the final message, usage, the final state, and any metrics and acceptance results into `meta.json`.
 
+An interrupted run is saved too. Ctrl-C or SIGTERM during `garuda run` ends it with exit code `130` or `143` and status `cancelled`. Ctrl-C while `garuda chat` is working cancels that turn and ends the chat the same way: the session is saved as `cancelled`, with the earlier turns' messages and the usage already recorded (`_persist_chat_session` in `garuda/interfaces/cli.py`). An ordinary error in one chat turn, such as a provider error, is reported and the prompt comes back.
+
 ## Finding a session again
 
 `SessionStore.resolve` accepts a full id, a session name, a unique id prefix, or `latest`. Names, prefixes and `latest` are looked up within the current project; linked worktrees and symlinked paths count as the same project. A full id always resolves, and `--all-projects` widens the search.
@@ -136,7 +157,7 @@ A background run has no terminal to ask you for approval. Its permission questio
 - A session in `readonly` permission mode takes a **read-only** lease, which other readers share. Any other session takes a **mutating** lease, and only one live mutating holder is allowed.
 - The lease is taken before the environment starts and before recovery, so a refused run has done nothing.
 - The holder refreshes a heartbeat every third of the lease TTL (60 seconds by default). A missed heartbeat makes the lease *stale*, but staleness alone never lets another session take over. The old owner's child processes might still be writing.
-- A dead owner's lease is reclaimed only by `garuda runtime recover --session <session>`, after the owner is proved dead and no process carrying its lineage token remains.
+- A dead owner's lease is reclaimed only by `garuda runtime recover --session <session>`, after the owner is proved dead and no process carrying its lineage token (`GARUDA_OWNER_LINEAGE`) remains. Linux reads that token from `/proc`; macOS, which has no `/proc`, reads it from one `ps` snapshot, so recovery can release a dead session's lease and capacity slot there too (`garuda/runtime/ownership.py`).
 - A corrupt lease file refuses new leases until a person clears it.
 
 Separate Git worktrees are separate workspaces by real path, so each gets its own lease. That is how parallel sessions edit one repository (see [How workspaces isolate commands](workspaces.md)).
@@ -147,10 +168,42 @@ Separate Git worktrees are separate workspaces by real path, so each gets its ow
 - **Honest history.** Resume and fork create new sessions instead of rewriting old ones. A fork marks inherited evidence as stale because a rewound conversation says nothing about the current files.
 - **Safety under concurrency.** Leases, process-identity checks and "prove dead before reclaim" exist because a wrong guess here means two agents editing the same files, or a kill signal sent to an unrelated process.
 
-## Read next
+## Next steps
 
-- How-to: [Sessions](../harness/sessions.md)
-- [How the native harness runs a task](native-harness-loop.md): where checkpoints sit in the turn loop
-- [How the harness manages context](context.md): compaction and the working-state card
-- [How workspaces isolate commands](workspaces.md): worktree sessions and merging
-- [How a tool call gets screened](permissions.md): parked approvals
+<div class="grid cards" markdown>
+
+-   :material-wall: **Next explainer: how workspaces isolate commands**
+
+    ---
+
+    Where commands and edits really run, and how worktree sessions are merged.
+
+    [:octicons-arrow-right-24: Read it](workspaces.md)
+
+-   :material-history: **How-to: sessions**
+
+    ---
+
+    List, inspect, resume, fork and run sessions in the background.
+
+    [:octicons-arrow-right-24: Sessions](../harness/sessions.md)
+
+-   :material-lifebuoy: **How-to: when a session crashed**
+
+    ---
+
+    What to run when a session ended without an outcome.
+
+    [:octicons-arrow-right-24: Recover](../harness/sessions.md#when-a-session-crashed)
+
+-   :material-book-open-variant: **Reference: `garuda sessions`**
+
+    ---
+
+    Every sessions subcommand and its flags.
+
+    [:octicons-arrow-right-24: CLI reference](../reference/cli.md#garuda-sessions)
+
+</div>
+
+Also: [how the native harness runs a task](native-harness-loop.md) (where checkpoints sit in the turn loop), [how the harness manages context](context.md) (compaction and the working-state card), [how a tool call gets screened](permissions.md) (parked approvals).

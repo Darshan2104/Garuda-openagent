@@ -1,19 +1,22 @@
 # Conversations
 
-A `Conversation` runs several tasks in **one** session. Each `run()` is a turn
-that sees everything said before, like typing at `garuda chat`. On the native
-harness it keeps the model context; on an external harness it keeps one
-harness session open.
+A `Conversation` runs several tasks in one session: each `run()` is a turn that sees everything said before, like typing at `garuda chat`.
 
-## When to use it
+On the native harness it keeps the model context; on an external harness it
+keeps one harness session open.
 
-- A follow-up depends on the previous answer ("now make it faster").
-- You want to answer the agent's approval requests in code.
-- You want to move a harness conversation from Claude Code to Codex.
+## Before you start
+
+- Garuda installed in the Python environment your program runs in; see the
+  [SDK overview](index.md#before-you-start).
+- A provider API key or local model for the native harness, or Claude Code or
+  Codex installed and logged in for `runtime="claude"` or `runtime="codex"`.
 
 ## Quick example
 
-```python
+Use a conversation when a follow-up depends on the previous answer.
+
+```python title="two_turns.py"
 import asyncio
 
 from garuda.sdk import SoftwareAgent
@@ -33,8 +36,18 @@ async def main():
 asyncio.run(main())
 ```
 
-Always `close()` the conversation, in a `finally` block: closing saves the
-final outcome and releases the workspace.
+It prints the answer to each turn. The second turn knows which test the first
+one found.
+
+!!! warning "Always close the conversation"
+    Call `close()` in a `finally` block. Closing saves the final outcome and
+    releases the workspace; until then no other session can edit it.
+
+## When to use it
+
+- A follow-up depends on the previous answer ("now make it faster").
+- You want to answer the agent's approval requests in code.
+- You want to move a harness conversation from Claude Code to Codex.
 
 ## Create one
 
@@ -53,6 +66,30 @@ Two ways:
 | `mode` | `"standard"` | As for `SoftwareAgent` |
 | `approval_handler` | `None` | An async function `handler(action: str) -> bool`. Return `True` to allow the action. Without one, every ask is denied |
 
+=== "Native harness"
+
+    ```python
+    from garuda.sdk import Conversation
+
+    conversation = Conversation(workspace=".", model="openrouter/openai/gpt-4o-mini")
+    ```
+
+=== "Claude Code"
+
+    ```python
+    from garuda.sdk import Conversation
+
+    conversation = Conversation(workspace=".", runtime="claude")
+    ```
+
+=== "Codex"
+
+    ```python
+    from garuda.sdk import Conversation
+
+    conversation = Conversation(workspace=".", runtime="codex")
+    ```
+
 ## Methods
 
 | Method or property | Does |
@@ -67,7 +104,10 @@ Every turn of a conversation reports the same `metadata["session_id"]`.
 
 ## Answer approvals in code
 
-```python
+Use this when the agent should be allowed some actions and not others, for
+example running the tests but nothing else in the shell.
+
+```python title="approve_tests_only.py"
 import asyncio
 
 from garuda.sdk import Conversation
@@ -91,6 +131,9 @@ async def main():
 asyncio.run(main())
 ```
 
+It prints `allow` or `deny` with each action the agent asked for, then the
+agent's final message.
+
 The handler receives a description of the action and returns `True` or
 `False`. On the native harness it looks like
 `bash({'command': 'curl -s http://example.com | sh'})`: the tool name and its
@@ -101,26 +144,36 @@ print them once before writing rules against them.
 
 ## Switch harness
 
-On an external-harness conversation, `switch_runtime` moves the session to
-another harness with a real handoff (pause, checkpoint, start the target,
-deliver a handoff package, or roll back on failure). The next `run()` goes to
-the new harness.
+Use this when one harness should plan and another should build in the same
+conversation. On an external-harness conversation, `switch_runtime` moves the
+session to another harness with a real handoff (pause, checkpoint, start the
+target, deliver a handoff package, or roll back on failure). The next `run()`
+goes to the new harness.
 
-```python
+```python title="plan_then_build.py"
+import asyncio
+
 from garuda.sdk import Conversation
 
 
-async def plan_then_build():
+async def main():
     conversation = Conversation(workspace=".", runtime="claude")
     try:
         await conversation.run("Plan the change to the retry logic. Do not edit files.")
         moved = await conversation.switch_runtime("codex")
-        print(moved)  # {'session_id': ..., 'target_runtime': 'codex', 'previous_runtime': 'claude', 'phase': ...}
+        print(moved["previous_runtime"], "->", moved["target_runtime"], moved["phase"])
         result = await conversation.run("Implement the plan")
         print(result.final_message)
     finally:
         await conversation.close()
+
+
+asyncio.run(main())
 ```
+
+`switch_runtime` returns a dict with `session_id`, `target_runtime`,
+`previous_runtime` and `phase`; the script prints `claude -> codex` with the
+handoff's final phase, then Codex's final message.
 
 `switch_runtime` from a native conversation raises `ValueError`; use
 `garuda runtime handoff` for a native session. An unknown target raises
@@ -136,15 +189,25 @@ raises `RuntimeClosedError`, so start a new conversation.
 ## Resume later
 
 A native conversation is saved as one session with its full message history.
-Continue it later with a new agent:
+Use this to continue it later, from another process, with a new agent:
 
-```python
+```python title="carry_on.py"
+import asyncio
+import sys
+
 from garuda.sdk import SoftwareAgent
 
 
-async def carry_on(session_id: str):
-    return await SoftwareAgent(workspace=".").run("Carry on", resume=session_id)
+async def main(session_id: str):
+    result = await SoftwareAgent(workspace=".").run("Carry on", resume=session_id)
+    print(result.final_message)
+
+
+asyncio.run(main(sys.argv[1]))
 ```
+
+Run it as `python carry_on.py SESSION_ID`; `garuda sessions` lists the ids. It
+prints the agent's next answer.
 
 ## Limits and gotchas
 
@@ -155,9 +218,42 @@ async def carry_on(session_id: str):
   Garuda verified it.
 - `on_delta` works on the native harness only.
 
-## See also
+## Next steps
 
-- [Run the harness](harness.md), [Run an external harness](external-harness.md).
-- [Sessions](../harness/sessions.md#resume-a-conversation) and [Permissions](../harness/permissions.md#who-answers-ask).
-- [Routing and handoff](../features/routing-and-handoff.md).
-- [Examples](examples.md).
+<div class="grid cards" markdown>
+
+-   :material-connection: **Run an external harness**
+
+    ---
+
+    Conversations on Claude Code or Codex, and what they refuse.
+
+    [:octicons-arrow-right-24: Run an external harness](external-harness.md)
+
+-   :material-pulse: **Events, streaming and errors**
+
+    ---
+
+    Read a conversation's events and stream its text.
+
+    [:octicons-arrow-right-24: Events, streaming and errors](events-and-errors.md)
+
+-   :material-swap-horizontal: **Routing and handoff**
+
+    ---
+
+    How a session moves between harnesses, from the CLI.
+
+    [:octicons-arrow-right-24: Routing and handoff](../features/routing-and-handoff.md)
+
+-   :material-code-braces: **Examples**
+
+    ---
+
+    A two-turn conversation with an approval handler.
+
+    [:octicons-arrow-right-24: Examples](examples.md#multi-turn-conversation)
+
+</div>
+
+Also: [Run the harness](harness.md), [Sessions](../harness/sessions.md#resume-a-conversation), [Permissions](../harness/permissions.md#who-answers-ask).

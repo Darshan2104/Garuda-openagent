@@ -4,6 +4,33 @@ A checked flow runs every step in a worker Garuda owns, proves each worker's
 whole process tree is gone, records exactly what changed, and only then runs
 your checks against that exact result.
 
+```mermaid
+flowchart TD
+    admit["Admission<br/>checks frozen, baseline taken"] -->|each step| worker["Owned worker<br/>under a subreaper"]
+    worker -->|worker ends| closed{"Whole process<br/>tree gone?"}
+    closed -->|proved| boundary["Evidence boundary<br/>what changed so far"]
+    closed -->|not proved| quarantine["Quarantine<br/>lease kept"]
+    boundary -->|more steps| worker
+    boundary -->|last step| pin["Pin the candidate"]
+    pin -->|one by one| checks["Run your checks"]
+    checks -->|workspace unchanged| verdict["Verdict<br/>passed or failed"]
+    checks -->|workspace moved| invalid["Invalidated"]
+    click admit "../../workflows/checked-flows/" "Checked flows (how-to)"
+    click quarantine "../../workflows/recovery/" "Recovery"
+    click verdict "../../workflows/checked-flows/" "Read the verdict"
+    click boundary "#step-4-evidence-boundaries" "Evidence boundaries"
+```
+
+## In one paragraph
+
+A flow started with `--check` does not trust that a step is over when its
+harness returns. Each step runs in a worker that Garuda owns, and the step
+counts as finished only when the operating system reports that no process
+started by it is left. After every step Garuda records what changed. At the
+end it fixes a fingerprint of the workspace, runs your check commands against
+exactly that state, and reports a verdict. If any of this cannot be proved,
+the flow stops and keeps the workspace locked instead of guessing.
+
 **In brief**
 
 - `garuda flow run ... --check COMMAND` makes a flow *checked*. It needs Linux
@@ -94,7 +121,10 @@ The pieces:
   role once, native or ACP. It holds no lease authority of its own: every
   lease action goes back to the parent over a private control channel
   (`garuda/runtime/role_control.py`). A read-only ACP role additionally runs
-  in a Docker container whose lifetime the parent also owns.
+  in a Docker container whose lifetime the parent also owns. The separated
+  tier (`readonly_without_docker: copy`, a throwaway copy on the host instead
+  of a container) is never used here: `FlowRunner._separated` in the engine
+  leaves it out for a checked or owned flow, which keep requiring Docker.
 - **Closing the tree.** When the worker ends (or the step is cancelled), the
   subreaper sends `SIGTERM` and then `SIGKILL` to its remaining children and
   reaps them until `waitpid` reports `ECHILD`: no children left. Only then
@@ -128,6 +158,25 @@ interrupted attempt only when it can prove the supervisor, the worker command
 and every descendant dead (`garuda/flows/crash.py`). It then records the
 attempt as `flow.interrupted` and runs the step again as a new attempt. If any
 fact is uncertain, nothing is written and the attempt stays quarantined.
+
+### Delegate steps
+
+A delegate step (a lead that hands tasks to parallel workers) runs in a
+checked flow only with `approvals.owned_delegate: true` in your user
+`garuda.yaml`; without it the flow refuses before anything starts with
+`flow.delegate_verification_unavailable`. Every lead, worker and citer session
+is then its own owned worker with its own bound closure, verified before its
+reply is read, and the attempt gets one evidence boundary after every session
+closed. A delegate step with `mode: edit` also needs
+`approvals.parallel_edits: true`: each session works in its own copy, Garuda
+combines the changes once under the flow's lease, and the boundary is taken
+after that apply, so your checks cover the combined change. With
+`approvals.confined_copies: true` (Linux), each editing session's harness is
+also locked to its own copy by user, mount and PID namespaces plus a Landlock
+rule set (`garuda/runtime/copy_confinement.py`); where that cannot be set up
+the flow refuses with `flow.copy_confinement_unavailable`, never runs
+unlocked. The step-by-step account is in
+[How a flow runs, step by step](flow-engine.md#5-delegate-steps).
 
 ## Step 4: evidence boundaries
 
@@ -244,11 +293,34 @@ subreaper owns a process tree; it is not a sandbox. Work handed to an
 existing daemon is outside the tree, and the fingerprint covers the Git
 workspace, not the whole machine.
 
-## Read next
+## Next steps
 
-- [Checked flows (how-to)](../workflows/checked-flows.md)
-- [Recovery (how-to)](../workflows/recovery.md)
-- [How a flow runs, step by step](flow-engine.md)
-- [How agents hand work to each other](handoff.md)
-- [How workspaces isolate commands](workspaces.md)
-- [How one step runs for hours](long-steps.md)
+<div class="grid cards" markdown>
+
+-   :material-timer-sand: **Next explainer: long steps**
+
+    ---
+
+    How one step keeps a harness working for hours: continue, rotate to a fresh session, or pause.
+
+    [:octicons-arrow-right-24: How one step runs for hours](long-steps.md)
+
+-   :material-shield-check-outline: **Run a checked flow**
+
+    ---
+
+    Add `--check`, write check entries, read the verdict and see what a checked flow refuses.
+
+    [:octicons-arrow-right-24: Checked flows](../workflows/checked-flows.md)
+
+-   :material-lifebuoy: **Recover after a stop**
+
+    ---
+
+    What a checked resume accepts, crash continuation and how to release a quarantine.
+
+    [:octicons-arrow-right-24: Recovery](../workflows/recovery.md)
+
+</div>
+
+Also: [How a flow runs, step by step](flow-engine.md), [How agents hand work to each other](handoff.md) and [How workspaces isolate commands](workspaces.md).
