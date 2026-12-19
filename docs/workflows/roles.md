@@ -403,6 +403,9 @@ garuda config check --probe
   reports what the installed adapter refuses. Read-only roles are not probed,
   because they run in their Docker image. It exits `1` on any error.
 
+This sample was recorded with the older Claude adapter, 0.85.0; a newer adapter
+prints its own version and may offer more options.
+
 ```text title="What you should see"
 [ok] coder: claude haiku — claude 0.85.0 offers mode=acceptEdits, model=haiku
 [error] fast-coder: claude haiku — claude 0.85.0: role.option_missing: the agent offers no 'effort' option for model 'haiku' this session
