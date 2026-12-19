@@ -163,9 +163,34 @@ runs:
       shell: bash
       run: |
         set -euo pipefail
+        # A private virtualenv under HOME, not the runner's own Python. GitHub's
+        # tool cache (/opt/hostedtoolcache) is writable by every user, and a flow
+        # with a check refuses configuration it reads from a directory other
+        # users can write to; Garuda's packaged harness catalogs are such
+        # configuration. umask keeps a group-writable default from undoing this.
+        umask 022
+        venv="$HOME/.garuda-action/venv"
+        [ -x "$venv/bin/python" ] || python -m venv "$venv"
         # The Garuda this Action runs is the commit the Action itself comes from.
-        python -m pip install --disable-pip-version-check "$GITHUB_ACTION_PATH/.."
-        garuda --version
+        "$venv/bin/python" -m pip install --disable-pip-version-check "$GITHUB_ACTION_PATH/.."
+        echo "$venv/bin" >> "$GITHUB_PATH"
+        "$venv/bin/garuda" --version
+        "$venv/bin/python" - <<'PY'
+        import os, stat
+        from pathlib import Path
+        import garuda
+
+        package = Path(garuda.__file__).resolve().parent
+        for folder in (package, *package.parents):
+            info = folder.stat()
+            shared_tmp = info.st_uid == 0 and info.st_mode & stat.S_ISVTX
+            if info.st_uid not in (0, os.getuid()) or (info.st_mode & 0o022 and not shared_tmp):
+                print(f"::warning title=Garuda::Garuda is installed under {folder}, which other users can "
+                      "write to. A flow run with a check refuses configuration read from there and stops "
+                      "with flow.verification_reconciliation_required. Make the folder writable by its "
+                      "owner only.")
+                break
+        PY
 
     - name: Store the harness credential
       if: inputs.harness != 'none'
@@ -233,6 +258,8 @@ runs:
         PROTECTIONS: ${{ inputs.protections }}
       run: |
         set -euo pipefail
+        # Configuration a checked flow reads must not sit in a group-writable folder.
+        umask 022
         user_yaml="$(python -c 'from garuda.config import garuda_yaml as gy; print(gy.user_path())')"
         if [ -n "$CONFIG_PATH" ]; then
           source_yaml="$GITHUB_WORKSPACE/$CONFIG_PATH"

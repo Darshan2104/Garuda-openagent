@@ -217,7 +217,8 @@ on another model than the roles it reviews; otherwise it stops with
 2. Sets up Python and, unless `harness: none`, Node 22 with the harness CLI
    and its ACP adapter (Claude Code with `claude-agent-acp`, or Codex with
    `codex-acp`).
-3. Installs Garuda from the Action's own checkout.
+3. Installs Garuda from the Action's own checkout into a virtualenv of its own,
+   `~/.garuda-action/venv`, and puts it first on `PATH` for the rest of the job.
 4. Stores the credential for the harness (see [Credentials](#credentials)).
 5. Writes the roles with `garuda init --flows FLOW --model HARNESS=MODEL --model HARNESS=REVIEWER_MODEL --yes`,
    or copies your `config` to `~/.agent/garuda.yaml`. In the runner's
@@ -408,6 +409,15 @@ The flow stopped (`state` is `stopped`): `stop-code` says why. Common ones:
 | `flow.step_silent` | With `protections` on, the harness sent nothing for 30 minutes (120 while a tool ran). | Look at the step in the trajectory; split the issue into smaller tasks. |
 | `role.start_failed` | The harness could not start, for example because it found no credential. | Check that the secret exists, is not empty and is passed to the input for your `harness`. |
 | `flow.quota_wait` | A Claude Code step hit the account's usage limit. | Label the issue again after the reset. |
+
+The flow ended with `state` `error` and `stop-code`
+`flow.verification_reconciliation_required` at its first step: a flow run with
+`check` refuses configuration it reads from a folder that other users can
+write to, and that includes the harness catalogs inside the Garuda install.
+The Action installs Garuda under `~/.garuda-action/venv` for this reason
+(GitHub's shared tool cache is writable by everyone) and warns when that folder
+or one above it is group- or world-writable. On a self-hosted runner, make the
+runner's home folder and `~/.agent` writable by their owner only.
 
 When the Action fails before the flow starts (`state` is empty), the
 `::error` line in the log says why: a missing credential, `reviewer-model`
