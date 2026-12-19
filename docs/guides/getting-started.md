@@ -132,7 +132,7 @@ garuda --version
 
     | Feature | macOS | Linux |
     |---|---|---|
-    | Acceptance checks on a flow (`garuda flow run --check`) | Not available: run the flow without `--check`, then run your tests yourself | Available |
+    | Acceptance checks on a flow (`--check` on `garuda flow run`) | Not available: run the flow without `--check`, then run your tests yourself | Available |
     | Starting flows from the dashboard | The dashboard gives you the command to copy | Available |
     | The `sandbox` workspace kind | Seatbelt: limits writes and network, does not stop host file reads | Bubblewrap: commands see only the workspace and a fixed list of system folders |
 
@@ -165,7 +165,7 @@ Garuda does not ship a model. Each run goes to one of two kinds of runtime:
 | What runs the agent | Claude Code, Codex or OpenCode, launched by Garuda over ACP | Garuda's own agent loop, calling a model API |
 | What you need | Node.js 22+, the vendor CLI logged in with your own account, and (for Claude Code and Codex) its ACP adapter | A provider API key, such as `OPENROUTER_API_KEY`, or a local OpenAI-compatible model configured as an alias with `api_base` |
 | Cost | Your subscription or the vendor's own billing | Per-token API charges |
-| Works for | `garuda run` with a role or `--runtime`, flows, the dashboard's flows and role runs, the Python SDK | Everything, including `garuda chat`, the dashboard's Chat page, `garuda serve` jobs, recipes, subagents, MCP servers and `--mode eval`/`rigorous` |
+| Works for | `garuda run` with a role or `--runtime`, flows, the dashboard's flows, role runs and Chat on a logged-in harness, the Python SDK | Everything, including `garuda chat`, the dashboard's Chat page, `garuda serve` jobs, recipes, subagents, MCP servers and `--mode eval`/`rigorous` |
 
 The **native harness** is also called the native loop in these docs. Most
 people start with a harness they already pay for. You can use both: a

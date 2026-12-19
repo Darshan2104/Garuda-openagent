@@ -1,37 +1,45 @@
 # What Garuda offers
 
-Garuda has two main parts. The **harness** runs one agent on one task, with
-its tools, permissions, workspace and session. **Workflows** run several
+Every feature Garuda has today on one page, as cards that link to the details, and what is not supported yet.
+
+Garuda has two main parts. The **native harness** runs one agent on one task,
+with its tools, permissions, workspace and session. **Workflows** run several
 agents as roles in a flow: one plans, one builds, one reviews. Around both
-sit tools to watch, script, diagnose and measure your runs.
+sit features to watch, script, diagnose and measure your runs, and a Python
+SDK.
 
 Each card below is one thing Garuda gives you. Select a card's link for the
-full page. New here? Start with the [Quick start](quickstart.md), then
+full page. New here? Start with the [Quickstart](quickstart.md), then
 [Harness and workflows together](../guides/harness-and-workflows.md). For a
 command to try for every feature, see the
 [Feature index](../reference/features.md).
 
-## Harness: one agent on one task
+## Quick example
+
+Two commands show the two parts. The first runs one agent on the native
+harness and verifies its work with your tests. The second runs a planner, a
+coder and a reviewer as a flow.
+
+```bash
+garuda run -t "Fix the failing test in tests/test_parser.py" --check "python -m pytest -q"
+garuda flow run plan-build-review -t "Add a /health endpoint, with a test"
+```
+
+## Native harness
+
+One agent on one task. Section: [Native harness](../harness/index.md).
 
 <div class="grid cards" markdown>
 
--   :material-connection: **External harnesses over ACP**
+-   :material-robot: **Garuda's own agent**
 
     ---
 
-    Run Claude Code, Codex, Cursor, OpenCode, Pi, Goose or oh-my-pi through
-    the Agent Client Protocol, with your own login. No API key needed.
+    Garuda's own agent loop (the native loop), on any LiteLLM provider with
+    an API key, or on a local OpenAI-compatible model server with no key.
 
-    [:octicons-arrow-right-24: Connecting harnesses](../guides/external-harnesses.md)
-
--   :material-robot: **Garuda's native loop**
-
-    ---
-
-    Garuda's own agent loop, on any LiteLLM provider with an API key, or on a
-    local OpenAI-compatible model server with no key.
-
-    [:octicons-arrow-right-24: Models and providers](../harness/models.md)
+    [:octicons-arrow-right-24: Models and providers](../harness/models.md) ·
+    [Use a local model](../harness/models.md#use-a-local-model)
 
 -   :material-console: **`garuda run` and `garuda chat`**
 
@@ -161,9 +169,22 @@ command to try for every feature, see the
 
 </div>
 
-## Workflows: several agents on one task
+## Workflows
+
+Several agents on one task. Section: [Workflows](../workflows/index.md).
 
 <div class="grid cards" markdown>
+
+-   :material-connection: **External harnesses over ACP**
+
+    ---
+
+    Run Claude Code, Codex, Cursor, OpenCode, Pi, Goose or oh-my-pi through
+    the Agent Client Protocol, with your own login.
+    <span class="gd-pill gd-pill--brand">No API key</span>
+
+    [:octicons-arrow-right-24: Use your subscriptions](../workflows/subscriptions.md) ·
+    [Connecting harnesses](../guides/external-harnesses.md)
 
 -   :material-account-group: **Roles**
 
@@ -173,6 +194,28 @@ command to try for every feature, see the
     exact harness, model, effort and permissions.
 
     [:octicons-arrow-right-24: Roles](../workflows/roles.md)
+
+-   :material-swap-horizontal: **Fallbacks and consults**
+
+    ---
+
+    A role can list fallbacks to start on when its harness is not installed,
+    logged out, at its usage limit or no longer offers the model. A native
+    role can ask another role one read-only question mid-task.
+
+    [:octicons-arrow-right-24: Fallbacks](../workflows/roles.md#fallbacks) ·
+    [Consults](../workflows/roles.md#consults)
+
+-   :material-eye-lock: **Read-only roles**
+
+    ---
+
+    A planner or reviewer on an external harness that cannot edit: confined
+    in a Docker image you build, or, if you opt in, on a separated copy
+    without Docker.
+
+    [:octicons-arrow-right-24: Read-only roles](../workflows/roles.md#read-only-roles-run-in-docker) ·
+    [Without Docker](../workflows/roles.md#read-only-steps-without-docker-the-separated-tier)
 
 -   :material-sitemap: **Flows and step kinds**
 
@@ -201,6 +244,26 @@ command to try for every feature, see the
 
     [:octicons-arrow-right-24: Review loops](../workflows/defining-flows.md#review-loops)
 
+-   :material-source-branch-check: **Check steps and branching**
+
+    ---
+
+    A step that runs a command, such as your tests, and sends the flow to
+    another step on pass or fail: "fix until the tests pass" as one flow. Off
+    unless you turn it on.
+
+    [:octicons-arrow-right-24: Branch on a step result](../workflows/defining-flows.md#branch-on-a-step-result) ·
+    [Check steps](../workflows/defining-flows.md#check-steps-run-a-command-and-branch-on-pass-or-fail)
+
+-   :material-message-text: **Step prompts**
+
+    ---
+
+    Give a step its own instructions, and see exactly what Garuda adds to the
+    prompt: earlier artifacts, the diff of a patch, review packets.
+
+    [:octicons-arrow-right-24: Prompting](../workflows/prompting.md)
+
 -   :material-package-variant: **Ten packaged flows**
 
     ---
@@ -219,6 +282,16 @@ command to try for every feature, see the
     preview and the equivalent command before they run.
 
     [:octicons-arrow-right-24: Starters](../workflows/starters.md#the-starters)
+
+-   :material-folder-play: **Examples gallery**
+
+    ---
+
+    Copy-paste configurations with expected output: one agent on Claude Code,
+    review loops, parallel reviewers, long runs, mixed harnesses.
+
+    [:octicons-arrow-right-24: Examples gallery](../workflows/examples.md) ·
+    [Build your own workflow](../workflows/build-your-own.md)
 
 -   :material-check-all: **Checked flows**
 
@@ -265,6 +338,26 @@ command to try for every feature, see the
 
     [:octicons-arrow-right-24: Long-running steps](../workflows/long-running-steps.md)
 
+-   :material-shield-alert: **Flow protections**
+
+    ---
+
+    One setting, `flows.protections`, adds safe defaults: a silence watchdog
+    for a harness that hangs, a wait on network and provider outages, a retry
+    of a failed read-only step, and a stop for an agent that repeats the same
+    failing call. Off unless you turn it on.
+
+    [:octicons-arrow-right-24: Protections](../workflows/defining-flows.md#protections-flowsprotections)
+
+-   :material-source-branch: **Worktree flows and checkpoints**
+
+    ---
+
+    Run a flow in its own Git worktree, with a checkpoint after every step
+    attempt that `garuda flow rollback` can restore.
+
+    [:octicons-arrow-right-24: Worktree isolation and checkpoints](../workflows/long-running-steps.md#worktree-isolation-and-checkpoints)
+
 -   :material-restart: **Resume and quarantine**
 
     ---
@@ -296,6 +389,16 @@ command to try for every feature, see the
     [:octicons-arrow-right-24: Run, watch and resume](../workflows/run-watch-resume.md) ·
     [Notifications](../workflows/run-watch-resume.md#get-told-when-a-flow-stops-or-waits)
 
+-   :material-coffee: **Keep the machine awake**
+
+    ---
+
+    Stop the computer from sleeping while a flow runs, and stop the processes
+    a step left behind. Off unless you turn it on.
+
+    [:octicons-arrow-right-24: Keep the machine awake](../workflows/run-watch-resume.md#keep-the-machine-awake) ·
+    [Leftover processes](../workflows/run-watch-resume.md#stop-a-steps-leftover-processes)
+
 -   :material-source-pull: **Publish and follow a pull request**
 
     ---
@@ -307,7 +410,9 @@ command to try for every feature, see the
 
 </div>
 
-## More features
+## Features
+
+Watch, script, diagnose and measure. Section: [Features](../features/index.md).
 
 <div class="grid cards" markdown>
 
@@ -316,19 +421,11 @@ command to try for every feature, see the
     ---
 
     A local browser view of sessions, flows, approvals, usage and setup.
-    Preview starters and start or resume flows.
+    Preview starters, start or resume flows, log in to a harness, and chat
+    with a native model or a logged-in harness.
 
-    [:octicons-arrow-right-24: Web dashboard](../guides/web-dashboard.md)
-
--   :material-language-python: **Python SDK**
-
-    ---
-
-    Run the harness from Python (one task, a conversation, custom tools,
-    typed events), and start, follow and resume flows with `Flows`.
-
-    [:octicons-arrow-right-24: SDK](../sdk/index.md) ·
-    [Workflows from Python](../sdk/workflows.md)
+    [:octicons-arrow-right-24: Web dashboard](../guides/web-dashboard.md) ·
+    [Chat on a runtime](../guides/web-dashboard.md#chat-on-a-runtime)
 
 -   :material-server: **`garuda serve` and the ACP server**
 
@@ -354,9 +451,11 @@ command to try for every feature, see the
 
     `garuda doctor` checks your set-up. `garuda config check --probe` asks
     each harness whether it really offers the model, effort and mode a role
-    names.
+    names, and `garuda config check` gives advice on a flow that is valid but
+    weak.
 
-    [:octicons-arrow-right-24: Diagnostics](../features/diagnostics.md)
+    [:octicons-arrow-right-24: Diagnostics](../features/diagnostics.md) ·
+    [Design advice](../workflows/defining-flows.md#design-advice)
 
 -   :material-auto-fix: **`garuda init`**
 
@@ -394,6 +493,16 @@ command to try for every feature, see the
 
     [:octicons-arrow-right-24: CI and scripts](../features/ci-and-scripts.md)
 
+-   :material-calendar-clock: **Scheduled recovery**
+
+    ---
+
+    An hourly job (cron, or a LaunchAgent on macOS) that continues eligible
+    flows after a Claude or Codex usage limit resets. Off unless you turn it
+    on.
+
+    [:octicons-arrow-right-24: Scheduled recovery](../features/scheduled-recovery.md)
+
 -   :material-gesture-tap-button: **Command builder**
 
     ---
@@ -410,7 +519,62 @@ command to try for every feature, see the
     runs as trajectories.
 
     [:octicons-arrow-right-24: Evaluation](../evaluation/index.md) ·
-    [Terminal-Bench](../evaluation/terminal-bench.md)
+    [Terminal-Bench](../evaluation/terminal-bench.md) ·
+    [SpreadsheetBench](../evaluation/spreadsheet-bench.md) ·
+    [PDF and OfficeQA](../evaluation/pdf-officeqa.md)
+
+</div>
+
+## SDK
+
+Garuda from Python code. Section: [Python SDK](../sdk/index.md).
+
+<div class="grid cards" markdown>
+
+-   :material-language-python: **Run the harness from Python**
+
+    ---
+
+    One task or a multi-turn conversation, with the answer as a Python
+    object. Every SDK run is saved as a session.
+
+    [:octicons-arrow-right-24: Run the harness](../sdk/harness.md) ·
+    [Conversations](../sdk/conversations.md)
+
+-   :material-puzzle: **AgentSpec and custom tools**
+
+    ---
+
+    Describe an agent in code and give it your own Python tools.
+
+    [:octicons-arrow-right-24: AgentSpec and custom tools](../sdk/agentspec-and-tools.md)
+
+-   :material-connection: **External harnesses from Python**
+
+    ---
+
+    Run Claude Code or Codex from your program with their own login and no
+    API key.
+
+    [:octicons-arrow-right-24: Run an external harness](../sdk/external-harness.md)
+
+-   :material-sitemap: **Workflows from Python**
+
+    ---
+
+    Start, follow and resume flows with `Flows`.
+
+    [:octicons-arrow-right-24: Run workflows from Python](../sdk/workflows.md)
+
+-   :material-broadcast: **Events, streaming and errors**
+
+    ---
+
+    Typed events while a run works, live model output, and errors you can
+    catch.
+
+    [:octicons-arrow-right-24: Events, streaming and errors](../sdk/events-and-errors.md) ·
+    [Examples](../sdk/examples.md)
 
 </div>
 
@@ -423,7 +587,30 @@ flow or from the dashboard (`flow.parallel_verification_unavailable`).
 
 ## Next steps
 
-- [Quick start](quickstart.md)
-- [Packaged flows](../workflows/starters.md#packaged-flows): pick a flow from
-  its diagram
-- [FAQs](faq.md)
+<div class="grid cards" markdown>
+
+-   :material-rocket-launch: **Quickstart**
+
+    ---
+
+    Install Garuda and run your first task in about five minutes.
+
+    [:octicons-arrow-right-24: Quickstart](quickstart.md)
+
+-   :material-package-variant: **Packaged flows**
+
+    ---
+
+    Pick a ready-made flow from its diagram.
+
+    [:octicons-arrow-right-24: Packaged flows](../workflows/starters.md#packaged-flows)
+
+-   :material-frequently-asked-questions: **FAQ**
+
+    ---
+
+    Short answers to the questions people ask first.
+
+    [:octicons-arrow-right-24: FAQ](faq.md)
+
+</div>

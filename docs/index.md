@@ -32,7 +32,7 @@ alone, or both together.
     every tool call. Needs a provider API key or a local model.
 
     ```bash
-    garuda run -t "Fix the failing test in tests/test_parser.py"
+    garuda run -t "Fix the failing test"
     ```
 
     [:octicons-arrow-right-24: Native harness](harness/index.md)
@@ -45,7 +45,7 @@ alone, or both together.
     their own logins. <span class="gd-pill gd-pill--brand">No API key</span>
 
     ```bash
-    garuda flow run plan-build-review -t "Add a /health endpoint, with a test"
+    garuda flow run plan-build-review -t "…"
     ```
 
     [:octicons-arrow-right-24: Workflows](workflows/index.md)
@@ -55,10 +55,10 @@ alone, or both together.
     ---
 
     Garuda's own agent as one role in a team, next to roles on your
-    subscriptions. Set `harness: native` on that role.
+    subscriptions. Set `harness: native` on a role, such as a `scout`.
 
     ```bash
-    garuda run --role coder -t "Fix the failing date parser test"
+    garuda run --role scout -t "…"
     ```
 
     [:octicons-arrow-right-24: Harness and workflows together](guides/harness-and-workflows.md)
