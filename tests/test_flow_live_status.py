@@ -505,3 +505,22 @@ def test_a_step_launch_has_no_status_file_by_default():
     from garuda.flows.launch import status_report
 
     assert status_report(None) == {}
+
+
+def test_a_step_paused_for_a_repeated_failure_shows_its_stop(repo, monkeypatch, capsys):
+    stop = {"code": "flow.step_repeated_failure", "step": "build",
+            "message": "flow.step_repeated_failure: step build: the same tool call failed"}
+    store, flow_id, directory = _flow(repo, state="stopped", stop=stop)
+    with open(directory / engine.JOURNAL, "a") as journal:
+        for event in ("intent", "receipt"):
+            journal.write(json.dumps({"event": event, "index": 0, "step": "build",
+                                      "attempt": 1}) + "\n")
+    (directory / "receipts" / "build-1.json").write_text(json.dumps(
+        {"index": 0, "step": "build", "attempt": 1, "status": "stopped", "inputs": [],
+         "outputs": [], "stop": stop}))
+    live = read_model.flow_in_flight(store, flow_id)
+    assert live["paused"]["code"] == "flow.step_repeated_failure"
+    code, out = _main(monkeypatch, capsys, "flow", "show", flow_id, "--workspace", str(repo))
+    assert code == 0, out
+    assert "stopped at step build: flow.step_repeated_failure" in out
+    assert out.count("flow.step_repeated_failure:") == 1

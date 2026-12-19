@@ -504,3 +504,96 @@ def test_infra_wait_message_without_a_waiting_process():
     msg = infra_wait.message("f", wait, "R", waits=False)
     assert "waits" not in msg and "R runs the step again" in msg
     assert infra_wait.message("f", wait, "R", waits=True) == infra_wait.message("f", wait, "R")
+
+
+# --- the repeat_watch key (#1206 part 4) ---------------------------------------------------
+
+def _watch_config(flow):
+    return {"version": 1, "roles": {"r": {"harness": "native"}}, "flows": {"f": flow}}
+
+
+def test_repeat_watch_is_stored_only_when_written():
+    from garuda.config import garuda_yaml as gy
+
+    plain = gy.parse(_watch_config({"steps": [{"id": "a", "role": "r"}]}))["flows"]["f"]
+    assert "repeat_watch" not in plain and "repeat_watch" not in plain["steps"][0]
+    # The digest of a flow without the key is today's: the parsed definition is unchanged.
+    assert plain == {"steps": [{"id": "a", "role": "r"}]}
+    assert digest(plain) == digest({"steps": [{"id": "a", "role": "r"}]})
+    keyed = gy.parse(_watch_config({"repeat_watch": False, "steps": [
+        {"id": "a", "role": "r", "repeat_watch": True}]}))["flows"]["f"]
+    assert keyed["repeat_watch"] is False and keyed["steps"][0]["repeat_watch"] is True
+    assert digest(keyed) != digest(plain)
+
+
+@pytest.mark.parametrize("value", ["yes", 1, 0, None, [True]])
+def test_repeat_watch_must_be_true_or_false(value):
+    from garuda.config import garuda_yaml as gy
+
+    with pytest.raises(gy.GarudaConfigError, match=r"flows\.f\.repeat_watch.*true or false"):
+        gy.parse(_watch_config({"repeat_watch": value, "steps": [{"role": "r"}]}))
+    with pytest.raises(gy.GarudaConfigError,
+                       match=r"flows\.f\.steps\[0\]\.repeat_watch.*true or false"):
+        gy.parse(_watch_config({"steps": [{"role": "r", "repeat_watch": value}]}))
+
+
+@pytest.mark.parametrize("step, expect", [
+    ({"parallel": ["r", "r2"]}, "a parallel group cannot set repeat_watch"),
+    ({"delegate": {"lead": "r", "worker": "r"}}, "a delegate step cannot set repeat_watch"),
+    ({"delegate": {"mode": "edit", "lead": "r", "worker": "r"}},
+     "a delegate step cannot set repeat_watch"),
+    ({"signoff": {"artifact": "plan"}}, "a signoff step cannot set repeat_watch"),
+    ({"check": "true"}, "a check step cannot set repeat_watch"),
+])
+def test_repeat_watch_is_refused_on_every_step_but_a_role_step(step, expect):
+    from garuda.config import garuda_yaml as gy
+
+    config = _watch_config({"steps": [{"id": "p", "role": "r", "outputs": ["plan"]},
+                                      {**step, "repeat_watch": False}]})
+    config["roles"]["r2"] = {"harness": "native"}
+    with pytest.raises(gy.GarudaConfigError, match=r"flows\.f\.steps\[1\]\.repeat_watch") as err:
+        gy.parse(config)
+    assert expect in str(err.value)
+
+
+def test_repeat_watch_on_step_then_flow_then_switch():
+    on = protections.repeat_watch_on
+    assert on({}, {}, True) is True and on({}, {}, False) is False
+    assert on({"repeat_watch": False}, {}, True) is False
+    assert on({"repeat_watch": True}, {}, False) is True
+    assert on({"repeat_watch": True}, {"repeat_watch": False}, True) is False
+    assert on({"repeat_watch": False}, {"repeat_watch": True}, False) is True
+
+
+def test_applied_lists_the_steps_the_switch_watched():
+    steps = [{"id": "a", "role": "r"}, {"id": "b", "role": "r"},
+             {"id": "c", "role": "r", "repeat_watch": True},
+             {"id": "d", "role": "r", "repeat_watch": False}, {"id": "e", "role": "n"}]
+    kw = {"read_only_ids": set(), "refused": False, "acp_ids": set(), "infra_wait": False}
+    assert protections.applied({}, steps, watch_ids={"a", "b", "c", "d"}, **kw) == {
+        "repeat_watch": ["a", "b"]}
+    assert protections.applied({}, steps, **kw) == {}
+    for flow in ({"repeat_watch": True}, {"repeat_watch": False}):
+        assert protections.applied(flow, steps, watch_ids={"a", "b"}, **kw) == {}
+
+
+def test_show_line_prints_the_watched_steps():
+    rec = {**APPLIED, "repeat_watch": ["plan", "build"]}
+    assert protections.show_line(_on(rec)) == (
+        "  protections: on when started (flows.protections): infra_wait; one retry of a failed "
+        "read-only step on plan; repeated-failure watch on ACP steps plan, build")
+    assert protections.show_line(_on({"repeat_watch": ["build"]})) == (
+        "  protections: on when started (flows.protections): repeated-failure watch on ACP "
+        "steps build")
+    assert protections.show_line(_on(APPLIED)) == (
+        "  protections: on when started (flows.protections): infra_wait; one retry of a failed "
+        "read-only step on plan")
+    for bad in ([], "build", ["bad id\nx"], [1], True, None):
+        assert protections.show_line(_on({**APPLIED, "repeat_watch": bad})) is None, bad
+
+
+def test_a_native_role_step_is_not_listed_for_the_repeat_watch(repo):
+    # The test config's roles are native: _turn_spec gives them no spec, so nothing is listed.
+    runner = _runner(repo, _ok(repo))
+    runner.protections = True
+    assert "repeat_watch" not in runner._applied_protections()

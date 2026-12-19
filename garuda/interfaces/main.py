@@ -2624,6 +2624,15 @@ def run_flow(args) -> int:
                 extra += "; stop flow.step_cut_off"
             if receipt.get("change") in ("changed", "unchanged", "unknown"):
                 extra += f"; change: {receipt['change']}"  # Garuda's measure of a patch (#1205)
+            repeated = receipt.get("repeated_failure")  # a call that kept failing (#1206)
+            if isinstance(repeated, list) and repeated and isinstance(repeated[-1], dict) \
+                    and type(repeated[-1].get("count")) is int \
+                    and isinstance(repeated[-1].get("call"), str):
+                from garuda.flows.long_step import repeat_line
+
+                # Redacted again before the bound: the receipt may be hand-edited or old.
+                extra += (f"; repeated failure: {repeated[-1]['count']}x "
+                          f"{repeat_line(repeated[-1]['call'], 300)}")
             if receipt.get("readonly_tier") == "separated":  # the opt-in tier (#1137)
                 extra += "; read-only: separated (a throwaway copy, not confined)"
             print(f"  {receipt['step']} (attempt {receipt['attempt']}): "
