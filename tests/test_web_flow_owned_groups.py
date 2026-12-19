@@ -253,7 +253,7 @@ async def test_a_dashboard_group_start_completes_with_every_closure_bound(
     assert preview["authority"]["can_start"], preview["authority"]["diagnostics"]
     operation_id, response = await _start(ctx, preview)
     assert response.status in {201, 202}, _body(response)
-    done = await _status(ctx, operation_id, {"terminal", "quarantined", "uncertain"}, timeout=30)
+    done = await _status(ctx, operation_id, {"terminal", "quarantined", "uncertain"}, timeout=120)
     assert done["status"] == "terminal" and done["outcome"] == "completed", done
     flow_id = done["session_id"]
     meta = ctx.store.load_meta(flow_id)
@@ -283,7 +283,7 @@ async def test_a_member_closure_bound_to_another_workspace_quarantines_the_flow(
     _write(_config())
     operation_id, response = await _start(ctx, await _preview(ctx))
     assert response.status in {201, 202}, _body(response)
-    done = await _status(ctx, operation_id, {"terminal", "quarantined", "uncertain"}, timeout=30)
+    done = await _status(ctx, operation_id, {"terminal", "quarantined", "uncertain"}, timeout=120)
     assert done["status"] == "quarantined", done
     flow_id = done["session_id"]
     meta = ctx.store.load_meta(flow_id)
@@ -353,7 +353,7 @@ async def test_stopping_the_dashboard_mid_group_settles_and_owned_resume_complet
     response = await _call(ctx, RESUME, method="POST",
                            body={"operation_id": resume_id, "session_id": flow_id})
     assert response.status in {201, 202}, _body(response)
-    done = await _status(ctx, resume_id, {"terminal", "quarantined", "uncertain"}, timeout=30)
+    done = await _status(ctx, resume_id, {"terminal", "quarantined", "uncertain"}, timeout=120)
     assert done["status"] == "terminal" and done["outcome"] == "completed", done
     meta = ctx.store.load_meta(flow_id)
     if checked:

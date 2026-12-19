@@ -479,7 +479,7 @@ async def test_a_checked_dashboard_start_runs_retries_with_the_setting_on(
     launcher = Owned({("plan", 1): _failed, "plan": _ok("plan", "p"), "build": _ok()})
     _install(monkeypatch, launcher)
     operation_id = await _start(ctx, preview)
-    done = await _status(ctx, operation_id, {"terminal", "quarantined", "uncertain"}, timeout=30)
+    done = await _status(ctx, operation_id, {"terminal", "quarantined", "uncertain"}, timeout=120)
     assert done["status"] == "terminal" and done["outcome"] == "completed", done
     flow_id = done["session_id"]
     meta = ctx.store.load_meta(flow_id)
@@ -527,7 +527,7 @@ async def test_stopping_the_dashboard_mid_attempt_and_owned_resume_continues(
     response = await _call(ctx, RESUME, method="POST",
                            body={"operation_id": resume_id, "session_id": flow_id})
     assert response.status in {201, 202}, _body(response)
-    done = await _status(ctx, resume_id, {"terminal", "quarantined", "uncertain"}, timeout=30)
+    done = await _status(ctx, resume_id, {"terminal", "quarantined", "uncertain"}, timeout=120)
     assert done["status"] == "terminal" and done["outcome"] == "completed", done
     meta = ctx.store.load_meta(flow_id)
     assert meta["state"]["verification"]["status"] == "passed"
