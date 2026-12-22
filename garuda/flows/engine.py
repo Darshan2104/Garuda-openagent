@@ -152,7 +152,10 @@ RESUMABLE_CHECKED_STOPS = {"workspace.readonly_unenforced", "flow.step_failed", 
                            REPEATED_FAILURE_STOP, "flow.quota_wait",
                            "flow.infra_wait",
                            # A sign-off step's wait (#1053): no attempt, only its own records.
-                           "flow.signoff_wait"}
+                           "flow.signoff_wait",
+                           # An admitted source below an untrusted folder (#1230): a
+                           # resume re-checks every source before it launches anything.
+                           "flow.source_folder_untrusted"}
 #: A Claude usage-limit pause (#834); a dashboard-owned flow resumes from it (through
 #: its owned gateway, never ``garuda flow resume``) only once its reset has passed.
 QUOTA_WAIT_STOP = "flow.quota_wait"
@@ -242,7 +245,9 @@ def _liveness_stop(what: str, outcome, limits: StepLimits | None, step: str,
 #: with a ``stopped`` receipt (``stop.refused``) instead of an unsettled intent; a
 #: resume re-checks the workspace and authority before it launches anything.
 PARENT_REFUSALS = frozenset({"workspace.readonly_unenforced", "flow.workspace_changed",
-                             "flow.authority_changed"})
+                             "flow.authority_changed",
+                             # An admitted source below an untrusted folder (#1230).
+                             "flow.source_folder_untrusted"})
 
 
 def _settled_refusal(receipt: dict) -> bool:
@@ -2657,6 +2662,11 @@ class FlowRunner:
         prior = None
         crash_intent = None
         confinement_stop = None
+        # A fresh checked flow refused for an admitted source below an untrusted
+        # folder (#1230) stops only after its evidence baseline, as for
+        # confinement_stop, so it keeps a resume checkpoint: fixing the folder
+        # (`chmod go-w`) and resuming re-checks every source before any step.
+        source_stop = None
         # An unchecked in-process run carries a lineage token into every harness it
         # starts, so a cancellation can prove its attempt's processes gone (#1218).
         lineage_stack = contextlib.ExitStack()
@@ -2732,12 +2742,26 @@ class FlowRunner:
             if self.authority_sources:
                 from dataclasses import asdict
 
-                from garuda.config_sources import SourceChanged, verify_sources
+                from garuda.config_sources import (
+                    UNTRUSTED_SOURCE_STOP,
+                    SourceChanged,
+                    untrusted_source_folder,
+                    untrusted_source_message,
+                    verify_sources,
+                )
+                from garuda.runtime.private_records import UntrustedAncestor
 
+                admitted = [asdict(source) for source in self.authority_sources]
                 try:
-                    await lease.race(_settled_sync(
-                        verify_sources,
-                        [asdict(source) for source in self.authority_sources]))
+                    await lease.race(_settled_sync(verify_sources, admitted))
+                except UntrustedAncestor as exc:
+                    # A source below a folder other users can write to or own (#1230).
+                    found = await _settled_sync(untrusted_source_folder, admitted)
+                    source_stop = FlowStopped(UNTRUSTED_SOURCE_STOP,
+                                              untrusted_source_message(found or exc))
+                    source_stop.__cause__ = exc
+                    if resume or self.verification_cli_checks is None:
+                        raise source_stop from exc
                 except SourceChanged as exc:
                     raise FlowStopped(
                         "flow.authority_changed",
@@ -2763,13 +2787,27 @@ class FlowRunner:
                 from garuda.core.acceptance_work import AcceptanceWorkError, owned_call
                 from garuda.workspace.flow_evidence import OwnedFlowEvidence
 
+                check_sources = [source.document() for source in
+                                 self.verification_request.sources]
                 try:
-                    await lease.race(owned_call("admitted-sources", {
-                        "sources": [source.document() for source in
-                                    self.verification_request.sources]}))
+                    await lease.race(owned_call("admitted-sources", {"sources": check_sources}))
                 except AcceptanceWorkError as exc:
-                    raise FlowStopped("flow.check_authority_changed",
-                                      "check sources changed before step admission") from exc
+                    if str(exc) != "UntrustedAncestor":
+                        raise FlowStopped("flow.check_authority_changed",
+                                          "check sources changed before step admission") from exc
+                    # A source below a folder other users can write to or own (#1230).
+                    from garuda.config_sources import (
+                        UNTRUSTED_SOURCE_STOP,
+                        untrusted_source_folder,
+                        untrusted_source_message,
+                    )
+
+                    if source_stop is None:
+                        source_stop = FlowStopped(UNTRUSTED_SOURCE_STOP, untrusted_source_message(
+                            await _settled_sync(untrusted_source_folder, check_sources)))
+                        source_stop.__cause__ = exc
+                    if resume or self.verification_cli_checks is None:
+                        raise source_stop from exc
                 self._evidence = OwnedFlowEvidence(
                     self.store.session_dir(self.flow_session), self.flow_session, self.workspace, lease,
                     baseline_digest=baseline_digest if checked_resume or crash_resume else None)
@@ -2826,16 +2864,17 @@ class FlowRunner:
                         await self.on_admitted(self.flow_session,
                                                self.operation_binding["lease_epoch"])
                 else:
+                    deferred = source_stop or confinement_stop
                     try:
                         baseline = await self._evidence.begin()
                     except AcceptanceWorkError as exc:
-                        if confinement_stop is None:
+                        if deferred is None:
                             raise
                         self._evidence = None
-                        raise confinement_stop from exc
+                        raise deferred from exc
                     await self._publish(self.flow_session, {"flow_evidence_baseline": baseline})
-                    if confinement_stop is not None:
-                        raise confinement_stop
+                    if deferred is not None:
+                        raise deferred
             if self.flow_follow is not None and not resume:
                 # A `garuda flow follow` round (#1139): its link to the published flow.
                 await self._publish(self.flow_session, {"flow_follow": dict(self.flow_follow)})

@@ -12,6 +12,7 @@ import sys
 import time
 from pathlib import Path
 
+from garuda.config_sources import open_source_folder
 from garuda.core.acceptance_records import CheckRecords
 from garuda.runtime.private_records import FLAGS, open_directory, private_file, read_record
 
@@ -93,7 +94,9 @@ def _sources(data):
             raise ValueError("invalid frozen source")
         path = Path(source["path"])
         try:
-            parent = open_directory(path.parent)
+            # Garuda's packaged files are exempt from the private-ancestor rule
+            # (#1230); configuration sources are not.
+            parent = open_source_folder(path)
         except FileNotFoundError:
             if source["digest"] is None:
                 continue

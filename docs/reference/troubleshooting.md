@@ -726,6 +726,37 @@ the fix. If you only have a code, search this page for it, or jump to
     when its saved review checkpoint and candidate still match. If resume
     reports `flow.review_unresolved`, start a new flow.
 
+??? question "A checked flow stops with `flow.source_folder_untrusted`"
+
+    Before a checked flow's first step, and before each step starts, Garuda
+    checks the configuration files the flow was admitted with (your
+    `garuda.yaml`, `settings.yaml`, agent definitions, project files). It
+    refuses a file below a folder that other users can write to (group- or
+    world-writable, other than a root-owned sticky folder such as `/tmp`) or
+    that another user owns: someone else could swap the file between its reads.
+    The message names the file and the folder. A common cause is `~/.agent`
+    created under `umask 002`.
+
+    Remove the write access, for example `chmod go-w ~/.agent`, or move the
+    configuration to a folder only you can write to, then run
+    `garuda flow resume FLOW` (the refused step gets a stopped receipt and runs
+    again as a new attempt). `garuda flow show FLOW` reports the same stop.
+
+    A folder that becomes writable by others while a step runs is caught when
+    the step ends and reported as `flow.authority_changed` (the configuration
+    the step was admitted with changed during it), with the same folder and
+    remedy in its message.
+
+    Garuda's own installed package is not held to this rule: a checked flow
+    works when Garuda is installed below a shared-writable folder, such as a
+    GitHub runner's `/opt/hostedtoolcache`. The `garuda` package folder and the
+    folders above it may be writable by others, because whoever can write there
+    can rewrite Garuda's code anyway; folders inside the package must not be,
+    and every packaged file is still checked against the digest of what Garuda
+    read. Before this, such a flow failed with
+    `flow.verification_reconciliation_required: protected flow evidence is
+    unavailable`.
+
 ??? question "A checked flow refuses resume with `flow.verification_reconciliation_required`"
 
     Garuda could not prove the original check request, stopped workspace and
@@ -1138,6 +1169,7 @@ A step stop ends the run with `[garuda] flow stopped: ...`, exit 3 (143 after SI
 | `flow.input_not_regular` | Integrity guard: a stored artifact is a symlink, directory or other non-regular file, or could not be opened without following links. | Do not edit Garuda's session files; collect `garuda runtime support --session FLOW` and report it. |
 | `flow.input_version` | A stored artifact has an artifact version this Garuda does not read, for example from a different Garuda version. | Start a new flow. |
 | `flow.artifact_type` | Internal guard: a step tried to store an output whose type is not an artifact type. Config loading refuses unknown output types first. | Collect `garuda runtime support --session FLOW` and report it. |
+| `flow.source_folder_untrusted` | A configuration file the flow was admitted with (`garuda.yaml`, `settings.yaml`, an agent definition) is below a folder other users can write to or own; the message names the file and the folder. A refusal at a step settles that attempt `stopped`. Garuda's own installed package folder and those above it are exempt; folders inside the package are not. | Run `chmod go-w FOLDER` (or move the configuration to a private folder), then `garuda flow resume FLOW`. |
 | `workspace.readonly_unenforced` | A read-only external role needs a proved Docker confinement and none is configured or available. A statically resolved step stops the flow before any step runs. | Set `harnesses.<id>.confinement.image` in `garuda.yaml` and make sure Docker runs. A checked flow then resumes with `garuda flow resume FLOW`. |
 
 ### Reviews
@@ -1174,7 +1206,7 @@ A [sign-off step](../workflows/defining-flows.md#sign-off-steps) runs no agent: 
 
 ### Flow resume and recovery
 
-`garuda flow resume FLOW` never replays a step that has a receipt. A flow run without `--check` resumes after any settled stop, including a `flow.interrupted` stop recorded when Ctrl-C or SIGTERM interrupted a step whose processes were proved gone, and runs the first step that has no finished receipt, with the current `garuda.yaml`. It refuses a flow whose own process still runs (`flow.resume_in_progress`, nothing is written), a step that was launched and never settled or was interrupted without that proof (`flow.quarantined`) and a reviewed step without an approval (`flow.review_unresolved`). A checked flow resumes only from these stops before its checks began: `flow.step_failed`, `flow.output_missing`, `flow.artifact_malformed`, `flow.artifact_too_large`, `flow.review_invalid`, `flow.interrupted`, `flow.step_deadline`, `flow.step_silent`, `flow.step_no_progress`, `flow.step_max_turns`, `flow.step_refused`, `flow.step_cut_off`, `flow.step_repeated_failure`, `flow.quota_wait`, `flow.infra_wait`, `workspace.readonly_unenforced`, and a role refusal such as `role.start_failed`. It also continues a crashed attempt it can prove closed, and runs an interrupted check phase again. Every other checked stop refuses with `flow.stop_not_resumable`. Quarantined flows (`flow.cleanup_unproved`, `flow.evidence_incomplete`, `flow.evidence_unavailable`, `flow.step_backstop`) are never resumed. A dashboard-started flow resumes only from the dashboard.
+`garuda flow resume FLOW` never replays a step that has a receipt. A flow run without `--check` resumes after any settled stop, including a `flow.interrupted` stop recorded when Ctrl-C or SIGTERM interrupted a step whose processes were proved gone, and runs the first step that has no finished receipt, with the current `garuda.yaml`. It refuses a flow whose own process still runs (`flow.resume_in_progress`, nothing is written), a step that was launched and never settled or was interrupted without that proof (`flow.quarantined`) and a reviewed step without an approval (`flow.review_unresolved`). A checked flow resumes only from these stops before its checks began: `flow.step_failed`, `flow.output_missing`, `flow.artifact_malformed`, `flow.artifact_too_large`, `flow.review_invalid`, `flow.interrupted`, `flow.step_deadline`, `flow.step_silent`, `flow.step_no_progress`, `flow.step_max_turns`, `flow.step_refused`, `flow.step_cut_off`, `flow.step_repeated_failure`, `flow.quota_wait`, `flow.infra_wait`, `workspace.readonly_unenforced`, `flow.source_folder_untrusted`, and a role refusal such as `role.start_failed`. It also continues a crashed attempt it can prove closed, and runs an interrupted check phase again. Every other checked stop refuses with `flow.stop_not_resumable`. Quarantined flows (`flow.cleanup_unproved`, `flow.evidence_incomplete`, `flow.evidence_unavailable`, `flow.step_backstop`) are never resumed. A dashboard-started flow resumes only from the dashboard.
 
 | Code | Meaning | What to do |
 |---|---|---|

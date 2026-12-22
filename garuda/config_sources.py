@@ -121,9 +121,92 @@ def read_source_text(path):
         raise
 
 
+#: Garuda's own package folder, resolved: the folder that holds the code running now.
+PACKAGE = Path(os.path.realpath(os.path.dirname(os.path.abspath(__file__))))
+
+#: The stop for a configuration source below a folder other users can write to or own.
+UNTRUSTED_SOURCE_STOP = "flow.source_folder_untrusted"
+
+
+def packaged_root(path) -> Path | None:
+    """:data:`PACKAGE` when ``path`` is an absolute, ``..``-free path inside it (the
+    harness catalogs ``garuda/acp/builtin/*.json``, #1230); None otherwise.
+
+    The path is not resolved: a link to the package from elsewhere is not the
+    package, and the no-follow walk then refuses it as any other source.
+    """
+    name = Path(path)
+    if (not name.is_absolute() or ".." in name.parts or name == PACKAGE
+            or PACKAGE not in name.parents):
+        return None
+    return PACKAGE
+
+
+def open_source_folder(path: Path) -> int:
+    """The source's folder, opened without following links.
+
+    A configuration source (``~/.agent/garuda.yaml``, a project file, ...) must
+    sit below folders only root or the current user can write to: anyone else
+    could swap it between reads. For Garuda's packaged files (#1230) the package
+    folder itself and the folders above it may be writable by others: whoever can
+    write there can rewrite Garuda's code, so refusing them protects nothing, and
+    a shared tool cache (a GitHub runner's ``/opt/hostedtoolcache``) is such a
+    folder. Folders inside the package, the owner rule and the digest check still
+    apply, so a changed packaged file is still refused.
+    """
+    from garuda.runtime.private_records import open_directory
+
+    return open_directory(path.parent, shared_ancestors=packaged_root(path))
+
+
+def untrusted_source_folder(documents):
+    """The :class:`~garuda.runtime.private_records.UntrustedAncestor` refusal of the
+    first admitted source below an untrusted folder, with that source as its
+    ``source``, or None.
+
+    Only a diagnosis for the stop message, run after an owned worker refused the
+    sources (its result carries no paths): the refusal itself stays the worker's.
+    """
+    from garuda.runtime.private_records import UntrustedAncestor
+    from garuda.runtime.strict_store import StorageError
+
+    for document in documents if isinstance(documents, (list, tuple)) else ():
+        try:
+            path = Path(document["path"] if isinstance(document, dict) else document.path)
+        except (KeyError, TypeError, AttributeError):
+            continue
+        try:
+            os.close(open_source_folder(path))
+        except UntrustedAncestor as exc:
+            exc.source = path
+            return exc
+        except (OSError, StorageError, ValueError):
+            continue
+    return None
+
+
+def untrusted_source_message(refusal) -> str:
+    """Why a flow refused a source below an untrusted folder: the file, the folder
+    and what to do."""
+    if refusal is None:
+        return ("a configuration file the flow was admitted with is below a folder that "
+                "other users can write to or own, so Garuda does not trust it; make that "
+                "folder writable only by you (`chmod go-w FOLDER`), then resume the flow")
+    folder = refusal.folder
+    source = getattr(refusal, "source", None)
+    what = f"the configuration file {source}" if source is not None else "a configuration file"
+    if refusal.reason == "owner":
+        return (f"{what} is below {folder}, which another user owns, so Garuda does not "
+                "trust it; keep the configuration in folders you (or root) own, then "
+                "resume the flow")
+    return (f"{what} is below {folder}, which other users can write to (group- or "
+            f"world-writable), so Garuda does not trust it; run `chmod go-w {folder}` "
+            "(or move the configuration to a private folder), then resume the flow")
+
+
 def verify_sources(documents):
     """Bounded no-follow validation, run only inside an owned read worker."""
-    from garuda.runtime.private_records import FLAGS, open_directory
+    from garuda.runtime.private_records import FLAGS
 
     if not isinstance(documents, list) or len(documents) > 256:
         raise SourceChanged("invalid source snapshot")
@@ -142,7 +225,7 @@ def verify_sources(documents):
             raise SourceChanged("invalid source size bound")
         directory = descriptor = None
         try:
-            directory = open_directory(path.parent)
+            directory = open_source_folder(path)
             descriptor = os.open(path.name, os.O_RDONLY | FLAGS, dir_fd=directory)
             info = os.fstat(descriptor)
             if not stat.S_ISREG(info.st_mode) or info.st_size > max_bytes:
