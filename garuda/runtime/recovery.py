@@ -1184,6 +1184,23 @@ def _settle_dead_flow(store, flow_session: str, meta: dict, leases, capacity,
     return [f"flow {flow_session} recorded interrupted{detail}"]
 
 
+def _wholly_exited(pid: int) -> bool:
+    """Whether ``pid`` is a zombie that runs no code; False when unsure or not present.
+
+    A killed owner stays a zombie until its parent reaps it, and keeps its start
+    identity meanwhile; it is dead (as :func:`_process_live` already says), not a
+    live instance whose runtime must be left alone (#1222). On Linux every thread
+    must have exited too: a zombie leader can still have running threads.
+    """
+    if not _is_zombie(pid):
+        return False
+    if not _use_proc():
+        return True
+    from garuda.runtime.ownership import _exited
+
+    return _exited(pid, _linux_stat)
+
+
 def _refuse_live_owner(child: dict, identify: Callable[[int], str | None]) -> None:
     """Refuse while the Garuda process that launched `child` is still alive."""
     owner = child["owner"]
@@ -1194,7 +1211,7 @@ def _refuse_live_owner(child: dict, identify: Callable[[int], str | None]) -> No
             f"cannot confirm owner process {owner['pid']} of child {child['pid']} "
             f"is gone: {exc}; refusing without operator action"
         ) from exc
-    if current is not None and current == owner["identity"]:
+    if current is not None and current == owner["identity"] and not _wholly_exited(owner["pid"]):
         raise RecoveryError(
             f"child {child['pid']} belongs to live Garuda process {owner['pid']}; "
             "refusing to reap another instance's runtime"

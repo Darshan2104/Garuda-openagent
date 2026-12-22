@@ -489,13 +489,20 @@ async def _stopped_mid_worker(ctx, monkeypatch, *, checked=False):
     preview = await _preview(ctx)
     operation_id, response = await _start(ctx, preview)
     assert response.status in {201, 202}, _body(response)
-    await asyncio.wait_for(started.wait(), 30)
-    for _ in range(3000):  # until the round's other worker returned (and its closure recorded)
-        if "r1-eu" in launcher.returned:
-            break
+    await asyncio.wait_for(started.wait(), 120)  # after the lead turn: slow on a loaded host
+    # Until the round's other worker settled: its progress record, written after its
+    # session returned and its reply was stored, is what the resume reuses. A fixed
+    # sleep after the return can be outlasted on a loaded host (#1222).
+    progress = (engine.flow_dir(ctx.store, launcher.launches[0].flow_session)
+                / "progress" / "research-1.delegate.jsonl")
+    deadline = asyncio.get_running_loop().time() + 60
+    while not (progress.exists() and any(
+            row.get("event") == "worker" and row.get("label") == "r1-eu"
+            and row.get("status") == "done"
+            for row in map(json.loads, progress.read_text().splitlines()))):
+        assert asyncio.get_running_loop().time() < deadline, "r1-eu never settled"
         await asyncio.sleep(.01)
     assert "r1-eu" in launcher.returned
-    await asyncio.sleep(.2)
     old = ctx.flow_starts
     await old.aclose()  # the dashboard stops: its running operations are cancelled
     projection = await old.status(operation_id)
@@ -531,7 +538,9 @@ async def test_stopping_the_dashboard_mid_worker_settles_and_owned_resume_contin
     response = await _call(ctx, RESUME, method="POST",
                            body={"operation_id": resume_id, "session_id": flow_id})
     assert response.status in {201, 202}, _body(response)
-    done = await _status(ctx, resume_id, {"terminal", "quarantined", "uncertain"}, timeout=30)
+    # The resume reruns a worker and the next lead turn, and a checked one its
+    # checks too: on a loaded host that outlasts 30 s (#1222).
+    done = await _status(ctx, resume_id, {"terminal", "quarantined", "uncertain"}, timeout=180)
     assert done["status"] == "terminal" and done["outcome"] == "completed", done
     meta = ctx.store.load_meta(flow_id)
     assert meta["flow_state"] == "completed"

@@ -136,9 +136,12 @@ def test_a_queued_session_runs_when_its_turn_comes_and_releases_every_slot(env):
     assert not (env.workspace / "touched").exists()
 
     queue.release(scope, "blocker")
-    done = _wait(lambda: (s := _state(session_id))["work"] == "done" and s, "the run to finish")
+    # The worker polls the queue with backoff, then starts the whole run in its own
+    # interpreter: on a loaded host that can take more than a minute (#1222).
+    done = _wait(lambda: (s := _state(session_id))["work"] == "done" and s,
+                 "the run to finish", timeout=240)
     assert done["outcome"] == "completed"
-    _wait(lambda: not _alive(worker["pid"]), "the worker to exit")
+    _wait(lambda: not _alive(worker["pid"]), "the worker to exit", timeout=120)
     assert _idle()
     assert (SessionStore().session_dir(session_id) / "worker.log").is_file()
 
