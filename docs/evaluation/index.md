@@ -1,5 +1,15 @@
 # Evaluation
 
+Measure Garuda on benchmarks, record what a run did as a trajectory, and compare configurations on the same tasks.
+
+| You want to | Go to |
+|---|---|
+| Save one run's events to a file | [Records and trajectories](#records-and-trajectories) |
+| Run a public benchmark | [Benchmarks](#benchmarks) |
+| Replay recorded failures without a model | [Offline incident evidence](#offline-incident-evidence) |
+| Compare one model against two | [Dual-model evaluation](#dual-model-evaluation) |
+| Check that an installed harness still answers | [Live harness smoke tests](#live-harness-smoke-tests) |
+
 Evaluation stays outside the core product loop. Harbor runs pin `--mode eval`
 so completion evidence is measured under the strict gate stack, and Garuda can
 export those recorded events as ATIF-v1.7 trajectories.
@@ -22,9 +32,33 @@ steps; the other calls add to `final_metrics` without a step of their own.
 
 ## Benchmarks
 
-- [Terminal-Bench](terminal-bench.md): plan → build → review results on Terminal-Bench 2.1 and terminal-bench@5
-- [SpreadsheetBench](spreadsheet-bench.md)
-- [PDF / OfficeQA](pdf-officeqa.md)
+<div class="grid cards" markdown>
+
+-   :material-console: **Terminal-Bench**
+
+    ---
+
+    Plan → build → review results on Terminal-Bench 2.1 and terminal-bench@5, and how to run it.
+
+    [:octicons-arrow-right-24: Terminal-Bench](terminal-bench.md)
+
+-   :material-table: **SpreadsheetBench**
+
+    ---
+
+    Spreadsheet tasks through the same Harbor agent.
+
+    [:octicons-arrow-right-24: SpreadsheetBench](spreadsheet-bench.md)
+
+-   :material-file-document-outline: **PDF / OfficeQA**
+
+    ---
+
+    Document reading and structured extraction.
+
+    [:octicons-arrow-right-24: PDF and OfficeQA](pdf-officeqa.md)
+
+</div>
 
 For docker-free harness experiments:
 
@@ -58,7 +92,7 @@ it makes no Docker, remote workspace, vendor adapter or live-model integration c
 | Ignored config | `garuda_yaml.load_text` refuses a misspelled role field before inference | Pass |
 | Denied reviewer command | Native tool dispatch preserves a declared denial and does not create the command's marker | Pass |
 | No-edits startup changes | `NoEditsGuard` captures before synthetic startup and detects its metadata write | Pass |
-| Partial output | Native loop executes well-formed prefix arguments despite `finish_reason=length` | Expected-fail / not yet guarded |
+| Partial output | Native harness executes well-formed prefix arguments despite `finish_reason=length` | Expected-fail / not yet guarded |
 | Stale edits | EditTool refuses an obsolete text precondition and preserves current bytes | Pass |
 | Unmatched intent | Flow recovery persists a quarantined receipt for a launch without closure | Pass |
 | Quota race | Two contenders observe waiting; the quota store admits only one dispatch claim | Pass |
@@ -121,7 +155,7 @@ This is a **deterministic fixture with scripted delays, not a latency or quality
 claim**. Scripts make two calls per child, each sleeping for the configured delay
 and reporting 120 invented tokens and zero dollars. No provider client is
 constructed; no provider calls or charges occur. The root `SpendGate` settles
-those synthetic usage reports through the normal native loop.
+those synthetic usage reports through the normal native harness.
 
 Four disjoint file rewrites and four same-file rewrites each run in fresh
 temporary repositories. N=1 integrates after each batch of one, so the next
@@ -216,3 +250,33 @@ session, or else `null`. `reported_version` is the adapter version from the
 handshake, which can differ from the discovered `version`, and is `null` when
 the adapter reports none. Both are `null` for skipped and timed-out runs, and
 no extra prompt is sent to learn them.
+
+## Next steps
+
+<div class="grid cards" markdown>
+
+-   :material-console: **Terminal-Bench**
+
+    ---
+
+    Results and the commands to run the benchmark yourself.
+
+    [:octicons-arrow-right-24: Terminal-Bench](terminal-bench.md)
+
+-   :material-scale-balance: **Dual-model routing**
+
+    ---
+
+    Paired reports, task mixes and release thresholds.
+
+    [:octicons-arrow-right-24: Dual-model routing](dual-model-routing.md)
+
+-   :material-gauge: **Usage, cost and limits**
+
+    ---
+
+    How Garuda counts tokens and cost for every run.
+
+    [:octicons-arrow-right-24: Usage and limits](../features/usage-and-limits.md)
+
+</div>

@@ -1,8 +1,9 @@
 # Sessions
 
-Every run is recorded: resume, fork, name, run in the background, and answer
-approvals. A **session** holds a run's metadata, event log, conversation
-checkpoint and approvals in `~/.agent/sessions/<id>/` (set
+Look back at any run, continue it, branch from it, or run it in the background.
+
+Every run is recorded as a **session**. It holds the run's metadata, event
+log, conversation checkpoint and approvals in `~/.agent/sessions/<id>/` (set
 `GARUDA_SESSIONS_DIR` to move the store).
 
 ## When to use it
@@ -14,11 +15,46 @@ checkpoint and approvals in `~/.agent/sessions/<id>/` (set
 
 ## Quick example
 
-```bash
-garuda run --name fix-tests -t "Fix the failing tests"
-garuda sessions
-garuda sessions show fix-tests
-garuda run --resume fix-tests -t "Also add a regression test"
+<div class="gd-steps" markdown>
+
+1.  **Name a run**
+
+    ```bash
+    garuda run --name fix-tests -t "Fix the failing tests"
+    ```
+
+2.  **Look at it**
+
+    ```bash
+    garuda sessions
+    garuda sessions show fix-tests
+    ```
+
+    The first command lists this project's recent sessions. The second
+    prints one in full.
+
+3.  **Continue it**
+
+    ```bash
+    garuda run --resume fix-tests -t "Also add a regression test"
+    ```
+
+    The agent gets the conversation back, in a new session linked to the
+    first.
+
+</div>
+
+Three ways to build on an earlier session:
+
+```mermaid
+flowchart LR
+  s["Session<br/>fix-tests"]
+  s -->|"--resume: whole conversation"| r["Linked session<br/>continues the work"]
+  s -->|"--fork: messages up to a point"| f["New session<br/>tries another approach"]
+  s -->|"@fix-tests or --with: brief only"| b["New session<br/>small context"]
+  click r "#resume-a-conversation" "Resume a conversation"
+  click f "#fork-from-an-earlier-point" "Fork from an earlier point"
+  click b "#reuse-what-another-session-did-briefs" "Briefs"
 ```
 
 ## How to use it
@@ -147,6 +183,7 @@ approvals, so an action that needs one is denied. `garuda sessions cancel`
 removes a queued session, or stops the running worker once its recorded
 process matches. Slots are limited per runtime with `capacity` in your global
 settings ([Usage and limits](../features/usage-and-limits.md)).
+`--bg` does not combine with `--resume`, `--fork` or `--trajectory`.
 
 ### Answer approvals from elsewhere
 
@@ -178,6 +215,38 @@ processes are gone. `garuda sessions show ID --json` shows the owner and what
 it holds, and `garuda runtime recover --session ID` releases it
 ([Workspaces](workspaces.md#when-a-run-dies)).
 
+## Examples
+
+### Pick up yesterday's work
+
+Use `latest` when you do not remember the name. It means this project's
+newest session.
+
+```bash
+garuda sessions
+garuda run --resume latest -t "The login test still fails on empty passwords. Fix that too" --check "python -m pytest -q"
+```
+
+### Write a release note from two finished sessions
+
+Use briefs when a new run only needs to know what earlier sessions did, not
+their whole transcripts.
+
+```bash
+garuda run --with fix-tests --with add-docs -t "Write the release note for these changes"
+```
+
+### Run a long task in the background
+
+Use `--bg` to keep your terminal. Give the run a check, then look at the
+result when it is done.
+
+```bash
+garuda run --bg --name docstrings -t "Add a one-line docstring to every function in src/calc/__init__.py" --check "python -m pytest -q"
+garuda sessions
+garuda sessions show docstrings
+```
+
 ## In a workflow
 
 Each flow step is its own session, and the flow has a session too; all of
@@ -187,19 +256,53 @@ transcript, and resumes from a brief. See [Workflows](../workflows/index.md).
 
 ## Limits and gotchas
 
-- Names, prefixes and `latest` are looked up in the current project; use a full
-  id or `--all-projects` across projects.
-- `--resume` with a changed agent definition records both digests and leaves
-  the earlier session as it was.
-- A background run cannot ask you anything; give it rules that allow what it
-  needs.
+!!! warning "A fork does not restore files"
+    `--fork` rewinds the conversation only. Files and processes are not
+    restored, and earlier check results are stale.
 
-## See also
+!!! warning "A background run cannot ask you anything"
+    Every action that needs approval is denied. Give the run rules that
+    allow what it needs.
 
-- How it works: [How sessions are recorded and resumed](../how-it-works/sessions.md).
-- [CLI reference: sessions](../reference/cli.md#garuda-sessions),
-  [approvals](../reference/cli.md#garuda-approvals-answer)
-- Tutorials: [Name a session and build on it](../use-cases/change-code.md#name-a-session-and-build-on-it),
-  [Run a task in the background](../use-cases/parallel.md#run-a-task-in-the-background),
-  [Fork an earlier conversation context](../use-cases/advanced.md#fork-an-earlier-conversation-context)
-- [Workspaces and sandboxes](workspaces.md), [Context management](context.md)
+!!! note "Other limits"
+    - Names, prefixes and `latest` are looked up in the current project; use
+      a full id or `--all-projects` across projects.
+    - `--resume` with a changed agent definition records both digests and
+      leaves the earlier session as it was.
+
+## Next steps
+
+<div class="grid cards" markdown>
+
+-   :material-cube-outline: **Workspaces and sandboxes**
+
+    ---
+
+    Give a session its own worktree, then check and merge it.
+
+    [:octicons-arrow-right-24: Workspaces and sandboxes](workspaces.md)
+
+-   :material-check-decagram: **Budgets and checks**
+
+    ---
+
+    What `verification` and `self_check` mean in a session.
+
+    [:octicons-arrow-right-24: Budgets and acceptance checks](budgets-and-checks.md)
+
+-   :material-layers-outline: **Context management**
+
+    ---
+
+    Why a brief keeps a new run's context small.
+
+    [:octicons-arrow-right-24: Context management](context.md)
+
+</div>
+
+More: How it works: [How sessions are recorded and resumed](../how-it-works/sessions.md) ·
+[CLI reference: sessions](../reference/cli.md#garuda-sessions) ·
+[approvals](../reference/cli.md#garuda-approvals-answer) ·
+Tutorials: [Name a session and build on it](../use-cases/change-code.md#name-a-session-and-build-on-it),
+[Run a task in the background](../use-cases/parallel.md#run-a-task-in-the-background),
+[Fork an earlier conversation context](../use-cases/advanced.md#fork-an-earlier-conversation-context)

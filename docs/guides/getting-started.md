@@ -1,66 +1,141 @@
 # Install and first run
 
-This is the full walkthrough for a new user: install Garuda, choose how
-models run, connect a harness or an API key, run a first task, and find and
-continue the saved session. If you only want the five-minute version, see the
-[Quickstart](../overview/quickstart.md). This page uses the **harness**: one
-agent on one task ([Harness](../harness/index.md)). When you are done here,
-[Your first flow](../workflows/first-flow.md) takes you on to **workflows**: a
-team of roles that plan, build and review ([Workflows](../workflows/index.md)).
+Install Garuda, connect a model, run a first task, and find and continue the saved session.
 
-<p class="gd-facts">Before you start: Python 3.12+, Git, macOS or Linux · and either a
-Claude Code, Codex or OpenCode login, a model provider API key, or a local
-OpenAI-compatible model server</p>
+This is the full walkthrough. For the five-minute version, see the
+[Quickstart](../overview/quickstart.md); if you are not sure which model
+source to use, see [Choose your path](../overview/choose-your-path.md).
+
+!!! info "Before you start"
+    - Python 3.12 or newer, Git, and macOS or Linux (on Windows, use WSL 2).
+    - One model source: a login for a coding agent (Claude Code, Codex and
+      [others](../workflows/subscriptions.md#what-each-harness-supports)), a
+      model provider API key, or a local OpenAI-compatible model server.
+    - For Claude Code, Codex, OpenCode and Pi: Node.js 22+ with npm.
 
 ```mermaid
 flowchart LR
-  A["1 · Install"] --> B["2 · Choose how models run"] --> C["3 · Connect"] --> D["4 · First run"] --> E["5 · Find the session"] --> F["6 · Continue it"]
+  A["1 Install"] --> B["2 Choose"] --> C["3 Connect"] --> D["4 Run"] --> E["5 Find"] --> F["6 Continue"]
+  click A "#1-install" "Install"
+  click B "#2-choose-how-models-run" "Choose how models run"
+  click C "#3-connect-a-model" "Connect a model"
+  click D "#4-run-a-first-task" "Run a first task"
+  click E "#5-find-the-saved-session" "Find the saved session"
+  click F "#6-continue-it" "Continue it"
+```
+
+## Quick example
+
+The whole install is one line, and one more to check it:
+
+```bash
+uv tool install git+https://github.com/Darshan2104/Garuda-openagent
+garuda --version
 ```
 
 ## 1. Install
 
-=== "uv tool"
+<div class="gd-steps" markdown>
+
+1.  **Get an installer**
+
+    `uv` or `pipx` installs the `garuda` command in its own environment. If
+    you have neither, install `uv`:
+
+    === "macOS"
+
+        ```bash
+        brew install uv
+        ```
+
+        Without Homebrew, use the Linux command: it works on macOS too.
+
+    === "Linux"
+
+        ```bash
+        curl -LsSf https://astral.sh/uv/install.sh | sh
+        ```
+
+    See the [uv install guide](https://docs.astral.sh/uv/getting-started/installation/)
+    for other ways.
+
+2.  **Install Garuda**
+
+    === "uv tool"
+
+        ```bash
+        uv tool install git+https://github.com/Darshan2104/Garuda-openagent
+        garuda --help
+        ```
+
+    === "pipx"
+
+        ```bash
+        pipx install git+https://github.com/Darshan2104/Garuda-openagent
+        garuda --help
+        ```
+
+    === "Checkout with pip"
+
+        ```bash
+        git clone https://github.com/Darshan2104/Garuda-openagent.git
+        cd Garuda-openagent
+        python3.12 -m venv .venv
+        source .venv/bin/activate
+        python -m pip install -e .
+        garuda --help
+        ```
+
+    === "Checkout with uv"
+
+        ```bash
+        git clone https://github.com/Darshan2104/Garuda-openagent.git
+        cd Garuda-openagent
+        uv venv --python 3.12
+        source .venv/bin/activate
+        uv pip install -e .
+        garuda --help
+        ```
+
+    If `garuda --help` lists the commands, Garuda is installed. `uv tool` and
+    `pipx` put `garuda` on your PATH in its own environment: nothing to clone
+    or activate, and `uv tool upgrade garuda-openagent` (or `pipx upgrade
+    garuda-openagent`) updates it. With a checkout, which you need to change
+    Garuda itself or to copy from `examples/`, keep the virtual environment
+    active (`source .venv/bin/activate`) in every new terminal.
+
+3.  **Check the install**
 
     ```bash
-    uv tool install git+https://github.com/Darshan2104/Garuda-openagent
-    garuda --help
+    garuda --version
+    garuda doctor
     ```
 
-=== "pipx"
+    `garuda --version` prints the version (and the Git commit, from a
+    checkout). `garuda doctor` checks your whole setup and prints a fix for
+    each thing it finds. On a fresh install it tells you that there is no
+    configuration yet, which is expected:
 
-    ```bash
-    pipx install git+https://github.com/Darshan2104/Garuda-openagent
-    garuda --help
+    ```text title="What you should see"
+    · config.missing: no garuda.yaml (/home/you/.agent/garuda.yaml)
+        fix: Create one with `garuda init`.
     ```
 
-=== "Checkout with pip"
+    If `garuda` is not found, open a new terminal so your PATH is reloaded,
+    then see [Troubleshooting](../reference/troubleshooting.md).
 
-    ```bash
-    git clone https://github.com/Darshan2104/Garuda-openagent.git
-    cd Garuda-openagent
-    python3.12 -m venv .venv
-    source .venv/bin/activate
-    python -m pip install -e .
-    garuda --help
-    ```
+</div>
 
-=== "Checkout with uv"
+??? note "What differs between macOS and Linux"
 
-    ```bash
-    git clone https://github.com/Darshan2104/Garuda-openagent.git
-    cd Garuda-openagent
-    uv venv --python 3.12
-    source .venv/bin/activate
-    uv pip install -e .
-    garuda --help
-    ```
+    Everything on this page works the same on both. A few features elsewhere
+    do not:
 
-If `garuda --help` lists the commands, Garuda is installed. `uv tool` and
-`pipx` put `garuda` on your PATH in its own environment: nothing to clone or
-activate, and `uv tool upgrade garuda-openagent` (or `pipx upgrade
-garuda-openagent`) updates it. With a checkout, which you need to change
-Garuda itself or to copy from `examples/`, keep the virtual environment active
-(`source .venv/bin/activate`) in every new terminal.
+    | Feature | macOS | Linux |
+    |---|---|---|
+    | Acceptance checks on a flow (`--check` on `garuda flow run`) | Not available: run the flow without `--check`, then run your tests yourself | Available |
+    | Starting flows from the dashboard | The dashboard gives you the command to copy | Available |
+    | The `sandbox` workspace kind | Seatbelt: limits writes and network, does not stop host file reads | Bubblewrap: commands see only the workspace and a fixed list of system folders |
 
 !!! note "Windows"
     Native Windows is not supported or tested in CI. Garuda relies on POSIX
@@ -86,12 +161,12 @@ Garuda itself or to copy from `examples/`, keep the virtual environment active
 
 Garuda does not ship a model. Each run goes to one of two kinds of runtime:
 
-| | External harness | Native loop |
+| | External harness | Native harness |
 |---|---|---|
-| What runs the agent | Claude Code, Codex or OpenCode, launched by Garuda over ACP | Garuda's own agent loop, calling a model API |
+| What runs the agent | Claude Code, Codex and [others](../workflows/subscriptions.md#what-each-harness-supports), launched by Garuda over ACP | Garuda's own agent, calling a model API |
 | What you need | Node.js 22+, the vendor CLI logged in with your own account, and (for Claude Code and Codex) its ACP adapter | A provider API key, such as `OPENROUTER_API_KEY`, or a local OpenAI-compatible model configured as an alias with `api_base` |
 | Cost | Your subscription or the vendor's own billing | Per-token API charges |
-| Works for | `garuda run` with a role or `--runtime`, flows, the dashboard's flows and role runs, the Python SDK | Everything, including `garuda chat`, the dashboard's Chat page, `garuda serve` jobs, recipes, subagents, MCP servers and `--mode eval`/`rigorous` |
+| Works for | `garuda run` with a role or `--runtime`, flows, the dashboard's flows, role runs and Chat on a logged-in harness, the Python SDK | Everything, including `garuda chat`, the dashboard's Chat page, `garuda serve` jobs, recipes, subagents, MCP servers and `--mode eval`/`rigorous` |
 
 Most people start with a harness they already pay for. You can use both: a
 flow can mix them step by step. The full split is in
@@ -99,7 +174,7 @@ flow can mix them step by step. The full split is in
 
 ## 3. Connect a model
 
-=== "Claude Code (no API key)"
+=== "Claude Code"
 
     Install [Node.js 22+](https://nodejs.org/en/download) with npm, then:
 
@@ -117,8 +192,7 @@ flow can mix them step by step. The full split is in
     Now tell Garuda which model to use. Create `~/.agent/garuda.yaml` (merge
     the `roles` entry by hand if the file already exists):
 
-    ```yaml
-    # ~/.agent/garuda.yaml
+    ```yaml title="~/.agent/garuda.yaml"
     version: 1
     defaults: {role: coder}
     roles:
@@ -134,15 +208,23 @@ flow can mix them step by step. The full split is in
     a full id. `defaults.role` makes a plain `garuda run` use this role. Every
     `garuda.yaml` key is in the [Configuration reference](../reference/configuration.md).
 
-=== "Codex or OpenCode (no API key)"
+=== "Codex"
 
-    Install and log in following
-    [Vendor setup](external-harnesses.md#vendor-setup), check it with
-    `garuda runtime inspect codex` (or `opencode`), then create
-    `~/.agent/garuda.yaml` with one role:
+    Install [Node.js 22+](https://nodejs.org/en/download) with npm, then:
 
-    ```yaml
-    # ~/.agent/garuda.yaml
+    ```bash
+    npm install -g @openai/codex
+    codex login           # sign in with ChatGPT
+    npm install -g @agentclientprotocol/codex-acp@2.9.0
+    garuda runtime inspect codex
+    ```
+
+    Then create `~/.agent/garuda.yaml` with one role. For OpenCode, install
+    and log in following [Vendor setup](external-harnesses.md#vendor-setup),
+    check it with `garuda runtime inspect opencode`, and use the commented
+    line instead:
+
+    ```yaml title="~/.agent/garuda.yaml"
     version: 1
     defaults: {role: coder}
     roles:
@@ -153,10 +235,12 @@ flow can mix them step by step. The full split is in
 
     Run `garuda config check --probe` to confirm the harness offers the model.
 
-=== "API key (native loop)"
+=== "Native harness"
 
-    The built-in default model is `openrouter/deepseek/deepseek-v4-flash-0731`,
-    so the simplest start is an [OpenRouter](https://openrouter.ai/) key:
+    Garuda's own agent calls a model API, so it needs a provider API key or a
+    local model. The built-in default model is
+    `openrouter/deepseek/deepseek-v4-flash-0731`, so the simplest start is an
+    [OpenRouter](https://openrouter.ai/) key:
 
     ```bash
     export OPENROUTER_API_KEY=sk-or-...   # placeholder: use your own key
@@ -174,8 +258,8 @@ flow can mix them step by step. The full split is in
     | Any other LiteLLM provider | `<provider>/<model-id>` | The variable that provider documents |
 
     You can also choose a model for a single run with `--model provider/model`.
-    A Claude or ChatGPT subscription login is not an API key: the native loop
-    refuses it. A model with no usable key is refused before any request
+    A Claude or ChatGPT subscription login is not an API key: the native
+    harness refuses it. A model with no usable key is refused before any request
     (`model.credential_missing`).
 
     To run on a local OpenAI-compatible server (`mlx_lm.server`, llama.cpp,
@@ -189,6 +273,12 @@ flow can mix them step by step. The full split is in
     model provider. Don't start in a directory that holds secrets you don't
     want to share with that provider.
 
+!!! tip "Let Garuda write the file"
+    `garuda init` finds the harnesses on your PATH and proposes a
+    `garuda.yaml` with `scout`, `planner`, `coder` and `reviewer` roles. It
+    shows the file and writes it only after you agree
+    ([Set up roles with garuda init](../workflows/roles.md#set-up-roles-with-garuda-init)).
+
 `garuda doctor` checks the whole setup at any time: configuration, the
 harnesses your roles use and their logins, leases and worktrees.
 
@@ -201,7 +291,7 @@ garuda starter example reconnect ~/garuda-reconnect
 cd ~/garuda-reconnect
 ```
 
-=== "On a harness"
+=== "Claude Code"
 
     ```bash
     garuda run -t "Summarize this repository in three short bullet points. Do not edit any file."
@@ -210,7 +300,7 @@ cd ~/garuda-reconnect
     You will see the role and model, the harness's tool calls, its answer and
     a closing line:
 
-    ```text
+    ```text title="What you should see"
     [garuda] role coder: claude (haiku · low)
     [lifecycle] started
     [tool] Terminal (execute, pending)
@@ -226,7 +316,19 @@ cd ~/garuda-reconnect
     `--no-edits`) needs a Docker image; see
     [Read-only external harnesses run in Docker](../workflows/roles.md#read-only-roles-run-in-docker).
 
-=== "On the native loop"
+=== "Codex"
+
+    ```bash
+    garuda run -t "Summarize this repository in three short bullet points. Do not edit any file."
+    ```
+
+    The command and the shape of the output are the same as for Claude Code:
+    a first line `[garuda] role coder: codex (…)` naming the role, harness and
+    model, the harness's tool calls, its answer, and a closing `session …:
+    completed` line. `permissions: smart` lets the harness edit files in the
+    workspace and asks you before anything else.
+
+=== "Native harness"
 
     ```bash
     garuda run --mode readonly -t "Summarize this repository and identify its main entry points"
@@ -312,13 +414,13 @@ Work down this list; each step narrows the problem:
 
     [:octicons-arrow-right-24: Examples](../workflows/examples.md)
 
--   :material-tools: **The harness, page by page**
+-   :material-tools: **The native harness, page by page**
 
     ---
 
     Models, tools, permissions, workspaces, checks and sessions for one run.
 
-    [:octicons-arrow-right-24: Harness](../harness/index.md)
+    [:octicons-arrow-right-24: The native harness](../harness/index.md)
 
 -   :material-stairs: **Tutorials**
 

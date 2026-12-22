@@ -1,10 +1,11 @@
 # Modes
 
-Read-only, plan and build modes, and what each one allows. Two settings shape
-a run's behaviour: the **run mode** (`--mode`) decides how much checking
-happens before work counts as done, and the **agent** (`--agent`) decides the
-instructions, tools and permissions. Garuda ships `build`, `plan` and
-`explore` agents for the three common jobs.
+Pick how careful a run is: read-only, plan first, build, or prove the work before it counts as done.
+
+Two settings shape a run's behaviour. The **run mode** (`--mode`) decides how
+much checking happens before work counts as done. The **agent** (`--agent`)
+decides the instructions, tools and permissions. Garuda ships `build`, `plan`
+and `explore` agents for the three common jobs.
 
 ## When to use it
 
@@ -17,11 +18,32 @@ instructions, tools and permissions. Garuda ships `build`, `plan` and
 
 ## Quick example
 
-```bash
-garuda run --mode readonly -t "Explain how errors are reported to the user"
-garuda run --agent plan -t "Plan how to add rate limiting to the public API"
-garuda run --resume latest -t "Implement the plan"
-```
+=== "Read-only"
+
+    Ask a question; Garuda's write tools are denied.
+
+    ```bash
+    garuda run --mode readonly -t "Explain how errors are reported to the user"
+    ```
+
+=== "Plan, then build"
+
+    Agree on a plan with the read-only `plan` agent, then let the default
+    `build` agent carry it out in the same conversation.
+
+    ```bash
+    garuda run --agent plan -t "Plan how to add rate limiting to the public API"
+    garuda run --resume latest -t "Implement the plan"
+    ```
+
+=== "Prove the work"
+
+    The agent must resolve acceptance criteria and show evidence before it
+    may stop.
+
+    ```bash
+    garuda run --mode eval -t "Make tests/test_parser.py pass without changing the tests"
+    ```
 
 ## How to use it
 
@@ -100,28 +122,91 @@ brief instead: `garuda run -t "Implement the plan in @rate-plan"`.
 compare the workspace before and after, use
 [`--no-edits`](workspaces.md#check-that-a-run-changed-nothing).
 
+## Examples
+
+### Find your way around a new codebase
+
+Use the `explore` agent for fast "where is…" questions. It is read-only and
+has a low turn limit, so it answers quickly and changes nothing.
+
+```bash
+garuda run --agent explore -t "Where are HTTP routes registered, and which file handles /login?"
+```
+
+### Review a plan before any code changes
+
+Use this for a change you want to approve first. Name the plan, read it,
+then build from it.
+
+```bash
+garuda run --agent plan --name health-plan -t "Plan a /health endpoint for src/api/app.py. List files and tests"
+garuda sessions show health-plan
+garuda run --resume health-plan -t "Implement the plan" --check "python -m pytest -q"
+```
+
+### Make the agent prove a bug fix
+
+Use `eval` when a wrong "done" is expensive. It costs about two extra model
+calls per completion attempt. `--check` adds your own test command on top.
+
+```bash
+garuda run --mode eval -t "Fix the date parsing bug in src/dates.py and show it is fixed" --check "python -m pytest -q"
+```
+
 ## In a workflow
 
 A native role's `permissions` sets the permission mode, and a role can name an
-agent with `agent:`. The run-mode checks (`eval`, `rigorous`) are native-loop
+agent with `agent:`. The run-mode checks (`eval`, `rigorous`) are native harness
 features: on an external runtime `garuda run --mode eval` refuses with
 `run.options_unsupported`. See [Workflows](../workflows/index.md).
 
 ## Limits and gotchas
 
-- Read-only is a guardrail, not a sandbox: see the
-  [read-only gaps](permissions.md#read-only-gaps).
-- Read-only shell commands exclude interpreters, build tools, test runners,
-  `find` and `git`. To review a diff, save it to a file first.
-- `eval` and `rigorous` cost extra model calls on every completion attempt.
-- A project's own agent cannot turn off the completion verifier, or the
-  acceptance contract in `eval` or `rigorous` (`agent.required_gate`).
+!!! warning "Read-only is a guardrail, not a sandbox"
+    See the [read-only gaps](permissions.md#read-only-gaps). To have Garuda
+    compare the workspace afterwards, add
+    [`--no-edits`](workspaces.md#check-that-a-run-changed-nothing).
 
-## See also
+!!! warning "`eval` and `rigorous` cost more"
+    Both add model calls on every completion attempt.
 
-- [CLI reference: `garuda run`](../reference/cli.md#garuda-run),
-  [Configuration reference](../reference/configuration.md)
-- Tutorials: [Explore safely](../use-cases/explore.md),
-  [Make Garuda prove the fix](../use-cases/change-code.md#make-garuda-prove-the-fix)
-- [Permissions](permissions.md), [Agent definitions](agent-definitions.md),
-  [Budgets and acceptance checks](budgets-and-checks.md)
+!!! note "Other limits"
+    - Read-only shell commands exclude interpreters, build tools, test
+      runners, `find` and `git`. To review a diff, save it to a file first.
+    - A project's own agent cannot turn off the completion verifier, or the
+      acceptance contract in `eval` or `rigorous` (`agent.required_gate`).
+
+## Next steps
+
+<div class="grid cards" markdown>
+
+-   :material-shield-check: **Permissions**
+
+    ---
+
+    What `readonly`, `smart`, `auto` and `yolo` allow.
+
+    [:octicons-arrow-right-24: Permissions](permissions.md)
+
+-   :material-robot: **Agent definitions**
+
+    ---
+
+    Change a packaged agent, or write your own.
+
+    [:octicons-arrow-right-24: Agent definitions](agent-definitions.md)
+
+-   :material-check-decagram: **Budgets and checks**
+
+    ---
+
+    Make "done" mean your own check passes.
+
+    [:octicons-arrow-right-24: Budgets and acceptance checks](budgets-and-checks.md)
+
+</div>
+
+More: [CLI reference: `garuda run`](../reference/cli.md#garuda-run) ·
+[Configuration reference](../reference/configuration.md) ·
+Tutorials: [Explore safely](../use-cases/explore.md),
+[Make Garuda prove the fix](../use-cases/change-code.md#make-garuda-prove-the-fix)

@@ -1,6 +1,28 @@
 # How Garuda drives another harness over ACP
 
-Garuda runs Claude Code, Codex and other coding agents as child processes and talks to them over the Agent Client Protocol, turning everything they say into its own event vocabulary.
+Garuda runs Claude Code, Codex and other coding agents as child processes and talks to them over the Agent Client Protocol (ACP), turning everything they say into its own event vocabulary.
+
+```mermaid
+flowchart TD
+  manifest["Runtime manifest: claude, codex and others"] --> launch["Launch the harness: minimal environment, own process group"]
+  launch --> hs["Handshake: initialize, then session/new"]
+  hs --> mode["Check the harness's permission mode"]
+  mode --> prompt["session/prompt: one per turn"]
+  prompt -- "streams session/update" --> events["Garuda events in the session trail"]
+  prompt -- "asks session/request_permission" --> ask["Approval broker answers once"]
+  events --> stop["Stop reason, usage and limits recorded"]
+  ask --> stop
+  stop --> close["Close: SIGTERM, then SIGKILL"]
+  click manifest "../../guides/external-harnesses/" "Connecting harnesses over ACP"
+  click mode "../../guides/external-harnesses/#native-and-acp-behavior-differ" "Native and ACP behavior differ"
+  click events "../../harness/sessions/#external-harness-sessions" "External harness sessions"
+  click ask "../../harness/permissions/#who-answers-ask" "Who answers ask"
+  click stop "../../guides/external-harnesses/#usage-and-limit-sources" "Usage and limit sources"
+```
+
+## In one paragraph
+
+An external harness such as Claude Code or Codex is a separate program with its own login, model and tools. Garuda starts it as a child process and speaks JSON-RPC to it over stdin and stdout. Each turn is one `session/prompt`. While the harness works, Garuda turns its stream of updates into the same kinds of event a native run records, and answers each permission request once, never with "allow always". When the turn ends, Garuda records why it stopped, what usage the harness reported, and whether it hit a usage limit. Garuda never reads the harness's credentials.
 
 **In brief**
 
@@ -100,6 +122,8 @@ It enforces ordering rules every reader depends on: `seq` never repeats, a tool 
 
 An optional silence watchdog (used by flow steps with limits) ends a turn when the harness sends nothing for a set time. A parked approval or any traffic resets the clock.
 
+An optional repeat watch (`garuda/acp/repeat_watch.py`, turned on for flow steps by `flows.protections`) reads the same updates. A harness runs its own tools, so Garuda cannot block one of its calls; it can only notice repeats. When one tool call has failed 5 times in one turn with the same input and the same outcome, the adapter ends the turn as failed with reason `repeated_failure`. The watch follows the native repeat guard's rules: waits, network calls and process probes are never counted, and the counts start again after a call that may have changed something and at the start of every turn. [How one step runs for hours](long-steps.md) covers what a flow does next.
+
 ### 5. Approvals
 
 When the harness wants to run a command or edit a file, it sends a `session/request_permission` request with a tool call and a list of options. `_on_agent_request` handles it:
@@ -121,6 +145,8 @@ The prompt result must carry a `stopReason`. The normaliser maps the ACP v1 valu
 | --- | --- | --- |
 | `end_turn`, `max_tokens`, `max_turn_requests`, `refusal` | `completed` | open for the next prompt |
 | `cancelled` | `cancelled` | closed |
+
+A `completed` turn state says only that the harness ended its turn. It does not say the work is done. The flow engine reads the raw reason: a step whose turn ended `refusal` stops with `flow.step_refused` and is never recorded as done, and with `flows.protections` a plain step cut off twice by `max_tokens` or `max_turn_requests` stops with `flow.step_cut_off` (`garuda/flows/long_step.py`, `garuda/flows/engine.py`).
 
 An unknown stop reason is a protocol error: the adapter fails and reaps the process rather than guessing. The raw reason is kept as `raw_stop_reason`. A `cancelled` stop after Garuda denied something is recorded as `permission.denied`. Transport failures close the turn as `failed`.
 
@@ -157,10 +183,42 @@ garuda run --resume latest --as claude -t "Finish the remaining TODOs"
 - **Fail closed on the unexpected.** Unknown stop reasons, malformed frames and orphaned tool updates fail the turn and reap the process instead of leaving a half-understood harness running.
 - **Typed limits.** A usage limit gets its own error type and code, so a flow can wait for the reset instead of treating it as an ordinary failure.
 
-## Read next
+## Next steps
 
-- How to use it: [External harnesses](../guides/external-harnesses.md), [Workflows](../workflows/index.md) and [Routing and handoff](../features/routing-and-handoff.md).
-- [How a tool call gets screened](permissions.md): the permission engine behind the broker.
-- [How a flow runs, step by step](flow-engine.md): how flow steps launch ACP runtimes.
-- [How quota recovery works](quota-recovery.md): what happens after `harness.limit_reached`.
-- [How the SDK maps onto the runtime](sdk.md): `runtime=` in the Python SDK.
+<div class="grid cards" markdown>
+
+-   :material-transit-connection-variant: **Next explainer: how a flow runs, step by step**
+
+    ---
+
+    How flow steps launch harnesses, and what the engine writes down.
+
+    [:octicons-arrow-right-24: Read it](flow-engine.md)
+
+-   :material-connection: **How-to: connect a harness**
+
+    ---
+
+    Install and log in to Claude Code, Codex and others, then run a task on one.
+
+    [:octicons-arrow-right-24: External harnesses](../guides/external-harnesses.md)
+
+-   :material-sitemap: **How-to: workflows**
+
+    ---
+
+    Run steps on the subscriptions you already pay for.
+
+    [:octicons-arrow-right-24: Workflows](../workflows/index.md)
+
+-   :material-timer-refresh: **How quota recovery works**
+
+    ---
+
+    What happens after a harness reports `harness.limit_reached`.
+
+    [:octicons-arrow-right-24: Read it](quota-recovery.md)
+
+</div>
+
+Also: [routing and handoff](../features/routing-and-handoff.md), [how a tool call gets screened](permissions.md) (the permission engine behind the broker), [how the SDK maps onto the runtime](sdk.md) (`runtime=` in the Python SDK).

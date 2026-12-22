@@ -2,6 +2,28 @@
 
 A flow runs its steps in order in one workspace, writes down each step attempt before it launches and after it settles, and never runs a launched attempt a second time on its own.
 
+```mermaid
+flowchart TD
+    yaml["garuda.yaml<br/>loaded and checked"] -->|valid| start["Flow session<br/>and workspace lease"]
+    start -->|first step| intent["Write intent<br/>to the journal"]
+    intent -->|then launch| step["Step session<br/>runs as its role"]
+    step -->|settles| checks["Garuda's checks<br/>and outputs"]
+    checks -->|always| receipt["Write-once receipt"]
+    receipt -->|done: next step| intent
+    receipt -->|last step done| completed["Flow completed"]
+    receipt -->|stopped| stop["Flow stopped<br/>with a code"]
+    stop -->|garuda flow resume| intent
+    click yaml "../../workflows/defining-flows/" "Defining flows"
+    click start "../../workflows/run-watch-resume/" "Run, watch and resume flows"
+    click step "../../workflows/roles/" "Roles"
+    click checks "../handoff/" "How agents hand work to each other"
+    click stop "../../workflows/recovery/" "Recovery after a stop"
+```
+
+## In one paragraph
+
+Garuda reads the flow from `garuda.yaml` and refuses a broken definition before anything runs. It then takes the workspace for the whole flow and runs the steps one at a time, each as its own session on the harness its role names. Before a step launches, Garuda writes an intent line; after it settles, Garuda checks the result itself and writes a receipt that is never changed. A step that failed stops the flow with a code, and `garuda flow resume` continues after the last finished step. A step that was launched but never settled is never run again automatically, because it may have half-edited your files.
+
 **In brief**
 
 - `garuda.yaml` is parsed and checked before anything runs: unknown keys, missing inputs and impossible reviews are refused at load time.
@@ -39,7 +61,7 @@ Parsing is strict. A step has exactly one of `role`, `parallel` or `delegate`. A
 
 ## 2. Starting the run
 
-`garuda flow run plan-build-review -t "<task>"` goes through `FlowService` in `garuda/flows/service.py`. It resolves the effective configuration, finds the flow, and refuses with `flow.missing_roles` if the flow names a role you have not defined. It also picks the isolation mode: your checkout (`shared`, the default) or a fresh Git worktree from `HEAD` (`worktree`, from `--isolation` or the flow's `isolation` key). Then it builds a `FlowRunner` and calls `run()`.
+`garuda flow run plan-build-review -t "<task>"` goes through `FlowExecutionService` in `garuda/flows/service.py`. It resolves the effective configuration, finds the flow, and refuses with `flow.missing_roles` if the flow names a role you have not defined. It also picks the isolation mode: your checkout (`shared`, the default) or a fresh Git worktree from `HEAD` (`worktree`, from `--isolation` or the flow's `isolation` key). Then it builds a `FlowRunner` and calls `run()`.
 
 `run()` does these things before the first step:
 
@@ -94,7 +116,8 @@ sequenceDiagram
 4. **Launch.** The engine asks the lease for a capability scoped to this one attempt (`lease.delegate`) and hands it to the launcher. `launch_step` in `garuda/flows/launch.py` runs a native step through the native agent loop and an external one over ACP. Either way the step is its own session with its own baseline and delta. When the attempt ends, the capability is revoked, so no step can keep the workspace.
 5. **Checks after the run.** A `no-edits` step is compared before and after with `NoEditsGuard`; any change stops the flow with `flow.no_edits_changed`, naming the changed paths. A resume refuses, launching nothing, while that recorded change is still in the workspace, and never reverts it (#1217). A step in the separated tier (#1137) ran against a throwaway copy under `flow/snapshots/<step>-<n>` instead of the workspace: the workspace is compared whatever its write policy, a change to the copy also stops it with `flow.no_edits_changed`, and the copy is deleted (`copy_check`, `copy_removed` and `readonly_tier: separated` in the receipt). The workspace version is recorded again.
 6. **Outputs.** Declared outputs are read only from the structured `<garuda-artifact>` blocks at the end of the step's final output. Each one is redacted, bounded and stored once. A missing block stops the flow with `flow.output_missing`.
-7. **Receipt.** The receipt is written with exclusive create and owner-read-only mode (`0400`), then a `receipt` line is appended to the journal.
+7. **Refusal.** For a step on an external harness, the engine reads the stop reason of the harness's last turn (`FlowRunner._refused_turn`). A turn that ended `refusal` is never the step's work, even when the reply holds every output block: the attempt is recorded `stopped` with `flow.step_refused`, its outputs are dropped, and it is never recorded `done` or retried.
+8. **Receipt.** The receipt is written with exclusive create and owner-read-only mode (`0400`), then a `receipt` line is appended to the journal.
 
 A receipt records what the attempt was, what it read and what it produced. Trimmed, it looks like this:
 
@@ -117,6 +140,8 @@ A receipt records what the attempt was, what it read and what it produced. Trimm
 ```
 
 The workspace version is a short fingerprint of the Git state (`fingerprint` in `garuda/core/acceptance.py`). A stopped attempt gets `status: stopped` and a `stop` record with its code, message and, for a failed step, its cause. The `measure` block (`garuda/flows/measure.py`) records the prompt's size by part, turns, tool calls and the harness's own usage reports; it is read from what was already saved and never fails the step.
+
+With `flows.protections: true` in the user-level `settings.yaml` (`garuda/flows/protections.py`), a `done` receipt of a step that outputs a `patch` also carries `change`: Garuda's own measure of whether the step changed the workspace since its first attempt's baseline (`changed`, `unchanged` or `unknown`, from `garuda/flows/patch_change.py`; git-ignored files are not measured). A later step that reads that `patch` is told in a `[garuda]` line when Garuda measured no change, so an empty change is never passed on as if it were work. The switch is user level only, off by default, and a flow keeps the value it started with: a resume never reads the live setting.
 
 ## 4. Parallel groups
 
@@ -142,13 +167,15 @@ In a checked CLI flow or a dashboard-started flow, an admitted delegate step wit
 
 ## 6. Retries
 
-A plain step with `retries: N` may run again after a retryable stop. Only these stops count: `flow.step_failed`, `flow.output_missing`, `flow.artifact_too_large` and `flow.artifact_malformed`. Refusals, no-edits violations, interruptions, liveness stops and quota waits are never retried. An attempt that never launched (an input error, for example) is not retried either.
+A plain step with `retries: N` may run again after a retryable stop. Only these stops count (`RETRYABLE_STOPS` in `garuda/flows/engine.py`): `flow.step_failed`, `flow.output_missing`, `flow.artifact_too_large`, `flow.artifact_malformed` and `flow.step_cut_off`. Refusals, no-edits violations, interruptions, liveness stops and quota waits are never retried. An attempt that never launched (an input error, for example) is not retried either. An attempt that stopped with `flow.infra_wait` (section 8) does not count against the budget.
 
 Attempt numbers come from the receipts on disk, so a retry gets the next free number and its own receipt. The retry's prompt ends with a note:
 
 ```text
 [garuda] An earlier attempt of this step failed. Its partial edits may already be in the workspace; inspect existing work before acting.
 ```
+
+With `flows.protections` on, the retry of a plain step (one without `long_run`) is also told why the last attempt failed (`attempt_facts` in `garuda/flows/memory.py`). The facts come from that attempt's receipt only: its stop code, the declared outputs that were missing, the recorded cause and the harness's stop reason. Text Garuda did not write (the error message, and for a step that may edit, the names of the files it changed) is fenced as data. The note is at most 1,500 characters. The first attempt after a `garuda flow resume` gets the same facts. The switch also gives a failed read-only plain step one automatic retry (`default_retries`); a step that may edit is never retried automatically.
 
 `retries` is refused for run parents and quota-recovered flows (`flow.retries_unsupported`), and for checked flows unless `approvals.owned_shapes` is on. With it on, each attempt of a checked flow is its own owned worker with its own receipt and evidence boundary, and the final evidence covers every attempt.
 
@@ -173,7 +200,14 @@ Anything that ends the flow early raises `FlowStopped`, which carries a stable c
 | `interrupted` | the process was cancelled or crashed mid-flow |
 | `quarantined` | a launched attempt has no receipt or was interrupted without proof, or cleanup or evidence could not be proved |
 
-Two kinds of stop come from the step's own limits. With `limits` set, a step that runs past `deadline_min` stops with `flow.step_deadline`, and one whose harness sends nothing for `silence_min` stops with `flow.step_silent`. While a tool call is running, `tool_silence_min` applies instead; if you set only `silence_min`, it defaults to the larger of that and 120 minutes. A Claude usage limit stops the step with `flow.quota_wait` instead of `flow.step_failed`; see [How quota recovery works](quota-recovery.md).
+Two kinds of stop come from the step's own limits. With `limits` set, a step that runs past `deadline_min` stops with `flow.step_deadline`, and one whose harness sends nothing for `silence_min` stops with `flow.step_silent`. While a tool call is running, `tool_silence_min` applies instead; if you set only `silence_min`, it defaults to the larger of that and 120 minutes. With `flows.protections` on, an external-harness step with no silence limit of its own gets 30 minutes of silence and 120 minutes while a tool call runs (`default_limits` in `garuda/flows/protections.py`); `deadline_min` is never defaulted. A Claude usage limit stops the step with `flow.quota_wait` instead of `flow.step_failed`; see [How quota recovery works](quota-recovery.md).
+
+Some stops are waits, not failures:
+
+- **Infrastructure failures** (`garuda/flows/infra_wait.py`). With `infra_wait: true` on the flow, or by default with `flows.protections` on, a step whose harness exited mid-turn, or whose error names an overload, a 5xx status or a dropped connection, stops with the resumable `flow.infra_wait` instead of `flow.step_failed`. The `garuda flow run` or `garuda flow resume` process (or the SDK) that settled the stop waits 30, 120, 300, 600 and then 900 seconds between tries, at most 3,600 seconds in all for one step, and then continues the flow as a resume does. Past that cap the stop stays `flow.infra_wait` and nothing waits; `garuda flow resume` runs the step again. A dashboard-owned flow does not wait in place.
+- **Sign-off steps** (`garuda/flows/signoff.py`, behind `approvals.signoff_steps`). A `signoff` step launches no agent. It shows the artifact of the step before it and stops the flow with the resumable `flow.signoff_wait` until a person answers with `garuda flow signoff`. An approval lets `garuda flow resume` continue; a rejection with a note runs the producing step again, up to `max_rounds` times, and otherwise stops the flow with `flow.signoff_rejected`. Its records live in `flow/signoffs/`, not in receipts or the journal.
+
+Two things run beside the engine and never change a flow's result. With a `notify` entry in the user-level `settings.yaml`, `garuda/flows/notify.py` tells a person once when a flow finishes, stops, is quarantined or waits. With `flows.keep_awake: true`, `garuda/runtime/keep_awake.py` holds a sleep inhibitor (`caffeinate` on macOS, `systemd-inhibit` on Linux) while a flow or a wait is active; it is best effort, never a guarantee.
 
 A flow run without `--check` (from the CLI or the SDK) enters a run lineage scope (`garuda/runtime/lineage_scope.py`) that mints one token for the run; `child_environment` in `garuda/acp/client.py` adds it to every ACP harness's `GARUDA_OWNER_LINEAGE`, and descendants inherit it. When Ctrl-C or SIGTERM cancels a step, every launcher's cleanup runs first, then `FlowRunner._settle_interruption` asks `garuda/flows/interruption.py` for a proof: `token_scan` in `garuda/runtime/ownership.py` looks for a live process carrying the token (`/proc` on Linux, one `ps -E` snapshot on macOS), re-scanning for up to two seconds. A clean scan gives the attempt a `stopped` receipt with `flow.interrupted` and the proof under `interruption`, so resume runs it again. Survivors, an inconclusive scan, a Docker launch or a native step give a `quarantined` receipt whose reason says what is uncertain, and the flow stops `flow.quarantined`. Nothing is signalled by the proof. A descendant that cleared its whole environment does not carry the token, and neither does work handed to another long-lived service (a process started through an already running tmux server, the Docker daemon, systemd or launchd is that service's child), so the scan cannot see either; a checked flow's Linux subreaper proves more for the first. A delegate edit attempt whose progress reached `combine: applying` is never proved (`interruption.attempt_proof`), since Garuda's own process writes the combination. A quarantined interruption receipt gets no worktree checkpoint, and `garuda sessions merge` refuses the quarantined flow. The scope is skipped for a run with scheduled quota recovery, which keeps the older rule below.
 
@@ -198,11 +232,42 @@ A flow run in its own worktree also gets a checkpoint after every attempt: a com
 - **One lease, borrowed per step.** Holding the lease for the whole flow stops another run from slipping into the workspace between steps; scoping and revoking each step's capability stops a step from holding it after it ends.
 - **Strict loading.** Mistakes in the step list (an input nothing produces, a reviewer that is not the last step) are cheaper to find before an hour of agent work than after.
 
-## Read next
+## Next steps
 
-- How-to: [Workflows](../workflows/index.md), [Defining flows](../workflows/defining-flows.md), [Recovery](../workflows/recovery.md)
-- [How agents hand work to each other](handoff.md): artifacts, inputs, fences and review packets
-- [How checked flows prove the result](checked-flows.md)
-- [How one step runs for hours](long-steps.md)
-- [How Garuda drives another harness over ACP](acp.md)
-- [How quota recovery works](quota-recovery.md)
+<div class="grid cards" markdown>
+
+-   :material-swap-horizontal: **Next explainer: handoff**
+
+    ---
+
+    How one step's work reaches the next: artifacts, inputs, fences and review packets.
+
+    [:octicons-arrow-right-24: How agents hand work to each other](handoff.md)
+
+-   :material-file-cog-outline: **Define your own flow**
+
+    ---
+
+    Steps, inputs and outputs, review rounds, retries and protections in `garuda.yaml`.
+
+    [:octicons-arrow-right-24: Defining flows](../workflows/defining-flows.md)
+
+-   :material-play-circle-outline: **Run, watch and resume**
+
+    ---
+
+    The commands that start a flow, show its receipts and continue it after a stop.
+
+    [:octicons-arrow-right-24: Run, watch and resume flows](../workflows/run-watch-resume.md)
+
+-   :material-lifebuoy: **Recover after a stop**
+
+    ---
+
+    What each stop means and what to do: interruptions, quarantine, usage limits and outages.
+
+    [:octicons-arrow-right-24: Recovery](../workflows/recovery.md)
+
+</div>
+
+Also: [Workflows](../workflows/index.md), [How checked flows prove the result](checked-flows.md), [How one step runs for hours](long-steps.md), [How Garuda drives another harness over ACP](acp.md) and [How quota recovery works](quota-recovery.md).

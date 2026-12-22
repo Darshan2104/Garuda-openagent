@@ -1,9 +1,35 @@
 # Command builder
 
+Click through five choices and copy a ready `garuda run` command.
+
 This page builds a single `garuda run` command for you, for anyone who knows
 what they want done but not yet which flags do it. Pick what you want to do and
 where it should run. The command updates as you click, and the copy button
 copies it as shown.
+
+## How to use it
+
+<div class="gd-steps" markdown>
+
+1.  **Pick what you want to do**
+
+    For example **Fix a bug**. The task text in step 5 fills in with an
+    example you can replace.
+
+2.  **Pick where commands run and which agent does the work**
+
+    **My machine** and **Garuda (native)** are the defaults. Choose
+    **Claude Code** or **Codex** to use that subscription login; choices that
+    only the native harness supports are then switched off.
+
+3.  **Add extras, write your task and copy**
+
+    Each choice adds its flags to the command and a line below it explaining
+    them. Paste the command in a terminal in your project directory.
+
+</div>
+
+## Build your command
 
 <div class="gb" data-garuda-builder data-command="garuda run" markdown>
 
@@ -100,7 +126,30 @@ The builder only produces `garuda run` commands. For everything else:
 
 ## Next steps
 
-- [How Garuda works](how-garuda-works.md): what runtimes, profiles, modes and
-  workspace kinds mean.
-- [Your first flow](../workflows/first-flow.md): go from one command to a team of roles.
-- [Tutorials](../use-cases/index.md): short recipes ordered from easy to hard.
+<div class="grid cards" markdown>
+
+-   :material-cog-outline: **How Garuda works**
+
+    ---
+
+    What runtimes, profiles, modes and workspace kinds mean.
+
+    [:octicons-arrow-right-24: Read the overview](how-garuda-works.md)
+
+-   :material-rocket-launch: **Your first flow**
+
+    ---
+
+    Go from one command to a team of roles.
+
+    [:octicons-arrow-right-24: Start](../workflows/first-flow.md)
+
+-   :material-school: **Tutorials**
+
+    ---
+
+    Short recipes ordered from easy to hard.
+
+    [:octicons-arrow-right-24: Browse](../use-cases/index.md)
+
+</div>

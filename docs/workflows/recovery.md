@@ -1,5 +1,10 @@
 # Recovery
 
+When a flow stops half-way, `garuda flow show` tells you why and `garuda flow resume` continues it without running a finished step again.
+
+<p class="gd-facts" markdown>Before you start: a flow that stopped
+([Run, watch and resume](run-watch-resume.md)) · its id, or `latest`</p>
+
 A flow can stop half-way: a step fails, you press Ctrl-C, the machine
 reboots, or a harness hits its usage limit. Garuda records an intent before
 each step and an immutable receipt after it, so it knows exactly which steps
@@ -12,10 +17,45 @@ know whether, and how, to continue it.
 
 ## Quick example
 
+Use this first, whatever stopped the flow: read the stop, then resume.
+
 ```bash
-garuda flow show latest          # "stopped at step build: flow.step_failed: ..."
+garuda flow show latest
 garuda flow resume latest
 ```
+
+```text title="What you should see"
+flow plan-build-review: stopped
+  stopped at step build: flow.step_failed: …
+```
+
+```text title="What you should see after the resume"
+[garuda] plan (attempt 1) (earlier run): done
+[garuda] build (attempt 1) (earlier run): stopped
+[garuda] build (attempt 2): done
+[garuda] review (attempt 1): done
+```
+
+## Can I resume?
+
+The stop line that `garuda flow show` prints decides what to do next.
+
+```mermaid
+flowchart TD
+  show["garuda flow show FLOW_ID"] --> q{"What does the<br/>stop line say?"}
+  q -- "a step failed, a limit,<br/>flow.interrupted" --> resume["garuda flow resume FLOW_ID"]
+  q -- "flow.quota_wait" --> wait["wait for the reset,<br/>then resume"]
+  q -- "flow.signoff_wait" --> sign["garuda flow signoff,<br/>then resume"]
+  q -- "flow.quarantined" --> fresh["inspect the workspace,<br/>start a new flow"]
+  q -- "flow.review_changes_requested" --> fresh
+  wait --> resume
+  sign --> resume
+  click wait "#usage-limits" "Usage limits"
+  click fresh "#interruptions-and-quarantine" "Interruptions and quarantine"
+  click sign "../run-watch-resume/#sign-off-between-steps" "Sign off between steps"
+```
+
+The table below has every case.
 
 ## What to do when a flow stops
 
@@ -25,6 +65,7 @@ says what happened.
 | What happened | `flow show` says | What to do |
 |---|---|---|
 | A step failed, gave no usable output, or hit its `limits` or a `long_run` pause | `flow.step_failed`, `flow.output_missing`, `flow.step_deadline`, `flow.step_silent`, `flow.step_no_progress`, `flow.step_max_turns`, `flow.step_cut_off`, `flow.step_repeated_failure`, … | `garuda flow resume FLOW_ID` |
+| The model refused the step's task | `flow.step_refused` | Garuda never continues a refusal by itself and never records the step as done: change the task or the role, then `garuda flow resume FLOW_ID` |
 | A Claude step hit its usage limit, flow without checks | `flow.quota_wait`, `paused on a usage limit until …` | After the reset, `garuda flow resume FLOW_ID`, or let [scheduled recovery](#automatic-quota-recovery) continue it |
 | A Claude step hit its usage limit, checked flow | `paused on a usage limit until …; resumes after the reset` | Nothing: the `flow run` process waits and continues ([details](#usage-limits-in-checked-flows)) |
 | A Codex step hit its usage limit | `flow.step_failed` with a usage-limit `cause:` | `garuda flow resume FLOW_ID` once your quota is back, or let scheduled recovery continue it |
@@ -169,6 +210,23 @@ A turn still in flight when it stopped is not counted.
 
 ## Usage limits
 
+What happens when a step runs out of quota depends on the harness and on
+whether the flow is checked.
+
+```mermaid
+flowchart TD
+  hit["A step hits its usage limit"] --> h{"Which harness?"}
+  h -- "Claude Code" --> qw["flow stops: flow.quota_wait<br/>(reset time recorded)"]
+  h -- "Codex" --> sf["flow stops: flow.step_failed<br/>(usage-limit cause)"]
+  qw -- "checked flow" --> self["the flow run process waits,<br/>then continues by itself"]
+  qw -- "flow without checks" --> rec{"garuda recovery enable<br/>before the flow started?"}
+  sf --> rec
+  rec -- "yes" --> auto["the hourly job resumes it<br/>after the reset"]
+  rec -- "no" --> manual["you run<br/>garuda flow resume"]
+  click self "#usage-limits-in-checked-flows" "Usage limits in checked flows"
+  click auto "#automatic-quota-recovery" "Automatic quota recovery"
+```
+
 - **Claude** reports when its limit resets. A Claude step that hits its limit
   stops the flow with `flow.quota_wait` and records the reset
   (`stop.cause.limit`), in checked and unchecked flows alike.
@@ -183,7 +241,7 @@ worker proved closed, its receipt written); then the `garuda flow run` process
 waits until two minutes after the reset and continues the flow exactly as
 `flow resume` would, under the original checks. While it waits it prints:
 
-```text
+```text title="What you should see"
 [garuda] build (attempt 1): paused on the Claude five_hour limit until 2026-11-26 15:00 UTC; this process waits and then continues the flow under its original checks. If it stops, `garuda flow resume FLOW_ID` continues it.
 ```
 
@@ -210,6 +268,10 @@ garuda recovery status
 garuda recovery cancel FLOW_ID
 ```
 
+!!! warning "Enable it before you start the flow"
+    Only flows started after `garuda recovery enable` are covered. It does not
+    adopt a flow that is already stopped; resume that one yourself.
+
 ### Keep the harness version a flow started with
 
 A global `npm` upgrade during a long pause changes the harness a resumed step
@@ -220,8 +282,7 @@ version changed since admission`). With `harnesses.managed_versions` on in
 Garuda can install harness versions side by side and keep the one each flow
 started with until that flow ends:
 
-```yaml
-# ~/.agent/settings.yaml
+```yaml title="~/.agent/settings.yaml"
 harnesses:
   managed_versions: true
 ```
@@ -255,33 +316,35 @@ garuda flow show FLOW_ID                     # harness claude: 0.110.1 at ... (m
   `PATH` reports another version than the pin, and notes `harness.unpinned`
   for a harness without a pin.
 
-Design: the pin is the store's `current` file; a flow's admission is the
-`harness_admission` record in its session plus a hold file under
-`~/.agent/harnesses/holds/`. Launch resolution reads the admission first, then
-the pin, then `PATH`. The Codex quota check on resume is unchanged; it passes
-because the recorded Codex CLI path is a versioned copy that an upgrade does
-not rewrite.
+??? note "Design"
 
-Not in this version:
+    The pin is the store's `current` file; a flow's admission is the
+    `harness_admission` record in its session plus a hold file under
+    `~/.agent/harnesses/holds/`. Launch resolution reads the admission first, then
+    the pin, then `PATH`. The Codex quota check on resume is unchanged; it passes
+    because the recorded Codex CLI path is a versioned copy that an upgrade does
+    not rewrite.
 
-- No `runtime versions`, `runtime use` or manual prune command; `install` sets
-  the pin and pruning is automatic.
-- No automatic install or upgrade.
-- Docker-confined (`no-edits`) steps are unchanged; the image owns its
-  adapter version.
-- A dashboard flow's owned fallback probe chooses its harness without the
-  admission. Plain owned steps use it.
-- `garuda run --runtime ID`, chat and handoff use the current pin but take no hold.
-- A stopped flow you never resume keeps its hold until its session is deleted.
-- Running `garuda recovery enable` again after installing a newer `codex-cli`
-  records the new copy, and paused Codex flows then refuse as before.
+??? question "Not in this version"
+
+    - No `runtime versions`, `runtime use` or manual prune command; `install` sets
+      the pin and pruning is automatic.
+    - No automatic install or upgrade.
+    - Docker-confined (`no-edits`) steps are unchanged; the image owns its
+      adapter version.
+    - A dashboard flow's owned fallback probe chooses its harness without the
+      admission. Plain owned steps use it.
+    - `garuda run --runtime ID`, chat and handoff use the current pin but take no hold.
+    - A stopped flow you never resume keeps its hold until its session is deleted.
+    - Running `garuda recovery enable` again after installing a newer `codex-cli`
+      records the new copy, and paused Codex flows then refuse as before.
 
 ## Infrastructure failures (network, provider, harness exit)
 
 Off by default. Turn it on per flow in `garuda.yaml` (or for every flow with
 `flows.protections: true`, below):
 
-```yaml
+```yaml title="garuda.yaml"
 flows:
   overnight:
     infra_wait: true
@@ -313,7 +376,7 @@ The `garuda flow run` or `garuda flow resume` process (and the SDK's
 `start`/`resume`) waits, then continues the flow exactly as `garuda flow
 resume` does, with the next attempt of the same step. While it waits it prints:
 
-```text
+```text title="What you should see"
 [garuda] build (attempt 1): infrastructure failure; this process waits 30s (wait 1) and then runs the step again. If it stops, `garuda flow resume FLOW_ID` continues it.
 ```
 
@@ -358,18 +421,18 @@ resume` does, with the next attempt of the same step. While it waits it prints:
 - `garuda flow show`, the dashboard and [notifications](run-watch-resume.md#get-told-when-a-flow-stops-or-waits)
   show the stop as a pause (kind `infra`).
 
-Not in this version:
+??? question "Not in this version"
 
-- The schedule and the cap are fixed; there is no setting for them.
-- A dashboard-started or queued (`--bg`) flow, a `garuda flow follow` round and
-  a quota recovery continuation get the resumable stop, but no process waits for
-  it; its message says so.
-- Quota recovery's scheduled job does not continue an unchecked flow whose
-  waiting process died; run `garuda flow resume`.
-- The `flows.protections` switch is the only global default; otherwise the key
-  is set per flow.
-- No failure breaker across different flows.
-- A parallel group runs again in full, also the members that succeeded.
+    - The schedule and the cap are fixed; there is no setting for them.
+    - A dashboard-started or queued (`--bg`) flow, a `garuda flow follow` round and
+      a quota recovery continuation get the resumable stop, but no process waits for
+      it; its message says so.
+    - Quota recovery's scheduled job does not continue an unchecked flow whose
+      waiting process died; run `garuda flow resume`.
+    - The `flows.protections` switch is the only global default; otherwise the key
+      is set per flow.
+    - No failure breaker across different flows.
+    - A parallel group runs again in full, also the members that succeeded.
 
 ## Dashboard-started flows
 
@@ -386,20 +449,24 @@ Native steps are recovered by the same rules: intents, receipts, quarantine
 and crash proofs do not depend on the harness. The usage-limit pause is
 Claude-only, so a native step whose provider refuses for quota stops with
 `flow.step_failed`; resume it when the provider accepts calls again. See
-[The Garuda harness](../harness/index.md).
+[The native harness](../harness/index.md).
 
 ## Limits and gotchas
 
-- A flow without checks resumes a step interrupted mid-way only when Garuda
-  proved its processes gone; a kill, a crash or a Docker step is never
-  resumed. For unattended flows, add `--check` (Linux) so interruptions are
-  resumable.
+!!! tip "Unattended flows: add checks"
+    A flow without checks resumes a step interrupted mid-way only when Garuda
+    proved its processes gone; a kill, a crash or a Docker step is never
+    resumed. For unattended flows, add `--check`
+    (<span class="gd-pill">Linux only</span>) so interruptions are resumable.
+
+!!! warning "Do not delete records by hand"
+    Do not delete lease or capacity records by hand; use
+    `garuda runtime recover --session FLOW_ID`.
+
 - Resume reads `garuda.yaml` as it is now. A checked flow refuses if the flow
   definition, the configuration sources or the workspace changed.
 - `flow rollback` changes the candidate, so a checked flow will not resume
   after it.
-- Do not delete lease or capacity records by hand; use
-  `garuda runtime recover --session FLOW_ID`.
 
 ## See also
 
@@ -410,3 +477,41 @@ Claude-only, so a native step whose provider refuses for quota stops with
 - [CLI reference](../reference/cli.md#garuda-flow-resume) and
   [`garuda runtime recover`](../reference/cli.md#garuda-runtime-recover).
 - [Troubleshooting: flow resume and recovery](../reference/troubleshooting.md#flow-resume-and-recovery).
+
+## Next steps
+
+<div class="grid cards" markdown>
+
+-   :material-play-circle-outline: **Run, watch and resume**
+
+    ---
+
+    The commands to start, follow and continue a flow.
+
+    [:octicons-arrow-right-24: Read](run-watch-resume.md)
+
+-   :material-calendar-clock: **Scheduled recovery**
+
+    ---
+
+    Continue quota-stopped flows by an hourly job.
+
+    [:octicons-arrow-right-24: Set it up](../features/scheduled-recovery.md)
+
+-   :material-check-decagram: **Checked flows**
+
+    ---
+
+    Make every interruption resumable, and verify the result.
+
+    [:octicons-arrow-right-24: Add checks](checked-flows.md)
+
+-   :material-help-circle-outline: **Troubleshooting**
+
+    ---
+
+    Every stop code with its cause and fix.
+
+    [:octicons-arrow-right-24: Look up a code](../reference/troubleshooting.md#flow-resume-and-recovery)
+
+</div>

@@ -1,10 +1,18 @@
 # MCP servers
 
-Add tools, resources and prompts from MCP servers. A
-[Model Context Protocol](https://modelcontextprotocol.io) server offers tools
-from another system: an issue tracker, documentation search, a database. The
-harness starts the servers you configure and gives their tools to the agent as
-`mcp__<server>__<tool>`.
+Give the agent tools from another system, such as an issue tracker or a documentation search, by naming an MCP server in one file.
+
+A [Model Context Protocol](https://modelcontextprotocol.io) server offers
+tools, resources and prompts from another system: an issue tracker,
+documentation search, a database. The harness starts the servers you configure
+and gives their tools to the agent as `mcp__<server>__<tool>`.
+
+## Before you start
+
+- Garuda installed, and a model the native harness can call
+  ([Before you start](index.md#before-you-start)).
+- An MCP server to connect: a command that starts one on your machine (the
+  example uses `npx`, which needs Node.js), or the URL of a remote one.
 
 ## When to use it
 
@@ -13,31 +21,61 @@ provides it.
 
 ## Quick example
 
-Create `.agent/mcp.json` in the project (or `~/.agent/mcp.json` for all
-projects):
+<div class="gd-steps" markdown>
 
-```json
-{
-  "mcpServers": {
-    "docs-files": {
-      "command": "npx",
-      "args": ["-y", "@modelcontextprotocol/server-filesystem", "./docs"]
-    },
-    "issues": {
-      "url": "https://mcp.example.com/mcp"
+1.  **Name the servers**
+
+    Create `.agent/mcp.json` in the project (or `~/.agent/mcp.json` for all
+    projects):
+
+    ```json title=".agent/mcp.json"
+    {
+      "mcpServers": {
+        "docs-files": {
+          "command": "npx",
+          "args": ["-y", "@modelcontextprotocol/server-filesystem", "./docs"]
+        },
+        "issues": {
+          "url": "https://mcp.example.com/mcp"
+        }
+      }
     }
-  }
-}
-```
+    ```
 
-Check it, trust the project's servers, then connect and list their tools:
+2.  **Check the file**
 
-```bash
-garuda mcp list --no-connect
-garuda mcp trust
-garuda mcp list
-garuda run -t "List the open issues labelled bug"
-```
+    This reads the configuration only. Nothing starts and no URL is contacted.
+
+    ```bash
+    garuda mcp list --no-connect
+    ```
+
+    ```text title="What you should see"
+    Resolved MCP config path(s):
+      .agent/mcp.json
+
+    2 server(s) configured:
+      - docs-files [stdio] npx -y @modelcontextprotocol/server-filesystem ./docs  (project server, not trusted: run `garuda mcp trust docs-files`)
+      - issues [http] https://mcp.example.com/mcp  (project server, not trusted: run `garuda mcp trust issues`)
+    ```
+
+3.  **Trust the project's servers**
+
+    A server from a project file does not start until you agree to it. Garuda
+    shows what each one would run and asks.
+
+    ```bash
+    garuda mcp trust
+    ```
+
+4.  **Connect, list the tools, and run**
+
+    ```bash
+    garuda mcp list
+    garuda run -t "List the open issues labelled bug"
+    ```
+
+</div>
 
 ## How to use it
 
@@ -51,9 +89,11 @@ garuda run -t "List the open issues labelled bug"
 | `.cursor/mcp.json` | Project; each server needs `garuda mcp trust` |
 
 Project and global servers are merged; a trusted project entry wins a name
-clash. Set `GARUDA_MCP_MERGE=0` to turn merging off. An agent definition can
-name which servers start with `tools.mcp: [docs-files]` and a config file with
-`tools.mcp_config`.
+clash. Set `GARUDA_MCP_MERGE=0`, or `mcp_merge: false` in the project's
+`.agent/settings.yaml`, to turn merging off: the first project file is then
+used alone, or the global file when the project has none. An agent definition
+can name which servers start with `tools.mcp: [docs-files]` and a config file
+with `tools.mcp_config`.
 
 ### Server entries
 
@@ -62,13 +102,13 @@ name which servers start with `tools.mcp: [docs-files]` and a config file with
 | `command`, `args`, `env` | A local server started over stdio, in the workspace root. `command` may be a list such as `["npx", "-y", "pkg"]`: the first item is the command and the rest go before `args` |
 | `url` | A remote server over HTTP (`transport: sse` for an SSE server) |
 | `headers` | HTTP headers; `auth` (or `token`, `bearer`) is shorthand for a bearer `Authorization` header, used only when no `Authorization` header is given in any letter case |
-| `required` | `true`: the run refuses unless this server is ready |
+| `required` | `true`: the run refuses unless this server is ready. A value that is not `true` or `false` counts as required, with a warning |
 | `tool_effects` | Global file only: declare a tool read-only for collection workers |
 | `context_access` | Global file only: `["resources", "prompts"]` exposes the server's resources and prompts |
 
-`${VAR}` in `command`, `args`, `env` and `url` is replaced from the
-environment, so keep tokens out of the file. An undefined variable becomes an
-empty string, with a warning.
+`${VAR}` in `command`, `args`, `env`, `url`, `headers` and the `auth`
+shorthand is replaced from the environment, so keep tokens out of the file. An
+undefined variable becomes an empty string, with a warning.
 
 ### Trust a project's servers
 
@@ -78,6 +118,13 @@ contacted, until you trust it:
 ```bash
 garuda mcp trust
 garuda mcp trust issues --yes
+```
+
+```text title="What you should see"
+issues  (from .agent/mcp.json)
+  This would connect to https://mcp.example.com/mcp
+  Binds the configuration and identified repository launch files.
+  trusted
 ```
 
 `garuda mcp trust` shows what each server would run and records your answer
@@ -98,7 +145,7 @@ imported. Until trusted, runs skip the server with
   An optional server (the default) that fails is skipped and shown as
   `failed` with its reason:
 
-```text
+```text title="What you should see"
 Server status:
   - docs-files [optional] ready (14 tool(s))
   - issues [required] failed: ConnectError: ... (0 tool(s))
@@ -147,7 +194,7 @@ goes into the text.
 Resource and prompt access is off by default. Turn it on for one server in the
 **global** `~/.agent/mcp.json`:
 
-```json
+```json title="~/.agent/mcp.json"
 {
   "mcpServers": {
     "docs": {
@@ -164,6 +211,63 @@ untrusted data and never enter the system prompt. Listings cover the first 40
 entries; resource templates, further pages and subscriptions are not
 supported. A project entry cannot grant this access.
 
+## Examples
+
+### An issue tracker that must be there
+
+Use this when a task is pointless without one server, so a failed connection
+should stop the run at once instead of letting the agent work without it. The
+token comes from the environment, not from the file.
+
+```json title="~/.agent/mcp.json"
+{
+  "mcpServers": {
+    "issues": {
+      "url": "https://mcp.example.com/mcp",
+      "auth": "${ISSUES_MCP_TOKEN}",
+      "required": true
+    }
+  }
+}
+```
+
+```bash
+export ISSUES_MCP_TOKEN=...   # placeholder: use your own token
+garuda mcp list
+garuda run -t "List the open issues labelled bug and group them by component"
+```
+
+Replace the URL with your server's address. The file is your global one, so no
+`garuda mcp trust` step is needed.
+
+### Run in a repository you do not trust, with no MCP servers
+
+Use this when you cloned someone else's repository and nothing from its
+`.agent/mcp.json` or `.cursor/mcp.json` should start. An explicit
+`--mcp-config` replaces discovery, and an empty file means no servers.
+
+```bash
+echo '{}' > ~/empty-mcp.json
+garuda run --mode readonly --mcp-config ~/empty-mcp.json -t "Explain how this project is organized"
+```
+
+### Let one agent use only one server
+
+Use this when you have several servers configured and an agent should start
+just the one it needs.
+
+```yaml title=".agent/agents/docs-helper.yaml"
+version: 1
+extends: garuda/build
+tools:
+  mcp: [docs-files]
+```
+
+```bash
+garuda agent check docs-helper
+garuda run --agent docs-helper -t "Find the page that documents the retry settings"
+```
+
 ## In a workflow
 
 MCP servers configured here belong to the native harness. An external harness
@@ -173,21 +277,53 @@ it; `--mcp-config` is refused on an external runtime. See
 
 ## Limits and gotchas
 
-- MCP servers run on the host, even with a Docker workspace.
-- MCP tools are not held to read-only: a write-capable MCP tool still runs in
-  `--mode readonly`. For an untrusted repository, or when nothing may change,
-  pass an empty config: `echo '{}' > ~/empty-mcp.json`, then
-  `--mcp-config ~/empty-mcp.json`.
-- Trust selects a configuration; it does not prove what the server does.
-- Collection workers treat MCP tools as effect-unknown and cannot use them,
-  unless your global file declares one with `"tool_effects": {"tool": "read_only"}`.
+!!! warning "MCP servers run on the host"
+    MCP servers run on the host, even with a Docker workspace. Trust selects a
+    configuration; it does not prove what the server does.
 
-## See also
+!!! warning "Read-only mode does not hold MCP tools to read-only"
+    A write-capable MCP tool still runs in `--mode readonly`. For an untrusted
+    repository, or when nothing may change, pass an empty config:
+    `echo '{}' > ~/empty-mcp.json`, then `--mcp-config ~/empty-mcp.json`.
 
-- How it works: [How tools, skills and MCP servers are loaded](../how-it-works/tools-skills-mcp.md).
-- [CLI reference: `garuda mcp list`](../reference/cli.md#garuda-mcp-list),
-  [`garuda mcp trust`](../reference/cli.md#garuda-mcp-trust)
-- Tutorials: [Connect MCP tools](../use-cases/customize.md#connect-mcp-tools),
-  [Read MCP resources and prompts](../use-cases/customize.md#read-mcp-resources-and-prompts)
-- [Built-in tools](tools.md), [Permissions](permissions.md),
-  [Configuration reference](../reference/configuration.md)
+!!! note "Collection workers cannot use MCP tools by default"
+    Collection workers treat MCP tools as effect-unknown and cannot use them,
+    unless your global file declares one with
+    `"tool_effects": {"tool": "read_only"}`.
+
+## Next steps
+
+<div class="grid cards" markdown>
+
+-   :material-tools: **Built-in tools**
+
+    ---
+
+    See what the agent can already do before you add a server.
+
+    [:octicons-arrow-right-24: Built-in tools](tools.md)
+
+-   :material-shield-check: **Permissions**
+
+    ---
+
+    Allow, ask about or deny an MCP tool by name.
+
+    [:octicons-arrow-right-24: Permissions](permissions.md)
+
+-   :material-language-python: **Custom Python tools**
+
+    ---
+
+    Write a small tool yourself when no server does the job.
+
+    [:octicons-arrow-right-24: Custom Python tools](python-tools.md)
+
+</div>
+
+More: How it works: [How tools, skills and MCP servers are loaded](../how-it-works/tools-skills-mcp.md) ·
+[CLI reference: `garuda mcp list`](../reference/cli.md#garuda-mcp-list) ·
+[`garuda mcp trust`](../reference/cli.md#garuda-mcp-trust) ·
+Tutorials: [Connect MCP tools](../use-cases/customize.md#connect-mcp-tools),
+[Read MCP resources and prompts](../use-cases/customize.md#read-mcp-resources-and-prompts) ·
+[Configuration reference](../reference/configuration.md)

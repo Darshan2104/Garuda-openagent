@@ -1,9 +1,11 @@
 # Budgets and acceptance checks
 
-Cap time, turns and spend, and require your own checks to pass. Budgets stop a
-run that goes on too long or costs too much. Acceptance checks are commands
-you choose (your test suite, a linter) that Garuda runs after the session; their
-result, not the agent's word, decides whether the work is **verified**.
+Cap a run's time, turns and spend, and make "done" mean your own check passes.
+
+Budgets stop a run that goes on too long or costs too much. Acceptance checks
+are commands you choose (your test suite, a linter) that Garuda runs after the
+session; their result, not the agent's word, decides whether the work is
+**verified**.
 
 ## When to use it
 
@@ -18,9 +20,12 @@ garuda run --deadline-sec 900 --max-turns 30 --max-run-cost-usd 2 \
   -t "Fix the flaky test in tests/test_cache.py" --check "python -m pytest -q"
 ```
 
-```text
+```text title="What you should see"
 [garuda] verification: passed (user-request)
 ```
+
+The run stops after 15 minutes, 30 turns or 2 dollars of reported spend,
+whichever comes first. Then Garuda runs your check and records the result.
 
 ## How to use it
 
@@ -68,7 +73,7 @@ garuda sessions show latest
 garuda sessions show latest --json
 ```
 
-```text
+```text title="What you should see"
 Spend: native_run_tree; caps: tokens=400000, USD=2; settled tokens: 1200; reserved tokens: 0; cost: unknown; known settled USD (lower bound): 0.03
 ```
 
@@ -96,7 +101,7 @@ launch, nothing is blocked; when that ends, every recorded call runs once
 more. Responses that call no tool are counted too: after 5 in a row the run
 winds down with reason `no_tool_calls`.
 
-```yaml
+```yaml title="In an agent definition"
 limits:
   repeat_failure_steer_after: 3   # 0 turns a step off
   repeat_failure_block_after: 4
@@ -149,7 +154,7 @@ names the file and asks the agent to write it, or to correct the summary. Any
 of these counts as written:
 
 - the file exists in the workspace when the completion is checked;
-- a successful `write_file`, `edit`, `multi_edit` or `notebook_edit` on that path;
+- a successful `write_file`, `edit` or `multi_edit` on that path;
 - the session's workspace changes listing it;
 - a `bash` command whose text names it, such as `echo … > x-summary.md`.
 
@@ -165,6 +170,38 @@ a false claim to have updated a file that already exists is not caught.
 For stricter completion checking, use
 [`--mode eval` or `rigorous`](modes.md#run-modes).
 
+## Examples
+
+### A fifteen-minute fix that must pass the tests
+
+Use this for a small, well-defined fix. The deadline keeps it short, and the
+check decides whether it worked.
+
+```bash
+garuda run --name fix-cache --deadline-sec 900 \
+  -t "Fix the flaky test in tests/test_cache.py" --check "python -m pytest -q tests/test_cache.py"
+garuda sessions show fix-cache
+```
+
+### Two checks: tests and lint
+
+Use more than one `--check` when "done" has several parts. Repeat the flag;
+Garuda runs each command and records a receipt for each.
+
+```bash
+garuda run -t "Add a /health endpoint to src/api/app.py and a test for it" \
+  --check "python -m pytest -q" --check "ruff check src"
+```
+
+### Cap a model whose price Garuda does not know
+
+Use a token cap for a local or unpriced model. A dollar cap alone stops
+after the first call there, because no cost is reported.
+
+```bash
+garuda run --max-run-tokens 400000 -t "Refactor the cache module"
+```
+
 ## In a workflow
 
 Flow steps are bounded in `garuda.yaml` with step `limits` (`deadline_min`,
@@ -176,19 +213,49 @@ runs out (`run.deadline_exceeded`), while `--max-turns`, `--max-run-tokens` and
 
 ## Limits and gotchas
 
-- Exit code `0` means the completion was accepted, not that checks passed;
-  read `verification` in `garuda sessions show`.
-- A dollar cap with an unpriced model stops after the first call. Add a token
-  cap.
-- Token counts before a call are estimates; actual usage can exceed a
-  reservation.
+!!! warning "A cost cap is a stop, not a prepaid maximum"
+    - A call in flight can overshoot `--max-run-cost-usd`.
+    - A dollar cap with an unpriced model stops after the first call. Add a
+      token cap.
+    - Token counts before a call are estimates; actual usage can exceed a
+      reservation.
 
-## See also
+!!! note "Exit code 0 is not verification"
+    Exit code `0` means the completion was accepted, not that checks passed;
+    read `verification` in `garuda sessions show`.
 
-- [CLI reference: `garuda run`](../reference/cli.md#garuda-run),
-  [Configuration reference](../reference/configuration.md#checks)
-- Tutorials: [Cap time, turns, and cost](../use-cases/change-code.md#cap-time-turns-and-cost),
-  [Verify the result with your own check](../use-cases/change-code.md#verify-the-result-with-your-own-check),
-  [Stop a run repeating the same failing call](../use-cases/change-code.md#stop-a-run-repeating-the-same-failing-call)
-- [Modes](modes.md), [Sessions](sessions.md),
-  [Usage, cost and limits](../features/usage-and-limits.md#spend-caps-on-a-native-run)
+## Next steps
+
+<div class="grid cards" markdown>
+
+-   :material-tune: **Modes**
+
+    ---
+
+    Stricter completion checks with `--mode eval` or `rigorous`.
+
+    [:octicons-arrow-right-24: Modes](modes.md)
+
+-   :material-history: **Sessions**
+
+    ---
+
+    Read a run's verification, spend and outcome.
+
+    [:octicons-arrow-right-24: Sessions](sessions.md)
+
+-   :material-chart-line: **Usage, cost and limits**
+
+    ---
+
+    Spend caps and runtime capacity across runs.
+
+    [:octicons-arrow-right-24: Usage, cost and limits](../features/usage-and-limits.md#spend-caps-on-a-native-run)
+
+</div>
+
+More: [CLI reference: `garuda run`](../reference/cli.md#garuda-run) ·
+[Configuration reference](../reference/configuration.md#checks) ·
+Tutorials: [Cap time, turns, and cost](../use-cases/change-code.md#cap-time-turns-and-cost),
+[Verify the result with your own check](../use-cases/change-code.md#verify-the-result-with-your-own-check),
+[Stop a run repeating the same failing call](../use-cases/change-code.md#stop-a-run-repeating-the-same-failing-call)

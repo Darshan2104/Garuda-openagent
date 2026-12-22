@@ -1,5 +1,7 @@
 # HTTP service and ACP server
 
+Let another program or an editor use Garuda's native agent, over HTTP or over the Agent Client Protocol.
+
 Garuda can serve its native harness to other programs in two ways:
 
 - `garuda serve` is a JSON-RPC 2.0 service over HTTP. A client submits a task,
@@ -8,7 +10,7 @@ Garuda can serve its native harness to other programs in two ways:
   Client Protocol (ACP) session over stdio, so an ACP-capable editor can use
   Garuda's native agent.
 
-Both run Garuda's native loop and need a provider API key. Neither runs flows
+Both run Garuda's native harness and need a provider API key. Neither runs flows
 or external harnesses. (Garuda is also an ACP *client*: that is how it drives
 Claude Code and Codex. See [Connecting harnesses over ACP](../guides/external-harnesses.md).)
 
@@ -18,6 +20,13 @@ Claude Code and Codex. See [Connecting harnesses over ACP](../guides/external-ha
   native tasks: use `garuda serve`.
 - An editor that speaks ACP should use Garuda as its agent: use the ACP server.
 - From Python, the [SDK](../sdk/index.md) is simpler than either.
+
+## Before you start
+
+- A provider API key: both servers run the native harness.
+- For `garuda serve`: a long random bearer token for anything other than a
+  quick local try.
+- For the ACP server: an editor that can start an ACP agent command.
 
 ## Quick example: HTTP
 
@@ -33,9 +42,11 @@ curl -s http://127.0.0.1:8765/ -H "Authorization: Bearer $GARUDA_SERVE_TOKEN" \
   -d '{"jsonrpc":"2.0","id":1,"method":"submit","params":{"task":"Summarize this repository","mode":"readonly"}}'
 ```
 
-```json
+```json title="What you should see"
 {"jsonrpc": "2.0", "id": 1, "result": {"job_id": "…", "state": "queued", "session_id": "…"}}
 ```
+
+Poll the job, then read its result, with the `job_id` you got back:
 
 ```bash
 curl -s http://127.0.0.1:8765/ -H "Authorization: Bearer $GARUDA_SERVE_TOKEN" \
@@ -43,6 +54,22 @@ curl -s http://127.0.0.1:8765/ -H "Authorization: Bearer $GARUDA_SERVE_TOKEN" \
 curl -s http://127.0.0.1:8765/ -H "Authorization: Bearer $GARUDA_SERVE_TOKEN" \
   -d '{"jsonrpc":"2.0","id":3,"method":"result","params":{"job_id":"JOB_ID"}}'
 ```
+
+`result` answers `ready: false` until the job is done, then carries
+`final_message`.
+
+## Example: follow a job's events from a script
+
+Use this when a service submits a task and shows progress while it runs. Ask
+for `events` with the `cursor` from the previous reply, starting at `0`:
+
+```bash
+curl -s http://127.0.0.1:8765/ -H "Authorization: Bearer $GARUDA_SERVE_TOKEN" \
+  -d '{"jsonrpc":"2.0","id":4,"method":"events","params":{"job_id":"JOB_ID","cursor":0}}'
+```
+
+The reply has the new `events`, the next `cursor`, the job's `state` and
+`done`. Stop polling when `done` is `true`, then call `result`.
 
 ## `garuda serve` options
 
@@ -97,7 +124,17 @@ the same codes `garuda run` uses in `error.data.code`: `task.missing`,
 definition), `agent.not_allowed` and `serve.launch_override_refused`. An
 unknown method is `-32601`.
 
+Parameters are checked for type as well. An `events` `cursor` that is negative
+or not an integer is refused with `-32602` (`params.cursor must be an integer
+>= 0`), so a poll never re-delivers events.
+
 ## Safety
+
+!!! warning "An authenticated caller can run commands on this machine"
+    Anyone with the bearer token can submit tasks that edit files and run
+    commands in the workspace. Keep the default loopback address unless you
+    need otherwise, and narrow what a request may ask for with `--allow-agent`
+    and `--permission-ceiling`.
 
 - Requests with a browser `Origin` header and requests without the bearer
   token get HTTP 401, checked before the body is read.
@@ -152,17 +189,53 @@ server with exit code 2.
 
 ## Limits and gotchas
 
-- Both servers run only the native loop. To serve flows, call the CLI (see
-  [CI and scripts](ci-and-scripts.md)) or start them from the
-  [web dashboard](../guides/web-dashboard.md).
+!!! note "Native harness only"
+    Both servers run only the native harness. To serve flows, call the CLI (see
+    [CI and scripts](ci-and-scripts.md)) or start them from the
+    [web dashboard](../guides/web-dashboard.md).
+
 - `garuda serve` is not the dashboard. The dashboard has its own HTTP API; see
   [Web dashboard: HTTP API](../guides/web-dashboard.md#http-api).
 - Neither server confines the agent. Choose `--workspace-kind docker` for
   untrusted work.
 
-## See also
+## Next steps
 
-- [Run and chat](../harness/run-and-chat.md) and [Permissions](../harness/permissions.md).
-- [CLI reference: `garuda serve`](../reference/cli.md#garuda-serve).
-- [Tutorial: call Garuda over HTTP](../use-cases/automate.md#call-garuda-over-http) and
-  [use Garuda from an ACP editor](../use-cases/advanced.md#use-garuda-from-an-acp-editor).
+<div class="grid cards" markdown>
+
+-   :material-school: **Tutorial: call Garuda over HTTP**
+
+    ---
+
+    Start the service, submit a job and read its result.
+
+    [:octicons-arrow-right-24: Follow the tutorial](../use-cases/automate.md#call-garuda-over-http)
+
+-   :material-application-edit-outline: **Tutorial: use Garuda from an ACP editor**
+
+    ---
+
+    Point an editor's agent command at the ACP server.
+
+    [:octicons-arrow-right-24: Follow the tutorial](../use-cases/advanced.md#use-garuda-from-an-acp-editor)
+
+-   :material-shield-lock-outline: **Permissions**
+
+    ---
+
+    What the permission modes a request may ask for allow and deny.
+
+    [:octicons-arrow-right-24: Permissions](../harness/permissions.md)
+
+-   :material-language-python: **Python SDK**
+
+    ---
+
+    The simpler way in when your program is written in Python.
+
+    [:octicons-arrow-right-24: SDK](../sdk/index.md)
+
+</div>
+
+More: [Run and chat](../harness/run-and-chat.md) and the
+[`garuda serve` flags](../reference/cli.md#garuda-serve).

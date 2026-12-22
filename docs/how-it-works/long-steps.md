@@ -4,6 +4,35 @@ A step with `long_run` keeps one external harness working over many turns and
 fresh sessions, while Garuda decides after every turn whether to continue,
 start over with a brief, or pause.
 
+```mermaid
+flowchart TD
+    T["A turn ends"] --> R{"Did the model refuse?"}
+    R -->|yes| S1["Stop: flow.step_refused"]
+    R -->|no| O{"All declared outputs present?"}
+    O -->|yes| F["Finish the step"]
+    O -->|no| L{"Budget or no-progress limit hit?"}
+    L -->|yes| P["Pause with a resumable stop"]
+    L -->|no| X{"Session too long, too full or closed?"}
+    X -->|yes| RO["Rotate: fresh session and a brief"]
+    X -->|no| N["Next turn in the same session"]
+    N --> T
+    RO --> T
+    click P "../../workflows/recovery/" "Recovery after a stop"
+    click RO "#step-3-rotating-to-a-fresh-session" "Rotating to a fresh session"
+    click L "../../workflows/long-running-steps/" "Long-running steps: limits"
+    click F "../handoff/" "How agents hand work to each other"
+```
+
+## In one paragraph
+
+A normal flow step sends one prompt and waits for one answer. A step with
+`long_run` keeps going: after every turn Garuda measures what changed in the
+workspace and decides whether to send another turn, start a fresh harness
+session with a short brief of the work so far, or pause the step. The agent's
+own claims never count as progress; only changed files and finished outputs
+do. Time, turn and silence limits bound the step, and every pause can be
+continued with `garuda flow resume`.
+
 **In brief**
 
 - A normal flow step sends one prompt. A `long_run` step adds a hook that runs
@@ -97,20 +126,7 @@ one prompt.
 The flow's policy for the hook is `StepTurns` in `garuda/flows/long_step.py`.
 Before deciding, it measures the workspace: the paths changed since the
 step's first-attempt baseline, and a SHA-256 over the HEAD commit plus each
-changed path's fingerprint. Then it decides:
-
-```mermaid
-flowchart TD
-    T[Turn ends] --> R{Refusal?}
-    R -- yes --> S1[Stop: flow.step_refused]
-    R -- no --> O{All declared outputs present?}
-    O -- yes --> F[Finish]
-    O -- no --> L{Budget or no-progress limit hit?}
-    L -- yes --> P[Pause with a resumable stop]
-    L -- no --> X{Session too long, too full or closed?}
-    X -- yes --> RO[Rotate: fresh session and brief]
-    X -- no --> N[Next turn in the same session]
-```
+changed path's fingerprint. Then it decides, in the order the diagram at the top of this page shows.
 
 In more detail, in the order the code checks:
 
@@ -129,8 +145,12 @@ In more detail, in the order the code checks:
    `flow.step_no_progress`. Reaching `max_hours` pauses it with
    `flow.step_deadline`; reaching `max_turns` with `flow.step_max_turns`.
    With `flows.protections`, a turn the repeat watch ended (one tool call
-   failing the same way five times) gets one fresh session and a note; a second
-   one pauses the step with `flow.step_repeated_failure`.
+   failing the same way five times in one turn, `garuda/acp/repeat_watch.py`)
+   gets one fresh session and a note; a second one pauses the step with
+   `flow.step_repeated_failure`. Garuda cannot block a harness's own tool
+   call, so this is detection after the fact. The watch covers every ACP role
+   step in a flow, plain steps included; a `repeat_watch` key on the step or
+   the flow turns it off (`false`) or on without the switch (`true`).
 6. **Rotation.** The session is rotated when it reached `session_turns` or
    `session_hours`, when the harness reports its context at least 80% full,
    or when the harness closed the session.
@@ -153,6 +173,13 @@ is restarted from its opening tag). The policy covers plain ACP steps in a flow
 reviewer; parallel group members and `delegate` leads and workers do not get it. A second cut-off, or a
 closed session, stops the step with `flow.step_cut_off` (retried by `retries`,
 resumable). Garuda's stop-reason mapping is unchanged; this is flow policy only.
+
+A refusal is checked for plain steps too, with or without the switch. When the
+last turn of a plain external-harness step ended `refusal`, the engine records
+the attempt `stopped` with `flow.step_refused` and drops its outputs, even if
+the reply held every output block (`FlowRunner._refused_turn` in
+`garuda/flows/engine.py`). A refused turn is never recorded as done and never
+retried; `garuda flow resume` runs the step again.
 
 ## Step 3: rotating to a fresh session
 
@@ -181,6 +208,12 @@ Garuda waits 5, 30 and then 120 seconds before each new session and gives up
 after three transient errors in one attempt. A usage limit is never retried
 here; it stops the step so quota recovery can handle it (see
 [how quota recovery works](quota-recovery.md)).
+
+Steps without `long_run` use the same rule for what counts as transient, one
+level up: with `infra_wait: true` on the flow (or `flows.protections` on), the
+step stops with the resumable `flow.infra_wait` and the process that ran the
+flow waits and runs the step again. See
+[How a flow runs, step by step](flow-engine.md#8-stops).
 
 An owned step whose read-only harness runs inside a Docker container cannot
 rotate. There the loop still continues and pauses, but never starts a new
@@ -229,6 +262,11 @@ A step's `limits` (in minutes) are enforced inside the ACP adapter
 - `tool_silence_min`: the silence limit while a tool call is in flight. If
   only `silence_min` is set, it defaults to the larger of `silence_min` and
   120 minutes.
+
+With `flows.protections: true`, an ACP step in a flow that sets no silence
+limit at all gets `silence_min: 30` and `tool_silence_min: 120`
+(`default_limits` in `garuda/flows/protections.py`). An explicit limit on the
+flow or the step always wins, and `deadline_min` is never defaulted.
 
 While an approval is parked waiting for a person, silence is not counted.
 When the watchdog fires, the turn is cancelled, the agent stopped, and the
@@ -292,11 +330,34 @@ index stay as they were. You bring the result into your branch with
   away from your working copy, and checkpoints on private refs give restore
   points without moving any branch.
 
-## Read next
+## Next steps
 
-- [Long-running steps (how-to)](../workflows/long-running-steps.md)
-- [Recovery (how-to)](../workflows/recovery.md)
-- [How a flow runs, step by step](flow-engine.md)
-- [How agents hand work to each other](handoff.md)
-- [How quota recovery works](quota-recovery.md)
-- [How workspaces isolate commands](workspaces.md)
+<div class="grid cards" markdown>
+
+-   :material-battery-clock-outline: **Next explainer: quota recovery**
+
+    ---
+
+    What happens when a step hits the account's usage limit, and how the flow continues after the reset.
+
+    [:octicons-arrow-right-24: How quota recovery works](quota-recovery.md)
+
+-   :material-timer-cog-outline: **Set up a long step**
+
+    ---
+
+    Step limits, the `long_run` keys, rotation, cut-off turns, live status and worktree checkpoints.
+
+    [:octicons-arrow-right-24: Long-running steps](../workflows/long-running-steps.md)
+
+-   :material-lifebuoy: **Recover after a pause**
+
+    ---
+
+    What each stop code means and how to continue a paused or interrupted step.
+
+    [:octicons-arrow-right-24: Recovery](../workflows/recovery.md)
+
+</div>
+
+Also: [How a flow runs, step by step](flow-engine.md), [How agents hand work to each other](handoff.md) and [How workspaces isolate commands](workspaces.md).

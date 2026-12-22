@@ -1,11 +1,57 @@
 # CLI reference
 
-Every public command, its flags, defaults and exit behaviour, with an example
-for each. `--help` on any command (for example `garuda flow run --help`) prints
-the same flags for your installed version. Task-shaped recipes are in the
+Every public `garuda` command with its flags, defaults, exit codes and one real example.
+
+`--help` on any command (for example `garuda flow run --help`) prints the same
+flags for your installed version. Task-shaped recipes are in the
 [Cheat sheet](cheat-sheet.md); error codes are explained in
 [Troubleshooting](troubleshooting.md#error-and-stop-codes); `garuda.yaml` keys
 are in the [Configuration reference](configuration.md).
+
+## Commands at a glance
+
+| Group | Commands | Use it to |
+|---|---|---|
+| [Run tasks](#run-tasks) | [`run`](#garuda-run), [`chat`](#garuda-chat), [`recipe run`](#garuda-recipe-run) | Run one agent: headless, interactive, or a multi-step recipe |
+| [Starters](#starters) | [`starter list`](#garuda-starter-list), [`show`](#garuda-starter-show), [`run`](#garuda-starter-run), [`result`](#garuda-starter-result), [`example`](#garuda-starter-example) | Preview and start a packaged journey without writing a flow |
+| [Sessions](#sessions) | [`sessions`](#garuda-sessions), [`show`](#garuda-sessions-show), [`cancel`](#garuda-sessions-cancel), [`merge`](#garuda-sessions-merge), [`remove-worktree`](#garuda-sessions-remove-worktree), [`fork-preview`](#garuda-sessions-fork-preview), [`cleanup-workers`](#garuda-sessions-cleanup-workers), [`discard-worker`](#garuda-sessions-discard-worker) | List, inspect, stop and merge recorded runs |
+| [Approvals](#garuda-approvals-list) | [`approvals list`](#garuda-approvals-list), [`answer`](#garuda-approvals-answer) | Answer a permission request a background run parked |
+| [Flows](#flows) | [`flow list`](#garuda-flow-list), [`run`](#garuda-flow-run), [`show`](#garuda-flow-show), [`export`](#garuda-flow-export), [`resume`](#garuda-flow-resume), [`signoff`](#garuda-flow-signoff), [`rollback`](#garuda-flow-rollback), [`publish`](#garuda-flow-publish), [`follow`](#garuda-flow-follow), [`notify test`](#garuda-notify-test) | Run a workflow of several roles, watch it, resume it, publish it |
+| [Quota recovery](#quota-recovery) | [`recovery enable`](#garuda-recovery-enable), [`disable`](#garuda-recovery-disable), [`status`](#garuda-recovery-status), [`tick`](#garuda-recovery-tick), [`cancel`](#garuda-recovery-cancel) | Continue a flow after a usage limit resets |
+| [Configuration and setup](#configuration-and-setup) | [`init`](#garuda-init), [`doctor`](#garuda-doctor), [`config show`](#garuda-config-show), [`check`](#garuda-config-check), [`trust`](#garuda-config-trust), [`migrate`](#garuda-config-migrate), [`mcp list`](#garuda-mcp-list), [`mcp trust`](#garuda-mcp-trust), [`lsp list`](#garuda-lsp-list) | Create, check and trust your configuration |
+| [Agents and memory](#agents-and-memory) | [`agent list`](#garuda-agent-list), [`show`](#garuda-agent-show), [`prompt`](#garuda-agent-prompt), [`check`](#garuda-agent-check), [`new`](#garuda-agent-new), [`migrate`](#garuda-agent-migrate), [`memory list`](#garuda-memory-list), [`review`](#garuda-memory-review), [`search`](#garuda-memory-search) | Define native agents and review remembered notes |
+| [Interfaces](#interfaces) | [`web`](#garuda-web), [`serve`](#garuda-serve) | Open the dashboard or the JSON-RPC job service |
+| [Runtimes](#runtimes) | [`runtime list`](#garuda-runtime-list), [`inspect`](#garuda-runtime-inspect), [`handoff`](#garuda-runtime-handoff), [`resume`](#garuda-runtime-resume), [`recover`](#garuda-runtime-recover), [`reclaim`](#garuda-runtime-reclaim), [`install`](#garuda-runtime-install), [`support`](#garuda-runtime-support) | Inspect harnesses, recover a session, collect a support bundle |
+| [Evaluation](#evaluation) | [`eval dual-model report`](#garuda-eval-dual-model-report) | Build an offline paired-trial report |
+
+The first command to try, on each harness:
+
+=== "Native harness"
+
+    One agent on Garuda's own loop. Needs a provider API key or a local model.
+
+    ```bash
+    garuda run -t "Add a /health endpoint that returns 200" --check "pytest -q"
+    ```
+
+=== "Claude Code"
+
+    One agent on your Claude Code subscription, over ACP. No API key.
+
+    ```bash
+    garuda run --runtime claude -t "Add a /health endpoint that returns 200"
+    ```
+
+=== "Codex"
+
+    One agent on your Codex subscription, over ACP. No API key.
+
+    ```bash
+    garuda run --runtime codex -t "Add a /health endpoint that returns 200"
+    ```
+
+A workflow of several roles is `garuda flow run plan-build-review -t "Add a /health endpoint"`;
+see [Flows](#flows).
 
 Top-level usage lists public commands only. The internal worker and consult
 entry points (`__worker`, `_consult-mcp`) are callable by Garuda's own
@@ -15,7 +61,7 @@ when a public command or flag is missing from this page.
 `garuda --version` prints the installed version, plus the git commit when Garuda
 runs from a checkout.
 
-!!! note "Native loop or external harness"
+!!! note "Native harness or external harness"
 
     Commands that run Garuda's own model loop (`garuda run` without a role or
     `--runtime`, `garuda chat`, `garuda serve`, `garuda recipe run`,
@@ -49,7 +95,7 @@ name.
 ### `garuda run`
 
 Run one headless task. Without `--role` or `--runtime` the task runs on the
-native loop (API key needed). With `--role NAME` it runs as that `garuda.yaml`
+native harness (API key needed). With `--role NAME` it runs as that `garuda.yaml`
 role (its harness, exact model, effort and permission ceiling); with
 `--runtime ID` on a trusted runtime such as `claude` or `codex`.
 
@@ -76,12 +122,12 @@ garuda run --resume retry-fix --as codex -t "Review what the last session change
     | `--allow-cross-project-context` | Grant `--with-id` sessions from other projects without asking (headless) |
     | `--role NAME` | Run as a `garuda.yaml` role: its harness, exact model, effort and permissions |
     | `--harness-mode MODE` | Run the selected external role in this mode of its harness for this run (Claude Code `acceptEdits`, Codex `read-only`, …); it must fit the role's permissions (`role.mode_exceeds_permissions`) and needs a role (`role.mode_needs_role`) |
-    | `--model MODEL` | Reasoning model, `provider/model` (alias of `--reasoning-model`; explicit beats environment and bindings). Native loop |
-    | `--reasoning-model MODEL` | The reasoning model: owns the controller loop and all mutations. Native loop |
-    | `--collection-model MODEL` | Optional collection model for bounded read-only investigation jobs (needs collection enabled in trusted settings). Native loop |
+    | `--model MODEL` | Reasoning model, `provider/model` (alias of `--reasoning-model`; explicit beats environment and bindings). Native harness |
+    | `--reasoning-model MODEL` | The reasoning model: owns the controller loop and all mutations. Native harness |
+    | `--collection-model MODEL` | Optional collection model for bounded read-only investigation jobs (needs collection enabled in trusted settings). Native harness |
     | `--no-collection` | Turn the collection role off for this run |
-    | `--reasoning-effort LEVEL` | `minimal`, `low`, `medium` or `high` extended thinking (cross-provider). Native loop |
-    | `--thinking-budget TOKENS` | Anthropic extended-thinking budget in tokens (enables thinking). Native loop |
+    | `--reasoning-effort LEVEL` | `minimal`, `low`, `medium` or `high` extended thinking (cross-provider). Native harness |
+    | `--thinking-budget TOKENS` | Anthropic extended-thinking budget in tokens (enables thinking). Native harness |
 
 === "Workspace"
 
@@ -89,7 +135,7 @@ garuda run --resume retry-fix --as codex -t "Review what the last session change
     |---|---|
     | `--workspace DIR` | Workspace root (default: current directory). A missing path refuses with `workspace.missing`, a file with `workspace.not_directory` (exit 2) |
     | `--isolation MODE` | `shared` (default, unless garuda.yaml `sessions.isolation` sets another): edit the workspace; `worktree`: a linked Git worktree on branch `garuda/<session>` (merge it with `garuda sessions merge`); `auto`: a worktree only while another session edits. Uncommitted source changes are not carried over. Not confinement |
-    | `--workspace-kind KIND` | `local` (default), `sandbox`, `tmux`, `docker`, `remote` or `container`. ACP roles require `local`; the other kinds are for the native loop |
+    | `--workspace-kind KIND` | `local` (default), `sandbox`, `tmux`, `docker`, `remote` or `container`. ACP roles require `local`; the other kinds are for the native harness |
     | `--container NAME_OR_ID` | With `--workspace-kind container` (required there, refused otherwise): the running container every native tool acts in. Garuda never creates, stops or removes it ([use case](../use-cases/change-code.md#work-inside-a-container-that-is-already-running)) |
     | `--container-workdir PATH` | Absolute working directory inside `--container` (default: the image's `WORKDIR`, else `/`) |
     | `--docker-image IMAGE` | Container image for `docker` and `remote` (default `ubuntu:22.04`) |
@@ -108,7 +154,7 @@ garuda run --resume retry-fix --as codex -t "Review what the last session change
     | `--agent-file PATH` | Run a definition file instead of a named agent; selects a source and grants no trust (a file inside the workspace is project content) |
     | `--agents-dir DIR` | Profiles directory to use instead of `.agent/agents` and `.garuda/agents` (built-ins still apply) |
     | `--runtime ID` | A trusted runtime id or project alias. Naming one, including `native`, pins it; omitted, routing rules may choose (native is the default) |
-    | `--mode MODE` | Run posture: `interactive` (default), `readonly`, `eval` or `rigorous` (`standard` = `interactive`). The completion gates are native-loop features: `eval` and `rigorous` on an ACP runtime refuse with `run.options_unsupported` |
+    | `--mode MODE` | Run posture: `interactive` (default), `readonly`, `eval` or `rigorous` (`standard` = `interactive`). The completion gates are native harness features: `eval` and `rigorous` on an ACP runtime refuse with `run.options_unsupported` |
     | `--permission-mode MODE` | `smart`, `readonly`, `auto` or `yolo`; overrides the mode and profile. With a role, it can only lower the role's `permissions` |
     | `--no-edits` | Run with read-only permissions and compare the workspace afterwards; if it changed, output is withheld (exit 3). ACP runs require Docker confinement (`workspace.readonly_unenforced` otherwise) |
     | `--check COMMAND` | An acceptance check to run after the session (repeatable); its result is the session's verification |
@@ -119,7 +165,7 @@ garuda run --resume retry-fix --as codex -t "Review what the last session change
 
     | Flag | Use |
     |---|---|
-    | `--max-turns N` | Agent turn limit. Native loop; refused on an ACP runtime (`run.acp_limit_unenforceable`) |
+    | `--max-turns N` | Agent turn limit. Native harness; refused on an ACP runtime (`run.acp_limit_unenforceable`) |
     | `--deadline-sec N` | Wall-clock budget. Native: the agent paces itself and reserves turns to finish. ACP: the turn is cancelled when it runs out and the session fails with `run.deadline_exceeded` |
     | `--max-run-tokens N` | Token budget (N ≥ 1) shared by the whole native run tree; calls reserve before sending. Refused on an ACP runtime |
     | `--max-run-cost-usd X` | Stop admitting model calls once reported spend reaches X (finite, > 0); unreported cost stops admission unless `--max-run-tokens` is set. Refused on an ACP runtime |
@@ -133,7 +179,7 @@ garuda run --resume retry-fix --as codex -t "Review what the last session change
 
     | Flag | Use |
     |---|---|
-    | `--persistent-shell` | Keep one shell alive across `bash` calls (local workspace, native loop) |
+    | `--persistent-shell` | Keep one shell alive across `bash` calls (local workspace, native harness) |
     | `--no-post-edit-diagnostics` | Skip the syntax check after `edit`/`write_file` |
     | `--no-post-edit-lint` | Skip the fast Python (ruff) lint after file edits |
     | `--no-bootstrap` | Skip the session-start environment probe |
@@ -174,8 +220,8 @@ garuda chat --agent plan --permission-mode readonly --with retry-fix
 | `--agent-file PATH` | Chat with a definition file instead of a named agent |
 | `--agents-dir DIR`, `--mcp-config PATH` | As for `garuda run` |
 | `--with NAME`, `--with-id FULL_ID`, `--allow-cross-project-context` | Attach briefs to the first turn, as for `garuda run` |
-| `--mode MODE` | Run posture (default `interactive`) |
-| `--permission-mode MODE` | Overrides the profile and `--mode` |
+| `--mode MODE` | Run posture: `interactive` (default), `readonly`, `eval` or `rigorous` (`standard` = `interactive`) |
+| `--permission-mode MODE` | `smart`, `readonly`, `auto` or `yolo`; overrides the profile and `--mode` |
 | `--json` | Keep stdout as JSONL events |
 | `--no-stream` | Disable the live preview |
 
@@ -183,7 +229,7 @@ Exit: `0` when you end the session.
 
 ### `garuda recipe run`
 
-Run a multi-step YAML recipe on the native loop (API key needed). An invalid
+Run a multi-step YAML recipe on the native harness (API key needed). An invalid
 recipe, step agent or parameter refuses before any step runs with a typed
 `recipe.*` error (exit 2). See
 [Run a multi-step recipe](../use-cases/automate.md#run-a-multi-step-recipe).
@@ -197,7 +243,9 @@ garuda recipe run recipes/triage.yaml --param issue=142 --workspace .
 | `RECIPE` | Path to the recipe YAML |
 | `--param KEY=VALUE` | Recipe parameter (repeatable) |
 | `--model`, `--reasoning-model`, `--collection-model`, `--no-collection` | As for `garuda run` |
-| `--workspace DIR`, `--workspace-kind KIND`, `--docker-image IMAGE`, `--docker-host HOST` | As for `garuda run` |
+| `--workspace DIR` | Workspace root (default `.`) |
+| `--workspace-kind KIND` | `local` (default), `sandbox`, `tmux`, `docker` or `remote` (`container` is `garuda run` only) |
+| `--docker-image IMAGE`, `--docker-host HOST` | As for `garuda run` (default image `ubuntu:22.04`) |
 | `--agents-dir DIR`, `--mcp-config PATH` | As for `garuda run` |
 
 ## Starters
@@ -566,7 +614,9 @@ the flow can be watched from another shell while it runs; stdout is unchanged.
 
 Exit: `0` completed; `3` stopped (stderr names the stop code and the last
 stdout line is `{"flow_session": …, "state": "stopped", "code": …}`); `2`
-refused before the first step; `143` terminated (`flow.interrupted`). A Claude
+refused before the first step; `130` (Ctrl-C) or `143` (SIGTERM) interrupted
+(`flow.interrupted` when the step's processes are proved gone, so
+`garuda flow resume` runs the step again; `flow.quarantined` otherwise). A Claude
 step that hits its usage limit parks as `flow.quota_wait`; see
 [`garuda recovery enable`](#garuda-recovery-enable).
 
@@ -1150,12 +1200,12 @@ garuda web --allow-workspace . --max-permission smart --no-browser
 | `--web-model MODEL` | Default model for dashboard conversations (unset honours bindings) |
 | `--web-agent NAME` | Default agent profile for conversations (default `build`) |
 | `--allow-agent NAME` | An agent a request may select by name (repeatable) |
-| `--web-workspace-kind KIND` | Least confined workspace kind for conversations (default `local`); a browser request may ask only for it or a more confined one |
+| `--web-workspace-kind KIND` | Least confined workspace kind for conversations: `local` (default), `sandbox`, `tmux`, `docker` or `remote`; a browser request may ask only for it or a more confined one |
 | `--no-browser` | Do not open a browser automatically |
 
 ### `garuda serve`
 
-Run the authenticated JSON-RPC job service on the native loop (API key
+Run the authenticated JSON-RPC job service on the native harness (API key
 needed). Methods are listed in
 [Call Garuda over HTTP](../use-cases/automate.md#call-garuda-over-http).
 
@@ -1171,11 +1221,13 @@ garuda serve --port 8765 --allow-agent reviewer --max-jobs 2
 | `--token TOKEN` | Bearer token (or `GARUDA_SERVE_TOKEN`); generated on loopback when unset |
 | `--max-jobs N` | Concurrent jobs for submit/status/result (default `4`) |
 | `--allow-agent NAME` | An agent a request may select by name (repeatable; unset: any the operator defines). A request never supplies a definition (`agent.inline_over_http`) |
-| `--permission-ceiling MODE` | Loosest permission mode a requested agent may run with (default: that of `--agent`) |
+| `--permission-ceiling MODE` | Loosest permission mode a requested agent may run with: `readonly`, `smart`, `auto` or `yolo` (default: that of `--agent`) |
 | `--model-max-concurrency N` | Cap concurrent model calls per provider across jobs (`0` = unlimited) |
 | `--model`, `--reasoning-model`, `--collection-model`, `--no-collection` | As for `garuda run` |
 | `--agent NAME` | Default agent (default `build`) |
-| `--workspace DIR`, `--workspace-kind KIND`, `--docker-image IMAGE`, `--docker-host HOST` | As for `garuda run` |
+| `--workspace DIR` | Workspace root (default `.`) |
+| `--workspace-kind KIND` | `local` (default), `sandbox`, `tmux`, `docker` or `remote` (`container` is `garuda run` only) |
+| `--docker-image IMAGE`, `--docker-host HOST` | As for `garuda run` (default image `ubuntu:22.04`) |
 | `--agents-dir DIR`, `--mcp-config PATH` | As for `garuda run` |
 
 With `--allow-agent` or an explicit `--permission-ceiling`, requests cannot
@@ -1364,3 +1416,33 @@ garuda eval dual-model report --task-mix mix.json \
 | `--overwrite` | Replace an existing report |
 | `--require-passing-gates` | Exit `3` after writing if the release gates do not pass |
 | `--sessions-dir DIR` | Root containing the persisted session directories |
+
+## Next steps
+
+<div class="grid cards" markdown>
+
+-   :material-format-list-checks: **Cheat sheet**
+
+    ---
+
+    The same commands grouped by task, ready to copy.
+
+    [:octicons-arrow-right-24: Open the cheat sheet](cheat-sheet.md)
+
+-   :material-file-cog: **Configuration reference**
+
+    ---
+
+    Every `garuda.yaml` and `settings.yaml` key.
+
+    [:octicons-arrow-right-24: Look up a key](configuration.md)
+
+-   :material-lifebuoy: **Troubleshooting**
+
+    ---
+
+    What each error and stop code means and what to do.
+
+    [:octicons-arrow-right-24: Find a code](troubleshooting.md#error-and-stop-codes)
+
+</div>

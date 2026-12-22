@@ -1,9 +1,17 @@
 # Skills
 
-Procedures the agent loads on demand. A skill is a `SKILL.md` file with a
-name, a one-line description and step-by-step instructions. The agent's prompt
-lists each skill in one line; the agent reads the full file only when the task
-needs it. The format is compatible with Anthropic and OpenCode skills.
+Give the agent step-by-step procedures that it reads only when a task needs them.
+
+A skill is a `SKILL.md` file with a name, a one-line description and
+step-by-step instructions. The agent's prompt lists each skill in one line;
+the agent reads the full file only when the task needs it. The format is
+compatible with Anthropic and OpenCode skills.
+
+## Before you start
+
+- Garuda installed, and a model the native harness can call
+  ([Before you start](index.md#before-you-start)).
+- A project directory. Project skills live in `.agent/skills/`.
 
 ## When to use it
 
@@ -13,24 +21,48 @@ tasks.
 
 ## Quick example
 
-Create `.agent/skills/release-notes/SKILL.md`:
+<div class="gd-steps" markdown>
 
-```markdown
----
-name: release-notes
-description: Write release notes from the commits since the last tag
-allowed-tools: bash, read_file, write_file
----
+1.  **Write the skill**
 
-1. Find the last tag with `git describe --tags --abbrev=0`.
-2. List the commits since it with `git log <tag>..HEAD --oneline`.
-3. Group them under Added, Changed, and Fixed.
-4. Write the result to RELEASE_NOTES.md.
-```
+    Create `.agent/skills/release-notes/SKILL.md`:
 
-```bash
-garuda run -t "Write the release notes for the next version"
-```
+    ```markdown title=".agent/skills/release-notes/SKILL.md"
+    ---
+    name: release-notes
+    description: Write release notes from the commits since the last tag
+    allowed-tools: bash, read_file, write_file
+    ---
+
+    1. Find the last tag with `git describe --tags --abbrev=0`.
+    2. List the commits since it with `git log <tag>..HEAD --oneline`.
+    3. Group them under Added, Changed, and Fixed.
+    4. Write the result to RELEASE_NOTES.md.
+    ```
+
+2.  **Check that the agent lists it**
+
+    ```bash
+    garuda agent prompt build
+    ```
+
+    Look for the "Available skills" section. It has one line for
+    `release-notes`:
+
+    ```text title="What you should see"
+    ## Available skills
+    - release-notes (.agent/skills/release-notes/SKILL.md) [tools: bash, read_file, write_file]: Write release notes from the commits since the last tag
+    ```
+
+3.  **Ask for the job**
+
+    ```bash
+    garuda run -t "Write the release notes for the next version"
+    ```
+
+    The agent reads the skill file, then follows its steps.
+
+</div>
 
 ## How to use it
 
@@ -62,8 +94,7 @@ they see **project skills only**. A version 1 agent sees project, user and
 packaged skills by default. To use your `~/.agent/skills/` everywhere, run your
 own version 1 agent:
 
-```yaml
-# ~/.agent/agents/mine.yaml
+```yaml title="~/.agent/agents/mine.yaml"
 version: 1
 extends: garuda/build
 ```
@@ -105,6 +136,52 @@ warning naming the file, the other skills still load, and `garuda agent check`
 reports `skill.invalid_frontmatter` with the path. Quote such a value:
 `description: "Use when: the user asks for PDFs"`.
 
+## Examples
+
+### A skill for adding a database migration
+
+Use this when a task has steps people forget, such as generating a migration
+and checking that it can be undone. The description says when the skill
+applies, so the agent picks it up from a plain request.
+
+```markdown title=".agent/skills/add-migration/SKILL.md"
+---
+name: add-migration
+description: "Use when a model or table changes: create and test a database migration"
+allowed-tools: bash, read_file, edit
+---
+
+1. Change the model in `src/models/`.
+2. Generate the migration with `make migration NAME=<short_name>`.
+3. Read the generated file and remove anything unrelated to the change.
+4. Run `make migrate` and then `make migrate-down` to check that it can be undone.
+5. Run the tests with `make test`.
+```
+
+```bash
+garuda run -t "Add a created_at column to the orders table"
+```
+
+The description holds a `: `, so it is quoted. The `make` targets are this
+project's own; write the commands your project uses.
+
+### One agent that sees your personal skills only
+
+Use this when you keep your own procedures in `~/.agent/skills/` and want an
+agent that ignores whatever a repository ships.
+
+```yaml title="~/.agent/agents/my-skills.yaml"
+version: 1
+extends: garuda/build
+skills:
+  from: [user]
+```
+
+```bash
+garuda agent check my-skills
+garuda run --agent my-skills -t "Write the release notes for the next version"
+```
+
 ## In a workflow
 
 Skills belong to the native harness: a native role loads them like any native
@@ -114,17 +191,44 @@ with `agent.field_unsupported`). See [Workflows](../workflows/index.md).
 
 ## Limits and gotchas
 
-- `allowed-tools` is advisory; use [permission rules](permissions.md) to
-  enforce anything.
-- Project skills are project text and grant nothing.
-- A skill the agent never reads has no effect: make the description say when
-  to use it.
+!!! warning "`allowed-tools` enforces nothing"
+    `allowed-tools` is advisory; use [permission rules](permissions.md) to
+    enforce anything. Project skills are project text and grant nothing.
 
-## See also
+!!! note "A skill the agent never reads has no effect"
+    Make the description say when to use it.
 
-- How it works: [How tools, skills and MCP servers are loaded](../how-it-works/tools-skills-mcp.md).
-- [CLI reference: `garuda agent check`](../reference/cli.md#garuda-agent-check),
-  [Configuration reference](../reference/configuration.md)
-- Tutorial: [Add a skill](../use-cases/customize.md#add-a-skill)
-- [Project instructions](project-instructions.md),
-  [Agent definitions](agent-definitions.md#fields)
+## Next steps
+
+<div class="grid cards" markdown>
+
+-   :material-file-document-outline: **Project instructions**
+
+    ---
+
+    Short rules that every run should read, in `AGENTS.md`.
+
+    [:octicons-arrow-right-24: Project instructions](project-instructions.md)
+
+-   :material-robot: **Agent definitions**
+
+    ---
+
+    Choose which skills, tools and permissions one agent gets.
+
+    [:octicons-arrow-right-24: Agent definitions](agent-definitions.md#fields)
+
+-   :material-server-network: **MCP servers**
+
+    ---
+
+    Add tools from another system, such as an issue tracker.
+
+    [:octicons-arrow-right-24: MCP servers](mcp.md)
+
+</div>
+
+More: How it works: [How tools, skills and MCP servers are loaded](../how-it-works/tools-skills-mcp.md) ·
+[CLI reference: `garuda agent check`](../reference/cli.md#garuda-agent-check) ·
+[Configuration reference](../reference/configuration.md) ·
+Tutorial: [Add a skill](../use-cases/customize.md#add-a-skill)

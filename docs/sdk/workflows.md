@@ -1,22 +1,41 @@
 # Run workflows from Python
 
-`garuda.sdk.Flows` starts, follows, reads and resumes the flows in a
-`garuda.yaml`, the same way `garuda flow run`, `garuda flow show` and
-`garuda flow resume` do. It calls the same flow service and the same session
-store as the CLI, so a flow you start from Python is an ordinary flow session:
-`garuda flow show` and `garuda flow resume` see it, the dashboard lists it,
-and a flow the CLI started can be read and resumed from Python.
+`garuda.sdk.Flows` starts, follows, reads and resumes the flows in a `garuda.yaml` from Python, the same way `garuda flow run`, `garuda flow show` and `garuda flow resume` do from a terminal.
 
-## When to use it
+It calls the same flow service and the same session store as the CLI, so a
+flow you start from Python is an ordinary flow session: `garuda flow show` and
+`garuda flow resume` see it, the dashboard lists it, and a flow the CLI
+started can be read and resumed from Python.
 
-- Your Python program should start a flow such as `plan-build-review`, wait
-  for it and act on the result.
-- You need typed review between steps, acceptance checks or resume after a
-  stop: things a flow gives you and a chain of SDK calls does not.
+```mermaid
+flowchart LR
+  program["Your Python program"] -->|"flows.start(name, task)"| run["FlowRun<br/>(flow_id is known)"]
+  run -->|"run.events()"| events["FlowEvent<br/>started, step_started,<br/>step_finished, paused, finished"]
+  run -->|"await run.wait()"| result["FlowResult<br/>state, steps, stop"]
+  result -->|"stop is resumable"| resume["flows.resume(flow_id)"]
+  resume --> run
+  click run "#following-a-run" "Following a run"
+  click events "#following-a-run" "Following a run"
+  click result "#the-result" "The result"
+  click resume "#resume-a-stopped-flow" "Resume a stopped flow"
+```
+
+## Before you start
+
+- Garuda installed in the Python environment your program runs in; see the
+  [SDK overview](index.md#before-you-start).
+- A `garuda.yaml` that defines the roles the flow names. `garuda flow list`
+  shows the flows you can run and `garuda config check` validates the file;
+  [Your first flow](../workflows/first-flow.md) walks through it.
+- What each role's harness needs: a native role needs a provider API key or a
+  local model; a Claude Code or Codex role needs that harness installed and
+  logged in, and no API key.
 
 ## Quick example
 
-```python
+Use this when your program should run a whole flow and act on how it ended.
+
+```python title="run_flow.py"
 import asyncio
 
 from garuda.sdk import Flows
@@ -32,9 +51,19 @@ async def main():
 asyncio.run(main())
 ```
 
+It prints one line per event as the flow runs, then the flow id, the state
+(`completed` or `stopped`) and the stop code if it stopped.
+
 Steps run on the harnesses their roles name, with your `garuda.yaml` roles,
 exactly as from a terminal. A native role needs a provider API key or a local
 model; a Claude Code or Codex role needs that harness installed and logged in.
+
+## When to use it
+
+- Your Python program should start a flow such as `plan-build-review`, wait
+  for it and act on the result.
+- You need typed review between steps, acceptance checks or resume after a
+  stop: things a flow gives you and a chain of SDK calls does not.
 
 ## The API
 
@@ -83,7 +112,7 @@ Events are read from the flow's journal while it runs:
 | `started` | `flow_id` (once per run) |
 | `step_started` | `step`, `attempt`, `at` |
 | `step_finished` | `step`, `attempt`, `status` (`done` or `stopped`), `code` (the stop code), `at` |
-| `paused` | A checked flow waits out a Claude usage limit: `step`, `attempt`, `code="flow.quota_wait"`, `reset_at` |
+| `paused` | The flow is waiting in your process: `step`, `attempt`, `code`, `reset_at` (when it continues). `code="flow.quota_wait"`: a checked flow waits out a Claude usage limit. `code="flow.infra_wait"`: a flow with [`infra_wait`](../workflows/recovery.md#infrastructure-failures-network-provider-harness-exit) waits out a network, provider or harness-crash failure, then runs the step again |
 | `finished` | `status` (`completed` or `stopped`), `code` |
 
 The flow runs as a task on your event loop. Cancelling `wait()` cancels the
@@ -163,9 +192,79 @@ A workspace that does not exist raises `WorkspaceMissing` or
 nothing; `Flows.resume` raises `FlowNotResumable` instead, so a program
 notices.
 
+This script triggers two refusals without starting any agent; use the same
+`except` clauses around your own calls:
+
+```python title="refusals.py"
+import asyncio
+
+from garuda.sdk import FlowNotFound, FlowRefused, Flows
+
+
+async def main():
+    flows = Flows(".")
+    try:
+        await flows.start("plan-build-review", "   ")
+    except FlowRefused as refused:
+        print(type(refused).__name__, refused.code, "|", refused.message)
+    try:
+        flows.get("latest")
+    except FlowNotFound as refused:
+        print(type(refused).__name__, refused.code, "|", refused.message)
+
+
+asyncio.run(main())
+```
+
+```text title="What you should see"
+FlowRefused task.missing | provide a non-empty task
+FlowNotFound flow.session_not_found | no such flow session 'latest'
+```
+
+(The second line appears in a project that has no flow sessions yet.)
+
+### Resume a stopped flow
+
+A stopped flow is a result with `result.stop` set. Use `flows.resume` to
+continue it after its last receipted step; finished steps are never run again.
+Catch `FlowNotResumable` first (start a new flow), then `FlowRefused` (act or
+wait as the message says, then resume again):
+
+```python title="resume_flow.py"
+import asyncio
+import sys
+
+from garuda.sdk import FlowNotResumable, FlowRefused, Flows
+
+
+async def main(flow_id: str) -> int:
+    flows = Flows(".")
+    try:
+        run = await flows.resume(flow_id)
+    except FlowNotResumable as refused:
+        print("start a new flow:", refused.code)
+        return 2
+    except FlowRefused as refused:
+        print("not resumed yet:", refused.code, refused.message)
+        return 2
+    result = await run.wait()
+    print(result.state, result.stop.code if result.stop else "")
+    return 0 if result.completed else 3
+
+
+sys.exit(asyncio.run(main(sys.argv[1] if len(sys.argv) > 1 else "latest")))
+```
+
+Run it as `python resume_flow.py FLOW_ID` (or with no argument for the
+project's latest flow). It prints the flow's state after the resume, or why it
+was not resumed.
+
 ## A complete program
 
-```python
+Use this as a template for a script that starts a flow, shows progress,
+resumes once after a stop and reports every step.
+
+```python title="flow_program.py"
 import asyncio
 import sys
 
@@ -214,7 +313,7 @@ sys.exit(asyncio.run(main(workspace, flow_name)))
 Run against a two-step flow `pb` whose `build` step failed once (with a
 scripted harness, hence the short timings), it printed:
 
-```text
+```text title="What you should see"
 started 3132f087-6d4c-4243-9eb2-68e620aeb94c (watch: garuda flow show 3132f087-6d4c-4243-9eb2-68e620aeb94c)
   plan #1: done
   build #1: stopped
@@ -252,9 +351,10 @@ stdout line, with exit `0` completed, `3` stopped and `2` refused;
 ## The SDK-only alternative: chain runs yourself
 
 Without a flow you can call `SoftwareAgent` several times and pass each
-answer on:
+answer on. Use this for a quick experiment; use a flow when the result
+matters:
 
-```python
+```python title="chain.py"
 import asyncio
 
 from garuda.sdk import SoftwareAgent
@@ -289,18 +389,52 @@ flow:
 
 ## Limits and gotchas
 
-- Use the names exported by `garuda.sdk`. The flow engine's own classes (in
-  `garuda.flows`) are internal and change without notice.
+!!! warning "Import from `garuda.sdk` only"
+    Use the names exported by `garuda.sdk`. The flow engine's own classes (in
+    `garuda.flows`) are internal and change without notice.
+
 - Events come from polling the flow's journal about five times a second, so a
   very short step can show its `step_started` and `step_finished` together.
 - `checks=` works on Linux only, as `--check` does.
 - A flow started from the dashboard is resumed only by the dashboard;
   `resume` raises `FlowRefused` with `flow.operation_managed`.
 
-## See also
+## Next steps
 
-- [Multi-agent workflows](../workflows/index.md), [Defining flows](../workflows/defining-flows.md).
-- [Run, watch and resume flows](../workflows/run-watch-resume.md), [Recovery after a stop](../workflows/recovery.md).
-- [CI and scripts](../features/ci-and-scripts.md).
-- [CLI reference: `garuda flow run`](../reference/cli.md#garuda-flow-run) and
-  [`garuda flow show`](../reference/cli.md#garuda-flow-show).
+<div class="grid cards" markdown>
+
+-   :material-file-tree-outline: **Define your own flow**
+
+    ---
+
+    Roles, steps, review rounds and checks in `garuda.yaml`.
+
+    [:octicons-arrow-right-24: Defining flows](../workflows/defining-flows.md)
+
+-   :material-play-pause: **Run, watch and resume flows**
+
+    ---
+
+    The same operations from the terminal and the dashboard.
+
+    [:octicons-arrow-right-24: Run, watch and resume](../workflows/run-watch-resume.md)
+
+-   :material-backup-restore: **Recovery after a stop**
+
+    ---
+
+    What each stop code means and what to do about it.
+
+    [:octicons-arrow-right-24: Recovery](../workflows/recovery.md)
+
+-   :material-cog-transfer-outline: **How a flow runs**
+
+    ---
+
+    The journal, receipts and resume, step by step.
+
+    [:octicons-arrow-right-24: How a flow runs](../how-it-works/flow-engine.md)
+
+</div>
+
+Also: [Multi-agent workflows](../workflows/index.md), [CI and scripts](../features/ci-and-scripts.md), [CLI reference: `garuda flow run`](../reference/cli.md#garuda-flow-run) and [`garuda flow show`](../reference/cli.md#garuda-flow-show).

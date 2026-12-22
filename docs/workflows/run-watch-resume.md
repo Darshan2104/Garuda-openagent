@@ -1,12 +1,18 @@
 # Run, watch and resume
 
-`garuda flow run NAME` starts a flow in your checkout and runs it in the
-foreground. `garuda flow show` follows it from any shell, `garuda flow export`
-writes its whole record, and `garuda flow resume` continues it after it
-stopped. This page covers those commands, approvals, the dashboard and how to
-stop a flow.
+Start a flow with `garuda flow run`, follow it from any shell with `garuda flow show`, and continue it with `garuda flow resume` after it stopped.
+
+<p class="gd-facts" markdown>Before you start: roles defined in `garuda.yaml`
+([Your first flow](first-flow.md)) · a Git checkout with at least one commit ·
+a logged-in harness for each role</p>
+
+This page also covers approvals, notifications, the dashboard, exporting a
+flow's record with `garuda flow export`, and how to stop a flow.
 
 ## Quick example
+
+Use this for any flow, packaged or your own: run it, watch it from a second
+shell, and resume it if it stopped.
 
 ```bash
 garuda flow list
@@ -15,6 +21,40 @@ garuda flow show                      # in another shell: recent flows and their
 garuda flow show latest
 garuda flow resume latest             # only if it stopped
 ```
+
+```text title="What you should see"
+[garuda] flow 5d4e57e4-… started (watch: garuda flow show 5d4e57e4-…)
+[garuda] plan (attempt 1): done
+[garuda] build (attempt 1): done
+[garuda] review (attempt 1): done
+[garuda] review_approved after 1 round(s) (a review, not verification)
+[garuda] verification: unavailable
+{"flow_session": "5d4e57e4-…", "state": "completed"}
+```
+
+## The states of a flow
+
+A flow is `running` until it ends in one of three states. What you do next
+depends on the state and, for a stopped flow, on its stop code.
+
+```mermaid
+flowchart LR
+  run["garuda flow run"] --> running(["running"])
+  running -- "every step done" --> completed(["completed"])
+  running -- "a step failed, a limit,<br/>Ctrl-C, a pause" --> stopped(["stopped"])
+  stopped -- "garuda flow resume" --> running
+  running -- "a step Garuda cannot<br/>prove is over" --> quarantined(["quarantined"])
+  quarantined -- "inspect, then" --> fresh["start a new flow"]
+  click stopped "../recovery/#what-to-do-when-a-flow-stops" "What to do when a flow stops"
+  click quarantined "../recovery/#interruptions-and-quarantine" "Interruptions and quarantine"
+```
+
+| State | Meaning | What to do |
+|---|---|---|
+| `running` | A step is in progress (`garuda flow show` lists it as `working` while the flow's process runs) | Watch it with `garuda flow show FLOW_ID` |
+| `completed` | Every step finished. A checked flow also prints its verification verdict | Read the result with `garuda flow show latest` |
+| `stopped` | The flow ended early with a stop code, for example `flow.step_failed`, `flow.interrupted` or `flow.quota_wait` | `garuda flow resume FLOW_ID`; [Recovery](recovery.md#what-to-do-when-a-flow-stops) lists every case |
+| `quarantined` | Garuda could not prove a step was over, so it never runs that step again | Inspect the workspace and start a new flow |
 
 ## Run a flow
 
@@ -34,14 +74,14 @@ garuda flow run plan-build-review -f task.md --isolation worktree --check "pytho
 
 Before its first step starts, `flow run` writes the flow's id to **stderr**:
 
-```text
+```text title="What you should see (stderr)"
 [garuda] flow 5d4e57e4-… started (watch: garuda flow show 5d4e57e4-…)
 ```
 
 On stdout it prints a line per step attempt, the review result and the
 verification, then one JSON line:
 
-```text
+```text title="What you should see (stdout)"
 [garuda] plan (attempt 1): done
 [garuda] build (attempt 1): done
 [garuda] review (attempt 1): done
@@ -58,6 +98,7 @@ A stopped flow prints `[garuda] flow stopped: CODE: MESSAGE` and ends with
 | `0` | The flow completed |
 | `2` | Refused before the first step: unknown flow, missing role, invalid `garuda.yaml`, missing workspace |
 | `3` | The flow stopped |
+| `130` | Interrupted by Ctrl-C, with a recorded `flow.interrupted` stop |
 | `143` | Terminated by SIGTERM (`flow.interrupted`) |
 
 A worktree flow also prints the worktree and the `garuda sessions merge`
@@ -83,7 +124,7 @@ can run it as often as you like.
 
 ## Read a flow with flow show
 
-```text
+```text title="What you should see"
 flow plan-build-review: completed
   review of build: approved; packet coverage: complete
   plan (attempt 1): done; outputs: plan; claude/MODEL_ID; 41.7s
@@ -187,6 +228,16 @@ redacted again on the way out.
 garuda flow resume latest
 ```
 
+Use it after any resumable stop: a failed step, a deadline, a usage limit
+that has reset, or a Ctrl-C.
+
+```text title="What you should see"
+[garuda] plan (attempt 1) (earlier run): done
+[garuda] build (attempt 1) (earlier run): stopped
+[garuda] build (attempt 2): done
+[garuda] review (attempt 1): done
+```
+
 `flow resume` continues a stopped flow in the workspace (or worktree) it ran
 in. It never runs a finished step again: the step that stopped runs again as a
 new attempt, from the workspace as that attempt left it, and the flow goes on.
@@ -247,7 +298,9 @@ A flow with a [sign-off step](defining-flows.md#sign-off-steps) (behind
 `approvals.signoff_steps: true` in your user `garuda.yaml`, off by default)
 stops with `flow.signoff_wait` and waits for you. This is a different kind of
 approval from the tool-call requests above: it approves an artifact (for
-example the plan), not a tool call.
+example the plan), not a tool call. The packaged
+[`gated-build`](starters.md#gated-build) flow uses one to let you approve the
+plan before any code is written.
 
 ```bash
 garuda flow signoff latest                                   # the artifact, its sha256, the commands
@@ -273,7 +326,7 @@ A long flow can finish, fail or sit on a usage-limit pause or a parked approval
 while nobody is looking. Add a `notify` entry to your **global** settings file
 (`~/.agent/settings.yaml`) and Garuda sends one message per event:
 
-```yaml
+```yaml title="~/.agent/settings.yaml"
 notify:
   command: [notify-send, Garuda]           # a desktop notification
   webhook: https://ntfy.sh/my-garuda-topic # or any JSON webhook
@@ -312,37 +365,37 @@ the task, agent text, stop messages or file contents:
  "show": "garuda flow show 7c41d0aa-..."}
 ```
 
-How it behaves:
+??? note "How notifications behave"
 
-- **Once per event.** Each event is recorded under the flow session
-  (`flow/notify/`) before it is sent, keyed by flow, event, step, attempt and
-  stop code (the approval id for `flow.approval_parked`). A `flow resume` or a
-  restart that ends in the same state sends nothing again; a resumed step that
-  stops again is a new attempt and is sent. A resume that is refused (for
-  example `flow.resume_quota_wait`) changes nothing and sends nothing.
-- **Never in the flow's way.** Delivery runs beside the flow with
-  `timeout_sec` per sink. A failing or slow sink is recorded in that file as
-  `ok: false` with a short error and is not retried; the flow's result is the
-  same as without notify.
-- **Same everywhere.** `flow run`, `flow resume`, checked (`--check`) flows and
-  dashboard-started flows all notify, because they share one flow engine.
-- **Waiting for a person.** Stop codes that mean the flow waits
-  (`flow.quota_wait`, `flow.infra_wait` and `flow.signoff_wait`) are sent as their own event instead of `flow.stopped`; a
-  later waiting stop is added to that list (`WAITING_STOPS` in
-  `garuda/flows/notify.py`) and nothing else changes.
+    - **Once per event.** Each event is recorded under the flow session
+      (`flow/notify/`) before it is sent, keyed by flow, event, step, attempt and
+      stop code (the approval id for `flow.approval_parked`). A `flow resume` or a
+      restart that ends in the same state sends nothing again; a resumed step that
+      stops again is a new attempt and is sent. A resume that is refused (for
+      example `flow.resume_quota_wait`) changes nothing and sends nothing.
+    - **Never in the flow's way.** Delivery runs beside the flow with
+      `timeout_sec` per sink. A failing or slow sink is recorded in that file as
+      `ok: false` with a short error and is not retried; the flow's result is the
+      same as without notify.
+    - **Same everywhere.** `flow run`, `flow resume`, checked (`--check`) flows and
+      dashboard-started flows all notify, because they share one flow engine.
+    - **Waiting for a person.** Stop codes that mean the flow waits
+      (`flow.quota_wait`, `flow.infra_wait` and `flow.signoff_wait`) are sent as their own event instead of `flow.stopped`; a
+      later waiting stop is added to that list (`WAITING_STOPS` in
+      `garuda/flows/notify.py`) and nothing else changes.
 
-Not in this version:
+??? question "Not in this version"
 
-- No retry of a failed delivery, no per-event filter and no per-sink templates
-  (for example ntfy titles or priorities).
-- Nothing for plain `garuda run`, chat or background role runs, or for
-  approvals parked by `parallel:` members and delegate workers (they are not
-  linked to a flow step).
-- Nothing for a flow whose owner died and was later marked by
-  `garuda runtime recover` or the background worker: nothing is running then
-  to send it.
-- No dashboard settings for notify, and no answering an approval from the
-  notification.
+    - No retry of a failed delivery, no per-event filter and no per-sink templates
+      (for example ntfy titles or priorities).
+    - Nothing for plain `garuda run`, chat or background role runs, or for
+      approvals parked by `parallel:` members and delegate workers (they are not
+      linked to a flow step).
+    - Nothing for a flow whose owner died and was later marked by
+      `garuda runtime recover` or the background worker: nothing is running then
+      to send it.
+    - No dashboard settings for notify, and no answering an approval from the
+      notification.
 
 ## Watch in the dashboard
 
@@ -352,10 +405,12 @@ garuda web --allow-workspace . --max-permission auto
 
 The dashboard's Flows page lists your flows, starts one (on Linux), follows
 each step live, shows approvals and resumes a stopped dashboard flow. A flow
-started from the dashboard is resumed only from the dashboard. Flows with a
-parallel group, a delegate step or `isolation: worktree`, and checked flows
-with `retries`, cannot start there; the page offers the `garuda flow run`
-command instead. A session page shows a delegate attempt's lead, worker and
+started from the dashboard is resumed only from the dashboard. Flows with
+`isolation: worktree` cannot start there. Flows with a delegate step need
+`approvals.owned_delegate`, and flows with a parallel group or checked flows
+with `retries` need `approvals.owned_shapes`
+([approvals settings](../reference/configuration.md#approvals)). Otherwise the
+page offers the `garuda flow run` command instead. A session page shows a delegate attempt's lead, worker and
 citer roles, each round's workers with their status and reason, the lead's
 sessions and the citation pass. See
 [Web dashboard → Flows](../guides/web-dashboard.md#flows).
@@ -363,6 +418,14 @@ sessions and the citation pass. See
 ## Stop a flow
 
 Press ++ctrl+c++ in the terminal running `garuda flow run`, or send it SIGTERM.
+
+```text title="What you should see"
+Error: flow.interrupted: …
+```
+
+The command exits 130 after Ctrl-C and 143 after SIGTERM, and
+`garuda flow show latest` says whether the flow is `stopped` (resumable) or
+`quarantined`.
 
 - A **checked** flow cancels the step, proves its worker tree closed, records
   a settled `flow.interrupted` stop and exits 143 on SIGTERM.
@@ -386,14 +449,14 @@ Native steps run, show, export and resume like external ones. Their measure
 counts model calls as `turns`, and a native step's transcript (messages and tool output) is never exported; it
 contributes its record and usage only. Native permission rules decide what a
 native step may do; `approvals.allow` does not apply. See
-[The Garuda harness](../harness/index.md).
+[The native harness](../harness/index.md).
 
 ## Keep the machine awake
 
 A laptop that sleeps mid-flow breaks network turns, and a step can stop on wake.
 To prevent that, turn on `flows.keep_awake` in `~/.agent/settings.yaml`:
 
-```yaml
+```yaml title="~/.agent/settings.yaml"
 flows:
   keep_awake: true
 ```
@@ -403,47 +466,47 @@ garuda doctor   # · keep_awake.available: sleep inhibitor caffeinate found; flo
 garuda flow run plan-build-review -t "Add a --dry-run flag"
 ```
 
-How it works:
+??? note "How keep-awake works"
 
-- **What holds it.** Every flow run and resume holds one inhibitor for its
-  process, including a resume that re-runs an interrupted check phase. That
-  covers `flow run`, `flow resume`, the dashboard's flows and
-  background worker, SDK flows, and a scheduled quota recovery's resume. The
-  checked worker is a child of the flow process, so the parent's hold covers
-  it. Several flows in one process share one inhibitor.
-- **Usage-limit waits hold it too.** A checked flow that waits out a Claude
-  usage limit in its own process keeps the machine awake until the reset, because
-  the auto-resume timer only fires on an awake machine. A flow with `infra_wait`
-  that waits out a network, provider or harness failure holds it the same way.
-- **Which tool.** On macOS, `caffeinate -i -w PID`. On Linux, `systemd-inhibit
-  --what=idle:sleep --mode=block` around a shell loop that ends when the flow
-  process ends. Other systems have no inhibitor. A missing tool is one info
-  line on stderr, never a failure.
-- **Release.** The inhibitor stops when the flow finishes, stops, fails, or is
-  cancelled with Ctrl-C or SIGTERM. If Garuda is killed hard, `caffeinate -w`
-  ends with the process; on Linux, the watcher loop ends within about five
-  seconds.
-- **Not a guarantee.** Closing a laptop lid still sleeps it on most systems,
-  and some Linux systems refuse a `sleep` lock to an ordinary user. An
-  inhibitor that exits early (refused, or killed from outside) is noticed when
-  the next flow in the same process starts: one info line, and a fresh one is
-  started. A flow already running is not re-covered until then.
-- **Sleep and time limits.** Step deadlines, silence limits and long-step
-  `max_hours`/`session_hours` are measured on the monotonic clock within one
-  process, which does not advance during sleep on Linux or macOS. A resume
-  starts a new attempt with fresh limits. Wall-clock times that can lapse during
-  sleep are, by design: a usage-limit reset time, a workspace lease's expiry
-  and an approval's expiry.
+    - **What holds it.** Every flow run and resume holds one inhibitor for its
+      process, including a resume that re-runs an interrupted check phase. That
+      covers `flow run`, `flow resume`, the dashboard's flows and
+      background worker, SDK flows, and a scheduled quota recovery's resume. The
+      checked worker is a child of the flow process, so the parent's hold covers
+      it. Several flows in one process share one inhibitor.
+    - **Usage-limit waits hold it too.** A checked flow that waits out a Claude
+      usage limit in its own process keeps the machine awake until the reset, because
+      the auto-resume timer only fires on an awake machine. A flow with `infra_wait`
+      that waits out a network, provider or harness failure holds it the same way.
+    - **Which tool.** On macOS, `caffeinate -i -w PID`. On Linux, `systemd-inhibit
+      --what=idle:sleep --mode=block` around a shell loop that ends when the flow
+      process ends. Other systems have no inhibitor. A missing tool is one info
+      line on stderr, never a failure.
+    - **Release.** The inhibitor stops when the flow finishes, stops, fails, or is
+      cancelled with Ctrl-C or SIGTERM. If Garuda is killed hard, `caffeinate -w`
+      ends with the process; on Linux, the watcher loop ends within about five
+      seconds.
+    - **Not a guarantee.** Closing a laptop lid still sleeps it on most systems,
+      and some Linux systems refuse a `sleep` lock to an ordinary user. An
+      inhibitor that exits early (refused, or killed from outside) is noticed when
+      the next flow in the same process starts: one info line, and a fresh one is
+      started. A flow already running is not re-covered until then.
+    - **Sleep and time limits.** Step deadlines, silence limits and long-step
+      `max_hours`/`session_hours` are measured on the monotonic clock within one
+      process, which does not advance during sleep on Linux or macOS. A resume
+      starts a new attempt with fresh limits. Wall-clock times that can lapse during
+      sleep are, by design: a usage-limit reset time, a workspace lease's expiry
+      and an approval's expiry.
 
-Not covered yet:
+??? question "Not covered yet"
 
-- The scheduled quota-recovery timer between its ticks, because no flow process
-  is alive then.
-- Plain `garuda run` and chat sessions.
-- Lid-close handling and detecting a suspend gap after wake.
-- A per-project or per-flow setting.
-- Watching a running inhibitor: one that exits early is only noticed when the
-  next flow in the same process starts.
+    - The scheduled quota-recovery timer between its ticks, because no flow process
+      is alive then.
+    - Plain `garuda run` and chat sessions.
+    - Lid-close handling and detecting a suspend gap after wake.
+    - A per-project or per-flow setting.
+    - Watching a running inhibitor: one that exits early is only noticed when the
+      next flow in the same process starts.
 
 ## Stop a step's leftover processes
 
@@ -453,7 +516,7 @@ worker's whole tree closed. Elsewhere (macOS, or an unchecked run) such a
 process can keep editing the workspace after its step ends. To stop it, turn on
 `runtime.tree_cleanup` in `~/.agent/settings.yaml`:
 
-```yaml
+```yaml title="~/.agent/settings.yaml"
 runtime:
   tree_cleanup: true
 ```
@@ -463,59 +526,64 @@ garuda flow run plan-build-review -t "Add a --dry-run flag"
 garuda doctor   # ! tree_cleanup.survivor: pid 4242 left by step session 1a2b3c4d is still running
 ```
 
-How it works when an ACP step or session closes:
+??? note "How it works when an ACP step or session closes"
 
-- **Walk.** Garuda reads the process table and follows parent pids down from
-  the harness process it launched (and the members of its process group).
-- **Freeze.** It sends SIGSTOP to every process it finds, then reads the table
-  again, up to three passes, until no new process appears, so nothing new can
-  start. A tree still growing after the last pass is marked `settled: false`.
-- **Kill.** Each frozen process outside the harness's process group gets
-  SIGKILL. The group itself is resumed with SIGTERM pending and then closed by
-  the usual SIGTERM, grace period, SIGKILL path.
-- **Confirm.** Garuda waits up to two seconds for each killed process to be
-  gone; one still alive is a survivor.
-- **Identity.** Every process is identified by pid plus start time. A pid
-  that now names another process is never signalled (`reused`). A process
-  whose identity cannot be read is never signalled and never counted as gone
-  (`unreadable`); it is reported as a survivor. If the harness pid itself now
-  names another process, nothing is signalled and the report has an `error`.
-  A member of the harness's own group whose identity cannot be read is left to
-  the group's usual close path instead.
-- **Left frozen.** A process whose identity becomes unreadable between the
-  freeze and the kill, and a survivor that SIGKILL could not remove, stay
-  stopped (SIGSTOP); `garuda doctor` lists them, and you can inspect them with
-  `ps` and resume (`kill -CONT`) or kill them yourself.
-- **Reports.** The step receipt gets a `tree_cleanup` record (`stopped`,
-  `survivors`, `unreadable`, `reused`, `settled`, `error`) when anything was
-  found. Survivors are also recorded for `garuda doctor`, which re-checks each
-  one by identity and warns with `tree_cleanup.survivor` or
-  `tree_cleanup.unreadable`; a gone or reused pid is not reported.
-- **A guardrail, not proof.** Survivors do not fail the step. Checked-flow
-  closure and crash continuation still require the Linux subreaper evidence or
-  quarantine; this setting does not change them.
+    - **Walk.** Garuda reads the process table and follows parent pids down from
+      the harness process it launched (and the members of its process group).
+    - **Freeze.** It sends SIGSTOP to every process it finds, then reads the table
+      again, up to three passes, until no new process appears, so nothing new can
+      start. A tree still growing after the last pass is marked `settled: false`.
+    - **Kill.** Each frozen process outside the harness's process group gets
+      SIGKILL. The group itself is resumed with SIGTERM pending and then closed by
+      the usual SIGTERM, grace period, SIGKILL path.
+    - **Confirm.** Garuda waits up to two seconds for each killed process to be
+      gone; one still alive is a survivor.
+    - **Identity.** Every process is identified by pid plus start time. A pid
+      that now names another process is never signalled (`reused`). A process
+      whose identity cannot be read is never signalled and never counted as gone
+      (`unreadable`); it is reported as a survivor. If the harness pid itself now
+      names another process, nothing is signalled and the report has an `error`.
+      A member of the harness's own group whose identity cannot be read is left to
+      the group's usual close path instead.
+    - **Left frozen.** A process whose identity becomes unreadable between the
+      freeze and the kill, and a survivor that SIGKILL could not remove, stay
+      stopped (SIGSTOP); `garuda doctor` lists them, and you can inspect them with
+      `ps` and resume (`kill -CONT`) or kill them yourself.
+    - **Reports.** The step receipt gets a `tree_cleanup` record (`stopped`,
+      `survivors`, `unreadable`, `reused`, `settled`, `error`) when anything was
+      found. Survivors are also recorded for `garuda doctor`, which re-checks each
+      one by identity and warns with `tree_cleanup.survivor` or
+      `tree_cleanup.unreadable`; a gone or reused pid is not reported.
+    - **A guardrail, not proof.** Survivors do not fail the step. Checked-flow
+      closure and crash continuation still require the Linux subreaper evidence or
+      quarantine; this setting does not change them.
 
-Not covered yet:
+??? question "Not covered yet"
 
-- A process already reparented away from the tree before the step ended (for
-  example `nohup cmd &` from a shell that has since exited) is not found by a
-  parent-pid walk.
-- Docker-confined ACP steps: the walk sees only the Docker client.
-- Native tools, consult hosts, the checked worker's own supervisor, and
-  `garuda runtime recover`.
-- Automatic pruning of survivor records (a later close of the same session
-  drops entries that are gone), and any doctor action that stops survivors.
-- Verification on a real macOS host; the tests run on Linux.
+    - A process already reparented away from the tree before the step ended (for
+      example `nohup cmd &` from a shell that has since exited) is not found by a
+      parent-pid walk.
+    - Docker-confined ACP steps: the walk sees only the Docker client.
+    - Native tools, consult hosts, the checked worker's own supervisor, and
+      `garuda runtime recover`.
+    - Automatic pruning of survivor records (a later close of the same session
+      drops entries that are gone), and any doctor action that stops survivors.
+    - Verification on a real macOS host; the tests run on Linux.
 
 ## Limits and gotchas
 
-- There is no detach option: keep the terminal open, or run inside tmux
-  ([Run it under tmux](long-running-steps.md#run-it-under-tmux)).
-- A flow holds the workspace lease while it runs; another editing run in the
-  same checkout is refused. Use `isolation: worktree` to keep your checkout
-  free.
-- `flow show` reads a flow's records without their lock and repairs nothing;
-  it never changes a flow.
+!!! tip "There is no detach option"
+    Keep the terminal open, or run inside tmux
+    ([Run it under tmux](long-running-steps.md#run-it-under-tmux)).
+
+!!! warning "One editing run per checkout"
+    A flow holds the workspace lease while it runs; another editing run in the
+    same checkout is refused. Use `isolation: worktree` to keep your checkout
+    free.
+
+!!! note "`flow show` is always safe"
+    `flow show` reads a flow's records without their lock and repairs nothing;
+    it never changes a flow.
 
 ## See also
 
@@ -531,3 +599,41 @@ Not covered yet:
 - [Recovery](recovery.md) and [Troubleshooting](../reference/troubleshooting.md#flow-resume-and-recovery).
 - [`notify`](../reference/configuration.md#notify-in-settingsyaml) and
   [`garuda notify test`](../reference/cli.md#garuda-notify-test).
+
+## Next steps
+
+<div class="grid cards" markdown>
+
+-   :material-lifebuoy: **Recovery**
+
+    ---
+
+    What each stop code means and whether you can resume.
+
+    [:octicons-arrow-right-24: Recover a flow](recovery.md)
+
+-   :material-clock-outline: **Long-running steps**
+
+    ---
+
+    Deadlines, silence limits and steps that work for hours.
+
+    [:octicons-arrow-right-24: Set limits](long-running-steps.md)
+
+-   :material-check-decagram: **Checked flows**
+
+    ---
+
+    Let your tests decide whether the result is verified.
+
+    [:octicons-arrow-right-24: Add checks](checked-flows.md)
+
+-   :material-source-pull: **Publish a pull request**
+
+    ---
+
+    Push an approved flow and follow its pull request.
+
+    [:octicons-arrow-right-24: Publish](publish-and-follow.md)
+
+</div>

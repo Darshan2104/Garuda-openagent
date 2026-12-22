@@ -1,6 +1,30 @@
 # How the native harness runs a task
 
-From prompt to finished task, one turn at a time: how `garuda run` and `garuda chat` drive a model until the work is accepted, the budget runs out, or something stops it.
+How `garuda run` and `garuda chat` drive a model one turn at a time, until the work is accepted, the budget runs out, or something stops the run.
+
+```mermaid
+flowchart TD
+  setup["Build the prompt, pick the tools"] --> top["Top of turn: compact if needed, add queued notes"]
+  top --> budget{"Budget left?"}
+  budget -- "yes" --> model["One model call"]
+  budget -- "no: the reserved final turn is used" --> final["Forced final submission: only task_complete is offered"]
+  model --> tools{"Did the model ask for tools?"}
+  tools -- "no" --> nudge["Nudge to keep working, or end when no gate is on"]
+  tools -- "yes" --> run["Screen and run each call"]
+  run --> done{"task_complete accepted by the gate?"}
+  done -- "yes" --> ok["Run ends: success"]
+  done -- "no" --> top
+  nudge --> top
+  click setup "../../harness/agent-definitions/" "Agent definitions"
+  click top "../context/" "How the harness manages context"
+  click budget "../../harness/budgets-and-checks/#turn-and-time-limits" "Turn and time limits"
+  click run "../permissions/" "How a tool call gets screened"
+  click done "../../harness/budgets-and-checks/#the-agents-own-self-check" "The agent's own self-check"
+```
+
+## In one paragraph
+
+Garuda builds one system prompt and one tool list, then repeats a simple cycle. Each cycle, called a turn, is one model call followed by the tool calls the model asked for. Every tool call is screened by the permission rules before it runs, and its result goes back to the model on the next turn. The run ends when the model calls `task_complete` and the completion gate accepts the evidence. If the turn or time budget runs out first, the model gets one reserved final turn and then one forced submission, so finished work is still reported.
 
 **In brief**
 
@@ -12,6 +36,8 @@ From prompt to finished task, one turn at a time: how `garuda run` and `garuda c
 The loop itself is `DefaultAgent.run` in `garuda/core/loop.py`. It only drives turns. Setup lives in `garuda/core/run_state.py`, the notes it injects in `garuda/core/steering.py`, tool execution in `garuda/core/tool_runner.py`, and the end-of-run decision in `garuda/core/termination.py` and `garuda/core/completion.py`.
 
 ## 1. Assembling the prompt
+
+A native run needs a model it can reach. A model with no provider API key and no local `api_base` is refused before any request is sent, with `model.credential_missing` (`garuda/model/credentials.py`); see [Models](../harness/models.md).
 
 The system prompt is planned before any request is sent (`garuda/agents/prompt.py`). It is a list of labelled sections in a fixed order, stable parts first, so a provider's prompt cache can reuse the prefix:
 
@@ -45,23 +71,7 @@ The tool schemas are handed to the context manager, because they count against t
 
 ## 3. The turn loop
 
-```mermaid
-flowchart TD
-  A[Top of turn] --> B[Compact if needed]
-  B --> C[Flush queued notes, save checkpoint]
-  C --> D{Budget checks}
-  D -- reserved final turn used --> F[Forced final submission]
-  D -- continue --> E[Preflight compaction, then model call]
-  E --> G{Tool calls?}
-  G -- none --> H[Nudge, or end if no gate]
-  G -- yes --> I[Screen and run each call]
-  I --> J{task_complete accepted?}
-  J -- yes --> K[Run ends: success]
-  J -- no --> A
-  H --> A
-```
-
-Each pass of the `for` loop in `DefaultAgent.run` is one turn, up to `max_turns` (200 by default):
+The diagram at the top of the page shows one pass. Each pass of the `for` loop in `DefaultAgent.run` is one turn, up to `max_turns` (200 by default):
 
 1. **Compaction check.** `compact_if_needed` asks the context manager whether the history still fits. If it compacts, the goal, todo list and acceptance criteria are pinned back in.
 2. **Steering flush.** Notes queued during the previous turn are appended now, at a point where no tool call is open. The run's state is checkpointed.
@@ -77,7 +87,7 @@ When the response carries tool calls, the loop splits them into contiguous segme
 Each sequential call goes through `ToolRunner`:
 
 1. **Screen.** The permission engine decides allow, ask or deny ([how a tool call gets screened](permissions.md)). Then before-tool hooks run. A hook may block the call, or rewrite it; a rewritten call needs its own permission decision.
-2. **Repeat guard.** A call that has already failed the same way several times is refused before it runs (`garuda/core/repeat_guard.py`).
+2. **Repeat guard.** A call that has already failed the same way 4 times is refused before it runs (`garuda/core/repeat_guard.py`); the third identical failure first gets a note that names the call. The guard only refuses a call whose outcome cannot change. A wait, a network call or a process probe is never refused. While a background task is running, or for 5 minutes after a detached launch, nothing is refused; when that work ends, every recorded failure is re-armed, so the same read runs again and may now succeed. A successful call that may have changed the workspace re-arms failures the same way.
 3. **Execute.** The tool runs against the workspace `Environment`. Ordinary exceptions become error results.
 4. **After-tool hooks**, then the result is shaped to the output budget (or spilled to the session buffer) and appended as a tool message.
 
@@ -141,10 +151,42 @@ The spend gate (`garuda/core/spend.py`) is different. It is created once at the 
 - **Cheap by default.** The `interactive` mode turns on only checks that cost no model call. The stricter gates are opt-in through `--mode eval` or `--mode rigorous` (`garuda/core/modes.py`).
 - **Separate collaborators.** The loop was split into run state, steering, tool runner and completion so that a fix to one area does not carry the risk of all of them (module docstring of `garuda/core/loop.py`).
 
-## Read next
+## Next steps
 
-- How-to: [the native harness](../harness/index.md), [Run and chat](../harness/run-and-chat.md)
-- [How a tool call gets screened](permissions.md)
-- [How the harness manages context](context.md)
-- [How tools, skills and MCP servers are loaded](tools-skills-mcp.md)
-- [How sessions are recorded and resumed](sessions.md)
+<div class="grid cards" markdown>
+
+-   :material-shield-check: **Next explainer: how a tool call gets screened**
+
+    ---
+
+    Allow, ask or deny: what happens between the model's request and the tool running.
+
+    [:octicons-arrow-right-24: Read it](permissions.md)
+
+-   :material-console: **How-to: run and chat**
+
+    ---
+
+    Use the loop: `garuda run` for one task, `garuda chat` for a conversation.
+
+    [:octicons-arrow-right-24: Run and chat](../harness/run-and-chat.md)
+
+-   :material-timer-sand: **How-to: budgets and checks**
+
+    ---
+
+    Set turn, time and spend limits, and the checks a run must pass.
+
+    [:octicons-arrow-right-24: Budgets and checks](../harness/budgets-and-checks.md)
+
+-   :material-book-open-variant: **Reference: `garuda run`**
+
+    ---
+
+    Every flag of the command this page describes.
+
+    [:octicons-arrow-right-24: CLI reference](../reference/cli.md#garuda-run)
+
+</div>
+
+Also: [the native harness](../harness/index.md), [how the harness manages context](context.md), [how tools, skills and MCP servers are loaded](tools-skills-mcp.md), [how sessions are recorded and resumed](sessions.md).

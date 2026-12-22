@@ -1,9 +1,20 @@
 # Events, streaming and errors
 
-A native SDK run records **events** (each model call, tool call, result and
-check) in an event store, and can stream the model's **live text** to your
-code while it is generated. When a run cannot start, the SDK raises a **typed
-error** with the same code the CLI prints.
+A native SDK run records events you can watch, streams the model's text as it is generated, and raises a typed error with the CLI's own code when a run cannot start.
+
+- **Events**: each model call, tool call, result and check, in an event store.
+- **Live text**: the model's answer while it is being generated.
+- **Typed errors**: refusals raised before anything starts.
+
+A flow has its own progress events (`FlowEvent`); see
+[Run workflows from Python](workflows.md#following-a-run).
+
+## Before you start
+
+- Garuda installed in the Python environment your program runs in; see the
+  [SDK overview](index.md#before-you-start).
+- A provider API key or local model: events and live text come from the native
+  harness. Typed errors need nothing; they are raised before a model is called.
 
 ## When to use it
 
@@ -15,7 +26,9 @@ error** with the same code the CLI prints.
 
 ## Quick example
 
-```python
+Use this to show each tool call as the agent makes it.
+
+```python title="watch_tools.py"
 import asyncio
 
 from garuda.core.events import EventStore
@@ -36,6 +49,9 @@ async def main():
 
 asyncio.run(main())
 ```
+
+It prints a `tool:` line for every tool call while the run works, then the
+final answer and the number of events recorded.
 
 ## Events
 
@@ -70,9 +86,10 @@ directory, so `garuda sessions show` reads them later.
 ## Live model deltas
 
 Pass `on_delta` to `SoftwareAgent.run` or `Conversation.run` to receive the
-model's text while each call streams:
+model's text while each call streams. Use this to show the answer as it is
+typed instead of waiting for the end:
 
-```python
+```python title="stream_answer.py"
 import asyncio
 
 from garuda.sdk import SoftwareAgent
@@ -91,6 +108,9 @@ async def main():
 
 asyncio.run(main())
 ```
+
+It prints the text fragment by fragment as the model writes, then the
+assembled final answer.
 
 Each delta is a `LiveDelta` with:
 
@@ -126,7 +146,10 @@ Each has a `code` attribute matching the CLI's refusal code.
 | `FlowNotFound` | `flow.session_not_found`, `flow.not_a_flow` | `FlowRefused` | `Flows.get`, `trajectory` or `resume` names no flow in the project | `Flows.list_flows()` shows ids |
 | `FlowNotResumable` | `flow.already_completed`, `flow.stop_not_resumable`, `flow.quarantined`, `flow.interrupted_unsettled` | `FlowRefused` | `Flows.resume` of a completed flow, an unresumable stop, or a flow whose launched step never settled (cancelled or killed mid-step) | Start a new flow. Other `resume` refusals (`flow.resume_quota_wait`, `flow.recovery_required`, `flow.operation_managed`) stay plain `FlowRefused`: act or wait, then resume again |
 
-```python
+Use this wrapper when the options come from a user or a configuration file,
+so a typo ends with a clear message instead of a traceback:
+
+```python title="run_safely.py"
 import asyncio
 
 from garuda.sdk import (
@@ -155,6 +178,30 @@ async def run_safely(task: str, **options):
 asyncio.run(run_safely("Summarize this repository", workspace=".", runtime="claude"))
 ```
 
+It returns the `AgentResult`, or exits with the error's code and message.
+
+A refusal needs no model and no login, so you can try one now:
+
+```python title="refusal.py"
+import asyncio
+
+from garuda.sdk import SoftwareAgent, WorkspaceUnavailable
+
+
+async def main():
+    try:
+        await SoftwareAgent(workspace="./does-not-exist").run("Summarize this repository")
+    except WorkspaceUnavailable as error:
+        print(error.code, "|", error)
+
+
+asyncio.run(main())
+```
+
+```text title="What you should see"
+workspace.missing | ./does-not-exist does not exist
+```
+
 Other exceptions you may meet, not exported from `garuda.sdk`:
 
 | Exception | From | When |
@@ -167,6 +214,11 @@ Other exceptions you may meet, not exported from `garuda.sdk`:
 | `RuntimeError` | | A second concurrent `run()` on one conversation, or `run()` while it is closing |
 
 ## A failed run is not an exception
+
+!!! note "Two kinds of failure"
+    A **refusal** (the run never started) raises one of the errors above. A
+    **failed run** (it started, then stopped) returns a result with
+    `success=False`.
 
 A run that starts and then fails (turn budget, deadline, model error, a
 completion gate that never passed) **returns** an `AgentResult` with
@@ -181,8 +233,42 @@ A model provider error during the run is also reported this way, not raised.
 - The event store holds every event in memory for the run. For long runs, read
   incrementally with `get_since(cursor)` and keep only what you need.
 
-## See also
+## Next steps
 
-- [Run the harness](harness.md), [Conversations](conversations.md).
-- [Usage, cost and limits](../features/usage-and-limits.md#failed-call-usage).
-- [Troubleshooting](../reference/troubleshooting.md): every error and stop code.
+<div class="grid cards" markdown>
+
+-   :material-sitemap-outline: **Flow events and errors**
+
+    ---
+
+    `FlowEvent`, `FlowResult` and the `FlowRefused` family.
+
+    [:octicons-arrow-right-24: Run workflows from Python](workflows.md#following-a-run)
+
+-   :material-lifebuoy: **Troubleshooting**
+
+    ---
+
+    Every error and stop code, with what to do.
+
+    [:octicons-arrow-right-24: Troubleshooting](../reference/troubleshooting.md)
+
+-   :material-counter: **Usage, cost and limits**
+
+    ---
+
+    What a failed model call still costs, and where it is recorded.
+
+    [:octicons-arrow-right-24: Usage and limits](../features/usage-and-limits.md#failed-call-usage)
+
+-   :material-code-braces: **Examples**
+
+    ---
+
+    Complete programs to copy.
+
+    [:octicons-arrow-right-24: Examples](examples.md)
+
+</div>
+
+Also: [Run the harness](harness.md), [Conversations](conversations.md), [How sessions are recorded and resumed](../how-it-works/sessions.md).

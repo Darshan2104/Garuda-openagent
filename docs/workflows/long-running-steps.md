@@ -1,5 +1,11 @@
 # Long-running steps
 
+Let one flow step work for hours, with a deadline, a silence watchdog and a pause when it stops making progress.
+
+<p class="gd-facts" markdown>Before you start: a flow with a step on an external
+harness such as Claude Code or Codex ([Defining a flow](defining-flows.md)) ·
+`long_run` does not apply to native steps</p>
+
 A flow step can work for hours. Two keys make that safe: `limits` gives a step
 a deadline and a silence watchdog, and `long_run` lets one step run over many
 turns of its harness, starting fresh sessions with a brief of the work so far
@@ -11,7 +17,7 @@ you will not watch.
 
 ## Quick example
 
-```yaml
+```yaml title="garuda.yaml"
 flows:
   overnight:
     description: One long build step in an isolated worktree.
@@ -30,6 +36,26 @@ flows:
 garuda flow run overnight -t "Port the parser to the new AST, one module per turn" --check "python -m pytest -q"
 garuda flow show latest
 ```
+
+While the step runs, `garuda flow show latest` prints a `live:` line with the
+turn it is on and how long it has been silent ([Live status](#live-status)).
+Leave `--check` out on macOS: [checked flows](checked-flows.md) run on Linux
+only. A complete file with its role is in the
+[examples gallery](examples.md#long-run-worktree).
+
+```mermaid
+flowchart LR
+  turn["Garuda sends a turn<br/>and records what changed"] --> d{"What now?"}
+  d -- "every output is there" --> done(["step done"])
+  d -- "outputs missing" --> again["another turn,<br/>same session"]
+  d -- "session full or old" --> fresh["fresh session<br/>with a brief"]
+  d -- "no progress, or<br/>the budget is used" --> pause(["step pauses"])
+  click fresh "#session-rotation-and-briefs" "Session rotation and briefs"
+  click pause "../recovery/#what-to-do-when-a-flow-stops" "What to do when a flow stops"
+```
+
+Another turn and a fresh session both start the loop again. A paused step
+continues with `garuda flow resume`.
 
 ## Step limits
 
@@ -56,12 +82,12 @@ An explicit silence key in the flow or the step wins entirely, and
 `deadline_min` is never defaulted. A resumed flow keeps the value it started
 with. `garuda run` parents and queued background runs never take it.
 
-**A checked step that may run longer than one hour must set
-`limits.deadline_min`.** In a [checked flow](checked-flows.md) each step's
-worker enforces its own deadline and exits cleanly. Without a deadline the
-supervisor kills the worker at 3,600 seconds, and because a killed worker
-cannot prove its cleanup, the flow is quarantined with `flow.step_backstop`.
-With `deadline_min` the backstop moves to the deadline plus 10 minutes.
+!!! warning "A checked step that may run longer than one hour must set `limits.deadline_min`"
+    In a [checked flow](checked-flows.md) each step's worker enforces its own
+    deadline and exits cleanly. Without a deadline the supervisor kills the
+    worker at 3,600 seconds, and because a killed worker cannot prove its
+    cleanup, the flow is quarantined with `flow.step_backstop`. With
+    `deadline_min` the backstop moves to the deadline plus 10 minutes.
 
 ## Long steps: the turn loop
 
@@ -173,7 +199,7 @@ apply to the members of a parallel group, to the lead or workers of a
 While a step runs, `garuda flow show FLOW_ID` prints what it is doing now,
 without taking a lease or writing anything:
 
-```text
+```text title="What you should see"
 flow build-and-review: running
   live: step build (attempt 2), turn 7 in 2 harness session(s), 1 rotation(s), 5 continuation(s)
     session 3f0c…; started 2026-11-27T10:00:00+00:00; last activity 42s ago (2026-11-27T11:41:18+00:00)
@@ -243,8 +269,9 @@ garuda sessions remove-worktree FLOW_ID
   refuses while the work is unpublished (`--force` to override).
   `sessions.keep_days` also prunes old flows' checkpoint refs.
 
-A worktree is a separate place to edit, not confinement: the agent still runs
-as you.
+!!! warning "A worktree is not confinement"
+    A worktree is a separate place to edit, not confinement: the agent still
+    runs as you.
 
 ## Run it under tmux
 
@@ -269,12 +296,15 @@ boundary. The silence limits, `long_run` and the repair turn are for ACP
 steps only: a flow-level `long_run` skips native steps, and a step-level one
 refuses at start with `flow.long_run_unsupported`. A native step already runs
 its own multi-turn loop within one attempt; see
-[The Garuda harness](../harness/index.md).
+[The native harness](../harness/index.md).
 
 ## Limits and gotchas
 
-- A long step without `limits` has no silence watchdog unless `flows.protections`
-  is on for the flow (30/120 minutes): set `silence_min` to choose your own.
+!!! tip "Always set a silence limit"
+    A long step without `limits` has no silence watchdog unless
+    `flows.protections` is on for the flow (30/120 minutes): set `silence_min`
+    to choose your own.
+
 - `no_progress_turns` measures file changes and new outputs. A step that only
   reads for several turns pauses; raise the value for research-heavy steps.
 - A parallel group cannot be `long_run`.
@@ -290,3 +320,33 @@ its own multi-turn loop within one attempt; see
 - [Let one step work for hours](../use-cases/teams.md#let-one-step-work-for-hours)
   and [Run a flow in its own worktree](../use-cases/parallel.md#run-a-flow-in-its-own-worktree).
 - [CLI reference](../reference/cli.md#garuda-flow-rollback).
+
+## Next steps
+
+<div class="grid cards" markdown>
+
+-   :material-lifebuoy: **Recovery**
+
+    ---
+
+    Continue a step after a pause, a usage limit or a crash.
+
+    [:octicons-arrow-right-24: Recover a flow](recovery.md)
+
+-   :material-play-circle-outline: **Run, watch and resume**
+
+    ---
+
+    Follow a long flow from another shell and get notified.
+
+    [:octicons-arrow-right-24: Read](run-watch-resume.md)
+
+-   :material-view-grid-outline: **Examples gallery**
+
+    ---
+
+    A complete overnight flow in its own worktree.
+
+    [:octicons-arrow-right-24: Open the example](examples.md#long-run-worktree)
+
+</div>
