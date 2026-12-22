@@ -105,15 +105,20 @@ def _checked(plan) -> bool:
                for check in getattr(plan, "checks", None) or ())
 
 
-def _owned_shape_blockers(name: str, flow: dict, block, *, checked: bool) -> None:
+def _owned_shape_blockers(name: str, flow: dict, block, *, checked: bool,
+                          owned_shapes: bool = False) -> None:
     """Flow shapes the owned engine refuses after admission, refused before it.
 
     Step ``retries`` follow the CLI rule (#810): a reviewed step, the terminal
     reviewer of a reviewed flow and a parallel group refuse them when the
     configuration loads (for every caller), and a checked flow refuses them with
     the engine's own ``flow.retries_unsupported``; a dashboard-owned flow without
-    checks runs them. A non-shared ``isolation`` refuses
-    (``starter.isolation_unsupported``); parallel groups are refused below.
+    checks runs them. With ``approvals.owned_shapes: true`` (``owned_shapes``,
+    #1207) a checked flow runs them too. A non-shared ``isolation`` refuses
+    (``starter.isolation_unsupported``); parallel groups are refused below unless
+    ``owned_shapes`` admits them. ``on_result`` routes (#1054) are refused
+    unless ``owned_shapes`` admits them (#1207 part 3); a check step (#1138) is
+    refused whatever the setting: its command runs outside any owned worker.
     Packaged flows have none of these shapes, so the packaged starters'
     authority is unchanged. Blockers are not part of the envelope or its digest.
     """
@@ -121,20 +126,22 @@ def _owned_shape_blockers(name: str, flow: dict, block, *, checked: bool) -> Non
     from garuda.flows.engine import RETRIES_UNSUPPORTED, retries_refused
 
     for step in effective_flow_steps(flow):
-        if step.get("retries") and retries_refused(verification=checked):
+        if step.get("retries") and retries_refused(verification=checked,
+                                                   owned_shapes=owned_shapes):
             block(RETRIES_UNSUPPORTED,
                   f"Step {step['id']} sets retries: {step['retries']}, which a checked flow "
                   "never runs: its evidence and resume checkpoint assume a stopped attempt "
                   "ends the run.",
                   f"Remove the step's retries or the checks; `garuda flow run {name}` without "
                   "--check runs them.")
-    if any("on_result" in step or "check" in step for step in flow.get("steps", [])):
+    routes = any("on_result" in step for step in flow.get("steps", []))
+    checks = any("check" in step for step in flow.get("steps", []))
+    if checks or (routes and not owned_shapes):
         from garuda.flows.branching import UNSUPPORTED_STOP
 
         block(UNSUPPORTED_STOP,
               f"Flow {name} routes on step results ("
-              + ("on_result or a check step" if any("check" in step for step in flow.get("steps", []))
-                 else "on_result")
+              + ("on_result or a check step" if checks else "on_result")
               + "), which a dashboard start does not run yet: owned evidence and resume "
               "assume steps run in list order.",
               f"Run `garuda flow run {name}` from a terminal without checks.")
@@ -224,9 +231,17 @@ def flow_authority(plan, context, *, max_permission: str, server_epoch: str,
     #: Whether an owned delegate step is admitted (``approvals.owned_delegate``, #1172).
     delegated = False
     flow = context.flow or {"steps": []}
-    _owned_shape_blockers(plan.target, flow, block, checked=_checked(plan))
+    checked = _checked(plan)
+    shapes = _owned_shapes(context)
+    _owned_shape_blockers(plan.target, flow, block, checked=checked, owned_shapes=shapes)
+    # approvals.owned_shapes (#1207) is bound whenever it is on: besides the shapes
+    # it admits (checked retries, parallel groups, on_result routes), it decides
+    # whether a checked flow's steps get flows.protections' default retries, which
+    # no flow definition names. Turning it on or off after a preview changes the
+    # digest, so the start refuses; with it off the envelope is unchanged.
+    shaped = shapes
     for index, step in enumerate(flow.get("steps", [])):
-        if step.get("parallel"):
+        if step.get("parallel") and not shapes:
             from garuda.flows.engine import PARALLEL_OWNED_REASON
 
             block("starter.parallel_ownership_unavailable",
@@ -259,6 +274,8 @@ def flow_authority(plan, context, *, max_permission: str, server_epoch: str,
                 continue
             configured = context.resolved.config.get("roles", {}).get(role, {})
             no_edits = (step.get("write_policy") or configured.get("write_policy")) == "no-edits"
+            if shapes and step.get("parallel"):
+                no_edits = True  # an owned group's member always launches no-edits (#1207)
             roles[role] = _role_scope(context, role, no_edits=no_edits,
                                       max_permission=max_permission, block=block)
             steps.append({"index": index, "id": step.get("id"), "role": role,
@@ -284,11 +301,19 @@ def flow_authority(plan, context, *, max_permission: str, server_epoch: str,
                  # ... and approvals.confined_copies when it is on (#1183): turning it
                  # off after a preview changes the digest, so the start refuses.
                  **({"confined_copies": True} if delegated and _confined(context) and any(
-                     (s.get("delegate") or {}).get("mode") == "edit" for s in steps) else {})},
+                     (s.get("delegate") or {}).get("mode") == "edit" for s in steps) else {}),
+                 # Bound whenever it is on (#1207, see `shaped` above); absent when off.
+                 **({"owned_shapes": True} if shaped else {})},
         "capabilities": _capabilities(backend_available, approval_available),
     }
     return {"digest": digest(envelope), "can_start": not blockers,
             "envelope": envelope, "diagnostics": blockers}
+
+
+def _owned_shapes(context) -> bool:
+    from garuda.config.garuda_yaml import owned_shapes_enabled
+
+    return owned_shapes_enabled(getattr(getattr(context, "resolved", None), "config", None))
 
 
 def _confined(context) -> bool:
