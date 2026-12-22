@@ -26,7 +26,8 @@ continues with the next attempt. If any fact cannot be proved nothing is
 written: the attempt stays quarantined and the refusal says what is uncertain
 and which command comes next. Unchecked CLI flows are never continued this way,
 and neither is a ``delegate`` step's attempt (#1172), which runs several owned
-sessions at once.
+sessions at once, nor an owned parallel group's attempt (#1207), which runs one
+owned worker per member.
 
 A **dashboard-started** (owned) flow, checked or not, runs every step in the
 same owned worker under the same subreaper and writes the same launch record,
@@ -203,6 +204,11 @@ def prove(store, flow_session: str, meta: dict, *, recover=None, owned: bool = F
         refuse("it is a delegate step's attempt, whose several owned sessions and their "
                "records are never continued after the flow's process died", new_flow)
     record = launches.read(engine.flow_dir(store, flow_session), step, attempt)
+    if isinstance(record, dict) and record.get("kind") == launches.GROUP_KIND:
+        # An owned parallel group's attempt (#1207), as its own record says: one
+        # owned worker per member, each with its own launch record.
+        refuse("it is a parallel group's attempt, whose several owned workers are never "
+               "continued after the flow's process died", new_flow)
     if (record is None or record.get("backend") != "linux-subreaper"
             or not _identity(record.get("supervisor"))
             or not _identity(record.get("parent_owner"))

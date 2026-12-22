@@ -52,6 +52,11 @@ CLI request:
   it off, never on; while it is off a checked or dashboard-started flow with a
   ``delegate`` step is refused before anything starts
   (``flow.delegate_verification_unavailable``);
+- ``approvals.owned_shapes`` (#1207) is off unless set and a project may turn it
+  off, never on; while it is off a checked or dashboard-started flow with step
+  ``retries`` (``flow.retries_unsupported``), a parallel group
+  (``flow.parallel_verification_unavailable``) or ``on_result`` routes
+  (``flow.branching_unsupported``) is refused;
 - ``approvals.confined_copies`` (#1183) is off unless set and a project may turn
   it off, never on; while it is on each session of an owned ``delegate`` step
   with ``mode: edit`` can write only its own copy, and a host that cannot confine
@@ -1097,7 +1102,7 @@ def parse(data: Any, *, source: str = "") -> dict:
     if "approvals" in data:
         approvals = _mapping(data["approvals"], "approvals",
                              ("park_timeout_sec", "signoff_steps", "parallel_edits",
-                              "owned_delegate", "confined_copies"))
+                              "owned_delegate", "confined_copies", "owned_shapes"))
         out["approvals"] = {}
         if "park_timeout_sec" in approvals:
             out["approvals"]["park_timeout_sec"] = _int(
@@ -1123,6 +1128,11 @@ def parse(data: Any, *, source: str = "") -> dict:
             if not isinstance(approvals["confined_copies"], bool):
                 _fail("approvals.confined_copies", "must be true or false")
             out["approvals"]["confined_copies"] = approvals["confined_copies"]
+        if "owned_shapes" in approvals:
+            # Off by default (#1207); only when written, as signoff_steps.
+            if not isinstance(approvals["owned_shapes"], bool):
+                _fail("approvals.owned_shapes", "must be true or false")
+            out["approvals"]["owned_shapes"] = approvals["owned_shapes"]
     _check_references(out)
     return out
 
@@ -1453,6 +1463,16 @@ def resolve(
         approvals["owned_delegate"] = value
         prov["approvals.owned_delegate"] = source
     for source, doc in layers:
+        value = doc.get("approvals", {}).get("owned_shapes")
+        if value is None:
+            continue
+        if source == PROJECT and value and not approvals.get("owned_shapes"):
+            # A project may turn owned flow shapes off, never on (#1207).
+            _fail("approvals.owned_shapes", "a project may turn owned flow shapes off, "
+                  "never on; set it in your user garuda.yaml", code="config.project_widening")
+        approvals["owned_shapes"] = value
+        prov["approvals.owned_shapes"] = source
+    for source, doc in layers:
         value = doc.get("approvals", {}).get("confined_copies")
         if value is None:
             continue
@@ -1577,6 +1597,19 @@ def owned_delegate_enabled(config: dict | None) -> bool:
     :mod:`garuda.flows.delegate_edit`).
     """
     return ((config or {}).get("approvals") or {}).get("owned_delegate") is True
+
+
+def owned_shapes_enabled(config: dict | None) -> bool:
+    """``approvals.owned_shapes`` of a resolved configuration: off unless set true (#1207).
+
+    On, a checked CLI flow (``garuda flow run --check``) and a dashboard flow start
+    run step ``retries`` (each attempt its own owned worker, proved closed before
+    the next starts), parallel groups (each member its own read-only owned worker)
+    and ``on_result`` routes in a flow without a check step (each visit an owned
+    attempt). A resume reads the value the flow recorded when it started, never
+    this setting.
+    """
+    return ((config or {}).get("approvals") or {}).get("owned_shapes") is True
 
 
 def confined_copies_enabled(config: dict | None) -> bool:
