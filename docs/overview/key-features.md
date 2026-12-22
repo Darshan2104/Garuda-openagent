@@ -582,8 +582,12 @@ Garuda from Python code. Section: [Python SDK](../sdk/index.md).
 
 These are known gaps.
 
-Parallel groups (`dual-review`, `team-build`) cannot run in a checked
-flow or from the dashboard (`flow.parallel_verification_unavailable`).
+Parallel groups (`dual-review`, `team-build`) and step retries run in a
+checked flow or from the dashboard only when you turn on
+[`approvals.owned_shapes`](../reference/configuration.md#approvals) (off by
+default); otherwise they are refused (`flow.parallel_verification_unavailable`,
+`flow.retries_unsupported`). See
+[Retries, parallel groups and branching](../workflows/checked-flows.md#retries-parallel-groups-and-branching).
 
 ## Next steps
 

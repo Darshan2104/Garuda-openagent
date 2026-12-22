@@ -2,6 +2,7 @@
 (B6 budget reminders, E3 repetition detection)."""
 
 import asyncio
+import time
 from pathlib import Path
 
 import pytest
@@ -373,6 +374,7 @@ async def test_a_background_writer_cannot_be_hidden_by_the_action_memo(tmp_path:
 
     target = tmp_path / "out.txt"
     target.write_text("before\n")
+    go = tmp_path / "go"
     env = LocalEnvironment(workspace_root=tmp_path)
     ctx = ToolContext(session_id="bg-memo")
     memo = ActionMemo()
@@ -391,7 +393,10 @@ async def test_a_background_writer_cannot_be_hidden_by_the_action_memo(tmp_path:
         ToolCall(
             id="b",
             name="bash_background",
-            arguments={"command": f"sleep 0.5; echo after > {target}; sleep 30"},
+            # It writes only once released, so the first read below always sees
+            # "before", however slowly this host runs (#1222).
+            arguments={"command": f"until [ -e {go} ]; do sleep 0.05; done; "
+                                  f"echo after > {target}; sleep 30"},
         ),
     )
     task_id = started.split("task ")[1].split(" ")[0]
@@ -399,7 +404,12 @@ async def test_a_background_writer_cannot_be_hidden_by_the_action_memo(tmp_path:
     read = ToolCall(id="r", name="read_file", arguments={"path": str(target)})
     assert "before" in await through_memo(ReadFileTool(), read)
 
-    await asyncio.sleep(1.2)  # the writer runs, seen by nothing in the tool stream
+    go.touch()  # the writer runs, seen by nothing in the tool stream
+    # Wait for its write on disk, not a fixed sleep a loaded host can outlast.
+    deadline = time.monotonic() + 30
+    while "after" not in target.read_text():
+        assert time.monotonic() < deadline, "the background writer never wrote"
+        await asyncio.sleep(0.05)
     await through_memo(
         TaskOutputTool(), ToolCall(id="p", name="task_output", arguments={"task_id": task_id})
     )

@@ -542,7 +542,7 @@ flows:
 - `retries: N` (0 to 10) reruns a plain step that failed. A reviewed step
   reruns through `review.max_rounds` instead, and the terminal reviewer of a
   reviewed flow can't set it. A flow run with `--check` refuses step retries
-  (`flow.retries_unsupported`).
+  (`flow.retries_unsupported`) unless `approvals.owned_shapes` is on.
 - A **parallel group** (`{id: audit, parallel: [security, tests], inputs: [patch], outputs: [findings]}`)
   runs several read-only reviewers on one snapshot at once; a later step
   receives all their findings. External members must be `permissions: readonly`

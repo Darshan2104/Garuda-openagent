@@ -405,10 +405,12 @@ garuda web --allow-workspace . --max-permission auto
 
 The dashboard's Flows page lists your flows, starts one (on Linux), follows
 each step live, shows approvals and resumes a stopped dashboard flow. A flow
-started from the dashboard is resumed only from the dashboard. Flows with a
-parallel group, a delegate step or `isolation: worktree`, and checked flows
-with `retries`, cannot start there; the page offers the `garuda flow run`
-command instead. A session page shows a delegate attempt's lead, worker and
+started from the dashboard is resumed only from the dashboard. Flows with
+`isolation: worktree` cannot start there. Flows with a delegate step need
+`approvals.owned_delegate`, and flows with a parallel group or checked flows
+with `retries` need `approvals.owned_shapes`
+([approvals settings](../reference/configuration.md#approvals)). Otherwise the
+page offers the `garuda flow run` command instead. A session page shows a delegate attempt's lead, worker and
 citer roles, each round's workers with their status and reason, the lead's
 sessions and the citation pass. See
 [Web dashboard → Flows](../guides/web-dashboard.md#flows).
