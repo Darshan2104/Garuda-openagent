@@ -495,14 +495,25 @@ async def _interrupted_attempt(repo, monkeypatch):
     _install(monkeypatch, launcher)
     _write_config(_config())
     task = asyncio.create_task(_run(repo))
-    await asyncio.wait_for(started.wait(), 30)
-    for _ in range(3000):
+    # The lead turn and both frozen copies come first: on a loaded host that can
+    # outlast a fixed 30 s (#1222), so wait for the worker or for the run to end.
+    waiting = asyncio.ensure_future(started.wait())
+    await asyncio.wait({waiting, task}, timeout=180, return_when=asyncio.FIRST_COMPLETED)
+    if not started.is_set():
+        waiting.cancel()
+        if not task.done():
+            task.cancel()
+        outcome = (await asyncio.gather(task, return_exceptions=True))[0]
+        pytest.fail(f"the interrupted worker never started: {outcome}")
+    deadline = asyncio.get_running_loop().time() + 120
+    while True:
         flow_dir = engine.flow_dir(SessionStore(), launcher.launches[0].flow_session)
         path = flow_dir / "progress" / f"{STEP}-1.delegate.jsonl"
         if path.exists() and any(row.get("event") == "worker" and row.get("label") == "r1-api"
                                  and row.get("status") == "done"
                                  for row in map(json.loads, path.read_text().splitlines())):
             break
+        assert asyncio.get_running_loop().time() < deadline, "r1-api never settled"
         await asyncio.sleep(.01)
     await asyncio.sleep(.1)
     task.cancel()

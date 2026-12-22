@@ -403,3 +403,27 @@ def test_wait_gone_fails_on_a_process_still_alive_at_the_timeout(sleeper):
     with pytest.raises(AssertionError, match=f"pid {sleeper.pid} still alive"):
         _wait_gone(sleeper.pid, timeout=0.3)
     assert sleeper.poll() is None
+
+
+def test_an_unreaped_zombie_owner_does_not_block_recovery_as_a_live_one(sleeper):
+    """#1222: `_wait_gone` counts a killed step worker that its parent has not reaped
+    yet as gone, and recovery must agree: a zombie keeps its start identity but runs
+    nothing, so it is no live instance whose runtime must be left alone."""
+    from garuda.runtime.recovery import RecoveryError, _process_identity, _refuse_live_owner
+
+    child = {"pid": sleeper.pid, "owner": {"pid": sleeper.pid,
+                                           "identity": _process_identity(sleeper.pid)}}
+    with pytest.raises(RecoveryError, match="belongs to live Garuda process"):
+        _refuse_live_owner(child, _process_identity)
+    sleeper.kill()  # not waited for: it stays a zombie of this process
+    deadline = time.monotonic() + 10
+    while not _proc_state_is_zombie(sleeper.pid):
+        assert time.monotonic() < deadline, "the killed owner did not become a zombie"
+        time.sleep(0.02)
+    assert _process_identity(sleeper.pid) == child["owner"]["identity"]
+    _refuse_live_owner(child, _process_identity)  # dead: no refusal
+
+
+def _proc_state_is_zombie(pid):
+    with open(f"/proc/{pid}/stat") as handle:
+        return handle.read().rsplit(")", 1)[1].split()[0] == "Z"
