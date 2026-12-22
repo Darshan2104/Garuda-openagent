@@ -281,11 +281,36 @@ async def execute_owned_role(request: OwnedRoleRequest, capability, *, approval=
             raise ValueError("owned role workspace identity changed")
         await owned_call("admitted-sources", {"sources": [asdict(source) for source in request.sources]})
 
+    def untrusted_refusal(exc):
+        """A source below a folder other users can write to or own (#1230): its own
+        stop code and a message naming the folder, not a bare worker error."""
+        if str(exc) != "UntrustedAncestor":
+            return None
+        from garuda.config_sources import (
+            UNTRUSTED_SOURCE_STOP,
+            untrusted_source_folder,
+            untrusted_source_message,
+        )
+
+        message = untrusted_source_message(
+            untrusted_source_folder([asdict(source) for source in request.sources]))
+        refused = RoleRefused(UNTRUSTED_SOURCE_STOP, message)
+        refused.message = message
+        return refused
+
     try:
         await control.guard.race(validate_sources())
     except CleanupUncertain:
         await control.guard.stop_heartbeat()
         raise
+    except AcceptanceWorkError as exc:
+        refused = untrusted_refusal(exc)
+        if refused is None:
+            raise
+        # Refused before the worker started: nothing to close, so the flow
+        # settles the attempt with a stopped receipt and records the stop.
+        refused.harness_closed = True
+        raise refused from exc
     process = await LinuxProcessSupervisor().prepare()
     launch_record = _launch_recorder(payload, request, control)
     launch_record(phase="prepared", supervisor=dict(process.supervisor))
@@ -343,8 +368,14 @@ async def execute_owned_role(request: OwnedRoleRequest, capability, *, approval=
                 # This domain refusal arrives only after the source helper itself
                 # has proved closure. CleanupUncertain must retain quarantine.
                 normal_result = True
-                refused = RoleRefused("flow.authority_changed",
-                                      "owned role configuration changed during execution")
+                # Still flow.authority_changed when a source's folder became untrusted
+                # during the step (#1230): the authority the attempt was admitted
+                # with changed mid-flow. Only the message names the folder.
+                untrusted = untrusted_refusal(exc)
+                message = "owned role configuration changed during execution"
+                if untrusted is not None:
+                    message = f"{message}: {untrusted.message}"
+                refused = RoleRefused("flow.authority_changed", message)
                 # The worker tree is proved closed: the refusal carries the attempt's
                 # bound closure so the flow settles it with a receipt (the closing
                 # below still runs; a failure there replaces this refusal).
@@ -355,7 +386,7 @@ async def execute_owned_role(request: OwnedRoleRequest, capability, *, approval=
                 refused.result = StepResult(
                     request.session_id, False, "", closure=closure, error=str(refused),
                     refusal={"code": refused.code,
-                             "message": "owned role configuration changed during execution"})
+                             "message": message})
                 raise refused from exc
             normal_result = True
             closure = bound_closure(terminal)

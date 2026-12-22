@@ -37,8 +37,33 @@ def private_file(fd: int) -> None:
         raise StorageUnavailable("record is not an owner-only regular file")
 
 
-def open_directory(path: Path, *, private_ancestors: bool = True) -> int:
-    """Traverse without links; by default also refuse writable ancestors."""
+class UntrustedAncestor(StorageUnavailable):
+    """A folder on a private path is writable by other users, or owned by one.
+
+    ``folder`` is the first such folder; ``reason`` is ``"writable"`` (group- or
+    world-writable, and not a root-owned sticky folder such as ``/tmp``) or
+    ``"owner"`` (owned by a user other than root and the current user).
+    """
+
+    def __init__(self, folder: Path, reason: str):
+        super().__init__(f"private directory has an untrusted ancestor: {folder}")
+        self.folder = folder
+        self.reason = reason
+
+
+def open_directory(path: Path, *, private_ancestors: bool = True,
+                   shared_ancestors: Path | None = None) -> int:
+    """Traverse without links; by default also refuse writable ancestors.
+
+    ``shared_ancestors``: a folder on ``path`` that, with every folder above it,
+    may be writable by other users. Only Garuda's own package folder is passed
+    (#1230): whoever can write to it or above it can rewrite Garuda's code there,
+    so refusing its files protects nothing. Folders below it, and the owner rule
+    everywhere, are checked as usual.
+    """
+    shared = len(shared_ancestors.parts) if shared_ancestors is not None else 0
+    if shared and path.parts[:shared] != shared_ancestors.parts:
+        shared = 0
     if not path.is_absolute() or ".." in path.parts:
         raise StorageUnavailable("private directory must have an absolute contained path")
     fd = os.open("/", os.O_RDONLY | os.O_DIRECTORY)
@@ -49,10 +74,11 @@ def open_directory(path: Path, *, private_ancestors: bool = True) -> int:
             fd = next_fd
             info = os.fstat(fd)
             shared_tmp = info.st_uid == 0 and bool(info.st_mode & stat.S_ISVTX)
-            if (info.st_uid not in (0, os.getuid())
-                    or (private_ancestors and info.st_mode & 0o022 and not shared_tmp)):
-                refused = Path(*path.parts[: index + 1])
-                raise StorageUnavailable(f"private directory has an untrusted ancestor: {refused}")
+            if info.st_uid not in (0, os.getuid()):
+                raise UntrustedAncestor(Path(*path.parts[: index + 1]), "owner")
+            if (private_ancestors and index >= shared and info.st_mode & 0o022
+                    and not shared_tmp):
+                raise UntrustedAncestor(Path(*path.parts[: index + 1]), "writable")
         return fd
     except BaseException:
         os.close(fd)
