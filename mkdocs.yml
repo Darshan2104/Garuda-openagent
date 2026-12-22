@@ -230,6 +230,7 @@ nav:
           - Flow verification ownership: design/2026-10-08-flow-verification-ownership-design.md
           - Owned one-click flow starts: design/2026-10-08-owned-one-click-flow-starts-design.md
           - Owned delegate steps: design/2026-12-13-owned-delegate-steps-design.md
+          - Owned flow shapes: design/2026-12-18-owned-flow-shapes-design.md
           - Read-only stray change on resume: design/2026-12-18-readonly-stray-change-resume-design.md
       - Implementation plans:
           - plans/index.md
