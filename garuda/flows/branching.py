@@ -29,7 +29,8 @@ configuration loads (:func:`validate`).
 launches no agent. Its results are ``check.passed`` (exit 0) and
 ``check.failed`` (any other exit), measured by Garuda; ``check.passed`` plays
 the part ``done`` plays for an agent step. A flow with a check step is a
-branching flow (:func:`uses_branching`).
+branching flow (:func:`uses_branching`). It may have an ``orchestrate`` step (#1240)
+on its main line, which no route leads back to (:func:`_orchestrate_once`).
 
 Off unless the user-level ``settings.yaml`` sets ``flows: {branching: true}``
 (and ``check_steps: true`` for a check step); read from the global settings
@@ -215,6 +216,9 @@ def validate(steps, *, path: str, fail) -> None:
             fail(f"{at}.max_hops", "applies only to a step with on_result")
         if branched and ("parallel" in step or "delegate" in step):
             fail(at, f"a flow that uses {uses} cannot have parallel or delegate steps yet")
+        if branched and "orchestrate" in step and not any(is_check(s) for s in steps):
+            fail(at, f"a flow that uses {uses} cannot have orchestrate steps yet, except with a "
+                 "check step; use two flows")
         if branched and "signoff" in step:
             fail(f"{at}.signoff", f"a flow that uses {uses} cannot have signoff steps yet (a "
                  "route could skip the sign-off or re-run the step it approved); use two flows",
@@ -272,6 +276,7 @@ def validate(steps, *, path: str, fail) -> None:
             continue
         seen.add(node)
         todo.extend(every[node])
+    _orchestrate_once(steps, every, branch, path=path, fail=fail)
     for i, step in enumerate(steps):
         if step["id"] != terminal and step["id"] not in seen:
             fail(f"{path}[{i}]", f"step {step['id']!r} can never run (no route or main-line "
@@ -286,6 +291,27 @@ def validate(steps, *, path: str, fail) -> None:
             trail.add(current)
             current = on_done[current]
     _inputs_settled(steps, nodes, on_done, path=path, fail=fail)
+
+
+def _orchestrate_once(steps, every: dict[str, set], branch: set[str], *, path: str,
+                      fail) -> None:
+    """An orchestrate step is on the main line and no route leads back to it (#1240): it
+    applies its work once and is never run again after that."""
+    for i, step in enumerate(steps):
+        if "orchestrate" not in step:
+            continue
+        if step["id"] in branch:
+            fail(f"{path}[{i}]", "an orchestrate step cannot be a branch step (the target of a "
+                 "failure route); it runs on the main line only")
+        seen, todo = set(), list(every.get(step["id"], ()))
+        while todo:
+            node = todo.pop()
+            if node is not None and node not in seen:
+                seen.add(node)
+                todo.extend(every.get(node, ()))
+        if step["id"] in seen:
+            fail(f"{path}[{i}]", f"a route leads back to the orchestrate step {step['id']!r}, "
+                 "which never runs again once its work is applied; route to a step after it")
 
 
 def _inputs_settled(steps, nodes, on_done, *, path: str, fail) -> None:

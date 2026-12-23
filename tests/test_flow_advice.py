@@ -219,6 +219,7 @@ EXPECTED_PACKAGED = {
     ("team-build", "fix"), ("team-build", "review"),
     ("gated-build", "plan"), ("gated-build", "build"), ("gated-build", "review"),
     ("split-build-review", "build"), ("split-build-review", "review"),
+    ("orchestrate", "solve"), ("orchestrate", "review"),
 }
 
 

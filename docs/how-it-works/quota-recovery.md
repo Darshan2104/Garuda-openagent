@@ -2,6 +2,25 @@
 
 When a Codex or Claude step stops because the account's usage limit is reached, Garuda records the stop, works out when the limit resets, and an hourly job continues the flow once it may.
 
+```mermaid
+flowchart TD
+    limit["Step hits the<br/>usage limit"] -->|typed error| stop["Flow stops<br/>receipt written"]
+    stop -->|recovery enabled| wait["Recorded as<br/>waiting-for-quota"]
+    wait -->|every hour| tick["garuda recovery tick"]
+    tick -->|limit not reset yet| wait
+    tick -->|limit reset| check{"Anything changed<br/>while waiting?"}
+    check -->|no| resume["Flow resumes<br/>from the pending step"]
+    check -->|yes| blocked["Blocked<br/>needs a person"]
+    click limit "../acp/" "How Garuda drives another harness over ACP"
+    click stop "../../workflows/recovery/" "Recovery: usage limits"
+    click tick "../../features/scheduled-recovery/" "Scheduled recovery"
+    click resume "../flow-engine/#9-resume" "How a flow resumes"
+```
+
+## In one paragraph
+
+A usage limit is not a failure of the work, so Garuda treats it as a pause. It records the stopped step, the time the limit resets, and fingerprints of the flow's records and the workspace. Once an hour a small scheduled job looks at the waiting flows. When a flow's limit has reset and nothing changed while it waited, the job continues that flow through the normal resume path, so finished steps are never run again. If the configuration, the account, the workspace or the records changed, the flow is blocked for a person to look at instead.
+
 **In brief**
 
 - The harness's usage-limit error is typed when it arrives (`harness.limit_reached`), with the reset time if the harness reported one.
@@ -41,7 +60,7 @@ Either way the stop is settled like any other: the step's receipt is written, an
 
 ## Step 3: the stop is recorded for recovery
 
-Recovery is opt-in. A flow is enrolled only when recovery is enabled at the moment it starts. `FlowExecutionService` in `garuda/flows/service.py` then attaches a `FlowRecovery` to the runner, unless the flow is check-protected (`--check`), has parallel steps, or has retries. Those flows get a recovery status of `unsupported` instead.
+Recovery is opt-in. A flow is enrolled only when recovery is enabled at the moment it starts. `FlowExecutionService` in `garuda/flows/service.py` then attaches a `FlowRecovery` to the runner, unless the flow is check-protected (`--check`) or has a parallel group, a delegate step, a sign-off step, a step with `retries`, or a branching step (`on_result` or a check step). Those flows get a recovery status of `unsupported` instead.
 
 **Admission.** When an enrolled flow starts, `FlowRecovery.admit` in `garuda/flows/quota_recovery.py` records what the continuation must later match: a digest of the resolved configuration, the configuration source files, each role's resolved plan, and, if any role uses Codex, the Codex account digest and CLI version from its account read. A flow with no Codex or Claude role is marked `unsupported`.
 
@@ -87,23 +106,18 @@ Recovery is first saved as disabled. It is switched on only after Garuda reads b
 
 ```mermaid
 flowchart TD
-    T[recovery tick] --> E{enabled?}
-    E -- no --> D[outcome: disabled]
-    E -- yes --> R[next flow record]
-    R --> S{state}
-    S -- dispatch-reserved / running --> O{owner alive?}
-    O -- no --> U[mark uncertain, never replay]
-    O -- yes --> R
-    S -- waiting-for-quota --> Q{Claude or Codex}
-    Q -- Claude --> C{now past next_check?}
-    C -- no --> R
-    Q -- Codex --> P{account read shows quota available?}
-    P -- no --> R
-    C -- yes --> K[claim the record]
-    P -- yes --> K
-    K --> F[FlowExecutionService.resume]
-    F --> X[stop: at most one dispatch per tick]
+    T["recovery tick"] -->|recovery enabled| R["Next waiting flow record"]
+    R --> O{"Already dispatched<br/>and its owner died?"}
+    O -->|yes| U["Mark uncertain,<br/>never replay"]
+    O -->|no| Q{"May it continue?"}
+    Q -->|"Claude: clock past next_check"| K["Claim the record"]
+    Q -->|"Codex: account read shows quota"| K
+    Q -->|not yet| R
+    K --> F["FlowExecutionService.resume"]
+    F --> X["Stop: at most one<br/>dispatch per tick"]
 ```
+
+With recovery disabled the tick does nothing and reports the outcome `disabled`. A record that is already `dispatch-reserved` or `running` with a live owner is left alone.
 
 `FlowRecovery.tick` walks the records:
 
@@ -137,9 +151,15 @@ To give up on a waiting continuation:
 garuda recovery cancel <flow-session>
 ```
 
+A harness upgrade during a long wait changes what a resumed step would launch, and for Codex the continuation then blocks because the CLI version no longer matches admission. With `harnesses.managed_versions: true` in the user-level `settings.yaml`, Garuda keeps the harness versions a flow started with installed until that flow ends; see [Recovery](../workflows/recovery.md).
+
 ## Checked flows wait in place
 
 Quota recovery never runs a checked flow (`garuda flow run <flow> -t <task> --check <command>`), because only `garuda flow resume` restores the original check request. Instead, `garuda/flows/checked_quota.py` lets the process that ran the flow wait for the reset itself. If a Claude step stops with `flow.quota_wait`, its worker and every descendant were proven closed, and the reported reset is in the future, the process records itself as the waiter (`flow_quota_wait` in the flow's metadata), sleeps until the reset plus the same 120-second margin, and then continues as `garuda flow resume` would. A repeated limit waits again only for a strictly later reset, so a stale reset cannot loop. If the process is killed while waiting, the stop is still a settled, resumable `flow.quota_wait`.
+
+## Outages are a different wait
+
+A network drop, a provider overload or a harness that exits mid-turn is not a usage limit and never enters quota recovery. With `infra_wait: true` on the flow (or `flows.protections` on), such a step stops with the resumable `flow.infra_wait`, and the process that ran the flow waits and runs the step again (`garuda/flows/infra_wait.py`). See [How a flow runs, step by step](flow-engine.md#8-stops).
 
 ## Why it works this way
 
@@ -148,10 +168,34 @@ Quota recovery never runs a checked flow (`garuda flow run <flow> -t <task> --ch
 - **Small, owned footprint.** One marked crontab block, one wrapper and one store. Garuda edits only its own block and checks it can read the entry back before turning recovery on.
 - **One engine.** Recovery is a service around `FlowExecutionService`, not a second runner. Leases, capacity, role checks and receipts work the same as in a manual `garuda flow resume`.
 
-## Read next
+## Next steps
 
-- How to use it: [Scheduled recovery](../features/scheduled-recovery.md) and [Recovery](../workflows/recovery.md).
-- [How Garuda drives another harness over ACP](acp.md): where `harness.limit_reached` comes from.
-- [How a flow runs, step by step](flow-engine.md): receipts, the journal and resume.
-- [How one step runs for hours](long-steps.md): what a long step does between turns.
-- [How checked flows prove the result](checked-flows.md): why checked flows wait in place.
+<div class="grid cards" markdown>
+
+-   :material-language-python: **Next explainer: the SDK**
+
+    ---
+
+    What `SoftwareAgent`, `Conversation` and `Flows` do underneath, natively or on another harness.
+
+    [:octicons-arrow-right-24: How the SDK maps onto the runtime](sdk.md)
+
+-   :material-calendar-clock: **Turn recovery on**
+
+    ---
+
+    `garuda recovery enable`, which flows are covered, how to read the status, and the macOS LaunchAgent.
+
+    [:octicons-arrow-right-24: Scheduled recovery](../features/scheduled-recovery.md)
+
+-   :material-lifebuoy: **Handle a usage-limit stop yourself**
+
+    ---
+
+    What `flow.quota_wait` means, when a resume is refused, and how checked flows wait.
+
+    [:octicons-arrow-right-24: Recovery](../workflows/recovery.md)
+
+</div>
+
+Also: [How Garuda drives another harness over ACP](acp.md) (where `harness.limit_reached` comes from), [How a flow runs, step by step](flow-engine.md) (receipts, the journal and resume), [How one step runs for hours](long-steps.md) and [How checked flows prove the result](checked-flows.md) (why checked flows wait in place).

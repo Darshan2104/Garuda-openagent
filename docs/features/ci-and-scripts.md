@@ -1,9 +1,16 @@
 # CI and scripts
 
+Run Garuda from a shell script, a cron job or a CI job, and decide what to do next from its exit status and JSON output.
+
 Every Garuda command can run without a terminal. A script reads the exit
 status, parses JSON output and keeps a trajectory file. This page covers a
 single harness run (`garuda run`) and a flow run (`garuda flow run`) from shell
 scripts, your own cron jobs and CI.
+
+| You run | The script reads | Section |
+|---|---|---|
+| `garuda run` | Exit status, `--json` events, `garuda sessions show SESSION --json` | [A single harness run](#a-single-harness-run) |
+| `garuda flow run` | Exit status, the last stdout line, `garuda flow show FLOW_ID --json` | [A flow run](#a-flow-run) |
 
 ## When to use it
 
@@ -15,9 +22,18 @@ Garuda has no scheduler of its own (the hourly
 [quota-recovery check](scheduled-recovery.md) is the only one). Use cron, CI or
 your job runner to decide when Garuda runs.
 
+## Before you start
+
+- Garuda installed where the job runs, called by its absolute path when the
+  job has a minimal environment (cron).
+- For a native run: a provider API key in the job's environment.
+- For a role, `--runtime` or a flow: the harness installed and logged in for
+  the user the job runs as, and your `garuda.yaml` roles.
+- `jq`, for the examples that parse JSON.
+
 ## Quick example
 
-```bash
+```bash title="fix-tests.sh"
 name="fix-$(date +%Y%m%d-%H%M)"   # session names must be unique in a project
 if garuda run --mode eval --deadline-sec 1800 --name "$name" --check "python -m pytest -q" -t "Make the test suite pass"; then
   garuda sessions show "$name" --json > session.json
@@ -29,6 +45,10 @@ fi
 
 The exit status says whether the run finished; `verification` in
 `garuda sessions show` says whether your `--check` passed. Check both.
+
+!!! tip "Fail fast on a broken setup"
+    Make `garuda doctor` the first step of a job. It exits `1` when the setup
+    has an error and sends no prompt. See [Diagnostics](diagnostics.md).
 
 ## Exit codes
 
@@ -42,6 +62,14 @@ The exit status says whether the run finished; `verification` in
 
 The full table is in the [CLI reference](../reference/cli.md#exit-codes).
 
+A flow without checks that is interrupted by SIGTERM or Ctrl-C during a step
+exits `143` or `130`. When Garuda can prove the step left no process behind,
+the attempt is recorded `stopped` with `flow.interrupted` and
+`garuda flow resume FLOW_ID` runs that step again; otherwise the attempt is
+quarantined and the resume refuses. This matters for a CI job that is
+cancelled or times out: see
+[Interruptions and quarantine](../workflows/recovery.md#interruptions-and-quarantine).
+
 ## A single harness run
 
 | Flag | Use in a script |
@@ -53,7 +81,7 @@ The full table is in the [CLI reference](../reference/cli.md#exit-codes).
 | `--no-edits` | Run read-only and compare the workspace afterwards; exit `3` if it changed |
 | `--mode eval` | Native completion gates that require evidence before the run may finish |
 | `--deadline-sec N` | Wall-clock budget |
-| `--max-turns N` | Turn budget (native loop only) |
+| `--max-turns N` | Turn budget (native harness only) |
 | `--max-run-tokens N`, `--max-run-cost-usd X` | Token and reported-spend caps for the whole native run tree |
 | `--bg` | Queue the run and print only the session id |
 | `--name NAME` | Name the session so later commands can find it. Names are unique in a project (`session.name_taken`) |
@@ -81,7 +109,7 @@ done
 garuda sessions show "$id" --json | jq '{label, verification}'
 ```
 
-Without `--role` or `--runtime`, `garuda run` uses the native loop and needs a
+Without `--role` or `--runtime`, `garuda run` uses the native harness and needs a
 provider API key. With `--role NAME` or `--runtime claude` it runs on that
 harness instead: then `--max-turns` and the spend caps are refused
 (`run.acp_limit_unenforceable`), `--mode eval` adds no native gates, and
@@ -92,7 +120,7 @@ harness instead: then `--max-turns` and the spend caps are refused
 `garuda flow run` has no `--json` flag. It prints progress lines on stdout and,
 as the **last stdout line**, one JSON object:
 
-```json
+```json title="Last stdout line"
 {"flow_session": "4fa635bb-e5c1-4640-a343-a20ef221f71f", "state": "completed"}
 {"flow_session": "a221527f-454e-4c6d-b84c-9a5ab8ff2433", "state": "stopped", "code": "flow.step_failed"}
 ```
@@ -103,7 +131,7 @@ another process can watch it. After the run, `garuda flow show FLOW_ID --json`
 prints the whole trajectory and `garuda flow export FLOW_ID --out trace.jsonl`
 writes it as JSONL.
 
-```bash
+```bash title="run-flow.sh"
 garuda flow run plan-build-review -t "Add bounded retry handling" --check "python -m pytest -q" > flow.out
 status=$?
 flow=$(tail -n 1 flow.out | jq -r .flow_session)
@@ -114,20 +142,34 @@ jq '{state, stop, verification: .verification.status}' trajectory.json
 
 Flow steps run on the harnesses their roles name, so the machine running the
 job needs those harnesses installed and logged in, and your `garuda.yaml`
-roles. `--check` on a flow runs on Linux only.
+roles.
+
+!!! note "Linux only"
+    `--check` on a flow runs on Linux only. Elsewhere the flow is refused
+    before its first step.
+
+For a flow that runs while nobody watches:
+
+- [Notifications](../workflows/run-watch-resume.md#get-told-when-a-flow-stops-or-waits)
+  tell a person when a flow stops, pauses, waits for an approval or finishes.
+- [`flows.keep_awake`](../workflows/run-watch-resume.md#keep-the-machine-awake)
+  stops a laptop sleeping in the middle of a flow.
+- [`infra_wait`](../workflows/recovery.md#infrastructure-failures-network-provider-harness-exit)
+  turns a network drop, a provider outage or a harness that exited into a
+  resumable stop instead of a failed step.
 
 ## Your own cron job
 
 A crontab line that runs a read-only review every night at 02:00 and keeps a
 log. Use absolute paths: cron starts with a minimal environment.
 
-```text
+```text title="crontab"
 0 2 * * * cd /home/me/project && /home/me/.venvs/garuda/bin/garuda run --no-edits -t "Review the last day of commits for bugs" >> /home/me/logs/garuda-nightly.log 2>&1
 ```
 
 A flow on the same schedule only changes the command:
 
-```text
+```text title="crontab"
 30 2 * * * cd /home/me/project && /home/me/.venvs/garuda/bin/garuda flow run plan-only -t "Plan the next refactor of src/api" >> /home/me/logs/garuda-flow.log 2>&1
 ```
 
@@ -142,8 +184,7 @@ A single native run that reviews a pull request. It checks out the trusted base
 branch, so the pull request's own `.agent/` files never run; the diff is only
 data.
 
-```yaml
-# .github/workflows/garuda-review.yml
+```yaml title=".github/workflows/garuda-review.yml"
 name: Garuda review
 on: pull_request
 jobs:
@@ -174,7 +215,7 @@ jobs:
 A flow job needs a runner where the flow's harnesses are installed and logged
 in, which usually means a self-hosted runner:
 
-```yaml
+```yaml title=".github/workflows/garuda-review.yml (another job)"
   flow:
     runs-on: self-hosted
     steps:
@@ -188,22 +229,59 @@ To turn a labelled issue into a reviewed pull request on a GitHub-hosted
 runner, use the [GitHub Action](github-action.md) instead: it installs the
 harness, stores its credential and publishes the approved flow for you.
 
-The diff and the task reach the model provider or harness vendor. GitHub masks
-secrets in logs, and pull requests from forks do not receive them.
+!!! warning "What leaves the runner"
+    The diff and the task reach the model provider or harness vendor. GitHub
+    masks secrets in logs, and pull requests from forks do not receive them.
 
 ## Limits and gotchas
 
-- A run's success is not proof the work is right. Use `--check` for criteria
-  you can test, and read `verification` in `sessions show --json`.
+!!! warning "A finished run is not a correct run"
+    A run's success is not proof the work is right. Use `--check` for criteria
+    you can test, and read `verification` in `sessions show --json`.
+
 - Read-only mode is a guardrail, not confinement. Use Docker workspaces for
   untrusted code.
 - Headless runs have no one to answer approval prompts: asks are denied and
   recorded. Answer from another shell with `garuda approvals answer`.
 
-## See also
+## Next steps
 
-- [Python SDK](../sdk/index.md) and [Run workflows from Python](../sdk/workflows.md).
-- [Run, watch and resume flows](../workflows/run-watch-resume.md).
-- [CLI reference: `garuda run`](../reference/cli.md#garuda-run) and
-  [`garuda flow run`](../reference/cli.md#garuda-flow-run).
-- [Tutorial: use Garuda in scripts and CI](../use-cases/automate.md#use-garuda-in-scripts-and-ci).
+<div class="grid cards" markdown>
+
+-   :material-school: **Tutorial: scripts and CI**
+
+    ---
+
+    The same ideas as recipes you can copy, one at a time.
+
+    [:octicons-arrow-right-24: Follow the tutorial](../use-cases/automate.md#use-garuda-in-scripts-and-ci)
+
+-   :material-play-circle-outline: **Run, watch and resume flows**
+
+    ---
+
+    Everything `garuda flow run`, `flow show` and `flow resume` do.
+
+    [:octicons-arrow-right-24: Flows from the command line](../workflows/run-watch-resume.md)
+
+-   :material-language-python: **Python SDK**
+
+    ---
+
+    Call the harness or run a flow from a Python program instead of a shell.
+
+    [:octicons-arrow-right-24: SDK](../sdk/index.md)
+
+-   :material-clock-outline: **Scheduled recovery**
+
+    ---
+
+    Continue a flow that stopped on a usage limit, on an hourly check.
+
+    [:octicons-arrow-right-24: Scheduled recovery](scheduled-recovery.md)
+
+</div>
+
+More: [Run workflows from Python](../sdk/workflows.md), and the flags of
+[`garuda run`](../reference/cli.md#garuda-run) and
+[`garuda flow run`](../reference/cli.md#garuda-flow-run).

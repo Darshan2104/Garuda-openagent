@@ -1,5 +1,11 @@
 # Checked flows
 
+A checked flow ends with a test command you chose, and only that command can make the flow's result verified.
+
+<p class="gd-facts" markdown>Before you start: <span class="gd-pill">Linux only</span> ·
+a flow that runs ([Your first flow](first-flow.md)) · a command that exits 0
+when the work is good, such as your test suite</p>
+
 A **checked flow** ends with acceptance checks that you chose, such as your
 test suite. Garuda runs them once, after every step and review has settled,
 against the final workspace, and records a receipt for each. Only those
@@ -11,11 +17,13 @@ resumable (checked flows run each step in a supervised worker).
 
 ## Quick example
 
+Use `--check` to check one run. The command runs after the last step.
+
 ```bash
 garuda flow run plan-build-review -t "Add a --version flag" --check "python -m pytest -q"
 ```
 
-```text
+```text title="What you should see"
 [garuda] plan (attempt 1): done
 [garuda] build (attempt 1): done
 [garuda] review (attempt 1): done
@@ -23,6 +31,21 @@ garuda flow run plan-build-review -t "Add a --version flag" --check "python -m p
 [garuda] verification: passed (user-request)
 {"flow_session": "5d4e57e4-…", "state": "completed"}
 ```
+
+```mermaid
+flowchart LR
+  steps["steps and reviews<br/>each in a supervised worker"] -- "all settled" --> checks["your checks run once<br/>on the final workspace"]
+  checks -- "every check exits 0" --> passed(["verification: passed"])
+  checks -- "a check fails" --> failed(["verification: failed"])
+  none["a flow with no check"] --> unavailable(["verification: unavailable"])
+  click steps "../recovery/#crash-continuation-checked-flows" "Crash continuation"
+  click checks "#check-entries" "Check entries"
+```
+
+!!! warning "Checked flows run on Linux only"
+    On macOS and other hosts a checked `garuda flow run` refuses with
+    `flow.verification_unavailable` before any step starts. Run the flow
+    without checks and run your tests yourself.
 
 ## Make a flow checked
 
@@ -37,15 +60,11 @@ Checks from all sources join; an identical check runs once. A flow without any
 check has verification `unavailable`. The dashboard's `build-review` starter
 selects your authorized configured checks itself; planning starters do not.
 
-Checked flows need **Linux**. On other hosts `flow run` refuses with
-`flow.verification_unavailable` before any step starts; run the flow without
-checks and run your tests yourself.
-
 ## Check entries
 
 `checks` is a list. Each entry is a shell string or a mapping:
 
-```yaml
+```yaml title="garuda.yaml"
 checks:
   - "python -m pytest -q"
   - {run: [npm, test], cwd: web, env: {CI: "1"}}
@@ -86,7 +105,7 @@ trust again, and trusting needs a terminal.
 A check command may run for 900 seconds and a flow's whole check phase for
 3,600 seconds by default:
 
-```yaml
+```yaml title="garuda.yaml"
 check_limits: {timeout_sec: 7200, phase_timeout_sec: 21600}
 ```
 
@@ -123,7 +142,7 @@ A [delegate step](research-flows.md), such as the one in the packaged
 `research` or `split-build-review` flow, runs in a checked flow only when you
 turn it on in your user `~/.agent/garuda.yaml`:
 
-```yaml
+```yaml title="garuda.yaml"
 approvals:
   owned_delegate: true
 ```
@@ -176,7 +195,7 @@ copy, but nothing stops a running session from writing elsewhere, such as into
 another coder's copy or the step's progress records. On Linux you can lock each
 session to its own copy:
 
-```yaml
+```yaml title="garuda.yaml"
 approvals:
   owned_delegate: true
   parallel_edits: true
@@ -237,6 +256,114 @@ or your workspace overlap, the flow is refused before anything starts with
 Turn the setting off to run it as before. A flow run from a terminal without
 `--check` is not affected.
 
+## Retries, parallel groups and branching
+
+A checked flow refuses step `retries` (`flow.retries_unsupported`) unless
+`approvals.owned_shapes: true` is set in your user `garuda.yaml`. A project
+file may turn it off, never on.
+
+```yaml
+# ~/.agent/garuda.yaml
+approvals:
+  owned_shapes: true
+flows:
+  fix:
+    steps:
+      - {id: fix, role: coder, outputs: [patch], retries: 2}
+```
+
+```bash
+garuda flow run fix -t "Fix the failing parser test" --check "python -m pytest -q"
+```
+
+With the setting on:
+
+- Each attempt runs as its own supervised worker, with its own closure proof,
+  intent, receipt and evidence boundary.
+- The next attempt starts only after the previous one is proved closed. An
+  attempt whose closure is not proved quarantines the flow and is never retried.
+- The checks run once, on the final workspace.
+- A `flow resume` keeps the attempt budget and the setting the flow started
+  with, even if you changed the setting since.
+
+A dashboard start with checks runs them the same way, and its preview binds the
+setting: turning it off after a preview refuses the start. Run parents, queued
+background runs and quota recovery still refuse step retries.
+
+### Parallel groups
+
+With the same setting on, a checked flow runs a
+[parallel group](defining-flows.md#parallel-groups) instead of refusing it
+(`flow.parallel_verification_unavailable`):
+
+```yaml
+flows:
+  reviewed-fix:
+    steps:
+      - {id: reviews, parallel: [security, style], outputs: [review]}
+      - {id: fix, role: coder, inputs: [review]}
+```
+
+```bash
+garuda flow run reviewed-fix -t "Fix what the reviewers find" --check "python -m pytest -q"
+```
+
+- Each member runs as its own supervised worker, at the same time as the
+  others, read-only (an ACP member must be `permissions: readonly` and runs in
+  its Docker confinement; the copy tier never applies). Members run in the
+  workspace itself, not a snapshot, while the flow holds its exclusive lease;
+  if anything changed the workspace anyway the step stops with
+  `flow.parallel_changed`, which a checked flow cannot resume.
+- Every member's closure is proved before its reply is read; the attempt's one
+  evidence boundary comes after all of them. A member whose closure is not
+  proved quarantines the flow (`flow.cleanup_unproved`).
+- A member refused because its harness is at `max_parallel` waits for a slot
+  (up to 10 minutes, or the step's `limits.deadline_min`), then fails as a
+  member without a session.
+- A SIGTERM or Ctrl-C while members run stops the flow with `flow.interrupted`
+  once every member is proved closed; `flow resume` runs the whole group again.
+  A group attempt whose flow process died is never continued.
+
+### Branching
+
+With the same setting on (and `flows: {branching: true}` in `settings.yaml`, as
+from a terminal), a checked flow runs a flow whose steps route on their results
+([`on_result`](defining-flows.md#branch-on-a-step-result)) instead of refusing it
+(`flow.branching_unsupported`):
+
+```yaml
+flows:
+  fix-loop:
+    steps:
+      - {id: build, role: coder, outputs: [patch]}
+      - {id: test, role: tester, inputs: [patch], outputs: [notes],
+         on_result: {flow.step_failed: fix}, max_hops: 2}
+      - {id: fix, role: coder, outputs: [patch], on_result: {done: test}}
+```
+
+```bash
+garuda flow run fix-loop -t "Fix the failing parser test" --check "python -m pytest -q"
+```
+
+- Every visit is its own attempt: a supervised worker with its own closure
+  proof, intent, receipt and evidence boundary. A routed failure stays in the
+  evidence, as a retried attempt does.
+- Routes, hop counts and `max_hops` are the same as from a terminal. A route
+  is taken only on Garuda's own receipt (`done` or a step failure from an
+  attempt that ran and settled), never on a refusal. An attempt whose closure
+  is not proved quarantines the flow and is never routed.
+- The checks run once, after the last visit, on the final workspace.
+- A stop and `flow resume` continue the path with the same hop counts and the
+  setting the flow started with.
+- `flow.max_hops_reached` is final in a checked flow: the checks never run and
+  no resume checkpoint is kept, so start a new flow (raise `max_hops` first).
+- A flow with a [check step](defining-flows.md#check-steps-run-a-command-and-branch-on-pass-or-fail)
+  stays refused whatever the setting: its command runs outside any supervised
+  worker, with no closure proof and no evidence boundary.
+
+A dashboard start runs it the same way (see
+[the web dashboard](../guides/web-dashboard.md)).
+
 ## Review approval is bound to the candidate
 
 A reviewer's approval is bound to the build attempt it reviewed, that
@@ -257,7 +384,7 @@ garuda flow show latest
 garuda flow show latest --json
 ```
 
-```text
+```text title="What you should see"
 flow plan-only: completed
   verification: failed (user-request)
     check 1: failed, host, exit 1, 0.6s: python -m pytest -q tests
@@ -274,11 +401,11 @@ records were proved (`committed`, `uncommitted`, `not_started`, `none` or
 | Refusal | Why |
 |---|---|
 | `flow.verification_unavailable` | Not Linux |
-| `flow.parallel_verification_unavailable` | The flow has a parallel group |
-| `flow.retries_unsupported` | A step sets `retries`; the checked flow accounts for every attempt itself |
+| `flow.parallel_verification_unavailable` | The flow has a parallel group and `approvals.owned_shapes` is off ([Parallel groups](#parallel-groups)) |
+| `flow.retries_unsupported` | A step sets `retries` and `approvals.owned_shapes` is off ([Retries](#retries-parallel-groups-and-branching)) |
 | `flow.delegate_verification_unavailable` | The flow has a delegate step and `approvals.owned_delegate` is off ([Delegate steps](#delegate-steps-in-a-checked-flow)) |
 | `flow.copy_confinement_unavailable` | `approvals.confined_copies` is on and this host cannot lock each session to its copy ([Lock each copy](#lock-each-copy-to-its-session)) |
-| `flow.branching_unsupported` | A step uses `on_result`, or the flow has a [check step](defining-flows.md#check-steps-run-a-command-and-branch-on-pass-or-fail). A check step is not verification: it never sets the verdict and never satisfies these checks |
+| `flow.branching_unsupported` | A step uses `on_result` and `approvals.owned_shapes` is off ([Branching](#branching)), or the flow has a [check step](defining-flows.md#check-steps-run-a-command-and-branch-on-pass-or-fail) (whatever the setting). A check step is not verification: it never sets the verdict and never satisfies these checks |
 | `flow.step_backstop` (quarantine) | A step ran past one hour without `limits.deadline_min` ([Step limits](long-running-steps.md#step-limits)) |
 
 ## Merge a checked worktree flow
@@ -305,13 +432,19 @@ verified. See
 
 ## Limits and gotchas
 
-- Configured `checks:` make every `garuda flow run` checked, including flows
-  with parallel groups or retries, which then refuse. Remove the key or move
-  the checks to `--check` on the runs that need them.
-- A checked step that may run longer than one hour must set
-  `limits.deadline_min`.
-- Quota recovery never runs checked flows; a checked flow waits out a Claude
-  usage limit itself ([Recovery](recovery.md#usage-limits-in-checked-flows)).
+!!! warning "Configured checks apply to every flow"
+    Configured `checks:` make every `garuda flow run` checked, including flows
+    with parallel groups or retries, which then refuse (both run when
+    `approvals.owned_shapes` is on). Remove the key or move the checks to
+    `--check` on the runs that need them.
+
+!!! warning "Long steps need a deadline"
+    A checked step that may run longer than one hour must set
+    `limits.deadline_min`.
+
+!!! note "Usage limits"
+    Quota recovery never runs checked flows; a checked flow waits out a Claude
+    usage limit itself ([Recovery](recovery.md#usage-limits-in-checked-flows)).
 
 ## See also
 
@@ -322,3 +455,41 @@ verified. See
 - [CLI reference](../reference/cli.md#garuda-flow-run).
 - [Require checks for every run in this project](../use-cases/teams.md#require-checks-for-every-run-in-this-project).
 - [Troubleshooting: checks and verification](../reference/troubleshooting.md#checks-and-verification).
+
+## Next steps
+
+<div class="grid cards" markdown>
+
+-   :material-lifebuoy: **Recovery**
+
+    ---
+
+    What a checked flow resumes after a crash, a Ctrl-C or a usage limit.
+
+    [:octicons-arrow-right-24: Recover a flow](recovery.md#checked-flows-what-resume-accepts)
+
+-   :material-clock-outline: **Long-running steps**
+
+    ---
+
+    Give a checked step a deadline so it can run past one hour.
+
+    [:octicons-arrow-right-24: Set limits](long-running-steps.md#step-limits)
+
+-   :material-source-pull: **Publish a pull request**
+
+    ---
+
+    Push a checked, approved flow as a pull request.
+
+    [:octicons-arrow-right-24: Publish](publish-and-follow.md)
+
+-   :material-view-grid-outline: **Examples gallery**
+
+    ---
+
+    A complete checked flow to copy.
+
+    [:octicons-arrow-right-24: Open the example](examples.md#checked-flow)
+
+</div>

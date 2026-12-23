@@ -1,10 +1,11 @@
 # Context management
 
-How the harness keeps a long task inside the model's context window. A long
-run produces more text than any model can hold: build logs, file reads,
-dozens of turns. The harness keeps large tool output out of the conversation,
-prunes old output, and summarizes history only when it must, while keeping the
-goal and working state.
+See how the harness keeps a long task inside the model's context window, and which settings change that.
+
+A long run produces more text than any model can hold: build logs, file
+reads, dozens of turns. The harness keeps large tool output out of the
+conversation, prunes old output, and summarizes history only when it must,
+while keeping the goal and working state.
 
 ## When to use it
 
@@ -16,8 +17,7 @@ Usually never: the defaults work. Change them when:
 
 ## Quick example
 
-```yaml
-# ~/.agent/agents/local-32k.yaml
+```yaml title="~/.agent/agents/local-32k.yaml"
 version: 1
 extends: garuda/build
 context:
@@ -27,6 +27,9 @@ context:
 ```bash
 garuda run --agent local-32k -t "Fix the failing test"
 ```
+
+Use this when your model is one Garuda cannot look up, such as a local model:
+without it the harness assumes a 128,000-token window.
 
 ## How to use it
 
@@ -44,6 +47,13 @@ window stays for the prompt: the 16k default would otherwise take half of a
 32k local model.
 
 ### What happens as the window fills
+
+```mermaid
+flowchart LR
+  s1["1. Large tool output<br/>stored, stub shown"] -->|"at 75% of<br/>prompt capacity"| s2["2. Old tool output<br/>pruned"]
+  s2 -->|"free space below<br/>the threshold"| s3["3. History<br/>summarized"]
+  s3 -->|"always kept"| s4["Task, recent turns,<br/>working-state card"]
+```
 
 1. **Large tool output is stored, not shown** (see below).
 2. **Old tool output is pruned** at 75% of the prompt capacity, with no model
@@ -64,6 +74,12 @@ What survives a summary: the system prompt, the task, the recent turns, and
 a **working-state card** built from what Garuda observed: the goal set with
 `update_goal`, the `todo` list, files changed, checks run with their results,
 and failures seen.
+
+If the model's summary reply is cut off or empty, Garuda keeps any earlier
+summary notes and adds a compact transcript of the dropped messages, so a
+summary is never empty. If the provider still rejects a request as too long,
+the harness compacts once more, harder (it keeps half the usual recent turns,
+and a summary already written stays), and retries the request once.
 
 ### Large tool output
 
@@ -114,6 +130,45 @@ to half the prompt capacity, with a warning.
   `per_file_limit`, before reading bodies.
 - Keep `AGENTS.md` short; move procedures into [skills](skills.md).
 
+## Examples
+
+### A local model with a 32k window
+
+Use this for a small local model. Setting the real window stops the harness
+assuming 128,000 tokens, and removing tools the task does not need leaves more
+of the window for the work.
+
+```yaml title="~/.agent/agents/local-32k.yaml"
+version: 1
+extends: garuda/build
+context:
+  max_tokens: 32768
+tools:
+  remove: [web_fetch, web_search, read_pdf, read_spreadsheet, image_read, tmux_exec, tmux_capture]
+```
+
+```bash
+garuda agent check local-32k
+garuda run --agent local-32k -t "Fix the failing test in tests/test_parser.py"
+```
+
+### Keep more of each tool result in the conversation
+
+Use this when the agent keeps reading back buffered output for results that
+are only a little over the limit, such as a medium-sized test log. It costs
+context on every turn, so raise it only as far as you need.
+
+```yaml title=".agent/agents/long-logs.yaml"
+version: 1
+extends: garuda/build
+context:
+  max_tool_output_bytes: 32768   # default 16384
+```
+
+```bash
+garuda run --agent long-logs -t "Run the test suite and fix the first failure"
+```
+
 ## In a workflow
 
 Context management is internal to the native harness and applies to native
@@ -123,19 +178,50 @@ transcripts. An external harness manages its own context. See
 
 ## Limits and gotchas
 
-- On a small window, the fixed prompt (system prompt and tool schemas, about
-  6.6k tokens for `build`) can fill most of the capacity; a warning says so
-  once past 75%. Trim tools with `tools.remove` or `preset: none`.
-- A summary loses detail. If a run keeps forgetting things, raise the window
-  (when the model allows it) rather than lowering the threshold.
-- Going above 200k is your explicit choice: a long run then carries every token
-  on every call.
+!!! warning "A summary loses detail"
+    If a run keeps forgetting things, raise the window (when the model allows
+    it) rather than lowering the threshold.
 
-## See also
+!!! warning "Above 200k costs more"
+    Going above 200k is your explicit choice: a long run then carries every
+    token on every call.
 
-- How it works: [How the harness manages context](../how-it-works/context.md).
-- [Configuration reference](../reference/configuration.md),
-  [CLI reference](../reference/cli.md#garuda-run)
-- Tutorial: [Search large trees without flooding the context](../use-cases/explore.md#search-large-trees-without-flooding-the-context)
-- [Agent definitions: context budget](agent-definitions.md#context-budget),
-  [Models](models.md), [Subagents](subagents.md)
+!!! note "Small windows fill fast"
+    On a small window, the fixed prompt (system prompt and tool schemas, about
+    6.6k tokens for `build`) can fill most of the capacity; a warning says so
+    once past 75%. Trim tools with `tools.remove` or `preset: none`.
+
+## Next steps
+
+<div class="grid cards" markdown>
+
+-   :material-robot: **Agent definitions**
+
+    ---
+
+    Every `context` field, with the budget arithmetic.
+
+    [:octicons-arrow-right-24: Context budget](agent-definitions.md#context-budget)
+
+-   :material-cog: **Models and providers**
+
+    ---
+
+    Point the harness at a local model, then set its window here.
+
+    [:octicons-arrow-right-24: Models and providers](models.md)
+
+-   :material-source-branch: **Subagents**
+
+    ---
+
+    Move reading-heavy work out of the main conversation.
+
+    [:octicons-arrow-right-24: Subagents](subagents.md)
+
+</div>
+
+More: [How the harness manages context](../how-it-works/context.md) ·
+[Configuration reference](../reference/configuration.md) ·
+[CLI reference](../reference/cli.md#garuda-run) ·
+[Search large trees without flooding the context](../use-cases/explore.md#search-large-trees-without-flooding-the-context)

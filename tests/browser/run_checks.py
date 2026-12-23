@@ -498,10 +498,23 @@ def suite(workdir: Path, shots: Path, *, owned_starts: bool) -> list[str]:
         bases["live-step"] = f"http://127.0.0.1:{port}/"  # check_design.py covers its routes too
         return run_check("check_live_step.py", port, shots, env)
 
+    # --- an orchestrate step's task table, over a flow running in its own process ----
+    def orchestrate():
+        root = workdir / "orchestrate"
+        (root / "sessions").mkdir(parents=True)
+        settings = root / "settings.yaml"
+        settings.write_text("flows:\n  orchestrate: true\n")
+        env = {"GARUDA_GLOBAL_SETTINGS": str(settings), "GARUDA_SESSIONS_DIR": str(root / "sessions"),
+               "GARUDA_LEASES_DIR": str(root / "leases"), "GARUDA_CHECK_ORCHESTRATE": str(root)}
+        seed(str(HERE / "check_orchestrate.py"), "--seed", str(root), env=env)
+        port = dashboard(root / "sessions", "web-orchestrate.log", extra_env=env)
+        return run_check("check_orchestrate.py", port, shots, env)
+
     sections = [
         ("check_inspector.py", inspector),
         ("check_unreadable.py", unreadable),
         ("check_live_step.py", live_step),
+        ("check_orchestrate.py", orchestrate),
         ("check_live.py", live),
         ("check_runtimes.py", runtimes),
         ("check_runtime_login.py", runtime_login),

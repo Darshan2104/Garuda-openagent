@@ -1,5 +1,7 @@
 # Workflow configuration
 
+Find every workflow key of `garuda.yaml` in one place, with what it does and where it is explained.
+
 Roles, flows and checks live in `garuda.yaml`. This page lists every
 workflow-related key in one place, with what it does and the page that
 explains it. Types, defaults and ranges for every key are in the
@@ -9,8 +11,10 @@ Use it as a map when you write or review a `garuda.yaml`.
 
 ## Quick example
 
-```yaml
-# ~/.agent/garuda.yaml
+A complete user file: two roles on Claude Code, one reviewed flow in its own
+worktree, and a test command as the check. Save it as `~/.agent/garuda.yaml`:
+
+```yaml title="garuda.yaml"
 version: 1
 defaults: {role: coder}
 harnesses:
@@ -37,6 +41,10 @@ sessions: {keep_days: 30}
 garuda config check
 garuda config show --json
 ```
+
+`config check` validates every layer without starting anything;
+`config show --json` prints the effective configuration and where each value
+came from.
 
 ## Where the file lives
 
@@ -79,6 +87,15 @@ Layers apply in order: package default, user file, project file, command line.
   [dashboard start](../guides/web-dashboard.md#flows) run one too (an editing
   step still needs `approvals.parallel_edits`). A project file may turn it off,
   never on.
+- `approvals.owned_shapes` (off by default) lets a
+  [checked flow](checked-flows.md#retries-parallel-groups-and-branching) run
+  step `retries`, from a terminal or a dashboard start, each attempt in its own
+  supervised worker, and run a [parallel group](checked-flows.md#parallel-groups)
+  (also from an unchecked dashboard start), each member in its own read-only
+  supervised worker. It also lets them run a flow whose steps use
+  [`on_result`](checked-flows.md#branching), each visit in its own supervised
+  worker; a flow with a check step stays refused. A project file may turn it
+  off, never on.
 - `approvals.confined_copies` (off by default, Linux with Landlock and
   unprivileged user namespaces) locks each
   session of such an editing delegate step to its own copy of the workspace:
@@ -108,7 +125,7 @@ with the full path of the value before anything starts. A `version` other than
 | `check_limits` | Time limits for checks | [Checked flows](checked-flows.md#check-time-limits) | [check_limits](../reference/configuration.md#check_limits) |
 | `consults` | Limits on one role asking another | [Roles](roles.md#consults) | [consults](../reference/configuration.md#consults) |
 | `sessions` | Default isolation for `garuda run`, checkpoint retention | [Long-running steps](long-running-steps.md#worktree-isolation-and-checkpoints) | [sessions](../reference/configuration.md#sessions) |
-| `approvals` | How long a parked approval waits | [Run, watch and resume](run-watch-resume.md#approvals) | [approvals](../reference/configuration.md#approvals) |
+| `approvals` | How long a parked approval waits, and the opt-in switches `signoff_steps`, `parallel_edits`, `owned_delegate` and `confined_copies` ([How layers combine](#how-layers-combine)) | [Run, watch and resume](run-watch-resume.md#approvals) | [approvals](../reference/configuration.md#approvals) |
 
 ## Role keys
 
@@ -133,14 +150,18 @@ with the full path of the value before anything starts. A `version` other than
 | `steps` | flow | 1 to 32 steps | [Steps](defining-flows.md#steps) |
 | `id` | step | The step's name | [Steps](defining-flows.md#steps) |
 | `role` / `parallel` | step | One role, or a group of read-only reviewers | [Parallel groups](defining-flows.md#parallel-groups) |
+| `delegate` (`lead`, `worker`, `citer`, `mode`, `max_workers`, `max_rounds`) | step | A lead role hands tasks to parallel workers: web research, or editing with `mode: edit` (needs `approvals.parallel_edits`) | [Delegate steps](defining-flows.md#delegate-steps), [Parallel editing](defining-flows.md#parallel-editing) |
+| `signoff` (`artifact`, `timeout_min`, `max_rounds`) | step | Wait for a person to approve an artifact; needs `approvals.signoff_steps` | [Sign-off steps](defining-flows.md#sign-off-steps) |
+| `check` (`run`, `cwd`, `env`, `timeout_min`) | step | Run a command with no agent and branch on pass or fail; needs `flows.branching` and `flows.check_steps` in `settings.yaml` | [Check steps](defining-flows.md#check-steps-run-a-command-and-branch-on-pass-or-fail) |
 | `requirements_gate` | step (a parallel group that reads a plan) | `true` stops the flow when a plan requirement is unmet in the group's combined requirements table (off by default) | [Combined requirements](defining-flows.md#combined-requirements) |
 | `inputs` / `outputs` | step | Typed artifacts in and out; `{type, from}` names a producer | [Artifacts](defining-flows.md#artifacts-inputs-and-outputs) |
 | `write_policy` | step | `no-edits` makes the step read-only | [Read-only steps](defining-flows.md#read-only-steps) |
 | `prompt` | step | The step's own instructions | [The step prompt key](prompting.md#the-step-prompt-key) |
-| `review` (`by`, `max_rounds`, `gate`, `independent`) | step | A review loop with the last step | [Review loops](defining-flows.md#review-loops) |
+| `review` (`by`, `max_rounds`, `gate`, `independent`, `verify_reported_model`) | step | A review loop with the last step | [Review loops](defining-flows.md#review-loops) |
 | `retries` | step | Extra attempts on failure | [Retries](defining-flows.md#retries) |
 | `on_result` | step | `{RESULT: STEP_ID}`: the step to run next on `done` or a step's own failure; needs `flows.branching` in `settings.yaml` | [Branch on a step result](defining-flows.md#branch-on-a-step-result) |
 | `max_hops` | step | 1 to 10: how many times a routing step's routes may be taken | [Branch on a step result](defining-flows.md#branch-on-a-step-result) |
+| `repeat_watch` | flow or role step | `true` or `false`: end an ACP step that repeats one failing tool call; default from `flows.protections` | [Protections](defining-flows.md#protections-flowsprotections) |
 | `limits` (`deadline_min`, `silence_min`, `tool_silence_min`) | flow or step | Deadline and silence watchdog | [Step limits](long-running-steps.md#step-limits) |
 | `long_run` (`max_hours`, `session_turns`, `session_hours`, `max_turns`, `no_progress_turns`) | flow or step | A multi-turn loop for one step | [Long steps](long-running-steps.md#long-steps-the-turn-loop) |
 
@@ -156,6 +177,7 @@ keys override them key by key, and the combined values are checked again.
 | `allowed_models` | Every role and fallback `model_id` for this harness must be in the list |
 | `max_parallel` | 1 to 64 runs of this harness at once |
 | `confinement` (`image`, `command`, `mounts`) | The Docker image read-only roles run in ([Read-only roles](roles.md#read-only-roles-run-in-docker)) |
+| `readonly_without_docker` | `copy` lets read-only flow steps on Claude Code or Codex run on a throwaway copy when no image is set: separated, not confined ([the separated tier](roles.md#read-only-steps-without-docker-the-separated-tier)) |
 | `handshake_timeout_sec` | 5 to 600 seconds (default 30) to wait for the harness's startup calls. Raise it when runs fail with `initialize exceeded its 30s deadline` |
 
 ## Trust a project file
@@ -211,7 +233,7 @@ the reference: `harness_mode`, `approvals`, `limits.silence_min`,
 `limits.tool_silence_min` and `long_run` (a flow-level `long_run` skips native
 steps; a step-level one refuses at start with `flow.long_run_unsupported`). A
 native role's `model_id` is a provider model string. See
-[The Garuda harness](../harness/index.md).
+[The native harness](../harness/index.md).
 
 ## Limits and gotchas
 
@@ -219,8 +241,46 @@ native role's `model_id` is a provider model string. See
   merge of flows.
 - Editing a flow changes its digest, and a checked flow refuses to resume
   after its definition changed.
-- Settings for the native loop (models, MCP, hooks, routing) belong in
+- Settings for the native harness (models, MCP, hooks, routing) belong in
   `settings.yaml`, not here.
+
+## Next steps
+
+<div class="grid cards" markdown>
+
+-   :material-hammer-wrench: **Build your own workflow**
+
+    ---
+
+    Write a `garuda.yaml` step by step and validate it offline.
+
+    [:octicons-arrow-right-24: Build one](build-your-own.md)
+
+-   :material-account-group: **Roles**
+
+    ---
+
+    Every role key, harness modes, fallbacks and allowed commands.
+
+    [:octicons-arrow-right-24: Roles](roles.md)
+
+-   :material-file-tree: **Defining a flow**
+
+    ---
+
+    Every flow and step key, with examples.
+
+    [:octicons-arrow-right-24: Flow reference](defining-flows.md)
+
+-   :material-book-open-variant: **Configuration reference**
+
+    ---
+
+    Type, default and range of every key.
+
+    [:octicons-arrow-right-24: Reference](../reference/configuration.md)
+
+</div>
 
 ## See also
 

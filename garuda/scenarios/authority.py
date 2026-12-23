@@ -105,15 +105,20 @@ def _checked(plan) -> bool:
                for check in getattr(plan, "checks", None) or ())
 
 
-def _owned_shape_blockers(name: str, flow: dict, block, *, checked: bool) -> None:
+def _owned_shape_blockers(name: str, flow: dict, block, *, checked: bool,
+                          owned_shapes: bool = False) -> None:
     """Flow shapes the owned engine refuses after admission, refused before it.
 
     Step ``retries`` follow the CLI rule (#810): a reviewed step, the terminal
     reviewer of a reviewed flow and a parallel group refuse them when the
     configuration loads (for every caller), and a checked flow refuses them with
     the engine's own ``flow.retries_unsupported``; a dashboard-owned flow without
-    checks runs them. A non-shared ``isolation`` refuses
-    (``starter.isolation_unsupported``); parallel groups are refused below.
+    checks runs them. With ``approvals.owned_shapes: true`` (``owned_shapes``,
+    #1207) a checked flow runs them too. A non-shared ``isolation`` refuses
+    (``starter.isolation_unsupported``); parallel groups are refused below unless
+    ``owned_shapes`` admits them. ``on_result`` routes (#1054) are refused
+    unless ``owned_shapes`` admits them (#1207 part 3); a check step (#1138) is
+    refused whatever the setting: its command runs outside any owned worker.
     Packaged flows have none of these shapes, so the packaged starters'
     authority is unchanged. Blockers are not part of the envelope or its digest.
     """
@@ -121,20 +126,22 @@ def _owned_shape_blockers(name: str, flow: dict, block, *, checked: bool) -> Non
     from garuda.flows.engine import RETRIES_UNSUPPORTED, retries_refused
 
     for step in effective_flow_steps(flow):
-        if step.get("retries") and retries_refused(verification=checked):
+        if step.get("retries") and retries_refused(verification=checked,
+                                                   owned_shapes=owned_shapes):
             block(RETRIES_UNSUPPORTED,
                   f"Step {step['id']} sets retries: {step['retries']}, which a checked flow "
                   "never runs: its evidence and resume checkpoint assume a stopped attempt "
                   "ends the run.",
                   f"Remove the step's retries or the checks; `garuda flow run {name}` without "
                   "--check runs them.")
-    if any("on_result" in step or "check" in step for step in flow.get("steps", [])):
+    routes = any("on_result" in step for step in flow.get("steps", []))
+    checks = any("check" in step for step in flow.get("steps", []))
+    if checks or (routes and not owned_shapes):
         from garuda.flows.branching import UNSUPPORTED_STOP
 
         block(UNSUPPORTED_STOP,
               f"Flow {name} routes on step results ("
-              + ("on_result or a check step" if any("check" in step for step in flow.get("steps", []))
-                 else "on_result")
+              + ("on_result or a check step" if checks else "on_result")
               + "), which a dashboard start does not run yet: owned evidence and resume "
               "assume steps run in list order.",
               f"Run `garuda flow run {name}` from a terminal without checks.")
@@ -223,10 +230,20 @@ def flow_authority(plan, context, *, max_permission: str, server_epoch: str,
     steps = []
     #: Whether an owned delegate step is admitted (``approvals.owned_delegate``, #1172).
     delegated = False
+    #: Whether an orchestrate step is admitted (``flows.orchestrate``, #1242).
+    orchestrated = False
     flow = context.flow or {"steps": []}
-    _owned_shape_blockers(plan.target, flow, block, checked=_checked(plan))
+    checked = _checked(plan)
+    shapes = _owned_shapes(context)
+    _owned_shape_blockers(plan.target, flow, block, checked=checked, owned_shapes=shapes)
+    # approvals.owned_shapes (#1207) is bound whenever it is on: besides the shapes
+    # it admits (checked retries, parallel groups, on_result routes), it decides
+    # whether a checked flow's steps get flows.protections' default retries, which
+    # no flow definition names. Turning it on or off after a preview changes the
+    # digest, so the start refuses; with it off the envelope is unchanged.
+    shaped = shapes
     for index, step in enumerate(flow.get("steps", [])):
-        if step.get("parallel"):
+        if step.get("parallel") and not shapes:
             from garuda.flows.engine import PARALLEL_OWNED_REASON
 
             block("starter.parallel_ownership_unavailable",
@@ -234,6 +251,11 @@ def flow_authority(plan, context, *, max_permission: str, server_epoch: str,
                   f"runs: {PARALLEL_OWNED_REASON}.",
                   f"Run `garuda flow run {plan.target}` from a terminal, which runs parallel "
                   "groups, or make the step sequential for one-click Start.")
+        if step.get("orchestrate"):
+            orchestrated = _orchestrate_scope(plan, context, step, index, roles, steps,
+                                              max_permission=max_permission,
+                                              block=block) or orchestrated
+            continue
         if step.get("delegate"):
             owned = _delegate_scope(plan, context, step, index, roles, steps,
                                     max_permission=max_permission, block=block)
@@ -259,6 +281,8 @@ def flow_authority(plan, context, *, max_permission: str, server_epoch: str,
                 continue
             configured = context.resolved.config.get("roles", {}).get(role, {})
             no_edits = (step.get("write_policy") or configured.get("write_policy")) == "no-edits"
+            if shapes and step.get("parallel"):
+                no_edits = True  # an owned group's member always launches no-edits (#1207)
             roles[role] = _role_scope(context, role, no_edits=no_edits,
                                       max_permission=max_permission, block=block)
             steps.append({"index": index, "id": step.get("id"), "role": role,
@@ -284,17 +308,87 @@ def flow_authority(plan, context, *, max_permission: str, server_epoch: str,
                  # ... and approvals.confined_copies when it is on (#1183): turning it
                  # off after a preview changes the digest, so the start refuses.
                  **({"confined_copies": True} if delegated and _confined(context) and any(
-                     (s.get("delegate") or {}).get("mode") == "edit" for s in steps) else {})},
+                     (s.get("delegate") or {}).get("mode") == "edit" for s in steps) else {}),
+                 # Bound only when admitted (#1242), as owned_delegate above.
+                 **({"orchestrate": True} if orchestrated else {}),
+                 # Bound whenever it is on (#1207, see `shaped` above); absent when off.
+                 **({"owned_shapes": True} if shaped else {})},
         "capabilities": _capabilities(backend_available, approval_available),
     }
     return {"digest": digest(envelope), "can_start": not blockers,
             "envelope": envelope, "diagnostics": blockers}
 
 
+def _owned_shapes(context) -> bool:
+    from garuda.config.garuda_yaml import owned_shapes_enabled
+
+    return owned_shapes_enabled(getattr(getattr(context, "resolved", None), "config", None))
+
+
 def _confined(context) -> bool:
     from garuda.config.garuda_yaml import confined_copies_enabled
 
     return confined_copies_enabled(getattr(getattr(context, "resolved", None), "config", None))
+
+
+def _orchestrate_scope(plan, context, step: dict, index: int, roles: dict, steps: list, *,
+                       max_permission: str, block) -> bool:
+    """An orchestrate step of a dashboard start (#1242): admitted, or refused before
+    admission as the engine would (:func:`garuda.flows.orchestrate.run_refusal`).
+
+    It needs the user-level ``flows.orchestrate`` switch and refuses
+    ``approvals.confined_copies``, whose lock this step does not have. Its lead and
+    every agent role is scoped against the dashboard ceiling like any role's, and each
+    is listed with its part and, for an agent, whether it may fetch from the web; so is
+    its ``review.by`` reviewer. A lead or agent that is read-only on an
+    external harness is refused.
+    """
+    from garuda.flows import orchestrate
+
+    if _confined(context):
+        block(orchestrate.UNSUPPORTED_STOP,
+              f"Step {step.get('id')} is an orchestrate step, whose agents cannot be locked to "
+              "their copies yet, and approvals.confined_copies is on.",
+              "Set approvals.confined_copies: false in your user garuda.yaml, or run "
+              f"`garuda flow run {plan.target}` from a terminal without --check.")
+        return False
+    if not orchestrate.enabled():
+        block(orchestrate.DISABLED_STOP,
+              f"Step {step.get('id')} is an orchestrate step: {orchestrate.DISABLED_MESSAGE}.",
+              f"Set {orchestrate.SWITCH}.")
+        return False
+    config = getattr(getattr(context, "resolved", None), "config", None) or {}
+    found = orchestrate.owned_member(step, config, context.role_plans)
+    if found is not None:
+        part, role, why, fix = found
+        how = f"run `garuda flow run {plan.target}` from a terminal without --check"
+        block(orchestrate.UNSUPPORTED_STOP,
+              orchestrate.OWNED_MEMBER_MESSAGE.format(step=step.get("id"), part=part, role=role,
+                                                      why=why, fix=fix, how=how) + ".",
+              f"{fix[0].upper()}{fix[1:]}, or {how}.")
+        return False
+    agents = step["orchestrate"]["agents"]
+    for part, role in orchestrate.parts(step):
+        if role not in context.role_plans:
+            continue
+        # Only a native role can be read-only here (`owned_member`).
+        no_edits = orchestrate.read_only(context.role_plans[role])
+        roles[role] = _role_scope(context, role, no_edits=no_edits,
+                                  max_permission=max_permission, block=block)
+        name = part.removeprefix("agent ")
+        steps.append({"index": index, "id": step.get("id"), "role": role,
+                      "permission": roles[role]["permission"], "no_edits": no_edits,
+                      "orchestrate": {"part": part} if part == "lead" else
+                      {"part": part, "web": agents[name]["web"]}})
+    reviewer = (step.get("review") or {}).get("by")
+    if reviewer and reviewer in context.role_plans:
+        # A reviewed step's reviewer (#1240) is scoped like any other's.
+        no_edits = (config.get("roles", {}).get(reviewer) or {}).get("write_policy") == "no-edits"
+        roles[reviewer] = _role_scope(context, reviewer, no_edits=no_edits,
+                                      max_permission=max_permission, block=block)
+        steps.append({"index": index, "id": step.get("id"), "role": reviewer,
+                      "permission": roles[reviewer]["permission"], "no_edits": no_edits})
+    return True
 
 
 def _delegate_scope(plan, context, step: dict, index: int, roles: dict, steps: list, *,

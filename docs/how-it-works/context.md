@@ -2,6 +2,30 @@
 
 What the model sees on each call, how Garuda measures it, and what happens when the window starts to fill.
 
+```mermaid
+flowchart TD
+  result["A tool returns a result"] --> fits{"Within the byte budget?"}
+  fits -- "no" --> spill["Full output goes to the session buffer; a preview and a pointer go into the context"]
+  fits -- "yes: goes in whole" --> check{"Before each model call: is the window 75% full?"}
+  spill --> check
+  check -- "no" --> send["Send the request"]
+  check -- "yes" --> old{"Old tool output left to prune?"}
+  old -- "yes" --> prune["Prune it in place, with no model call"]
+  old -- "no" --> low{"Free tokens below the summarise threshold?"}
+  low -- "no" --> send
+  low -- "yes" --> summ["Summarise older turns and archive what was dropped"]
+  prune --> card["Pin the working-state card back"]
+  summ --> card
+  card --> send
+  click spill "../../harness/context/" "Context: large tool output"
+  click summ "../../harness/context/" "Context: what happens as the window fills"
+  click card "../../harness/memory/" "Memory"
+```
+
+## In one paragraph
+
+Every model call carries the whole conversation so far, and the model's window is limited. Garuda keeps a running estimate of how full the window is. It keeps each tool result small: output over its byte budget is stored on disk, and the model gets a preview and a pointer. When the window is about three quarters full, Garuda first shortens old tool output, which costs nothing. Only when that is not enough does it ask a model to summarise older turns. The dropped messages are archived, and a short card with the goal, todos and changed files is pinned back so the run keeps its bearings.
+
 **In brief**
 
 - The *context* is the list of messages sent on every model call: the system prompt, your task, the model's own turns, tool results and short harness notes. Tool schemas are sent too and count against the same window.
@@ -66,18 +90,7 @@ Without a buffer, `shape_observation` (`garuda/context/shaper.py`) keeps the hea
 
 `compact_if_needed` runs twice per turn: at the top of the turn, and again just before the model call, after all of that turn's notes have landed. Each time it asks the configured *condenser* whether history must shrink. The default is `microcompact`; `context.condenser` can choose another.
 
-```mermaid
-flowchart TD
-  A[Usage below 75%] -->|no action| Z[Send request]
-  B[Usage at or above 75%] --> C{Old tool output to prune?}
-  C -- yes --> D[Stub old results in place]
-  C -- no --> E{Free tokens below summarise threshold?}
-  E -- no --> Z
-  E -- yes --> F[Summarise and rebuild]
-  D --> G[Re-pin working-state card]
-  F --> G
-  G --> Z
-```
+The diagram at the top of the page shows the order.
 
 **Prune first.** When usage reaches 75% of capacity, `MicrocompactCondenser` replaces the contents of old tool results longer than 500 characters with short stubs. "Old" means outside the most recent 12 assistant turns. It also prunes bulky arguments of old tool calls, such as a whole-file `write_file`. Message structure and tool-call ids stay intact. A pruned result that was buffered keeps its `buffer:<id>` pointer. Pruning costs no model call, and all eligible results are pruned at once so the prompt cache is invalidated as rarely as possible.
 
@@ -141,9 +154,42 @@ The child's condenser keeps the parent's tuning, but for `none` and `brief` it f
 - **Facts from the ledger, judgement from the model.** The working-state card is built from records the harness already holds exactly. Asking a model to re-derive them on every summary let it forget an edited file or invent a test result (`garuda/context/state_card.py`).
 - **Overestimate on purpose.** Taking the higher of two token counts, and reserving room for the answer, moves the failure mode from "provider rejects the request" to "compact slightly early".
 
-## Read next
+## Next steps
 
-- How-to: [context](../harness/context.md)
-- [How the native harness runs a task](native-harness-loop.md)
-- [How sessions are recorded and resumed](sessions.md)
-- [How agents hand work to each other](handoff.md)
+<div class="grid cards" markdown>
+
+-   :material-toolbox: **Next explainer: how tools, skills and MCP servers are loaded**
+
+    ---
+
+    Where an agent's abilities come from, and the order Garuda assembles them in.
+
+    [:octicons-arrow-right-24: Read it](tools-skills-mcp.md)
+
+-   :material-tune: **How-to: context**
+
+    ---
+
+    Set the window size, the output budget and the compaction strategy.
+
+    [:octicons-arrow-right-24: Context](../harness/context.md)
+
+-   :material-notebook: **How-to: memory**
+
+    ---
+
+    Project notes and context packs that survive between runs.
+
+    [:octicons-arrow-right-24: Memory](../harness/memory.md)
+
+-   :material-swap-horizontal: **How agents hand work to each other**
+
+    ---
+
+    The workflow side: artifacts and briefs instead of shared transcripts.
+
+    [:octicons-arrow-right-24: Read it](handoff.md)
+
+</div>
+
+Also: [how the native harness runs a task](native-harness-loop.md), [how sessions are recorded and resumed](sessions.md).

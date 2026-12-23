@@ -50,6 +50,8 @@ def may_edit(step: dict, roles: dict) -> bool:
         return False
     if "delegate" in step:
         return gy.is_edit_delegate(step)
+    if "orchestrate" in step:
+        return True  # its agents' changes are applied to the workspace (#1234)
     if not step.get("role"):
         return False
     spec = _spec(roles, step["role"])
@@ -132,6 +134,9 @@ def _own_roles(step: dict) -> list[str]:
     delegate = step.get("delegate") if isinstance(step.get("delegate"), dict) else {}
     names = [step.get("role"), *(step.get("parallel") or []),
              *(delegate.get(key) for key in ("lead", "worker", "citer"))]
+    if gy.is_orchestrate(step):
+        # An orchestrate step's lead and agent roles (#1234), not its reviewer.
+        names += [r for r in gy.step_roles(step) if r != (step.get("review") or {}).get("by")]
     out: list[str] = []
     for name in names:
         if name and name not in out:
@@ -139,7 +144,7 @@ def _own_roles(step: dict) -> list[str]:
     return out
 
 
-def _edit_unchecked(steps, i, roles, checks_configured):
+def _edit_unchecked(steps, i, roles, checks_configured, confined_copies=False):
     step = steps[i]
     if checks_configured or not may_edit(step, roles) or step.get("review"):
         return []
@@ -147,6 +152,24 @@ def _edit_unchecked(steps, i, roles, checks_configured):
         if steps[n].get("review") or "check" in steps[n]:
             return []
     last = steps[-1].get("role")
+    if gy.is_orchestrate(step):
+        from garuda.flows import orchestrate
+
+        # No write_policy: the step refuses it. A checked run (#1242) refuses a member
+        # that is read-only on an external harness and approvals.confined_copies: --check and
+        # checks: are named only without.
+        own = _own_roles(step)
+        checkable = not confined_copies and not any(
+            orchestrate.owned_member_problem(None, _spec(roles, name)) for name in own)
+        if last in own:
+            last = None  # a step cannot review itself
+        return [("advice.edit_unchecked",
+                 "this step may edit and nothing after it reviews or checks the result"
+                 + (" (a --check on garuda flow run would also cover it, but config check "
+                    "cannot see the command line)." if checkable else "."),
+                 f"add review: {{by: {last or '<a reviewer role>'}}} on the step (the role of the "
+                 "flow's last step, with outputs: [review]), or a later check step"
+                 + (", or checks: in garuda.yaml." if checkable else "."))]
     reviewer = f"review: {{by: {last}}}" if last else "review: {by: <a reviewer role>}"
     return [("advice.edit_unchecked",
              "this step may edit and nothing after it reviews or checks the result "
@@ -239,7 +262,8 @@ def _retry_keeps_edits(flow, step, roles):
 
 
 def advise(name: str, flow: dict, *, roles: dict, external_roles,
-           checks_configured: bool, protections_on: bool) -> list[dict]:
+           checks_configured: bool, protections_on: bool,
+           confined_copies: bool = False) -> list[dict]:
     """Findings for one normalized flow, ordered by step index then ``CODES``.
 
     Reads ``flow`` and ``roles`` only; nothing is written to either.
@@ -249,7 +273,7 @@ def advise(name: str, flow: dict, *, roles: dict, external_roles,
     found = []
     for i, step in enumerate(steps):
         hits = []
-        hits += _edit_unchecked(steps, i, roles, checks_configured)
+        hits += _edit_unchecked(steps, i, roles, checks_configured, confined_copies)
         if not protections_on:
             hits += _no_silence_limit(flow, step, external)
         hits += _output_unread(steps, i)

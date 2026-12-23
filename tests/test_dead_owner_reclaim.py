@@ -96,6 +96,24 @@ def _wait_dead(pid, timeout=10):
     raise AssertionError(f"pid {pid} did not die")
 
 
+#: An unrelated process on a busy host (another test, the CI runner) that is
+#: non-dumpable for a moment makes the lineage scan inconclusive. That is the
+#: scan's safe answer, not the one these tests are about, so a reclaim that
+#: must succeed is retried while only that answer comes back (#1222).
+_INCONCLUSIVE = "has an unreadable environment and cannot be ruled out as a descendant"
+
+
+def _reclaimed(reclaim, timeout=30.0):
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            return reclaim()
+        except (LeaseConflictError, CapacityError) as exc:
+            if _INCONCLUSIVE not in str(exc) or time.monotonic() >= deadline:
+                raise
+        time.sleep(0.2)
+
+
 @pytest.fixture
 def owner(tmp_path):
     """Start a real owner subprocess; yields a starter returning (proc, info)."""
@@ -153,8 +171,8 @@ def test_a_live_owner_is_never_reclaimed_and_a_killed_one_is(owner, tmp_path):
     _kill(proc)
     with pytest.raises(LeaseConflictError, match="garuda runtime recover --session crashed"):
         leases.acquire(workspace, "next")
-    assert leases.reclaim_dead(holder) is True
-    assert capacity.reclaim_dead(slot["key"], slot["holder"], slot["owner"]) is True
+    assert _reclaimed(lambda: leases.reclaim_dead(holder)) is True
+    assert _reclaimed(lambda: capacity.reclaim_dead(slot["key"], slot["holder"], slot["owner"])) is True
     assert leases.holders_of(workspace) == []
     assert capacity.holders("claude") == []
     assert leases.reclaim_dead(holder) is False  # already gone: nothing to do
@@ -178,8 +196,8 @@ def test_a_surviving_descendant_of_a_killed_owner_keeps_both(owner, tmp_path):
 
     os.killpg(info["orphan"], signal.SIGKILL)
     _wait_dead(info["orphan"])
-    assert leases.reclaim_dead(holder) is True
-    assert capacity.reclaim_dead(slot["key"], slot["holder"], slot["owner"]) is True
+    assert _reclaimed(lambda: leases.reclaim_dead(holder)) is True
+    assert _reclaimed(lambda: capacity.reclaim_dead(slot["key"], slot["holder"], slot["owner"])) is True
 
 
 def test_an_unrelated_zombie_does_not_block_reclaim(owner, tmp_path):

@@ -73,7 +73,7 @@ def _config_sources(workspace: Path) -> dict:
     return out
 
 
-def _limits(flow: dict | None) -> dict:
+def _limits(flow: dict | None, *, owned_shapes: bool = False) -> dict:
     if flow is None:
         return {"max_role_invocations": 1, "review_pairs": 0, "cost": "unknown"}
     invocations, pairs = 0, 0
@@ -93,6 +93,19 @@ def _limits(flow: dict | None) -> dict:
             else:
                 invocations += sessions
             continue
+        if "orchestrate" in step:
+            # Every lead turn (the last a final summary) may take a retry session, and
+            # every round up to max_parallel tasks (#1234).
+            spec = step["orchestrate"]
+            sessions = (2 * (spec["max_rounds"] + 1)
+                        + spec["max_parallel"] * spec["max_rounds"])
+            if "review" in step:  # as an editing delegate step's review rounds (#1240)
+                rounds = step["review"].get("max_rounds", 1)
+                pairs += rounds + 1
+                invocations += sessions * (rounds + 1) + rounds
+            else:
+                invocations += sessions
+            continue
         if "check" in step:
             continue  # a command Garuda runs (#1138); no agent of its own
         if "signoff" in step:
@@ -106,6 +119,16 @@ def _limits(flow: dict | None) -> dict:
             rounds = step["review"].get("max_rounds", 1)
             pairs += rounds + 1
             invocations += 2 * rounds
+    if owned_shapes and any("on_result" in step for step in flow["steps"]):
+        # With approvals.owned_shapes on (#1207; off, the estimate is as before),
+        # a branching flow (#1054) visits steps more than once: every route taken
+        # from a step with max_hops counts one hop, and branching.validate proves
+        # the other moves acyclic, so at most one pass over the steps happens
+        # between two counted hops: 1 + the sum of every step's max_hops passes.
+        invocations *= 1 + sum(step.get("max_hops", 0) for step in flow["steps"])
+        return {"max_role_invocations": invocations, "review_pairs": pairs, "cost": "unknown",
+                "note": "Configured flow steps/review retries, times 1 + the flow's max_hops "
+                        "total (on_result routes); excludes runtime fallbacks and consults."}
     return {"max_role_invocations": invocations, "review_pairs": pairs, "cost": "unknown",
             "note": "Configured flow steps/review retries; excludes runtime fallbacks and consults."}
 
@@ -477,7 +500,7 @@ def _assemble(entry: Starter, inputs: dict, root: Path, context: LaunchContext, 
               "starter_version": entry.version, "workspace": str(root), "kind": kind,
               "target": target, "inputs": inputs, "task": task, "sources": sources,
               "bindings": bindings, "options": options, "flow": flow, "provenance": provenance,
-              "checks": checks, "limits": _limits(flow), "equivalent_command": shlex.join(argv)}
+              "checks": checks, "limits": _limits(flow, owned_shapes=gy.owned_shapes_enabled(resolved.config)), "equivalent_command": shlex.join(argv)}
     return LaunchPlan(**values, digest=digest(values)), context
 
 

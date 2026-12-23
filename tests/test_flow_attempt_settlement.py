@@ -305,7 +305,8 @@ async def _resume_completes(ctx, session, launches, refusal):
 
 
 @linux
-@pytest.mark.parametrize("code", ["flow.workspace_changed", "flow.authority_changed", "role.model_unavailable"])
+@pytest.mark.parametrize("code", ["flow.workspace_changed", "flow.authority_changed",
+                                  "flow.source_folder_untrusted", "role.model_unavailable"])
 async def test_a_dashboard_flow_without_checks_resumes_an_unstarted_refusal(write_context, monkeypatch, code):
     ctx = write_context
     _write_config(flows={"retry": _flow(retries=0)}, agent="owned-flow")

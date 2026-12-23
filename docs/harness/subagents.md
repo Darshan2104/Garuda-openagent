@@ -1,9 +1,18 @@
 # Subagents and editing workers
 
-Delegate part of a task to child agents. With the `invoke_subagent` tool, the
-agent can start another agent (`explore`, `plan`, `reviewer`, `investigate` or
-your own) on a subtask. The child works in its own context and returns a short
-result, so its reading and dead ends don't fill the parent's conversation.
+Let the agent hand part of a task to a child agent and get back only a short result.
+
+With the `invoke_subagent` tool, the agent can start another agent (`explore`,
+`plan`, `reviewer`, `investigate` or your own) on a subtask. The child works in
+its own context and returns a short result, so its reading and dead ends don't
+fill the parent's conversation.
+
+```mermaid
+flowchart LR
+  parent["Parent agent<br/>(your run)"] -->|"invoke_subagent:<br/>profile, task, handoff"| child["Child agent<br/>(its own context)"]
+  child -->|"works in the<br/>same workspace"| work["Workspace"]
+  child -->|"short result"| parent
+```
 
 ## When to use it
 
@@ -40,8 +49,7 @@ trace is saved under the parent session's `subagents/` folder.
 
 ### Which children an agent may start
 
-```yaml
-# .agent/agents/coordinator.yaml
+```yaml title=".agent/agents/coordinator.yaml"
 version: 1
 extends: garuda/build
 tools:
@@ -91,8 +99,7 @@ output failed validation, supplies no value. Details:
 bounded read-only jobs. It is off by default and configured in your global
 settings:
 
-```yaml
-# ~/.agent/settings.yaml
+```yaml title="~/.agent/settings.yaml"
 models:
   strong:
     model: openrouter/VENDOR/REASONING_MODEL
@@ -159,6 +166,36 @@ garuda sessions discard-worker SESSION CANDIDATE_ID
 The full guide is in
 [Isolate a native editing worker](../use-cases/teams.md#isolate-a-native-editing-worker).
 
+## Examples
+
+### Get a read-only review before the run finishes
+
+Use this when you want a second look at a change from an agent that cannot
+edit. The `reviewer` agent is read-only; its findings come back to the parent,
+which fixes them before it finishes.
+
+```bash
+garuda run -t "Fix the off-by-one error in paginate() in src/api/pages.py. Before you finish, start the reviewer subagent on the files you changed and fix what it finds" --check "python -m pytest -q"
+```
+
+### Limit which children an agent may start, and what the tree may spend
+
+Use this for a long task where delegation should stay small: this agent may
+start only `explore` and `reviewer`, and the token cap covers the parent and
+every child together.
+
+```yaml title=".agent/agents/lead.yaml"
+version: 1
+extends: garuda/build
+tools:
+  subagents: [explore, reviewer]
+```
+
+```bash
+garuda agent check lead
+garuda run --agent lead --max-run-tokens 400000 -t "Find where request timeouts are set, then make them configurable"
+```
+
 ## In a workflow
 
 Subagents run inside one native session. In a workflow, separate steps on
@@ -170,18 +207,49 @@ subagent features (Claude Code's `Task`), which Garuda does not control. See
 
 ## Limits and gotchas
 
-- Each child launch costs model calls; the launch limit and turn budget stop
-  runaway delegation, not cost by themselves.
-- `handoff: full` copies the whole conversation into the child; prefer
-  `brief`.
-- Collection needs a collection model bound in your settings; without one,
-  `delegate_collection` is not offered.
+!!! warning "Delegation costs model calls"
+    - Each child launch costs model calls; the launch limit and turn budget
+      stop runaway delegation, not cost by themselves. Add
+      [`--max-run-tokens` or `--max-run-cost-usd`](budgets-and-checks.md#cap-tokens-and-cost)
+      to cap the whole tree.
+    - `handoff: full` copies the whole conversation into the child; prefer
+      `brief`.
 
-## See also
+!!! note "Collection needs a bound model"
+    Collection needs a collection model bound in your settings; without one,
+    `delegate_collection` is not offered.
 
-- [CLI reference: `garuda run`](../reference/cli.md#garuda-run),
-  [Configuration reference](../reference/configuration.md)
-- Tutorials: [Investigate without filling the main conversation](../use-cases/explore.md#investigate-without-filling-the-main-conversation),
-  [Add a cheaper model for investigation](../use-cases/advanced.md#add-a-cheaper-model-for-investigation)
-- [Agent definitions](agent-definitions.md#tools), [Modes](modes.md#the-packaged-agents),
-  [Context management](context.md)
+## Next steps
+
+<div class="grid cards" markdown>
+
+-   :material-robot: **Agent definitions**
+
+    ---
+
+    Write the child agents, and say which ones a parent may start.
+
+    [:octicons-arrow-right-24: Agent definitions](agent-definitions.md#tools)
+
+-   :material-play-circle: **The packaged agents**
+
+    ---
+
+    See what `explore`, `plan`, `reviewer` and `investigate` can do.
+
+    [:octicons-arrow-right-24: Modes](modes.md#the-packaged-agents)
+
+-   :material-brain: **Context management**
+
+    ---
+
+    Other ways to keep a long run inside the context window.
+
+    [:octicons-arrow-right-24: Context management](context.md)
+
+</div>
+
+More: [CLI reference: `garuda run`](../reference/cli.md#garuda-run) ·
+[Configuration reference](../reference/configuration.md) ·
+[Investigate without filling the main conversation](../use-cases/explore.md#investigate-without-filling-the-main-conversation) ·
+[Add a cheaper model for investigation](../use-cases/advanced.md#add-a-cheaper-model-for-investigation)

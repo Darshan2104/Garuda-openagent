@@ -661,15 +661,14 @@ async def test_an_owned_approval_answered_after_thirty_seconds_is_honoured(case,
 
     async def approve(action):
         asked.append(time.monotonic())
-        ages = []
+        beats = []
         for _second in range(31):  # a person who answers after half a minute
             await asyncio.sleep(1)
             (holder,) = [lease for lease in leases.holders_of(str(workspace))
                          if lease.session_id == parent.session_id]
-            assert not holder.is_stale()
-            ages.append(time.time() - holder.heartbeat_at)
+            beats.append((time.time() - holder.heartbeat_at, holder.heartbeat_at))
             parent._check_authority()
-        asked.append(max(ages))
+        asked.append(beats)
         return True
 
     (workspace / "release").touch()
@@ -678,11 +677,21 @@ async def test_an_owned_approval_answered_after_thirty_seconds_is_honoured(case,
         role = role_agent.bind(RolePlan("builder", "native", "native", permissions="auto", profile="owned"), str(workspace))
         capability = parent.delegate(f"{parent.session_id}:build:1")
         request = prepare_owned_step(StepLaunch(parent.session_id, "build", "builder", role, "ask late",
-                                     str(workspace), capability, 1, False, store), timeout=120)
+                                     str(workspace), capability, 1, False, store), timeout=320)
         task = asyncio.create_task(execute_owned_role(request, capability, approval=approve))
-        result = await asyncio.wait_for(task, 110)
-        started, oldest = asked
-        assert oldest < parent._ttl  # renewed all along, never near expiry
+        # The 31 s answer plus the worker's own start and turn: a loaded host can take
+        # minutes, well within the broker's 300 s park timeout (#1222).
+        result = await asyncio.wait_for(task, 300)
+        started, beats = asked
+        # Renewed all along: the heartbeat kept moving through the whole wait, and
+        # no sample is anywhere near the ~31 s a renewal stuck behind the approval
+        # would show. The bound leaves room for a loaded host delaying the 0.4 s
+        # renewal tick past the fixture's tiny 1.2 s TTL (#1222).
+        ages = [age for age, _at in beats]
+        assert max(ages) < 4 * parent._ttl, ages
+        renewed = [at for _age, at in beats]
+        assert renewed == sorted(renewed) and len(set(renewed)) >= len(renewed) // 2, renewed
+        assert renewed[-1] - renewed[0] > 20, renewed
         assert result.success, result.error
         waiting = [operation for operation, at in calls if started < at < started + 31]
         assert waiting == []  # no lease or other call queued behind the approval

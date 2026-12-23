@@ -98,6 +98,7 @@ def prepare_owned_step(launch, *, timeout=None) -> OwnedRoleRequest:
     ``harness_closed``: no worker or harness process exists, so a flow settles
     the attempt with a receipt instead of leaving its intent unsettled.
     """
+    from garuda.model.config import ConfigError
     from garuda.runtime.roles import RoleRefused
 
     try:
@@ -105,6 +106,16 @@ def prepare_owned_step(launch, *, timeout=None) -> OwnedRoleRequest:
     except RoleRefused as exc:
         exc.harness_closed = True  # refused before any worker was started
         raise
+    except ConfigError as exc:
+        if getattr(launch, "copy_of", None) is None:
+            raise
+        # A native orchestrate session its configuration refuses fails alone (#1238), here
+        # too (#1247): nothing was started.
+        from garuda.flows.orchestrate_native import START_REFUSED, refused_message
+
+        refused = RoleRefused(START_REFUSED, refused_message(exc))
+        refused.harness_closed = True
+        raise refused from exc
 
 
 def _prepare_admitted(launch, *, timeout) -> OwnedRoleRequest:
@@ -183,6 +194,11 @@ def _prepare_owned_step(launch, *, timeout) -> OwnedRoleRequest:
             payload["operation_id"] = launch.operation_id
         if launch.approve_kinds:
             payload["approve_kinds"] = list(launch.approve_kinds)
+        if getattr(launch, "copy_of", None) is not None:
+            # A native orchestrate session (#1247): whose MCP grants cover its copy.
+            payload["copy_of"] = os.path.realpath(launch.copy_of)
+        if getattr(launch, "lead_reply", None) is not None:
+            payload["lead_reply"] = launch.lead_reply
         if getattr(launch, "confine", None) is not None:
             # Locked to its own copy (#1183): its harness runs under this confinement.
             payload["confine"] = launch.confine
@@ -201,8 +217,11 @@ def _prepare_owned_step(launch, *, timeout) -> OwnedRoleRequest:
             role_agent.native_spec(role, authority_workspace) if role and role.profile else "build",
             workspace=authority_workspace, model=role.model_id if role else None,
             permission_mode="readonly" if launch.no_edits else (role.permissions if role else None),
-            reasoning_effort=role.effort if role else None)
-        frozen = freeze_native(native)
+            reasoning_effort=role.effort if role else None,
+            **({"copy_of": payload["copy_of"]} if "copy_of" in payload else {}))
+        if getattr(launch, "reply_ends_turn", False):
+            native = replace(native, config=replace(native.config, reply_ends_turn=True))
+        frozen = freeze_native(native, copy_of=payload.get("copy_of"))
         frozen["workspace"] = workspace
         payload.update(kind="native", native=frozen)
         capacity_key = "native"
@@ -240,6 +259,9 @@ async def execute_owned_role(request: OwnedRoleRequest, capability, *, approval=
     session_workspace = _delegate_scratch(payload, request) if payload.get("delegate_session") else None
     if "confine" in payload:
         _check_confinement(payload["confine"], session_workspace)
+    if "copy_of" in payload and (session_workspace is None or payload["copy_of"]
+                                 != os.path.realpath(capability.workspace)):
+        raise ValueError("a session's copy is of the workspace its capability lends")
     control = RoleControl(capability, capability.workspace if session_workspace else request.workspace,
                           request.capacity_key, approval=approval,
                           capacity_policy=request.capacity_policy, readonly=readonly,
@@ -281,11 +303,36 @@ async def execute_owned_role(request: OwnedRoleRequest, capability, *, approval=
             raise ValueError("owned role workspace identity changed")
         await owned_call("admitted-sources", {"sources": [asdict(source) for source in request.sources]})
 
+    def untrusted_refusal(exc):
+        """A source below a folder other users can write to or own (#1230): its own
+        stop code and a message naming the folder, not a bare worker error."""
+        if str(exc) != "UntrustedAncestor":
+            return None
+        from garuda.config_sources import (
+            UNTRUSTED_SOURCE_STOP,
+            untrusted_source_folder,
+            untrusted_source_message,
+        )
+
+        message = untrusted_source_message(
+            untrusted_source_folder([asdict(source) for source in request.sources]))
+        refused = RoleRefused(UNTRUSTED_SOURCE_STOP, message)
+        refused.message = message
+        return refused
+
     try:
         await control.guard.race(validate_sources())
     except CleanupUncertain:
         await control.guard.stop_heartbeat()
         raise
+    except AcceptanceWorkError as exc:
+        refused = untrusted_refusal(exc)
+        if refused is None:
+            raise
+        # Refused before the worker started: nothing to close, so the flow
+        # settles the attempt with a stopped receipt and records the stop.
+        refused.harness_closed = True
+        raise refused from exc
     process = await LinuxProcessSupervisor().prepare()
     launch_record = _launch_recorder(payload, request, control)
     launch_record(phase="prepared", supervisor=dict(process.supervisor))
@@ -343,8 +390,14 @@ async def execute_owned_role(request: OwnedRoleRequest, capability, *, approval=
                 # This domain refusal arrives only after the source helper itself
                 # has proved closure. CleanupUncertain must retain quarantine.
                 normal_result = True
-                refused = RoleRefused("flow.authority_changed",
-                                      "owned role configuration changed during execution")
+                # Still flow.authority_changed when a source's folder became untrusted
+                # during the step (#1230): the authority the attempt was admitted
+                # with changed mid-flow. Only the message names the folder.
+                untrusted = untrusted_refusal(exc)
+                message = "owned role configuration changed during execution"
+                if untrusted is not None:
+                    message = f"{message}: {untrusted.message}"
+                refused = RoleRefused("flow.authority_changed", message)
                 # The worker tree is proved closed: the refusal carries the attempt's
                 # bound closure so the flow settles it with a receipt (the closing
                 # below still runs; a failure there replaces this refusal).
@@ -355,7 +408,7 @@ async def execute_owned_role(request: OwnedRoleRequest, capability, *, approval=
                 refused.result = StepResult(
                     request.session_id, False, "", closure=closure, error=str(refused),
                     refusal={"code": refused.code,
-                             "message": "owned role configuration changed during execution"})
+                             "message": message})
                 raise refused from exc
             normal_result = True
             closure = bound_closure(terminal)
@@ -377,7 +430,10 @@ async def execute_owned_role(request: OwnedRoleRequest, capability, *, approval=
                               error_code=failure.get("code") or "",
                               stop_reason=failure.get("stop_reason"),
                               liveness=failure.get("liveness") if payload.get("limits") else None,
-                              turns=result.get("turns") if payload.get("turns") else None)
+                              turns=result.get("turns") if payload.get("turns") else None,
+                              **({"native_end": native["end"], "reply": native["reply"]}
+                                 if (native := result.get("native")) and "copy_of" in payload
+                                 else {}))
         except asyncio.CancelledError:
             await process.close()
             # Local closure and the separate Docker cleanup below must both settle;
@@ -429,8 +485,16 @@ def _delegate_scratch(payload, request) -> str:
     directories (its receipts, evidence or another session's directory)."""
     from garuda.core.sessions import SessionStore
 
-    if payload.get("kind") != "acp" or payload.get("no_edits") is not False or "workspace_plan" in payload:
-        raise ValueError("an owned delegate session is an ACP session without no-edits or a worktree")
+    native = payload.get("kind") == "native"
+    if "workspace_plan" in payload or (
+            # A native orchestrate session (#1247) runs in its recorded copy, never locked to
+            # it; a read-only one under Garuda's readonly rules.
+            ("copy_of" not in payload or "confine" in payload
+             or type(payload.get("no_edits")) is not bool) if native else
+            (payload.get("kind") != "acp" or payload.get("no_edits") is not False
+             or "copy_of" in payload or "lead_reply" in payload)):
+        raise ValueError("an owned delegate session is an ACP session without no-edits, or a "
+                         "native one in a copy, and has no worktree")
     identity = payload.get("session_workspace_identity")
     if (not isinstance(identity, list) or len(identity) != 2
             or any(type(value) is not int or value < 0 for value in identity)
@@ -443,7 +507,7 @@ def _delegate_scratch(payload, request) -> str:
     attempt = payload["flow"].get("attempt")
     expected = (flow_root / "delegate" / f"{step}-{attempt}" / label
                 if step and label and type(attempt) is int else None)
-    if expected is not None and scratch != expected:
+    if expected is not None and (scratch != expected or native):  # a native one: a copy only
         if "confine" in payload:
             # Locked to copies (#1183): the request's own confinement names the copy
             # Garuda made for it; the progress file is not read, so nothing written

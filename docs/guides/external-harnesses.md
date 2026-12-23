@@ -1,5 +1,12 @@
 # External harnesses
 
+Connect the coding harnesses you already pay for, and see in full what Garuda does and does not control on them.
+
+!!! tip "In a hurry?"
+    [Use your subscriptions](../workflows/subscriptions.md) is the short
+    guide: install, log in, define a role and mix two harnesses in one flow.
+    This page is the complete reference behind it.
+
 Garuda can launch subscription-backed coding harnesses through the Agent Client
 Protocol (ACP) while keeping its native model-and-tool loop as the default. The
 shipped trusted catalog includes `claude`, `codex`, `cursor`, `opencode`, `pi`,
@@ -207,8 +214,7 @@ garuda doctor --runtime claude
 
 A role says which harness runs it and, for Claude Code and Codex, which model:
 
-```yaml
-# ~/.agent/garuda.yaml
+```yaml title="garuda.yaml"
 version: 1
 roles:
   planner: {harness: claude, model_id: opus, effort: high, permissions: smart}
@@ -249,8 +255,7 @@ A role does not have to use an external harness. `harness: native` runs that
 role's steps on Garuda's own agent loop, with its tools, permission rules,
 skills and MCP servers, next to roles on subscription harnesses:
 
-```yaml
-# ~/.agent/garuda.yaml
+```yaml title="garuda.yaml"
 version: 1
 roles:
   scout:  {harness: native, model_id: openrouter/deepseek/deepseek-v4-flash-0731,
@@ -270,7 +275,7 @@ roles:
 
 See [Roles](../workflows/roles.md#with-the-native-harness),
 [Defining a flow](../workflows/defining-flows.md#with-the-native-harness) and
-[The Garuda harness](../harness/index.md).
+[The native harness](../harness/index.md).
 
 ## Run a task directly on ACP
 
@@ -507,7 +512,7 @@ export never launch a harness or query its login/quota state.
 
 - **Dashboard:** the Runtimes board lists and inspects catalog entries, previews
   and prepares handoffs, shows workspace deltas, and runs recovery. A
-  dashboard chat runs on the native loop or, picked under **Runtimes** in the
+  dashboard chat runs on the native harness or, picked under **Runtimes** in the
   Chat page's model list, on a ready harness through the `garuda run --runtime <harness>`
   path ([Chat on a runtime](web-dashboard.md#chat-on-a-runtime)).
 - **SDK:** `SoftwareAgent(runtime="codex")` runs one ACP turn in a fresh
@@ -735,8 +740,7 @@ a new, linked session on the same runtime with `S`'s brief attached
 Register any compatible stdio ACP server in trusted global settings. An entry
 with a shipped ID replaces that shipped manifest:
 
-```yaml
-# ~/.agent/settings.yaml
+```yaml title="settings.yaml"
 runtimes:
   - runtime_id: my-agent
     kind: acp
@@ -772,8 +776,7 @@ still read the version and login. Role options are proven per exact version, and
 the version that adapter reports is the one that is checked. `garuda runtime inspect` shows a
 `generic adapter` warning for a command other than the shipped one.
 
-```yaml
-# ~/.agent/settings.yaml
+```yaml title="settings.yaml"
 runtimes:
   - runtime_id: claude
     kind: acp
@@ -819,10 +822,41 @@ opted-in check. CI doesn't set this variable or consume a subscription.
 
 ## Next steps
 
-- How it works: [How Garuda drives another harness over ACP](../how-it-works/acp.md).
-- [Your first flow](../workflows/first-flow.md): run a plan → build → review flow on
-  Claude Code.
-- [Configuration](../workflows/configuration.md): roles, harness
-  modes, approvals and fallbacks in `garuda.yaml`.
-- [Level 7 · Advanced](../use-cases/advanced.md): quick recipes for installing
-  harnesses and handing off sessions.
+<div class="grid cards" markdown>
+
+-   :material-account-key: **Use your subscriptions**
+
+    ---
+
+    The short guide: connect a harness and mix subscriptions in one flow.
+
+    [:octicons-arrow-right-24: Connect them](../workflows/subscriptions.md)
+
+-   :material-rocket-launch: **Your first flow**
+
+    ---
+
+    Run a plan → build → review flow on Claude Code or Codex.
+
+    [:octicons-arrow-right-24: Run it](../workflows/first-flow.md)
+
+-   :material-cog: **Configuration**
+
+    ---
+
+    Roles, harness modes, approvals and fallbacks in `garuda.yaml`.
+
+    [:octicons-arrow-right-24: Configuration](../workflows/configuration.md)
+
+-   :material-transit-connection-variant: **How ACP works**
+
+    ---
+
+    How Garuda drives another harness over ACP.
+
+    [:octicons-arrow-right-24: How it works](../how-it-works/acp.md)
+
+</div>
+
+Quick recipes for installing harnesses and handing off sessions are in
+[Level 7 · Advanced](../use-cases/advanced.md).

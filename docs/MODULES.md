@@ -1024,6 +1024,126 @@ spent. Independence is checked against the lead and the worker
 (`_reviewed_roles`) before the first session and against every member session
 after each review.
 
+`orchestrate.py` (#1234, first part #1235) owns the `orchestrate` step: the
+user-level `flows.orchestrate` switch (`parse_settings`, `enabled`; fail closed),
+the role rule (no `web: true` on a native or read-only one: `configured_role_problem`
+at load, `plan_problem` and `session_plans` before launch,
+`flow.orchestrate_role_unsupported`) and `run_refusal`, the one question every
+engine gate asks (`FlowRunner._orchestrate_gate`, also first in
+`_parallel_edits_gate`, `_owned_delegate_gate` and `_confined_copies_gate`):
+queued, quota-recovered and other owned runs, and owned runs with
+`approvals.confined_copies` or a member that is read-only on an external harness
+(`owned_member`), refuse the step
+(`flow.orchestrate_unsupported`), and so does a run with the switch off
+(`flow.orchestrate_disabled`). A branching flow without a check step and quota
+auto-recovery refuse it too. The parser is `garuda_yaml._orchestrate_step`.
+
+The loop (#1236) is `orchestrate.run` and `_Orchestration`; it does not
+subclass `delegate._Delegate` but reuses its helpers (`validate_tasks` with an
+orchestrate `TaskSchema`, the notes repair turn, the progress file and
+`attempt_proof` quarantine) and `combine`'s copies. `capture_base0` takes Base_0
+of the Git workspace and makes the rolling integration copy I. Each lead turn
+(`lead_turn`, labels `lead-N` and `lead-N-retry`, one fresh retry with a
+`[garuda]` note) runs in a throwaway copy of I with the lead role's permissions
+and `prompting.assemble_orchestrator` (agents table, the condensed rules, plan,
+task ledger, the latest round's notes in full, older notes cut, the round's
+diff; about 40,000 characters, older notes dropped first, then the diff).
+`parse_lead` checks the `tasks` (ids `r<round>-<id>`, a known agent, disjoint
+edit `paths`, `inputs` naming earlier done tasks, the round's `task_room` under
+the run-time session cap) or `summary` block. `run_round` runs the round's tasks
+at once, at most `min(max_parallel, harnesses.<id>.max_parallel)` per runtime,
+each in its own copy of I with its agent's role, `approvals.allow` and, with
+`web: true`, the `fetch` tool kind (`prompting.assemble_agent`); `run_task`
+verifies the base, captures the change and fails a task that changed a file
+outside its `paths` or gave no notes after the repair turn. Accepted patches are
+proved and applied to I (`_integrate`). On the summary, `finish`
+captures I against Base_0, checks it against the union of accepted paths and
+applies it to the workspace (refused as `combine.stale_base` if the workspace
+moved). When the last, summary-only turn gives no usable reply after its retry
+and some work was accepted, `_garuda_summary` stores Garuda's own summary (the
+task table) and the receipt's `warning` (`flow.orchestrate_lead_no_summary`), and
+the work is applied as usual. Two rounds in a row where every task failed stop as
+`flow.orchestrate_stalled`; a Claude usage limit pauses the step
+(`flow.quota_wait`), another runtime's limit fails that task. `cleanup` removes
+every copy on every exit path. `summary_lines` prints the summary in
+`garuda flow run`.
+
+Records and resume (#1237) use the same append-only progress file: `_record_lead`
+before a decision's tasks start, `_run_recorded` as each task settles (its patch
+stored first by `_keep_patch`, under
+`<flow>/orchestrate/<step>-<attempt>/round-N/`), `_record_round` after the combine.
+`load_earlier` picks the attempt to reuse (same `context_digest`, not withdrawn; an
+attempt that stopped while still replaying is passed over for the one it replayed);
+`run` then takes each turn from `_reuse_lead` and `_reuse_tasks` until the first one
+that does not hold, writes `resumed` (`_go_live`) and runs the rest. `_restore`
+proves a stored patch again, and a replayed round goes through `_integrate` like a
+live one. `_cap_stop` holds the session cap (reused sessions count, lost ones do
+not) and the total over all attempts (`flow.orchestrate_sessions_spent`).
+`recovered_fields` gives an interrupted attempt's receipt its rounds; `table_lines`
+is the `garuda flow show` table and `read_model._orchestrate_attempt` the
+`orchestrate` block of `flow show --json` and `flow export`.
+
+`orchestrate_native.py` (#1238) holds what a native-loop lead or agent needs beside
+an ACP one: a deadline on every session (`limits`; `start` cancels a session that
+outlives it and turns a configuration refusal into a failed result,
+`flow.orchestrate_session_refused`), the lead's `submit_tasks` and `submit_summary`
+tools (`LeadReply`, checked by the same `parse_lead`), notes built from the
+`task_complete` summary and the measured files (`built_notes`), and removal of cache
+directories before a copy is captured (`drop_caches`, for every agent since #1250; a file
+the workspace's index tracks still counts). `StepLaunch.copy_of` names the
+flow workspace a session's copy was made from. Only `_Orchestration.session` sets it.
+`agents/setup.py` uses it to keep the project's own agent definitions project content
+in the copy, and `mcp/trust.py` to check a server in the copy against the workspace's
+grant; nothing is ever granted for a copy. In an owned run (#1247) the session runs in its
+worker (`role_worker._native_in_copy`): the request carries `copy_of` and the lead's tools as
+plain values (`LeadReply.record`, with the turn's `orchestrate.ReplyRules`), the worker
+rebuilds them and holds the same deadline, and its result's `native` record says how the
+session ended and whether its text is an accepted or refused submission. The parent parses
+the reply again with the same `ReplyRules`.
+
+`orchestrate_review.py` (#1240) is the step's side of `review: {by}`. The engine's
+`_review_loop` runs `orchestrate.run` once per review round, under the rules of a
+reviewed edit delegate: `begin_session` records the workspace baseline before the
+intent (the receipt's `session_id`), the lead gets the findings
+(`findings_block`), and `earlier_combine` lets an attempt follow applied work only
+as the next round of exactly the reviewed attempt. Records are reused only within a
+review round, and each round has its own session total. `_reviewed_roles` and
+`review.reviewed_role` name the lead and every agent; `_independence` reads every
+member session. A check step flow runs the step from `_run_branching`;
+`branching._orchestrate_once` proves at load that no route leads back to it.
+
+`orchestrate_owned.py` (#1242) runs the step in checked CLI flows and dashboard flows.
+`OwnedSessions`, a base of `_Orchestration`, launches every session through
+`_Delegate._owned_launch` (its own capability on the flow's lease, `delegate_session`)
+and proves its closure before anything reads its reply or copy; an unproved one stops
+the heartbeat and quarantines the flow. `settle_interruption` settles a stop as
+`flow.interrupted` until the attempt records `combine: applying`. The receipt gets
+`closures`, each done task's `patch` digest and one `evidence_boundary` taken after the
+apply; `_evidence_coverage` checks them with `check_receipt` and `check_patches`. A
+reviewed attempt must also name its own `orchestrate-combine` session record and its
+review round there; an unreviewed one may name neither.
+`gate_history` reuses only turns and tasks whose sessions an earlier receipt proves
+closed. After the flow's process was killed, `crash_sessions` gives `crash.prove` every
+session the attempt launched, and `crash_fields` gives `_settle_crashed` the receipt's
+rounds and closures (refused when `applying` was recorded or the workspace changed).
+`scenarios/authority._orchestrate_scope` is the dashboard's admission.
+
+The dashboard's task table (#1243) is `interfaces/web/orchestrate.py`: `add_view`
+adds `flow.orchestrate` to `GET /api/sessions/<id>` from the same progress records
+(`delegate.read_progress`, `orchestrate._turns`), the receipt and the stored notes,
+plan and summary, every text and list bounded. `static/views_orchestrate.js` draws it
+and patches the page in place (`morphInto`), so opened notes, scroll and focus stay.
+
+Read-only roles (#1239, `orchestrate.read_only`) may lead and take `paths: []` tasks.
+`session_plans` asks the engine's `_check_confinement_image` for each harness one, so a
+role with neither an image nor the separated tier stops with
+`workspace.readonly_unenforced` before anything launches. A session gets
+`StepLaunch.separated` where `FlowRunner._separated` says so (its member records
+`readonly_tier: separated`), and a native one `no_edits`, the `readonly` ceiling.
+`check_read_only` refuses a `tasks` block that gives such an agent `paths`; the
+workspace guard in `_attempt` runs whether or not there is anything to apply. The tier is
+part of `context_digest`, so a resume never reuses a session under another tier's name.
+
 `signoff.py` (#1053) owns sign-off steps: write-once request, decision and
 "note returned" records under `<flow>/flow/signoffs/`, each named by step and
 the sha256 of the artifact shown, so the engine's gate

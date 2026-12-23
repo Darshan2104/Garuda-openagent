@@ -63,6 +63,11 @@ def _step_uses(flow: dict | None, role: str) -> list[bool]:
         if "delegate" in step:
             members = [step["delegate"].get(key) for key in ("lead", "worker", "citer")]
             uses += [False] * members.count(role)
+        elif "orchestrate" in step:
+            # Its lead and agents run in their own copies, never confined (#1234).
+            from garuda.flows.orchestrate import step_roles
+
+            uses += [False] * step_roles(step).count(role)
         else:
             uses += [no_edits] * list(step.get("parallel") or (step.get("role"),)).count(role)
     return uses
@@ -169,10 +174,16 @@ def readiness(context: LaunchContext, *, starter_id: str, owned: bool = False) -
         spec = step["review"]
         reviewer = spec["by"]
         # An editing delegate step (#1136) has no role: its reviewer must be independent
-        # of its lead and its worker, as the engine checks (#1172 part 4).
+        # of its lead and its worker, as the engine checks (#1172 part 4). Neither has an
+        # orchestrate step (#1240): its reviewer must differ from its lead and every agent.
         delegate = step.get("delegate") if isinstance(step.get("delegate"), dict) else None
-        reviewed_roles = ([delegate.get("lead"), delegate.get("worker")] if delegate
-                          else [step["role"]])
+        if "orchestrate" in step:
+            from garuda.flows.orchestrate import step_roles
+
+            reviewed_roles = step_roles(step)
+        else:
+            reviewed_roles = ([delegate.get("lead"), delegate.get("worker")] if delegate
+                              else [step["role"]])
         for reviewed in dict.fromkeys(reviewed_roles):
             if reviewed not in context.role_plans or reviewer not in context.role_plans:
                 continue

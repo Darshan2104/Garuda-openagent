@@ -1,14 +1,149 @@
 # Web dashboard
 
-`garuda web` serves a local dashboard for watching sessions, answering
-approvals, previewing Starters, starting and resuming flows, checking usage and
-setup, and talking to the native Garuda agent. This guide walks through each
-page and what it shows, then documents the HTTP API and safety model for
-anyone scripting against it.
+`garuda web` serves a local dashboard in your browser for watching runs and flows, answering approvals, starting work and chatting with an agent.
 
-**Before you start:** Garuda is installed
-([Install and first run](getting-started.md)); flows and role runs need roles
-in your `garuda.yaml`, and Chat needs a provider API key.
+This guide starts with a short tour, then walks through each page and what it
+shows, then documents the HTTP API and safety model for anyone scripting
+against it.
+
+## What you can do in the dashboard
+
+<div class="grid cards" markdown>
+
+-   :material-eye-outline: **See what is happening**
+
+    ---
+
+    What needs you, what is running and what finished last, on one page.
+
+    [:octicons-arrow-right-24: Overview](#overview)
+
+-   :material-play-circle-outline: **Start and resume flows**
+
+    ---
+
+    Pick a flow, preview it, start it, and resume it after a stop.
+
+    [:octicons-arrow-right-24: Flows](#flows)
+
+-   :material-package-variant-closed: **Run a packaged starter**
+
+    ---
+
+    Plan a change, build and review, or ask a role a question.
+
+    [:octicons-arrow-right-24: Starters](#starters)
+
+-   :material-chart-timeline-variant: **Inspect a run**
+
+    ---
+
+    Turns, tool calls, diffs, tokens, cost and charts you can hover and click.
+
+    [:octicons-arrow-right-24: Runs](#runs)
+
+-   :material-format-list-checks: **Control sessions**
+
+    ---
+
+    State, queue and Stop for each session, and a flow's steps and attempts.
+
+    [:octicons-arrow-right-24: Sessions](#sessions)
+
+-   :material-shield-check-outline: **Answer approvals**
+
+    ---
+
+    Allow or deny every waiting request from one inbox.
+
+    [:octicons-arrow-right-24: Approvals](#approvals)
+
+-   :material-chat-outline: **Chat with an agent**
+
+    ---
+
+    Talk to the native agent, or to a logged-in harness such as Claude Code.
+
+    [:octicons-arrow-right-24: Chat](#chat)
+
+-   :material-cash-multiple: **Check usage and cost**
+
+    ---
+
+    Totals and breakdowns from the usage ledger, with CSV or JSON export.
+
+    [:octicons-arrow-right-24: Usage](#usage)
+
+-   :material-connection: **Check setup and logins**
+
+    ---
+
+    Roles, flows and agents, and whether each harness is installed and logged in.
+
+    [:octicons-arrow-right-24: Providers](#providers)
+
+</div>
+
+More: [Setup](#setup) shows where each configuration value came from,
+[Runtimes](#runtimes) handles handoffs, recovery and
+[logging in to a harness](#log-in-to-a-runtime), and the
+[HTTP API](#http-api) is for scripts.
+
+## Before you start
+
+- Garuda is installed ([Install and first run](getting-started.md)).
+- Flows and role runs need roles in your `garuda.yaml`.
+- Chat needs one of: a provider API key, a local model alias with an
+  `api_base`, or a logged-in external harness
+  ([Chat on a runtime](#chat-on-a-runtime)).
+- Starting flows, background runs and worktrees from the browser works on
+  Linux. On macOS the dashboard shows the command to copy into a terminal.
+
+## Your first five minutes
+
+<div class="gd-steps" markdown>
+
+1.  **Start it read-only**
+
+    ```bash
+    garuda web --read-only
+    ```
+
+    The command prints a URL with a one-time token
+    (`http://127.0.0.1:8787/#t=…`) and opens your browser. Open that exact
+    URL. Read-only mode shows everything and changes nothing.
+
+2.  **Read the Overview**
+
+    The landing page lists what needs you (waiting approvals, crashed or
+    paused sessions), what is running, what finished last, and the health of
+    the harnesses your roles use.
+
+3.  **Open one run**
+
+    Choose **Runs** and click a row. You see what the agent did: turns, tool
+    calls, diffs, tokens, cost and the models used. Every run row links to
+    its session, and every session row to its trace.
+
+4.  **Check your setup**
+
+    **Providers** shows whether each harness and API provider is installed and
+    logged in. **Setup** shows your roles, flows and agents.
+
+5.  **Restart in write mode to act**
+
+    Press Ctrl-C to stop the dashboard; it prints `Garuda dashboard stopped.`
+    Then start it with a workspace it may use:
+
+    ```bash
+    garuda web --allow-workspace . --max-permission smart
+    ```
+
+    Now **Approvals** has Allow and Deny, **Chat** is available, and
+    **Flows** → pick a flow → **Preview** → **Start flow** starts a flow on
+    Linux (elsewhere, **Copy** the `garuda flow run` command).
+
+</div>
 
 !!! abstract "At a glance"
     - Binds to loopback only, generates a capability token, validates `Host`
@@ -41,11 +176,14 @@ in your `garuda.yaml`, and Chat needs a provider API key.
 `garuda dashboard` is the same command. There is no `--host`: the dashboard
 always binds to `127.0.0.1`. If the port you asked for (`--port`, default
 `8787`) is busy, it takes the next free one, up to 9 ports higher, and the
-printed link carries the port it actually bound. To reach it from another
-machine, start it with `--no-browser` and forward the port in that printed link
-to the same port number locally (for example `ssh -L 8788:127.0.0.1:8788 HOST`
-when it printed `8788`; the `Host` check accepts only the dashboard's own port),
-then open the printed link locally.
+printed link carries the port it actually bound.
+
+??? question "How do I reach the dashboard from another machine?"
+    Start it with `--no-browser` and forward the port in the printed link to
+    the same port number locally (for example
+    `ssh -L 8788:127.0.0.1:8788 HOST` when it printed `8788`; the `Host`
+    check accepts only the dashboard's own port), then open the printed link
+    locally.
 
 The command prints a URL with a one-time token (`http://127.0.0.1:8787/#t=…`);
 open that exact URL. It opens on the **Overview**. Right after it starts listening,
@@ -85,7 +223,7 @@ the page you were on.
 | Answer an approval | **Approvals** (the tab's red count), or the operation panel on the session page | Write mode |
 | Resume a stopped dashboard flow | The flow's session page → **Resume** | Write mode, the dashboard that started it ([Resume a dashboard flow](#resume-a-dashboard-flow)) |
 | Stop a background session | **Sessions** → the session → **Stop** | Write mode; a foreground flow or run started here has no Stop, only stopping the dashboard ends it |
-| Talk to the native agent | **Chat** | Write mode and a model key or a local model alias with `api_base`; external harnesses run only as roles |
+| Talk to an agent | **Chat** | Write mode, and a model key, a local model alias with `api_base`, or a logged-in external harness picked under **Runtimes** in the Model picker ([Chat on a runtime](#chat-on-a-runtime)) |
 | Hand a session off or recover one | **Runtimes** | Write mode for prepare and recovery |
 | Watch runs, usage and setup | **Overview**, **Runs**, **Sessions**, **Usage**, **Setup**, **Providers** | Also read-only |
 
@@ -108,7 +246,7 @@ whether each is logged in.
 | Setup | `#/setup` | Roles, flows, agents, where each value came from, diagnostics |
 | Providers | `#/providers` | Each harness and API provider: install, login, limits |
 | Runtimes | `#/runtimes` | Runtime health, handoffs and recovery |
-| Chat | `#/chat` | A conversation with the native agent (not in `--read-only`) |
+| Chat | `#/chat` | A conversation with the native agent or a logged-in external harness (not in `--read-only`) |
 
 ## Finding your way
 
@@ -268,7 +406,7 @@ role run from **Starters** (**Run a task as a chosen role**) is named after its
 
 **Start flow** appears only in write mode on Linux, for a flow the owned engine
 runs (no step retries in a flow with checks, no `isolation` other than `shared`,
-no parallel group, no delegate step, no `long_run` on a non-ACP role), with every step within the
+no parallel group or `on_result` unless `approvals.owned_shapes` is on, no check step, no delegate step, no `long_run` on a non-ACP role), with every step within the
 ceiling and readiness without errors. Whether a flow can start is the server's
 answer (`start.supported` on **Flows**, the preview's authority); the page adds
 no rule of its own. It sends the `run-flow` starter's preview and authority digests
@@ -456,13 +594,16 @@ The start's transport and mode refusals apply too (`unauthorized`,
 Everything else is copy-only, with its reason: a read-only dashboard
 (`dashboard.read_only`), a host without the Linux supervisor
 (`starter.ownership_unavailable`), an unsupported flow shape
-(`starter.isolation_unsupported`, `starter.parallel_ownership_unavailable`,
+(`starter.isolation_unsupported`, `starter.parallel_ownership_unavailable` while
+`approvals.owned_shapes` is off,
 `flow.delegate_verification_unavailable` for a delegate step while
 `approvals.owned_delegate` is off,
-`flow.long_run_unsupported`, and `flow.retries_unsupported` for step retries in a
-checked flow), a step above the ceiling (`starter.permission_exceeds_ceiling`), a role the project
+`flow.long_run_unsupported`, `flow.retries_unsupported` for step retries in a
+checked flow while `approvals.owned_shapes` is off, and `flow.branching_unsupported`
+for `on_result` while it is off or for a check step whatever it is), a step above the ceiling (`starter.permission_exceeds_ceiling`), a role the project
 file chose (`starter.project_role`), or another readiness error. Preview and Copy
-always work. A flow with parallel groups stays CLI-only: its reason says
+always work. A flow with parallel groups stays CLI-only unless you set
+`approvals.owned_shapes: true` in your user `~/.agent/garuda.yaml`: its reason says
 "Parallel groups run only from the CLI" with the exact `garuda flow run` command
 (with your task once previewed). A flow with a delegate step, such as the
 packaged `research` flow, stays CLI-only the same way unless you set
@@ -528,8 +669,12 @@ permission ceiling. Refusals, interruptions, liveness and quota stops are never
 retried, and an attempt whose cleanup is unproved quarantines the flow instead.
 The `retries` values are part of the preview digest, so an edited value refuses a
 start (`starter.preview_changed`) or a resume (`flow.resume_definition_changed`).
-A checked flow (configured or explicit checks) still refuses retries
-(`flow.retries_unsupported`), as a terminal run with `--check` does. The preview
+A checked flow (configured or explicit checks) refuses retries
+(`flow.retries_unsupported`) unless `approvals.owned_shapes` is on, as a
+terminal run with `--check` does. Whenever the setting is on, the preview binds it
+(it also decides whether `flows.protections` gives a checked flow's read-only steps
+their default retry), so turning it on or off after a preview refuses the start
+(`starter.authority_changed`). The preview
 of a flow with retries lists, under **Before you start**, how many more times each
 such step may run. On the session page each attempt is listed: an attempt the
 engine ran again in the same run is marked **retry** (an attempt a resume ran is
@@ -538,10 +683,31 @@ so in **Step in flight**, and an earlier failed attempt reads as history,
 "failed · replaced by attempt 2", once a later attempt succeeds. Approvals belong
 to the flow's operation, so every attempt's asks show in the same operation panel.
 
-Parallel groups stay copy-only: their members run concurrently in-process on a
-snapshot, outside the owned worker supervision, closure proof and approval broker
-every owned attempt needs. The equivalent `garuda flow run NAME` command runs
-them.
+With `approvals.owned_shapes: true`, **Start flow** also starts a flow with a
+parallel group, checked or not. The preview scopes each member as a no-edits role
+against the ceiling and binds the setting (turning it off after a preview refuses
+the start, and refuses an owned resume). Each member runs as its own owned worker
+in the workspace, read-only and with no approval broker (every ask is denied),
+and its closure is bound to the operation's workspace. Stop during the group
+settles it as `flow.interrupted`; **Resume** runs the whole group again. See
+[Parallel groups](../workflows/checked-flows.md#parallel-groups).
+
+With `approvals.owned_shapes: true` (and `flows: {branching: true}` in
+`settings.yaml`), **Start flow** also starts a flow whose steps use `on_result`,
+checked or not. The preview binds the setting, and its role-invocation estimate
+counts one pass over the steps per `max_hops` hop the flow allows, plus one.
+Every visit runs as its own owned worker with the same routes and hop limits as
+from a terminal; with checks they run once, after the last visit, and
+`flow.max_hops_reached` is final. Stop during a visit settles it as
+`flow.interrupted`; **Resume** continues the path with the same hop counts. A
+flow with a check step stays copy-only whatever the setting
+(`flow.branching_unsupported`): its command runs outside any owned worker. See
+[Branching](../workflows/checked-flows.md#branching).
+
+With the setting off (the default), parallel groups stay copy-only: their
+members run concurrently in-process on a snapshot, outside the owned worker
+supervision, closure proof and approval broker every owned attempt needs. The
+equivalent `garuda flow run NAME` command runs them.
 
 ## Starters
 
@@ -889,6 +1055,17 @@ A session's page leads with the work, and keeps the evidence below:
   by the supervisor's backstop (`flow.step_backstop`) is quarantined instead,
   and the page says to set `limits.deadline_min` for a step that runs that
   long.
+- **Orchestrated tasks**, for a flow with an `orchestrate` step (started here or in
+  a terminal): every task by round, updated in place while the flow runs, with its
+  agent, runtime and model, status, the files it changed and, for a task that is not
+  done, why. A task's notes and full assignment open with a click and stay open
+  through updates. Above the table are what runs now (**Lead turn 2** or **Round 1:
+  1 of 3 tasks settled**), the lead's latest plan and its summary. When the lead
+  gave no usable summary the card says **Garuda wrote this summary, not the lead**.
+  Once the flow completes, the **Result** card points to that summary.
+  Every attempt is listed, newest first; tasks a resume kept say **reused from
+  attempt 1**. What agents wrote is shown as plain text, never as markup or links,
+  and long texts are cut with their full length named.
 - **Step in flight**, for a flow whose step is running now (the live view's
   `running`; an open attempt whose process is gone shows no card and no quiet
   line): the attempt, when it
@@ -1391,7 +1568,7 @@ Providers page discards it.
 | `GET /api/runs`, `GET /api/runs/<id>` | Runs (`q`, `status`, `agent`, `model`; `limit` up to 500 and `offset` page the whole store; the reply carries the true `total` and every `agents` name) and one run's trace |
 | `GET /api/runs/<id>/tail` | Poll a run for new events |
 | `GET /api/sessions` | Newest first: `limit` an integer >= 1 (default 100, capped at 500), `offset` >= 0, `q` (search) and `state` (a state label) filter across every session. `sessions` holds each row: the four facts, the derived `crashed` label, `pause` (why a stopped flow is paused on a resumable stop, or `null`), queue position, worker, approvals waiting (`approvals_pending`, of which `approvals_live` not expired), agent digest, resume provenance; with `total`, `matched`, `counts` (per state label, after the search), `next_offset` and `unreadable_sessions` |
-| `GET /api/sessions/<id>` | One session, with pending approvals (counted as on its list row and in the inbox), `approval_summary` (every ask: `requested`, `allowed`, `denied`, `by_outcome`, and `pending` while one can still be answered), its stored `final_message`, `files_changed`, `ended_at`/`duration_ms`, `starter_origin` and, for a flow, its steps, attempts, review outcome and `flow_progress` |
+| `GET /api/sessions/<id>` | One session, with pending approvals (counted as on its list row and in the inbox), `approval_summary` (every ask: `requested`, `allowed`, `denied`, `by_outcome`, and `pending` while one can still be answered), its stored `final_message`, `files_changed`, `ended_at`/`duration_ms`, `starter_origin` and, for a flow, its steps, attempts, review outcome and `flow_progress`; `flow.orchestrate` holds the task table of a flow with an `orchestrate` step and is absent otherwise |
 | `GET /api/sessions/<id>/stream` | Live events as server-sent events (the session page polls `/api/runs/<id>/tail` instead) |
 | `GET /api/sessions/<id>/conversation` | The Models used, links and lanes data |
 | `POST /api/sessions/<id>/cancel` | Stop a background session (write) |
@@ -1538,7 +1715,40 @@ cannot acquire the workspace while the previous turn is still settling.
 
 ## Next steps
 
-- [Watch it all in the dashboard](../use-cases/parallel.md#watch-it-all-in-the-dashboard): a short tour of the pages.
-- [Ready-to-use workflows](../use-cases/workflows.md#preview-or-start-in-the-dashboard): preview or start a Starter.
-- [Sessions](../harness/sessions.md) and [Workflows](../workflows/index.md): what the session and flow pages are showing.
-- [Workspaces and sandboxes](../harness/workspaces.md): choose a workspace boundary before allowing write mode.
+<div class="grid cards" markdown>
+
+-   :material-monitor-dashboard: **A short tour of the pages**
+
+    ---
+
+    Watch background runs, worktrees and approvals together.
+
+    [:octicons-arrow-right-24: Level 4](../use-cases/parallel.md#watch-it-all-in-the-dashboard)
+
+-   :material-package-variant-closed: **Preview or start a Starter**
+
+    ---
+
+    The five packaged workflows, from the browser.
+
+    [:octicons-arrow-right-24: Ready-to-use workflows](../use-cases/workflows.md#preview-or-start-in-the-dashboard)
+
+-   :material-sitemap-outline: **What a flow page shows**
+
+    ---
+
+    Roles, steps, artifacts and reviews.
+
+    [:octicons-arrow-right-24: Workflows](../workflows/index.md)
+
+-   :material-shield-lock-outline: **Choose a workspace boundary**
+
+    ---
+
+    Decide how confined a run is before you allow write mode.
+
+    [:octicons-arrow-right-24: Workspaces and sandboxes](../harness/workspaces.md)
+
+</div>
+
+More: [Sessions](../harness/sessions.md) explains what the session pages show.

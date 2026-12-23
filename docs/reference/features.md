@@ -1,11 +1,20 @@
 # Feature index
 
-Every Garuda feature on one page: what it gives you, a command to try, the
-page that documents it and the tutorial step that shows it. Sections follow
-the docs tabs: Harness, Workflows, More features and SDK. CI checks that every public command
-appears in a use-case page or the [cheat sheet](cheat-sheet.md). Every command
-and flag is in the [CLI reference](cli.md), every `garuda.yaml` key in the
-[Configuration reference](configuration.md).
+Every Garuda feature on one page, each with a command to try and a link to the page that explains it.
+
+Sections follow the docs tabs: Native harness, Workflows, Features and SDK.
+Every command and flag is in the [CLI reference](cli.md), every `garuda.yaml`
+and `settings.yaml` key in the [Configuration reference](configuration.md).
+CI checks that every public command appears in a use-case page or the
+[cheat sheet](cheat-sheet.md).
+
+| I want to | Start with | Section |
+|---|---|---|
+| Run one agent with Garuda's own harness | `garuda run -t "Fix the failing test"` | [Harness](#harness) |
+| Run a workflow on my Claude Code or Codex subscription | `garuda flow run plan-build-review -t "Add a /health endpoint"` | [Workflows](#workflows) |
+| Define my own workflow | `garuda config show --flow plan-build-review` | [Flows](#flows) |
+| Watch runs, usage and limits | `garuda web --read-only` | [More features](#more-features) |
+| Drive Garuda from Python | `await Flows(".").run("plan-build-review", "…")` | [SDK](#sdk) |
 
 ## Native loop or external harness
 
@@ -14,7 +23,7 @@ a feature needs:
 
 | Runs on | Meaning | What you need |
 |---|---|---|
-| Native (API key) | Garuda's own model loop and its tools: `garuda run` without a role or `--runtime`, `garuda chat`, `garuda serve`, `garuda recipe run`, the Python SDK and dashboard conversations | A provider API key (Anthropic, OpenAI, OpenRouter, …), or a local OpenAI-compatible model configured as a `settings.yaml` alias with `api_base`. A Claude Code or Codex subscription login is not one, and the native loop refuses subscription credentials by design |
+| Native (API key) | Garuda's own model loop and its tools: `garuda run` without a role or `--runtime`, `garuda chat`, `garuda serve`, `garuda recipe run`, the Python SDK and dashboard conversations | A provider API key (Anthropic, OpenAI, OpenRouter, …), or a local OpenAI-compatible model configured as a `settings.yaml` alias with `api_base`. A Claude Code or Codex subscription login is not one, and the native harness refuses subscription credentials by design |
 | Harness | An external coding harness over ACP: Claude Code (`claude-agent-acp`), Codex, opencode, … through a `garuda.yaml` role or `--runtime` | The harness installed and logged in with its own CLI |
 | Native or harness | Works on either; the harness form needs no API key | Either of the above |
 | Any | No model involved, or flows and roles on whichever harness their roles name | Nothing beyond the roles you use |
@@ -43,6 +52,9 @@ The native harness: one agent, its tools, permissions, workspaces and sessions. 
 | Stuck-run escalation | A tool call that keeps failing with the identical result (counted across the whole session, not only in a row) is named in a steer, then refused without running, then the run winds down (`repeated_failure`); responses that call no tool get a specific note, then the run winds down (`no_tool_calls`); generic repetition and failure-streak nudges escalate instead of repeating. Changed results, changed calls, successes and workspace changes keep retries working, and identical successful reads are never refused | On by default; `limits.repeat_failure_*` and `limits.no_tool_stop_after` in an agent definition | Native (API key) | [Docs](../harness/budgets-and-checks.md#stop-a-run-repeating-the-same-failing-call) · [Level 2](../use-cases/change-code.md#stop-a-run-repeating-the-same-failing-call) |
 | Acceptance checks | "Done" means your command passed | `garuda run --check "pytest -q" -t "…"` | Native or harness | [Docs](../harness/budgets-and-checks.md#acceptance-checks) · [Level 2](../use-cases/change-code.md#verify-the-result-with-your-own-check) |
 | Evidence modes | Eval and rigorous require evidence; interactive and readonly label a completion `self_check: passed` only for execution or assertion command evidence examined by the gate in that attempt (display-only commands such as `cat` do not count), otherwise `no_evidence`; outside readonly, display-only verification after a failed execution is rejected; denied verification commands reject the attempt without locking out later command-free completion; in every mode a summary claiming a named file was written ("Wrote out.md.") is rejected, before any verification command runs, when the file does not exist and the session shows no sign of that write | `garuda run --mode rigorous -t "…"` | Native (API key) | [Docs](../harness/budgets-and-checks.md#the-agents-own-self-check) · [Level 2](../use-cases/change-code.md#make-garuda-prove-the-fix) |
+| Run modes and packaged agents | `--mode` picks how much checking happens before work counts as done; `--agent` picks the instructions, tools and permissions (`build`, `plan`, `explore`, `reviewer`) | `garuda run --agent plan -t "…"` | Native (API key) | [Docs](../harness/modes.md) · [Level 1](../use-cases/explore.md#ask-questions-about-a-codebase) |
+| Context management | Large tool output is kept out of the conversation, old output is pruned and history is summarized only when it must be, so a long task stays inside the model's context window | On by default; `context.*` in an agent definition | Native (API key) | [Docs](../harness/context.md) |
+| Command builder | A page that builds one `garuda run` command as you click | Open the page | Native or harness | [Docs](../guides/command-builder.md) |
 
 ### Tools
 
@@ -130,6 +142,9 @@ Roles on external harnesses, and flows that chain them. See the [Workflows](../w
 | Feature | What you get | Try it | Runs on | Docs and tutorial |
 |---|---|---|---|---|
 | Setup and diagnostics | Proposed roles; global settings validation across sections, with fixes and JSON errors | `garuda init`, `garuda doctor` | Any | [Docs](../workflows/roles.md#set-up-roles-with-garuda-init) · [Level 5](../use-cases/teams.md#set-up-your-roles) |
+| Roles for packaged flows | The `--flows` option of `garuda init` proposes every role and opt-in setting the named packaged flows need, with each reviewer on another harness or model than the roles it reviews | `garuda init --flows split-build-review,research` | Any | [Docs](../workflows/roles.md#roles-and-opt-in-settings-for-packaged-flows) |
+| Diagnostics | `garuda doctor` checks settings, `garuda.yaml`, the harnesses your roles use, leases and worktrees; every line has a stable code and a fix | `garuda doctor --json` | Any | [Docs](../features/diagnostics.md) · [Troubleshooting](troubleshooting.md#start-here) |
+| Design advice | `garuda config check` prints `[advice]` lines about weak flow designs: an unchecked edit, no silence limit, an unread output, an input taken by position, a review that is not independent, a retry that keeps edits. Never an error | `garuda config check` | Any | [Docs](../workflows/defining-flows.md#design-advice) · [Codes](troubleshooting.md#design-advice-from-config-check) |
 | Effective configuration | Every value and where it came from | `garuda config show` | Any | [Docs](../workflows/configuration.md#validate-a-file) · [Level 5](../use-cases/teams.md#set-up-your-roles) |
 | Role option check | Each role's model, effort and permission mode checked against what its harness offers, before a run | `garuda config check --probe` | Any | [Docs](../workflows/roles.md#check-roles-before-a-run) · [Level 5](../use-cases/teams.md#set-up-your-roles) |
 | Roles | A harness and exact model per job | `garuda run --role coder -t "…"` | Any | [Docs](../workflows/roles.md#run-a-single-task-as-a-role) · [Level 5](../use-cases/teams.md#run-a-task-as-a-role) |
@@ -149,9 +164,14 @@ Roles on external harnesses, and flows that chain them. See the [Workflows](../w
 | Flows | Plan → build → review in one command | `garuda flow run plan-build-review -t "…"` | Any | [Docs](../workflows/run-watch-resume.md#run-a-flow) · [Level 5](../use-cases/teams.md#run-a-plan-build-review-flow) |
 | Run a configured flow by name | The `run-flow` starter previews and starts any available flow (packaged, user, or project, with its origin disclosed) through the starter preview/start machinery, with a read-only pipeline projection | `garuda starter run run-flow --flow plan-only --goal "…" --preview` | Any | [Docs](../workflows/run-watch-resume.md#run-a-flow) · [Run a configured flow](../use-cases/workflows.md#run-a-configured-flow) |
 | Custom flows | Your own steps and reviews | `garuda config show --flow NAME` | Any | [Docs](../workflows/defining-flows.md) · [Level 5](../use-cases/teams.md#write-your-own-flow) |
+| Packaged flows | Eleven flows ready to run: `plan-only`, `reviewed-plan`, `dual-review`, `research`, `pair`, `plan-build-review`, `scout-plan-build-review`, `gated-build`, `team-build`, `split-build-review` and `orchestrate`, each with a diagram | `garuda flow list` | Any | [Docs](../workflows/starters.md#packaged-flows) · [Which flow should I pick?](../workflows/starters.md#which-flow-should-i-pick) |
+| Review loops | The flow's last step reviews an earlier step and sends it back with findings, for up to `max_rounds` extra rounds; the reviewer must be independent of the role it reviews unless you waive it | `review: {by: reviewer, max_rounds: 2}` on a step | Any | [Docs](../workflows/defining-flows.md#review-loops) |
+| Parallel reviewers and combined requirements | A parallel group runs several roles on one snapshot; each member writes a requirements ledger and Garuda combines them into one table. `requirements_gate: true` stops the flow with `flow.requirements_unmet` when a requirement of the plan is unmet | `parallel: [security, style]` on a step | Any | [Docs](../workflows/defining-flows.md#combined-requirements) |
+| Step retries | `retries: N` runs a plain step again when it failed or gave no usable output; the next attempt's prompt says an earlier attempt failed and its edits may already be in the workspace | `retries: 2` on a step | Any (not checked flows) | [Docs](../workflows/defining-flows.md#retries) |
 | Reported-model review check | Records the model each harness reported for the reviewer and the reviewed step, `model_mismatch` against the configured model, and (opt-in) refuses a reviewer that reported the reviewed step's model on the same runtime | `review: {by: reviewer, verify_reported_model: true}` | Harness (ACP usage reports) | [Docs](../workflows/defining-flows.md#reported-models) |
 | Ran-model record and warning | Records the model a harness reported running (`reported_model`) beside the one asked for (`requested_model`); when they differ, `model_mismatch` names both and `garuda run` prints a warning line | `garuda sessions show <id> --json` | Harness (ACP usage reports) | [Docs](cli.md#garuda-sessions-show) |
 | Research flows | A lead delegates web research to parallel Claude workers, reads their notes, then a citation pass inside the same step: the packaged `research` flow, or a `delegate` step in your own flow. Runs on the host under a guardrail, from a terminal; checked (`--check`, Linux) or started from the dashboard with `approvals.owned_delegate: true` | `garuda flow run research -t "…"` | Harness | [Docs](../workflows/research-flows.md) · [Example](../workflows/examples.md#research-flow) |
+| Dynamic workflows (orchestrate) | List agents, each a role on any harness and model, and give the task: a lead agent splits it into tasks with their own paths, hands them out round by round, calls agents back and writes the summary; Garuda applies the accepted changes once, all or nothing. Off by default (`flows.orchestrate` in your user `settings.yaml`) | `garuda flow run orchestrate -t "…"`, or `orchestrate: {lead: boss, agents: {coder: "…"}}` on a step | Any (not native or read-only roles in checked and dashboard runs) | [Docs](../workflows/orchestrate.md) · [Example](../workflows/orchestrate.md#example-three-harnesses-in-one-team) |
 | Per-step prompt | Give one flow step its own instructions, sent after the task and before its inputs | `prompt:` on a flow step | Any | [Docs](../workflows/prompting.md#the-step-prompt-key) |
 | Review packets | Frozen candidate, loader evidence and per-file diffs bounded after escaping; binary and secret-matching excerpts withheld, untracked symlinks and failed reads unknown, explicit omissions, Python bytecode caches (`*.pyc`, `*.pyo` inside `__pycache__/`) counted rather than listed (a `.pyc` elsewhere is listed), checks kept separate | `garuda flow run plan-build-review -t "…"` | Any | [Docs](../workflows/prompting.md#review-packets) · [Level 5](../use-cases/teams.md#run-a-plan-build-review-flow) |
 | Packaged starters | Five goal-oriented journeys using existing roles and flows | `garuda starter list` | Any | [Docs](../workflows/starters.md) · [Workflows](../use-cases/workflows.md) |
@@ -165,6 +185,7 @@ Roles on external harnesses, and flows that chain them. See the [Workflows](../w
 | Feature | What you get | Try it | Runs on | Docs and tutorial |
 |---|---|---|---|---|
 | Checked flows | Candidate-bound Linux checks before the flow releases its workspace | `garuda flow run plan-build-review -t "…" --check "pytest -q"` | Any | [Docs](../workflows/checked-flows.md) · [Level 5](../use-cases/teams.md#run-a-plan-build-review-flow) |
+| Parallel groups in checked and dashboard flows | Opt-in, user-only `approvals.owned_shapes: true`: a checked flow or a dashboard start runs a parallel group, each member its own read-only supervised worker with its closure proved before the group's evidence | `garuda flow run NAME -t "…" --check "pytest -q"` | Any | [Docs](../workflows/checked-flows.md#parallel-groups) |
 | Project checks | Every run in a repo verified by its tests | `garuda config trust` | Any | [Docs](../workflows/checked-flows.md#project-checks-and-trust) · [Level 5](../use-cases/teams.md#require-checks-for-every-run-in-this-project) |
 | Step limits and silence watchdog | Per-step `limits`: a wall-clock `deadline_min`, `silence_min` (no harness output) and `tool_silence_min` (the silence allowed while a tool call runs); the step stops with `flow.step_deadline` or `flow.step_silent` and the flow can be resumed. A step without a deadline keeps an owned one-hour backstop | `limits: {deadline_min: 60, silence_min: 10}` on a step | Harness | [Docs](../workflows/long-running-steps.md#step-limits) |
 | Long flow steps | One ACP step runs for hours: more turns in the same session, fresh sessions with a brief, a progress file, pauses when no measurable progress; one repair turn for a missing or bad output block | `long_run:` on a step | Harness | [Docs](../workflows/long-running-steps.md#long-steps-the-turn-loop) · [Level 5](../use-cases/teams.md#let-one-step-work-for-hours) |
@@ -177,6 +198,10 @@ Roles on external harnesses, and flows that chain them. See the [Workflows](../w
 | Publish and follow a pull request | Push an approved worktree flow as a branch and open a pull request with `gh`; follow it so failing required CI checks and allowed reviewers' comments go back to the coder fenced, with a fresh review before each push; capped rounds, never a merge; off by default (`publish.enabled`) | `garuda flow publish FLOW_ID`; `garuda flow follow FLOW_ID` | Any | [Docs](../workflows/publish-and-follow.md) |
 | Branch on a step result | A step routes to another step on `done` or its own failure (`on_result`), so "check fails, fix, check again" runs inside one flow; every loop needs `max_hops`, checked when the config loads, and `flow show` prints the path taken. Off by default | `flows: {branching: true}` in `settings.yaml`, then `on_result:` on a step | Any (not checked or dashboard flows) | [Docs](../workflows/defining-flows.md#branch-on-a-step-result) |
 | Cut-off turn continuation | A plain flow step whose turn the harness cut off at its token or request limit gets one continuation in the same session, then stops with `flow.step_cut_off` (resumable, retried by `retries`) instead of counting as done. Off by default | `flows: {protections: true}` in `settings.yaml` | Any flow | [Docs](../workflows/long-running-steps.md#cut-off-turns) |
+| Flow protections | One switch for safe defaults on a new flow: a 30/120-minute silence watchdog on ACP steps, `infra_wait` where a process waits, one automatic retry of a failed read-only step, the repeated-failure watch and cut-off continuation. An explicit key in the flow always wins. Off by default | `flows: {protections: true}` in `~/.agent/settings.yaml` | Any flow | [Docs](../workflows/defining-flows.md#protections-flowsprotections) · [Configuration](configuration.md#flowsprotections-in-settingsyaml) |
+| Repeated-failure watch | An ACP step whose turn repeats one failing tool call 5 times with the same result is ended, given one fresh harness session, then paused with `flow.step_repeated_failure` (resumable) | `repeat_watch: true` on a flow or a step, or `flows.protections` | Harness (ACP) | [Docs](../workflows/long-running-steps.md#a-tool-call-that-keeps-failing) |
+| Interrupted flows | Ctrl-C or SIGTERM during a step closes the harness; when the step's processes are proved gone the attempt is recorded `flow.interrupted` and `garuda flow resume` runs the step again, otherwise the flow is quarantined | `garuda flow resume FLOW_ID` | Any | [Docs](../workflows/recovery.md#interruptions-and-quarantine) |
+| Confined worker copies | With parallel editing in a checked or dashboard-started flow, lock each session to its own copy of the workspace (user, mount and PID namespaces plus Landlock). Linux only; off by default | `approvals: {confined_copies: true}` in your user `garuda.yaml` | Harness (Linux) | [Docs](../workflows/checked-flows.md#lock-each-copy-to-its-session) · [Configuration](configuration.md#approvals) |
 | Crash continuation | A checked flow whose process died mid-step continues the attempt it can prove closed (`flow.owner_lost`) instead of stopping for good; unproved attempts stay quarantined | `garuda flow resume FLOW_ID` | Any | [Docs](../workflows/recovery.md#crash-continuation-checked-flows) |
 | Managed harness versions | Install harness versions side by side and pin one; a flow records the copies (path and version) it started with and keeps them through a pause and resume, so an upgrade cannot block a resume; `garuda doctor` warns when the `PATH` copy differs from the pin; off by default | `harnesses: {managed_versions: true}` in `~/.agent/settings.yaml`; `garuda runtime install claude 0.110.1` | Harness (ACP) | [Docs](../workflows/recovery.md#keep-the-harness-version-a-flow-started-with) |
 | Keep the machine awake | While a flow (or its usage-limit or infrastructure wait) runs, hold a sleep inhibitor tied to the flow process (`caffeinate` on macOS, `systemd-inhibit` on Linux); off by default, a missing tool is one info line | `flows: {keep_awake: true}` in `~/.agent/settings.yaml` | Any | [Docs](../workflows/run-watch-resume.md#keep-the-machine-awake) |
@@ -208,6 +233,8 @@ Features that serve both pillars. See the [More features](../features/index.md) 
 |---|---|---|---|---|
 | Dashboard | An Overview landing page (what needs you, what is running, recent results, harness health), runs, sessions (search and state filters), approvals with a pending count in the nav, setup (grouped diagnostics), chat, keyboard shortcuts; header security checks before body reads, invalid lengths refused, 12 MiB bodies; tail and SSE skip oversized records without stalling later events | `garuda web` | Native or harness | [Docs](../guides/web-dashboard.md) · [Level 4](../use-cases/parallel.md#watch-it-all-in-the-dashboard), [HTTP API](../guides/web-dashboard.md#http-api) |
 | Dashboard live model output | Bounded transient assistant text and collapsible per-subagent previews while native chat generates, replaced by completed responses | `garuda web --allow-workspace .` | Native (API key) | [Docs](../guides/web-dashboard.md#chat) · [Level 2](../use-cases/change-code.md#watch-assistant-text-in-dashboard-chat) |
+| Dashboard chat on a runtime | The chat **Model** picker lists every external harness that is installed and logged in, so a conversation can run on your Claude Code or Codex login | `garuda web --allow-workspace .` → Chat | Harness | [Docs](../guides/web-dashboard.md#chat-on-a-runtime) |
+| Dashboard runtime login | **Log in** and **Log out** on a runtime's row run the harness's own documented login command | `garuda web --allow-workspace .` → Runtimes | Harness | [Docs](../guides/web-dashboard.md#log-in-to-a-runtime) |
 | Usage ledger | Calls, tokens and known cost by model and role | `garuda web --read-only` → Usage | Native or harness | [Docs](../features/usage-and-limits.md#the-usage-ledger) · [Level 4](../use-cases/parallel.md#see-usage-cost-and-limits) |
 | Failed-call usage | Known retry and partial-stream usage survives once, with unknown coverage | Inspect `response.attempt_usage` or error attributes | Native (API key) | [Docs](../features/usage-and-limits.md#failed-call-usage) · [Level 2](../use-cases/change-code.md#inspect-retry-and-failed-call-usage) |
 | Provider limits | Login and quota readings with their source | `garuda web --read-only` → Providers | Native or harness | [Docs](../features/usage-and-limits.md#provider-limits) · [Level 4](../use-cases/parallel.md#see-usage-cost-and-limits) |
@@ -241,13 +268,46 @@ Drive the native harness from Python. See the [SDK](../sdk/index.md) section.
 | Feature | What you get | Try it | Runs on | Docs and tutorial |
 |---|---|---|---|---|
 | Python SDK | `SoftwareAgent`, conversations, your own tools; native conversations checkpoint full history and working state, retain actual final outcomes, and persist one resumable session span with workspace baselines and shared approvals, and ACP conversations broker approval requests; `run(resume=...)` is native-only (ACP runs refuse it with `sdk.options_unsupported`; use a conversation) and an unknown runtime raises `UnknownRuntime` (`harness.unknown`) | `await SoftwareAgent(...).run("…")` | Native (API key) | [Docs](../sdk/harness.md) · [Level 6](../use-cases/automate.md#call-garuda-from-python) |
+| Conversations | Several tasks in one session: each `run()` is a turn that sees everything said before; approvals can be answered in code | `Conversation(workspace=".")` | Native or harness | [Docs](../sdk/conversations.md) |
+| External harness from Python | `runtime=` runs a task on Claude Code, Codex or another harness over ACP, with no provider API key | `await SoftwareAgent(workspace=".", runtime="claude").run("…")` | Harness | [Docs](../sdk/external-harness.md) |
 | `AgentSpec` | Load and narrow an agent from Python | `AgentSpec.load(NAME).narrow(...)` | Native (API key) | [Docs](../sdk/agentspec-and-tools.md) · [Level 6](../use-cases/automate.md#call-garuda-from-python) |
 | Live model deltas | Native SDK runs forward text/reasoning fragments while the model generates | `await agent.run("…", on_delta=show)` | Native (API key) | [Docs](../sdk/events-and-errors.md#live-model-deltas) · [Level 6](../use-cases/automate.md#stream-live-model-deltas) |
 | Flows from Python | `Flows` starts a `garuda.yaml` flow (id at once), streams step events, returns typed results (steps, receipts, stop, review, verification), resumes a stopped flow and lists or reads flows, through the same flow service and session store as `garuda flow run`, `garuda flow show` and `garuda flow resume`; refusals raise `FlowRefused` with the CLI's code | `await Flows(".").run("plan-build-review", "…")` | The roles' harnesses | [Docs](../sdk/workflows.md) |
 
 ## Next steps
 
-- [Cheat sheet](cheat-sheet.md): the everyday commands from this page, ready to copy.
-- [CLI reference](cli.md): every command and flag with its default.
-- [Configuration reference](configuration.md): every `garuda.yaml` key.
-- [Troubleshooting](troubleshooting.md): fixes, and every error and stop code.
+<div class="grid cards" markdown>
+
+-   :material-format-list-checks: **Cheat sheet**
+
+    ---
+
+    The everyday commands from this page, ready to copy.
+
+    [:octicons-arrow-right-24: Open the cheat sheet](cheat-sheet.md)
+
+-   :material-console: **CLI reference**
+
+    ---
+
+    Every command and flag with its default.
+
+    [:octicons-arrow-right-24: Look up a command](cli.md)
+
+-   :material-file-cog: **Configuration reference**
+
+    ---
+
+    Every `garuda.yaml` and `settings.yaml` key.
+
+    [:octicons-arrow-right-24: Look up a key](configuration.md)
+
+-   :material-lifebuoy: **Troubleshooting**
+
+    ---
+
+    Fixes, and every error and stop code.
+
+    [:octicons-arrow-right-24: Find a fix](troubleshooting.md)
+
+</div>

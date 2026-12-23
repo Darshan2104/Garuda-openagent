@@ -1,9 +1,77 @@
 # Troubleshooting
 
-Fixes for the problems people hit most often, grouped by area, followed by an
-index of every error and stop code Garuda can report. Click a problem to see
-the fix. If you only have a code, search this page for it, or jump to
-[Error and stop codes](#error-and-stop-codes).
+Find the fix for a problem by its symptom, or look up any error or stop code Garuda reports.
+
+## Start here
+
+Run these four checks first. They read your setup and saved records; none of
+them calls a model.
+
+<div class="gd-steps" markdown>
+
+1.  **Check the setup**
+
+    ```bash
+    garuda doctor
+    ```
+
+    Every line carries a code and a `fix:` line: a missing or logged-out
+    harness, an invalid `settings.yaml` or `garuda.yaml` value, an untrusted
+    project file.
+
+2.  **Check the roles**
+
+    ```bash
+    garuda config check
+    ```
+
+    One line per role and fallback, plus `[advice]` lines about your flows.
+    Add `--probe` to start each harness once and see the models it offers.
+
+3.  **Read what the run recorded**
+
+    ```bash
+    garuda flow show latest
+    garuda sessions show latest
+    ```
+
+    A stopped flow prints its stop code, step and message; a failed session
+    prints its error code. Search this page for that code.
+
+4.  **Collect a support bundle**
+
+    ```bash
+    garuda runtime support --session latest
+    ```
+
+    A redacted bundle to attach to an issue when the code alone does not
+    explain it.
+
+</div>
+
+| Symptom | Go to |
+|---|---|
+| `garuda` is not found, a model or API key is refused | [Install and models](#install-and-models) |
+| A command or edit is denied, or the agent asks too often | [Permissions and modes](#permissions-and-modes) |
+| A worktree, container or sandbox run fails; a merge is refused | [Workspaces](#workspaces) |
+| A session will not resume, a harness is missing or logged out | [Sessions and runtimes](#sessions-and-runtimes) |
+| A flow stopped, a role is refused, a step failed or went silent | [Agents, roles and flows](#agents-roles-and-flows) |
+| The dashboard or an MCP server does not work | [Dashboard and MCP](#dashboard-and-mcp) |
+| `garuda.yaml` or `settings.yaml` is refused (`config.*`, `settings.invalid`) | [Setup and configuration](#setup-and-configuration) |
+| A flow stopped with a `flow.step_*` code | [Flow step stops](#flow-step-stops) |
+| A stopped flow will not resume | [Flow resume and recovery](#flow-resume-and-recovery) |
+| A check failed or was refused (`verification.*`) | [Checks and verification](#checks-and-verification) |
+| `garuda flow publish` or `garuda flow follow` refused | [Publish and follow](#publish-and-follow) |
+| You only have a code | [Error and stop codes](#error-and-stop-codes) |
+
+A quick example: a flow stopped and you want to know why and continue it.
+
+```bash
+garuda flow show latest      # prints the stop code, for example flow.step_silent
+garuda flow resume latest    # continues after the last finished step
+```
+
+The problems below are grouped by area. Click a problem to see the fix.
 
 ## Install and models
 
@@ -726,6 +794,37 @@ the fix. If you only have a code, search this page for it, or jump to
     when its saved review checkpoint and candidate still match. If resume
     reports `flow.review_unresolved`, start a new flow.
 
+??? question "A checked flow stops with `flow.source_folder_untrusted`"
+
+    Before a checked flow's first step, and before each step starts, Garuda
+    checks the configuration files the flow was admitted with (your
+    `garuda.yaml`, `settings.yaml`, agent definitions, project files). It
+    refuses a file below a folder that other users can write to (group- or
+    world-writable, other than a root-owned sticky folder such as `/tmp`) or
+    that another user owns: someone else could swap the file between its reads.
+    The message names the file and the folder. A common cause is `~/.agent`
+    created under `umask 002`.
+
+    Remove the write access, for example `chmod go-w ~/.agent`, or move the
+    configuration to a folder only you can write to, then run
+    `garuda flow resume FLOW` (the refused step gets a stopped receipt and runs
+    again as a new attempt). `garuda flow show FLOW` reports the same stop.
+
+    A folder that becomes writable by others while a step runs is caught when
+    the step ends and reported as `flow.authority_changed` (the configuration
+    the step was admitted with changed during it), with the same folder and
+    remedy in its message.
+
+    Garuda's own installed package is not held to this rule: a checked flow
+    works when Garuda is installed below a shared-writable folder, such as a
+    GitHub runner's `/opt/hostedtoolcache`. The `garuda` package folder and the
+    folders above it may be writable by others, because whoever can write there
+    can rewrite Garuda's code anyway; folders inside the package must not be,
+    and every packaged file is still checked against the digest of what Garuda
+    read. Before this, such a flow failed with
+    `flow.verification_reconciliation_required: protected flow evidence is
+    unavailable`.
+
 ??? question "A checked flow refuses resume with `flow.verification_reconciliation_required`"
 
     Garuda could not prove the original check request, stopped workspace and
@@ -855,11 +954,12 @@ the same place means the harness failed without a numbered error.
 | `config.branching_signoff_unsupported` | A flow in `garuda.yaml` uses `on_result` and also has a `signoff` step. The first version of branching refuses the combination: a route could skip the sign-off or re-run the step it approved, and a sign-off rejection reruns its producer outside the branch path. Refused when the configuration loads. | Remove `on_result` or the `signoff` step, or split the work into two flows. |
 | `config.signoff_disabled` | A flow in `garuda.yaml` has a `signoff` step, but sign-off steps are off: `approvals.signoff_steps` is unset or false in your user `garuda.yaml` (off by default). A project file may turn the setting off, never on (`config.project_widening`). Refused when the configuration loads and reported by `garuda doctor` and `garuda config check`. | Set `approvals.signoff_steps: true` in your user `~/.agent/garuda.yaml`, or remove the `signoff` step from the flow. |
 | `config.parallel_edits_disabled` | A flow in `garuda.yaml` has a delegate step with `mode: edit`, but parallel editing is off: `approvals.parallel_edits` is unset or false in your user `garuda.yaml` (off by default). A project file may turn the setting off, never on (`config.project_widening`). Refused when the configuration loads. | Set `approvals.parallel_edits: true` in your user `~/.agent/garuda.yaml`, or remove `mode: edit` from the step. |
+| `config.orchestrate_disabled` | A flow in `garuda.yaml` has an `orchestrate` step, but orchestrate steps are off: `flows.orchestrate` is unset or false in your user-level `settings.yaml` (off by default; a project file never turns it on). Refused when the configuration loads. | Set `flows: {orchestrate: true}` in `~/.agent/settings.yaml`, or remove the `orchestrate` step from the flow. |
 | `settings.invalid` | `garuda doctor` found an invalid value in `~/.agent/settings.yaml` (or `GARUDA_GLOBAL_SETTINGS`). Errors from every section are collected with the file, key and a hint; exit 1, and harness probes are skipped. | Fix the named key as the hint says, then rerun `garuda doctor`. |
 | `init.requires_confirmation` | `garuda init` had no terminal to confirm in and `--yes` was not passed, so the proposed `garuda.yaml` was not written (exit 2). | Run it in a terminal, or pass `--yes` to write it without asking. |
 | `init.model_unused` | `garuda init --model HARNESS=ID` named a harness that init did not find on `PATH` (with none found, only `native` is accepted), or one that no proposed role uses (when Claude Code is installed every role uses `claude`); with `--flows`, also more than two models for one harness, or a second model that no proposed role uses (it is the reviewer's only when a chosen flow needs an independent reviewer on that harness). Nothing was written (exit 2). | Check the spelling against the `harnesses found` line, install the harness, or drop that `--model`. |
 | `init.flows_unknown` | `garuda init --flows NAME` named something that is not a packaged flow (or no flow at all), so nothing was written (exit 2). The message lists the valid names. | Use names from the list, separated by commas, or `--flows all`; `garuda flow list` shows the packaged flows. |
-| `init.flow_unsupported` | A flow named in `garuda init --flows NAME` cannot run on any harness init found: `research` runs its `lead`, `researcher` and `citer` only as Claude Code roles, and `split-build-review` needs a harness (ACP), not the native loop. Nothing was written (exit 2). | Install the harness the message names (Claude Code for `research`) and run init again, or leave that flow out of `--flows`. |
+| `init.flow_unsupported` | A flow named in `garuda init --flows NAME` cannot run on any harness init found: `research` runs its `lead`, `researcher` and `citer` only as Claude Code roles, and `split-build-review` needs a harness (ACP), not the native harness. Nothing was written (exit 2). | Install the harness the message names (Claude Code for `research`) and run init again, or leave that flow out of `--flows`. |
 | `init.flows_project` | `garuda init --flows NAME` was combined with `--project`. `--flows` proposes roles and user-only settings (`approvals.signoff_steps`, `approvals.parallel_edits`) for your user `garuda.yaml`, so nothing was written (exit 2). | Run `garuda init --flows NAME` without `--project`; propose project checks separately with `garuda init --project`. |
 | `model.credential_missing` | The selected native model has no usable credential: its provider's key variable (named in the message) is unset and its alias sets no `api_base`, or it is a subscription provider (`chatgpt/`, `github_copilot/`). Refused before any request by `garuda run`, `garuda chat`, native roles, the SDK and the dashboard's Chat (`400 model_credential_missing`). | Export the named key; or add a local OpenAI-compatible model alias with `api_base` ([how](../harness/models.md#use-a-local-model)) and select it; or run a Claude or Codex role from Starters or Flows. |
 | `mcp.config_invalid` | `garuda mcp list` or `garuda mcp trust` could not read an MCP config file; the message gives the same refusal `garuda run` would (exit 2). | Fix the config file named in the message; `garuda mcp list --no-connect` shows which files were found. |
@@ -869,6 +969,27 @@ the same place means the harness failed without a numbered error.
 | `browser.non_loopback_url` | The global `browser.url` is not a loopback address; the run of an agent that lists `browser` is refused. | Use `http://127.0.0.1:<port>` (or `::1`, `localhost`). |
 | `browser.daemon_unreachable` | A `browser` tool call found no bridge daemon at `browser.url`. | Start the bridge daemon on this machine, then retry. |
 | `browser.extension_disconnected` | The bridge daemon runs but its browser extension is not connected. | Open the browser with the bridge extension enabled. |
+| `browser.invalid` | The global `browser` entry is malformed: not a mapping, an unknown key, a `bridge` other than `kimi-webbridge`, a `url` that is not a plain `http://` bridge address (no credentials, path or query), or a `timeout` or `max_output_bytes` out of range. The run of an agent that lists `browser` is refused; `garuda doctor` reports it. | Fix the entry as [browser](configuration.md#browser-in-settingsyaml) describes. |
+| `browser.timeout` | A `browser` tool call got no answer from the bridge within `browser.timeout` seconds. Returned to the agent as the tool's error. | Check that the browser is responsive, or raise `browser.timeout` (at most 300). |
+| `browser.bridge_error` | The bridge answered a `browser` tool call with an error of its own; the message carries the bridge's text. | Read the message; retry once the page or the bridge is in a usable state. |
+| `browser.bad_reply` | The bridge's answer to a `browser` tool call was not the reply Garuda expects. | Check that the bridge daemon and its extension are current, then retry. |
+| `browser.invalid_arguments` | The agent called the `browser` tool with arguments it does not accept. Returned to the agent, which normally corrects the call. | Nothing to do unless it repeats; then check the agent's instructions for the tool. |
+
+### Design advice from config check
+
+`garuda config check` prints these after the role rows as `[advice] ...` lines
+(with `--json`, rows with `status: advice` and a `code`). They are advice about
+a flow's design, never errors, and never change the exit code. See
+[Design advice](../workflows/defining-flows.md#design-advice).
+
+| Code | Meaning | What to do |
+|---|---|---|
+| `advice.edit_unchecked` | A step may edit and nothing after it reviews or checks the result. `config check` cannot see a `--check` on the command line, which would also cover it. | Add `review: {by: ROLE}` on the step, a later check step, or `checks:` in `garuda.yaml` (and `write_policy: no-edits` if the step need not edit). An `orchestrate` step takes only the review or the check step. |
+| `advice.no_silence_limit` | An external harness step has no silence limit and no deadline, so a harness that hangs keeps the flow waiting. | Add `limits: {silence_min: 30}` (or a `deadline_min`) on the step or the flow, or set `flows: {protections: true}` in your global `settings.yaml`. |
+| `advice.output_unread` | A step outputs a `patch`, `findings` or `review` that no later step reads. | Add the artifact to a later step's `inputs`, or remove it from `outputs`. |
+| `advice.input_by_position` | A step takes a plain `plan` or `patch` input while several earlier steps output one, so it gets the latest by position. | Name the producer: `inputs: [{type: patch, from: STEP}]`. |
+| `advice.review_not_independent` | A step sets `review.independent: false`, so the reviewer may run on the same harness and model as the step it reviews. | Remove `independent: false` and give the reviewer role another harness or model. |
+| `advice.retry_keeps_edits` | A retried editing step runs in your checkout, so a failed attempt's edits stay and the next attempt starts on top of them. | Add `isolation: worktree` on the flow, `write_policy: no-edits` if the step need not edit, or drop `retries`. |
 
 ### Harnesses and runtimes
 
@@ -898,6 +1019,9 @@ the same place means the harness failed without a numbered error.
 | `acp.cancelled` | A pending call to the harness was cancelled: the run was stopped (Ctrl-C, a cancel, a flow stop), or the agent ended its turn cancelled, often after Garuda denied an action it asked for. | Nothing if you stopped it. If an action was denied, see `permission.denied`, then run the task again. |
 | `acp.repeated_failure` | The opt-in repeat watch ended a harness turn: one tool call failed the same way, with the same result, as many times as the watch's limit. Garuda cannot block the harness's own tool, so it ended the turn and stopped the agent. Only a caller that asked for the watch can see it. | Read the step's last events for the failing call, fix what it needs (a missing path, a tool, a permission), then run the task again. |
 | `permission.denied` | Garuda's permission broker denied an action the agent requested, and the turn ended. Recorded as a cause (boundary `permission-broker`) in the session's evidence. | Answer approvals where someone can (`garuda chat`, the dashboard, `garuda approvals answer`), or allow the action in the role's or agent's rules if it should be allowed. |
+| `readonly.docker` | `garuda doctor`: read-only steps on this harness run in its Docker confinement image; `readonly_without_docker` is ignored while an image is configured. Informational. | Nothing to do. |
+| `readonly.separated` | `garuda doctor`: read-only flow steps on this harness run separated, on a throwaway copy of the workspace, not confined (`harnesses.<id>.readonly_without_docker: copy`). Informational. | Nothing to do; set `harnesses.<id>.confinement.image` for Docker confinement. See [the separated tier](../workflows/roles.md#read-only-steps-without-docker-the-separated-tier). |
+| `readonly.separated_unsupported` | `garuda doctor`: the harness sets `readonly_without_docker` but cannot use it (only Claude Code and Codex can), so its read-only steps refuse without a confinement image. A warning. | Configure `harnesses.<id>.confinement.image`. |
 
 ### Roles
 
@@ -1051,6 +1175,8 @@ the same place means the harness failed without a numbered error.
 | `recipe.agent_not_found` | A recipe step names an agent that does not exist. | Check the names with `garuda agent list`. |
 | `recipe.param_missing` | A declared parameter has no value and no `default`. | Pass `--param NAME=VALUE`, or give it a `default`. |
 | `recipe.param_unknown` | A `--param` is not declared under `parameters`. | Declare it in the recipe, or drop the flag. |
+| `dashboard.read_only` | The dashboard was started with `--read-only`, so it lists a flow's start as unavailable and shows the command to copy instead. | Start `garuda web` without `--read-only` to start flows from the dashboard. |
+| `chat.too_many` | The dashboard already has 8 conversations open on external harnesses and refused to open another (HTTP 429). | Close a conversation you no longer need, then start the new one. |
 
 ### Flow start and configuration
 
@@ -1069,19 +1195,28 @@ These refusals come before a flow's first step. The CLI prints `Error: CODE: mes
 | `flow.copy_confinement_unavailable` | `approvals.confined_copies` is on, the flow has a delegate step with `mode: edit` and runs owned (checked or from the dashboard), but this host cannot lock each session to its own copy: it is not Linux, the kernel offers no Landlock (5.13 or later, `landlock` in `/sys/kernel/security/lsm`), the machine is not x86_64 or aarch64, unprivileged user namespaces are blocked (the message says how the probe failed: `kernel.unprivileged_userns_clone=0`, `user.max_user_namespaces=0`, AppArmor's `kernel.apparmor_restrict_unprivileged_userns=1` on Ubuntu 23.10 and later, or a container that forbids nested namespaces), or a harness's state directory (`~/.claude`, `~/.cache/claude-cli-nodejs`, `~/.codex`) and Garuda's sessions folder or the workspace overlap (one inside the other, for example `HOME` as the workspace). Nothing starts. If a session's launcher itself cannot set up the namespaces or the rule set, that session's harness is never started and it fails with this code. | Run on a Linux host with Landlock and unprivileged user namespaces (on Ubuntu 23.10 or later an AppArmor profile for Garuda's Python, or `sysctl kernel.apparmor_restrict_unprivileged_userns=0`, allows them), keep the sessions folder (`GARUDA_SESSIONS_DIR`) and the workspace apart from every harness state directory, or set `approvals.confined_copies: false` in your user `~/.agent/garuda.yaml` to run the sessions unlocked ([locked copies](../workflows/checked-flows.md#lock-each-copy-to-its-session)). A confined worker that fails with `Authentication required` is a separate case: its login token expired and it cannot refresh inside the lock, so run any `claude` (or `codex`) command first. |
 | `flow.delegate_role_unsupported` | With `mode: edit`: the lead or worker runs on the native harness, or is read-only. Otherwise: a delegate step's lead, worker or citer role is not a `claude` role with `permissions: smart`. A read-only role promises Docker confinement, which a delegate step does not give; `auto` and `yolo` may approve requests before Garuda's policy sees them; Codex's read-only mode runs read-only commands in its own sandbox without asking, so the guardrail cannot be shown to hold. Nothing starts. | Give both roles `permissions: smart` on `claude`. |
 | `flow.parallel_edits_disabled` | The flow has a delegate step with `mode: edit` but `approvals.parallel_edits` is off for this run, so it stopped before any session started. Loading `garuda.yaml` normally refuses this first as `config.parallel_edits_disabled`; the packaged `split-build-review` is not part of your file, so it is refused here. | Set `approvals.parallel_edits: true` in your user `~/.agent/garuda.yaml`. |
-| `flow.delegate_workspace_unsupported` | A delegate step with `mode: edit` could not copy the workspace: it is not a Git repository, or it has submodules, a sparse checkout, a filter driver such as Git LFS, more than 50,000 files or more than 512 MB. No session started. | Run the flow in a plain Git repository within those limits. |
+| `flow.orchestrate_disabled` | The flow has an `orchestrate` step but `flows.orchestrate` is off for this run (it was turned off after the configuration loaded), so it stopped before the lease or any session. Loading `garuda.yaml` normally refuses this first as `config.orchestrate_disabled`; the packaged `orchestrate` flow is not part of your file, so it is refused here. | Set `flows: {orchestrate: true}` in `~/.agent/settings.yaml`, or use a flow without an `orchestrate` step. |
+| `flow.orchestrate_unsupported` | The flow has an `orchestrate` step and runs where the step cannot run yet: as a queued or background run, as a quota recovery continuation, or checked (`--check`) or from the dashboard while `approvals.confined_copies` is on or while the lead or an agent is [read-only on an external harness](configuration.md#read-only-roles-in-an-orchestrate-step). Nothing starts. | Run the flow from a terminal without `--check`: `garuda flow run NAME`. With `approvals.confined_copies` on, you can also set it to `false` in your user `garuda.yaml`. For a read-only role, you can also give it permissions that may edit, or `harness: native`. |
+| `flow.orchestrate_role_unsupported` | An agent of an `orchestrate` step has `web: true` on the native loop or on a read-only role (where it has no effect), or its lead or an agent runs on the native loop without a resolved plan. Loading `garuda.yaml` refuses the configured cases first; this catches what only the resolved role shows. Nothing starts. | Remove `web: true` from the native or read-only agent, or name the role's `harness`. A read-only role nothing can enforce stops with `workspace.readonly_unenforced` instead. |
+| `flow.orchestrate_session_refused` | A native-loop session of an `orchestrate` step could not start because of its configuration: for example a `required` MCP server that is untrusted, not ready, or not exactly what you trusted in this workspace (an earlier task changed it), or an unusable model setting. An agent's refusal fails its task, with the reason in the task's row; a lead's stops the step. | Read the reason in `garuda flow show FLOW`. For an untrusted server, review it and run `garuda mcp trust` in your workspace. If a lead was refused, `garuda flow resume FLOW` then runs its turn again; a task refused in a finished round stays failed on a resume, so start a new flow to run it again. |
+| `flow.orchestrate_unavailable` | Shown only by a flow stopped by an earlier Garuda version (#1235), which had no run loop for the `orchestrate` step yet; this version no longer stops with it. Earlier steps kept their results; nothing ran for the step. | `garuda flow resume FLOW`: this version runs the step. |
+| `flow.orchestrate_lead_no_summary` | A warning, not a stop: an `orchestrate` step's lead gave no usable summary on its last turn, even after its one fresh retry, but some tasks' changes had been accepted. Garuda applied that accepted work (all or nothing, and only if your workspace had not changed since the step started) and wrote the step's `summary` itself: the task table (id, agent, status, files changed) and a line saying the lead wrote no summary. `garuda flow run` prints the warning before the summary; the receipt records it as `warning`. | Review the applied changes (`git diff`) against the task table. Make the lead role's instructions or the step's `prompt` clearer, or give the lead a stronger model. |
+| `flow.orchestrate_stalled` | An `orchestrate` step ran two rounds in a row in which every task failed, so no change was made, and stopped rather than spend more sessions. Each failed task's reason is in the step's receipt (`garuda flow show FLOW`) and was shown to the lead. Nothing was applied to your workspace. | Fix what the tasks failed on (an agent's runtime, its permissions or approvals, its `paths`, or a missing notes block from an external harness agent), then `garuda flow resume FLOW`: it keeps the earlier rounds, runs the last round's tasks again and counts failed rounds from zero. |
+| `flow.orchestrate_sessions_spent` | All attempts of an `orchestrate` step together started 90 sessions (three times the 30 one attempt may count), so the step stopped before the next one. Resuming after a stop keeps the finished work, but every session it starts counts here. Nothing was applied to your workspace. | Start a new flow; a resume stops here again. The finished tasks' patches are in the flow's folder (`flow/orchestrate/<step>-<attempt>/round-<N>/`). |
+| `flow.delegate_workspace_unsupported` | A delegate step with `mode: edit`, or an `orchestrate` step, could not copy the workspace: it is not a Git repository, or it has submodules, a sparse checkout, a filter driver such as Git LFS, more than 50,000 files or more than 512 MB. No session started. | Run the flow in a plain Git repository within those limits. |
 | `delegate.workers_failed` | The cause of `flow.step_failed` from a delegate step with `mode: edit`: at least one worker gave no notes, changed a file outside its `paths` (`combine.out_of_scope`), changed `.gitignore`, `.gitattributes` or `.gitmodules` (`combine.metadata_path`) or a symlink (`combine.link_entry`), or left a copy Garuda could not read (`combine.worker_unreadable`). Nothing was applied. | `garuda flow resume FLOW` runs only the failed workers again. |
-| `combine.stale_base` | The cause of `flow.step_failed` from a delegate step with `mode: edit`: your workspace (its files, index or `HEAD`) changed while the workers ran, so Garuda applied nothing. | Resume when nothing else edits the workspace; the step runs again from the start. |
+| `combine.stale_base` | The cause of `flow.step_failed` from a delegate step with `mode: edit` or an `orchestrate` step: your workspace (its files, index or `HEAD`) changed while the workers ran, so Garuda applied nothing. | Resume when nothing else edits the workspace; the step runs again from the start. |
 | `combine.copy_changed` | The cause of `flow.step_failed` from a delegate step with `mode: edit` and `approvals.confined_copies` on: a worker's copy, made read-only (and its digest taken) once its session closed, changed before Garuda captured it or before the combine (something outside the sessions wrote to it: no session can reach another's copy). Nothing was applied. | Find what writes under Garuda's sessions folder, then resume; the step runs again. |
 | `combine.base_tampered` | The cause of `flow.step_failed` (or a worker's refusal under `delegate.workers_failed`) from a delegate step with `mode: edit`: Garuda's own copy of your workspace under the flow's folder was changed while the sessions ran (its config, its snapshot, a `refs/replace` ref, alternates or an object). Nothing was applied. | Check what the lead and worker roles may write, then resume; the step runs again. |
-| `flow.delegate_combine_recorded` | A second guard on a delegate step with `mode: edit`: a new attempt was about to start, but the step's records show an earlier attempt that may have written its workers' changes into your workspace, so no session started. With `review` on the step, a new attempt may follow an earlier one only as the next review round: that attempt finished applying and the reviewer asked for changes to exactly it. An interrupted combine normally shows `flow.quarantined` on resume instead; this code appears when Garuda's records disagree, for example a review checkpoint that does not match the step's receipts. | Inspect the workspace (`git status`), then start a new flow. |
+| `flow.delegate_combine_recorded` | A second guard on a delegate step with `mode: edit` or an `orchestrate` step: a new attempt was about to start, but the step's records show an earlier attempt that may have written its workers' changes into your workspace, so no session started. With `review` on the step, a new attempt may follow an earlier one only as the next review round: that attempt finished applying and the reviewer asked for changes to exactly it. An interrupted combine normally shows `flow.quarantined` on resume instead; this code appears when Garuda's records disagree, for example a review checkpoint that does not match the step's receipts. | Inspect the workspace (`git status`), then start a new flow. |
 | `flow.workspace_uncheckable` | A delegate step could not take the workspace baseline it compares against afterwards (for example an unreadable path), so it starts no session. | Fix the reason the message names (`git status` shows the workspace), then `garuda flow resume FLOW`. |
-| `flow.retries_unsupported` | A step sets `retries`, but the flow runs checked (`--check` or a checked dashboard start), as a dashboard run parent or queued run, or under quota recovery. Their evidence assumes a stopped attempt ends the run. | Remove `retries` from the flow, or run it without `--check`. |
+| `flow.retries_unsupported` | A step sets `retries`, but the flow runs checked (`--check` or a checked dashboard start), as a dashboard run parent or queued run, or under quota recovery. Their evidence assumes a stopped attempt ends the run. | Remove `retries` from the flow, or run it without `--check`. For a checked flow, set `approvals.owned_shapes: true` in your user `garuda.yaml`. |
 | `flow.branching_disabled` | The flow uses `on_result`, but `flows.branching` is not `true` in your user-level `settings.yaml`. Refused before any session or step. | Set `flows: {branching: true}` in `~/.agent/settings.yaml`, or remove `on_result` from the flow. |
-| `flow.branching_unsupported` | A flow that uses `on_result` was run checked (`--check` or `checks:` in `garuda.yaml`), from the dashboard, as a run parent or under quota recovery. Their evidence and resume assume steps run in list order. | Run it with `garuda flow run NAME` from a terminal without checks. |
-| `flow.max_hops_reached` | A step's result would take its `on_result` route once more than its `max_hops` allows. The flow stopped; the hop counts are kept. | Look at why the loop did not converge (`garuda flow show` prints the path). `garuda flow resume` runs the stopped step once more; a `done` route continues only after you raise `max_hops`. |
+| `flow.branching_unsupported` | A flow that uses `on_result` was run checked (`--check` or `checks:` in `garuda.yaml`) or from the dashboard while `approvals.owned_shapes` is off, or as a run parent or under quota recovery; or a flow with a check step was run checked or from the dashboard, whatever the setting (its command runs outside any supervised worker). Their evidence and resume assume steps run in list order. | Set `approvals.owned_shapes: true` in your user `~/.agent/garuda.yaml` for an `on_result` flow ([Branching](../workflows/checked-flows.md#branching)), or run it with `garuda flow run NAME` from a terminal without checks. |
+| `flow.max_hops_reached` | A step's result would take its `on_result` route once more than its `max_hops` allows. The flow stopped; the hop counts are kept. | Look at why the loop did not converge (`garuda flow show` prints the path). `garuda flow resume` runs the stopped step once more; a `done` route continues only after you raise `max_hops`. In a checked or dashboard flow (`approvals.owned_shapes`) the stop is final: raise `max_hops` and start a new flow. |
 | `flow.check_steps_disabled` | The flow has a `check` step, but `flows.check_steps` is not `true` in your user-level `settings.yaml` (it also needs `flows.branching`). Refused before any session or step. | Set `flows: {branching: true, check_steps: true}` in `~/.agent/settings.yaml`, or remove the check step. |
 | `flow.check_failed` | A check step's command exited non-zero and the step has no `check.failed` route. Its receipt and findings are recorded. | Read the findings (`garuda flow show`), fix the cause, then `garuda flow resume` runs the check again. Or add `on_result: {check.failed: STEP}` with `max_hops`. |
+| `check.passed` | Not an error: the result of a [check step](../workflows/defining-flows.md#check-steps-run-a-command-and-branch-on-pass-or-fail) whose command exited 0. Also `check.failed`, any other exit. Both are names you route on with `on_result`. | Nothing to do; a `check.failed` with no route stops the flow with `flow.check_failed`. |
 | `flow.check_timeout` | A check step's command ran past its `timeout_min`; Garuda ended its process group. It never routes. | Raise `timeout_min` (at most 120) or speed up the command, then `garuda flow resume`. |
 | `flow.check_unavailable` | A check step's command could not start: a spawn error, a `cwd` that is not a directory in the workspace, or exit 126 or 127 (the shell's "cannot execute" and "not found"). It never routes. | Fix the command or its `cwd` (a test runner that itself exits 127 reads as this too), then `garuda flow resume`. |
 | `flow.branch_state_invalid` | A branching flow's record of where it is (`flow_branch`) is missing or names steps its current definition no longer has. | Start a new flow. |
@@ -1110,8 +1245,8 @@ A step stop ends the run with `[garuda] flow stopped: ...`, exit 3 (143 after SI
 | Code | Meaning | What to do |
 |---|---|---|
 | `flow.step_failed` | The step's session failed. The stop carries the step session's own cause. With `retries` the step runs again first. | Read the cause in `garuda flow show FLOW` or `garuda sessions show STEP`, fix it, then `garuda flow resume FLOW`. |
-| `flow.tasks_invalid` | A delegate step's lead gave no usable task list (not strict JSON, more than `max_workers` tasks, a repeated or invalid id, a missing or over-long field, a summary or neither block on its first turn, or both blocks before its last turn), and its one repair session did not fix it. | Make the lead role's instructions or the step's `prompt` clearer, then `garuda flow resume FLOW`. |
-| `flow.output_missing` | The step did not end with the `<garuda-artifact type="...">` block a later step needs, and the repair turn did not supply it. In a delegate step: the lead gave no summary on its last turn (or neither block on a middle turn), or the citer gave no usable summary, after its repair session. | Give the role an agent that ends with that block, then `garuda flow resume FLOW`. |
+| `flow.tasks_invalid` | A delegate step's lead gave no usable task list (not strict JSON, more than `max_workers` tasks, a repeated or invalid id, a missing or over-long field, a summary or neither block on its first turn, or both blocks before its last turn), and its one repair session did not fix it. In an `orchestrate` step: the lead's `tasks` block named an unknown agent, repeated an id, gave tasks overlapping `paths` in one round, gave `inputs` that name no earlier finished task, or listed more tasks than the round may run, and its one fresh retry did not fix it. | Make the lead role's instructions or the step's `prompt` clearer, then `garuda flow resume FLOW`. |
+| `flow.output_missing` | The step did not end with the `<garuda-artifact type="...">` block a later step needs, and the repair turn did not supply it. In a delegate step: the lead gave no summary on its last turn (or neither block on a middle turn), or the citer gave no usable summary, after its repair session. In an `orchestrate` step: the lead gave neither a `tasks` nor a `summary` block, or gave tasks on its last turn, after its one fresh retry; nothing was applied. (On the last turn, when some task's changes were accepted, Garuda applies them under its own summary instead: `flow.orchestrate_lead_no_summary`.) | Give the role an agent that ends with that block, then `garuda flow resume FLOW`. |
 | `flow.artifact_malformed` | The step's answer has an unclosed `<garuda-artifact>` block or a stray closing tag (the message names the line), or a block whose text is not valid Unicode (a lone surrogate). | Ask the role's agent to close each block once, then `garuda flow resume FLOW`. |
 | `flow.artifact_too_large` | An artifact the step produced is over the size limit after redaction. | Ask the role for a shorter artifact, then `garuda flow resume FLOW`. |
 | `flow.step_deadline` | The step ran past `limits.deadline_min` (or `long_run.max_hours`); Garuda cancelled the turn and stopped the agent. | Raise the limit in `garuda.yaml` if the work needs it, then `garuda flow resume FLOW`. |
@@ -1125,11 +1260,11 @@ A step stop ends the run with `[garuda] flow stopped: ...`, exit 3 (143 after SI
 | `flow.infra_wait` | A step of a flow with `infra_wait: true` failed on a network, provider or harness-crash error (a harness exit mid-turn, an overload, a 5xx, a dropped connection). The `garuda flow run` or `garuda flow resume` process that stopped waits its backoff and runs the step again; a message with `wait budget is used` means the 1 h cap was reached. Also refuses a resume while that process is still waiting. | Nothing while the process waits (or stop it to resume now). After the cap, or if the process stopped, check your network and the provider's status, then run `garuda flow resume FLOW`. |
 | `flow.interrupted` | A checked step was stopped by SIGTERM or Ctrl-C after its worker tree was proved closed, or a crashed attempt was proved closed. In a flow without `--check`, a step stopped by SIGTERM or Ctrl-C whose processes the lineage scan proved gone. The dashboard shows the flow **interrupted** (its `pause` is `{"kind": "interrupted"}`), not failed. | `garuda flow resume FLOW` runs the step again (under the original checks for a checked flow). |
 | `flow.step_backstop` | A checked or dashboard step's worker was killed by the supervisor's backstop: one hour without `limits.deadline_min`, or 10 minutes past the deadline. The kill cannot prove cleanup, so the flow is quarantined; the CLI prints it after `flow.cleanup_unproved`. | Set `limits.deadline_min` for a step that runs that long. The flow is never resumed: inspect the workspace with `git status` and start a new flow. |
-| `flow.no_edits_changed` | A step with `write_policy: no-edits` changed the workspace. The stop names the changed paths (the receipt records them); nothing was reverted. | Inspect them (`git status`), remove or restore each path yourself, and give the role an agent that does not edit. An unchecked flow: then `garuda flow resume FLOW`, which refuses (naming the paths) while they are still there. A checked or dashboard flow cannot resume: start a new flow. |
-| `flow.parallel_changed` | A member of a parallel review group changed the workspace or its snapshot. | Inspect with `git status` and make the group's roles read-only, then `garuda flow resume FLOW`. |
+| `flow.no_edits_changed` | A step with `write_policy: no-edits` changed the workspace (for a delegate or `orchestrate` step: the workspace changed while its sessions ran, and the step's changes were not applied). The stop names the changed paths (the receipt records them); nothing was reverted. | Inspect them (`git status`), remove or restore each path yourself, and give the role an agent that does not edit. An unchecked flow: then `garuda flow resume FLOW`, which refuses (naming the paths) while they are still there. A checked or dashboard flow cannot resume: start a new flow. |
+| `flow.parallel_changed` | A member of a parallel review group changed the workspace or its snapshot (an owned group, with `approvals.owned_shapes`, has no snapshot: the workspace). | Inspect and undo the changes (`git status`), and make the group's roles read-only. An unchecked flow can then `garuda flow resume FLOW`; a checked or dashboard flow (where an owned group runs) cannot. |
 | `flow.requirements_unmet` | A parallel group with `requirements_gate: true` ended with a plan requirement its reviewers' combined ledgers mark unmet. The message names each one and every reviewer's status; `garuda flow show FLOW` prints the table. | Fix the workspace so the requirement is met, then `garuda flow resume FLOW`: the group reviews it again. To let the flow continue past unmet requirements, remove `requirements_gate`. |
 | `flow.parallel_reviewer_not_readonly` | An external role in a parallel group is not `permissions: readonly`; parallel reviewers must run confined. | Set `permissions: readonly` on that role in `garuda.yaml`, then `garuda flow resume FLOW`. |
-| `flow.parallel_verification_unavailable` | A checked or dashboard-started flow reached a parallel group, which those flows never run. | Run the flow from a terminal without `--check`: `garuda flow run NAME`. |
+| `flow.parallel_verification_unavailable` | A checked or dashboard-started flow reached a parallel group while `approvals.owned_shapes` is off (or the run is a run parent, a queued run or a quota recovery, which never run one). | Set `approvals.owned_shapes: true` in your user `garuda.yaml` ([Parallel groups](../workflows/checked-flows.md#parallel-groups)), or run the flow from a terminal without `--check`: `garuda flow run NAME`. |
 | `flow.snapshot_unavailable` | Garuda could not take the detached Git snapshot a parallel group reviews; the message says why (for example not a Git repository with a commit). | Run the flow in a Git repository with at least one commit, then `garuda flow resume FLOW`. |
 | `flow.input_missing` | Two cases: no earlier step produced an input this step declares, or the stored artifact file of an earlier step is gone from the flow's directory. | Do not edit Garuda's session files. Start a new flow; if it repeats, collect `garuda runtime support --session FLOW` and report it. |
 | `flow.input_stale` | A `review` or `findings` artifact from an earlier step was produced against a different version of the workspace than the one now there, usually because files changed between steps. | Do not edit the workspace while a flow runs. Start a new flow. |
@@ -1138,7 +1273,33 @@ A step stop ends the run with `[garuda] flow stopped: ...`, exit 3 (143 after SI
 | `flow.input_not_regular` | Integrity guard: a stored artifact is a symlink, directory or other non-regular file, or could not be opened without following links. | Do not edit Garuda's session files; collect `garuda runtime support --session FLOW` and report it. |
 | `flow.input_version` | A stored artifact has an artifact version this Garuda does not read, for example from a different Garuda version. | Start a new flow. |
 | `flow.artifact_type` | Internal guard: a step tried to store an output whose type is not an artifact type. Config loading refuses unknown output types first. | Collect `garuda runtime support --session FLOW` and report it. |
+| `flow.source_folder_untrusted` | A configuration file the flow was admitted with (`garuda.yaml`, `settings.yaml`, an agent definition) is below a folder other users can write to or own; the message names the file and the folder. A refusal at a step settles that attempt `stopped`. Garuda's own installed package folder and those above it are exempt; folders inside the package are not. | Run `chmod go-w FOLDER` (or move the configuration to a private folder), then `garuda flow resume FLOW`. |
 | `workspace.readonly_unenforced` | A read-only external role needs a proved Docker confinement and none is configured or available. A statically resolved step stops the flow before any step runs. | Set `harnesses.<id>.confinement.image` in `garuda.yaml` and make sure Docker runs. A checked flow then resumes with `garuda flow resume FLOW`. |
+
+### Parallel editing: combining the workers' changes
+
+A delegate step with `mode: edit` ([parallel editing](../workflows/defining-flows.md#parallel-editing))
+gives each worker its own copy of the workspace, then combines their changes
+into your workspace, all or nothing. These codes are the cause recorded under
+`flow.step_failed` or `delegate.workers_failed`; with any of them, nothing was
+applied. `combine.stale_base`, `combine.copy_changed`, `combine.base_tampered`
+and the worker codes `combine.out_of_scope`, `combine.metadata_path`,
+`combine.link_entry` and `combine.worker_unreadable` are explained under
+[Flow start and configuration](#flow-start-and-configuration).
+
+| Code | Meaning | What to do |
+|---|---|---|
+| `combine.paths_invalid` | A task in the lead's task list has `paths` Garuda cannot use as a scope: an absolute path, a `..`, something inside `.git`, or more than 16 entries. The message names the task and the reason. The lead gets one repair session; a list still unusable stops the step with `flow.tasks_invalid`. | Run the flow again with a task that says which files or folders each piece of work owns. |
+| `combine.scopes_overlap` | Two tasks in the lead's task list share a path, or one task's path is inside another's, so their changes could not be kept apart. Handled like `combine.paths_invalid`. | Ask in the task for pieces of work that each own separate files or folders. |
+| `combine.base_unsupported` | The workspace could not be captured as the base the workers start from; the message carries the reason. | Fix what the message names (`git status` shows the workspace), then resume. |
+| `combine.base_changed` | The workspace's index or `HEAD` changed while Garuda captured it. | Resume when nothing else edits the workspace. |
+| `combine.worker_setup_failed` | Garuda could not create a worker's copy of the workspace, for example because the disk is full. | Fix the reason in the message, then resume. |
+| `combine.foreign_result` | Integrity guard: a worker's result, or the proved combination, was captured against another base than this step's. | Resume the flow; if it repeats, collect `garuda runtime support --session FLOW` and report it. |
+| `combine.conflict` | One task's changes do not combine with the tasks before it, or its patch changed other paths than the task owns. The message names the task. | `garuda flow resume FLOW`; if it repeats, split the work so tasks do not touch the same lines. |
+| `combine.apply_failed` | The combined patch did not apply to your workspace. | Check that nothing else changed the workspace, then resume. |
+| `combine.destination_unreadable` | Applying the combined patch failed and Garuda confirmed the workspace still equals its base. | Fix the reason in the message (permissions, disk space), then resume. |
+| `copy.too_large` | A worker's copy is over the size Garuda captures: too many files, one file too large, or too many bytes in total. The message says which. | Keep build output and downloads out of the workers' copies (for example with `.gitignore`), then resume. |
+| `delegate.capacity_unavailable` | A delegate worker never got a free slot of its harness before the wait for capacity ended ("no harness capacity became free"). Its round counts it as failed. | Wait for other runs of that harness to finish, or raise `harnesses.<id>.max_parallel`; then resume. |
 
 ### Reviews
 
@@ -1146,7 +1307,7 @@ A step stop ends the run with `[garuda] flow stopped: ...`, exit 3 (143 after SI
 |---|---|---|
 | `flow.review_invalid` | The reviewer's review block did not parse (it must be `verdict:` and `findings:` lines). | A checked flow: `garuda flow resume FLOW` runs the reviewer again on the same candidate. Otherwise start a new flow. |
 | `flow.review_changes_requested` | The reviewer still asked for changes after `review.max_rounds`. | Not resumable. Read the findings in `garuda flow show FLOW`, then start a new flow or raise `review.max_rounds`. |
-| `flow.review_not_independent` | The reviewer would run as the same harness and model as the reviewed role (for a delegate step with `mode: edit`, its lead or its worker), one of its fallbacks, or a role it may consult. | Give the reviewer a different model, or remove it from the reviewed role's `consult:` list. |
+| `flow.review_not_independent` | The reviewer would run as the same harness and model as the reviewed role (for a delegate step with `mode: edit`, its lead or its worker; for an `orchestrate` step, its lead or any agent), one of its fallbacks, or a role it may consult. | Give the reviewer a different model, or remove it from the reviewed role's `consult:` list. |
 | `flow.review_candidate_unknown` | The reviewed step's workspace version cannot tell candidates apart, usually because the workspace is not a Git work tree. | Run the flow in a Git repository, or set `independent: false` on the review. |
 | `flow.review_unresolved` | On resume, a reviewed step had finished but its reviewer never approved it. | Start a new flow. |
 | `flow.review_stale_candidate` | The workspace changed after the reviewed step finished, or while the reviewer ran, so the review does not describe the current candidate. Never counted as an approval. | Do not edit the workspace during a review. Start a new flow. |
@@ -1174,7 +1335,7 @@ A [sign-off step](../workflows/defining-flows.md#sign-off-steps) runs no agent: 
 
 ### Flow resume and recovery
 
-`garuda flow resume FLOW` never replays a step that has a receipt. A flow run without `--check` resumes after any settled stop, including a `flow.interrupted` stop recorded when Ctrl-C or SIGTERM interrupted a step whose processes were proved gone, and runs the first step that has no finished receipt, with the current `garuda.yaml`. It refuses a flow whose own process still runs (`flow.resume_in_progress`, nothing is written), a step that was launched and never settled or was interrupted without that proof (`flow.quarantined`) and a reviewed step without an approval (`flow.review_unresolved`). A checked flow resumes only from these stops before its checks began: `flow.step_failed`, `flow.output_missing`, `flow.artifact_malformed`, `flow.artifact_too_large`, `flow.review_invalid`, `flow.interrupted`, `flow.step_deadline`, `flow.step_silent`, `flow.step_no_progress`, `flow.step_max_turns`, `flow.step_refused`, `flow.step_cut_off`, `flow.step_repeated_failure`, `flow.quota_wait`, `flow.infra_wait`, `workspace.readonly_unenforced`, and a role refusal such as `role.start_failed`. It also continues a crashed attempt it can prove closed, and runs an interrupted check phase again. Every other checked stop refuses with `flow.stop_not_resumable`. Quarantined flows (`flow.cleanup_unproved`, `flow.evidence_incomplete`, `flow.evidence_unavailable`, `flow.step_backstop`) are never resumed. A dashboard-started flow resumes only from the dashboard.
+`garuda flow resume FLOW` never replays a step that has a receipt. A flow run without `--check` resumes after any settled stop, including a `flow.interrupted` stop recorded when Ctrl-C or SIGTERM interrupted a step whose processes were proved gone, and runs the first step that has no finished receipt, with the current `garuda.yaml`. It refuses a flow whose own process still runs (`flow.resume_in_progress`, nothing is written), a step that was launched and never settled or was interrupted without that proof (`flow.quarantined`) and a reviewed step without an approval (`flow.review_unresolved`). A checked flow resumes only from these stops before its checks began: `flow.step_failed`, `flow.output_missing`, `flow.artifact_malformed`, `flow.artifact_too_large`, `flow.review_invalid`, `flow.interrupted`, `flow.step_deadline`, `flow.step_silent`, `flow.step_no_progress`, `flow.step_max_turns`, `flow.step_refused`, `flow.step_cut_off`, `flow.step_repeated_failure`, `flow.quota_wait`, `flow.infra_wait`, `workspace.readonly_unenforced`, `flow.source_folder_untrusted`, and a role refusal such as `role.start_failed`. It also continues a crashed attempt it can prove closed, and runs an interrupted check phase again. Every other checked stop refuses with `flow.stop_not_resumable`. Quarantined flows (`flow.cleanup_unproved`, `flow.evidence_incomplete`, `flow.evidence_unavailable`, `flow.step_backstop`) are never resumed. A dashboard-started flow resumes only from the dashboard.
 
 | Code | Meaning | What to do |
 |---|---|---|
@@ -1287,6 +1448,41 @@ These come from the dashboard's owned flow gateway (start, preview or Resume but
 | `integration.permission_denied` | Editing-worker integration (SDK): the parent's permissions refused a changed path or an integration check, or no permission engine was given. | Allow those paths and checks in the parent's profile, or leave the candidate unintegrated. |
 | `integration.failed` | Editing-worker integration (SDK) ended with an error that carries no code of its own; the receipt keeps the message. | Read the message in the worker receipt; retry once the cause is fixed. |
 
+### Publish and follow
+
+`garuda flow publish` and `garuda flow follow` print `Error: CODE: message` and
+exit 2; nothing is pushed on a `publish.*` refusal. A `follow.*` stop is
+recorded, and running `garuda flow follow FLOW` again continues. See
+[Publish a flow and follow its pull request](../workflows/publish-and-follow.md).
+
+| Code | Meaning | What to do |
+|---|---|---|
+| `publish.disabled` | Publishing is off. | Set `publish: {enabled: true}` in your global `settings.yaml`; a project file cannot turn it on. |
+| `publish.invalid_setting` | The `publish` or `follow` entry in the global `settings.yaml` is invalid or the file is unreadable. It is never read as on. | Fix the entry as [publish and follow](configuration.md#publish-and-follow-in-settingsyaml) describes. |
+| `publish.confirmation_required` | `garuda flow publish` ran without a terminal and without `--yes`, so it could not ask. | Review the printed plan, then pass `--yes`. |
+| `publish.not_worktree` | The flow did not run in its own worktree, recorded no starting commit, or its worktree is gone or was replaced. | Run the flow with `--isolation worktree` to publish it. |
+| `publish.not_approved` | The session is not a flow, the flow is not `completed`, or it has no review approval. Only a reviewed and approved candidate is published. | Finish the flow (`garuda flow resume FLOW`) with a flow that has a review step. |
+| `publish.unverified` | A checked flow's checks have not passed. | Complete its checks with `garuda flow resume FLOW`, then publish. |
+| `publish.candidate_changed` | The worktree is not the tree the review approved: it changed after the approval, while it was read, or after the plan was shown. | Do not edit the flow's worktree after the approval; run a new flow for further changes. |
+| `publish.no_change` | The approved tree equals the commit the flow started from. | Nothing to publish. |
+| `publish.no_remote` | The repository has no remote of the configured name. | Add the remote, or set `publish.remote`. |
+| `publish.no_base` | The checkout is on no branch, so there is no default base for the pull request. | Pass `--base BRANCH`. |
+| `publish.no_identity` | Git could not create the commit because no author identity is configured. | Set `git config user.name` and `git config user.email`. |
+| `publish.git_failed` | A Git command the publish needs failed; the message carries its error text. | Fix the cause in the message, then run the command again. |
+| `publish.gh_missing` | The GitHub CLI `gh` is not on `PATH`. | Install it and run `gh auth login`. |
+| `publish.gh_failed` | A `gh` command timed out, exited non-zero or did not answer as expected. If the branch was already pushed, the message says so. | Run `garuda flow publish FLOW` again: it finishes the same publish with the same commit. |
+| `publish.already_published` | The flow is already published. | Follow its pull request with `garuda flow follow FLOW`. |
+| `publish.not_origin` | The session is a follow round, not the flow that was published. | Use `garuda flow follow`, which publishes its rounds. |
+| `publish.busy` | Another publish or follow of the same flow is running. | Wait for it to finish. |
+| `publish.record_invalid` | A publish record in the flow's session folder is unreadable or malformed. | Do not edit Garuda's session files; collect `garuda runtime support --session FLOW` and report it. |
+| `follow.not_published` | The flow has no pull request yet. | Run `garuda flow publish FLOW` first (again, if it stopped after the push). |
+| `follow.max_rounds` | The rounds for this pull request reached `follow.max_rounds`. | Raise `follow.max_rounds` (at most 10), then follow again. |
+| `follow.no_change` | A round finished without changing anything, so there is nothing to push. | Read the round with `garuda flow show`; follow again when there is new feedback. |
+| `follow.round_stopped` | A round did not start, or ended without a publishable approval. The message names the round's flow and its code. | Resume that round with `garuda flow resume FLOW`, then follow again. |
+| `follow.head_changed` | The pull request's head is not the commit Garuda pushed. Garuda pushes only on top of its own commit. | Remove the extra commits from the branch, or continue by hand. |
+| `follow.workspace_changed` | The flow's worktree is no longer the published tree. A round starts only from what was published. | Restore the worktree with the `git restore` command the message prints. |
+| `follow.checks_unavailable` | A checked flow's original checks cannot be read, and a round never runs without them. | Start a new checked flow for the change. |
+
 ### Runs, workspaces and forks
 
 | Code | Meaning | What to do |
@@ -1296,7 +1492,7 @@ These come from the dashboard's owned flow gateway (start, preview or Resume but
 | `run.silence_exceeded` | Session error code of a flow step whose harness was silent past `limits.silence_min`; the flow itself stops with `flow.step_silent`. | Raise the step's silence limit, then `garuda flow resume FLOW`. |
 | `run.repeated_failure` | Session error code of a run whose harness repeated one failing tool call until the opt-in repeat watch ended the turn (`stop_reason: repeated_failure`). | See `acp.repeated_failure`. |
 | `run.owner_lost` | Recorded by `garuda runtime recover`: the run's process exited without settling, and recovery proved it gone and recorded the session interrupted. | Inspect the workspace and run the task again (or continue it with `garuda run --resume S -t "..."`). |
-| `run.options_unsupported` | `garuda run --mode eval` or `--mode rigorous` on an ACP runtime (a role on an external harness, `--runtime`, or routing): their completion gates exist only in the native loop, so the run is refused before any session exists, foreground and `--bg` (the SDK refuses the same with `sdk.options_unsupported`). A background worker whose classifier picks an ACP runtime settles `refused` with this code. | Use `--runtime native` or a native role for eval gates, or `--mode interactive` (or `readonly`) on the harness. |
+| `run.options_unsupported` | `garuda run --mode eval` or `--mode rigorous` on an ACP runtime (a role on an external harness, `--runtime`, or routing): their completion gates exist only in the native harness, so the run is refused before any session exists, foreground and `--bg` (the SDK refuses the same with `sdk.options_unsupported`). A background worker whose classifier picks an ACP runtime settles `refused` with this code. | Use `--runtime native` or a native role for eval gates, or `--mode interactive` (or `readonly`) on the harness. |
 | `run.acp_limit_unenforceable` | A background run's worker refused because the runtime chosen at run time (by the classifier) is ACP, which cannot enforce `--max-turns`, an invalid `--deadline-sec` or the spend caps. `sessions show` reads `refused`. | Drop those limits, or name a native runtime with `--runtime`. |
 | `workspace.missing` | The workspace path does not exist. Over JSON-RPC (error -32602) it also means `params.workspace` is missing. | Pass an existing directory with `--workspace`. |
 | `workspace.not_directory` | The workspace path exists but is not a directory. | Pass a directory with `--workspace`. |
@@ -1369,7 +1565,7 @@ These come only from a write-mode dashboard (`garuda web` without `--read-only`)
 | `starter.approval_unavailable` | The dashboard has no approval broker, so it cannot own a start. A write-mode dashboard always attaches one, so this is an internal guard. | Restart the dashboard in write mode (without `--read-only`). |
 | `starter.fallback_unprepared` | A role's `fallback` chain did not resolve to one candidate per entry, so the preview cannot freeze it. | Preview again. If it persists, check the role's `fallback` list in `garuda config show`. |
 | `starter.isolation_unsupported` | The flow sets an `isolation` other than `shared`. A dashboard start runs only in the shared checkout, so the flow is copy-only. | Run `garuda flow run FLOW` in a terminal, or remove the flow's `isolation`. |
-| `starter.parallel_ownership_unavailable` | The flow has a parallel group, which a dashboard start never runs, so the flow is copy-only. | Run `garuda flow run FLOW` in a terminal, or make the step sequential. |
+| `starter.parallel_ownership_unavailable` | The flow has a parallel group and `approvals.owned_shapes` is off, so the flow is copy-only. | Set `approvals.owned_shapes: true` in your user `garuda.yaml`, run `garuda flow run FLOW` in a terminal, or make the step sequential. |
 | `starter.launch_kind_mismatch` | The preview's launch kind (flow or run) disagrees with what the start resolved. Internal consistency guard. | Preview the starter again. |
 | `starter.role_unprepared` | A run starter's target role was not resolved in the preview. Internal consistency guard. | Preview the starter again. |
 | `starter.record_invalid` | The start record kept by a dashboard-started flow is incomplete. A resume reports it as `flow.resume_record_mismatch`, so it is not shown on its own. | Start a new run of the flow. |
@@ -1524,8 +1720,46 @@ those gaps with a transcript, current configuration, or a provider probe.
 
 ## Next steps
 
-- [Cheat sheet](cheat-sheet.md): everyday commands, ready to copy.
-- [Sessions](../harness/sessions.md): how runs are recorded and resumed.
-- [Recovery](../workflows/recovery.md): how a stopped flow is resumed or recovered.
-- [Workspaces and sandboxes](../harness/workspaces.md): what each workspace kind and permission mode guarantees.
-- [CLI reference](cli.md): every command and flag.
+<div class="grid cards" markdown>
+
+-   :material-format-list-checks: **Cheat sheet**
+
+    ---
+
+    Everyday commands, ready to copy.
+
+    [:octicons-arrow-right-24: Open the cheat sheet](cheat-sheet.md)
+
+-   :material-restore: **Recovery**
+
+    ---
+
+    How a stopped flow is resumed or recovered.
+
+    [:octicons-arrow-right-24: Resume a flow](../workflows/recovery.md)
+
+-   :material-history: **Sessions**
+
+    ---
+
+    How runs are recorded and resumed.
+
+    [:octicons-arrow-right-24: Read about sessions](../harness/sessions.md)
+
+-   :material-shield-lock: **Workspaces and sandboxes**
+
+    ---
+
+    What each workspace kind and permission mode guarantees.
+
+    [:octicons-arrow-right-24: Compare workspaces](../harness/workspaces.md)
+
+-   :material-console: **CLI reference**
+
+    ---
+
+    Every command and flag.
+
+    [:octicons-arrow-right-24: Look up a command](cli.md)
+
+</div>

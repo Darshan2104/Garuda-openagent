@@ -52,6 +52,11 @@ CLI request:
   it off, never on; while it is off a checked or dashboard-started flow with a
   ``delegate`` step is refused before anything starts
   (``flow.delegate_verification_unavailable``);
+- ``approvals.owned_shapes`` (#1207) is off unless set and a project may turn it
+  off, never on; while it is off a checked or dashboard-started flow with step
+  ``retries`` (``flow.retries_unsupported``), a parallel group
+  (``flow.parallel_verification_unavailable``) or ``on_result`` routes
+  (``flow.branching_unsupported``) is refused;
 - ``approvals.confined_copies`` (#1183) is off unless set and a project may turn
   it off, never on; while it is on each session of an owned ``delegate`` step
   with ``mode: edit`` can write only its own copy, and a host that cannot confine
@@ -116,7 +121,7 @@ DEFAULT_PARK_TIMEOUT_SEC = 300
 FLOW_ISOLATION = ("shared", "worktree")
 ARTIFACTS = ("plan", "patch", "review", "findings", "notes", "summary")
 #: A step's kind: exactly one of these keys.
-STEP_KINDS = ("role", "parallel", "delegate", "signoff", "check")
+STEP_KINDS = ("role", "parallel", "delegate", "signoff", "check", "orchestrate")
 #: A ``check`` step's ``timeout_min`` (#1138): bounds and the default when unset.
 CHECK_STEP_TIMEOUT_MIN = (1, 120)
 CHECK_STEP_DEFAULT_TIMEOUT_MIN = 15
@@ -140,6 +145,16 @@ DELEGATE_MODES = ("edit",)
 EDIT_MAX_WORKERS = (1, 8)
 EDIT_DEFAULT_WORKERS = 3
 EDIT_OUTPUTS = ("notes", "patch")
+#: An ``orchestrate`` step (#1234): lead turns (rounds), tasks per round (at most this
+#: many run at once), their defaults, the agents a step may name, and the step's
+#: outputs. Every lead turn (``max_rounds + 1``, the last a final summary) may take
+#: one retry session, so ``2 * (max_rounds + 1) + max_parallel * max_rounds`` is at
+#: most :data:`DELEGATE_MAX_SESSIONS`.
+ORCHESTRATE_MAX_ROUNDS = (1, 5)
+ORCHESTRATE_MAX_PARALLEL = (1, 6)
+ORCHESTRATE_DEFAULTS = {"max_rounds": 3, "max_parallel": 3}
+ORCHESTRATE_MAX_AGENTS = 16
+ORCHESTRATE_OUTPUTS = ("summary",)
 #: Keys that belong to ``settings.yaml``; in a ``garuda.yaml`` they conflict.
 LEGACY_KEYS = ("runtimes", "disabled_runtimes", "runtime_refs", "routing", "models",
                "model_bindings", "model_bindings_default", "model_binding", "collection",
@@ -392,9 +407,9 @@ def _step(value, path) -> dict:
     if isinstance(value, dict) and "flow" in value:
         _fail(f"{path}.flow", "a step cannot be a flow (nested flows are not supported)")
     data = _mapping(value, path, ("id", "role", "parallel", "delegate", "signoff", "check",
-                                  "write_policy", "inputs", "outputs", "retries", "review",
-                                  "limits", "long_run", "prompt", "on_result", "max_hops",
-                                  "requirements_gate", "repeat_watch"))
+                                  "orchestrate", "write_policy", "inputs", "outputs", "retries",
+                                  "review", "limits", "long_run", "prompt", "on_result",
+                                  "max_hops", "requirements_gate", "repeat_watch"))
     out: dict[str, Any] = {}
     if "id" in data:
         out["id"] = _name(data["id"], f"{path}.id")
@@ -402,7 +417,9 @@ def _step(value, path) -> dict:
         _fail(f"{path}.requirements_gate", "only a parallel group takes requirements_gate: it "
               "gates on the requirement ledgers the group's members write (#1174)")
     if sum(key in data for key in STEP_KINDS) != 1:
-        _fail(path, "a step has exactly one of role, parallel, delegate, signoff or check"
+        _fail(path, "a step has exactly one of role, parallel, delegate, signoff, check or "
+              "orchestrate" if "orchestrate" in data else
+              "a step has exactly one of role, parallel, delegate, signoff or check"
               if "check" in data else
               "a step has exactly one of role, parallel, delegate or signoff"
               if "signoff" in data else
@@ -410,6 +427,8 @@ def _step(value, path) -> dict:
               else "a step has exactly one of role, parallel or delegate")
     if "delegate" in data:
         return _delegate_step(data, out, path)
+    if "orchestrate" in data:
+        return _orchestrate_step(data, out, path)
     if "signoff" in data:
         return _signoff_step(data, out, path)
     if "check" in data:
@@ -490,7 +509,8 @@ def _step(value, path) -> dict:
 
 
 def _review(value, path: str) -> dict:
-    """A step's ``review`` mapping (a role step's, or an editing delegate step's)."""
+    """A step's ``review`` mapping (a role step's, an editing delegate step's or an
+    orchestrate step's)."""
     review = _mapping(value, path,
                       ("by", "max_rounds", "independent", "gate", "verify_reported_model"))
     out = {"by": _name(review.get("by"), f"{path}.by")}
@@ -614,6 +634,103 @@ def is_edit_delegate(step: dict) -> bool:
     return isinstance(step.get("delegate"), dict) and step["delegate"].get("mode") == "edit"
 
 
+#: Step keys an ``orchestrate`` step refuses, with why.
+_ORCHESTRATE_REFUSED = {
+    "write_policy": "its lead and agents run with their own roles' permissions",
+    "retries": "a failed orchestrate step is never retried automatically yet",
+    "long_run": "its sessions are bounded by max_rounds and max_parallel",
+    "on_result": "an orchestrate step cannot route on its result yet",
+    "max_hops": "an orchestrate step cannot route on its result yet",
+    "repeat_watch": "only a role step's harness turn is watched",
+}
+
+
+def _orchestrate_step(data: dict, out: dict, path: str) -> dict:
+    """An ``orchestrate`` step (#1234): a lead role splits the task across named agents.
+
+    ``orchestrate`` is ``{lead, agents, max_rounds, max_parallel}``. ``agents`` maps
+    an agent's name to its prompt (the name is then its role) or to ``{role,
+    prompt, web}`` (``role`` defaults to the name, ``web`` to false), so two agents
+    may share a role with different prompts. The lead's role may also back an
+    agent: each is its own session. The normalized step always carries both
+    counts and every agent as ``{role, prompt, web}``. Prompts follow the rules of
+    a step's ``prompt`` (:func:`step_prompt`, at most :data:`STEP_PROMPT_MAX`
+    characters). The possible sessions (every lead turn with its retry, and
+    ``max_parallel`` tasks per round) are at most :data:`DELEGATE_MAX_SESSIONS`.
+
+    ``outputs`` is ``[summary]`` (the default); ``inputs``, ``prompt``, ``limits``
+    and ``review`` (#1240; each review round runs the step again on top of the
+    applied work) are allowed; every other step key is refused. Whether the roles
+    exist and can run here is checked with the whole configuration
+    (:func:`_check_resolved`), and the user-level switch ``flows.orchestrate`` too.
+    """
+    for key, why in _ORCHESTRATE_REFUSED.items():
+        if key in data:
+            _fail(f"{path}.{key}", f"an orchestrate step cannot set {key}: {why}")
+    at = f"{path}.orchestrate"
+    spec = _mapping(data["orchestrate"], at, ("lead", "agents", "max_rounds", "max_parallel"))
+    for key in ("lead", "agents"):
+        if key not in spec:
+            _fail(f"{at}.{key}", "is required" + (" (a role name)" if key == "lead" else
+                                                  " (a mapping of agent name to its prompt)"))
+    agents = spec["agents"]
+    if not isinstance(agents, dict) or not agents:
+        _fail(f"{at}.agents", "must be a non-empty mapping of agent name to its prompt or to "
+              "{role, prompt, web}")
+    if len(agents) > ORCHESTRATE_MAX_AGENTS:
+        _fail(f"{at}.agents", f"at most {ORCHESTRATE_MAX_AGENTS} agents")
+    settings: dict[str, Any] = {
+        "lead": _name(spec["lead"], f"{at}.lead"),
+        "agents": {},
+        "max_rounds": _int(spec.get("max_rounds", ORCHESTRATE_DEFAULTS["max_rounds"]),
+                           f"{at}.max_rounds", *ORCHESTRATE_MAX_ROUNDS),
+        "max_parallel": _int(spec.get("max_parallel", ORCHESTRATE_DEFAULTS["max_parallel"]),
+                             f"{at}.max_parallel", *ORCHESTRATE_MAX_PARALLEL)}
+    for name, value in agents.items():
+        where = f"{at}.agents.{name}"
+        name = _name(name, f"{at}.agents")
+        if isinstance(value, str):
+            settings["agents"][name] = {"role": name, "prompt": step_prompt(value, where),
+                                        "web": False}
+            continue
+        agent = _mapping(value, where, ("role", "prompt", "web"))
+        if "prompt" not in agent:
+            _fail(f"{where}.prompt", "is required (what this agent does)")
+        web = agent.get("web", False)
+        if not isinstance(web, bool):
+            _fail(f"{where}.web", "must be true or false")
+        settings["agents"][name] = {
+            "role": _name(agent["role"], f"{where}.role") if "role" in agent else name,
+            "prompt": step_prompt(agent["prompt"], f"{where}.prompt"), "web": web}
+    rounds, tasks = settings["max_rounds"], settings["max_parallel"]
+    sessions = 2 * (rounds + 1) + tasks * rounds
+    if sessions > DELEGATE_MAX_SESSIONS:
+        _fail(at, f"at most {DELEGATE_MAX_SESSIONS} sessions: 2 x (max_rounds + 1) lead turns "
+              f"with their retries plus max_parallel x max_rounds tasks is {sessions} here "
+              f"(max_rounds {rounds}, max_parallel {tasks}); lower one of them")
+    out["orchestrate"] = settings
+    if "inputs" in data:
+        out["inputs"] = _inputs(data["inputs"], f"{path}.inputs")
+    outputs = (_artifacts(data["outputs"], f"{path}.outputs") if "outputs" in data
+               else list(ORCHESTRATE_OUTPUTS))
+    if outputs != list(ORCHESTRATE_OUTPUTS):
+        _fail(f"{path}.outputs", "an orchestrate step outputs summary (the lead's final answer); "
+              "its file changes land in the workspace")
+    out["outputs"] = outputs
+    if "limits" in data:
+        out["limits"] = _limits(data["limits"], f"{path}.limits")
+    if "prompt" in data:
+        out["prompt"] = step_prompt(data["prompt"], f"{path}.prompt")
+    if "review" in data:
+        out["review"] = _review(data["review"], f"{path}.review")
+    return out
+
+
+def is_orchestrate(step: dict) -> bool:
+    """Whether ``step`` is an ``orchestrate`` step (#1234)."""
+    return isinstance(step.get("orchestrate"), dict)
+
+
 def _signoff_step(data: dict, out: dict, path: str) -> dict:
     """A ``signoff`` step (#1053): the flow waits for a person to approve an artifact.
 
@@ -720,15 +837,23 @@ def signoff_producer(steps: list[dict], step: dict) -> dict:
 
 def step_roles(step: dict) -> list[str]:
     """Every role a step names: its role, its parallel members, a delegate step's
-    lead, worker and citer, and its reviewer; in that order, without repeats."""
+    lead, worker and citer, an orchestrate step's lead and agent roles, and its reviewer;
+    in that order, without repeats."""
     names = [step.get("role"), *step.get("parallel", []),
              *((step.get("delegate") or {}).get(key) for key in ("lead", "worker", "citer")),
+             *(_orchestrate_roles(step) if "orchestrate" in step else ()),
              (step.get("review") or {}).get("by")]
     out: list[str] = []
     for name in names:
         if name and name not in out:
             out.append(name)
     return out
+
+
+def _orchestrate_roles(step: dict) -> list[str]:
+    from garuda.flows.orchestrate import step_roles as roles
+
+    return roles(step)
 
 
 def step_prompt(value, path) -> str:
@@ -808,6 +933,8 @@ def auto_step_id(step: dict, index: int) -> str:
     suffix = f"-{index + 1}"
     if "delegate" in step:
         return "delegate" + suffix
+    if "orchestrate" in step:
+        return "orchestrate" + suffix
     if "signoff" in step:
         return "signoff" + suffix
     if "check" in step:
@@ -900,6 +1027,13 @@ def validate_flow_reviews(steps: list[dict], *, path: str) -> None:
             if review["by"] == (step.get("delegate") or {}).get(key):
                 _fail(f"{path}[{i}].review.by", f"a step cannot review itself: {review['by']} "
                       f"is its {key}")
+        if is_orchestrate(step):
+            from garuda.flows.orchestrate import parts
+
+            for part, role in parts(step):
+                if review["by"] == role:
+                    _fail(f"{path}[{i}].review.by", f"a step cannot review itself: {role} is "
+                          f"the role of its {part}")
         terminal = steps[-1]
         if i == len(steps) - 1 or terminal.get("role") != review["by"]:
             _fail(f"{path}[{i}].review.by",
@@ -1097,7 +1231,7 @@ def parse(data: Any, *, source: str = "") -> dict:
     if "approvals" in data:
         approvals = _mapping(data["approvals"], "approvals",
                              ("park_timeout_sec", "signoff_steps", "parallel_edits",
-                              "owned_delegate", "confined_copies"))
+                              "owned_delegate", "confined_copies", "owned_shapes"))
         out["approvals"] = {}
         if "park_timeout_sec" in approvals:
             out["approvals"]["park_timeout_sec"] = _int(
@@ -1123,6 +1257,11 @@ def parse(data: Any, *, source: str = "") -> dict:
             if not isinstance(approvals["confined_copies"], bool):
                 _fail("approvals.confined_copies", "must be true or false")
             out["approvals"]["confined_copies"] = approvals["confined_copies"]
+        if "owned_shapes" in approvals:
+            # Off by default (#1207); only when written, as signoff_steps.
+            if not isinstance(approvals["owned_shapes"], bool):
+                _fail("approvals.owned_shapes", "must be true or false")
+            out["approvals"]["owned_shapes"] = approvals["owned_shapes"]
     _check_references(out)
     return out
 
@@ -1453,6 +1592,16 @@ def resolve(
         approvals["owned_delegate"] = value
         prov["approvals.owned_delegate"] = source
     for source, doc in layers:
+        value = doc.get("approvals", {}).get("owned_shapes")
+        if value is None:
+            continue
+        if source == PROJECT and value and not approvals.get("owned_shapes"):
+            # A project may turn owned flow shapes off, never on (#1207).
+            _fail("approvals.owned_shapes", "a project may turn owned flow shapes off, "
+                  "never on; set it in your user garuda.yaml", code="config.project_widening")
+        approvals["owned_shapes"] = value
+        prov["approvals.owned_shapes"] = source
+    for source, doc in layers:
         value = doc.get("approvals", {}).get("confined_copies")
         if value is None:
             continue
@@ -1555,6 +1704,29 @@ def _check_resolved(config: dict, prov: dict[str, str], files: dict[str, str]) -
             for ref in step_roles(step):
                 if ref not in roles:
                     fail(f"flows.{name}.steps[{i}]", f"flows.{name}", f"names no role {ref!r}")
+            if "orchestrate" in step:
+                _check_orchestrate(step, roles, f"flows.{name}.steps[{i}].orchestrate",
+                                   lambda path, message, code="config.invalid", name=name:
+                                   fail(path, f"flows.{name}", message, code=code))
+
+
+def _check_orchestrate(step: dict, roles: dict, at: str, fail) -> None:
+    """An orchestrate step's switch and roles, with the whole configuration (#1234).
+
+    The user-level ``flows: {orchestrate: true}`` in ``settings.yaml`` must be on
+    (``config.orchestrate_disabled``); every role exists (checked above) and no
+    native-loop or read-only agent has ``web: true``, as far as the configuration says.
+    """
+    from garuda.flows import orchestrate
+
+    if not orchestrate.enabled():
+        fail(at, orchestrate.DISABLED_MESSAGE, code=orchestrate.CONFIG_DISABLED)
+    for part, role in orchestrate.parts(step):
+        why = orchestrate.configured_role_problem(roles[role],
+                                                  web=orchestrate.part_web(step, part))
+        if why:
+            fail(f"{at}.lead" if part == "lead" else f"{at}.agents.{part.split(' ', 1)[1]}",
+                 f"the {part} role {role} {why}")
 
 
 def signoff_steps_enabled(config: dict | None) -> bool:
@@ -1577,6 +1749,19 @@ def owned_delegate_enabled(config: dict | None) -> bool:
     :mod:`garuda.flows.delegate_edit`).
     """
     return ((config or {}).get("approvals") or {}).get("owned_delegate") is True
+
+
+def owned_shapes_enabled(config: dict | None) -> bool:
+    """``approvals.owned_shapes`` of a resolved configuration: off unless set true (#1207).
+
+    On, a checked CLI flow (``garuda flow run --check``) and a dashboard flow start
+    run step ``retries`` (each attempt its own owned worker, proved closed before
+    the next starts), parallel groups (each member its own read-only owned worker)
+    and ``on_result`` routes in a flow without a check step (each visit an owned
+    attempt). A resume reads the value the flow recorded when it started, never
+    this setting.
+    """
+    return ((config or {}).get("approvals") or {}).get("owned_shapes") is True
 
 
 def confined_copies_enabled(config: dict | None) -> bool:

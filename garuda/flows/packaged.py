@@ -1,6 +1,6 @@
-"""Packaged flows (plan task C.6b, #158; #1135; #1142; #1136).
+"""Packaged flows (plan task C.6b, #158; #1135; #1142; #1136; #1241).
 
-Ten flows ship with Garuda and run by name. Outside the ``delegate`` steps of
+Eleven flows ship with Garuda and run by name. Outside the ``delegate`` steps of
 ``research`` and ``split-build-review``, their scout, planner, reviewer and lead
 steps are ``no-edits`` and require Docker confinement when run by an external
 harness, as do the external members of a parallel group, which must be
@@ -38,7 +38,12 @@ harness, as do the external members of a parallel group, which must be
   worker (``flow.review_not_independent``). Its packet covers every round's
   changes. One fix round, not two as in ``pair``: a round reruns the lead and
   every worker, up to ``max_workers + 4`` sessions, so the step runs at most
-  14 sessions and the reviewer 2.
+  14 sessions and the reviewer 2;
+- ``orchestrate`` — one ``orchestrate`` step (:mod:`garuda.flows.orchestrate`): a
+  ``lead`` decides turn by turn which of three agents (``coder``, ``tester`` and
+  ``writer``, all on the ``coder`` role) does what, up to three rounds of three
+  tasks, and Garuda applies the accepted changes once; reviewed by reviewer (up
+  to two rounds, ``max_rounds: 1``), who must be independent of both roles.
 
 ``dual-review`` and ``team-build`` contain a parallel group, so they cannot run
 checked or from the dashboard. ``research`` and ``split-build-review`` contain a
@@ -62,7 +67,12 @@ handled the same way for ``approvals.parallel_edits``: ``config.parallel_edits_d
 checks configured flows only, ``garuda flow run split-build-review`` refuses before
 any session (``flow.parallel_edits_disabled``), ``garuda flow list`` says it
 needs the setting, and ``garuda init`` does not copy it (``--flows split-build-review``
-turns the setting on and does).
+turns the setting on and does). ``orchestrate`` needs ``flows: {orchestrate: true}``
+in the user-level ``settings.yaml``, not in ``garuda.yaml``: while it is off,
+``garuda flow run orchestrate`` refuses before any session
+(``flow.orchestrate_disabled``), ``garuda flow list`` says it needs the setting, and
+``garuda init --flows orchestrate`` proposes its roles, names the setting (init never
+writes ``settings.yaml``) and copies the flow only once it is on.
 
 A flow of the same name in your ``garuda.yaml`` replaces a packaged one.
 ``garuda flow list`` lists them all; ``garuda config show --flow NAME`` prints one
@@ -144,6 +154,20 @@ flows:
          delegate: {mode: edit, lead: lead, worker: coder, max_workers: 3},
          review: {by: reviewer, max_rounds: 1}}
       - {id: review, role: reviewer, write_policy: no-edits, inputs: [patch], outputs: [review]}
+  orchestrate:
+    description: A lead decides turn by turn which agent does what, Garuda applies the accepted changes once, and an independent reviewer reviews them (up to two rounds).
+    steps:
+      - id: solve
+        orchestrate:
+          lead: lead
+          agents:
+            coder: "Writes and changes code. Touch only the files you are given."
+            tester: {role: coder, prompt: "Writes tests and runs them. Report every failure with its output."}
+            writer: {role: coder, prompt: "Updates the README and the docs to match the change."}
+          max_rounds: 3
+          max_parallel: 3
+        review: {by: reviewer, max_rounds: 1}
+      - {id: review, role: reviewer, write_policy: no-edits, inputs: [summary], outputs: [review]}
 """
 
 FLOWS: dict[str, dict] = gy.load_text(TEXT)["flows"]
@@ -195,22 +219,33 @@ def listing(resolved) -> list[dict]:
     return rows
 
 
+def _orchestrate_on(_config) -> bool:
+    from garuda.flows import orchestrate
+
+    return orchestrate.enabled()
+
+
+#: Settings read from the user-level ``settings.yaml``, not from ``garuda.yaml``.
+SETTINGS_YAML = frozenset({"flows.orchestrate"})
 #: The settings a step can need beyond its roles, in the order ``garuda flow list``
 #: prints them: ``(setting, whether a step needs it, whether a configuration has it on)``.
-#: Each is off unless set true in the user ``garuda.yaml``.
+#: Each is off unless set true in the user ``garuda.yaml`` (:data:`SETTINGS_YAML`: in the
+#: user-level ``settings.yaml``).
 STEP_SETTINGS = (
     ("approvals.signoff_steps", lambda step: "signoff" in step, gy.signoff_steps_enabled),
     ("approvals.parallel_edits", gy.is_edit_delegate, gy.parallel_edits_enabled),
+    ("flows.orchestrate", gy.is_orchestrate, _orchestrate_on),
 )
 
 
 def needed_settings(flow: dict, resolved) -> dict[str, bool]:
-    """``{setting: on}`` for the settings ``flow`` needs beyond its roles (#1142, #1136).
+    """``{setting: on}`` for the settings ``flow`` needs beyond its roles (#1142, #1136, #1241).
 
     A ``signoff`` step runs only with ``approvals.signoff_steps: true`` and a
     ``delegate`` step with ``mode: edit`` only with ``approvals.parallel_edits:
     true``. While one is off, ``garuda flow run`` refuses the flow before any
-    session (``flow.signoff_disabled``, ``flow.parallel_edits_disabled``).
+    session (``flow.signoff_disabled``, ``flow.parallel_edits_disabled``). An
+    ``orchestrate`` step needs ``flows.orchestrate`` (``flow.orchestrate_disabled``).
     """
     config = resolved.config if resolved else None
     steps = flow.get("steps", [])

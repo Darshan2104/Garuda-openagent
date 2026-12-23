@@ -81,7 +81,20 @@ function flowDelegateText(step) {
     (citer || d.citer ? "; citer " + (citer ? flowMemberText(citer) : d.citer) : "");
 }
 
-var FLOW_STEP_KIND = { parallel: "parallel group", delegate: "delegate step", role: "role step" };
+/* What an orchestrate step is in one phrase: its lead, its named agents and its bounds. */
+function flowOrchestrateText(step) {
+  var o = step.orchestrate || {}, agents = o.agents || {};
+  var who = function (role) {
+    var member = (step.members || []).filter(function (m) { return m.role === role; })[0];
+    return member ? flowMemberText(member) : String(role || "unknown");
+  };
+  return "orchestrate: lead " + who(o.lead) + "; agents " + Object.keys(agents).map(function (name) {
+    return (name === agents[name].role ? "" : name + ": ") + who(agents[name].role) + (agents[name].web ? " (web)" : "");
+  }).join(", ") + (typeof o.max_rounds === "number" ? "; up to " + o.max_rounds + " round" + (o.max_rounds === 1 ? "" : "s") : "") +
+    (typeof o.max_parallel === "number" ? " of " + o.max_parallel + " task" + (o.max_parallel === 1 ? "" : "s") : "");
+}
+
+var FLOW_STEP_KIND = { parallel: "parallel group", delegate: "delegate step", orchestrate: "orchestrate step", role: "role step" };
 
 /* One line per step: role → harness/model, review loops, parallel groups and delegate steps visible. */
 function compactPipelineHtml(pipeline) {
@@ -90,7 +103,8 @@ function compactPipelineHtml(pipeline) {
   return '<ol class="flow-compact">' + steps.map(function (step) {
     var members = (step.members || []).map(flowMemberText);
     var line = step.kind === "parallel" ? "parallel: " + members.join(" & ") :
-      (step.kind === "delegate" ? flowDelegateText(step) : members.join(""));
+      (step.kind === "delegate" ? flowDelegateText(step) :
+        step.kind === "orchestrate" ? flowOrchestrateText(step) : members.join(""));
     var review = step.review ? '<span class="flow-compact-review">↻ reviewed by ' + esc(step.review.by) +
       ", up to " + esc(step.review.max_rounds + 1) + " round" + (step.review.max_rounds ? "s" : "") + "</span>" : "";
     return '<li data-step="' + esc(step.id) + '"><strong>' + esc(step.id) + "</strong> " + esc(line) + " " + review + "</li>";
@@ -274,6 +288,7 @@ function flowPipelineHtml(pipeline) {
             ? " · runs on the host, separated, not confined: each session edits its own copy, and Garuda combines the workers' proved work into the workspace once</dd>"
             : " · runs on the host under a guardrail, not confinement: the lead's" + (step.delegate && step.delegate.citer ? " and the citer's" : "") +
               " requests are denied, a worker's public web fetches are approved</dd>") : "") +
+        (step.kind === "orchestrate" ? "<dt>Orchestrate</dt><dd>" + esc(flowOrchestrateText(step)) + "</dd>" : "") +
         "<dt>Inputs</dt><dd>" + ((step.inputs || []).length ? step.inputs.map(function (i) { return esc(flowInputText(i)); }).join(", ") : "none") + "</dd>" +
         "<dt>Outputs</dt><dd>" + ((step.outputs || []).length ? step.outputs.map(esc).join(", ") : "none") + "</dd>" +
         (step.review ? "<dt>Review</dt><dd>by " + esc(step.review.by) + ", up to " + esc(step.review.max_rounds) + " more round" +

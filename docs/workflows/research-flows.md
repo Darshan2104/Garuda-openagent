@@ -1,5 +1,11 @@
 # Research flows
 
+Answer a question from the web with a lead agent, parallel workers and a citation pass.
+
+<p class="gd-facts" markdown>Before you start: Claude Code logged in, with web search
+and fetch · three roles: `lead`, `researcher` and `citer` · a research run
+costs many times a single run ([Cost](#cost))</p>
+
 A **research flow** answers a question from the web with several agents. A
 `delegate` step's **lead** reads the question, writes a short plan and gives
 each **worker** one task; the workers search and fetch public web pages at the
@@ -378,3 +384,33 @@ Also:
 - How it works: [How a flow runs, step by step](../how-it-works/flow-engine.md#5-delegate-steps).
 - [`flows`](../reference/configuration.md#flows) in the Configuration
   reference, and [Troubleshooting](../reference/troubleshooting.md#flow-step-stops).
+
+## Next steps
+
+<div class="grid cards" markdown>
+
+-   :material-view-grid-outline: **Research example**
+
+    ---
+
+    The three roles to copy, and the command to run.
+
+    [:octicons-arrow-right-24: Open the example](examples.md#research-flow)
+
+-   :material-file-tree: **Delegate steps**
+
+    ---
+
+    Use a delegate step in a flow of your own.
+
+    [:octicons-arrow-right-24: Read](defining-flows.md#delegate-steps)
+
+-   :material-play-circle-outline: **Run, watch and resume**
+
+    ---
+
+    Read each round's workers in `garuda flow show`.
+
+    [:octicons-arrow-right-24: Read](run-watch-resume.md#delegate-steps-in-flow-show)
+
+</div>

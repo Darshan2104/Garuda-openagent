@@ -22,6 +22,9 @@ import os
 from pathlib import Path
 
 DIRECTORY = "launches"
+#: The ``kind`` of an owned parallel group attempt's own record (#1207): it names
+#: the members, each of which writes its own record as ``<step>:<role>``.
+GROUP_KIND = "parallel_group"
 #: Bound on one record; it holds a few identities and ids.
 MAX_BYTES = 16 * 1024
 

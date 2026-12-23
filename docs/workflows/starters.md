@@ -1,6 +1,137 @@
 # Starters and ready-made workflows
 
-You do not have to write a flow to use one. Garuda ships ten **packaged
+Run a ready-made flow on your own roles, with no flow to write.
+
+<p class="gd-facts" markdown>Before you start: roles defined with `garuda init`
+([Roles](roles.md#set-up-roles-with-garuda-init)) · a Git checkout with at
+least one commit</p>
+
+## Pick a flow
+
+Each card names a packaged flow, when to use it, and the command that runs it.
+Select a card for the flow's diagram and the roles it needs.
+
+<div class="grid cards" markdown>
+
+-   :material-map-outline: **A plan, nothing changed**
+
+    ---
+
+    Use it to see how a change would be made before anyone edits.
+
+    `garuda flow run plan-only -t "Plan a retry limit for the client"`
+
+    [:octicons-arrow-right-24: plan-only](#plan-only)
+
+-   :material-map-check-outline: **A plan a second model checks**
+
+    ---
+
+    Use it when the plan matters enough for a review of its own.
+
+    `garuda flow run reviewed-plan -t "Plan the move to the new config format"`
+
+    [:octicons-arrow-right-24: reviewed-plan](#reviewed-plan)
+
+-   :material-eye-outline: **Two reviews of the workspace at once**
+
+    ---
+
+    Use it to have two models review the code as it is; a lead merges their findings.
+
+    `garuda flow run dual-review -t "Review the login code for security problems"`
+
+    [:octicons-arrow-right-24: dual-review](#dual-review)
+
+-   :material-magnify: **An answer from the web, with citations**
+
+    ---
+
+    Use it for a question that splits into parts to look up separately.
+
+    `garuda flow run research -t "Compare the three main Python packaging tools"`
+
+    [:octicons-arrow-right-24: research](#research)
+
+-   :material-account-multiple: **A small change, reviewed**
+
+    ---
+
+    Use it for a fix or a small feature that another model should check.
+
+    `garuda flow run pair -t "Fix the off-by-one error in pagination, with a test"`
+
+    [:octicons-arrow-right-24: pair](#pair)
+
+-   :material-rocket-launch: **Plan, build, review**
+
+    ---
+
+    Use it for a change that should be planned first, then reviewed.
+
+    `garuda flow run plan-build-review -t "Add a --version flag"`
+
+    [:octicons-arrow-right-24: plan-build-review](#plan-build-review)
+
+-   :material-binoculars: **Look first, then plan, build, review**
+
+    ---
+
+    Use it in a codebase the agents do not know: a read-only scout goes first.
+
+    `garuda flow run scout-plan-build-review -t "Add a /health endpoint"`
+
+    [:octicons-arrow-right-24: scout-plan-build-review](#scout-plan-build-review)
+
+-   :material-hand-back-right-outline: **Approve the plan yourself**
+
+    ---
+
+    Use it when no code should be written until you sign off on the plan.
+
+    `garuda flow run gated-build -t "Change the export file format"`
+
+    [:octicons-arrow-right-24: gated-build](#gated-build)
+
+-   :material-account-group: **More checking before the final review**
+
+    ---
+
+    Use it for a risky change: QA and a second reviewer check the build before the final review.
+
+    `garuda flow run team-build -t "Rewrite the retry logic, with tests"`
+
+    [:octicons-arrow-right-24: team-build](#team-build)
+
+-   :material-call-split: **Several coders at once**
+
+    ---
+
+    Use it for speed, when the work splits into parts that touch separate files.
+
+    `garuda flow run split-build-review -t "Add a --json flag to export, with tests and docs"`
+
+    [:octicons-arrow-right-24: split-build-review](#split-build-review)
+
+-   :material-account-network: **A lead that decides as it goes**
+
+    ---
+
+    Use it when you cannot plan the parts ahead: a lead hands out tasks, reads the results and calls agents back.
+
+    `garuda flow run orchestrate -t "Add rate limiting to the API, with tests and docs"`
+
+    [:octicons-arrow-right-24: orchestrate](#orchestrate)
+
+</div>
+
+`garuda flow list` shows which of these are ready on your roles and what each
+still needs. [Which flow should I pick?](#which-flow-should-i-pick) compares
+their set-up.
+
+## What ships with Garuda
+
+You do not have to write a flow to use one. Garuda ships eleven **packaged
 flows** that run on the roles you define, and five **starters**: guided
 journeys (plan a change, build and review, ask a specialist…) that take
 structured fields, show a preview with readiness and the equivalent command,
@@ -22,7 +153,7 @@ garuda starter run plan-change --goal "Add reconnect status" --source client.py
 
 ## Packaged flows
 
-Ten flows ship with Garuda. They run by name on the roles you define in
+Eleven flows ship with Garuda. They run by name on the roles you define in
 `garuda.yaml`. You do not copy them into your file to use them.
 
 ```bash
@@ -48,10 +179,12 @@ Running a flow whose roles are missing refuses and lists them.
 | To approve the plan yourself before any code is written | [`gated-build`](#gated-build) | Yes | `approvals.signoff_steps: true` |
 | More checking: QA and a second reviewer before the final review | [`team-build`](#team-build) | Yes | `qa` and `second-reviewer` roles |
 | Speed: several coders on parts that touch separate files | [`split-build-review`](#split-build-review) | Yes | `lead` role and `approvals.parallel_edits: true` |
+| A lead that decides who does what, turn by turn | [`orchestrate`](#orchestrate) | Yes | `lead` role and `flows.orchestrate: true` in `settings.yaml` |
 
 `garuda init` proposes the roles `scout`, `planner`, `coder` and `reviewer`.
 `garuda init --flows NAME[,NAME...]` (or `--flows all`) also proposes every
-other role the flows you name need, turns on their opt-in settings, and puts
+other role the flows you name need, turns on their opt-in settings in
+`garuda.yaml`, and puts
 each reviewer on another harness or model than the roles it reviews where what
 is installed allows it; see
 [Roles and opt-in settings for packaged flows](roles.md#roles-and-opt-in-settings-for-packaged-flows).
@@ -67,8 +200,8 @@ A test checks that every step and role in that file appears here.
 - The words on an arrow are the artifacts that step hands on (`plan`,
   `patch`, `review`, `findings`, `notes`, `summary`). "+ plan" means the step
   also gets an artifact from an earlier step.
-- A frame around several boxes is one step: a parallel group, or a delegate
-  step with its lead and workers.
+- A frame around several boxes is one step: a parallel group, or a delegate or
+  orchestrate step with its lead and workers or agents.
 - A six-sided box is a sign-off: the flow stops and waits for you.
 - An arrow back to an earlier step is a review loop. `max_rounds` is how many
   times that step may run again: `max_rounds: 2` allows three rounds in all.
@@ -441,6 +574,69 @@ and
 [Review rounds on a parallel editing step](defining-flows.md#review-rounds-on-a-parallel-editing-step)
 for the details.
 
+### `orchestrate`
+
+A `lead` decides turn by turn who does what. It gives tasks to three agents, a
+`coder`, a `tester` and a `writer`, reads what they return and gives more tasks
+until the work is done. Each task runs in its own copy of your workspace.
+Garuda then writes every accepted change into your workspace together, and
+`reviewer` reviews the result.
+
+```mermaid
+flowchart TD
+  task(["Your task"]) --> solve
+  subgraph solve ["solve · orchestrate step"]
+    direction TB
+    lead["lead<br/>hands out tasks,<br/>reads the results"] -->|"tasks, max_rounds: 3"| agents["coder, tester, writer<br/>max_parallel: 3 tasks at once<br/>each task edits its own copy"]
+    agents -->|"notes and changes"| lead
+    lead -->|summary| apply[["Garuda applies every<br/>accepted change once"]]
+  end
+  solve -->|summary| review["review · reviewer<br/>read-only"]
+  review -->|"changes requested<br/>max_rounds: 1,<br/>up to 2 rounds"| solve
+  review -->|"review: approved"| result(["A reviewed change"])
+```
+
+- **Roles:** `lead`, `coder`, `reviewer`. All three agents run on the `coder`
+  role. The reviewer must run on another harness or model than the lead and the
+  coder (`flow.review_not_independent`).
+- **Edits code:** yes (the agents; Garuda applies their changes)
+- **Opt-in setting:** `flows.orchestrate: true`, in your user
+  `~/.agent/settings.yaml` (not in `garuda.yaml`)
+- **Run:** `garuda flow run orchestrate -t "Add rate limiting to the API, with tests and docs"`
+- **Runs from:** a terminal, with or without `--check` (Linux), and the dashboard.
+  Checked and dashboard runs need a lead and a coder that are external harness
+  roles and not read-only (`flow.orchestrate_unsupported`).
+
+```yaml
+# ~/.agent/settings.yaml
+flows:
+  orchestrate: true
+```
+
+```bash
+garuda init --flows orchestrate --model claude=sonnet --model claude=opus
+garuda flow run orchestrate -t "Add rate limiting to the API, with tests and docs"
+```
+
+Turn the switch on before you run `garuda init`. On Claude Code without a Docker
+image, init also writes a copy of the flow whose reviewer needs no Docker, and it
+can do that only with the switch on. If you turn the switch off later, remove that
+copy from `garuda.yaml`, or the file is refused (`config.orchestrate_disabled`).
+To let the agents run your tests, allow the command in the `coder` role
+([Quick start](orchestrate.md#quick-start)).
+
+Prefer `split-build-review` when one round of separate parts is enough: it costs
+less. Pick `orchestrate` when later work depends on what the first agents find,
+or when an agent may have to be called back. The step can use up to 17 sessions,
+and up to 17 more if the reviewer asks for changes.
+
+While the switch is off, `garuda flow list` marks the flow
+`needs flows.orchestrate: true in settings.yaml (off)`, and
+`garuda flow run orchestrate` refuses before any session starts
+(`flow.orchestrate_disabled`). Every other flow works as before. To choose your own
+agents and harnesses, see
+[Dynamic workflows](orchestrate.md#write-your-own-team).
+
 ### Roles for the parallel flows
 
 `dual-review` and `team-build` use `second-reviewer`, `team-build` uses `qa`,
@@ -561,7 +757,7 @@ steps (`research`, `split-build-review`), and a `long_run` step on a native role
 Starters use whatever roles you configured, so a role with `harness: native`
 works in any of them. For native-only roles, choose the model during set-up
 with `garuda init --model native=YOUR_PROVIDER_MODEL`; no example model is
-hard-coded. See [The Garuda harness](../harness/index.md).
+hard-coded. See [The native harness](../harness/index.md).
 
 ## Limits and gotchas
 
@@ -581,3 +777,41 @@ hard-coded. See [The Garuda harness](../harness/index.md).
   starter on subscription logins.
 - [CLI reference](../reference/cli.md#garuda-starter-run): `garuda starter`.
 - [Defining a flow](defining-flows.md#change-a-packaged-flow).
+
+## Next steps
+
+<div class="grid cards" markdown>
+
+-   :material-rocket-launch: **Your first flow**
+
+    ---
+
+    Run plan, build and review step by step.
+
+    [:octicons-arrow-right-24: Start](first-flow.md)
+
+-   :material-file-tree: **Defining a flow**
+
+    ---
+
+    Copy a packaged flow and change it.
+
+    [:octicons-arrow-right-24: Read](defining-flows.md#change-a-packaged-flow)
+
+-   :material-view-grid-outline: **Examples gallery**
+
+    ---
+
+    Complete `garuda.yaml` files to copy.
+
+    [:octicons-arrow-right-24: Open](examples.md)
+
+-   :material-play-circle-outline: **Run, watch and resume**
+
+    ---
+
+    Follow a flow and continue it after it stops.
+
+    [:octicons-arrow-right-24: Read](run-watch-resume.md)
+
+</div>

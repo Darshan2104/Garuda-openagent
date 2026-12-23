@@ -554,6 +554,7 @@ def partition_mcp_servers(
     *,
     workspace: str | Path | None = None,
     user_paths: tuple[str | Path, ...] | list[str | Path] = (),
+    copy_of: str | Path | None = None,
 ) -> tuple[list[McpServerConfig], list[McpServerConfig]]:
     """Merge configs into (usable, untrusted) servers.
 
@@ -562,17 +563,22 @@ def partition_mcp_servers(
     merging, so it neither starts nor shadows a user server of the same name.
     Among usable entries, earlier paths win on name collisions (callers pass
     project files before the global one).
+
+    With ``copy_of``, ``workspace`` is a flow's own copy of that workspace: a file
+    in either is project content, and a grant of ``copy_of`` covers an entry whose
+    content in the copy is exactly what was granted.
     """
     from garuda.mcp.trust import is_trusted
 
     by_name: dict[str, McpServerConfig] = {}
     untrusted: list[McpServerConfig] = []
     for path in paths:
-        project = is_project_mcp_config(path, workspace, user_paths)
+        project = is_project_mcp_config(path, workspace, user_paths) or (
+            copy_of is not None and is_project_mcp_config(path, copy_of, user_paths))
         for cfg in load_mcp_config(path):
             cfg.source_path = str(path)
             cfg.project_scoped = project
-            if project and not is_trusted(cfg, workspace):
+            if project and not is_trusted(cfg, workspace, copy_of=copy_of):
                 untrusted.append(cfg)
                 continue
             by_name.setdefault(cfg.name, cfg)

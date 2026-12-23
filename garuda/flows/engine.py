@@ -101,9 +101,14 @@ DELEGATE_CLOSURE_KEYS = ("session_workspace_identity", "operation_id")
 
 
 def retries_refused(*, verification: bool, owned_parent: bool = False,
-                    quota_recovery: bool = False) -> bool:
-    """Whether a flow run in this mode refuses step ``retries`` (#810)."""
-    return verification or owned_parent or quota_recovery
+                    quota_recovery: bool = False, owned_shapes: bool = False) -> bool:
+    """Whether a flow run in this mode refuses step ``retries`` (#810).
+
+    ``owned_shapes`` (``approvals.owned_shapes``, #1207) lifts only the checked
+    refusal: a run parent, a queued background run and quota recovery refuse as
+    before whatever it says.
+    """
+    return (verification and not owned_shapes) or owned_parent or quota_recovery
 
 
 RETRY_NOTE = ("[garuda] An earlier attempt of this step failed. Its partial edits may already be "
@@ -143,11 +148,20 @@ RESUMABLE_CHECKED_STOPS = {"workspace.readonly_unenforced", "flow.step_failed", 
                            "flow.review_invalid", INTERRUPTED_STOP, DEADLINE_STOP, SILENT_STOP,
                            # A delegate lead's unusable tasks block (#1172): like output_missing.
                            "flow.tasks_invalid",
+                           # Two failed rounds of an orchestrate step (#1242): a resume
+                           # keeps the earlier rounds and runs the last one again.
+                           "flow.orchestrate_stalled",
+                           # A native lead its configuration refused (#1247), every launched
+                           # session proved closed: a resume runs its turn again.
+                           "flow.orchestrate_session_refused",
                            NO_PROGRESS_STOP, MAX_TURNS_STOP, REFUSED_STOP, CUT_OFF_STOP,
                            REPEATED_FAILURE_STOP, "flow.quota_wait",
                            "flow.infra_wait",
                            # A sign-off step's wait (#1053): no attempt, only its own records.
-                           "flow.signoff_wait"}
+                           "flow.signoff_wait",
+                           # An admitted source below an untrusted folder (#1230): a
+                           # resume re-checks every source before it launches anything.
+                           "flow.source_folder_untrusted"}
 #: A Claude usage-limit pause (#834); a dashboard-owned flow resumes from it (through
 #: its owned gateway, never ``garuda flow resume``) only once its reset has passed.
 QUOTA_WAIT_STOP = "flow.quota_wait"
@@ -237,7 +251,9 @@ def _liveness_stop(what: str, outcome, limits: StepLimits | None, step: str,
 #: with a ``stopped`` receipt (``stop.refused``) instead of an unsettled intent; a
 #: resume re-checks the workspace and authority before it launches anything.
 PARENT_REFUSALS = frozenset({"workspace.readonly_unenforced", "flow.workspace_changed",
-                             "flow.authority_changed"})
+                             "flow.authority_changed",
+                             # An admitted source below an untrusted folder (#1230).
+                             "flow.source_folder_untrusted"})
 
 
 def _settled_refusal(receipt: dict) -> bool:
@@ -373,6 +389,9 @@ def _reviewed_roles(step: dict, reviewed_plan) -> list[tuple[str, Any]]:
     if "delegate" in step:
         lead_plan, worker_plan = reviewed_plan
         return [(step["delegate"]["lead"], lead_plan), (step["delegate"]["worker"], worker_plan)]
+    if "orchestrate" in step:
+        # The lead's role and every agent's (#1240): ``reviewed_plan`` is ``{role: plan}``.
+        return list(reviewed_plan.items())
     return [(step["role"], reviewed_plan)]
 
 
@@ -401,16 +420,18 @@ def _infra_continuation(on: bool, meta: dict) -> dict | None:
 
 
 def _edit_review_continuation(steps: list[dict], meta: dict) -> dict | None:
-    """The review checkpoint of an editing delegate step with ``review`` (#1136): a
-    plain resume continues its review loop where it stopped (its reviewer, or the
-    next review round), never by running the step again; ``None`` otherwise."""
-    from garuda.config.garuda_yaml import is_edit_delegate
+    """The review checkpoint of an editing delegate step (#1136) or an orchestrate step
+    (#1240) with ``review``: a plain resume continues its review loop where it stopped
+    (its reviewer, or the next review round), never by running the step again; ``None``
+    otherwise."""
+    from garuda.config.garuda_yaml import is_edit_delegate, is_orchestrate
 
     continuation = meta.get("flow_continuation")
     if not isinstance(continuation, dict):
         return None
     build = next((s for s in steps if s["id"] == continuation.get("build")), None)
-    if build is None or not build.get("review") or not is_edit_delegate(build):
+    if build is None or not build.get("review") \
+            or not (is_edit_delegate(build) or is_orchestrate(build)):
         return None
     return continuation
 
@@ -513,6 +534,17 @@ class StepLaunch:
     #: ``approvals.confined_copies``): the :mod:`garuda.runtime.copy_confinement` spec
     #: its harness runs under. ``None`` launches as before.
     confine: dict | None = None
+    #: A native orchestrate session (#1238): the flow workspace ``workspace`` is the
+    #: flow's own copy of, whose MCP grants cover the copy (:mod:`garuda.mcp.trust`).
+    copy_of: str | None = None
+    #: Tools only this native session gets (an orchestrate lead's ``submit_*``, #1238).
+    extra_tools: tuple = ()
+    #: A native session whose plain reply, with no tool call, ends it (an orchestrate
+    #: lead's last turn, #1238). False keeps the loop's nudge.
+    reply_ends_turn: bool = False
+    #: The same lead's reply tools as plain values, for an owned worker to rebuild
+    #: (:meth:`garuda.flows.orchestrate_native.LeadReply.record`, #1247).
+    lead_reply: dict | None = None
 
 
 @dataclass
@@ -536,6 +568,12 @@ class StepResult:
     #: What the step's turns did (:meth:`garuda.flows.long_step.StepTurns.record`),
     #: with the loop's own ``stop`` when it paused the step; None for one plain turn.
     turns: dict | None = None
+    #: Why a native session ended without an accepted completion, as its
+    #: ``session_end`` event says (``max_turns``, ``no_tool_calls``, ``model_error``...).
+    native_end: str | None = None
+    #: Whether an owned native lead's ``output`` is a submission its reply tools
+    #: ``"accepted"`` or ``"refused"`` (#1247); None for every other session.
+    reply: str | None = None
 
 
 Launcher = Callable[[StepLaunch], Awaitable[StepResult]]
@@ -873,7 +911,10 @@ def _stopped_on_settled_refusal(store, flow_session: str, stop: dict) -> bool:
     if not isinstance(step, str) or not isinstance(code, str):
         return False
     rows = [row for row in receipts(store, flow_session) if row.get("step") == step]
-    return bool(rows) and _settled_refusal(rows[-1]) and rows[-1]["stop"].get("code") == code
+    # An owned orchestrate attempt (#1242) names its sessions by its closures.
+    settled = (_delegate_refusal if rows and rows[-1].get("kind") == "orchestrate"
+               and isinstance(rows[-1].get("closures"), list) else _settled_refusal)
+    return bool(rows) and settled(rows[-1]) and rows[-1]["stop"].get("code") == code
 
 
 def refuse_live_flow(leases, flow_session: str) -> None:
@@ -1050,6 +1091,13 @@ class FlowRunner:
         #: (``approvals.confined_copies``, #1183); set by :meth:`_owned_delegate_gate`.
         self.confined_copies = False
         self._prior_attempts = {}
+        #: ``(step, attempt)`` -> the receipt of every attempt this run settled, as
+        #: written (#1207).
+        self._settled_receipts: dict = {}
+        #: ``(step, attempt)`` -> the receipt of a stopped attempt this run settled and
+        #: went past (a retried attempt, #1207; routed failures later): the final
+        #: coverage check counts it with the done receipts and the prior attempts.
+        self._walked_past: dict = {}
         self._owned_snapshot = None
         self._verification_quarantined = False
         self._interrupted_acceptance_receipts = None
@@ -1066,6 +1114,11 @@ class FlowRunner:
         #: start of :meth:`_run` (a new flow reads the user setting, a resume the value
         #: recorded in its meta). Nothing changes while it is False.
         self.protections: bool = False
+        #: ``approvals.owned_shapes`` (#1207) for this run: decided at the start of
+        #: :meth:`_run` for a checked CLI flow or a dashboard flow (a new flow reads
+        #: the user setting, a resume the value recorded in its meta). While it is
+        #: False a checked flow refuses step ``retries`` as before.
+        self.owned_shapes: bool = False
         #: Whether a process waits out a ``flow.infra_wait`` stop of this run and continues
         #: it (#1203): set by :class:`~garuda.flows.service.FlowExecutionService`; None (a
         #: runner built directly) keeps the earlier rule, see :meth:`_infra_waits_here`.
@@ -1320,9 +1373,11 @@ class FlowRunner:
     def _check_confinement_images(self) -> None:
         for step in self.steps:
             if self.require_owned and "parallel" in step:
-                continue  # owned execution cannot launch parallel groups
+                continue  # owned: refused, or each member checked per attempt (owned_group)
             if "delegate" in step:
                 continue  # never confined: its roles are checked by _check_delegate_roles
+            if "orchestrate" in step:
+                continue  # its roles are checked by _check_orchestrate_roles
             if "signoff" in step or "check" in step:
                 continue  # launches no agent
             for role in step.get("parallel") or (step["role"],):
@@ -1340,6 +1395,16 @@ class FlowRunner:
                 # mode: edit runs its roles as configured (#1136)
                 (delegate_edit if is_edit_delegate(step) else delegate).session_plans(self, step)
 
+    def _check_orchestrate_roles(self) -> None:
+        """Refuse an orchestrate step's lead or agent role that cannot run there before
+        anything launches (#1234): ``flow.orchestrate_role_unsupported``, or
+        ``workspace.readonly_unenforced`` for a read-only one nothing enforces."""
+        from garuda.flows import orchestrate
+
+        for step in self.steps:
+            if "orchestrate" in step:
+                orchestrate.session_plans(self, step)
+
     def _review_plans(self, step: dict, terminal: dict):
         """Resolve the reviewed and reviewer plans, refusing a configured collision.
 
@@ -1356,6 +1421,11 @@ class FlowRunner:
 
             lead_plan, worker_plan, _ = delegate_edit.session_plans(self, step)
             reviewed_plan = (lead_plan, worker_plan)
+        elif "orchestrate" in step:
+            # Its lead and every agent (#1240): any of them may have made the change.
+            from garuda.flows import orchestrate
+
+            reviewed_plan = orchestrate.session_plans(self, step)
         else:
             reviewed_plan = self._role_plan(step["role"], step=step["id"],
                                             no_edits=self._no_edits(step, step["role"]))
@@ -1401,7 +1471,7 @@ class FlowRunner:
 
     def _closed_step(self, outcome: StepResult, step: dict, attempt: int, role_record=None,
                      *, interrupted: bool = False, session_step: str | None = None,
-                     session_workspace: list | None = None) -> dict:
+                     session_workspace: list | None = None, member: bool = False) -> dict:
         """Keep only bound lifetime facts, never raw process output tails.
 
         Only an ``interrupted`` attempt (#760) may have closed as ``cancelled``:
@@ -1410,6 +1480,11 @@ class FlowRunner:
         #1172), which its closure names instead of the step id; its closure is
         bound as :meth:`_delegate_binding` says (``session_workspace``: the
         identity of the session's scratch directory, when the parent has it).
+        With ``member`` (#1207) ``session_step`` is an owned parallel group
+        member's launch id (``step:role``): it ran in the flow's workspace with no
+        scratch directory, so :meth:`_delegate_binding` does not apply; an ACP
+        member (always a no-edits role) must prove its containers absent, as a
+        no-edits role step does. Its return value is a role step's.
         """
         from garuda.core.acceptance_request import is_digest
 
@@ -1439,13 +1514,16 @@ class FlowRunner:
                 or not isinstance(process.get("command"), dict)):
             raise FlowStopped("flow.cleanup_unproved",
                               "step ended without bound descendant closure", step=step["id"])
-        if session_step is not None and not self._delegate_binding(closure, session_workspace):
+        delegate = session_step is not None and not member
+        if delegate and not self._delegate_binding(closure, session_workspace):
             raise FlowStopped("flow.cleanup_unproved",
                               "a delegate session's closure is not bound to this flow's "
                               "workspace, operation and scratch directory", step=step["id"])
         confinement = closure.get("confinement")
-        if session_step is None and isinstance(role_record, dict) and role_record.get("kind") == "acp" and (
-                self._no_edits(step, step["role"]) or role_record.get("permissions") == "readonly"):
+        if isinstance(role_record, dict) and role_record.get("kind") == "acp" and (
+                (member and session_step is not None)
+                or (session_step is None and (self._no_edits(step, step["role"])
+                                              or role_record.get("permissions") == "readonly"))):
             prefix = f"garuda-role-{outcome.session_id}"
             if confinement != {"backend": "docker", "absent": [f"{prefix}-probe", f"{prefix}-run"]}:
                 raise FlowStopped("flow.cleanup_unproved", "ACP container closure is unproved", step=step["id"])
@@ -1455,7 +1533,7 @@ class FlowRunner:
             "process": {key: process[key] for key in ("supervisor", "command", "cleanup",
                                                       "outcome", "exit_code")},
             **({key: closure[key] for key in DELEGATE_CLOSURE_KEYS if key in closure}
-               if session_step is not None else {}),
+               if delegate else {}),
             **({"confinement": confinement} if confinement is not None else {})}
 
     def _delegate_binding(self, closure: dict, session_workspace: list | None) -> bool:
@@ -1502,10 +1580,13 @@ class FlowRunner:
             receipt = by_attempt.pop(key, {})
             boundary = receipt.get("evidence_boundary")
             delegate = receipt.get("kind") == "delegate"
+            # A parallel group (#1207) by the step's definition, never by a receipt field.
+            group = "parallel" in by_id.get(key[0], {})
+            orchestrated = "orchestrate" in by_id.get(key[0], {})  # likewise (#1242)
             stopped = (receipt.get("status") == "stopped" and self.verification_cli_checks is not None
                        and ((receipt.get("stop") or {}).get("code") in RESUMABLE_CHECKED_STOPS
                             or _settled_refusal(receipt)
-                            or (delegate and _delegate_refusal(receipt))))
+                            or ((delegate or group or orchestrated) and _delegate_refusal(receipt))))
             if (intent.get("event") != "intent" or recorded.get("event") != "receipt"
                     or key != (recorded.get("step"), recorded.get("attempt"))
                     or intent.get("index") != receipt.get("index")
@@ -1514,7 +1595,7 @@ class FlowRunner:
                     or type(key[1]) is not int
                     or not (stopped or (receipt.get("status") == "done" and receipt.get("success") is True))):
                 raise FlowStopped("flow.evidence_incomplete", "step receipt does not cover its intent")
-            if stopped and boundary is None and (
+            if stopped and boundary is None and not group and not orchestrated and (
                     _unstarted_refusal(receipt)
                     or (receipt["stop"]["code"] == "workspace.readonly_unenforced"
                         and receipt.get("session_id") is None
@@ -1524,9 +1605,22 @@ class FlowRunner:
                     or not is_digest(boundary.get("boundary_digest"))):
                 raise FlowStopped("flow.evidence_incomplete",
                                   "step receipt or boundary does not cover its intent")
+            if orchestrated:
+                from garuda.flows import orchestrate_owned
+
+                orchestrate_owned.check_patches(self.dir, receipt)
             if key in self._prior_attempts:
                 if receipt != self._prior_attempts[key]:
                     raise FlowStopped("flow.evidence_incomplete", "a settled step receipt changed")
+            elif orchestrated:
+                orchestrate_owned.check_receipt(
+                    self, receipt, by_id[key[0]], key[1], history=history,
+                    interrupted=stopped and receipt["stop"]["code"] == INTERRUPTED_STOP)
+            elif group:
+                self._group_closures(receipt, by_id[key[0]], key[1],
+                                     interrupted=stopped and (
+                                         receipt["stop"]["code"] == INTERRUPTED_STOP
+                                         or receipt.get("interrupted") is True))
             elif delegate:
                 self._delegate_closures(receipt, by_id[key[0]], key[1],
                                         interrupted=stopped and receipt["stop"]["code"] == INTERRUPTED_STOP,
@@ -1538,6 +1632,61 @@ class FlowRunner:
             coverage.append({"step": key[0], "attempt": key[1],
                              "boundary_digest": boundary["boundary_digest"]})
         return coverage
+
+    def _group_closures(self, receipt: dict, step: dict, attempt: int, *,
+                        interrupted: bool) -> None:
+        """Every member an owned parallel group attempt launched has its bound closure (#1207).
+
+        ``closures`` lists one proved closure per launched member, labelled with its
+        role and bound to its ``step:role`` launch id (:meth:`_closed_step` with
+        ``member``, using the member's recorded ``role_plan``). Every member names
+        one of the step's roles exactly once; a member with a session has exactly
+        the closure entry with its own role and session; a member without a session
+        is only a failed one with no outputs (refused before its worker started); a
+        closure without its member is refused. Only an interrupted attempt's members
+        may have closed as ``cancelled``, and only those it marks so.
+        """
+        def refuse(why: str):
+            raise FlowStopped("flow.evidence_incomplete", why, step=step["id"])
+
+        roles = step.get("parallel")
+        closures = receipt.get("closures")
+        members = receipt.get("members")
+        if (not isinstance(roles, list) or not isinstance(closures, list)
+                or not isinstance(members, list) or len(closures) > 512 or len(members) > 512):
+            refuse("a parallel group attempt does not list its members' closures")
+        by_role: dict[str, dict] = {}
+        for member in members:
+            if (not isinstance(member, dict) or not isinstance(member.get("role"), str)
+                    or member["role"] not in roles or member["role"] in by_role):
+                refuse("a parallel group member is malformed")
+            by_role[member["role"]] = member
+        if set(by_role) != set(roles):
+            refuse("a parallel group attempt does not name each of its members once")
+        closed: dict[str, str] = {}
+        for entry in closures:
+            if (not isinstance(entry, dict) or not isinstance(entry.get("label"), str)
+                    or entry["label"] not in by_role or entry["label"] in closed.values()
+                    or not isinstance(entry.get("session_id"), str) or not entry["session_id"]
+                    or entry["session_id"] in closed
+                    or (entry.get("interrupted") is True and not interrupted)):
+                refuse("a parallel group member's closure is malformed")
+            label = entry["label"]
+            if by_role[label].get("session_id") != entry["session_id"]:
+                refuse("a parallel group closure names no member with its session")
+            self._closed_step(StepResult(entry["session_id"], True, "", entry.get("closure")),
+                              step, attempt, by_role[label].get("role_plan"),
+                              interrupted=entry.get("interrupted") is True,
+                              session_step=f"{step['id']}:{label}", member=True)
+            closed[entry["session_id"]] = label
+        for role, member in by_role.items():
+            session = member.get("session_id")
+            if not session:
+                if member.get("success") is not False or member.get("outputs"):
+                    refuse("a parallel group member names no session")
+                continue  # refused before its worker started: nothing to close
+            if closed.get(session) != role:
+                refuse("a parallel group member has no proved closure")
 
     def _delegate_closures(self, receipt: dict, step: dict, attempt: int, *,
                            interrupted: bool, history: dict | None = None) -> None:
@@ -1750,9 +1899,13 @@ class FlowRunner:
         return self._no_edits(step, role) or spec.get("permissions") == "readonly"
 
     def _retries_refused(self) -> bool:
+        # A checked CLI flow is owned too (its verification request), but it is not a
+        # run parent or a queued run: with owned_shapes (#1207) only those still refuse.
         return retries_refused(verification=self.verification_request is not None,
-                               owned_parent=self.require_owned and not self.owned_flow,
-                               quota_recovery=self.quota_recovery is not None)
+                               owned_parent=(self.require_owned and not self.owned_flow
+                                             and not self.owned_shapes),
+                               quota_recovery=self.quota_recovery is not None,
+                               owned_shapes=self.owned_shapes)
 
     def _retries(self, step: dict) -> int:
         """Automatic retries of a plain step: explicit ``retries``, else the switch's default."""
@@ -1772,8 +1925,9 @@ class FlowRunner:
 
         def acp(s) -> bool:
             # The roles whose sessions get the step's limits: a role step's role, a
-            # parallel group's members (_run_group) and a delegate step's lead, workers
-            # and citer (delegate.py); listed when any of them runs on ACP.
+            # parallel group's members (_run_group), a delegate step's lead, workers
+            # and citer (delegate.py) and an orchestrate step's lead and agents
+            # (orchestrate.py, #1236); listed when any of them runs on ACP.
             if any(k in s for k in ("check", "signoff")):
                 return False
             if "parallel" in s:
@@ -1781,6 +1935,10 @@ class FlowRunner:
             elif "delegate" in s:
                 roles = [r for r in ((s.get("delegate") or {}).get(k)
                                      for k in ("lead", "worker", "citer")) if r]
+            elif "orchestrate" in s:
+                from garuda.flows.orchestrate import step_roles
+
+                roles = step_roles(s)
             else:
                 roles = [s["role"]] if s.get("role") else []
             for role in roles:
@@ -2070,10 +2228,19 @@ class FlowRunner:
 
         step_id, attempt = crash["step"], crash["attempt"]
         step = next((s for s in self.steps if s["id"] == step_id), None)
-        if step is None or "parallel" in step or "delegate" in step:
+        # An orchestrate attempt only with a proof over every session it launched (#1242).
+        orchestrated = step is not None and "orchestrate" in step
+        if (step is None or "parallel" in step or "delegate" in step
+                or orchestrated != (crash.get("orchestrate") is True)):
             raise FlowStopped("flow.verification_reconciliation_required",
                               f"the crashed attempt's step {step_id} is not a plain step of this flow",
                               step=step_id)
+        recovered: dict = {}
+        if orchestrated:
+            from garuda.flows import orchestrate_owned
+
+            recovered = await _settled_sync(orchestrate_owned.crash_fields, self, step, attempt,
+                                            crash)
         boundary = None
         if self._evidence is not None:
             try:
@@ -2102,7 +2269,7 @@ class FlowRunner:
             **({"progress": f"progress/{progress.name}"} if progress.is_file() else {}),
             # The dead loop never reported its counts: the last known ones, marked
             # as recovered from the progress records (``turn_loop_source``).
-            **long_step.recovered_fields(progress),
+            **long_step.recovered_fields(progress), **recovered,
             "status": "stopped", "stop": _stop_record(stop)}
         await self._record_step_receipt(receipt)
         self._prior_attempts[(step_id, attempt)] = receipt
@@ -2255,7 +2422,8 @@ class FlowRunner:
             **({"launch_kind": "run"} if self.launch_kind == "run" else {}),
             **({protections.META_KEY: protections.record(True),
                 protections.APPLIED_KEY: self._applied_protections()}
-               if self.protections else {})})
+               if self.protections else {}),
+            **({"flow_owned_shapes": True} if self.owned_shapes else {})})
         if self.quota_recovery_status is not None:
             self.store.update_meta(self.flow_session, {"quota_recovery": self.quota_recovery_status})
         elif self.require_owned:
@@ -2277,11 +2445,52 @@ class FlowRunner:
         is off, before the lease or any session (#1136)."""
         from garuda.config.garuda_yaml import is_edit_delegate, parallel_edits_enabled
 
+        self._orchestrate_gate()
         edit = next((step for step in self.steps if is_edit_delegate(step)), None)
         if edit is not None and not parallel_edits_enabled(self.resolved.config):
             from garuda.flows.delegate_edit import DISABLED_MESSAGE, DISABLED_STOP
 
             raise FlowStopped(DISABLED_STOP, DISABLED_MESSAGE, step=edit["id"])
+
+    def _orchestrate_gate(self) -> None:
+        """Refuse a flow with an orchestrate step (#1234) in a run that cannot hold it
+        yet, or while ``flows.orchestrate`` is off, before the lease or any session.
+
+        A checked CLI flow and a dashboard flow run it as owned workers (#1242); other
+        owned or queued runs, quota recovery continuations and owned runs with
+        ``approvals.confined_copies`` refuse it (``flow.orchestrate_unsupported``); with
+        the user-level switch off it is ``flow.orchestrate_disabled``. A no-op for a flow
+        without one. Every gate that admits a delegate step asks this first.
+        """
+        from garuda.flows import orchestrate
+
+        refusal = orchestrate.run_refusal(self)
+        if refusal is not None:
+            step = next(s for s in self.steps if "orchestrate" in s)
+            raise FlowStopped(*refusal, step=step["id"])
+
+    def _owned_shapes_admitted(self, *, resume: bool) -> bool:
+        """``approvals.owned_shapes`` for this run (#1207), decided before any refusal.
+
+        Only a checked CLI flow or a dashboard flow (the kinds
+        :meth:`_owned_delegate_gate` admits) can have it. A new run reads the user
+        setting; a resume reads the value its flow recorded when it started, never
+        the live setting, and unreadable meta is off (fail closed).
+        """
+        from garuda.config import garuda_yaml
+
+        checked_cli = (self.verification_cli_checks is not None and self.operation_binding is None
+                       and self.background_admission is None and self.launch_kind == "flow"
+                       and self.quota_recovery is None)
+        dashboard = self.owned_flow and self.quota_recovery is None
+        if not (checked_cli or dashboard):
+            return False
+        if resume:
+            try:
+                return self.store.load_meta(self.flow_session).get("flow_owned_shapes") is True
+            except Exception:  # noqa: BLE001 - unreadable meta is off (fail closed)
+                return False
+        return garuda_yaml.owned_shapes_enabled(self.resolved.config)
 
     def _owned_delegate_gate(self) -> None:
         """Admit an owned flow's delegate step, or refuse it before the lease (#1172).
@@ -2296,6 +2505,7 @@ class FlowRunner:
         """
         from garuda.config.garuda_yaml import owned_delegate_enabled
 
+        self._orchestrate_gate()
         first = next(step for step in self.steps if "delegate" in step)
         checked_cli = (self.verification_cli_checks is not None and self.operation_binding is None
                        and self.background_admission is None and self.launch_kind == "flow"
@@ -2319,6 +2529,7 @@ class FlowRunner:
         fallback."""
         from garuda.config.garuda_yaml import confined_copies_enabled, is_edit_delegate
 
+        self._orchestrate_gate()
         edit = next((step for step in self.steps if is_edit_delegate(step)), None)
         if edit is None or not confined_copies_enabled(self.resolved.config):
             return
@@ -2382,6 +2593,7 @@ class FlowRunner:
             self.protections = (protections.applies(
                 launch_kind=self.launch_kind, background=self.background_admission is not None)
                 and protections.enabled())
+        self.owned_shapes = self._owned_shapes_admitted(resume=resume)
         self._resume_note_pending = bool(resume)
         checked_resume = resume and checked_checkpoint is not None and self.verification_cli_checks is not None
         crash_resume = (resume and crash is not None and checked_checkpoint is None
@@ -2402,13 +2614,16 @@ class FlowRunner:
             raise FlowStopped("flow.verification_reconciliation_required",
                               "a checked owned flow resumes only from its checkpoint")
         if retries_refused(verification=self.verification_request is not None,
-                           owned_parent=self.require_owned and not self.owned_flow,
-                           quota_recovery=self.quota_recovery is not None) and any(
+                           owned_parent=(self.require_owned and not self.owned_flow
+                                         and not self.owned_shapes),
+                           quota_recovery=self.quota_recovery is not None,
+                           owned_shapes=self.owned_shapes) and any(
                 step.get("retries") for step in self.steps):
-            # A checked flow accounts for every attempt in its evidence and
-            # checkpoints, a run parent or queued run is one attempt, and quota
-            # recovery continues from recorded stops; none of them knows about an
-            # automatic retry, so the combination is refused (#810). A
+            # A run parent or queued run is one attempt, and quota recovery
+            # continues from recorded stops; neither knows about an automatic
+            # retry, so the combination is refused (#810). A checked flow is
+            # refused too unless `approvals.owned_shapes` admitted it (#1207): then
+            # its evidence covers every retried attempt (`_walked_past`). A
             # dashboard-owned flow without checks retries as `garuda flow run`
             # does: every attempt is its own proved-closed owned worker.
             raise FlowStopped(RETRIES_UNSUPPORTED, RETRIES_UNSUPPORTED_MESSAGE)
@@ -2417,9 +2632,18 @@ class FlowRunner:
                                or self.quota_recovery is not None):
             # Checked evidence, owned resume and quota continuations assume steps
             # run in list order; the first version of branching refuses them (#1054).
-            from garuda.flows.branching import UNSUPPORTED_STOP, unsupported_message
+            # `approvals.owned_shapes` admits a checked or dashboard flow (#1207 part
+            # 3): every visit is an owned attempt and a routed failure stays in the
+            # coverage (`_walked_past`). A check step's command runs outside any owned
+            # worker (no closure, no evidence boundary), so it stays refused.
+            from garuda.flows.branching import UNSUPPORTED_STOP, is_check, unsupported_message
 
-            raise FlowStopped(UNSUPPORTED_STOP, unsupported_message(self.steps))
+            if not (self.owned_shapes and self.quota_recovery is None
+                    and not any(is_check(step) for step in self.steps)):
+                raise FlowStopped(UNSUPPORTED_STOP, unsupported_message(self.steps))
+        # An orchestrate step (#1234) is refused here in every run that cannot hold it,
+        # and while flows.orchestrate is off; a no-op without one.
+        self._orchestrate_gate()
         if self.require_owned and any("delegate" in step for step in self.steps):
             self._owned_delegate_gate()
         gate = next((step for step in self.steps if "signoff" in step), None)
@@ -2532,6 +2756,11 @@ class FlowRunner:
         prior = None
         crash_intent = None
         confinement_stop = None
+        # A fresh checked flow refused for an admitted source below an untrusted
+        # folder (#1230) stops only after its evidence baseline, as for
+        # confinement_stop, so it keeps a resume checkpoint: fixing the folder
+        # (`chmod go-w`) and resuming re-checks every source before any step.
+        source_stop = None
         # An unchecked in-process run carries a lineage token into every harness it
         # starts, so a cancellation can prove its attempt's processes gone (#1218).
         lineage_stack = contextlib.ExitStack()
@@ -2578,6 +2807,7 @@ class FlowRunner:
                 # flow whose review could never be independent (#753).
                 await _settled_sync(self._check_review_independence)
                 await _settled_sync(self._check_delegate_roles)
+                await _settled_sync(self._check_orchestrate_roles)
             if checked_resume:
                 prior, baseline_digest, candidate, coverage, existing = await _settled_sync(
                     self._resume_inputs, checked_checkpoint)
@@ -2607,12 +2837,26 @@ class FlowRunner:
             if self.authority_sources:
                 from dataclasses import asdict
 
-                from garuda.config_sources import SourceChanged, verify_sources
+                from garuda.config_sources import (
+                    UNTRUSTED_SOURCE_STOP,
+                    SourceChanged,
+                    untrusted_source_folder,
+                    untrusted_source_message,
+                    verify_sources,
+                )
+                from garuda.runtime.private_records import UntrustedAncestor
 
+                admitted = [asdict(source) for source in self.authority_sources]
                 try:
-                    await lease.race(_settled_sync(
-                        verify_sources,
-                        [asdict(source) for source in self.authority_sources]))
+                    await lease.race(_settled_sync(verify_sources, admitted))
+                except UntrustedAncestor as exc:
+                    # A source below a folder other users can write to or own (#1230).
+                    found = await _settled_sync(untrusted_source_folder, admitted)
+                    source_stop = FlowStopped(UNTRUSTED_SOURCE_STOP,
+                                              untrusted_source_message(found or exc))
+                    source_stop.__cause__ = exc
+                    if resume or self.verification_cli_checks is None:
+                        raise source_stop from exc
                 except SourceChanged as exc:
                     raise FlowStopped(
                         "flow.authority_changed",
@@ -2638,13 +2882,27 @@ class FlowRunner:
                 from garuda.core.acceptance_work import AcceptanceWorkError, owned_call
                 from garuda.workspace.flow_evidence import OwnedFlowEvidence
 
+                check_sources = [source.document() for source in
+                                 self.verification_request.sources]
                 try:
-                    await lease.race(owned_call("admitted-sources", {
-                        "sources": [source.document() for source in
-                                    self.verification_request.sources]}))
+                    await lease.race(owned_call("admitted-sources", {"sources": check_sources}))
                 except AcceptanceWorkError as exc:
-                    raise FlowStopped("flow.check_authority_changed",
-                                      "check sources changed before step admission") from exc
+                    if str(exc) != "UntrustedAncestor":
+                        raise FlowStopped("flow.check_authority_changed",
+                                          "check sources changed before step admission") from exc
+                    # A source below a folder other users can write to or own (#1230).
+                    from garuda.config_sources import (
+                        UNTRUSTED_SOURCE_STOP,
+                        untrusted_source_folder,
+                        untrusted_source_message,
+                    )
+
+                    if source_stop is None:
+                        source_stop = FlowStopped(UNTRUSTED_SOURCE_STOP, untrusted_source_message(
+                            await _settled_sync(untrusted_source_folder, check_sources)))
+                        source_stop.__cause__ = exc
+                    if resume or self.verification_cli_checks is None:
+                        raise source_stop from exc
                 self._evidence = OwnedFlowEvidence(
                     self.store.session_dir(self.flow_session), self.flow_session, self.workspace, lease,
                     baseline_digest=baseline_digest if checked_resume or crash_resume else None)
@@ -2701,16 +2959,17 @@ class FlowRunner:
                         await self.on_admitted(self.flow_session,
                                                self.operation_binding["lease_epoch"])
                 else:
+                    deferred = source_stop or confinement_stop
                     try:
                         baseline = await self._evidence.begin()
                     except AcceptanceWorkError as exc:
-                        if confinement_stop is None:
+                        if deferred is None:
                             raise
                         self._evidence = None
-                        raise confinement_stop from exc
+                        raise deferred from exc
                     await self._publish(self.flow_session, {"flow_evidence_baseline": baseline})
-                    if confinement_stop is not None:
-                        raise confinement_stop
+                    if deferred is not None:
+                        raise deferred
             if self.flow_follow is not None and not resume:
                 # A `garuda flow follow` round (#1139): its link to the published flow.
                 await self._publish(self.flow_session, {"flow_follow": dict(self.flow_follow)})
@@ -2768,11 +3027,24 @@ class FlowRunner:
                 if "parallel" in step:
                     attempt = tried.get(step["id"], 0) + 1
                     self._resume_note_pending = False
-                    done.append(await self._run_group(step, done, attempt=attempt))
+                    done.append(await self._run_group(step, done, attempt=attempt, lease=lease))
                     continue
                 if "signoff" in step:
                     # Re-read on every run and resume; it writes no receipt (#1053).
                     await self._signoff_gate(step, done, lease, tried)
+                    continue
+                if "orchestrate" in step and step.get("review"):
+                    # An orchestrate step with review rounds (#1240).
+                    await self._review_loop(step, steps[-1], done, lease, tried)
+                    completed_steps.add(steps[-1]["id"])
+                    continue
+                if "orchestrate" in step:
+                    # A lead splits the task across named agents (#1234, #1236).
+                    from garuda.flows import orchestrate
+
+                    attempt = tried.get(step["id"], 0) + 1
+                    self._resume_note_pending = False
+                    done.append(await orchestrate.run(self, step, done, lease, attempt=attempt))
                     continue
                 if "delegate" in step and step.get("review"):
                     # An editing delegate step with review rounds (#1136).
@@ -2800,7 +3072,8 @@ class FlowRunner:
             if self.verification_request is not None:
                 try:
                     entries, attempts = await _settled_sync(self._checked_history)
-                    known = {(row["step"], row["attempt"]): row for row in done} | self._prior_attempts
+                    known = ({(row["step"], row["attempt"]): row for row in done}
+                             | self._prior_attempts | self._walked_past)
                     if known != {(row["step"], row["attempt"]): row for row in attempts}:
                         raise FlowStopped("flow.evidence_incomplete", "step attempt coverage is incomplete")
                     coverage = self._evidence_coverage(entries, attempts)
@@ -2917,7 +3190,7 @@ class FlowRunner:
         (:func:`garuda.flows.interruption.attempt_proof`). A quarantined receipt
         gets no worktree checkpoint: a survivor may still be writing.
         """
-        from garuda.flows import interruption, launches, long_step
+        from garuda.flows import interruption, launches, long_step, orchestrate
 
         pending = await _settled_sync(unsettled_attempts, self.store, self.flow_session)
         if not pending:
@@ -2940,7 +3213,9 @@ class FlowRunner:
                 "inputs": [], "outputs": [], "recorded_at": _now(), "role_plan": None,
                 "interruption": here,
                 **({"progress": f"progress/{progress.name}"} if progress.is_file() else {}),
-                **long_step.recovered_fields(progress)}
+                **long_step.recovered_fields(progress),
+                # An orchestrate step's rounds so far (#1237); nothing for other kinds.
+                **orchestrate.recovered_fields(self.dir, step, attempt)}
             if here.get("proved") is True:
                 code = INTERRUPTED_STOP
                 message = (
@@ -3091,16 +3366,23 @@ class FlowRunner:
         result.receipts = receipts(self.store, self.flow_session)
         return result
 
-    async def _run_group(self, step: dict, done: list[dict], *, attempt: int) -> dict:
+    async def _run_group(self, step: dict, done: list[dict], *, attempt: int,
+                         lease=None) -> dict:
         """A parallel review group on one immutable snapshot (C.8b).
 
         Every member reviews the same detached snapshot repository, never the
         workspace: native members run ``readonly`` and external ones must be
         ``readonly`` roles, which run only in proven Docker confinement
-        (C.8a). Source and snapshot must both be unchanged afterwards.
+        (C.8a). Source and snapshot must both be unchanged afterwards. An owned
+        flow admitted by ``approvals.owned_shapes`` (#1207) runs each member as an
+        owned worker under ``lease`` instead (:mod:`garuda.flows.owned_group`).
         """
         self._resume_note_pending = False
         if self.require_owned:
+            if self.owned_shapes:
+                from garuda.flows.owned_group import run_owned_group
+
+                return await run_owned_group(self, step, done, lease, attempt=attempt)
             # Members launch in-process, concurrently, outside the owned worker,
             # its closure proof and the approval broker (see .context/decisions.md).
             raise FlowStopped("flow.parallel_verification_unavailable",
@@ -3377,9 +3659,10 @@ class FlowRunner:
         reviewer = reviewer_receipt.get("role_plan") or {}
         mine = (reviewer.get("runtime_id"), reviewer.get("model_id"))
         attempts = [r for r in done if r.get("step") == step["id"]]
-        if "delegate" in step:
-            # An editing delegate step (#1136): every session of every attempt (its
-            # lead turns and workers) is what ran for the reviewed step.
+        if "delegate" in step or "orchestrate" in step:
+            # An editing delegate step (#1136) or an orchestrate step (#1240): every session
+            # of every attempt (lead turns, workers or agents) is what ran for the
+            # reviewed step.
             # A reused lead turn lists all its sessions (its repair too).
             attempts = [{"attempt": a.get("attempt"), "role_plan": m.get("role_plan"),
                          "session_id": sid}
@@ -3536,7 +3819,9 @@ class FlowRunner:
                     "was consulted for the reviewed step")
                 raise FlowStopped("flow.review_not_independent", why, step=terminal["id"])
 
-        edit = "delegate" in step
+        # An orchestrate step (#1240) applies its work once per round, as an editing
+        # delegate step does, so the same rules hold for it.
+        edit = "delegate" in step or "orchestrate" in step
         if edit and pending == step["id"]:
             # An editing delegate step's round is never run twice (#1136): when this
             # round's attempt already has a done receipt (the flow stopped after it,
@@ -3571,11 +3856,13 @@ class FlowRunner:
                 tried[target["id"]] = tried.get(target["id"], 0) + 1
                 self._resume_note_pending = False  # a review round never gets the resume note
                 if edit and target is step:
+                    from garuda.flows import orchestrate
                     from garuda.flows.delegate_edit import run_edit
 
+                    run_round = orchestrate.run if "orchestrate" in step else run_edit
                     # A new round only on the recorded changes-requested review of the
                     # previous round's exact candidate (``history[-1]``), never otherwise.
-                    receipt = await run_edit(
+                    receipt = await run_round(
                         self, step, done, lease, attempt=tried[step["id"]],
                         prompt_extra=prompt_extra,
                         review_round={"round": pair + 1, "history": history,
@@ -3925,6 +4212,11 @@ class FlowRunner:
                         or attempt - await _settled_sync(self._infra_waits, step["id"])
                         > self._retries(step)):
                     raise
+            # The stopped attempt this run walks past stays in the evidence
+            # coverage (#1207); without its settled receipt coverage fails closed.
+            walked = self._settled_receipts.get((step["id"], attempt))
+            if walked is not None:
+                self._walked_past[(step["id"], attempt)] = walked
             tried[step["id"]] = attempt
             attempt += 1
             extra = RETRY_NOTE
@@ -4024,6 +4316,13 @@ class FlowRunner:
                     try:
                         if br.is_check(step):
                             receipt = await self._run_check_step(step, done, attempt=attempt)
+                        elif "orchestrate" in step:
+                            # On the main line only, so it runs to ``done`` once (#1240).
+                            from garuda.flows import orchestrate
+
+                            self._resume_note_pending = False
+                            receipt = await orchestrate.run(self, step, done, lease,
+                                                            attempt=attempt)
                         else:
                             receipt = await self._run_with_retries(
                                 step, done, lease, tried, extra=br.route_note(state, sid))
@@ -4046,6 +4345,11 @@ class FlowRunner:
                                         "flow %s: could not record the branch path",
                                         self.flow_session)
                             raise
+                        # The routed failure this run walks past stays in the evidence
+                        # coverage (#1207 part 3), as a retried attempt does.
+                        walked = self._settled_receipts.get((sid, attempt))
+                        if walked is not None:
+                            self._walked_past[(sid, attempt)] = walked
                         tried[sid] = attempt
                         result, failure = stop.code, stop
                     else:
@@ -4085,9 +4389,13 @@ class FlowRunner:
                 raise FlowStopped(
                     br.MAX_HOPS_STOP,
                     f"step {sid} (attempt {attempt}) gave {result}, which routes to {target}, "
-                    f"but its max_hops of {step['max_hops']} is used up. `garuda flow resume` "
-                    + ("runs it once more" if not br.is_success(result)
-                       else "continues once its max_hops is raised"),
+                    f"but its max_hops of {step['max_hops']} is used up. "
+                    + (("This stop is final in a checked or dashboard flow: raise max_hops "
+                        "and start a new flow")
+                       if self.require_owned else
+                       "`garuda flow resume` "
+                       + ("runs it once more" if not br.is_success(result)
+                          else "continues once its max_hops is raised")),
                     step=sid, cause=failure.cause if failure is not None else None)
             state["hops"][sid] = hops + 1
             state["path"].append({"step": sid, "attempt": attempt, "result": result,
@@ -4244,6 +4552,8 @@ class FlowRunner:
     async def _record_step_receipt(self, receipt: dict, *, checkpoint: bool = True) -> None:
         step, attempt = receipt["step"], receipt["attempt"]
         await _settled_sync(_write_once, self.dir / "receipts" / _receipt_name(step, attempt), receipt)
+        # As the coverage check reads it back from disk (#1207).
+        self._settled_receipts[(step, attempt)] = json.loads(json.dumps(receipt, sort_keys=True))
         await _settled_sync(_append, self.dir / JOURNAL,
                             {"event": "receipt", "step": step, "attempt": attempt, "at": _now()})
         await self._touch()

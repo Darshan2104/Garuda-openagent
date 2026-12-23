@@ -1,8 +1,62 @@
 # Harness and workflows together
 
-Garuda has two parts. The **harness** runs one agent on Garuda's own loop and
-tools. **Workflows** run several agents as roles in a flow. This page shows
-how to use each one alone, and four ways to combine them.
+Use Garuda's own agent alone, a team of agents alone, or both in one setup: this page shows each, with four ways to combine them.
+
+Garuda has two parts. The **harness** (the native harness) runs one agent on
+Garuda's own loop and tools. **Workflows** run several agents as roles in a
+flow.
+
+```mermaid
+flowchart LR
+  task(["Your task"]) --> run["garuda run<br/>one agent"]
+  task --> flow["garuda flow run<br/>a team of roles"]
+  run -- "no role" --> native["Native harness<br/>Garuda's tools and checks"]
+  run -- "--role NAME" --> role{"The role's<br/>harness"}
+  flow -- "each step" --> role
+  role -- "harness: native" --> native
+  role -- "harness: claude, codex, …" --> ext["External harness<br/>its own tools and login"]
+  native --> session[("Sessions")]
+  ext --> session
+  click native "../../harness/" "Native harness"
+  click flow "../../workflows/" "Workflows"
+  click role "../../workflows/roles/" "Roles"
+  click ext "../external-harnesses/" "Connecting harnesses over ACP"
+  click session "../../harness/sessions/" "Sessions"
+```
+
+## Quick example
+
+One flow that uses both parts: Garuda's own agent scouts the code with a
+cheap API model, then Codex builds and Claude Code reviews on your
+subscriptions. Use it when one step needs Garuda's tools or a model you reach
+by API key.
+
+```yaml title="~/.agent/garuda.yaml"
+version: 1
+roles:
+  scout:    {harness: native, model_id: openrouter/deepseek/deepseek-v4-flash-0731,
+             permissions: readonly, write_policy: no-edits}
+  coder:    {harness: codex, model_id: gpt-6.2-sol, permissions: auto}
+  reviewer: {harness: claude, model_id: opus, permissions: smart, harness_mode: default}
+flows:
+  scout-build-review:
+    steps:
+      - {id: scout, role: scout, outputs: [findings]}
+      - id: build
+        role: coder
+        inputs: [findings]
+        outputs: [patch]
+        review: {by: reviewer, max_rounds: 1}
+      - {id: review, role: reviewer, inputs: [findings, patch], outputs: [review]}
+```
+
+```bash
+garuda config check --probe
+garuda flow run scout-build-review -t "Add a retry limit to the client, with a test"
+```
+
+The scout needs a provider API key; the coder and the reviewer use their own
+logins.
 
 ## The two parts side by side
 
@@ -26,7 +80,8 @@ garuda run --mode readonly -t "Explain how retries work in this repository"
 garuda chat
 ```
 
-Everything in the [Harness](../harness/index.md) section applies:
+The first command needs a provider API key or a local model. Everything in
+the [Native harness](../harness/index.md) section applies:
 [permissions](../harness/permissions.md), [modes](../harness/modes.md),
 [skills](../harness/skills.md), [MCP servers](../harness/mcp.md),
 [hooks](../harness/hooks.md) and
@@ -37,7 +92,7 @@ Everything in the [Harness](../harness/index.md) section applies:
 Pick this when you want different models to plan, build and review, or when
 you want to use a Claude Code or Codex subscription instead of an API key.
 
-```yaml
+```yaml title="~/.agent/garuda.yaml"
 version: 1
 roles:
   planner:  {harness: claude, model_id: sonnet, permissions: smart, harness_mode: default}
@@ -72,7 +127,7 @@ Give a role `harness: native` and it runs on Garuda's own loop, with Garuda's
 tools and permission checks, inside the flow. This is the way to put a
 provider-API or local model next to subscription harnesses.
 
-```yaml
+```yaml title="garuda.yaml"
 roles:
   scout:    {harness: native, model_id: openrouter/deepseek/deepseek-v4-flash-0731, permissions: readonly, write_policy: no-edits}
   coder:    {harness: claude, model_id: sonnet, permissions: smart}
@@ -110,13 +165,14 @@ The first command previews the handoff; `--confirm` performs it. See
 A native role can **consult** another role: it asks one read-only question
 mid-task and gets one answer back.
 
-```yaml
+```yaml title="garuda.yaml"
 roles:
   coder:   {harness: native, model_id: provider/model-a, consult: [planner]}
   planner: {harness: native, model_id: provider/model-b}
 ```
 
-Consult limits are set under `consults` in `garuda.yaml`; see the
+Consults work from `garuda run --role NAME`; flow steps do not offer the
+consult tool yet. Consult limits are set under `consults` in `garuda.yaml`; see the
 [Configuration reference](../reference/configuration.md#consults).
 
 ## What both parts share
@@ -138,13 +194,46 @@ Consult limits are set under `consults` in `garuda.yaml`; see the
 
 Skills, MCP servers, hooks, path permission rules and Garuda's built-in tools
 belong to Garuda's harness. A role on Claude Code or Codex does not see them:
-it uses that harness's own tools and settings. If a step needs a Garuda skill
-or an MCP server you configured in Garuda, give that step a `harness: native`
-role.
+it uses that harness's own tools and settings.
+
+!!! tip "A step needs a Garuda skill or MCP server?"
+    Give that step a `harness: native` role. It then runs on Garuda's own
+    agent, with everything you configured for it.
 
 ## Next steps
 
-- [Harness overview](../harness/index.md)
-- [Workflows overview](../workflows/index.md)
-- [How Garuda works](how-garuda-works.md)
-- [Tutorials](../use-cases/index.md)
+<div class="grid cards" markdown>
+
+-   :material-robot: **Native harness**
+
+    ---
+
+    One agent: models, tools, permissions, workspaces and sessions.
+
+    [:octicons-arrow-right-24: Native harness](../harness/index.md)
+
+-   :material-account-group: **Workflows**
+
+    ---
+
+    Roles, flows, checks, long steps and recovery.
+
+    [:octicons-arrow-right-24: Workflows](../workflows/index.md)
+
+-   :material-lightbulb-on-outline: **How Garuda works**
+
+    ---
+
+    The one-page mental model behind both parts.
+
+    [:octicons-arrow-right-24: How Garuda works](how-garuda-works.md)
+
+-   :material-stairs: **Tutorials**
+
+    ---
+
+    Short recipes in seven levels, easy to hard.
+
+    [:octicons-arrow-right-24: Tutorials](../use-cases/index.md)
+
+</div>

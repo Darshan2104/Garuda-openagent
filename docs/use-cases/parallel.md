@@ -1,8 +1,20 @@
 # Level 4 · Run work in parallel
 
-<span class="gd-level">Level 4</span> Queue tasks in the background, let two
-of them edit the same repository without colliding, merge the results only
-after your checks pass, and watch it all from one place.
+<span class="gd-level">Level 4</span> Queue tasks in the background, let two of them edit the same repository without colliding, merge the results only after your checks pass, and watch it all from one place.
+
+**After this level you can:**
+
+- start a task in the background and follow it with `garuda sessions`;
+- give each task its own Git worktree and branch;
+- merge a worktree's work only after your checks pass in Docker;
+- answer approvals from elsewhere, cap runs per runtime, and read usage in the dashboard.
+
+## Before you start
+
+- Garuda is installed and can run a task: with a model for the native harness,
+  or as a [role](teams.md#run-a-task-as-a-role) on Claude Code or Codex.
+- A Git repository with at least one commit, for the worktree recipes.
+- Docker, for `garuda sessions merge`: its checks run only in a container.
 
 ```mermaid
 flowchart LR
@@ -13,6 +25,21 @@ flowchart LR
   click wt "#let-two-tasks-edit-at-once"
   click merge "#check-and-merge-a-worktree-session"
 ```
+
+## Recipes on this page
+
+| Recipe | Use it when | Command or file |
+|---|---|---|
+| [Run a task in the background](#run-a-task-in-the-background) | A task takes a while and you want your terminal back | `garuda run --bg --name docstrings -t "…"` |
+| [See who owns a session and whether it can be recovered](#see-who-owns-a-session-and-whether-it-can-be-recovered) | A session looks stuck | `garuda sessions show docstrings --json` |
+| [Let two tasks edit at once](#let-two-tasks-edit-at-once) | You want a second editing task while one is still working | `garuda run --bg --isolation worktree -t "…"` |
+| [Check and merge a worktree session](#check-and-merge-a-worktree-session) | You want a worktree's work only if your checks pass | `garuda sessions merge docstrings --image my-checks --check "…"` |
+| [Run a flow in its own worktree](#run-a-flow-in-its-own-worktree) | A flow should edit on its own branch, with checkpoints | `garuda flow run plan-build-review --isolation worktree -t "…"` |
+| [Answer an approval from another terminal or the browser](#answer-an-approval-from-another-terminal-or-the-browser) | A session waits on `[y/N]` and you are somewhere else | `garuda approvals list latest` |
+| [Limit how many runs happen at once](#limit-how-many-runs-happen-at-once) | You want to cap spend or load on a runtime | `capacity:` in `~/.agent/settings.yaml` |
+| [Watch it all in the dashboard](#watch-it-all-in-the-dashboard) | You want every session, approval and result on one page | `garuda web` |
+| [See usage, cost and limits](#see-usage-cost-and-limits) | You want to know which models ran and how much they used | `garuda web --read-only`, then **Usage** |
+| [Study an external harness run](#study-an-external-harness-run) | You want to see what a Claude Code or Codex step did | `observability.trace_detail: commands` |
 
 ## Run a task in the background
 
@@ -26,7 +53,7 @@ garuda sessions
 garuda sessions show docstrings
 ```
 
-```text
+```text title="What you should see"
 65c48099-dc29-4c8d-8e87-e088d75fae9a
 [garuda] queued in the background; follow it with `garuda sessions`, stop it with `garuda sessions cancel 65c48099`
 
@@ -64,13 +91,16 @@ The session ID goes to stdout and the `[garuda]` line to stderr, so
   the flow it belongs to. Add `--json` for scripts.
 - The worker's own output is `worker.log` in the session's folder under
   `~/.agent/sessions/`.
+
+**Watch for**
+
 - A background run has nobody to answer approvals, so an action that needs
   one is denied and recorded, as in any headless run.
 
 Stop one with `garuda sessions cancel NAME`. A queued session is removed; a
 running one is asked to stop and ends `cancelled`:
 
-```text
+```text title="What you should see"
 [garuda] removed from the queue before it started
 [garuda] asked the running worker to stop
 ```
@@ -89,7 +119,7 @@ waiting, still running, or safe to recover — before you start it again.
 garuda sessions show docstrings --json | jq '.ownership | {owner, waiting: .progress.waiting, reconciliation}'
 ```
 
-```json
+```json title="What you should see"
 {
   "owner": {"pid": 48211, "source": "state", "liveness": "dead"},
   "waiting": [],
@@ -121,8 +151,12 @@ garuda sessions show docstrings --json | jq '.ownership | {owner, waiting: .prog
   When quota recovery owns the session (`owner_scheduled`, or `blocked` on a
   quota-recovery state) the path is `garuda recovery status`, which only reports.
 - Inspection starts, stops and repairs nothing, and the dashboard's session
-  page shows the same view and adds no controls. A record Garuda cannot read makes
-  the status `unknown`, never `eligible`.
+  page shows the same view and adds no controls.
+
+**Watch for**
+
+- Only `eligible` means there is a repair path. A record Garuda cannot read
+  makes the status `unknown`, never `eligible`.
 
 ## Let two tasks edit at once
 
@@ -140,7 +174,7 @@ Each command prints its session ID as above. `garuda sessions show NAME`
 names the branch, and the worker log records where it works. A foreground run
 (without `--bg`) prints the same at the end:
 
-```text
+```text title="What you should see after a foreground run"
 [garuda] worked in worktree ~/.agent/worktrees/ad541ef8…/d4f715c3-… on branch garuda/d4f715c3-… (a separate checkout, not a sandbox)
 [garuda] uncommitted changes in the source checkout were not carried over
 [garuda] to integrate: garuda sessions merge d4f715c3 --check 'COMMAND'
@@ -150,10 +184,13 @@ names the branch, and the worker log records where it works. A foreground run
 
 - Each session gets its own linked Git worktree on a `garuda/<session ID>`
   branch, under `~/.agent/worktrees/`. Your checkout isn't touched.
-- The worktree starts from your last commit. Uncommitted changes in your
-  checkout are **not** carried over, so commit first if the task needs them.
 - `--isolation auto` uses a worktree only while another session is editing
   the workspace, and edits in place otherwise.
+
+**Watch for**
+
+- The worktree starts from your last commit. Uncommitted changes in your
+  checkout are **not** carried over, so commit first if the task needs them.
 - Without `--isolation`, a second session that wants to edit the same
   workspace is refused instead of mixing its changes with the first.
 - A worktree is a separate place to edit, not confinement: the agent can still
@@ -174,7 +211,7 @@ printf 'FROM python:3.12-slim\nRUN pip install --no-cache-dir pytest\n' | docker
 garuda sessions merge docstrings --image my-checks --check "python -m pytest -q -p no:cacheprovider"
 ```
 
-```text
+```text title="What you should see"
 [garuda] check passed in Docker: python -m pytest -q -p no:cacheprovider
 [garuda] integration commit 275404d5… published as refs/garuda/integration/65c48099-…
 [garuda] to apply it, with master checked out:
@@ -201,10 +238,16 @@ garuda sessions remove-worktree docstrings
    fast-forward command. Your checkout and branches are never changed for
    you.
 
-`remove-worktree` refuses while the work is unpublished
-(`worktree.unmerged: … holds work that was never published; merge it or pass --force`);
-`--force` removes it anyway. The default image is `python:3.12-slim`, and
-`--timeout` (seconds, default 600) bounds each check.
+The default image is `python:3.12-slim`, and `--timeout` (seconds, default
+600) bounds each check.
+
+**Watch for**
+
+- No Docker means no merge; a check on the host is never used instead.
+- The merge refuses on conflicts with your current branch.
+- `remove-worktree` refuses while the work is unpublished
+  (`worktree.unmerged: … holds work that was never published; merge it or pass --force`);
+  `--force` removes it anyway.
 
 ## Run a flow in its own worktree
 
@@ -219,7 +262,7 @@ garuda flow show latest
 garuda flow rollback FLOW_ID --to 1
 ```
 
-```text
+```text title="What you should see"
 [garuda] plan (attempt 1): done
 [garuda] build (attempt 1): done
 …
@@ -242,10 +285,15 @@ garuda flow rollback FLOW_ID --to 1
   checkpoints; your branch, index and HEAD are never touched.
 - `garuda flow rollback FLOW --to N` restores the worktree's files to
   checkpoint N, only while the flow isn't running. The state it replaced
-  becomes a new checkpoint, so a rollback can be undone. A flow that ran in your
-  checkout refuses with `flow.rollback_shared`.
+  becomes a new checkpoint, so a rollback can be undone.
 - Integrate the result with `garuda sessions merge FLOW --check COMMAND`, as
-  for a worktree session above. A running or quarantined flow refuses
+  for a worktree session above.
+
+**Watch for**
+
+- A flow that ran in your checkout refuses a rollback with
+  `flow.rollback_shared`.
+- A running or quarantined flow refuses to merge
   (`integration.flow_unsettled`), and a flow run with `--check` merges only
   after its checks passed (`integration.flow_unverified`).
 - A dashboard start runs only in the shared checkout; a flow that sets
@@ -265,7 +313,7 @@ garuda approvals list latest
 garuda approvals answer latest apr-1-1791279590045-9f3c2a1b --allow --digest 5e0c…
 ```
 
-```text
+```text title="What you should see"
 apr-1-1791279590045-9f3c2a1b  approval   bash({'command': 'chmod +x scripts/test.sh'})  digest=5e0c…
 [garuda] answered apr-1-1791279590045-9f3c2a1b: allow (the session decides once; a late or mismatched answer is a denial)
 ```
@@ -294,67 +342,78 @@ apr-1-1791279590045-9f3c2a1b  approval   bash({'command': 'chmod +x scripts/test
 - Cancelling a turn disconnects the asks waiting at that moment and denies any
   ask the turn still makes before its boundary, recorded as `cancelled`, so
   these requests do not wait out the five-minute timeout.
-- `--deny` refuses. An unanswered request times out after five minutes and is
-  denied.
+- `--deny` refuses.
+
+**Watch for**
+
+- An unanswered request times out after five minutes and is denied.
 - `garuda run` and `--bg` runs don't wait: their approvals are denied as soon
   as they're asked, so there is nothing to answer.
+- If the run that asked has exited, the answer is refused
+  (`approval.owner_gone`).
 
-The same audit covers Garuda's native runtime and its own ACP server. An ACP
-editor can answer the pending `approvalId` using `session/approve`; it may also
-echo the `request_digest` from `session/request_permission`. The broker binds an
-id-only answer to the live request in that session and rechecks its ceiling and
-expiry. Unknown, foreign, replayed or mismatched answers refuse and leave a
-separate denial observation in the bounded decision trail. A legacy callback
-without a broker request also refuses. If an editor replies with a stale or
-mismatched `request_digest`, the server records the refusal and denies the
-request it sent, whether the editor tried to allow or deny it. The prompt then
-proceeds without waiting out the timeout.
+??? note "Approvals from an ACP editor"
 
-For example, cancel an ACP prompt while its first `write_file` request is waiting:
+    The same audit covers Garuda's native runtime and its own ACP server. An ACP
+    editor can answer the pending `approvalId` using `session/approve`; it may also
+    echo the `request_digest` from `session/request_permission`. The broker binds an
+    id-only answer to the live request in that session and rechecks its ceiling and
+    expiry. Unknown, foreign, replayed or mismatched answers refuse and leave a
+    separate denial observation in the bounded decision trail. A legacy callback
+    without a broker request also refuses. If an editor replies with a stale or
+    mismatched `request_digest`, the server records the refusal and denies the
+    request it sent, whether the editor tried to allow or deny it. The prompt then
+    proceeds without waiting out the timeout.
 
-```json
-{"jsonrpc":"2.0","id":3,"method":"session/cancel","params":{"sessionId":"YOUR_SESSION_ID"}}
-```
+    For example, cancel an ACP prompt while its first `write_file` request is waiting:
 
-If that turn attempts a second ASK before reaching its boundary, it is denied
-and recorded as `cancelled` without another editor prompt. The original prompt
-returns `stopReason: cancelled`; neither write receives permission.
+    ```json
+    {"jsonrpc":"2.0","id":3,"method":"session/cancel","params":{"sessionId":"YOUR_SESSION_ID"}}
+    ```
 
-To inspect recent ordinary tool decisions and refused answers after a run, read
-the bounded decision trail with Garuda’s session store from the host installation:
+    If that turn attempts a second ASK before reaching its boundary, it is denied
+    and recorded as `cancelled` without another editor prompt. The original prompt
+    returns `stopReason: cancelled`; neither write receives permission.
 
-```python
-import json
-from garuda.core.sessions import SessionStore
+??? note "Read the decision trail after a run"
 
-store = SessionStore()
-directory = store.session_dir(store.resolve("latest")) / "decision-audit"
-for name in ("previous.jsonl", "current.jsonl"):
-    path = directory / name
-    if path.exists():
-        for line in path.read_text().splitlines():
-            print(json.loads(line))
-```
+    To inspect recent ordinary tool decisions and refused answers after a run, read
+    the bounded decision trail with Garuda’s session store from the host installation:
 
-In this trail, a tool allowed by policy has an observation such as
-`{"outcome":"allow","action":"read_file","via":"policy",
-"policy_source":"mode","policy_mode":"smart"}` (other existing identity and
-timestamp fields are retained). A denied path rule reports, for example,
-`policy_source: path-rule:deny:0`; the index refers to the effective rule list.
-Each decision has one record, including reauthorization after a hook rewrite.
-These records omit tool arguments, create no approval prompt or inbox file, and
-preserve the policy’s allow/deny result even when an observation cannot be
-written (a warning is logged). Two segments retain at most 2 MiB of recent
-observations; rotation discards older entries, so missing history is unknown.
-The trail only ever creates `decision-audit/` inside an existing session
-directory: an observation written after the session was deleted is dropped with
-a warning rather than recreating the session as an orphan. Parked approvals keep
-their existing durable metadata and inbox records; a failure to persist their
-authoritative decision still refuses a grant.
+    ```python
+    import json
+    from garuda.core.sessions import SessionStore
 
-An editor request also ends when another channel answers, the approval times
-out, or the turn is cancelled. A client error denies the pending request; a
-late editor reply is ignored and cannot reopen the decision or end the server.
+    store = SessionStore()
+    directory = store.session_dir(store.resolve("latest")) / "decision-audit"
+    for name in ("previous.jsonl", "current.jsonl"):
+        path = directory / name
+        if path.exists():
+            for line in path.read_text().splitlines():
+                print(json.loads(line))
+    ```
+
+    In this trail, a tool allowed by policy has an observation such as
+    `{"outcome":"allow","action":"read_file","via":"policy",
+    "policy_source":"mode","policy_mode":"smart"}` (other existing identity and
+    timestamp fields are retained). A denied path rule reports, for example,
+    `policy_source: path-rule:deny:0`; the index refers to the effective rule list.
+    Each decision has one record, including reauthorization after a hook rewrite.
+    These records omit tool arguments, create no approval prompt or inbox file, and
+    preserve the policy’s allow/deny result even when an observation cannot be
+    written (a warning is logged). Two segments retain at most 2 MiB of recent
+    observations; rotation discards older entries, so missing history is unknown.
+    The trail only ever creates `decision-audit/` inside an existing session
+    directory: an observation written after the session was deleted is dropped with
+    a warning rather than recreating the session as an orphan. Parked approvals keep
+    their existing durable metadata and inbox records; a failure to persist their
+    authoritative decision still refuses a grant.
+
+??? note "When an editor request ends"
+
+    An editor request also ends when another channel answers, the approval times
+    out, or the turn is cancelled. A client error denies the pending request; a
+    late editor reply is ignored and cannot reopen the decision or end the server.
 
 ## Limit how many runs happen at once
 
@@ -363,14 +422,13 @@ late editor reply is ignored and cannot reopen the decision or end the server.
 **Use it when** you want to cap spend or load on a runtime, across every way
 of starting a run.
 
-```yaml
-# ~/.agent/settings.yaml
+```yaml title="~/.agent/settings.yaml"
 capacity:
   native: 2
   claude: 1
 ```
 
-```text
+```text title="What garuda sessions shows"
 ID         NAME                     STATE      QUEUE    UPDATED                          TASK
 32283b4d   readme-badges            working    -        2026-10-06T10:08:43.117402+00:00 Add a short 'Usage' section
 c2222609   typo-pass                queued     #1       2026-10-06T10:08:42.905113+00:00 Fix any typos in README.md
@@ -380,25 +438,35 @@ c2222609   typo-pass                queued     #1       2026-10-06T10:08:42.9051
 
 - Background runs wait in a first-in, first-out queue per runtime until a slot
   frees up (`#1` is next).
+- The limit covers the CLI, SDK, dashboard, `garuda serve` and handoffs.
+
+**Watch for**
+
 - A foreground run that finds its runtime full is refused at once:
   `runtime 'claude' is at its capacity of 1 (32283b4d-… reserved)`.
-- The limit covers the CLI, SDK, dashboard, `garuda serve` and handoffs. A
-  runtime with no entry isn't limited, and a project file can't set one.
+- A runtime with no entry isn't limited, and a project file can't set one.
 
 ## Watch it all in the dashboard
 
 <p class="gd-facts">Opens: a local web page · Binds to: loopback only</p>
 
+**Use it when** several sessions run at once and you want their state,
+approvals and results on one page.
+
 ```bash
 garuda web
 ```
+
+**What happens**
 
 | Page | What you see |
 |---|---|
 | **Overview** (`#/`) | Where it opens: approvals waiting, crashed, waiting and paused sessions, what is running now (a flow's current step), the last results, and the harnesses your roles use. |
 | **Sessions** (`#/sessions`) | Every session's state, runtime, role and model, outcome and verification, queue position, branch, and approvals waiting. A session page streams live events and, for a flow, shows its steps and review. **Stop** cancels a background session. |
 | **Approvals** (`#/inbox`) | Every waiting approval, with Allow and Deny. |
+| **Runs** (`#/runs`) | Traces and metrics of what each agent did, with charts of tokens, duration and cost per run. Hover a run's column for its values; a click opens the run. |
 | **Setup** (`#/setup`) | Your roles, flows and agents, where each value came from, and diagnostics with a fix for each. Read-only. |
+| **Runtimes** (`#/runtimes`) | Runtime health, handoffs and recovery, with **Log in** and **Log out** for harnesses whose login command Garuda knows. |
 
 `garuda web --read-only` shows the same pages without Stop, Allow or Deny
 buttons. More in the [Web dashboard guide](../guides/web-dashboard.md).
@@ -416,6 +484,8 @@ garuda web --read-only
 
 Open **Usage** (`#/usage`) and **Providers** (`#/providers`).
 
+**What happens**
+
 - **Usage** totals the last 24 hours, 7 days or 30 days by work type, by
   harness and model, by role and by project, and exports CSV or JSON. Native
   calls, external-harness turns and snapshots are different units and are
@@ -431,6 +501,13 @@ Open **Usage** (`#/usage`) and **Providers** (`#/providers`).
 - The ledger is one owner-only file per month in `~/.agent/usage/`, kept for
   13 months. It holds identities and counts only.
 
+**Watch for**
+
+- An unknown price or limit reads *unknown*, never zero: check your
+  provider's own page for the bill.
+
+More in [Usage, cost and limits](../features/usage-and-limits.md).
+
 ## Study an external harness run
 
 <p class="gd-facts">Data: the session's trail and record · Never: tool output, messages or secrets</p>
@@ -438,8 +515,7 @@ Open **Usage** (`#/usage`) and **Providers** (`#/providers`).
 **Use it when** you want to see what a Claude Code or Codex step actually did, to
 find where a workflow wasted turns or was blocked.
 
-```yaml
-# ~/.agent/settings.yaml
+```yaml title="~/.agent/settings.yaml"
 observability:
   trace_detail: commands
 ```
@@ -447,6 +523,8 @@ observability:
 ```bash
 garuda sessions show latest --json
 ```
+
+**What happens**
 
 - Each tool call in the session's `acp-events.jsonl` now keeps its title, command,
   the paths it names and, inside a harness subagent, its parent call; a failed
@@ -461,6 +539,38 @@ garuda sessions show latest --json
 
 ## Next steps
 
-- [Level 5 · Build a team of roles](teams.md): give each kind of work its own harness and model.
-- [Worktree sessions](../harness/sessions.md#worktree-sessions): worktree sessions, merges and recovery in depth.
-- [Web dashboard](../guides/web-dashboard.md): everything the dashboard shows.
+<div class="grid cards" markdown>
+
+-   :material-account-group-outline: **Level 5 · Build a team of roles**
+
+    ---
+
+    Give each kind of work its own harness and model.
+
+    [:octicons-arrow-right-24: Next level](teams.md)
+
+-   :material-source-branch: **Worktree sessions**
+
+    ---
+
+    Worktree sessions, merges and recovery in depth.
+
+    [:octicons-arrow-right-24: Read](../harness/sessions.md#worktree-sessions)
+
+-   :material-monitor-dashboard: **Web dashboard**
+
+    ---
+
+    Everything the dashboard shows.
+
+    [:octicons-arrow-right-24: Read](../guides/web-dashboard.md)
+
+-   :material-chart-box-outline: **Usage, cost and limits**
+
+    ---
+
+    The usage ledger, known and unknown cost, and limit readings.
+
+    [:octicons-arrow-right-24: Read](../features/usage-and-limits.md)
+
+</div>

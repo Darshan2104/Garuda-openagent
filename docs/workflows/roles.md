@@ -1,5 +1,7 @@
 # Roles
 
+Give each job in a workflow its own harness, exact model and limits, once, in `garuda.yaml`.
+
 A **role** is a named job in `garuda.yaml`: which harness runs it, the exact
 model, the reasoning effort and the most it may do. Flows are written in terms
 of roles (`planner`, `coder`, `reviewer`, or any name you choose), and
@@ -11,8 +13,10 @@ reviewable settings rather than command-line flags.
 
 ## Quick example
 
-```yaml
-# ~/.agent/garuda.yaml
+Use this shape when Claude Code plans and reviews and Codex builds. Save it as
+`~/.agent/garuda.yaml`:
+
+```yaml title="garuda.yaml"
 version: 1
 defaults: {role: coder}
 roles:
@@ -42,6 +46,10 @@ garuda config check --probe
 garuda run --role coder -t "Add input validation to the signup form"
 ```
 
+`config check --probe` confirms each harness offers the model and mode;
+`garuda run --role coder` runs one task as that role. To connect a harness
+first, see [Use your subscriptions](subscriptions.md).
+
 ## Set up roles with garuda init
 
 `garuda init` looks up which harnesses are on your `PATH` (it runs nothing),
@@ -57,7 +65,7 @@ garuda doctor
 - All four roles go on Claude Code when it is installed; otherwise they are
   spread over the harnesses it finds, and it says so.
 - `--model HARNESS=ID` (repeatable) fills in an exact model id for a harness.
-  For the native loop, use `garuda init --model native=YOUR_PROVIDER_MODEL`.
+  For the native harness, use `garuda init --model native=YOUR_PROVIDER_MODEL`.
 - Without a confinement image, the scout, planner and reviewer are read-only
   by a guardrail, not by Docker: `permissions: smart`, `harness_mode: default`
   and a narrow `approvals.allow` list, so every edit asks and is denied inside
@@ -83,7 +91,8 @@ garuda init --flows all --model claude=sonnet --model claude=opus
 
 - **Roles.** `lead`, `researcher` and `citer` for `research` (Claude Code roles
   with `permissions: smart`; without Claude Code, init refuses
-  `init.flow_unsupported`), `lead` for `dual-review` and `split-build-review`,
+  `init.flow_unsupported`), `lead` for `dual-review`, `split-build-review`
+  and `orchestrate`,
   and `second-reviewer` and `qa` for the parallel groups of `dual-review` and
   `team-build`, as `permissions: readonly` roles.
 - **Independent reviewers.** A reviewer must run as another harness or model
@@ -91,7 +100,7 @@ garuda init --flows all --model claude=sonnet --model claude=opus
   second model for the reviewer's harness (`--model claude=sonnet --model
   claude=opus`), the reviewer gets the second one and every role stays on that
   harness. Otherwise the roles it reviews (`coder`, `planner` for
-  `reviewed-plan`, `lead` for `split-build-review`) move to another harness
+  `reviewed-plan`, `lead` for `split-build-review` and `orchestrate`) move to another harness
   init found, such as Codex; when one of them must stay on Claude Code
   (`research`'s `lead`), the reviewer moves instead. The output names each
   reviewer's harness and model and the roles it reviews.
@@ -103,7 +112,8 @@ garuda init --flows all --model claude=sonnet --model claude=opus
 - **Opt-in settings.** `approvals.signoff_steps: true` for `gated-build` and
   `approvals.parallel_edits: true` for `split-build-review`, each with a comment
   saying what it turns on. Both are user-only, which is why `--flows` does not
-  apply to `--project`.
+  apply to `--project`. `orchestrate` needs `flows: {orchestrate: true}` in your
+  user `settings.yaml`, which init never writes: turn it on first, then run init.
 - **Read-only roles.** A role that ends up read-only on a harness without a
   [confinement image](#read-only-roles-run-in-docker) is named in a note: a flow
   that uses it is refused before any session (`workspace.readonly_unenforced`).
@@ -220,6 +230,17 @@ long unattended flows.
 
 ## Read-only roles run in Docker
 
+There are three ways to keep a role on an external harness from editing. Pick
+by how strong the guarantee must be:
+
+| Way | What you write | What it guarantees | Needs |
+|---|---|---|---|
+| Confined | `permissions: readonly` or `write_policy: no-edits`, and `harnesses.<id>.confinement.image` | Enforced: the step runs in Docker with your workspace mounted read-only | Docker and an image you build |
+| Separated | The same role, and `harnesses.<id>.readonly_without_docker: copy` | Separation: the step runs on a throwaway copy and your workspace is compared afterwards. Not confined | Claude Code or Codex; flow steps only; not checked or dashboard-started flows |
+| Guardrail | `permissions: smart` with `harness_mode: default` (Claude Code) or `read-only` (Codex), and no `no-edits` | The harness asks before every change, and inside a flow nobody answers, so the change is denied | Nothing |
+
+A native role needs none of these: it uses Garuda's read-only tool guardrail.
+
 On an external harness, a role with `permissions: readonly` or
 `write_policy: no-edits` (and any no-edits step) runs only inside a Docker
 container that Garuda first proves is confined: your workspace mounted
@@ -297,15 +318,17 @@ non-ignored files; ignored files (`.env`, build output) are absent, and a
 workspace Garuda cannot snapshot (not Git, submodules, sparse checkout) refuses
 with `flow.snapshot_unavailable`.
 
-What each harness can do. This was checked against the installed adapters'
-own sources (claude-agent-acp 0.110.1, codex-acp 2.9.0, OpenCode 2.3.2) on
-2026-12-11; no harness was run live:
+??? note "What each harness can do in the separated tier"
 
-| Harness | Tier with the setting | Mode | What the adapter offers beyond it |
-| --- | --- | --- | --- |
-| Claude Code | copy + write and shell tools removed + ask-first mode + denied requests | `default` | The adapter passes `_meta.claudeCode.options` on `session/new` and `session/load` to the Claude Agent SDK. A separated session sends `disallowedTools` for `Bash`, `PowerShell`, `Write`, `Edit`, `MultiEdit` and `NotebookEdit`; no other session sends `_meta`. The adapter does not echo the request, so the session records what was asked, and the copy and the comparison stay the guarantee. Claude Code's own sandbox covers Bash only and has no single read-only switch. |
-| Codex | copy + Codex's own read-only sandbox + denied requests | `read-only` | `read-only` is Codex's OS sandbox (`readOnly`, no network). Its approval policy stays `on-request`, so escalation requests are asked and Garuda denies them. No option removes the shell or `apply_patch` tools. |
-| OpenCode | refused (`workspace.readonly_unenforced`) | none | `opencode acp` offers its primary agents as modes. The built-in `plan` agent denies edits but not shell, and there is no OS sandbox. A custom agent in config that denies edit and shell could work, but Garuda cannot classify one yet. |
+    What each harness can do. This was checked against the installed adapters'
+    own sources (claude-agent-acp 0.110.1, codex-acp 2.9.0, OpenCode 2.3.2) on
+    2026-12-11; no harness was run live:
+
+    | Harness | Tier with the setting | Mode | What the adapter offers beyond it |
+    | --- | --- | --- | --- |
+    | Claude Code | copy + write and shell tools removed + ask-first mode + denied requests | `default` | The adapter passes `_meta.claudeCode.options` on `session/new` and `session/load` to the Claude Agent SDK. A separated session sends `disallowedTools` for `Bash`, `PowerShell`, `Write`, `Edit`, `MultiEdit` and `NotebookEdit`; no other session sends `_meta`. The adapter does not echo the request, so the session records what was asked, and the copy and the comparison stay the guarantee. Claude Code's own sandbox covers Bash only and has no single read-only switch. |
+    | Codex | copy + Codex's own read-only sandbox + denied requests | `read-only` | `read-only` is Codex's OS sandbox (`readOnly`, no network). Its approval policy stays `on-request`, so escalation requests are asked and Garuda denies them. No option removes the shell or `apply_patch` tools. |
+    | OpenCode | refused (`workspace.readonly_unenforced`) | none | `opencode acp` offers its primary agents as modes. The built-in `plan` agent denies edits but not shell, and there is no OS sandbox. A custom agent in config that denies edit and shell could work, but Garuda cannot classify one yet. |
 
 With an image configured the setting has no effect: Docker is used exactly as
 above. A checked flow (`--check`) or a dashboard-started flow keeps requiring
@@ -382,7 +405,10 @@ garuda config check --probe
   reports what the installed adapter refuses. Read-only roles are not probed,
   because they run in their Docker image. It exits `1` on any error.
 
-```text
+This sample was recorded with the older Claude adapter, 0.85.0; a newer adapter
+prints its own version and may offer more options.
+
+```text title="What you should see"
 [ok] coder: claude haiku — claude 0.85.0 offers mode=acceptEdits, model=haiku
 [error] fast-coder: claude haiku — claude 0.85.0: role.option_missing: the agent offers no 'effort' option for model 'haiku' this session
 ```
@@ -395,7 +421,7 @@ needs that provider's API key; a project file may set one only after
 `garuda config trust`. `effort`, `permissions` and `agent` apply exactly as the
 matching `garuda run` flags; `harness_mode` and `approvals` do not apply, and a
 read-only native role uses Garuda's read-only tool guardrail, not Docker. See
-[The Garuda harness](../harness/index.md).
+[The native harness](../harness/index.md).
 
 ## Limits and gotchas
 
@@ -408,6 +434,44 @@ read-only native role uses Garuda's read-only tool guardrail, not Docker. See
 - A reviewer must differ from the reviewed role in harness or model, and must
   not be one of its fallbacks or consult targets
   ([Review loops](defining-flows.md#review-loops)).
+
+## Next steps
+
+<div class="grid cards" markdown>
+
+-   :material-account-key: **Use your subscriptions**
+
+    ---
+
+    Install and log in to each harness, then mix them in one flow.
+
+    [:octicons-arrow-right-24: Connect them](subscriptions.md)
+
+-   :material-file-tree: **Defining a flow**
+
+    ---
+
+    Put your roles to work in steps, review loops and parallel groups.
+
+    [:octicons-arrow-right-24: Flow reference](defining-flows.md)
+
+-   :material-hammer-wrench: **Build your own workflow**
+
+    ---
+
+    A step-by-step tutorial from an empty file to your own flow.
+
+    [:octicons-arrow-right-24: Build one](build-your-own.md)
+
+-   :material-cog: **Configuration**
+
+    ---
+
+    Every workflow key in `garuda.yaml` in one place.
+
+    [:octicons-arrow-right-24: Configuration](configuration.md)
+
+</div>
 
 ## See also
 
