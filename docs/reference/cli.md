@@ -628,7 +628,11 @@ failed step's cause. A worktree flow also lists its worktree and numbered
 checkpoints. Under a delegate step's attempt it prints one line per worker
 round (`round 1: 3 workers, 2 done, 1 failed (r1-us: ran past its deadline)`)
 and the lead's final decision (`lead: summary on turn 3`), and with a citer the
-citation pass (`citations: done`, or `citations: failed (CODE)`).
+citation pass (`citations: done`, or `citations: failed (CODE)`). Under an
+`orchestrate` step's attempt it prints a task table (round, task, agent, runtime
+and model, status, files changed), why each task that is not done is not, the
+lead's last decision, the session count and what was combined. `(reused)` marks a
+task an earlier attempt finished. In file names, control characters show as `?`.
 
 Without `FLOW`, it lists this project's recent flow sessions, newest first:
 the full id, flow name, state (as `garuda sessions` reports it: `working` while

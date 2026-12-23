@@ -78,6 +78,7 @@ says what happened.
 | A sign-off was rejected with no note or no rounds left, or its `timeout_min` passed | `flow.signoff_rejected`, `flow.signoff_expired` | Resume stops again and never approves; start a new flow |
 | A sign-off flow was started while `approvals.signoff_steps` is off, or its sign-off records under the flow's `signoffs/` folder cannot be read | `flow.signoff_disabled`, `flow.signoff_unreadable` | Turn the setting on in your user config, or inspect the records; nothing was approved. Start a new flow if a record is damaged |
 | A worker of a parallel editing step failed (no notes, outside its paths, unreadable copy) | `flow.step_failed` with cause `delegate.workers_failed`; nothing applied | `garuda flow resume FLOW_ID` runs only the failed workers again |
+| An `orchestrate` step hit a usage limit, failed, stalled or was interrupted before its changes were applied | `flow.quota_wait`, `flow.step_failed`, `flow.tasks_invalid`, `flow.output_missing`, `flow.orchestrate_stalled`, `flow.interrupted`; nothing applied | `garuda flow resume FLOW_ID` keeps the finished rounds and tasks ([details](#resuming-an-orchestrate-step)) |
 | A configuration file (`garuda.yaml`, `settings.yaml`, an agent definition) is in a folder other users can write to or own, for example a `~/.agent` made under `umask 002` | `flow.source_folder_untrusted`, naming the file and the folder | `chmod go-w FOLDER`, then `garuda flow resume FLOW_ID` ([details](../reference/troubleshooting.md#flow-step-stops)) |
 | A read-only (`no-edits`) step changed the workspace | `flow.no_edits_changed`, naming the changed paths | Nothing is reverted: remove or restore the paths yourself, then `garuda flow resume FLOW_ID` (it refuses, naming the paths, while they are still there); a checked or dashboard flow cannot resume: start a new flow |
 | A parallel editing step was interrupted after it started writing the workers' changes | `flow.quarantined` (`flow.delegate_combine_recorded` only if Garuda's records disagree and a later attempt would start) | Resume refuses: inspect the workspace (`git status`), then start a new flow |
@@ -149,6 +150,42 @@ session):
 
 If the `garuda` process itself was killed, nothing is deleted. Whatever is
 left goes with the flow's session when the session is deleted.
+
+### Resuming an orchestrate step
+
+An `orchestrate` step records each of the lead's decisions before its tasks start,
+and each task when it finishes, with its patch and notes. `garuda flow resume
+FLOW_ID` runs the step as a new attempt that:
+
+- keeps every finished round and every finished task of the round that stopped. A
+  task that failed stays failed, and the lead is told;
+- runs the tasks a usage limit or an interruption cut off, and a lead turn that
+  failed or gave no usable reply;
+- after `flow.orchestrate_stalled`, runs the last round's tasks again and counts
+  failed rounds from zero.
+
+Garuda rebuilds the work from your workspace and checks every stored patch again as
+it did the first time. A patch, notes, plan or summary that is missing or changed is
+not used: that task or lead turn runs again, and so does everything after it.
+
+The step starts over when anything the work depended on changed: the task, the
+step's inputs or prompt, the lead, an agent (role, prompt, `web`), a role's runtime,
+model or permissions, or the workspace. `max_rounds`, `max_parallel` and `limits`
+may change. A project `garuda.yaml` that Git does not ignore is part of the
+workspace, so editing it starts the step over too; to raise `max_rounds` for a
+resume, keep the flow in your user `garuda.yaml`.
+
+One attempt counts at most 30 sessions. Work it reuses counts as when it ran;
+sessions whose work was lost do not, so a resume has as much room as the stopped
+attempt had. All attempts of the step together may start 90 sessions, then it stops
+with `flow.orchestrate_sessions_spent`.
+
+An attempt that began writing its changes into your workspace is never run again
+(`flow.quarantined`), and neither is one whose `garuda` process was killed: inspect
+the workspace, then start a new flow. The step's copies of the workspace are
+deleted when an attempt ends. Its patches
+(`flow/orchestrate/<step>-<attempt>/round-<N>/`) stay until the flow's session is
+deleted.
 
 A **checked** flow runs each step in a supervised worker, so it can settle an
 interrupted step itself: once the worker tree (and any confinement container)

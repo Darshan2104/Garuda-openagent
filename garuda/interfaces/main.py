@@ -2642,6 +2642,11 @@ def run_flow(args) -> int:
 
                 for line in round_lines(receipt):
                     print(f"    {line}")
+            if receipt.get("kind") == "orchestrate":
+                from garuda.flows.orchestrate import table_lines
+
+                for line in table_lines(receipt):
+                    print(f"    {line}")  # who did what, on what (#1237)
             from garuda.flows.requirements import show_lines as requirement_lines
 
             for line in requirement_lines(receipt):

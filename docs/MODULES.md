@@ -1054,8 +1054,7 @@ each in its own copy of I with its agent's role, `approvals.allow` and, with
 `web: true`, the `fetch` tool kind (`prompting.assemble_agent`); `run_task`
 verifies the base, captures the change and fails a task that changed a file
 outside its `paths` or gave no notes after the repair turn. Accepted patches are
-proved and applied to I (`_integrate`) and kept under
-`<flow>/orchestrate/<step>-<attempt>/round-N/`. On the summary, `finish`
+proved and applied to I (`_integrate`). On the summary, `finish`
 captures I against Base_0, checks it against the union of accepted paths and
 applies it to the workspace (refused as `combine.stale_base` if the workspace
 moved). When the last, summary-only turn gives no usable reply after its retry
@@ -1066,6 +1065,21 @@ the work is applied as usual. Two rounds in a row where every task failed stop a
 (`flow.quota_wait`), another runtime's limit fails that task. `cleanup` removes
 every copy on every exit path. `summary_lines` prints the summary in
 `garuda flow run`.
+
+Records and resume (#1237) use the same append-only progress file: `_record_lead`
+before a decision's tasks start, `_run_recorded` as each task settles (its patch
+stored first by `_keep_patch`, under
+`<flow>/orchestrate/<step>-<attempt>/round-N/`), `_record_round` after the combine.
+`load_earlier` picks the attempt to reuse (same `context_digest`, not withdrawn; an
+attempt that stopped while still replaying is passed over for the one it replayed);
+`run` then takes each turn from `_reuse_lead` and `_reuse_tasks` until the first one
+that does not hold, writes `resumed` (`_go_live`) and runs the rest. `_restore`
+proves a stored patch again, and a replayed round goes through `_integrate` like a
+live one. `_cap_stop` holds the session cap (reused sessions count, lost ones do
+not) and the total over all attempts (`flow.orchestrate_sessions_spent`).
+`recovered_fields` gives an interrupted attempt's receipt its rounds; `table_lines`
+is the `garuda flow show` table and `read_model._orchestrate_attempt` the
+`orchestrate` block of `flow show --json` and `flow export`.
 
 `signoff.py` (#1053) owns sign-off steps: write-once request, decision and
 "note returned" records under `<flow>/flow/signoffs/`, each named by step and
