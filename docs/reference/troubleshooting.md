@@ -984,7 +984,7 @@ a flow's design, never errors, and never change the exit code. See
 
 | Code | Meaning | What to do |
 |---|---|---|
-| `advice.edit_unchecked` | A step may edit and nothing after it reviews or checks the result. `config check` cannot see a `--check` on the command line, which would also cover it. | Add `review: {by: ROLE}` on the step, a later check step, or `checks:` in `garuda.yaml` (and `write_policy: no-edits` if the step need not edit). |
+| `advice.edit_unchecked` | A step may edit and nothing after it reviews or checks the result. `config check` cannot see a `--check` on the command line, which would also cover it. | Add `review: {by: ROLE}` on the step, a later check step, or `checks:` in `garuda.yaml` (and `write_policy: no-edits` if the step need not edit). An `orchestrate` step takes only the review or the check step. |
 | `advice.no_silence_limit` | An external harness step has no silence limit and no deadline, so a harness that hangs keeps the flow waiting. | Add `limits: {silence_min: 30}` (or a `deadline_min`) on the step or the flow, or set `flows: {protections: true}` in your global `settings.yaml`. |
 | `advice.output_unread` | A step outputs a `patch`, `findings` or `review` that no later step reads. | Add the artifact to a later step's `inputs`, or remove it from `outputs`. |
 | `advice.input_by_position` | A step takes a plain `plan` or `patch` input while several earlier steps output one, so it gets the latest by position. | Name the producer: `inputs: [{type: patch, from: STEP}]`. |
@@ -1307,7 +1307,7 @@ and the worker codes `combine.out_of_scope`, `combine.metadata_path`,
 |---|---|---|
 | `flow.review_invalid` | The reviewer's review block did not parse (it must be `verdict:` and `findings:` lines). | A checked flow: `garuda flow resume FLOW` runs the reviewer again on the same candidate. Otherwise start a new flow. |
 | `flow.review_changes_requested` | The reviewer still asked for changes after `review.max_rounds`. | Not resumable. Read the findings in `garuda flow show FLOW`, then start a new flow or raise `review.max_rounds`. |
-| `flow.review_not_independent` | The reviewer would run as the same harness and model as the reviewed role (for a delegate step with `mode: edit`, its lead or its worker), one of its fallbacks, or a role it may consult. | Give the reviewer a different model, or remove it from the reviewed role's `consult:` list. |
+| `flow.review_not_independent` | The reviewer would run as the same harness and model as the reviewed role (for a delegate step with `mode: edit`, its lead or its worker; for an `orchestrate` step, its lead or any agent), one of its fallbacks, or a role it may consult. | Give the reviewer a different model, or remove it from the reviewed role's `consult:` list. |
 | `flow.review_candidate_unknown` | The reviewed step's workspace version cannot tell candidates apart, usually because the workspace is not a Git work tree. | Run the flow in a Git repository, or set `independent: false` on the review. |
 | `flow.review_unresolved` | On resume, a reviewed step had finished but its reviewer never approved it. | Start a new flow. |
 | `flow.review_stale_candidate` | The workspace changed after the reviewed step finished, or while the reviewer ran, so the review does not describe the current candidate. Never counted as an approval. | Do not edit the workspace during a review. Start a new flow. |

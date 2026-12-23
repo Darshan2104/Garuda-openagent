@@ -119,6 +119,11 @@ count in the next attempt, so a resume has the room the stopped attempt had. All
 attempts of the step together start at most :data:`ATTEMPTS_FACTOR` times that cap
 (``flow.orchestrate_sessions_spent``), so resuming never goes on forever.
 
+**Review (#1240).** With ``review: {by}`` the engine runs one attempt per review round,
+each on top of the work the last one applied; everything above about "the step" and
+its attempts then holds within one review round
+(:mod:`garuda.flows.orchestrate_review`).
+
 Separation, not confinement: a session runs on the host
 with its role's permissions; Garuda detects writes to the workspace, the base
 repositories and the integration copy, not elsewhere.
@@ -507,6 +512,13 @@ class _Orchestration:
         #: Sessions started here and by the step's earlier attempts.
         self.started = 0
         self.started_earlier = 0
+        #: The review round this attempt runs (1 without ``review``), and what the
+        #: reviewer asked for (:mod:`garuda.flows.orchestrate_review`, #1240).
+        self.review_round = 1
+        self.findings = None
+        #: A reviewed attempt's own session record, until :meth:`finish_session` settles it.
+        self.session_id: str | None = None
+        self._session_open = True
 
     # -- records -----------------------------------------------------------------------
 
@@ -530,24 +542,28 @@ class _Orchestration:
         except Exception:  # noqa: BLE001
             _reraise_cancellation()
 
+    def finish_session(self, success: bool) -> None:
+        """Settle a reviewed attempt's own session record, once (#1240); never raises."""
+        from garuda.flows.delegate_edit import _finish_session
+
+        if self.session_id is not None and self._session_open:
+            self._session_open = False
+            _finish_session(self.runner, self.session_id, success)
+
     def _load(self, ref: dict) -> str:
         from garuda.flows import artifacts as art
 
         return art.load(self.runner.dir, art.ArtifactRef.from_dict(ref),
                         workspace_version=self.version)
 
-    def earlier_combine(self) -> int | None:
-        """The latest earlier attempt whose last ``combine`` record is ``applying`` or
-        ``applied`` (its work may be in the workspace), or None."""
-        from garuda.flows.delegate import progress_path, read_progress
+    def earlier_combine(self, review_round: dict | None = None) -> int | None:
+        """The latest earlier attempt whose work may be in the workspace and that this
+        attempt may not follow, or None. Only the next review round may follow an
+        attempt that applied its work (#1240)."""
+        from garuda.flows import orchestrate_review
 
-        for earlier in range(self.attempt - 1, 0, -1):
-            rows = [row for row in read_progress(progress_path(self.runner.dir, self.step_id,
-                                                               earlier))
-                    if row.get("event") == "combine"]
-            if rows and rows[-1].get("status") in ("applying", "applied"):
-                return earlier
-        return None
+        return orchestrate_review.earlier_combine(self.runner, self.step_id, self.attempt,
+                                                  review_round)
 
     # -- resume (#1237) ----------------------------------------------------------------
 
@@ -564,7 +580,10 @@ class _Orchestration:
             "lead": self.settings["lead"], "agents": self.agents,
             "prompt": self.step.get("prompt"), "roles": plans, "task": self.runner.task,
             "inputs": [[ref.type, ref.digest] for ref, _ in self.inputs],
-            "base": self.base0.tree}, sort_keys=True).encode("utf-8")).hexdigest()
+            "base": self.base0.tree,
+            # A review round never reuses another one's work, even on the same tree (#1240).
+            **({"review_round": self.review_round} if self.review_round != 1 else {}),
+        }, sort_keys=True).encode("utf-8")).hexdigest()
 
     def load_earlier(self) -> None:
         """Find the attempt to reuse. The latest earlier attempt with records decides:
@@ -577,6 +596,8 @@ class _Orchestration:
         chosen = None
         for earlier in range(self.attempt - 1, 0, -1):
             rows = read_progress(progress_path(self.runner.dir, self.step_id, earlier))
+            if rows and _round_recorded(rows) != self.review_round:
+                break  # another review round's attempts: nothing reused, own total (#1240)
             self.started_earlier += _sessions_started(rows)
             if chosen is None and rows:
                 start = next((row for row in rows if row.get("event") == "start"), {})
@@ -947,7 +968,9 @@ class _Orchestration:
     def _cap_stop(self, what: str, need: int = 1):
         total = ATTEMPTS_FACTOR * self.cap
         if self.started_earlier + self.started + need > total:
-            return _stopped(SESSIONS_STOP, f"every attempt of step {self.step_id} together may "
+            return _stopped(SESSIONS_STOP, f"every attempt of step {self.step_id} together "
+                            + (f"in review round {self.review_round} "
+                               if self.review_round != 1 else "") + "may "
                             f"start {total} sessions, and {self.started_earlier + self.started} "
                             f"were started before {what}; nothing was applied, and a resume "
                             "stops here again: start a new flow", self.step_id)
@@ -998,7 +1021,7 @@ class _Orchestration:
                 if row.get("notes")]
 
     def lead_prompt(self, turn: int, note: str | None, sizes: list) -> str:
-        from garuda.flows import prompting
+        from garuda.flows import orchestrate_review, prompting
 
         last = max((row["round"] for row in self.ledger), default=None)
         latest = [row for row in self.ledger if row["round"] == last]
@@ -1011,7 +1034,8 @@ class _Orchestration:
             plan=self._load(self.plan_ref) if self.plan_ref else None, diff=self.round_diff,
             rounds_left=self.max_turns - turn, max_tasks=self.task_room(turn),
             max_inputs=MAX_INPUTS, note=note, attached=self.attached, sizes=sizes,
-            native=native.is_native(self.lead_plan))
+            native=native.is_native(self.lead_plan)) \
+            + orchestrate_review.findings_block(self.findings, sizes)
 
     def check_inputs(self, tasks: list[dict]) -> str | None:
         """Every task's ``inputs`` name tasks of earlier rounds that finished (``done``)."""
@@ -1681,6 +1705,12 @@ def _sessions_started(rows: list[dict]) -> int:
                and row.get("label") != "integration")
 
 
+def _round_recorded(rows: list[dict]) -> int:
+    """The review round an attempt's progress records say it ran (1 without one, #1240)."""
+    start = next((row for row in rows if row.get("event") == "start"), {})
+    return start.get("review_round", 1)
+
+
 def _turns(rows: list[dict]) -> dict[int, dict]:
     """``{turn: {"lead", "tasks": {id: row}, "round": status or None}}`` for every settled
     lead turn in an attempt's progress records (the last record of each wins)."""
@@ -1757,15 +1787,23 @@ def recovered_fields(flow_dir: Path, step: dict, attempt: int) -> dict:
                    if type(start.get("reuses")) is int else {}),
                 "combine": {"status": combined[-1].get("status")} if combined
                 else {"status": "not_applied", "reason": "flow.interrupted"},
+                # A reviewed step's own session: a later review reads its baseline (#1240).
+                **{key: start[key] for key in ("session_id", "review_round") if key in start},
                 "progress": f"progress/{path.name}"}
     except Exception:  # noqa: BLE001 - a record is data: the receipt is written without it
         return {}
 
 
-async def run(runner, step: dict, done: list, lease, *, attempt: int) -> dict:
+async def run(runner, step: dict, done: list, lease, *, attempt: int, prompt_extra=None,
+              review_round: dict | None = None) -> dict:
     """Run one attempt of ``step`` (an orchestrate step) and return its receipt; raise its
-    stop (after its receipt, when it has an intent)."""
-    from garuda.flows import combine
+    stop (after its receipt, when it has an intent).
+
+    With ``review`` (#1240) the engine's review loop calls this once per review round:
+    ``review_round`` is ``{"round", "history", "max_rounds"}`` and ``prompt_extra`` the
+    findings with the round brief, for the lead only
+    (:mod:`garuda.flows.orchestrate_review`)."""
+    from garuda.flows import combine, orchestrate_review
     from garuda.flows.delegate import UNCHECKABLE_STOP, _reraise_cancellation
     from garuda.flows.engine import JOURNAL, FlowStopped, _append, _now, _settled_sync
     from garuda.workspace.no_edits import NoEditsGuard
@@ -1775,6 +1813,8 @@ async def run(runner, step: dict, done: list, lease, *, attempt: int) -> dict:
         raise FlowStopped(*refusal, step=step["id"])
     plans = session_plans(runner, step)
     work = _Orchestration(runner, step, done, attempt=attempt, plans=plans)
+    work.review_round = orchestrate_review.round_of(review_round)
+    work.findings = orchestrate_review.round_findings(prompt_extra, work.review_round)
     work.inputs = await runner._inputs(step, done)
     work.attached = await runner._attachments(work.inputs, done)
     work.version = version_before = await runner._version_for_flow()
@@ -1783,7 +1823,7 @@ async def run(runner, step: dict, done: list, lease, *, attempt: int) -> dict:
         raise _stopped(UNCHECKABLE_STOP, "the workspace cannot be compared before and after "
                        f"the orchestrate step ({guard.error}); no session was started",
                        step["id"])
-    earlier = await _settled_sync(work.earlier_combine)
+    earlier = await _settled_sync(work.earlier_combine, review_round)
     if earlier is not None:
         raise _stopped(COMBINE_RECORDED, f"attempt {earlier} of step {step['id']} started "
                        "writing its agents' work into the workspace, so the step is never run "
@@ -1797,6 +1837,16 @@ async def run(runner, step: dict, done: list, lease, *, attempt: int) -> dict:
         message = exc.message if isinstance(exc, combine.CombineRefused) else type(exc).__name__
         raise _stopped(WORKSPACE_STOP, "the workspace cannot be copied for an orchestrate "
                        f"step: {message}; no session was started", step["id"]) from exc
+    if step.get("review"):
+        try:
+            work.session_id = await _settled_sync(orchestrate_review.begin_session, runner, step,
+                                                  attempt)
+        except Exception as exc:  # noqa: BLE001 - without a baseline no reviewer sees the work
+            _reraise_cancellation()
+            work.cleanup()
+            raise _stopped(UNCHECKABLE_STOP, "the workspace baseline for the step's session "
+                           f"record could not be recorded ({type(exc).__name__}); no session was "
+                           "started", step["id"]) from exc
     try:
         await _settled_sync(work.load_earlier)
         await _settled_sync(_append, runner.dir / JOURNAL,
@@ -1806,6 +1856,7 @@ async def run(runner, step: dict, done: list, lease, *, attempt: int) -> dict:
                                        lease)
     finally:
         work.cleanup()  # every exit: the copies and the base repositories go
+        work.finish_session(False)  # a no-op once the attempt settled it
     if stop is not None:
         raise stop
     return receipt
@@ -1824,6 +1875,8 @@ async def _attempt(runner, step: dict, work: _Orchestration, guard, version_befo
                         "orchestrate": json.loads(json.dumps(work.settings)),
                         "base": work.base0.tree, "context": work.context_digest(),
                         "reuses": work.reuse_from,
+                        **({"session_id": work.session_id} if work.session_id else {}),
+                        **({"review_round": work.review_round} if step.get("review") else {}),
                         "agents": {name: {"role": agent["role"], "web": agent["web"],
                                           "runtime": work.plans[agent["role"]].runtime_id,
                                           "model": work.plans[agent["role"]].model_id}
@@ -1869,6 +1922,7 @@ async def _attempt(runner, step: dict, work: _Orchestration, guard, version_befo
     except Exception:  # noqa: BLE001 - a version is only a freshness check
         _reraise_cancellation()
         version_after = None
+    await _settled_sync(work.finish_session, stop is None)
     outputs = [work.summary_ref] if stop is None else []
     if stop is not None:
         for member in work.members:
@@ -1889,6 +1943,9 @@ async def _attempt(runner, step: dict, work: _Orchestration, guard, version_befo
         "outputs": outputs, "no_edits": check.record(),
         "source_check": check.record(), "base": {"tree": work.base0.tree},
         "combine": work.combine_record, "progress": f"progress/{work.progress.name}",
+        # A reviewed step (#1240): the session holding its baseline, and its round.
+        **({"session_id": work.session_id, "review_round": work.review_round}
+           if work.session_id else {}),
         **({"limits": work.limits.record()} if work.limits is not None else {}),
         # Only an applied attempt: its message says Garuda applied the accepted work.
         **({"warning": work.warning} if work.warning is not None and stop is None else {}),

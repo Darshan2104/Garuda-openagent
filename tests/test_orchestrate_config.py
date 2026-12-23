@@ -190,7 +190,7 @@ def test_more_than_thirty_possible_sessions_is_refused(on, rounds, parallel, tot
 
 
 @pytest.mark.parametrize("key,value", [
-    ("write_policy", "edits"), ("review", {"by": "reviewer"}), ("retries", 1),
+    ("write_policy", "edits"), ("retries", 1),
     ("long_run", {}), ("on_result", {"done": "solve"}), ("max_hops", 1),
     ("repeat_watch", True)])
 def test_step_keys_it_cannot_honour_yet_are_refused(on, key, value):
@@ -221,15 +221,11 @@ def test_a_reviewer_step_after_it_is_allowed(on):
     assert len(_resolve(steps=steps).config["flows"]["solve"]["steps"]) == 2
 
 
-@pytest.mark.parametrize("other", ["check", "route"])
-def test_a_flow_with_routes_or_a_check_step_cannot_have_an_orchestrate_step(on, other):
+def test_a_flow_with_routes_and_no_check_step_cannot_have_an_orchestrate_step(on):
     solve = {"id": "solve", "orchestrate": _spec()}
-    if other == "check":
-        steps = [solve, {"id": "check", "check": {"run": "true"}}]
-    else:
-        steps = [{"id": "plan", "role": "boss", "outputs": ["plan"],
-                  "on_result": {"flow.step_failed": "solve"}, "max_hops": 1}, solve,
-                 {"id": "last", "role": "coder"}]
+    steps = [{"id": "plan", "role": "boss", "outputs": ["plan"],
+              "on_result": {"flow.step_failed": "solve"}, "max_hops": 1}, solve,
+             {"id": "last", "role": "coder"}]
     assert "cannot have orchestrate steps yet" in str(_parse_refused(steps=steps))
 
 
