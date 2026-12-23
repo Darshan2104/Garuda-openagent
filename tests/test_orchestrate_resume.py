@@ -200,6 +200,25 @@ async def test_a_failed_task_of_the_limited_round_stays_failed_and_is_told(repo)
     assert "its session failed" in again.launch(f"{STEP}:lead-2").prompt
 
 
+@pytest.mark.parametrize("how", ["kept", "changed"])
+async def test_a_reused_failed_tasks_notes_reach_the_lead_only_when_they_match(repo, how):
+    outside = _work(("src/web/b.py", "b = 9\n"))  # notes given, then out of its paths
+    result = await _runner(repo, _s(lead_1=_tasks(API, DOCS), r1_api=outside,
+                                    r1_docs=_limited)).run()
+    row = next(r for r in _rows(result, 1) if r.get("id") == "r1-api")
+    assert row["status"] == "failed" and combine.OUT_OF_SCOPE in row["reason"]
+    if how == "changed":
+        path = _flow(result) / row["notes"]["path"]
+        path.chmod(0o600)
+        path.write_text("other notes of r1-api")
+    again = _s(r1_docs=_work(GUIDE), lead_2=_summary())
+    resumed = await _resume(repo, result, again)
+    assert resumed.completed, resumed.stopped
+    prompt = again.launch(f"{STEP}:lead-2").prompt
+    assert ("notes of r1-api" in prompt) is (how == "kept") and combine.OUT_OF_SCOPE in prompt
+    assert _files(repo)["src/web/b.py"] == "b = 1\n"
+
+
 @pytest.mark.parametrize("stop", ["limit", "failure", "unusable"])
 async def test_a_stopped_lead_turn_runs_again_after_every_reused_round(repo, stop):
     script = _s(lead_1=_tasks(API, DOCS), r1_api=_work(A2), r1_docs=_work(GUIDE),

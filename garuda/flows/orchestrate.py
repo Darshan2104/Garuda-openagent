@@ -732,18 +732,20 @@ class _Orchestration:
                 if result is None:
                     continue
             row = self._copied(row)
+            if row["status"] == "failed" and row.get("notes") is not None \
+                    and not await _settled_sync(self._stored, row["notes"], "notes"):
+                row["notes"] = None  # a failed task's notes only inform the lead
             await self._record(row)
             self._count_reused("tasks", 1)
             plan = self.plans[self.agents[task["agent"]]["role"]]
-            done = row["status"] == "done"
             member = self._member(task["id"], plan, None, status=row["status"],
-                                  reason=row.get("reason"),
-                                  outputs=[row["notes"]] if done else [], agent=task["agent"])
+                                  reason=row.get("reason"), agent=task["agent"],
+                                  outputs=[row["notes"]] if row.get("notes") else [])
             member.update(session_id=row.get("session_id"), reused_from=row["reused_from"])
             out[task["id"]] = {
                 **row, "task": task["task"], "result": result,
-                "notes": row["notes"] if done else None,
-                "changed": list(result.paths[:_LISTED]) if done else []}
+                "notes": row.get("notes"),
+                "changed": list(result.paths[:_LISTED]) if result is not None else []}
         return out
 
     async def _run_recorded(self, turn: int, task: dict, base, *, wait, slots) -> dict:
