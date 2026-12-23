@@ -1122,6 +1122,12 @@ session the attempt launched, and `crash_fields` gives `_settle_crashed` the rec
 rounds and closures (refused when `applying` was recorded or the workspace changed).
 `scenarios/authority._orchestrate_scope` is the dashboard's admission.
 
+The dashboard's task table (#1243) is `interfaces/web/orchestrate.py`: `add_view`
+adds `flow.orchestrate` to `GET /api/sessions/<id>` from the same progress records
+(`delegate.read_progress`, `orchestrate._turns`), the receipt and the stored notes,
+plan and summary, every text and list bounded. `static/views_orchestrate.js` draws it
+and patches the page in place (`morphInto`), so opened notes, scroll and focus stay.
+
 `signoff.py` (#1053) owns sign-off steps: write-once request, decision and
 "note returned" records under `<flow>/flow/signoffs/`, each named by step and
 the sha256 of the artifact shown, so the engine's gate

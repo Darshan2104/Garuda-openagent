@@ -79,6 +79,8 @@ from tests.test_orchestrate_native import (  # noqa: F401 - fixtures
 from tests.test_roles import REPO
 from tests.test_web_flow_delegate import claude_cli  # noqa: F401 - autouse: a stub claude CLI
 from tests.test_web_flow_delegate_edit import _body, _preview
+from tests.test_web_orchestrate import _ctx as page_context
+from tests.test_web_routes import call as page_call
 
 dashboard = web.dashboard  # the fixture
 linux = pytest.mark.skipif(sys.platform != "linux", reason="owned flow checks require Linux")
@@ -655,6 +657,110 @@ async def test_a_dashboard_run_stops_and_resumes_inside_the_review_rounds(
     assert [r["review_round"] for r in builds] == ([1, 2, 2] if stop_at == "round two" else [1, 2])
     if checks:
         assert ctx.store.load_meta(flow_id)["state"]["verification"]["status"] == "passed"
+
+
+# --- the dashboard's task table (#1243) ---------------------------------------------------------
+
+
+def _table(flow_id, store=None):
+    """The step's attempts as the session page gets them, newest first."""
+    ctx = page_context()
+    ctx.store = store or ctx.store
+    (entry,) = _body(page_call(ctx, f"/api/sessions/{flow_id}"))["flow"]["orchestrate"]
+    return entry["attempts"]
+
+
+def _statuses(attempt):
+    return {task["id"]: task["status"] for entry in attempt["rounds"] for task in entry["tasks"]}
+
+
+async def test_the_table_shows_native_agents_and_the_notes_garuda_built(repo, models):
+    models(lead_1=[_submit(API, plan="one part"), _done()],
+           r1_api=[_write("src/api/a.py", "a = 2\n"), _done("Set a to 2.")],
+           lead_2=[_call("submit_summary", summary="shipped"), _done()])
+    result = await _runner(repo, _mixed(Script({})), _native_config()).run()
+    assert result.completed, result.stopped
+    (attempt,) = _table(result.flow_session)
+    (task,) = attempt["rounds"][0]["tasks"]
+    assert (task["status"], task["runtime"], task["changed"]) == ("done", "native", ["src/api/a.py"])
+    assert task["notes"]["text"].startswith(BUILT) and "Set a to 2." in task["notes"]["text"]
+    assert task["model"] and task["session_id"]
+    assert attempt["plan"]["text"] == "one part"
+    assert (attempt["summary"]["text"], attempt["summary_by"]) == ("shipped", "lead")
+
+
+async def test_the_table_shows_each_review_round_as_its_own_attempt(repo, models):
+    models(lead_1=[[_submit(API, plan="first plan"), _done()], [_submit(API, plan="fix plan"), _done()]],
+           r1_api=[[_write("src/api/a.py", "a = 2\n"), _done("Set a to 2.")],
+                   [_write("src/api/empty.py", "e = 1\n"), _done("Handled the empty export.")]],
+           lead_2=[[_call("submit_summary", summary="first"), _done()],
+                   [_call("submit_summary", summary="second"), _done()]])
+    replies, during = [rev.CHANGES, rev.APPROVE], []
+
+    async def review(launch):
+        during.append(_table(launch.flow_session))
+        return _ok(_block("review", replies.pop(0)))
+
+    result = await _runner(repo, _mixed(Script({"review": review})), _reviewed()).run()
+    assert result.completed, result.stopped
+    newest, older = _table(result.flow_session)
+    assert [(a["attempt"], a["state"], a["paused"], a["stop"], a["reused"], a["now"])
+            for a in (newest, older)] == [(n, "done", False, None, None, None) for n in (2, 1)]
+    assert [a["summary"]["text"] for a in (newest, older)] == ["second", "first"]
+    assert [a["plan"]["text"] for a in (newest, older)] == ["fix plan", "first plan"]
+    assert [a["rounds"][0]["tasks"][0]["changed"] for a in (newest, older)] == [
+        ["src/api/empty.py"], ["src/api/a.py"]]
+    assert [a["applied"]["status"] for a in (newest, older)] == ["applied", "applied"]
+    # While the reviewer works, the finished attempts are listed and nothing is "running".
+    assert [[a["state"] for a in seen] for seen in during] == [["done"], ["done", "done"]]
+
+
+@linux
+async def test_the_table_of_a_dashboard_run_that_is_stopped_and_resumed(dashboard, monkeypatch):
+    ctx, started, held = dashboard, asyncio.Event(), []
+    edit, step = web._edit, web.STEP
+
+    async def docs(launch, session):
+        if not held:
+            held.append(launch)
+            return await web._held_worker(started)(launch, session)
+        return await edit(("src/web/b.py", "b = 2\n"))(launch, session)
+
+    config = _web_config()
+    config["flows"][web.FLOW]["steps"] = [{k: v for k, v in config["flows"][web.FLOW]["steps"][0].items()
+                                           if k != "review"}]
+    launcher = web.Owned(_web_table(**{f"{step}:r1-docs": docs}))
+    operation = await web._started(ctx, monkeypatch, launcher, config)
+    await asyncio.wait_for(started.wait(), 60)
+    flow_id = launcher.launches[0].flow_session
+    await _until(lambda: any(r["event"] == "task" and r["id"] == "r1-api"
+                             for r in web._progress(ctx.store, flow_id, 1)))
+    (live,) = _table(flow_id, ctx.store)
+    assert live["state"] == "running" and live["now"] == {"phase": "round", "turn": 1, "retry": False}
+    assert _statuses(live) == {"r1-api": "done", "r1-docs": "running"}
+
+    old = ctx.flow_starts
+    await old.aclose()
+    assert (await old.status(operation))["outcome"] == "stopped"
+    ctx.flow_starts = web._gateway(ctx)
+    (stopped,) = _table(flow_id, ctx.store)
+    assert stopped["now"] is None and stopped["stop"]["code"] == "flow.interrupted"
+    assert stopped["paused"] is True and stopped["applied"]["status"] == "not_applied"
+    status = _statuses(stopped)
+    assert status["r1-api"] == "done" and status["r1-docs"] not in {"done", "running", "waiting"}
+
+    resume = str(uuid.uuid4())
+    response = await web._call(ctx, web.RESUME, method="POST", body={
+        "operation_id": resume, "session_id": flow_id})
+    assert response.status in {201, 202}, _body(response)
+    done = await web._done(ctx, resume)
+    assert done["outcome"] == "completed", done
+    newest, older = _table(flow_id, ctx.store)
+    assert (newest["attempt"], newest["state"], older["attempt"]) == (2, "done", 1)
+    assert newest["reused"]["from"] == 1 and _statuses(newest) == {"r1-api": "done", "r1-docs": "done"}
+    api, again = newest["rounds"][0]["tasks"]
+    assert api["reused_from"] == 1 and again["reused_from"] is None
+    assert newest["summary"]["text"] == "both" and newest["applied"]["status"] == "applied"
 
 
 # --- a checked flow killed in a later review round ------------------------------------------------
