@@ -387,6 +387,12 @@ may not be shorter than the flow's `silence_min`).
 | `flows.<name>.steps[].delegate.citer` | name | none | a role name | Optional. After the lead's summary is accepted, one citer session, launched like a lead session (every request denied), adds citations from the workers' notes to it; its summary becomes the step's `summary` output, and the lead's uncited summary stays named in the receipt. An unusable reply gets one repair session, then `flow.output_missing`, or `flow.artifact_malformed` for a stray or unclosed block and `flow.artifact_too_large` for a summary over 64,000 characters. Not stored in the step when unset, so a definition without it keeps its digest. |
 | `flows.<name>.steps[].delegate.max_workers` | integer | 4 | 1 to 16 | Tasks per round; more is an invalid task list, never cut. At most `harnesses.<id>.max_parallel` workers run at once; the rest wait. A session refused because the harness has no free capacity (held by runs outside this flow) gives its slot back and tries again every 5 seconds; a round (or a lead turn) has one wait budget of 10 minutes, or the step's `limits.deadline_min` when shorter, which starts at its first capacity refusal, and a worker still without capacity then fails with "no harness capacity became free". |
 | `flows.<name>.steps[].delegate.max_rounds` | integer | 2 | 1 to 5, and `max_workers` x `max_rounds` at most 30 | Worker rounds; the lead takes up to `max_rounds + 1` turns. |
+| `flows.<name>.steps[].orchestrate` | mapping | none | `lead`, `agents`, `max_rounds`, `max_parallel` | A lead role splits the task across named agents, calls them back and finishes with a summary (#1234). Refused at load unless [`flows.orchestrate`](#flowsorchestrate-in-settingsyaml) is on in your user-level `settings.yaml` (`config.orchestrate_disabled`). Its `outputs` are `[summary]` (the default); `inputs`, `prompt` and `limits` are allowed; `write_policy`, `review`, `retries`, `long_run`, `on_result`, `max_hops` and `repeat_watch` are refused, and so is the step in a flow with `on_result` or a check step. Every role it names must exist and be an external harness role that is not read-only. Checked (`--check`), dashboard-started, queued and quota-recovered runs refuse it (`flow.orchestrate_unsupported`). In this version the step is configured and checked, and a run stops at it with `flow.orchestrate_unavailable` before any session starts. |
+| `flows.<name>.steps[].orchestrate.lead` | name | required | a role name | The role whose sessions plan the work, hand out tasks and write the summary. The same role may also back an agent; each is its own session. |
+| `flows.<name>.steps[].orchestrate.agents` | mapping | required | 1 to 16 entries: `NAME: PROMPT` or `NAME: {role, prompt, web}` | The agents the lead may hand tasks to. With a plain prompt the name is the role; the mapping form names the `role` (default: the name), so two agents can share a role with different prompts. A prompt follows the rules of a step `prompt` (1 to 4,000 characters, no `[garuda]` line, no `fence=`). |
+| `flows.<name>.steps[].orchestrate.agents.<name>.web` | boolean | `false` | `true`, `false` | Lets this agent fetch public web pages and search, as a research delegate worker may. |
+| `flows.<name>.steps[].orchestrate.max_rounds` | integer | 3 | 1 to 5 | Rounds of agent tasks; the lead takes up to `max_rounds + 1` turns, the last a final summary. |
+| `flows.<name>.steps[].orchestrate.max_parallel` | integer | 3 | 1 to 6, and `2 x (max_rounds + 1) + max_parallel x max_rounds` at most 30 | Tasks per round, run at once (also limited by `harnesses.<id>.max_parallel`). The bound counts every lead turn with its one retry and every task. |
 | `flows.<name>.steps[].write_policy` | string | `edits` | `edits`, `no-edits` | The step is no-edits when either the step or its role says `no-edits`. Refused as `no-edits` on a parallel group. |
 | `flows.<name>.steps[].inputs` | list | none | artifact types or `{type, from}` mappings | What the step receives. Each input must be an output of an earlier step; a type is asked for plainly or by producer, never both, and the same producer at most once. |
 | `flows.<name>.steps[].inputs[]` | string or mapping | none | `plan`, `patch`, `review`, `findings`, `notes`, `summary`, or a mapping with `type` and `from` | A plain type takes the latest earlier artifact of that type (every member's, after a parallel group). |
@@ -683,6 +689,7 @@ explains it. `garuda doctor` validates the file and reports a bad value as
 | `flows.branching`, `flows.check_steps` | Result routing and check steps in flows | [flows.branching](#flowsbranching-in-settingsyaml) |
 | `flows.keep_awake` | Keep the machine awake while a flow runs | [flows.keep_awake](#flowskeep_awake-in-settingsyaml) |
 | `flows.protections` | One switch for several flow protections | [flows.protections](#flowsprotections-in-settingsyaml) |
+| `flows.orchestrate` | Orchestrate steps in flows | [flows.orchestrate](#flowsorchestrate-in-settingsyaml) |
 | `harnesses.managed_versions` | Side-by-side harness versions | [harnesses.managed_versions](#harnessesmanaged_versions-in-settingsyaml) |
 | `runtime.tree_cleanup` | Stop a step's leftover processes | [runtime.tree_cleanup](#runtimetree_cleanup-in-settingsyaml) |
 
@@ -830,8 +837,9 @@ flows:
 | `flows.branching` | `true` lets a flow step route on its result with `on_result` and `max_hops` ([Branch on a step result](../workflows/defining-flows.md#branch-on-a-step-result)). Default `false`: a flow that uses `on_result` or has a check step is refused before it starts with `flow.branching_disabled`. |
 | `flows.check_steps` | `true` lets a flow have a `check` step, a command Garuda runs whose exit status the flow routes on ([Check steps](../workflows/defining-flows.md#check-steps-run-a-command-and-branch-on-pass-or-fail)); it also needs `branching: true`. Default `false`: a flow with a check step is refused before it starts with `flow.check_steps_disabled`. |
 
-- `branching`, `check_steps`, [`keep_awake`](#flowskeep_awake-in-settingsyaml) and
-  [`protections`](#flowsprotections-in-settingsyaml) are the keys read under `flows`; they can be set together. Any other key, or a
+- `branching`, `check_steps`, [`keep_awake`](#flowskeep_awake-in-settingsyaml),
+  [`protections`](#flowsprotections-in-settingsyaml) and
+  [`orchestrate`](#flowsorchestrate-in-settingsyaml) are the keys read under `flows`; they can be set together. Any other key, or a
   value that is not `true` or `false`, is reported by `garuda doctor` as
   `settings.invalid`; a flow treats it as off (with a warning).
 - `garuda.yaml` still parses and checks `on_result` and `check` steps with the
@@ -896,6 +904,24 @@ finished ([cut-off turns](../workflows/long-running-steps.md#cut-off-turns)), an
 step that outputs a `patch` gets Garuda's own `change` measure on its receipt and
 `patch_change` in its review packet
 ([Garuda's diff of a patch](../workflows/prompting.md#garudas-diff-of-a-patch)).
+
+## flows.orchestrate (in settings.yaml)
+
+Lets a flow have an [`orchestrate` step](#flows), where a lead role splits the task
+across named agents (#1234). It is off by default and is read only from the
+global settings file (`~/.agent/settings.yaml`, or `GARUDA_GLOBAL_SETTINGS`); a
+`flows` key in a project's `settings.yaml` is not read, so a project cannot turn
+it on.
+
+```yaml
+# ~/.agent/settings.yaml
+flows:
+  orchestrate: true
+```
+
+| Key | Meaning |
+|---|---|
+| `flows.orchestrate` | `true` or `false` (default `false`). While it is off, a `garuda.yaml` with an `orchestrate` step is refused when it loads (`config.orchestrate_disabled`) and a flow with one is refused before it starts (`flow.orchestrate_disabled`). An invalid value is reported by `garuda doctor` as `settings.invalid`; Garuda treats it as off. |
 
 ## harnesses.managed_versions (in settings.yaml)
 

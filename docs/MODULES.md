@@ -1024,6 +1024,20 @@ spent. Independence is checked against the lead and the worker
 (`_reviewed_roles`) before the first session and against every member session
 after each review.
 
+`orchestrate.py` (#1234, first part #1235) owns the `orchestrate` step: the
+user-level `flows.orchestrate` switch (`parse_settings`, `enabled`; fail closed),
+the role rule (a harness role that is not read-only: `configured_role_problem`
+at load, `plan_problem` and `session_plans` before launch,
+`flow.orchestrate_role_unsupported`) and `run_refusal`, the one question every
+engine gate asks (`FlowRunner._orchestrate_gate`, also first in
+`_parallel_edits_gate`, `_owned_delegate_gate` and `_confined_copies_gate`):
+checked, dashboard-started, owned, queued and quota-recovered runs refuse the step
+(`flow.orchestrate_unsupported`), and so does a run with the switch off
+(`flow.orchestrate_disabled`). Crash reconciliation, branching flows and quota
+auto-recovery refuse it too. The parser is `garuda_yaml._orchestrate_step`. Until
+the loop lands (#1236), `run` stops the flow at the step with
+`flow.orchestrate_unavailable` before any session or intent.
+
 `signoff.py` (#1053) owns sign-off steps: write-once request, decision and
 "note returned" records under `<flow>/flow/signoffs/`, each named by step and
 the sha256 of the artifact shown, so the engine's gate

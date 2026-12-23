@@ -215,6 +215,9 @@ def validate(steps, *, path: str, fail) -> None:
             fail(f"{at}.max_hops", "applies only to a step with on_result")
         if branched and ("parallel" in step or "delegate" in step):
             fail(at, f"a flow that uses {uses} cannot have parallel or delegate steps yet")
+        if branched and "orchestrate" in step:
+            fail(at, f"a flow that uses {uses} cannot have orchestrate steps yet (#1240 adds "
+                 "check steps after one); use two flows")
         if branched and "signoff" in step:
             fail(f"{at}.signoff", f"a flow that uses {uses} cannot have signoff steps yet (a "
                  "route could skip the sign-off or re-run the step it approved); use two flows",

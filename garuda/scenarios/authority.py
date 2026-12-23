@@ -249,6 +249,14 @@ def flow_authority(plan, context, *, max_permission: str, server_epoch: str,
                   f"runs: {PARALLEL_OWNED_REASON}.",
                   f"Run `garuda flow run {plan.target}` from a terminal, which runs parallel "
                   "groups, or make the step sequential for one-click Start.")
+        if step.get("orchestrate"):
+            from garuda.flows.orchestrate import UNSUPPORTED_STOP
+
+            block(UNSUPPORTED_STOP,
+                  f"Step {step.get('id')} is an orchestrate step, which a dashboard start "
+                  "cannot run yet.",
+                  f"Run `garuda flow run {plan.target}` from a terminal without --check.")
+            continue
         if step.get("delegate"):
             owned = _delegate_scope(plan, context, step, index, roles, steps,
                                     max_permission=max_permission, block=block)

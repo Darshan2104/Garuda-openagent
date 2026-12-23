@@ -50,6 +50,8 @@ def may_edit(step: dict, roles: dict) -> bool:
         return False
     if "delegate" in step:
         return gy.is_edit_delegate(step)
+    if "orchestrate" in step:
+        return True  # its agents' changes are applied to the workspace (#1234)
     if not step.get("role"):
         return False
     spec = _spec(roles, step["role"])
@@ -132,6 +134,9 @@ def _own_roles(step: dict) -> list[str]:
     delegate = step.get("delegate") if isinstance(step.get("delegate"), dict) else {}
     names = [step.get("role"), *(step.get("parallel") or []),
              *(delegate.get(key) for key in ("lead", "worker", "citer"))]
+    if gy.is_orchestrate(step):
+        # An orchestrate step's lead and agent roles (#1234), not its reviewer.
+        names += [r for r in gy.step_roles(step) if r != (step.get("review") or {}).get("by")]
     out: list[str] = []
     for name in names:
         if name and name not in out:
