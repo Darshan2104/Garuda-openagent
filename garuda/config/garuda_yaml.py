@@ -1714,9 +1714,8 @@ def _check_orchestrate(step: dict, roles: dict, at: str, fail) -> None:
     """An orchestrate step's switch and roles, with the whole configuration (#1234).
 
     The user-level ``flows: {orchestrate: true}`` in ``settings.yaml`` must be on
-    (``config.orchestrate_disabled``); every role exists (checked above) and is not
-    read-only, and no native-loop agent has ``web: true``, as far as the
-    configuration says.
+    (``config.orchestrate_disabled``); every role exists (checked above) and no
+    native-loop or read-only agent has ``web: true``, as far as the configuration says.
     """
     from garuda.flows import orchestrate
 

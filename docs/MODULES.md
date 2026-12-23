@@ -1026,14 +1026,13 @@ after each review.
 
 `orchestrate.py` (#1234, first part #1235) owns the `orchestrate` step: the
 user-level `flows.orchestrate` switch (`parse_settings`, `enabled`; fail closed),
-the role rule (a role that is not read-only, and no `web: true` on a native one:
-`configured_role_problem`
+the role rule (no `web: true` on a native or read-only one: `configured_role_problem`
 at load, `plan_problem` and `session_plans` before launch,
 `flow.orchestrate_role_unsupported`) and `run_refusal`, the one question every
 engine gate asks (`FlowRunner._orchestrate_gate`, also first in
 `_parallel_edits_gate`, `_owned_delegate_gate` and `_confined_copies_gate`):
 queued, quota-recovered and other owned runs, and owned runs with
-`approvals.confined_copies` or a native-loop member (`native_member`), refuse the step
+`approvals.confined_copies` or a native-loop or read-only member (`owned_member`), refuse the step
 (`flow.orchestrate_unsupported`), and so does a run with the switch off
 (`flow.orchestrate_disabled`). A branching flow without a check step and quota
 auto-recovery refuse it too. The parser is `garuda_yaml._orchestrate_step`.
@@ -1127,6 +1126,16 @@ adds `flow.orchestrate` to `GET /api/sessions/<id>` from the same progress recor
 (`delegate.read_progress`, `orchestrate._turns`), the receipt and the stored notes,
 plan and summary, every text and list bounded. `static/views_orchestrate.js` draws it
 and patches the page in place (`morphInto`), so opened notes, scroll and focus stay.
+
+Read-only roles (#1239, `orchestrate.read_only`) may lead and take `paths: []` tasks.
+`session_plans` asks the engine's `_check_confinement_image` for each harness one, so a
+role with neither an image nor the separated tier stops with
+`workspace.readonly_unenforced` before anything launches. A session gets
+`StepLaunch.separated` where `FlowRunner._separated` says so (its member records
+`readonly_tier: separated`), and a native one `no_edits`, the `readonly` ceiling.
+`check_read_only` refuses a `tasks` block that gives such an agent `paths`; the
+workspace guard in `_attempt` runs whether or not there is anything to apply. The tier is
+part of `context_digest`, so a resume never reuses a session under another tier's name.
 
 `signoff.py` (#1053) owns sign-off steps: write-once request, decision and
 "note returned" records under `<flow>/flow/signoffs/`, each named by step and

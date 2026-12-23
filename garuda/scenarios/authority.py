@@ -340,7 +340,7 @@ def _orchestrate_scope(plan, context, step: dict, index: int, roles: dict, steps
     ``approvals.confined_copies``, whose lock this step does not have. Its lead and
     every agent role is scoped against the dashboard ceiling like any role's, and each
     is listed with its part and, for an agent, whether it may fetch from the web; so is
-    its ``review.by`` reviewer. A lead or agent on the native loop is refused.
+    its ``review.by`` reviewer. A native-loop or read-only lead or agent is refused.
     """
     from garuda.flows import orchestrate
 
@@ -357,13 +357,14 @@ def _orchestrate_scope(plan, context, step: dict, index: int, roles: dict, steps
               f"Set {orchestrate.SWITCH}.")
         return False
     config = getattr(getattr(context, "resolved", None), "config", None) or {}
-    found = orchestrate.native_member(step, config, context.role_plans)
+    found = orchestrate.owned_member(step, config, context.role_plans)
     if found is not None:
+        part, role, why, fix = found
         how = f"run `garuda flow run {plan.target}` from a terminal without --check"
         block(orchestrate.UNSUPPORTED_STOP,
-              orchestrate.NATIVE_OWNED_MESSAGE.format(step=step.get("id"), part=found[0],
-                                                      role=found[1], how=how) + ".",
-              f"Give role {found[1]} an external harness, or {how}.")
+              orchestrate.OWNED_MEMBER_MESSAGE.format(step=step.get("id"), part=part, role=role,
+                                                      why=why, fix=fix, how=how) + ".",
+              f"{fix[0].upper()}{fix[1:]}, or {how}.")
         return False
     agents = step["orchestrate"]["agents"]
     for part, role in orchestrate.parts(step):

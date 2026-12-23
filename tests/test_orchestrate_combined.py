@@ -41,6 +41,7 @@ from garuda.flows import (
 from garuda.flows.engine import FlowRunner, FlowStopped, StepResult
 from garuda.flows.launch import launch_step
 from garuda.model.config import ConfigError
+from garuda.workspace import confined_acp
 from tests import test_flow_owned_delegate_edit as owned_edit
 from tests import test_orchestrate_review as rev
 from tests import test_web_flow_delegate_edit as web
@@ -76,6 +77,7 @@ from tests.test_orchestrate_native import (  # noqa: F401 - fixtures
     _write,
     models,
 )
+from tests.test_orchestrate_readonly import COPY, IMAGE, LOOK, SCOUT, SPELLINGS, _setup
 from tests.test_roles import REPO
 from tests.test_web_flow_delegate import claude_cli  # noqa: F401 - autouse: a stub claude CLI
 from tests.test_web_flow_delegate_edit import _body, _preview
@@ -85,6 +87,7 @@ from tests.test_web_routes import call as page_call
 dashboard = web.dashboard  # the fixture
 linux = pytest.mark.skipif(sys.platform != "linux", reason="owned flow checks require Linux")
 
+LEAD_ROLE = {"harness": "claude", "permissions": "smart"}
 BUILT = "status: finished (Garuda built these notes"
 REVIEW = {"id": "review", "role": "reviewer", "inputs": ["summary"], "outputs": ["review"]}
 
@@ -761,6 +764,170 @@ async def test_the_table_of_a_dashboard_run_that_is_stopped_and_resumed(dashboar
     api, again = newest["rounds"][0]["tasks"]
     assert api["reused_from"] == 1 and again["reused_from"] is None
     assert newest["summary"]["text"] == "both" and newest["applied"]["status"] == "applied"
+
+
+# --- read-only roles (#1239) with the other parts -------------------------------------------------
+
+SCOUT_API = {**API, "id": "api"}
+EDITS = _work(("src/api/a.py", "a = 2\n"))
+
+
+@pytest.mark.parametrize("fields", OWNED_KINDS, ids=["checked", "dashboard"])
+@pytest.mark.parametrize("claude", [COPY, IMAGE, {**COPY, **IMAGE}, {}],
+                         ids=["separated", "image", "both", "neither"])
+@pytest.mark.parametrize("spelling", SPELLINGS, ids=["permissions", "write-policy"])
+@pytest.mark.parametrize("part", ["lead role boss", "agent scout role scout"])
+async def test_an_owned_run_refuses_a_read_only_member_before_anything(
+        repo, fields, claude, spelling, part):
+    role = {"harness": "claude", **spelling}
+    config = _setup(claude=claude, scout={"harness": "claude", "permissions": "smart"})
+    config["roles"]["boss" if part.startswith("lead") else "scout"] = role
+    runner = _owned_runner(repo, config, fields)
+    with pytest.raises(FlowStopped) as stopped:
+        await runner.run()
+    assert stopped.value.code == orchestrate.UNSUPPORTED_STOP and stopped.value.step == STEP
+    assert f"{part} is read-only" in str(stopped.value)
+    assert not SessionStore().session_dir(runner.flow_session).exists()
+    row, = [d for d in _authority(config)["diagnostics"]
+            if d["code"] == orchestrate.UNSUPPORTED_STOP]
+    assert f"{part} is read-only" in row["message"] and "permissions" in row["fix"]
+
+
+async def test_the_dashboard_preview_refuses_a_read_only_member(dashboard):
+    config = _web_config()
+    config["roles"]["tester"] = {"harness": "claude", "permissions": "readonly"}
+    config["harnesses"] = {"claude": dict(COPY)}
+    web._write(config)
+    authority = _body(await _preview(dashboard))["authority"]
+    assert authority["can_start"] is False
+    assert orchestrate.UNSUPPORTED_STOP in {d["code"] for d in authority["diagnostics"]}
+
+
+def test_a_role_that_only_resolves_to_read_only_is_refused_by_its_plan(repo, monkeypatch):
+    runner = _owned_runner(repo, _setup(scout=LEAD_ROLE), OWNED_KINDS[0])
+    assert orchestrate.run_refusal(runner) is None
+    plan = SimpleNamespace(kind="acp", write_policy="edits", permissions="readonly")
+    monkeypatch.setattr(runner, "_role_plan", lambda *a, **k: plan)
+    with pytest.raises(FlowStopped) as stopped:
+        orchestrate.session_plans(runner, runner.steps[0])
+    assert stopped.value.code == orchestrate.UNSUPPORTED_STOP and "read-only" in str(stopped.value)
+
+
+def _refusing(calls):
+    async def refuse(launch, *_session):
+        calls.append(launch)
+        raise confined_acp.ConfinementRefused("Docker is not available")
+    return refuse
+
+
+async def test_a_refused_confinement_settles_without_owned_records(repo):
+    calls = []
+    script = Script({f"{STEP}:lead-1": _tasks(LOOK, SCOUT_API), f"{STEP}:r1-look": _refusing(calls),
+                     f"{STEP}:r1-api": EDITS, f"{STEP}:lead-2": _summary()})
+    result = await _runner(repo, script, _setup(claude=IMAGE)).run()
+    assert result.completed, result.stopped
+    look, api = _receipts(result)[0]["rounds"][0]["tasks"]
+    assert (look["status"], api["status"], len(calls)) == ("failed", "done", 1)
+    assert "Docker is not available" in look["reason"] and not look.get("session_id")
+    assert not {"launch", "unlaunched", "closure"} & {r["event"] for r in _rows(result.flow_session)}
+
+
+@linux
+async def test_a_refused_confinement_in_an_owned_run_is_never_taken_as_settled(repo, monkeypatch):
+    # An owned run refuses read-only roles, so this is only the backstop: no closure came
+    # back, so nothing may say the session never started.
+    calls = []
+    launcher = owned_edit.Owned(_owned_table(rev.APPROVE, r1_api=_refusing(calls)))
+    _install(monkeypatch, launcher)
+    with pytest.raises(confined_acp.ConfinementRefused):
+        await _run(repo)
+    flow_id = launcher.launches[0].flow_session
+    assert len(calls) == 1
+    events = [(r["event"], r.get("label")) for r in _rows(flow_id)]
+    assert ("launch", "r1-api") in events and ("unlaunched", "r1-api") not in events
+    assert not any(event == "combine" for event, _label in events)
+    assert not _builds(flow_id) and _verified(flow_id) == "unavailable"
+    assert _files(repo)["src/api/a.py"] == "a = 1\n"
+
+
+def _on_claude(config):
+    """The coder on Claude too: only its usage limit pauses the step."""
+    return {**config, "roles": {**config["roles"], "coder": dict(LEAD_ROLE)}}
+
+
+async def _paused_after_the_scout(repo, config):
+    """A flow whose usage limit stopped the coder after the scout had finished."""
+    first = await _runner(repo, Script({
+        f"{STEP}:lead-1": _tasks(LOOK, SCOUT_API), f"{STEP}:r1-look": _work(),
+        f"{STEP}:r1-api": rev._limited}), config).run()
+    assert first.stopped.code == "flow.quota_wait"
+    return first.flow_session
+
+
+async def test_a_reused_read_only_task_keeps_its_tier(repo):
+    config = _on_claude(_setup())
+    flow_id = await _paused_after_the_scout(repo, config)
+    script = Script({f"{STEP}:r1-api": EDITS, f"{STEP}:lead-2": _summary()})
+    result = await _runner(repo, script, config, flow_session=flow_id).run(resume=True)
+    assert result.completed, result.stopped
+    assert script.ids() == [f"{STEP}:r1-api", f"{STEP}:lead-2"]
+    members = {m["role"]: m for m in _receipts(result)[-1]["members"]}
+    assert members["r1-look"]["readonly_tier"] == "separated"
+    assert members["r1-look"]["reused_from"] == 1
+    assert "readonly_tier" not in members["r1-api"]
+
+
+@pytest.mark.parametrize("change", ["now edits", "now read-only", "now in docker"])
+async def test_a_role_whose_read_only_kind_changed_is_not_reused(repo, change):
+    editing = _setup(scout=LEAD_ROLE)
+    first, then = {"now edits": (_setup(), editing), "now read-only": (editing, _setup()),
+                   "now in docker": (_setup(), _setup(claude=IMAGE))}[change]
+    first, then = _on_claude(first), _on_claude(then)
+    flow_id = await _paused_after_the_scout(repo, first)
+    script = Script({f"{STEP}:lead-1": _tasks(LOOK, SCOUT_API), f"{STEP}:r1-look": _work(),
+                     f"{STEP}:r1-api": EDITS, f"{STEP}:lead-2": _summary()})
+    result = await _runner(repo, script, then, flow_session=flow_id).run(resume=True)
+    assert result.completed, result.stopped
+    assert sorted(script.ids()) == sorted(f"{STEP}:{x}" for x in (
+        "lead-1", "r1-look", "r1-api", "lead-2"))
+    members = {m["role"]: m for m in _receipts(result)[-1]["members"]}
+    assert members["r1-look"].get("readonly_tier") == (
+        "separated" if change == "now read-only" else None)
+    assert not any("reused_from" in m for m in members.values())
+
+
+async def test_a_step_with_only_read_only_agents_applies_nothing_and_is_reviewed(repo):
+    config = _setup(lead=SCOUT, agents={"scout": "Reads the code."})
+    config["roles"]["reviewer"] = {"harness": "native", "model_id": "r/1",
+                                   "write_policy": "no-edits"}
+    config["flows"]["solve"]["steps"][0]["review"] = {"by": "reviewer", "max_rounds": 1}
+    config["flows"]["solve"]["steps"].append(copy.deepcopy(REVIEW))
+    before = _files(repo)
+    script = Script({f"{STEP}:lead-1": _tasks(LOOK), f"{STEP}:r1-look": _work(),
+                     f"{STEP}:lead-2": _summary("two callers"),
+                     "review": _block("review", rev.APPROVE)})
+    result = await _runner(repo, script, config).run()
+    assert result.completed, result.stopped
+    assert script.ids()[-1] == "review" and _files(repo) == before
+    receipt, = _receipts(result)
+    assert receipt["review_round"] == 1 and receipt["combine"].get("paths") in (0, [], None)
+    assert SessionStore().load_meta(result.flow_session)["review"]["status"] == "review_approved"
+
+
+async def test_the_table_shows_a_read_only_agents_tasks(repo):
+    script = Script({f"{STEP}:lead-1": _tasks(LOOK, SCOUT_API), f"{STEP}:r1-api": EDITS,
+                     f"{STEP}:lead-2": _tasks({**LOOK, "id": "again"}),
+                     f"{STEP}:r2-again": _work(("README.md", "changed\n")),
+                     f"{STEP}:lead-3": _summary("read")})
+    result = await _runner(repo, script, _setup()).run()
+    assert result.completed, result.stopped
+    (attempt,) = _table(result.flow_session)
+    (look, api), (again,) = (entry["tasks"] for entry in attempt["rounds"])
+    assert (look["agent"], look["status"], look["paths"], look["changed"]) == (
+        "scout", "done", [], [])
+    assert look["runtime"] == "claude" and look["notes"]["text"] and look["session_id"]
+    assert api["changed"] == ["src/api/a.py"]
+    assert again["status"] == "failed" and "README.md" in again["reason"]
 
 
 # --- a checked flow killed in a later review round ------------------------------------------------

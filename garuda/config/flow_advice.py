@@ -153,11 +153,14 @@ def _edit_unchecked(steps, i, roles, checks_configured, confined_copies=False):
             return []
     last = steps[-1].get("role")
     if gy.is_orchestrate(step):
-        # No write_policy: the step refuses it. A checked run (#1242) refuses a native-loop
-        # member and approvals.confined_copies, so --check and checks: are named only without.
+        from garuda.flows import orchestrate
+
+        # No write_policy: the step refuses it. A checked run (#1242) refuses a native-loop or
+        # read-only member and approvals.confined_copies: --check and checks: are named only
+        # without.
         own = _own_roles(step)
         checkable = not confined_copies and not any(
-            _spec(roles, name).get("harness") == "native" for name in own)
+            orchestrate.owned_member_problem(None, _spec(roles, name)) for name in own)
         if last in own:
             last = None  # a step cannot review itself
         return [("advice.edit_unchecked",

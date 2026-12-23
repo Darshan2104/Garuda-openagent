@@ -9,15 +9,19 @@
   ``orchestrate`` step is refused when it loads (``config.orchestrate_disabled``)
   and a flow with one is refused before it starts (``flow.orchestrate_disabled``);
 - the role rule: the lead and every agent run on a harness (ACP) or native-loop
-  (#1238) role that is not read-only; a read-only role, and ``web: true`` on a
-  native agent (it has no such approval), are refused when the configuration loads
-  (by its configured ``harness`` and ``permissions``) and again before the flow
-  starts (by its resolved plan, ``flow.orchestrate_role_unsupported``);
+  (#1238) role; ``web: true`` on a native or read-only agent (it has no such
+  approval) is refused when the configuration loads (by its configured ``harness``
+  and ``permissions``) and again before the flow starts (by its resolved plan,
+  ``flow.orchestrate_role_unsupported``);
+- a read-only harness role (#1239) needs what a read-only step needs, or the flow is
+  refused before it starts (``workspace.readonly_unenforced``): a confinement image,
+  or ``readonly_without_docker: copy`` on Claude Code or Codex (the session is then
+  *separated*: on the host in its throwaway copy, every request denied);
 - the refusals of every run that cannot hold the step yet
   (``flow.orchestrate_unsupported``): owned runs other than checked CLI flows and
   dashboard flows, queued background runs, quota recovery continuations, and owned
-  runs with ``approvals.confined_copies`` on or a native-loop lead or agent
-  (:func:`native_member`).
+  runs with ``approvals.confined_copies`` on or a native-loop or read-only lead or
+  agent (:func:`owned_member`).
 
 **Owned runs (#1242).** In a checked flow (``--check``) or a dashboard flow every
 session is an owned worker whose closure is proved before its reply or copy is read:
@@ -144,6 +148,14 @@ the session's copy, under the flow workspace's grant and only while the copy hol
 exactly what was granted (:mod:`garuda.mcp.trust`). Native ``bash``, ``grep``,
 ``glob`` and ``ls`` are not confined to the copy; a write that reaches the workspace
 stops the final apply.
+
+**Read-only roles (#1239)** may lead and take tasks with ``paths: []``. The lead's table
+of agents marks them, and a task that gives one ``paths`` makes the reply invalid (one
+fresh retry). A read-only lead cannot run tests. The workspace is compared after the last
+session even when there is nothing to apply. A native one runs in Garuda's ``readonly``
+mode: permission rules over the built-in tools, not a sandbox. An MCP tool or a project's
+own tool can still write; the scope check finds that in the copy and the comparison in
+the workspace, and nothing finds it elsewhere.
 """
 
 from __future__ import annotations
@@ -276,16 +288,16 @@ def configured_role_problem(role: dict, *, web: bool = False) -> str | None:
     """Why a configured role cannot lead or be an agent, from ``garuda.yaml`` alone, or None.
 
     The same rule as :func:`plan_problem`, from what the configuration says:
-    read-only roles, and ``web: true`` (``web``) on the built-in native loop
-    (``harness: native``). A runtime whose kind only its manifest knows is checked
+    ``web: true`` (``web``) on the built-in native loop (``harness: native``) or on a
+    read-only role. A runtime whose kind only its manifest knows is checked
     again, by its plan, before the flow starts.
     """
     from garuda.runtime.registry import BUILTIN_NATIVE_ID
 
     if web and role.get("harness") == BUILTIN_NATIVE_ID:
         return _NATIVE_WEB
-    if role.get("permissions") == "readonly" or role.get("write_policy") == "no-edits":
-        return _READ_ONLY
+    if web and (role.get("permissions") == "readonly" or role.get("write_policy") == "no-edits"):
+        return _READ_ONLY_WEB
     return None
 
 
@@ -294,9 +306,20 @@ _NATIVE = ("runs on the native loop without a resolved role plan, so Garuda cann
 _NATIVE_WEB = ("runs on the native loop, where web: true has no effect (it approves an external "
                "harness's web requests); remove web: true, and give the role's agent definition "
                "the web tools it needs")
-_READ_ONLY = ("is read-only (permissions: readonly or write_policy: no-edits); the lead and the "
-              "agents of an orchestrate step work in their own copies of the workspace, so give "
-              "the role another permissions mode (a read-only task is one with paths: [])")
+_READ_ONLY_WEB = ("is read-only (permissions: readonly or write_policy: no-edits), where web: true "
+                  "has no effect (every request of a read-only session is denied); remove web: "
+                  "true, or give the agent a role that is not read-only")
+
+
+def read_only(plan) -> bool:
+    """Whether a resolved role changes no file (#1239): it may lead, and its tasks have
+    ``paths: []``. A native role that sets no permissions has its agent definition's."""
+    if plan is None:
+        return False
+    mode = plan.permissions
+    if mode is None and native.is_native(plan) and plan.agent_spec is not None:
+        mode = plan.agent_spec.resolved().leaves.get("permissions.mode")
+    return plan.write_policy == "no-edits" or mode == "readonly"
 
 
 def plan_problem(plan, spec: dict, *, web: bool = False) -> str | None:
@@ -306,17 +329,39 @@ def plan_problem(plan, spec: dict, *, web: bool = False) -> str | None:
         return _NATIVE
     if web and native.is_native(plan):
         return _NATIVE_WEB
-    if (plan.write_policy == "no-edits" or spec.get("write_policy") == "no-edits"
-            or plan.permissions == "readonly"):
-        return _READ_ONLY
+    if web and (read_only(plan) or spec.get("write_policy") == "no-edits"):
+        return _READ_ONLY_WEB
     return None
+
+
+def _check_read_only(runner, step: dict, part: str, role: str, plan) -> None:
+    """Refuse a read-only harness role nothing here can keep read-only (#1239), with the
+    engine's own check and code (``workspace.readonly_unenforced``) and both ways to
+    fix it. A native role needs neither: Garuda's permission rules deny its writes."""
+    from garuda.flows.engine import FlowStopped
+    from garuda.workspace.confined_acp import SEPARATED_MODES
+
+    try:
+        runner._check_confinement_image(step, plan, no_edits=False)
+    except FlowStopped as exc:
+        name = plan.runtime_id
+        opt_in = (f"set harnesses.{name}.readonly_without_docker: copy to run it on a "
+                  "throwaway copy without Docker" if name in SEPARATED_MODES else
+                  f"give the role a harness that readonly_without_docker: copy supports "
+                  f"({' or '.join(SEPARATED_MODES)}; {name} is not one)")
+        raise FlowStopped(exc.code, f"the {part} role {role} is read-only and nothing keeps "
+                          f"{name} from writing: configure harnesses.{name}.confinement.image (a "
+                          f"Docker image with {name} logged in), or {opt_in}, in your user "
+                          "garuda.yaml", step=step["id"]) from exc
 
 
 def session_plans(runner, step: dict) -> dict[str, object]:
     """``{role: plan}`` for the lead and every agent role, as their sessions would run.
 
     Refuses a role that cannot run here (:func:`plan_problem`) before anything
-    launches (``flow.orchestrate_role_unsupported``).
+    launches (``flow.orchestrate_role_unsupported``), and a read-only one whose harness
+    has neither a confinement image nor the opt-in tier without Docker
+    (``workspace.readonly_unenforced``).
     """
     from garuda.flows.engine import FlowStopped
 
@@ -330,11 +375,14 @@ def session_plans(runner, step: dict) -> dict[str, object]:
         why = plan_problem(plan, spec, web=web)
         if why:
             raise FlowStopped(ROLE_STOP, f"the {part} role {role} {why}", step=step["id"])
-        if runner.require_owned and native.is_native(plan):
-            raise FlowStopped(UNSUPPORTED_STOP, NATIVE_OWNED_MESSAGE.format(
-                step=step["id"], part=part, role=role,
-                how=f"run `garuda flow run {runner.name}` from a terminal without --check"),
-                step=step["id"])
+        if runner.require_owned:
+            why = owned_member_problem(plan, spec)
+            if why:
+                raise FlowStopped(UNSUPPORTED_STOP, OWNED_MEMBER_MESSAGE.format(
+                    step=step["id"], part=part, role=role, why=why[0], fix=why[1],
+                    how=f"run `garuda flow run {runner.name}` from a terminal without --check"),
+                    step=step["id"])
+        _check_read_only(runner, step, part, role, plan)
         plans[role] = plan
     return plans
 
@@ -346,26 +394,43 @@ CONFINED_MESSAGE = ("step {step} is an orchestrate step, whose agents cannot be 
                     "false in your user garuda.yaml, or {how}")
 
 
+OWNED_MEMBER_MESSAGE = ("step {step} is an orchestrate step whose {part} role {role} {why}; "
+                        "{fix}, or {how}")
 #: An owned worker's launch request cannot carry what a native session of this step needs
 #: (its copy's grants and the lead's reply tools), so an owned run refuses it (#1238, #1242).
-NATIVE_OWNED_MESSAGE = ("step {step} is an orchestrate step whose {part} role {role} runs on the "
-                        "native loop, which checked (--check) and dashboard runs cannot hold "
-                        "yet; give the role an external harness, or {how}")
+_NATIVE_OWNED = ("runs on the native loop, which checked (--check) and dashboard runs cannot hold "
+                 "yet", "give the role an external harness")
+#: Nor a read-only one (#1239): the tier without Docker is never allowed in an owned run, and
+#: the closure this step proves for each session does not require a Docker session's
+#: containers to be gone, as a read-only step's does. Never run as an ordinary session.
+_READ_ONLY_OWNED = ("is read-only, which checked (--check) and dashboard runs cannot hold yet",
+                    "give the role permissions that may edit its own copy (a task that changes "
+                    "nothing has paths: [])")
 
 
-def native_member(step: dict, config: dict | None, plans=None) -> tuple[str, str] | None:
-    """``(part, role)`` of the first lead or agent on the native loop, from its configured
-    ``harness`` or its already resolved plan (``plans``: ``{role: plan}``); None without
-    one. A role only its later resolution shows native is refused by
-    :func:`session_plans`."""
+def owned_member_problem(plan, spec: dict) -> tuple[str, str] | None:
+    """``(why, fix)`` when an owned run cannot hold this lead or agent role, from its
+    resolved ``plan`` or, without one, its configuration (``spec``); else None."""
     from garuda.runtime.registry import BUILTIN_NATIVE_ID
 
+    if native.is_native(plan) or (plan is None and spec.get("harness") == BUILTIN_NATIVE_ID):
+        return _NATIVE_OWNED
+    if (read_only(plan) or spec.get("write_policy") == "no-edits"
+            or (plan is None and spec.get("permissions") == "readonly")):
+        return _READ_ONLY_OWNED
+    return None
+
+
+def owned_member(step: dict, config: dict | None, plans=None) -> tuple[str, str, str, str] | None:
+    """``(part, role, why, fix)`` of the first lead or agent an owned run cannot hold, by
+    its already resolved plan (``plans``: ``{role: plan}``) or its configuration; None
+    without one. A role only its later resolution shows is refused by
+    :func:`session_plans`."""
     roles = (config or {}).get("roles") or {}
     for part, role in parts(step):
-        plan = (plans or {}).get(role)
-        if native.is_native(plan) or (
-                plan is None and (roles.get(role) or {}).get("harness") == BUILTIN_NATIVE_ID):
-            return part, role
+        found = owned_member_problem((plans or {}).get(role), roles.get(role) or {})
+        if found is not None:
+            return part, role, *found
     return None
 
 
@@ -398,10 +463,11 @@ def run_refusal(runner) -> tuple[str, str] | None:
     if runner.require_owned and confined_copies_enabled(runner.resolved.config):
         return UNSUPPORTED_STOP, CONFINED_MESSAGE.format(step=step["id"], how=how)
     if runner.require_owned:
-        found = native_member(step, runner.resolved.config, runner.prepared_roles)
+        found = owned_member(step, runner.resolved.config, runner.prepared_roles)
         if found is not None:
-            return UNSUPPORTED_STOP, NATIVE_OWNED_MESSAGE.format(
-                step=step["id"], part=found[0], role=found[1], how=how)
+            part, role, why, fix = found
+            return UNSUPPORTED_STOP, OWNED_MEMBER_MESSAGE.format(
+                step=step["id"], part=part, role=role, why=why, fix=fix, how=how)
     if not enabled():
         return DISABLED_STOP, DISABLED_MESSAGE
     return None
@@ -627,7 +693,9 @@ class _Orchestration(OwnedSessions):
         raising one keeps the finished rounds."""
         plans = {role: [plan.runtime_id, plan.kind, plan.model_id, plan.effort,
                         plan.permissions, plan.write_policy, plan.profile, plan.harness_mode,
-                        plan.agent_digest, list(plan.approvals_allow)]
+                        plan.agent_digest, list(plan.approvals_allow),
+                        # A session is recorded with the read-only tier it ran in (#1239).
+                        *(["separated"] if self.separated(plan) else [])]
                  for role, plan in self.plans.items()}
         return "sha256:" + hashlib.sha256(json.dumps({
             "lead": self.settings["lead"], "agents": self.agents,
@@ -951,6 +1019,7 @@ class _Orchestration(OwnedSessions):
         from garuda.flows.engine import StepCleanupUnproved, StepResult
         from garuda.runtime.capacity import CapacityUnavailable
         from garuda.runtime.roles import RoleRefused
+        from garuda.workspace.confined_acp import ConfinementRefused
 
         def started():
             if native.is_native(launch.role_plan):
@@ -971,6 +1040,13 @@ class _Orchestration(OwnedSessions):
                         "wait for capacity ended"), error_code=delegate.CAPACITY_CODE)
             except delegate._LaunchError:
                 raise
+            except ConfinementRefused as exc:  # before its harness starts (#1239): settled
+                if launch.require_owned:
+                    # Never expected: an owned run refuses read-only roles. Its worker's
+                    # end carries no closure, so it stays unproved.
+                    raise delegate._LaunchError(exc) from exc
+                return StepResult("", False, "", error=str(exc),
+                                  refusal={"code": exc.code, "message": exc.message})
             except (RoleRefused, StepCleanupUnproved) as exc:
                 raise delegate._Quarantine(exc, launch.role_plan.role) from exc
             except Exception as exc:
@@ -994,14 +1070,24 @@ class _Orchestration(OwnedSessions):
             extra["copy_of"] = str(self.runner.workspace)
             if reply is not None:
                 extra.update(extra_tools=reply.tools, reply_ends_turn=reply.forced)
+        if self.separated(plan):
+            extra["separated"] = True
         launch = StepLaunch(
             flow_session=self.runner.flow_session, step_id=f"{self.step_id}:{label}",
             role=plan.role, role_plan=plan, prompt=prompt, workspace=str(workspace),
-            capability=None, attempt=self.attempt, no_edits=False, store=self.runner.store,
+            capability=None, attempt=self.attempt, store=self.runner.store,
+            # On the native loop this is the readonly ceiling, for either spelling of a
+            # read-only role (#1239); a harness role's own plan already carries it.
+            no_edits=native.is_native(plan) and read_only(plan),
             limits=self.limits_of(plan), turns=turns, approve_kinds=tuple(approve), **extra)
         outcome = await self._owned_launch(launch, wait=wait, slots=slots)
         self.outcomes.append(outcome)
         return outcome
+
+    def separated(self, plan) -> bool:
+        """Whether ``plan``'s sessions run in the opt-in read-only tier without Docker
+        (#1137): on the host in their throwaway copy, never called confined."""
+        return self.runner._separated(plan, no_edits=False)
 
     async def _cause(self, outcome):
         from garuda.flows.engine import _settled_sync
@@ -1016,6 +1102,8 @@ class _Orchestration(OwnedSessions):
                   "outputs": list(outputs), "role_plan": plan.record()}
         if agent is not None:
             member["agent"] = agent
+        if self.separated(plan):
+            member["readonly_tier"] = "separated"
         if reason:
             member["reason"] = reason
         self.members.append(member)
@@ -1050,7 +1138,8 @@ class _Orchestration(OwnedSessions):
         for name, agent in self.agents.items():
             plan = self.plans[agent["role"]]
             rows.append({"name": name, "role": agent["role"], "runtime": plan.runtime_id,
-                         "model": plan.model_id, "web": agent["web"], "prompt": agent["prompt"]})
+                         "model": plan.model_id, "web": agent["web"], "prompt": agent["prompt"],
+                         "read_only": read_only(plan)})
         return rows
 
     def _ledger_view(self) -> list[dict]:
@@ -1090,8 +1179,17 @@ class _Orchestration(OwnedSessions):
             plan=self._load(self.plan_ref) if self.plan_ref else None, diff=self.round_diff,
             rounds_left=self.max_turns - turn, max_tasks=self.task_room(turn),
             max_inputs=MAX_INPUTS, note=note, attached=self.attached, sizes=sizes,
-            native=native.is_native(self.lead_plan)) \
+            native=native.is_native(self.lead_plan), read_only=read_only(self.lead_plan)) \
             + orchestrate_review.findings_block(self.findings, sizes)
+
+    def check_read_only(self, tasks: list[dict]) -> str | None:
+        """No task gives a read-only agent ``paths`` to change (#1239)."""
+        for number, task in enumerate(tasks, 1):
+            if task["paths"] and read_only(self.plans[self.agents[task["agent"]]["role"]]):
+                return (f"task {number} gives paths to the agent {_show(task['agent'])}, which is "
+                        "read-only and can change no file: its paths must be [] (give work that "
+                        "changes files to an agent that is not read-only)")
+        return None
 
     def check_inputs(self, tasks: list[dict]) -> str | None:
         """Every task's ``inputs`` name tasks of earlier rounds that finished (``done``)."""
@@ -1160,7 +1258,7 @@ class _Orchestration(OwnedSessions):
         if tasks is not None:
             valid, why = validate_tasks(tasks, room, task_schema(self.agents))
             if why is None:
-                why = self.check_inputs(valid)
+                why = self.check_inputs(valid) or self.check_read_only(valid)
             if why:
                 return None, (TASKS_STOP, why)
             for task in valid:
@@ -1425,7 +1523,7 @@ class _Orchestration(OwnedSessions):
                 elif outcome.liveness in ("deadline", "silence"):
                     row["reason"] = ("ran past its deadline" if outcome.liveness == "deadline"
                                      else "was silent past its silence limit")
-                elif outcome.refusal is not None and native.is_native(plan):
+                elif outcome.refusal is not None and (native.is_native(plan) or read_only(plan)):
                     row["reason"] = str(outcome.refusal["message"])[:600]
                 elif outcome.refusal is not None:
                     row["reason"] = f"its harness refused to start ({outcome.refusal['code']})"
@@ -1997,7 +2095,8 @@ async def _attempt(runner, step: dict, work: _Orchestration, guard, version_befo
             stopped = await runner._quarantine_start_refusal(step, attempt, exc.role, exc.exc,
                                                              started)
         raise stopped from exc.exc
-    # Every session has settled: none of them may have touched the flow workspace.
+    # Every session has settled: none of them may have touched the flow workspace. Checked
+    # whatever the step has to apply: a read-only session may run unconfined (#1239).
     try:
         check = await _settled_sync(guard.check)
     except asyncio.CancelledError:

@@ -235,19 +235,17 @@ def test_a_signoff_cannot_sign_off_on_an_orchestrate_step(on):
     assert "must be a plain role step" in str(_parse_refused(steps=steps))
 
 
-@pytest.mark.parametrize("role,why", [
-    ({"harness": "claude", "permissions": "readonly"}, "is read-only"),
-    ({"harness": "codex", "write_policy": "no-edits"}, "is read-only"),
+@pytest.mark.parametrize("role", [
+    {"harness": "claude", "permissions": "readonly"},
+    {"harness": "codex", "write_policy": "no-edits"},
 ])
 @pytest.mark.parametrize("where", ["lead", "agent"])
-def test_read_only_roles_are_refused_at_load(on, role, why, where):
+def test_read_only_roles_load(on, role, where):
+    """Refused until #1239; whether anything can enforce one is checked before the flow."""
     roles = {**ROLES, "odd": role}
     spec = (_spec(lead="odd") if where == "lead"
             else _spec(agents={"x": {"role": "odd", "prompt": "p"}}))
-    error = _refused(spec, roles=roles)
-    part = "lead" if where == "lead" else "agent x"
-    assert f"the {part} role odd {why}" in str(error)
-    assert error.path.endswith("orchestrate.lead" if where == "lead" else "orchestrate.agents.x")
+    assert "odd" in gy.step_roles(_step(_resolve(spec, roles=roles)))
 
 
 # --- the switch ----------------------------------------------------------------------------

@@ -387,10 +387,10 @@ may not be shorter than the flow's `silence_min`).
 | `flows.<name>.steps[].delegate.citer` | name | none | a role name | Optional. After the lead's summary is accepted, one citer session, launched like a lead session (every request denied), adds citations from the workers' notes to it; its summary becomes the step's `summary` output, and the lead's uncited summary stays named in the receipt. An unusable reply gets one repair session, then `flow.output_missing`, or `flow.artifact_malformed` for a stray or unclosed block and `flow.artifact_too_large` for a summary over 64,000 characters. Not stored in the step when unset, so a definition without it keeps its digest. |
 | `flows.<name>.steps[].delegate.max_workers` | integer | 4 | 1 to 16 | Tasks per round; more is an invalid task list, never cut. At most `harnesses.<id>.max_parallel` workers run at once; the rest wait. A session refused because the harness has no free capacity (held by runs outside this flow) gives its slot back and tries again every 5 seconds; a round (or a lead turn) has one wait budget of 10 minutes, or the step's `limits.deadline_min` when shorter, which starts at its first capacity refusal, and a worker still without capacity then fails with "no harness capacity became free". |
 | `flows.<name>.steps[].delegate.max_rounds` | integer | 2 | 1 to 5, and `max_workers` x `max_rounds` at most 30 | Worker rounds; the lead takes up to `max_rounds + 1` turns. |
-| `flows.<name>.steps[].orchestrate` | mapping | none | `lead`, `agents`, `max_rounds`, `max_parallel` | A lead role splits the task across named agents, calls them back and finishes with a summary (#1234). Refused at load unless [`flows.orchestrate`](#flowsorchestrate-in-settingsyaml) is on in your user-level `settings.yaml` (`config.orchestrate_disabled`). Its `outputs` are `[summary]` (the default); `inputs`, `prompt`, `limits` and [`review`](../workflows/defining-flows.md#review-or-check-an-orchestrate-step) are allowed; `write_policy`, `retries`, `long_run`, `on_result`, `max_hops` and `repeat_watch` are refused. A flow with a [check step](../workflows/defining-flows.md#review-or-check-an-orchestrate-step) may have the step on its main line: no failure route may target it and no route may lead back to it. A flow with `on_result` and no check step refuses it. Every role it names must exist and not be read-only; external harness roles and [native-loop roles](#native-loop-roles-in-an-orchestrate-step) can be mixed. It runs from `garuda flow run`, with or without `--check`, and from the dashboard; queued and quota-recovered runs refuse it, and so do checked and dashboard runs while `approvals.confined_copies` is on, or when the lead or an agent is a native-loop role (`flow.orchestrate_unsupported`). A check step is still refused in checked and dashboard runs (`flow.branching_unsupported`). The workspace must be a Git repository (`flow.delegate_workspace_unsupported`). The lead works in a throwaway copy; each task runs in its own copy with its agent's role (runtime, model, permissions, `approvals.allow`) and may change only its `paths`; accepted changes gather in an integration copy, and only the lead's final summary applies them to your workspace, refused if the workspace changed meanwhile. The summary is the step's `summary` output, printed by `garuda flow run`; if the lead's last turn gives no usable summary even after its retry, Garuda still applies the accepted work and writes the summary itself (the task table), with the warning `flow.orchestrate_lead_no_summary`. A task with `paths` that changes nothing and returns its notes is done. After a stop, [`garuda flow resume`](../workflows/recovery.md#resuming-an-orchestrate-step) keeps the finished rounds and tasks. |
+| `flows.<name>.steps[].orchestrate` | mapping | none | `lead`, `agents`, `max_rounds`, `max_parallel` | A lead role splits the task across named agents, calls them back and finishes with a summary (#1234). Refused at load unless [`flows.orchestrate`](#flowsorchestrate-in-settingsyaml) is on in your user-level `settings.yaml` (`config.orchestrate_disabled`). Its `outputs` are `[summary]` (the default); `inputs`, `prompt`, `limits` and [`review`](../workflows/defining-flows.md#review-or-check-an-orchestrate-step) are allowed; `write_policy`, `retries`, `long_run`, `on_result`, `max_hops` and `repeat_watch` are refused. A flow with a [check step](../workflows/defining-flows.md#review-or-check-an-orchestrate-step) may have the step on its main line: no failure route may target it and no route may lead back to it. A flow with `on_result` and no check step refuses it. Every role it names must exist; external harness roles, [native-loop roles](#native-loop-roles-in-an-orchestrate-step) and [read-only roles](#read-only-roles-in-an-orchestrate-step) can be mixed. It runs from `garuda flow run`, with or without `--check`, and from the dashboard; queued and quota-recovered runs refuse it, and so do checked and dashboard runs while `approvals.confined_copies` is on, or when the lead or an agent is a native-loop or read-only role (`flow.orchestrate_unsupported`). A check step is still refused in checked and dashboard runs (`flow.branching_unsupported`). The workspace must be a Git repository (`flow.delegate_workspace_unsupported`). The lead works in a throwaway copy; each task runs in its own copy with its agent's role (runtime, model, permissions, `approvals.allow`) and may change only its `paths`; accepted changes gather in an integration copy, and only the lead's final summary applies them to your workspace, refused if the workspace changed meanwhile. The summary is the step's `summary` output, printed by `garuda flow run`; if the lead's last turn gives no usable summary even after its retry, Garuda still applies the accepted work and writes the summary itself (the task table), with the warning `flow.orchestrate_lead_no_summary`. A task with `paths` that changes nothing and returns its notes is done. After a stop, [`garuda flow resume`](../workflows/recovery.md#resuming-an-orchestrate-step) keeps the finished rounds and tasks. |
 | `flows.<name>.steps[].orchestrate.lead` | name | required | a role name | The role whose sessions plan the work, hand out tasks and write the summary. The same role may also back an agent; each is its own session. |
 | `flows.<name>.steps[].orchestrate.agents` | mapping | required | 1 to 16 entries: `NAME: PROMPT` or `NAME: {role, prompt, web}` | The agents the lead may hand tasks to. With a plain prompt the name is the role; the mapping form names the `role` (default: the name), so two agents can share a role with different prompts. A prompt follows the rules of a step `prompt` (1 to 4,000 characters, no `[garuda]` line, no `fence=`). |
-| `flows.<name>.steps[].orchestrate.agents.<name>.web` | boolean | `false` | `true`, `false` | Lets this agent fetch public web pages and search, as a research delegate worker may. Refused on a native-loop role (`harness: native`), where it would have no effect: give that role's agent definition the web tools instead. |
+| `flows.<name>.steps[].orchestrate.agents.<name>.web` | boolean | `false` | `true`, `false` | Lets this agent fetch public web pages and search, as a research delegate worker may. Refused where it would have no effect: on a native-loop role (`harness: native`; give that role's agent definition the web tools instead) and on a read-only role. |
 | `flows.<name>.steps[].orchestrate.max_rounds` | integer | 3 | 1 to 5 | Rounds of agent tasks; the lead takes up to `max_rounds + 1` turns, the last a final summary. Raising it before a [resume](../workflows/recovery.md#resuming-an-orchestrate-step) keeps the finished rounds, when the file is not part of the workspace. |
 | `flows.<name>.steps[].orchestrate.max_parallel` | integer | 3 | 1 to 6, and `2 x (max_rounds + 1) + max_parallel x max_rounds` at most 30 | Tasks per round, run at once (also limited by `harnesses.<id>.max_parallel`). The bound counts every lead turn with its one retry and every task. |
 | `flows.<name>.steps[].write_policy` | string | `edits` | `edits`, `no-edits` | The step is no-edits when either the step or its role says `no-edits`. Refused as `no-edits` on a parallel group. |
@@ -936,6 +936,46 @@ loop (`harness: native`), alone or beside external harness roles. What differs:
     with an absolute path they reach whatever your user account can. If a stray write
     changes your real workspace while the step runs, Garuda refuses the final apply,
     so none of the step's changes are applied; it does not undo the stray write.
+
+## Read-only roles in an orchestrate step
+
+A role with `permissions: readonly` or `write_policy: no-edits` can lead an
+[`orchestrate` step](#flows) and can take tasks that change no file (`paths: []`),
+beside roles that edit. How it is kept from writing depends on where it runs:
+
+| Role runs on | What it needs | What stops a write |
+|---|---|---|
+| Any external harness, with `harnesses.<id>.confinement.image` | Docker and an image with the harness logged in | Docker mounts the session's copy read-only |
+| Claude Code or Codex, with `harnesses.<id>.readonly_without_docker: copy` and no image | Nothing more | [Separation](../workflows/roles.md#read-only-steps-without-docker-the-separated-tier), not confinement: a throwaway copy, the harness's read-only mode, every request denied |
+| Garuda's own loop (`harness: native`) | Nothing | Garuda's permission rules deny the write tools and every `bash` command that is not a plain read |
+
+An external harness with neither setting is refused before any session starts
+(`workspace.readonly_unenforced`). Cursor, Goose, omp, OpenCode and pi can only
+use an image.
+
+- **A read-only lead cannot run tests.** Its copy is read-only in Docker, a separated
+  Claude Code session has no shell, and a native one may run only commands that read.
+  Give the tests to an agent that is not read-only, or use a lead that is not.
+- **Tasks.** The lead is told which agents are read-only. A task that gives one any
+  `paths` makes the lead's reply invalid; it gets its one retry with the reason.
+- **Web access.** `web: true` on a read-only agent is refused.
+- **Checked and dashboard runs.** `--check` and dashboard runs refuse the step with a
+  read-only lead or agent before anything runs (`flow.orchestrate_unsupported`), with or
+  without an image. There, give the role permissions that may edit its own copy; a task
+  that changes nothing still has `paths: []`.
+- **Resuming.** A [resume](../workflows/recovery.md#resuming-an-orchestrate-step) keeps
+  finished work only while every role stays as it was: making a role read-only or
+  editing, or moving it between Docker and the separated tier, runs the step's tasks again.
+- **Checks afterwards.** A read-only agent that changed its copy fails its task. Your
+  workspace is compared with its state before the step even when there is nothing to
+  apply: any change stops the step with `flow.no_edits_changed` and nothing is applied.
+
+!!! warning "Only Docker is a sandbox"
+    The separated tier and native roles run on the host. A native role's rules cover
+    Garuda's built-in tools, and an `allow` in its `tool_rules` does not lift them, but
+    MCP tools and a project's own tools are not covered and can still write. The checks
+    above find such a write in the session's copy or in your workspace, and undo nothing
+    in your workspace. A write anywhere else is not detected.
 
 ## flows.orchestrate (in settings.yaml)
 
