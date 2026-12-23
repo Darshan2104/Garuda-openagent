@@ -1026,7 +1026,8 @@ after each review.
 
 `orchestrate.py` (#1234, first part #1235) owns the `orchestrate` step: the
 user-level `flows.orchestrate` switch (`parse_settings`, `enabled`; fail closed),
-the role rule (a harness role that is not read-only: `configured_role_problem`
+the role rule (a role that is not read-only, and no `web: true` on a native one:
+`configured_role_problem`
 at load, `plan_problem` and `session_plans` before launch,
 `flow.orchestrate_role_unsupported`) and `run_refusal`, the one question every
 engine gate asks (`FlowRunner._orchestrate_gate`, also first in
@@ -1080,6 +1081,18 @@ not) and the total over all attempts (`flow.orchestrate_sessions_spent`).
 `recovered_fields` gives an interrupted attempt's receipt its rounds; `table_lines`
 is the `garuda flow show` table and `read_model._orchestrate_attempt` the
 `orchestrate` block of `flow show --json` and `flow export`.
+
+`orchestrate_native.py` (#1238) holds what a native-loop lead or agent needs beside
+an ACP one: a deadline on every session (`limits`; `start` cancels a session that
+outlives it and turns a configuration refusal into a failed result,
+`flow.orchestrate_session_refused`), the lead's `submit_tasks` and `submit_summary`
+tools (`LeadReply`, checked by the same `parse_lead`), notes built from the
+`task_complete` summary and the measured files (`built_notes`), and removal of cache
+directories before a copy is captured (`drop_caches`). `StepLaunch.copy_of` names the
+flow workspace a session's copy was made from. Only `_Orchestration.session` sets it.
+`agents/setup.py` uses it to keep the project's own agent definitions project content
+in the copy, and `mcp/trust.py` to check a server in the copy against the workspace's
+grant; nothing is ever granted for a copy.
 
 `signoff.py` (#1053) owns sign-off steps: write-once request, decision and
 "note returned" records under `<flow>/flow/signoffs/`, each named by step and

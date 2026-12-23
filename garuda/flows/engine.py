@@ -523,6 +523,14 @@ class StepLaunch:
     #: ``approvals.confined_copies``): the :mod:`garuda.runtime.copy_confinement` spec
     #: its harness runs under. ``None`` launches as before.
     confine: dict | None = None
+    #: A native orchestrate session (#1238): the flow workspace ``workspace`` is the
+    #: flow's own copy of, whose MCP grants cover the copy (:mod:`garuda.mcp.trust`).
+    copy_of: str | None = None
+    #: Tools only this native session gets (an orchestrate lead's ``submit_*``, #1238).
+    extra_tools: tuple = ()
+    #: A native session whose plain reply, with no tool call, ends it (an orchestrate
+    #: lead's last turn, #1238). False keeps the loop's nudge.
+    reply_ends_turn: bool = False
 
 
 @dataclass
@@ -546,6 +554,9 @@ class StepResult:
     #: What the step's turns did (:meth:`garuda.flows.long_step.StepTurns.record`),
     #: with the loop's own ``stop`` when it paused the step; None for one plain turn.
     turns: dict | None = None
+    #: Why a native session ended without an accepted completion, as its
+    #: ``session_end`` event says (``max_turns``, ``no_tool_calls``, ``model_error``...).
+    native_end: str | None = None
 
 
 Launcher = Callable[[StepLaunch], Awaitable[StepResult]]

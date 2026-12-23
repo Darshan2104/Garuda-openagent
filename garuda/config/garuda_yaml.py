@@ -1706,15 +1706,17 @@ def _check_orchestrate(step: dict, roles: dict, at: str, fail) -> None:
     """An orchestrate step's switch and roles, with the whole configuration (#1234).
 
     The user-level ``flows: {orchestrate: true}`` in ``settings.yaml`` must be on
-    (``config.orchestrate_disabled``); every role exists (checked above) and is a
-    harness role that is not read-only, as far as the configuration says.
+    (``config.orchestrate_disabled``); every role exists (checked above) and is not
+    read-only, and no native-loop agent has ``web: true``, as far as the
+    configuration says.
     """
     from garuda.flows import orchestrate
 
     if not orchestrate.enabled():
         fail(at, orchestrate.DISABLED_MESSAGE, code=orchestrate.CONFIG_DISABLED)
     for part, role in orchestrate.parts(step):
-        why = orchestrate.configured_role_problem(roles[role])
+        why = orchestrate.configured_role_problem(roles[role],
+                                                  web=orchestrate.part_web(step, part))
         if why:
             fail(f"{at}.lead" if part == "lead" else f"{at}.agents.{part.split(' ', 1)[1]}",
                  f"the {part} role {role} {why}")
