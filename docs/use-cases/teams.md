@@ -260,7 +260,7 @@ The checked `plan-build-review` run adds the review and the check:
 {"flow_session": "a98619bc-89ab-4709-ab72-67bc224cb3d0", "state": "completed"}
 ```
 
-Ten flows ship with Garuda. [Packaged flows](../workflows/starters.md#packaged-flows)
+Eleven flows ship with Garuda. [Packaged flows](../workflows/starters.md#packaged-flows)
 has a diagram of each one and a table to help you pick:
 
 | Flow | Steps | Changes the workspace? |
@@ -275,6 +275,7 @@ has a diagram of each one and a table to help you pick:
 | `team-build` | planner → coder → qa and second-reviewer in parallel → coder fixes, and reviewer reviews the fix once ([diagram](../workflows/starters.md#team-build)) | Yes (the coder) |
 | `gated-build` | planner → your sign-off on the plan → coder, reviewed by reviewer (who gets the plan and the patch); needs `approvals.signoff_steps: true` ([Gated build](../workflows/starters.md#gated-build)) | Yes (the coder) |
 | `split-build-review` | a lead splits the task, up to three coders edit their own parts at the same time and Garuda combines their changes, reviewed by reviewer (up to two rounds); needs `approvals.parallel_edits: true` and a `lead` role, CLI only ([Split build and review](../workflows/starters.md#split-build-review)) | Yes (the coders) |
+| `orchestrate` | a lead decides turn by turn which agent does what and Garuda applies the accepted changes once, reviewed by reviewer (up to two rounds); needs `flows.orchestrate: true` in your user `settings.yaml` and a `lead` role ([Orchestrate](../workflows/starters.md#orchestrate)) | Yes (the agents) |
 
 ```mermaid
 sequenceDiagram

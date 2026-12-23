@@ -45,8 +45,8 @@ flowchart LR
 
 ### Every step key
 
-A step names exactly one of `role`, `parallel`, `delegate`, `signoff` or
-`check`. Everything else is optional.
+A step names exactly one of `role`, `parallel`, `delegate`, `orchestrate`,
+`signoff` or `check`. Everything else is optional.
 
 | Step key | In one line | Read more |
 |---|---|---|
@@ -54,6 +54,7 @@ A step names exactly one of `role`, `parallel`, `delegate`, `signoff` or
 | `role` | One role does the step | [Steps](#steps) |
 | `parallel` | Several read-only reviewers look at one snapshot at the same time | [Parallel groups](#parallel-groups) |
 | `delegate` | A lead role hands tasks to parallel workers: web research, or editing with `mode: edit` | [Delegate steps](#delegate-steps), [Parallel editing](#parallel-editing) |
+| `orchestrate` | A lead role decides turn by turn which of your agents does what | [Dynamic workflows](orchestrate.md) |
 | `signoff` | The flow waits for a person to approve an artifact | [Sign-off steps](#sign-off-steps) |
 | `check` | Garuda runs a command, with no agent, and the flow branches on pass or fail | [Check steps](#check-steps-run-a-command-and-branch-on-pass-or-fail) |
 | `inputs`, `outputs` | The typed artifacts a step reads and must write | [Artifacts](#artifacts-inputs-and-outputs) |
@@ -77,6 +78,7 @@ A flow itself may set `description`, `isolation`
 |---|---|---|
 | [Parallel editing](#parallel-editing) (`delegate` with `mode: edit`) | `approvals.parallel_edits: true` | Your user `garuda.yaml` |
 | [Sign-off steps](#sign-off-steps) | `approvals.signoff_steps: true` | Your user `garuda.yaml` |
+| [Orchestrate steps](orchestrate.md) | `flows.orchestrate: true` | Your user `settings.yaml` |
 | [Branching](#branch-on-a-step-result) (`on_result`) | `flows.branching: true` | Your user `settings.yaml` |
 | [Check steps](#check-steps-run-a-command-and-branch-on-pass-or-fail) | `flows.branching: true` and `flows.check_steps: true` | Your user `settings.yaml` |
 | [Protections](#protections-flowsprotections) (watchdog, waits, one read-only retry) | `flows.protections: true` | Your user `settings.yaml` |

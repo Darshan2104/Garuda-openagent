@@ -173,6 +173,7 @@ nav:
       - Ship:
           - Publish and follow a pull request: workflows/publish-and-follow.md
           - Research flows: workflows/research-flows.md
+          - "Dynamic workflows (orchestrate)": workflows/orchestrate.md
       - Ready-made:
           - Starters and ready-made workflows: workflows/starters.md
           - Examples gallery: workflows/examples.md
