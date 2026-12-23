@@ -388,12 +388,14 @@ async def _close_quietly(stack: AsyncExitStack, name: str) -> None:
 
 
 class McpClientManager:
-    def __init__(self, *, workspace: str | None = None):
+    def __init__(self, *, workspace: str | None = None, copy_of: str | None = None):
         self._owners: list[_ServerOwner] = []
         self._tools: list[McpRemoteTool] = []
         self._started = False
         # Re-checked before a project server is relaunched after a loss.
         self._workspace = workspace
+        # The workspace whose grants cover this one, when it is a flow's own copy.
+        self._copy_of = copy_of
 
     @classmethod
     async def from_config(cls, path: str) -> "McpClientManager":
@@ -409,6 +411,7 @@ class McpClientManager:
         *,
         workspace: str | None = None,
         user_paths: list[str] | tuple[str, ...] = (),
+        copy_of: str | None = None,
     ) -> "McpClientManager":
         """Load and merge several config files (project + global) into one manager.
 
@@ -420,23 +423,34 @@ class McpClientManager:
         user trust grant (``garuda mcp trust``). An untrusted one is skipped with
         a warning before anything starts; one that ``allowed_servers`` names
         explicitly, or that is marked ``required``, refuses the run instead.
+
+        ``copy_of`` names the flow workspace that ``workspace`` is a flow's own copy
+        of: its grants are used (:mod:`garuda.mcp.trust`), and servers still run in
+        ``workspace``.
         """
-        manager = cls(workspace=workspace)
+        manager = cls(workspace=workspace, copy_of=copy_of)
         await manager.start(cls.resolve_configs(
-            paths, allowed_servers, workspace=workspace, user_paths=user_paths))
+            paths, allowed_servers, workspace=workspace, user_paths=user_paths,
+            copy_of=copy_of))
         return manager
 
     @staticmethod
     def resolve_configs(
         paths: list[str], allowed_servers: list[str] | None = None, *,
         workspace: str | None = None, user_paths: list[str] | tuple[str, ...] = (),
+        copy_of: str | None = None,
     ) -> list[McpServerConfig]:
         """Resolve trust and filtering without launching or connecting any server."""
         from garuda.mcp.trust import UNTRUSTED_CODE, describe
 
         servers, untrusted = partition_mcp_servers(
-            paths, workspace=workspace, user_paths=user_paths
+            paths, workspace=workspace, user_paths=user_paths, copy_of=copy_of
         )
+        # A grant is never made for a copy: name the workspace the user can trust.
+        reviewed = copy_of or workspace
+        differs = ("" if copy_of is None else " In a flow's copy the grant holds only while the "
+                   "server's entry and files are exactly what you trusted (an agent may have "
+                   "changed them, or Git ignores one of them, so the copy lacks it).")
         allow = set(allowed_servers) if allowed_servers is not None else None
         required = sorted({s.name for s in untrusted if allow is not None and s.name in allow})
         # A server its entry marks required, and the profile does not exclude, is
@@ -449,18 +463,19 @@ class McpClientManager:
             raise McpTrustError(
                 f"{UNTRUSTED_CODE}: the profile requires project MCP server(s) "
                 f"{', '.join(required)}, which you have not trusted for this repository. "
-                f"Review them and run `garuda mcp trust --workspace {workspace}`."
+                f"Review them and run `garuda mcp trust --workspace {reviewed}`.{differs}"
             )
         for server in untrusted:
             logger.warning(
                 "%s: skipped project MCP server %r from %s (would %s). Review it and "
-                "run `garuda mcp trust --workspace %s %s` to allow it.",
+                "run `garuda mcp trust --workspace %s %s` to allow it.%s",
                 UNTRUSTED_CODE,
                 server.name,
                 server.source_path,
                 describe(server),
-                workspace,
+                reviewed,
                 server.name,
+                differs,
             )
         if allow is not None:
             servers = [s for s in servers if s.name in allow]
@@ -701,7 +716,8 @@ class McpClientManager:
         if server.project_scoped:
             from garuda.mcp.trust import is_trusted
 
-            if self._workspace is None or not is_trusted(server, self._workspace):
+            if self._workspace is None or not is_trusted(server, self._workspace,
+                                                         copy_of=self._copy_of):
                 return "its project trust grant no longer holds; review it with `garuda mcp trust`"
         return None
 

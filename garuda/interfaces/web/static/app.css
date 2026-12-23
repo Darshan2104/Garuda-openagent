@@ -1235,6 +1235,42 @@ tr.session-row[data-pause] { --row-c: var(--st-pause-dot); }
 .home-fold-details > summary { color: var(--muted); font-size: 13px; }
 .home-fold-list { margin: var(--s2) calc(var(--s5) * -1) 0; }
 
+/* --- an orchestrate step's task table (session page: views_orchestrate.js) --- */
+.orch .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.orch-attempt + .orch-attempt { margin-top: var(--s2); padding-top: var(--s2); border-top: 1px solid var(--border); }
+.orch-attempt > summary { overflow-wrap: anywhere; }
+.orch-attempt > summary .pill { margin: 0 var(--s1); }
+.orch-now { margin: var(--s2) 0; font-weight: 500; }
+.orch .notice, .orch-block { margin: var(--s3) 0; }
+.orch-block h3 { margin: 0 0 2px; }
+.orch-plan > summary .stat-sub { font-weight: 400; }
+.orch-text { margin-top: 6px; }
+.orch-plan .orch-text { max-height: 240px; }
+.orch-table :is(th, td) { white-space: normal; overflow-wrap: anywhere; vertical-align: top; }
+.orch-table tbody th { background: none; color: var(--text); }
+.orch-round-head th { padding-top: var(--s4); color: var(--text); font-size: 13px; }
+.orch-round-head .stat-sub { font-weight: 400; }
+.orch-task > :is(th, td) { border-bottom: 0; padding-bottom: 2px; }
+.orch-more > td { padding-top: 0; }
+.orch-table tbody tr:is(:hover, :focus-within) td { background: none; }
+.orch-line, .orch-reason { margin: 2px 0; }
+.orch-line { color: var(--muted); }
+.orch-reason[data-status="failed"] { color: var(--st-fail); }
+.orch-reason[data-status="quota"] { color: var(--st-pause); }
+.orch-notes h4 { margin: var(--s3) 0 0; font-size: 12.5px; font-weight: 600; }
+.orch-notes > summary { width: max-content; font-size: 13px; }
+.orch-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 2px var(--s3); margin: var(--s3) 0 var(--s2); }
+.orch-facts dt { color: var(--muted); }
+.orch-facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+@media (max-width: 760px) {
+  .orch-table tr { border-bottom: 0; }
+  .orch-table tr.orch-task { padding-bottom: 0; }
+  .orch-table tr.orch-more { padding-top: 0; border-bottom: 1px solid var(--border); }
+  .orch-table tr > :is(th[colspan], td[colspan]) { grid-column: 1 / -1; font-weight: 400; }
+  .orch-table tr.orch-round-head > th[colspan] { font-weight: 600; }
+  .orch-table td[data-th="Files changed"] { grid-column: 1 / -1; }
+}
+
 /* ===== media queries */
 
 /* Wide: the long lists keep their header in view. */

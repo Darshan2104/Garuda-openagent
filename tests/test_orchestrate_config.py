@@ -190,7 +190,7 @@ def test_more_than_thirty_possible_sessions_is_refused(on, rounds, parallel, tot
 
 
 @pytest.mark.parametrize("key,value", [
-    ("write_policy", "edits"), ("review", {"by": "reviewer"}), ("retries", 1),
+    ("write_policy", "edits"), ("retries", 1),
     ("long_run", {}), ("on_result", {"done": "solve"}), ("max_hops", 1),
     ("repeat_watch", True)])
 def test_step_keys_it_cannot_honour_yet_are_refused(on, key, value):
@@ -221,15 +221,11 @@ def test_a_reviewer_step_after_it_is_allowed(on):
     assert len(_resolve(steps=steps).config["flows"]["solve"]["steps"]) == 2
 
 
-@pytest.mark.parametrize("other", ["check", "route"])
-def test_a_flow_with_routes_or_a_check_step_cannot_have_an_orchestrate_step(on, other):
+def test_a_flow_with_routes_and_no_check_step_cannot_have_an_orchestrate_step(on):
     solve = {"id": "solve", "orchestrate": _spec()}
-    if other == "check":
-        steps = [solve, {"id": "check", "check": {"run": "true"}}]
-    else:
-        steps = [{"id": "plan", "role": "boss", "outputs": ["plan"],
-                  "on_result": {"flow.step_failed": "solve"}, "max_hops": 1}, solve,
-                 {"id": "last", "role": "coder"}]
+    steps = [{"id": "plan", "role": "boss", "outputs": ["plan"],
+              "on_result": {"flow.step_failed": "solve"}, "max_hops": 1}, solve,
+             {"id": "last", "role": "coder"}]
     assert "cannot have orchestrate steps yet" in str(_parse_refused(steps=steps))
 
 
@@ -239,20 +235,17 @@ def test_a_signoff_cannot_sign_off_on_an_orchestrate_step(on):
     assert "must be a plain role step" in str(_parse_refused(steps=steps))
 
 
-@pytest.mark.parametrize("role,why", [
-    ({"harness": "native", "model_id": "m/1"}, "runs on the native loop"),
-    ({"harness": "claude", "permissions": "readonly"}, "is read-only"),
-    ({"harness": "codex", "write_policy": "no-edits"}, "is read-only"),
+@pytest.mark.parametrize("role", [
+    {"harness": "claude", "permissions": "readonly"},
+    {"harness": "codex", "write_policy": "no-edits"},
 ])
 @pytest.mark.parametrize("where", ["lead", "agent"])
-def test_native_loop_and_read_only_roles_are_refused_at_load(on, role, why, where):
+def test_read_only_roles_load(on, role, where):
+    """Refused until #1239; whether anything can enforce one is checked before the flow."""
     roles = {**ROLES, "odd": role}
     spec = (_spec(lead="odd") if where == "lead"
             else _spec(agents={"x": {"role": "odd", "prompt": "p"}}))
-    error = _refused(spec, roles=roles)
-    part = "lead" if where == "lead" else "agent x"
-    assert f"the {part} role odd {why}" in str(error)
-    assert error.path.endswith("orchestrate.lead" if where == "lead" else "orchestrate.agents.x")
+    assert "odd" in gy.step_roles(_step(_resolve(spec, roles=roles)))
 
 
 # --- the switch ----------------------------------------------------------------------------

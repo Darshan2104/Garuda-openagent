@@ -28,6 +28,15 @@ stored grant and trust-check warning. Their grant binds configuration and any
 identified files only. Installed executables, external dependencies, dynamic
 imports and shell/interpreter indirection are not transitively pinned. This is
 a configuration and code-selection grant, not proof of process behavior.
+
+**A flow's own copies (#1238).** An orchestrate step runs each session in a
+detached copy of the flow workspace, at another path. ``copy_of`` (the flow
+workspace, passed in process by the flow and never read from a file or the
+environment) checks a copy's server against that workspace's grant: the entry
+and files are read from the copy, and only where they sit is translated, so the
+digest matches exactly when the copy holds what the user granted. An edited
+entry or launch file has another digest and is not trusted, whichever session or
+round edited it. Nothing is ever granted for a copy.
 """
 
 from __future__ import annotations
@@ -102,27 +111,44 @@ def _file_digest(path: Path) -> str:
     return value
 
 
-def _referenced_files(files: LaunchFiles) -> list[dict]:
-    """Repository files the command line names, with how each one resolves."""
+def _referenced_files(files: LaunchFiles, copy_of: Path | None = None) -> list[dict]:
+    """Repository files the command line names, with how each one resolves.
+
+    With ``copy_of``, a target inside the copy is named as the same path in the
+    workspace it is a copy of. A target that leaves the copy into that workspace is
+    refused: it would be recorded as if the copy held it.
+    """
     refs: list[dict] = []
     for candidate in sorted(set(files.paths)):
         resolved = candidate.resolve()
         if files.is_git_metadata(resolved):
             raise TrustError("launch file changed to excluded Git metadata during discovery")
+        target = resolved
+        if copy_of is not None:
+            if _within(resolved, files.workspace):
+                target = copy_of / resolved.relative_to(files.workspace)
+            elif _within(resolved, copy_of):
+                raise TrustError(f"launch file {candidate.relative_to(files.workspace)} leads out "
+                                 "of the copy into the flow workspace")
         ref = {"token": str(candidate.relative_to(files.workspace)),
-               "symlink": candidate.is_symlink(), "target": str(resolved)}
+               "symlink": candidate.is_symlink(), "target": str(target)}
         if resolved.is_file() and _within(resolved, files.workspace):
             ref["sha256"] = _file_digest(resolved)
         refs.append(ref)
     return refs
 
 
-def trust_key(server, workspace: str | Path) -> TrustKey:
-    """Snapshot the entry and identified launch files for review and granting."""
+def trust_key(server, workspace: str | Path, *, copy_of: str | Path | None = None) -> TrustKey:
+    """Snapshot the entry and identified launch files for review and granting.
+
+    With ``copy_of``, ``workspace`` is a flow's own copy of that workspace: the key
+    is the one the copy's content would have there (for checking, never granting).
+    """
     root = Path(repository_identity(workspace))
+    granted = Path(repository_identity(copy_of)) if copy_of is not None else None
     try:
         files = discover_launch_files([server.command, *server.args], root, server.env)
-        references = _referenced_files(files)
+        references = _referenced_files(files, granted)
     except (LaunchBindingError, RuntimeError) as exc:
         raise TrustError(str(exc)) from exc
     payload = {
@@ -134,7 +160,7 @@ def trust_key(server, workspace: str | Path) -> TrustKey:
         "code_pinned": not files.unpinned,
     }
     blob = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
-    return TrustKey(str(root), server.name, hashlib.sha256(blob).hexdigest(), not files.unpinned,
+    return TrustKey(str(granted or root), server.name, hashlib.sha256(blob).hexdigest(), not files.unpinned,
                     tuple(files.reasons), tuple(str(path.relative_to(root)) for path in files.trees))
 
 
@@ -179,9 +205,9 @@ def _read_store(path: Path) -> list[dict]:
     return [g for g in grants if isinstance(g, dict)]
 
 
-def is_trusted(server, workspace: str | Path) -> bool:
+def is_trusted(server, workspace: str | Path, *, copy_of: str | Path | None = None) -> bool:
     try:
-        key = trust_key(server, workspace)
+        key = trust_key(server, workspace, copy_of=copy_of)
     except (TrustError, OSError) as exc:
         logger.warning("MCP server %r cannot be trusted: %s", server.name, exc)
         return False

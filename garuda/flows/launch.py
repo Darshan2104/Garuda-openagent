@@ -248,7 +248,13 @@ async def _native(launch: StepLaunch) -> StepResult:
         model=plan.model_id if plan else None,
         permission_mode=permissions,
         reasoning_effort=plan.effort if plan else None,
+        # An orchestrate session in the flow's own copy (#1238); every other launch
+        # prepares exactly as before.
+        **({"copy_of": launch.copy_of} if launch.copy_of is not None else {}),
+        **({"extra_tools": list(launch.extra_tools)} if launch.extra_tools else {}),
     )
+    if launch.reply_ends_turn:
+        prepared.config.reply_ends_turn = True
     deadline = launch.limits.deadline_sec if launch.limits is not None else None
     if deadline:
         prepared.config.deadline_sec = min(prepared.config.deadline_sec or deadline, deadline)
@@ -257,17 +263,35 @@ async def _native(launch: StepLaunch) -> StepResult:
 
     linked = _link(launch, launch.store or SessionStore(), events.session_id)
     started = time.monotonic()
-    result = await run_agent_task(
-        task=launch.prompt, model=prepared.reasoning, agent=prepared.agent,
-        tools=prepared.tools, config=prepared.config, permissions=prepared.permissions,
-        workspace=launch.workspace, events=events, mcp_manager=prepared.mcp_manager,
-        lease_capability=launch.capability, store=launch.store,
-        session_record=({**({"role": plan.record()} if plan else {}), **(linked or {})}
-                        or None),
-        collection_model=prepared.collection, collection_policy=prepared.collection_policy,
-    )
+    try:
+        result = await run_agent_task(
+            task=launch.prompt, model=prepared.reasoning, agent=prepared.agent,
+            tools=prepared.tools, config=prepared.config, permissions=prepared.permissions,
+            workspace=launch.workspace, events=events, mcp_manager=prepared.mcp_manager,
+            lease_capability=launch.capability, store=launch.store,
+            session_record=({**({"role": plan.record()} if plan else {}), **(linked or {})}
+                            or None),
+            collection_model=prepared.collection, collection_policy=prepared.collection_policy,
+        )
+    except BaseException:
+        # A run refused before its session started (no capacity, a lease conflict) never
+        # reached its own teardown: its MCP servers must not outlive it. Closing twice
+        # is harmless.
+        if prepared.mcp_manager is not None:
+            await prepared.mcp_manager.close()
+        raise
     return StepResult(events.session_id, bool(result.success), result.final_message or "",
-                      liveness=native_liveness(result.success, started, deadline))
+                      liveness=native_liveness(result.success, started, deadline),
+                      native_end=None if result.success else native_end(events))
+
+
+def native_end(events) -> str | None:
+    """Why a failed native session ended, from its last ``session_end`` event."""
+    for event in reversed(events.get_all()):
+        if event.get("type") == "session_end":
+            reason = (event.get("payload") or {}).get("reason")
+            return reason if isinstance(reason, str) else None
+    return None
 
 
 def native_liveness(success, started: float, deadline: float | None) -> str | None:
