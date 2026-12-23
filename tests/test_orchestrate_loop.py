@@ -200,6 +200,22 @@ async def test_a_round_then_a_summary_applies_every_accepted_change_once(repo):
     assert [r["status"] for r in rows if r["event"] == "combine"] == ["applying", "applied"]
 
 
+async def test_the_read_model_shows_the_steps_attempt(repo):
+    from garuda.core import read_model
+    script = Script({f"{STEP}:lead-1": _tasks(API), f"{STEP}:r1-api": _work(("src/api/a.py",
+                                                                             "a = 2\n")),
+                     f"{STEP}:lead-2": _summary("done")})
+    result = await _runner(repo, script).run()
+    assert result.completed, result.stopped
+    view = read_model.flow(SessionStore(), result.flow_session)
+    assert view["coverage"]["receipts"] == "complete"
+    (step,) = [s for s in view["steps"] if s["id"] == STEP]
+    (attempt,) = step["attempts"]
+    assert attempt["status"] == "done" and attempt["success"] is True
+    assert [o["type"] for o in attempt["outputs"]] == ["summary"]
+    assert [m["role"] for m in attempt["members"]] == ["lead-1", "r1-api", "lead-2"]
+
+
 async def test_the_lead_prompt_carries_agents_rules_plan_task_list_notes_and_diff(repo):
     script = Script({f"{STEP}:lead-1": _tasks(API, DOCS, plan="the plan P-1"),
                      f"{STEP}:r1-api": _work(("src/api/a.py", "a = 2\n")),
@@ -613,10 +629,81 @@ async def test_max_rounds_reached_gives_the_lead_one_last_summary_turn(repo):
     assert (repo / "src/api/a.py").read_text() == "a = 2\n"
 
 
-async def test_a_last_turn_that_is_still_no_summary_stops_with_nothing_applied(repo):
+def _no_summary_at_the_end(api):
+    return Script({f"{STEP}:lead-1": _tasks(API, DOCS),
+                   f"{STEP}:r1-api": api,
+                   f"{STEP}:r1-docs": _work(("README.md", "outside\n")),
+                   f"{STEP}:lead-2": _tasks(DOCS), f"{STEP}:lead-2-retry": "no blocks at all"})
+
+
+async def test_a_last_turn_with_no_summary_keeps_the_accepted_work_under_garudas_summary(repo):
+    script = _no_summary_at_the_end(_work(("src/api/a.py", "a = 2\n"),
+                                          ("src/api/new.py", "n = 1\n")))
+    result = await _runner(repo, script, _config(max_rounds=1)).run()
+    assert result.completed, result.stopped
+    # The accepted work is applied all or nothing; the failed task's edit is not.
+    assert (repo / "src/api/a.py").read_text() == "a = 2\n"
+    assert (repo / "src/api/new.py").read_text() == "n = 1\n"
+    assert (repo / "README.md").read_text() == "readme\n"
+    receipt = _receipt(result)
+    assert receipt["status"] == "done" and receipt["combine"]["status"] == "applied"
+    assert receipt["warning"]["code"] == orchestrate.SUMMARY_WARNING
+    assert "no usable summary on its last turn (turn 2) after one retry" in \
+        receipt["warning"]["message"]
+    assert receipt["final"] == {"turn": 2, "decision": "garuda_summary", "retried": True,
+                                "session_ids": receipt["final"]["session_ids"]}
+    assert len(receipt["final"]["session_ids"]) == 2
+    assert [o["type"] for o in receipt["outputs"]] == ["summary"]
+    lines = orchestrate.summary_lines(SessionStore(), result.flow_session, receipt)
+    assert lines[0].startswith("[garuda] warning: the lead gave no usable summary")
+    text = "\n".join(lines)
+    assert "[garuda] The lead did not write a summary" in text
+    assert "| id | agent | status | files changed |" in text
+    assert "| r1-api | coder | done | src/api/a.py, src/api/new.py |" in text
+    assert "| r1-docs | tester | failed: " in text and "README.md" in text
+    _no_copies_left(result)
+
+
+async def test_a_last_turn_with_no_summary_and_no_accepted_work_stops_with_nothing_applied(
+        repo):
+    before = _files(repo)
+    script = _no_summary_at_the_end(_work())  # done, but nothing changed: nothing to keep
+    result = await _runner(repo, script, _config(max_rounds=1)).run()
+    assert result.stopped.code == delegate.OUTPUT_STOP
+    assert "after one retry" in str(result.stopped)
+    assert _files(repo) == before
+    receipt = _receipt(result)
+    assert "warning" not in receipt and receipt["outputs"] == []
+    assert receipt["combine"] == {"status": "not_applied", "reason": delegate.OUTPUT_STOP}
+    _no_copies_left(result)
+
+
+async def test_a_last_turn_with_no_summary_and_a_changed_workspace_applies_nothing(repo):
+    async def meddle(launch):
+        (repo / "src/web/b.py").write_text("the user's edit\n")
+        return await _work(("src/api/a.py", "a = 2\n"))(launch)
+
+    result = await _runner(repo, _no_summary_at_the_end(meddle), _config(max_rounds=1)).run()
+    assert result.stopped.code == "flow.no_edits_changed"
+    assert (repo / "src/api/a.py").read_text() == "a = 1\n"
+    receipt = _receipt(result)
+    assert "warning" not in receipt and receipt["outputs"] == []
+    _no_copies_left(result)
+
+
+async def test_a_middle_turn_with_no_usable_reply_still_stops_with_nothing_applied(repo):
     before = _files(repo)
     script = Script({f"{STEP}:lead-1": _tasks(API),
                      f"{STEP}:r1-api": _work(("src/api/a.py", "a = 2\n")),
+                     f"{STEP}:lead-2": "no blocks", f"{STEP}:lead-2-retry": "still none"})
+    result = await _runner(repo, script, _config(max_rounds=2)).run()
+    assert result.stopped.code == delegate.OUTPUT_STOP
+    assert _files(repo) == before and "warning" not in _receipt(result)
+
+
+async def test_a_last_turn_that_still_gives_tasks_stops_when_nothing_was_accepted(repo):
+    before = _files(repo)
+    script = Script({f"{STEP}:lead-1": _tasks(_task("look", "coder", [])),
                      f"{STEP}:lead-2": _tasks(DOCS), f"{STEP}:lead-2-retry": _tasks(DOCS)})
     result = await _runner(repo, script, _config(max_rounds=1)).run()
     assert result.stopped.code == delegate.OUTPUT_STOP
@@ -624,6 +711,20 @@ async def test_a_last_turn_that_is_still_no_summary_stops_with_nothing_applied(r
     assert _files(repo) == before
     assert "r1-docs" not in " ".join(script.ids())
     _no_copies_left(result)
+
+
+async def test_an_edit_task_that_finds_nothing_to_change_is_done(repo):
+    script = Script({f"{STEP}:lead-1": _tasks(API),
+                     f"{STEP}:r1-api": _work(),  # valid notes, no change in its paths
+                     f"{STEP}:lead-2": _summary("nothing needed changing")})
+    result = await _runner(repo, script).run()
+    assert result.completed, result.stopped
+    (task,) = _receipt(result)["rounds"][0]["tasks"]
+    assert task["status"] == "done" and task["changed"] == [] and task["paths"] == ["src/api"]
+    assert _receipt(result)["rounds"][0]["combined"] is None
+    assert '"status": "done"' in script.launch(f"{STEP}:lead-2").prompt
+    assert _receipt(result)["combine"]["status"] == "applied"
+    assert _receipt(result)["combine"]["paths"] == 0
 
 
 async def test_per_runtime_capacity_bounds_how_many_tasks_run_at_once(repo):

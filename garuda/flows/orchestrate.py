@@ -117,6 +117,9 @@ UNSUPPORTED_STOP = "flow.orchestrate_unsupported"
 ROLE_STOP = "flow.orchestrate_role_unsupported"
 #: Two rounds in a row in which every task failed.
 STALLED_STOP = "flow.orchestrate_stalled"
+#: The receipt warning when the lead's last turn gave no usable summary and Garuda kept
+#: the accepted work under a summary it wrote (the task table).
+SUMMARY_WARNING = "flow.orchestrate_lead_no_summary"
 #: The same rule and code as an editing delegate step: the workspace cannot be copied.
 WORKSPACE_STOP = "flow.delegate_workspace_unsupported"
 #: An earlier attempt of the step may have written into the workspace.
@@ -426,6 +429,8 @@ class _Orchestration:
         self.outcomes: list = []
         self.first_prompt: tuple[str, list] | None = None
         self.combine_record: dict | None = None
+        #: Set when Garuda wrote the summary (the lead's last turn gave none).
+        self.warning: dict | None = None
 
     # -- records -----------------------------------------------------------------------
 
@@ -815,10 +820,13 @@ class _Orchestration:
         if problem is not None:
             self._member(label, self.lead_plan, outcome, status="invalid", reason=problem[0])
             if tries:
-                return "done", None, _stopped(
+                stop = _stopped(
                     problem[0], f"the lead's reply on turn {turn} of step {self.step_id} could "
                     f"not be used after one retry: {problem[1]}; nothing was applied",
                     self.step_id)
+                # Read by run(): the last turn's unusable reply keeps the accepted work.
+                stop.unusable_reply = (problem[1], list(sessions))
+                return "done", None, stop
             return "retry", (f"[garuda] Your last reply could not be used: {problem[1]}. Reply "
                              "again in full, ending with the blocks described above.")
         member = self._member(label, self.lead_plan, outcome, status="settled")
@@ -1114,6 +1122,11 @@ class _Orchestration:
         for turn in range(1, self.max_turns + 1):
             base = await _settled_sync(self._capture_integration, turn)
             lead, stop = await self.lead_turn(turn, base)
+            if stop is not None and turn == self.max_turns and self.accepted_paths \
+                    and getattr(stop, "unusable_reply", None):
+                # The last, summary-only turn gave no usable summary after its retry: keep
+                # the accepted work under a summary Garuda writes (#1236).
+                return await self._garuda_summary(turn, *stop.unusable_reply) or None
             if stop is not None:
                 return stop
             if lead.get("plan_ref"):
@@ -1128,6 +1141,50 @@ class _Orchestration:
             if stop is not None:
                 return stop
         raise AssertionError("the last lead turn always summarizes or stops")
+
+    def garuda_summary_text(self, problem: str) -> str:
+        """The summary Garuda writes when the lead's last turn gave none: why, and the task
+        table (id, agent, status, files changed), in Garuda's words and recorded facts."""
+        lines = [f"[garuda] The lead did not write a summary: its last reply could not be "
+                 f"used after one retry ({str(problem)[:300]}). Garuda applied the accepted "
+                 "work of the tasks marked done below; this summary is Garuda's, not the "
+                 "lead's.", "", "| id | agent | status | files changed |", "|---|---|---|---|"]
+        for row in self.ledger:
+            status = row["status"] if row["status"] == "done" else \
+                f"{row['status']}: {str(row.get('reason') or '')[:200]}"
+            changed = ", ".join(row.get("changed") or []) or "none"
+            if (row.get("changed_total") or 0) > len(row.get("changed") or []):
+                changed += f" (and {row['changed_total'] - len(row['changed'])} more)"
+            cells = [str(cell).replace("|", "\\|").replace("\n", " ")
+                     for cell in (row["id"], row["agent"], status, changed)]
+            lines.append("| " + " | ".join(cells) + " |")
+        return "\n".join(lines)
+
+    async def _garuda_summary(self, turn: int, problem: str, sessions: list):
+        """Store :meth:`garuda_summary_text` as the step's summary and set the warning:
+        None, or a stop when it cannot be stored."""
+        from garuda.flows import artifacts as art
+        from garuda.flows.delegate import _reraise_cancellation
+        from garuda.flows.engine import _settled_sync
+
+        try:
+            self.summary_ref = (await _settled_sync(
+                art.store, self.runner.dir, type="summary",
+                content=self.garuda_summary_text(problem), step=self.step_id,
+                session_id=(sessions or [None])[-1], attempt=self.attempt,
+                workspace_version=self.version)).to_dict()
+        except Exception as exc:  # noqa: BLE001 - settled as a failed step, never unsettled
+            _reraise_cancellation()
+            return _stopped("flow.step_failed", f"the lead gave no usable summary and Garuda's "
+                            f"could not be stored ({type(exc).__name__}); nothing was applied",
+                            self.step_id)
+        self.warning = {"code": SUMMARY_WARNING, "message": (
+            f"the lead gave no usable summary on its last turn (turn {turn}) after one retry: "
+            f"{str(problem)[:300]}; Garuda applied the accepted work and wrote the summary "
+            "(the task table)")}
+        self.final = {"turn": turn, "decision": "garuda_summary", "session_ids": list(sessions),
+                      "retried": True}
+        return None
 
     def _final_combination(self):
         """The integration copy's whole work against ``Base_0``: captured, checked against
@@ -1330,6 +1387,8 @@ async def _attempt(runner, step: dict, work: _Orchestration, guard, version_befo
         "source_check": check.record(), "base": {"tree": work.base0.tree},
         "combine": work.combine_record, "progress": f"progress/{work.progress.name}",
         **({"limits": work.limits.record()} if work.limits is not None else {}),
+        # Only an applied attempt: its message says Garuda applied the accepted work.
+        **({"warning": work.warning} if work.warning is not None and stop is None else {}),
     }
     receipt["workspace_version_after"] = version_after
     receipt["status"] = "done" if stop is None else "stopped"
@@ -1377,5 +1436,8 @@ def summary_lines(store, flow_session: str, receipt: dict) -> list[str]:
     if len(text) > SUMMARY_PRINT_MAX:
         text = text[:SUMMARY_PRINT_MAX] + "\n[cut]"
     text = _CONTROL.sub("", text)
-    return [f"[garuda] {receipt.get('step')} (attempt {receipt.get('attempt')}) summary:",
+    warning = receipt.get("warning")
+    head = [f"[garuda] warning: {_CONTROL.sub('', str(warning.get('message')))[:600]}"] \
+        if isinstance(warning, dict) and warning.get("message") else []
+    return [*head, f"[garuda] {receipt.get('step')} (attempt {receipt.get('attempt')}) summary:",
             *("  " + line for line in text.splitlines())]
