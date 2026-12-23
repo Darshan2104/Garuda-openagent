@@ -607,7 +607,7 @@ async def test_a_lead_docker_cannot_start_stops_the_step_and_resumes(
     assert [r["event"] for r in _rows(flow.flow_session) if "launch" in r["event"]] == [
         "launch", "unlaunched"]
     assert os.environ["PATH"] == path and not list(stand_in.state.glob("*.json"))
-    _holdings_free(repo, "fakeorch")
+    await asyncio.to_thread(_holdings_free, repo, "fakeorch")  # it runs a loop of its own
     if why == "no daemon":
         (stand_in.state / "down").unlink()
         flow = await _resume(flow.flow_session)
@@ -688,6 +688,7 @@ async def test_a_dashboard_run_in_containers(dashboard, docker, monkeypatch, che
     docker.configure(flow=web.FLOW, step=web.STEP, review=True, write=configs.append)
     config = configs[0]
     del config["flows"][web.FLOW]["steps"][0]["review"], config["flows"][web.FLOW]["steps"][1]
+    config["roles"]["coder"]["permissions"] = "smart"  # this dashboard's ceiling
     if checks:
         config["checks"] = [{"run": checks}]
     operation = await web._started(ctx, monkeypatch, launch_step, config)
