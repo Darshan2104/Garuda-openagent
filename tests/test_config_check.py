@@ -184,3 +184,27 @@ def test_a_role_whose_model_is_gone_runs_on_its_fallback(fakecfg, monkeypatch, c
 def test_config_check_without_a_file(monkeypatch, tmp_path):
     assert config_check.check_roles(tmp_path) is None
     assert not gy.user_path().exists()
+
+
+# --- where a read-only role runs (#1248) ------------------------------------------------
+
+
+@pytest.mark.parametrize("harness, runtime, says, never", [
+    ("{confinement: {image: 'local/fake:1'}, readonly_without_docker: copy}", "codex",
+     "runs in its Docker confinement image", "throwaway copy"),
+    ("{readonly_without_docker: copy}", "codex", "runs without Docker, in a throwaway copy",
+     "runs in its Docker"),
+    (None, "codex", "refused when it runs (workspace.readonly_unenforced): it has no "
+     "confinement image", "runs in"),
+    ("{readonly_without_docker: copy}", "fakecfg", "refused when it runs "
+     "(workspace.readonly_unenforced): readonly_without_docker is not supported on fakecfg",
+     "runs in"),
+], ids=["image", "copy", "neither", "copy on a harness without the tier"])
+def test_a_read_only_role_is_told_the_tier_it_runs_in(
+        fakecfg, monkeypatch, capsys, harness, runtime, says, never):
+    _user_file(f"version: 1\nroles:\n  reviewer: {{harness: {runtime}, permissions: readonly}}\n"
+               + (f"harnesses:\n  {runtime}: {harness}\n" if harness else ""))
+    row, = config_check.check_roles(fakecfg)
+    assert says in row["detail"] and never not in row["detail"], row["detail"]
+    # The wording never decides what passes.
+    assert (row["status"], row["code"]) == ("not-checked", None)

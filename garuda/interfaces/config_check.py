@@ -36,6 +36,23 @@ def _row(role: str, entry: str, plan, status: str, detail: str, code: str | None
             "status": status, "code": code, "detail": detail}
 
 
+def _read_only_detail(plan) -> str:
+    """Where a read-only role on an external harness really runs (#1248). Wording only:
+    the row's status is the same for every tier."""
+    from garuda.workspace.confined_acp import readonly_tier, separated_unsupported
+
+    tier = readonly_tier(plan.harness, plan.runtime_id)
+    if tier == "docker":
+        return "read-only: runs in its Docker confinement image, which is not probed"
+    if tier == "separated":
+        return ("read-only: runs without Docker, in a throwaway copy of the workspace "
+                "(readonly_without_docker: copy): separated, not confined; checked and "
+                "dashboard flows refuse it without a confinement image")
+    why = separated_unsupported(plan.harness, plan.runtime_id) or "it has no confinement image"
+    return (f"read-only: refused when it runs (workspace.readonly_unenforced): {why} "
+            f"(harnesses.{plan.runtime_id}.confinement.image)")
+
+
 def _check_entry(role: str, entry: str, plan, catalog, *, probe: bool, probe_plan) -> dict:
     from garuda.runtime.roles import RoleRefused, acp_options, acp_permission, check_provable, harness_mode
 
@@ -46,8 +63,7 @@ def _check_entry(role: str, entry: str, plan, catalog, *, probe: bool, probe_pla
         manifest = catalog.registry.manifest_for(plan.runtime_id)
         if acp_permission(plan) == "readonly":
             check_provable(plan)
-            return _row(role, entry, plan, NOT_CHECKED,
-                        "read-only: runs in its Docker confinement image, which is not probed")
+            return _row(role, entry, plan, NOT_CHECKED, _read_only_detail(plan))
         if not probe:
             if manifest.version_args:
                 check_provable(plan)
