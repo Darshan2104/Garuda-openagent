@@ -288,7 +288,8 @@ Two agents may share a role with different prompts.
   [protections](defining-flows.md#protections-flowsprotections).
 - **Approvals.** Nobody answers an agent's requests during the step. What its
   role's permissions and `approvals.allow` do not cover is denied. Allow the
-  commands your agents need, such as your test command.
+  commands your agents need, such as your test command. Garuda tells each session its
+  role's list, and to run a command without pipes, redirects or chaining.
 
 Every key is in the [Configuration reference](../reference/configuration.md#flows).
 

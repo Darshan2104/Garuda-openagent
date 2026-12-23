@@ -904,6 +904,29 @@ AGENT_RULES = "\n".join([
     "[garuda] - Say plainly what you could not do; the lead decides what happens next.",
 ])
 AGENT_WEB_RULE = "[garuda] - You may search the web and fetch public web pages."
+#: The approved commands listed in a prompt, in characters (the rest are counted).
+COMMANDS_SHOWN = 1_000
+
+
+def commands_rule(allow) -> str:
+    """What a lead or agent whose role has ``approvals.allow`` patterns is told of them
+    (#1252): an allow-list never matches a command with shell control characters
+    (:data:`garuda.acp.allow_list.FORBIDDEN`), and nothing else says so. ``""`` without
+    patterns."""
+    shown, room = [], COMMANDS_SHOWN
+    for pattern in allow:
+        room -= len(pattern) + 4
+        if room < 0:
+            break
+        shown.append(f"`{pattern}`")
+    if not shown:
+        return ""
+    more = f" (and {len(allow) - len(shown)} more)" if len(allow) > len(shown) else ""
+    return (f"[garuda] Shell commands approved for you (`*` is any text): {', '.join(shown)}{more}. "
+            "Run one exactly like that, alone: with a pipe, a redirect, chaining (`;`, `&&`), "
+            "`$` or parentheses it is not approved. Any other command that asks for approval is denied.")
+
+
 #: What an agent's ``notes`` block holds.
 AGENT_NOTES_PARTS = ("status (done, partial or blocked)", "what was done", "files changed",
                      "how it was checked", "open issues")
@@ -989,7 +1012,8 @@ def assemble_orchestrator(*, task: str, flow: str, step: dict, role: str, inputs
                           rounds_left: int, max_tasks: int, max_inputs: int,
                           note: str | None = None, attached: dict | None = None,
                           budget: int = ORCHESTRATOR_BUDGET, sizes: list | None = None,
-                          native: bool = False, read_only: bool = False) -> str:
+                          native: bool = False, read_only: bool = False,
+                          allow: tuple = ()) -> str:
     """The prompt of an orchestrate step's lead for lead turn ``turn`` (of ``max_turns``).
 
     ``agents`` (:func:`agent_table`) are the agents it may name; ``ledger`` every
@@ -1009,7 +1033,8 @@ def assemble_orchestrator(*, task: str, flow: str, step: dict, role: str, inputs
     ``lead_plan``, ``lead_tasks``, ``lead_notes``, ``lead_older_notes`` and
     ``round_diff``. ``native``: the lead runs on the native loop and replies with a
     tool call (:func:`native_orchestrator_instructions`). ``read_only``: the lead's role
-    changes no file and runs no tests.
+    changes no file and runs no tests. ``allow``: the command patterns its role approves
+    (:func:`commands_rule`, in ``lead_rules``).
     """
     levels = ((None, ORCHESTRATOR_OLD_NOTES, ORCHESTRATOR_DIFF),
               (None, 0, ORCHESTRATOR_DIFF), (None, 0, 0), (2_000, 0, 0),
@@ -1023,7 +1048,7 @@ def assemble_orchestrator(*, task: str, flow: str, step: dict, role: str, inputs
             older=older or [], plan=plan, diff=diff, rounds_left=rounds_left,
             max_tasks=max_tasks, max_inputs=max_inputs, note=note, attached=attached or {},
             cuts=(latest_cut, older_cut, diff_cut), sizes=parts, native=native,
-            read_only=read_only)
+            read_only=read_only, allow=allow)
         if len(text) <= budget:
             break
     if sizes is not None:
@@ -1033,7 +1058,7 @@ def assemble_orchestrator(*, task: str, flow: str, step: dict, role: str, inputs
 
 def _orchestrator_prompt(*, task, flow, step, role, inputs, turn, max_turns, agents, ledger,
                          latest, older, plan, diff, rounds_left, max_tasks, max_inputs, note,
-                         attached, cuts, sizes, native=False, read_only=False) -> str:
+                         attached, cuts, sizes, native=False, read_only=False, allow=()) -> str:
     latest_cut, older_cut, diff_cut = cuts
     latest = [(label, status, _cut(content, latest_cut) if latest_cut else content)
               for label, status, content in latest]
@@ -1085,7 +1110,8 @@ def _orchestrator_prompt(*, task, flow, step, role, inputs, turn, max_turns, age
             add(("diff", None, ref.producer_step, position), "",
                 render_diff(ref.producer_step, added.diff, marker, moved_on=added.moved_on))
     _add_requirements(add, inputs, attached)
-    add(("lead_rules",), "", ORCHESTRATOR_RULES_READ_ONLY if read_only else ORCHESTRATOR_RULES)
+    add(("lead_rules",), "", ORCHESTRATOR_RULES_READ_ONLY if read_only else ORCHESTRATOR_RULES,
+        *filter(None, [commands_rule(allow)]))
     if plan:
         add(("lead_plan",), "", f"[garuda] Your plan from an earlier turn. {FENCE_RULE}",
             fence("orchestrate-plan", {}, plan, marker))
@@ -1130,7 +1156,7 @@ def _orchestrator_prompt(*, task, flow, step, role, inputs, turn, max_turns, age
 def assemble_agent(*, task: str, flow: str, step: dict, name: str, role: str, prompt: str,
                    label: str, brief: dict, inputs: list | None = None, web: bool = False,
                    marker: str | None = None, sizes: list | None = None,
-                   native: bool = False) -> str:
+                   native: bool = False, allow: tuple = ()) -> str:
     """The prompt of one orchestrate agent session (#1234).
 
     The overall task as background, the agent's configured ``prompt`` (operator
@@ -1141,7 +1167,8 @@ def assemble_agent(*, task: str, flow: str, step: dict, name: str, role: str, pr
     output instructions. ``sizes`` parts: ``task``, ``preamble``, ``agent_prompt``,
     ``assignment``, ``input_notes``, ``agent_rules`` and ``output_instructions``.
     ``native``: the agent runs on the native loop, whose reply is its ``task_complete``
-    summary (#1238).
+    summary (#1238). ``allow``: the command patterns its role approves
+    (:func:`commands_rule`, in ``agent_rules``).
     """
     inputs = [(source, _cut(content, DELEGATE_NOTES_MAX)) for source, content in inputs or []]
     body = "\n".join([f"task: {brief['task']}",
@@ -1172,7 +1199,8 @@ def assemble_agent(*, task: str, flow: str, step: dict, name: str, role: str, pr
     add("agent_rules", "", "[garuda] Change no file: this task only reads and reports, and "
         "any change fails it." if not brief["paths"] else
         "[garuda] You may change only files inside the paths listed in your assignment.",
-        AGENT_RULES + (("\n" + AGENT_WEB_RULE) if web else ""))
+        AGENT_RULES + (("\n" + AGENT_WEB_RULE) if web else ""),
+        *filter(None, [commands_rule(allow)]))
     add("output_instructions", "", "\n".join([
         art.instructions(["notes"]),
         f"The notes block may be at most {DELEGATE_NOTES_MAX} characters, with these parts: "

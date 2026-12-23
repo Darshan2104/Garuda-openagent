@@ -667,6 +667,42 @@ def _stopped(code: str, message: str, step: str, cause: dict | None = None):
     return FlowStopped(code, message, step=step, cause=cause)
 
 
+def _approved_commands(plan) -> tuple[str, ...]:
+    """The ``approvals.allow`` patterns that apply to ``plan``'s sessions here. None on
+    the native loop: they are for a harness's requests, and Garuda's own permission rules
+    decide there and answer a refused call with the reason."""
+    from garuda.runtime.roles import step_allow_list
+
+    return () if native.is_native(plan) else step_allow_list(plan)
+
+
+def _silence_record(limits, plans) -> dict:
+    """The start record's silence limits (#1252): those every external harness session of
+    the step gets, for ``flow show``. The native loop has no silence watchdog."""
+    if limits is None or all(native.is_native(plan) for plan in plans.values()):
+        return {}
+    found = {key: value for key, value in (("silence_sec", limits.silence_sec),
+                                           ("tool_silence_sec", limits.tool_silence_sec))
+             if value}
+    if not found:
+        return {}
+    return {"silence": {**found, "external_only": any(native.is_native(plan)
+                                                      for plan in plans.values())}}
+
+
+def _retry(lead: dict) -> dict:
+    """A retried lead turn's recorded reason, for the next record (#1252)."""
+    why = lead.get("retry_reason")
+    return {"retry_reason": why} if isinstance(why, str) and why else {}
+
+
+def _why_retried(problem: str) -> str:
+    """Why a lead's reply was refused, for the records: redacted, one line, bounded."""
+    from garuda.context.redact import redact_text
+
+    return " ".join(redact_text(str(problem))[0].split())[:300]
+
+
 # --- one attempt ---------------------------------------------------------------------------
 
 
@@ -910,7 +946,8 @@ class _Orchestration(OwnedSessions):
                       reused_from=row["reused_from"])
         return {"decision": row["decision"], "tasks": row.get("tasks"),
                 "plan_ref": row.get("plan"), "summary": row.get("summary"), "turn": turn,
-                "session_ids": sessions, "retried": retried, "reused_from": row["reused_from"]}
+                "session_ids": sessions, "retried": retried, **_retry(row),
+                "reused_from": row["reused_from"]}
 
     def _count_reused(self, what: str, sessions: int) -> None:
         self.reused[what] += 1
@@ -928,7 +965,7 @@ class _Orchestration(OwnedSessions):
             **entry, "status": "settled", "decision": lead["decision"],
             **({"tasks": lead["tasks"]} if lead["decision"] == "tasks" else {}),
             "plan": lead.get("plan_ref"), "summary": lead.get("summary"),
-            "session_ids": lead["session_ids"], "retried": lead["retried"],
+            "session_ids": lead["session_ids"], "retried": lead["retried"], **_retry(lead),
             "failed_rounds": self.failed_rounds})
 
     def _keep_patch(self, turn: int, label: str, result) -> dict:
@@ -1286,7 +1323,8 @@ class _Orchestration(OwnedSessions):
             plan=self._load(self.plan_ref) if self.plan_ref else None, diff=self.round_diff,
             rounds_left=self.max_turns - turn, max_tasks=self.task_room(turn),
             max_inputs=MAX_INPUTS, note=note, attached=self.attached, sizes=sizes,
-            native=native.is_native(self.lead_plan), read_only=read_only(self.lead_plan)) \
+            native=native.is_native(self.lead_plan), read_only=read_only(self.lead_plan),
+            allow=_approved_commands(self.lead_plan)) \
             + orchestrate_review.findings_block(self.findings, sizes)
 
     def reply_rules(self, turn: int) -> "ReplyRules":
@@ -1328,7 +1366,7 @@ class _Orchestration(OwnedSessions):
         from garuda.flows.delegate import _reraise_cancellation
         from garuda.flows.engine import _settled_sync
 
-        note, sessions = None, []
+        note, sessions, why = None, [], None
         for tries in (0, 1):
             label = f"lead-{turn}" + ("-retry" if tries else "")
             stop = self._cap_stop(f"lead turn {turn}")
@@ -1370,13 +1408,16 @@ class _Orchestration(OwnedSessions):
                 return None, _stopped("flow.step_failed", f"Garuda could not handle the reply "
                                       f"of lead turn {turn} ({type(exc).__name__})", self.step_id)
             if handled[0] == "done":
+                if handled[1] is not None and why:
+                    handled[1]["retry_reason"] = why
                 return handled[1], handled[2]
-            note = handled[1]
+            note, why = handled[1], _why_retried(handled[2])
         raise AssertionError("the retry session always settles the turn")
 
     async def _lead_reply(self, turn: int, tries: int, label: str, outcome, sessions: list,
                           *, plain: bool = False):
-        """One lead session's reply: ``("done", decision, stop)`` or ``("retry", note)``."""
+        """One lead session's reply: ``("done", decision, stop)`` or
+        ``("retry", note, why)``."""
         from garuda.flows.engine import _failed, _liveness_stop, _settled_sync
 
         what = f"lead turn {turn} of step {self.step_id}"
@@ -1419,7 +1460,7 @@ class _Orchestration(OwnedSessions):
                              "again in full, ending with the blocks described above."
                              if not native.is_native(self.lead_plan) else
                              f"[garuda] Your last reply could not be used: {problem[1]}. Reply "
-                             "again in full, as described above.")
+                             "again in full, as described above."), problem[1]
         member = self._member(label, self.lead_plan, outcome, status="settled")
         stored = await self._store_lead(decision, turn, outcome.session_id)
         if not isinstance(stored, dict):
@@ -1465,7 +1506,8 @@ class _Orchestration(OwnedSessions):
             task=self.runner.task, flow=self.runner.name, step=self.step, name=task["agent"],
             role=agent["role"], prompt=agent["prompt"], label=task["id"], brief=task,
             inputs=inputs, web=agent["web"],
-            native=native.is_native(self.plans[agent["role"]]))
+            native=native.is_native(self.plans[agent["role"]]),
+            allow=_approved_commands(self.plans[agent["role"]]))
 
     def _needs_built_notes(self, plan, outcome) -> bool:
         """Whether a native agent finished with a summary and no ``notes`` block."""
@@ -1663,6 +1705,7 @@ class _Orchestration(OwnedSessions):
         record = {"round": turn,
                   "lead": {"turn": turn, "session_ids": lead.get("session_ids") or [],
                            "decision": "tasks", "retried": bool(lead.get("retried")),
+                           **_retry(lead),
                            **({"reused_from": lead["reused_from"]}
                               if lead.get("reused_from") is not None else {})},
                   "tasks": [_task_record(row) for row in results], "combined": None}
@@ -1764,6 +1807,7 @@ class _Orchestration(OwnedSessions):
                 self.summary_ref = lead["summary"]
                 self.final = {"turn": turn, "decision": "summary",
                               "session_ids": lead["session_ids"], "retried": lead["retried"],
+                              **_retry(lead),
                               **({"reused_from": lead["reused_from"]}
                                  if lead.get("reused_from") is not None else {})}
                 return None
@@ -1973,7 +2017,7 @@ def recovered_fields(flow_dir: Path, step: dict, attempt: int) -> dict:
             lead = seen["lead"]
             sessions = lead.get("session_ids") or []
             told = {"turn": turn, "session_ids": sessions, "decision": lead.get("decision"),
-                    "retried": bool(lead.get("retried")),
+                    "retried": bool(lead.get("retried")), **_retry(lead),
                     **reused(lead, "turns", 2 if lead.get("retried") else 1)}
             member(f"lead-{turn}", {"session_id": (sessions or [None])[-1]}, "settled")
             if lead.get("decision") == "summary":
@@ -2103,6 +2147,7 @@ async def _attempt(runner, step: dict, work: _Orchestration, guard, version_befo
                         "orchestrate": json.loads(json.dumps(work.settings)),
                         "base": work.base0.tree, "context": work.context_digest(),
                         "reuses": work.reuse_from,
+                        **_silence_record(work.limits, work.plans),
                         **({"session_id": work.session_id} if work.session_id else {}),
                         **({"review_round": work.review_round} if step.get("review") else {}),
                         "agents": {name: {"role": agent["role"], "web": agent["web"],
@@ -2279,10 +2324,23 @@ def _dicts(value) -> list[dict]:
 def table_lines(receipt: dict) -> list[str]:
     """``garuda flow show``'s lines for an orchestrate attempt: the task table (round, id,
     agent, runtime/model, status, files changed), why each unfinished task is not done,
-    the lead's last decision, the sessions and what Garuda combined. ``flow show``
+    each lead turn that needed its retry and why, the lead's last decision, the sessions
+    and what Garuda combined. ``flow show``
     indents every line, so none can start as one of Garuda's own ``[garuda]`` lines."""
-    rows, reasons = [], []
+    rows, reasons, retries = [], [], []
+    codes = {member.get("role"): member.get("reason")
+             for member in _dicts(receipt.get("members")) if isinstance(member.get("role"), str)}
+
+    def why(lead: dict) -> str:
+        """A retried turn's reason, or, from an older record, its first session's code."""
+        return _cell(lead.get("retry_reason") or codes.get(f"lead-{lead.get('turn')}")
+                     or "no reason recorded", 300)
+
     for entry in _dicts(receipt.get("rounds")):
+        lead = entry.get("lead")
+        if isinstance(lead, dict) and lead.get("retried") is True:
+            retries.append(f"lead: turn {_cell(lead.get('turn'), 5)} was retried, its first "
+                           f"reply could not be used: {why(lead)}")
         for task in _dicts(entry.get("tasks")):
             name, status = _cell(task.get("id"), 40), _cell(task.get("status"), 12)
             ran = "/".join(_cell(v, 40) for v in (task.get("runtime"), task.get("model")) if v)
@@ -2305,13 +2363,13 @@ def table_lines(receipt: dict) -> list[str]:
         lines += ["  ".join([*(cell.ljust(width) for cell, width in zip(row, widths,
                                                                       strict=False)), row[5]])
                   for row in rows]
-    lines += reasons
+    lines += reasons + retries
     final, stop = receipt.get("final"), receipt.get("stop")
     if isinstance(final, dict):
         lines.append(("lead: no usable summary, Garuda wrote it, on turn "
                       if final.get("decision") == "garuda_summary" else "lead: summary on turn ")
-                     + _cell(final.get("turn"), 5) + (" (after a retry)" if final.get("retried")
-                                                      else ""))
+                     + _cell(final.get("turn"), 5) + (f" (after a retry: {why(final)})"
+                                                      if final.get("retried") else ""))
     elif isinstance(stop, dict):
         lines.append(f"lead: no summary ({_cell(stop.get('code'), 60)})")
     if type(receipt.get("sessions")) is int:

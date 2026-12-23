@@ -2097,6 +2097,13 @@ def _flow_silence_line(live: dict) -> str:
     line = f"silence: {state}"
     if state == "approval_parked":
         return line + " (a parked approval never counts as silence)"
+    sessions = live.get("session_silence")
+    if isinstance(sessions, dict):  # an orchestrate step: each session has its own (#1252)
+        parts = [f"{sessions[key]:g}s{what}" for key, what in (
+            ("silence_sec", ""), ("tool_silence_sec", " during a tool call"))
+            if type(sessions.get(key)) in (int, float)]
+        who = "external harness session" if sessions.get("external_only") else "lead and agent session"
+        return line + f" (limit for each {who}: {', '.join(parts)})"
     if type(limit) in (int, float) and live.get("idle_sec") is not None:
         line += (f" (idle {live['idle_sec']}s of {limit:g}s"
                  + (" tool-call limit" if tool else " limit") + ")")
