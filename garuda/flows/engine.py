@@ -3129,7 +3129,7 @@ class FlowRunner:
         (:func:`garuda.flows.interruption.attempt_proof`). A quarantined receipt
         gets no worktree checkpoint: a survivor may still be writing.
         """
-        from garuda.flows import interruption, launches, long_step
+        from garuda.flows import interruption, launches, long_step, orchestrate
 
         pending = await _settled_sync(unsettled_attempts, self.store, self.flow_session)
         if not pending:
@@ -3152,7 +3152,9 @@ class FlowRunner:
                 "inputs": [], "outputs": [], "recorded_at": _now(), "role_plan": None,
                 "interruption": here,
                 **({"progress": f"progress/{progress.name}"} if progress.is_file() else {}),
-                **long_step.recovered_fields(progress)}
+                **long_step.recovered_fields(progress),
+                # An orchestrate step's rounds so far (#1237); nothing for other kinds.
+                **orchestrate.recovered_fields(self.dir, step, attempt)}
             if here.get("proved") is True:
                 code = INTERRUPTED_STOP
                 message = (

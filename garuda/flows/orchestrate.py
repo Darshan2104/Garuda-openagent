@@ -64,8 +64,7 @@ every agent is ``{role, prompt, web}``, ``max_rounds`` task rounds of at most
    change in a ``paths: []`` task, fails it). A failed task is told to the lead;
    the run goes on. The accepted results are proved together
    (:func:`~garuda.flows.combine.prove_combination`) and applied to ``I`` only
-   (:func:`~garuda.flows.combine.apply_combination`); each task's patch is kept
-   under ``<flow>/orchestrate/<step>-<attempt>/round-<t>/``. A Claude usage limit
+   (:func:`~garuda.flows.combine.apply_combination`). A Claude usage limit
    pauses the step (``flow.quota_wait``); another runtime's usage limit fails
    that task. Two rounds in a row in which every task failed stop the step
    (``flow.orchestrate_stalled``).
@@ -80,14 +79,47 @@ every agent is ``{role, prompt, web}``, ``max_rounds`` task rounds of at most
    never replays. The summary is the step's ``summary`` output, printed by ``flow
    run`` (:func:`summary_lines`).
 6. **Cleanup** on every exit (receipt, stop, error, Ctrl-C): every copy, ``I``
-   and every base repository are deleted; the round patches stay.
+   and every base repository are deleted; the tasks' patches stay with the flow's
+   session, for a resume and for inspection.
 
-At most :data:`garuda.config.garuda_yaml.DELEGATE_MAX_SESSIONS` sessions run per
-attempt: every lead session and task counts, and a tasks block that would leave
-too few for the remaining lead turns is refused. The progress file
-(``progress/<step>-<attempt>.delegate.jsonl``) holds the attempt's ``start``, every
-copy it made and its ``combine`` records; one journal ``intent`` and one
-``receipt`` per attempt. Separation, not confinement: a session runs on the host
+**Records (#1237).** The progress file (``progress/<step>-<attempt>.delegate.jsonl``,
+append-only, each record synced to disk) holds the attempt's ``start`` (its context
+digest and the attempt it reuses), every ``copy`` it made, every lead turn
+(``lead``: the decision with its tasks, or why there is none), every task as it
+settles (``task``: who ran it on what, its status, changed files, the digests of its
+notes and patch), every ``round`` (``settled``, ``stalled`` or ``refused``) and the
+``combine`` records. A decision is recorded before its tasks start; a done task's
+patch is stored (``<flow>/orchestrate/<step>-<attempt>/round-<t>/<id>.patch``), then
+recorded, before the round uses it. One journal ``intent`` and one ``receipt`` per
+attempt; an interrupted attempt's receipt gets its rounds from these records
+(:func:`recovered_fields`).
+
+**Resume (#1237).** A new attempt after a settled stop reuses the latest earlier
+attempt's settled turns when that one was not withdrawn and ran in the same context
+(:meth:`_Orchestration.context_digest`: task, inputs, lead, agents, role plans,
+``Base_0``'s tree; not ``max_rounds``, ``max_parallel`` or ``limits``). ``I`` starts
+from ``Base_0`` again and every round is replayed through the live round's own path:
+a done task is reused only when its notes and patch match their digests, the patch
+proves again against this attempt's ``Base_t``
+(:func:`~garuda.flows.combine.restore_worker`) and stays inside the task's
+``paths``; then the round is proved and applied to ``I`` as a live one. The first
+turn or task that cannot be reused runs, and nothing recorded after it is reused.
+Failed tasks of a reused round stay failed (the lead is told); tasks a usage limit or
+an interruption cut off run again. A lead turn that failed or gave no usable reply
+runs again, and so does the lead turn of a round that could not be combined. After a
+stall the last round's tasks run again and the count of failed rounds starts over.
+An attempt with a ``combine: applying`` or ``applied`` record is never replayed, and
+one a killed process left without a receipt is quarantined.
+
+**Sessions.** At most :data:`garuda.config.garuda_yaml.DELEGATE_MAX_SESSIONS` sessions
+count per attempt: every lead session and task, a reused one as when it ran, and a
+tasks block that would leave too few for the remaining lead turns is refused. A
+session whose work was lost (a usage limit, a failure, an interruption) does not
+count in the next attempt, so a resume has the room the stopped attempt had. All
+attempts of the step together start at most :data:`ATTEMPTS_FACTOR` times that cap
+(``flow.orchestrate_sessions_spent``), so resuming never goes on forever.
+
+Separation, not confinement: a session runs on the host
 with its role's permissions; Garuda detects writes to the workspace, the base
 repositories and the integration copy, not elsewhere.
 """
@@ -95,11 +127,13 @@ repositories and the integration copy, not elsewhere.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 import re
 import secrets
 import time
+import unicodedata
 from pathlib import Path
 from typing import Any
 
@@ -120,6 +154,13 @@ STALLED_STOP = "flow.orchestrate_stalled"
 #: The receipt warning when the lead's last turn gave no usable summary and Garuda kept
 #: the accepted work under a summary it wrote (the task table).
 SUMMARY_WARNING = "flow.orchestrate_lead_no_summary"
+#: Every attempt of the step together started its last allowed session (#1237).
+SESSIONS_STOP = "flow.orchestrate_sessions_spent"
+#: How many times one attempt's session cap all attempts of the step may start together.
+ATTEMPTS_FACTOR = 3
+#: The most a task's changed paths may take in its progress record, in characters of
+#: JSON; a task that changed more is not reused by a resume (it runs again).
+_PATHS_RECORDED = 60_000
 #: The same rule and code as an editing delegate step: the workspace cannot be copied.
 WORKSPACE_STOP = "flow.delegate_workspace_unsupported"
 #: An earlier attempt of the step may have written into the workspace.
@@ -431,6 +472,16 @@ class _Orchestration:
         self.combine_record: dict | None = None
         #: Set when Garuda wrote the summary (the lead's last turn gave none).
         self.warning: dict | None = None
+        #: The earlier attempt this one reuses (None: nothing), its settled turns
+        #: (``{turn: {"lead", "tasks", "round"}}``), what was reused, and whether
+        #: anything ran here yet: from then on nothing recorded is reused (#1237).
+        self.reuse_from: int | None = None
+        self.history: dict[int, dict] = {}
+        self.reused = {"turns": 0, "tasks": 0, "sessions": 0}
+        self.live = False
+        #: Sessions started here and by the step's earlier attempts.
+        self.started = 0
+        self.started_earlier = 0
 
     # -- records -----------------------------------------------------------------------
 
@@ -472,6 +523,239 @@ class _Orchestration:
             if rows and rows[-1].get("status") in ("applying", "applied"):
                 return earlier
         return None
+
+    # -- resume (#1237) ----------------------------------------------------------------
+
+    def context_digest(self) -> str:
+        """What an earlier attempt's turns depend on: the lead and the agents (roles,
+        prompts, ``web``), the step's prompt, every role's plan, the task, the inputs
+        and ``Base_0``'s tree. Not ``max_rounds``, ``max_parallel`` or ``limits``:
+        raising one keeps the finished rounds."""
+        plans = {role: [plan.runtime_id, plan.kind, plan.model_id, plan.effort,
+                        plan.permissions, plan.write_policy, plan.profile, plan.harness_mode,
+                        plan.agent_digest, list(plan.approvals_allow)]
+                 for role, plan in self.plans.items()}
+        return "sha256:" + hashlib.sha256(json.dumps({
+            "lead": self.settings["lead"], "agents": self.agents,
+            "prompt": self.step.get("prompt"), "roles": plans, "task": self.runner.task,
+            "inputs": [[ref.type, ref.digest] for ref, _ in self.inputs],
+            "base": self.base0.tree}, sort_keys=True).encode("utf-8")).hexdigest()
+
+    def load_earlier(self) -> None:
+        """Find the attempt to reuse. The latest earlier attempt with records decides:
+        withdrawn, or run in another context, nothing is reused. One that stopped
+        while it was still replaying (no ``resumed`` record) added nothing, so the
+        attempt it replayed is looked at instead. Every record is proved again where
+        it is used (:meth:`_reuse_lead`, :meth:`_restore`)."""
+        from garuda.flows.delegate import progress_path, read_progress
+
+        chosen = None
+        for earlier in range(self.attempt - 1, 0, -1):
+            rows = read_progress(progress_path(self.runner.dir, self.step_id, earlier))
+            self.started_earlier += _sessions_started(rows)
+            if chosen is None and rows:
+                start = next((row for row in rows if row.get("event") == "start"), {})
+                if (start.get("context") != self.context_digest()
+                        or any(row.get("event") == "withdrawn" for row in rows)):
+                    chosen = (earlier, [])
+                elif type(start.get("reuses")) is not int \
+                        or any(row.get("event") == "resumed" for row in rows):
+                    chosen = (earlier, rows)
+        if chosen is not None:
+            self.history = _turns(chosen[1])
+            self.reuse_from = chosen[0] if self.history else None
+
+    async def _go_live(self) -> None:
+        """Before the first session of this attempt: from here on nothing recorded is
+        reused, and this attempt's records are the ones a later attempt reads."""
+        if self.live:
+            return
+        if self.reuse_from is not None:
+            await self._record({"event": "resumed", "attempt": self.attempt,
+                                "from": self.reuse_from, **self.reused})
+        self.live = True
+
+    @staticmethod
+    def _copied(row: dict) -> dict:
+        """An earlier attempt's record as this one reuses it (as a delegate step's)."""
+        return {**row, "reused_from": row.get("attempt"),
+                "settled_at": row.get("settled_at", row.get("at"))}
+
+    def _reusable_lead(self, row: dict, turn: int) -> bool:
+        """Whether a recorded lead decision still holds: its stored plan and summary
+        match their digests and its tasks pass the checks of a live reply."""
+        from garuda.config.garuda_yaml import ORCHESTRATE_MAX_PARALLEL
+        from garuda.flows.delegate import validate_tasks
+
+        try:
+            if row.get("plan") is not None and not self._stored(row["plan"], "plan"):
+                return False
+            if row.get("decision") == "summary":
+                return self._stored(row.get("summary"), "summary")
+            if row.get("decision") != "tasks" or turn >= self.max_turns:
+                return False
+            prefix = f"r{turn}-"
+            if not all(task["id"].startswith(prefix) for task in row["tasks"]):
+                return False
+            tasks, why = validate_tasks(
+                json.dumps([{**task, "id": task["id"][len(prefix):]} for task in row["tasks"]]),
+                ORCHESTRATE_MAX_PARALLEL[1], task_schema(self.agents))
+            return (why is None and self.check_inputs(row["tasks"]) is None
+                    and [{**task, "id": prefix + task["id"]} for task in tasks] == row["tasks"])
+        except Exception:  # noqa: BLE001 - a record is data: unusable, never an error
+            return False
+
+    def _stored(self, ref, kind: str) -> bool:
+        """Whether a recorded artifact is still there with its digest."""
+        try:
+            return ref["type"] == kind and isinstance(self._load(ref), str)
+        except Exception:  # noqa: BLE001 - missing, changed or malformed: not reused
+            return False
+
+    async def _reuse_lead(self, turn: int) -> dict | None:
+        """The recorded decision of lead turn ``turn``, copied into this attempt's
+        records, or None: the turn runs. A turn whose round could not be combined
+        runs again; after a stall (two failed rounds) the last round's tasks do, and
+        the count of failed rounds starts over."""
+        from garuda.flows.engine import _settled_sync
+
+        seen = self.history.get(turn)
+        if self.live or seen is None or seen["round"] == "refused" \
+                or not await _settled_sync(self._reusable_lead, seen["lead"], turn):
+            return None
+        row = self._copied(seen["lead"])
+        if seen["round"] == "stalled":
+            self.history[turn] = {**seen, "tasks": {}}
+            row["failed_rounds"] = 0
+        await self._record(row)
+        self.failed_rounds = 1 if row.get("failed_rounds") == 1 else 0
+        retried = bool(row.get("retried"))
+        self._count_reused("turns", 2 if retried else 1)
+        sessions = [sid for sid in row.get("session_ids") or [] if isinstance(sid, str) and sid]
+        member = self._member(f"lead-{turn}" + ("-retry" if retried else ""), self.lead_plan,
+                              None, status="settled",
+                              outputs=[ref for ref in (row.get("plan"), row.get("summary"))
+                                       if ref])
+        member.update(session_id=(sessions or [None])[-1], session_ids=sessions,
+                      reused_from=row["reused_from"])
+        return {"decision": row["decision"], "tasks": row.get("tasks"),
+                "plan_ref": row.get("plan"), "summary": row.get("summary"), "turn": turn,
+                "session_ids": sessions, "retried": retried, "reused_from": row["reused_from"]}
+
+    def _count_reused(self, what: str, sessions: int) -> None:
+        self.reused[what] += 1
+        self.reused["sessions"] += sessions
+        self.sessions += sessions
+
+    async def _record_lead(self, turn: int, lead: dict | None, stop) -> None:
+        """A live lead turn's record: a decision before anything relies on it (a failure
+        to write it stops the step), or why the turn gave none."""
+        entry = {"event": "lead", "attempt": self.attempt, "turn": turn}
+        if lead is None:
+            await self._record_settled({**entry, "status": "failed", "reason": stop.code})
+            return
+        await self._record({
+            **entry, "status": "settled", "decision": lead["decision"],
+            **({"tasks": lead["tasks"]} if lead["decision"] == "tasks" else {}),
+            "plan": lead.get("plan_ref"), "summary": lead.get("summary"),
+            "session_ids": lead["session_ids"], "retried": lead["retried"],
+            "failed_rounds": self.failed_rounds})
+
+    def _keep_patch(self, turn: int, label: str, result) -> dict:
+        """Store a done task's patch as ``round-<turn>/<id>.patch``: what its progress
+        record says of it. Raises ``CombineRefused`` when it cannot be stored."""
+        from garuda.flows import combine
+        from garuda.flows.delegate_edit import _write_new
+
+        path = self.root / f"round-{turn}" / f"{label}.patch"
+        if result.paths:
+            try:
+                path.parent.mkdir(mode=0o700, exist_ok=True)
+                _write_new(path, result.patch)
+            except OSError as exc:
+                raise combine.CombineRefused(combine.WORKER_UNREADABLE, "its patch could not be "
+                                             f"stored ({type(exc).__name__})",
+                                             task=label) from exc
+        paths = list(result.paths)
+        return {"file": path.relative_to(self.runner.dir).as_posix() if paths else None,
+                "digest": result.patch_digest, "base_tree": result.base_tree,
+                "tree": result.tree,
+                "paths": paths if len(json.dumps(paths)) <= _PATHS_RECORDED else None}
+
+    def _restore(self, row: dict, task: dict, base):
+        """A recorded done task's result, proved again: its notes and patch match their
+        digests, the patch gives the recorded tree and paths from this ``Base_t``, and
+        the change is inside the task's ``paths``. None: the task runs again."""
+        from garuda.flows import combine
+
+        try:
+            patch = row["patch"]
+            if patch["base_tree"] != base.tree or not self._stored(row["notes"], "notes"):
+                return None
+            data = b""
+            if patch["file"] is not None:
+                flow = self.runner.dir.resolve()
+                path = flow / patch["file"]
+                if path.is_symlink() or not path.is_file() \
+                        or not path.resolve().is_relative_to(flow):
+                    return None
+                data = path.read_bytes()
+            if "sha256:" + hashlib.sha256(data).hexdigest() != patch["digest"] \
+                    or not isinstance(patch["paths"], list):
+                return None
+            combine.verify_base(base)
+            result = combine.restore_worker(base, data, tree=patch["tree"],
+                                            paths=patch["paths"], task=task["id"])
+            combine.check_scope(result, task["paths"], task=task["id"])
+            return result
+        except Exception:  # noqa: BLE001 - a record is data: unusable, never an error
+            return None
+
+    async def _reuse_tasks(self, turn: int, lead: dict, base) -> dict[str, dict]:
+        """The recorded rows of round ``turn``'s finished tasks, copied into this
+        attempt's records: every failed task (the lead is told again) and every done one
+        that :meth:`_restore` proves. A task a usage limit stopped is not finished."""
+        from garuda.flows.delegate import task_digest
+        from garuda.flows.engine import _settled_sync
+
+        out: dict[str, dict] = {}
+        if self.live or lead.get("reused_from") is None:
+            return out
+        recorded = self.history[turn]["tasks"]
+        for task in lead["tasks"]:
+            row, result = recorded.get(task["id"]), None
+            if row is None or row.get("digest") != task_digest(task) \
+                    or row.get("status") not in ("done", "failed"):
+                continue
+            if row["status"] == "done":
+                result = await _settled_sync(self._restore, row, task, base)
+                if result is None:
+                    continue
+            row = self._copied(row)
+            await self._record(row)
+            self._count_reused("tasks", 1)
+            plan = self.plans[self.agents[task["agent"]]["role"]]
+            done = row["status"] == "done"
+            member = self._member(task["id"], plan, None, status=row["status"],
+                                  reason=row.get("reason"),
+                                  outputs=[row["notes"]] if done else [], agent=task["agent"])
+            member.update(session_id=row.get("session_id"), reused_from=row["reused_from"])
+            out[task["id"]] = {
+                **row, "task": task["task"], "result": result,
+                "notes": row["notes"] if done else None,
+                "changed": list(result.paths[:_LISTED]) if done else []}
+        return out
+
+    async def _run_recorded(self, turn: int, task: dict, base, *, wait, slots) -> dict:
+        """:meth:`run_task`, its row recorded as soon as it settles (a sibling's usage
+        limit or an interruption then leaves it for the resume)."""
+        from garuda.flows.delegate import task_digest
+
+        row = await self.run_task(turn, task, base, wait=wait, slots=slots)
+        await self._record({
+            "event": "task", "attempt": self.attempt, "digest": task_digest(task),
+            **{key: value for key, value in row.items() if key not in ("task", "result", "cause")}})
+        return row
 
     # -- copies ------------------------------------------------------------------------
 
@@ -586,6 +870,7 @@ class _Orchestration:
         from garuda.flows.engine import StepLaunch
 
         self.sessions += 1
+        self.started += 1
         launch = StepLaunch(
             flow_session=self.runner.flow_session, step_id=f"{self.step_id}:{label}",
             role=plan.role, role_plan=plan, prompt=prompt, workspace=str(workspace),
@@ -613,8 +898,14 @@ class _Orchestration:
         self.members.append(member)
         return member
 
-    def _cap_stop(self, what: str):
-        if self.sessions < self.cap:
+    def _cap_stop(self, what: str, need: int = 1):
+        total = ATTEMPTS_FACTOR * self.cap
+        if self.started_earlier + self.started + need > total:
+            return _stopped(SESSIONS_STOP, f"every attempt of step {self.step_id} together may "
+                            f"start {total} sessions, and {self.started_earlier + self.started} "
+                            f"were started before {what}; nothing was applied, and a resume "
+                            "stops here again: start a new flow", self.step_id)
+        if self.sessions + need <= self.cap:
             return None
         return _stopped("flow.step_failed", f"step {self.step_id} reached its cap of {self.cap} "
                         f"sessions before {what}; nothing was applied", self.step_id)
@@ -979,6 +1270,7 @@ class _Orchestration:
             row["notes"] = ref
             try:
                 result = await _settled_sync(self._capture, label, base, task)
+                row["patch"] = await _settled_sync(self._keep_patch, turn, label, result)
             except combine.CombineRefused as exc:
                 row.update(reason=f"{exc.code}: {exc.message}",
                            refusal={"code": exc.code, "message": exc.message})
@@ -1006,8 +1298,14 @@ class _Orchestration:
         from garuda.flows import combine
 
         tasks = lead["tasks"]
-        if self.sessions + len(tasks) > self.cap:
-            return self._cap_stop(f"round {turn}")
+        before = len(self.members)
+        reused = await self._reuse_tasks(turn, lead, base)
+        live = [task for task in tasks if task["id"] not in reused]
+        if live:
+            stop = self._cap_stop(f"round {turn}", len(live))
+            if stop is not None:
+                return stop
+            await self._go_live()
         ceilings: dict[str, asyncio.Semaphore] = {}
         for task in tasks:
             plan = self.plans[self.agents[task["agent"]]["role"]]
@@ -1017,11 +1315,10 @@ class _Orchestration:
                     min(self.max_parallel, ceiling) if isinstance(ceiling, int) and ceiling > 0
                     else self.max_parallel)
         wait = self.capacity_wait()  # one budget for the round, from its first refusal
-        before = len(self.members)
-        results = await asyncio.gather(*(self.run_task(
+        results = await asyncio.gather(*(self._run_recorded(
             turn, task, base, wait=wait,
             slots=ceilings[self.plans[self.agents[task["agent"]]["role"]].runtime_id])
-            for task in tasks), return_exceptions=True)
+            for task in live), return_exceptions=True)
         order = {task["id"]: position for position, task in enumerate(tasks)}
         self.members[before:] = sorted(self.members[before:],
                                        key=lambda member: order.get(member["role"], len(order)))
@@ -1031,10 +1328,14 @@ class _Orchestration:
         for item in results:
             if isinstance(item, BaseException):
                 raise item
+        ran = {row["id"]: row for row in results}
+        results = [reused.get(task["id"]) or ran[task["id"]] for task in tasks]
         self.ledger += results
         record = {"round": turn,
                   "lead": {"turn": turn, "session_ids": lead.get("session_ids") or [],
-                           "decision": "tasks", "retried": bool(lead.get("retried"))},
+                           "decision": "tasks", "retried": bool(lead.get("retried")),
+                           **({"reused_from": lead["reused_from"]}
+                              if lead.get("reused_from") is not None else {})},
                   "tasks": [_task_record(row) for row in results], "combined": None}
         self.rounds.append(record)
         limited = [row for row in results if row["status"] == "quota"]
@@ -1043,8 +1344,8 @@ class _Orchestration:
             labels = ", ".join(row["id"] for row in limited)
             return _stopped("flow.quota_wait", f"round {turn} of step {self.step_id}: {labels} "
                             "stopped on a usage limit; nothing was applied, and "
-                            f"{self.runner._resume_hint()} runs the step again", self.step_id,
-                            cause)
+                            f"{self.runner._resume_hint()} keeps the finished rounds and tasks "
+                            "and runs only the unfinished tasks again", self.step_id, cause)
         accepted = [row for row in results if row["status"] == "done" and row["result"].paths]
         self.round_diff = None
         if accepted:
@@ -1053,6 +1354,7 @@ class _Orchestration:
             except combine.CombineRefused as exc:
                 record["combined"] = {"status": "refused", "code": exc.code,
                                       "message": exc.message}
+                await self._record_round(turn, "refused")
                 return _stopped("flow.step_failed", f"Garuda could not combine round {turn} of "
                                 f"step {self.step_id}: {exc.message}; nothing was applied",
                                 self.step_id, {"code": exc.code, "detail": exc.message[:500]})
@@ -1061,17 +1363,24 @@ class _Orchestration:
             self.failed_rounds += 1
         else:
             self.failed_rounds = 0
+        await self._record_round(turn, "stalled" if self.failed_rounds >= 2 else "settled")
         if self.failed_rounds >= 2:
             detail = "; ".join(f"{row['id']}: {row['reason']}" for row in results)
             return _stopped(STALLED_STOP, f"every task of rounds {turn - 1} and {turn} of step "
                             f"{self.step_id} failed, so nothing changed for two rounds; the "
-                            f"step stopped and nothing was applied ({detail[:400]})",
+                            f"step stopped and nothing was applied ({detail[:400]}); "
+                            f"{self.runner._resume_hint()} keeps the earlier rounds and runs "
+                            f"round {turn}'s tasks again",
                             self.step_id, {"code": STALLED_STOP, "detail": detail[:500]})
         return None
 
+    async def _record_round(self, turn: int, status: str) -> None:
+        await self._record({"event": "round", "attempt": self.attempt, "round": turn,
+                            "status": status})
+
     async def _integrate(self, turn: int, base, accepted: list[dict]):
         """Prove the round's accepted results together against ``base`` and apply them to
-        the integration copy only; keep each task's patch. Raises ``CombineRefused``."""
+        the integration copy only. Raises ``CombineRefused``."""
         from garuda.context.redact import redact_text
         from garuda.flows import combine
         from garuda.flows.engine import _settled_sync
@@ -1094,23 +1403,10 @@ class _Orchestration:
             _reraise_cancellation()
             raise combine.CombineRefused(combine.CONFLICT, "the round's work could not be "
                                          f"combined ({type(exc).__name__})") from exc
-        await _settled_sync(self._keep_patches, turn, accepted)
         self.accepted_paths += [path for row in accepted for path in row["paths"]]
         text = combination.patch[:_DIFF_KEEP].decode("utf-8", errors="replace")
         self.round_diff = redact_text(text)[0]
         return combination
-
-    def _keep_patches(self, turn: int, accepted: list[dict]) -> None:
-        """Each accepted task's patch under ``round-<turn>/`` (for inspection; best effort)."""
-        from garuda.flows.delegate_edit import _write_new
-
-        try:
-            folder = self.root / f"round-{turn}"
-            folder.mkdir(mode=0o700, exist_ok=True)
-            for row in accepted:
-                _write_new(folder / f"{row['id']}.patch", row["result"].patch)
-        except OSError:
-            pass
 
     # -- the attempt -------------------------------------------------------------------
 
@@ -1121,7 +1417,11 @@ class _Orchestration:
         self.integration = await _settled_sync(self._copy, "integration", self.base0)
         for turn in range(1, self.max_turns + 1):
             base = await _settled_sync(self._capture_integration, turn)
-            lead, stop = await self.lead_turn(turn, base)
+            lead, stop = await self._reuse_lead(turn), None
+            if lead is None:
+                await self._go_live()
+                lead, stop = await self.lead_turn(turn, base)
+                await self._record_lead(turn, lead, stop)
             if stop is not None and turn == self.max_turns and self.accepted_paths \
                     and getattr(stop, "unusable_reply", None):
                 # The last, summary-only turn gave no usable summary after its retry: keep
@@ -1134,7 +1434,9 @@ class _Orchestration:
             if lead["decision"] == "summary":
                 self.summary_ref = lead["summary"]
                 self.final = {"turn": turn, "decision": "summary",
-                              "session_ids": lead["session_ids"], "retried": lead["retried"]}
+                              "session_ids": lead["session_ids"], "retried": lead["retried"],
+                              **({"reused_from": lead["reused_from"]}
+                                 if lead.get("reused_from") is not None else {})}
                 return None
             stop = await self.run_round(turn, lead, base)
             await _settled_sync(_remove_base, self.root / "bases" / str(turn))
@@ -1265,7 +1567,96 @@ def _task_record(row: dict) -> dict:
         out["changed_total"] = row["changed_total"]
     if isinstance(row.get("refusal"), dict):
         out["refusal"] = row["refusal"]
+    if row.get("reused_from") is not None:
+        out["reused_from"] = row["reused_from"]
     return out
+
+
+def _sessions_started(rows: list[dict]) -> int:
+    """Sessions an attempt started, from its progress records: one copy each."""
+    return sum(1 for row in rows if row.get("event") == "copy"
+               and row.get("label") != "integration")
+
+
+def _turns(rows: list[dict]) -> dict[int, dict]:
+    """``{turn: {"lead", "tasks": {id: row}, "round": status or None}}`` for every settled
+    lead turn in an attempt's progress records (the last record of each wins)."""
+    turns: dict[int, dict] = {}
+    for row in rows:
+        if row.get("event") == "lead" and row.get("status") == "settled" \
+                and type(row.get("turn")) is int:
+            turns[row["turn"]] = {"lead": row, "tasks": {}, "round": None}
+        elif row.get("event") in ("task", "round") and type(row.get("round")) is int \
+                and row["round"] in turns:
+            if row["event"] == "round":
+                turns[row["round"]]["round"] = row.get("status")
+            elif isinstance(row.get("id"), str):
+                turns[row["round"]]["tasks"][row["id"]] = row
+    return turns
+
+
+def recovered_fields(flow_dir: Path, step: dict, attempt: int) -> dict:
+    """What an interrupted attempt's receipt says of its rounds, from its progress
+    records (#1237): the same fields as :func:`_attempt`'s receipt, so ``flow show`` and
+    ``flow export`` list its tasks. ``{}`` for another step kind or without records;
+    never raises."""
+    from garuda.flows.delegate import progress_path, read_progress
+
+    if not is_orchestrate(step):
+        return {}
+    try:
+        path = progress_path(flow_dir, step["id"], attempt)
+        rows = read_progress(path)
+        start = next((row for row in rows if row.get("event") == "start"), None)
+        if start is None:
+            return {}
+        rounds, members, final = [], [], None
+        kept = {"turns": 0, "tasks": 0, "sessions": 0}
+
+        def member(label: str, row: dict, status: str) -> None:
+            members.append({"role": label, "session_id": row.get("session_id"),
+                            "success": status in ("done", "settled"), "status": status,
+                            "outputs": []})
+
+        def reused(row: dict, what: str, sessions: int) -> dict:
+            if row.get("reused_from") is None:
+                return {}
+            kept[what] += 1
+            kept["sessions"] += sessions
+            return {"reused_from": row["reused_from"]}
+
+        for turn, seen in sorted(_turns(rows).items()):
+            lead = seen["lead"]
+            sessions = lead.get("session_ids") or []
+            told = {"turn": turn, "session_ids": sessions, "decision": lead.get("decision"),
+                    "retried": bool(lead.get("retried")),
+                    **reused(lead, "turns", 2 if lead.get("retried") else 1)}
+            member(f"lead-{turn}", {"session_id": (sessions or [None])[-1]}, "settled")
+            if lead.get("decision") == "summary":
+                final = told
+                continue
+            tasks = []
+            for task in lead.get("tasks") or []:
+                row = seen["tasks"].get(task["id"])
+                if row is None:
+                    who = (start.get("agents") or {}).get(task["agent"]) or {}
+                    tasks.append(_task_record({**who, **task, "status": "unfinished",
+                                               "reason": "the step was interrupted first"}))
+                    continue
+                tasks.append({**_task_record(row), **reused(row, "tasks", 1)})
+                member(task["id"], row, row["status"])
+            rounds.append({"round": turn, "lead": told, "tasks": tasks, "combined": None})
+        combined = [row for row in rows if row.get("event") == "combine"]
+        return {"kind": "orchestrate", "orchestrate": start.get("orchestrate"),
+                "rounds": rounds, "final": final, "members": members,
+                "sessions": kept["sessions"] + _sessions_started(rows),
+                **({"reused": {"from": start["reuses"], **kept}}
+                   if type(start.get("reuses")) is int else {}),
+                "combine": {"status": combined[-1].get("status")} if combined
+                else {"status": "not_applied", "reason": "flow.interrupted"},
+                "progress": f"progress/{path.name}"}
+    except Exception:  # noqa: BLE001 - a record is data: the receipt is written without it
+        return {}
 
 
 async def run(runner, step: dict, done: list, lease, *, attempt: int) -> dict:
@@ -1304,6 +1695,7 @@ async def run(runner, step: dict, done: list, lease, *, attempt: int) -> dict:
         raise _stopped(WORKSPACE_STOP, "the workspace cannot be copied for an orchestrate "
                        f"step: {message}; no session was started", step["id"]) from exc
     try:
+        await _settled_sync(work.load_earlier)
         await _settled_sync(_append, runner.dir / JOURNAL,
                             {"event": "intent", "index": step["index"], "step": step["id"],
                              "attempt": attempt, "at": _now()})
@@ -1327,7 +1719,12 @@ async def _attempt(runner, step: dict, work: _Orchestration, guard, version_befo
     started = (_stamp(), time.monotonic())
     await work._record({"event": "start", "attempt": attempt,
                         "orchestrate": json.loads(json.dumps(work.settings)),
-                        "base": work.base0.tree})
+                        "base": work.base0.tree, "context": work.context_digest(),
+                        "reuses": work.reuse_from,
+                        "agents": {name: {"role": agent["role"], "web": agent["web"],
+                                          "runtime": work.plans[agent["role"]].runtime_id,
+                                          "model": work.plans[agent["role"]].model_id}
+                                   for name, agent in work.agents.items()}})
     try:
         try:
             stop = await work.run()
@@ -1383,7 +1780,10 @@ async def _attempt(runner, step: dict, work: _Orchestration, guard, version_befo
         "agent_role_plans": {name: work.plans[agent["role"]].record()
                              for name, agent in work.agents.items()},
         "rounds": work.rounds, "final": work.final, "members": work.members,
-        "sessions": work.sessions, "outputs": outputs, "no_edits": check.record(),
+        "sessions": work.sessions,
+        **({"reused": {"from": work.reuse_from, **work.reused}}
+           if work.reuse_from is not None else {}),
+        "outputs": outputs, "no_edits": check.record(),
         "source_check": check.record(), "base": {"tree": work.base0.tree},
         "combine": work.combine_record, "progress": f"progress/{work.progress.name}",
         **({"limits": work.limits.record()} if work.limits is not None else {}),
@@ -1441,3 +1841,71 @@ def summary_lines(store, flow_session: str, receipt: dict) -> list[str]:
         if isinstance(warning, dict) and warning.get("message") else []
     return [*head, f"[garuda] {receipt.get('step')} (attempt {receipt.get('attempt')}) summary:",
             *("  " + line for line in text.splitlines())]
+
+
+def _cell(value, limit: int) -> str:
+    """One bounded line of a recorded value: every control, format, line-separator and
+    surrogate character (a file name an agent chose may hold any) shown as ``?``."""
+    text = "".join("?" if unicodedata.category(char) in ("Cc", "Cf", "Cs", "Zl", "Zp") else char
+                   for char in str(value)[:limit + 1])
+    return text if len(text) <= limit else text[:limit - 3] + "..."
+
+
+def _dicts(value) -> list[dict]:
+    return [item for item in value if isinstance(item, dict)] if isinstance(value, list) else []
+
+
+def table_lines(receipt: dict) -> list[str]:
+    """``garuda flow show``'s lines for an orchestrate attempt: the task table (round, id,
+    agent, runtime/model, status, files changed), why each unfinished task is not done,
+    the lead's last decision, the sessions and what Garuda combined. ``flow show``
+    indents every line, so none can start as one of Garuda's own ``[garuda]`` lines."""
+    rows, reasons = [], []
+    for entry in _dicts(receipt.get("rounds")):
+        for task in _dicts(entry.get("tasks")):
+            name, status = _cell(task.get("id"), 40), _cell(task.get("status"), 12)
+            ran = "/".join(_cell(v, 40) for v in (task.get("runtime"), task.get("model")) if v)
+            changed = task.get("changed") if isinstance(task.get("changed"), list) else []
+            total = task.get("changed_total")
+            total = total if type(total) is int else len(changed)
+            files = ", ".join(_cell(path, 60) for path in changed[:3])
+            files = f"{total}: {files}" if files else "0"
+            if total > 3:
+                files += f" and {total - 3} more"
+            rows.append((_cell(entry.get("round"), 5), name, _cell(task.get("agent"), 32),
+                         ran or "-", status + (" (reused)" if task.get("reused_from") is not None
+                                               else ""), files))
+            if task.get("status") != "done":
+                reasons.append(f"{name}: {_cell(task.get('reason') or 'no reason recorded', 300)}")
+    lines = []
+    if rows:
+        rows.insert(0, ("round", "task", "agent", "runs on", "status", "files changed"))
+        widths = [max(len(row[column]) for row in rows) for column in range(5)]
+        lines += ["  ".join([*(cell.ljust(width) for cell, width in zip(row, widths,
+                                                                      strict=False)), row[5]])
+                  for row in rows]
+    lines += reasons
+    final, stop = receipt.get("final"), receipt.get("stop")
+    if isinstance(final, dict):
+        lines.append(("lead: no usable summary, Garuda wrote it, on turn "
+                      if final.get("decision") == "garuda_summary" else "lead: summary on turn ")
+                     + _cell(final.get("turn"), 5) + (" (after a retry)" if final.get("retried")
+                                                      else ""))
+    elif isinstance(stop, dict):
+        lines.append(f"lead: no summary ({_cell(stop.get('code'), 60)})")
+    if type(receipt.get("sessions")) is int:
+        reused = receipt.get("reused")
+        lines.append(f"sessions: {receipt['sessions']}" + (
+            f" ({_cell(reused.get('sessions'), 5)} reused from attempt "
+            f"{_cell(reused.get('from'), 5)})" if isinstance(reused, dict) else ""))
+    combined = receipt.get("combine")
+    if isinstance(combined, dict):
+        if combined.get("status") == "applied":
+            lines.append(f"combined: {_cell(combined.get('paths', '?'), 8)} file(s) applied to "
+                         "the workspace")
+        elif combined.get("status") == "applying":
+            lines.append("combined: interrupted while applying; inspect the workspace")
+        else:
+            why = combined.get("code") or combined.get("reason")
+            lines.append("combined: nothing applied" + (f" ({_cell(why, 60)})" if why else ""))
+    return lines
