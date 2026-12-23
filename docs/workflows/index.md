@@ -28,7 +28,9 @@ A **workflow** has three parts:
 - A **step** is one piece of work done by one role, such as "write a plan" or
   "review the change". Each step runs as its own session.
 - A **flow** is a fixed list of steps. The steps hand typed results (a plan, a
-  patch, a review) to each other, and Garuda records what happened.
+  patch, a review) to each other, and Garuda records what happened. For work
+  you cannot split ahead of time, an [orchestrate step](orchestrate.md) lets a
+  lead agent decide the steps as it goes.
 
 Use a workflow when one agent is not enough: when you want one model to plan,
 another to code and a third to review, or when a step must work for hours
@@ -260,6 +262,15 @@ counts as verified.
     subagents, then cite the sources.
 
     [:octicons-arrow-right-24: Research](research-flows.md)
+
+-   :material-account-network: **Dynamic workflows (orchestrate)**
+
+    ---
+
+    List your agents on any harness and model, give the task, and a lead
+    agent decides who does what. Off unless you turn it on.
+
+    [:octicons-arrow-right-24: Orchestrate](orchestrate.md)
 
 </div>
 

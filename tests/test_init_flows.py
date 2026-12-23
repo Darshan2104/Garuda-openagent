@@ -12,16 +12,25 @@ from pathlib import Path
 import pytest
 
 from garuda.config import garuda_yaml as gy
-from garuda.flows import packaged
+from garuda.flows import orchestrate, packaged
 from garuda.interfaces import onboarding
 
 ALL = list(packaged.FLOWS)
 #: The refusals the proposal exists to prevent.
 REFUSALS = ("flow.missing_roles", "flow.signoff_disabled", "flow.parallel_edits_disabled",
-            "flow.review_not_independent", "flow.delegate_role_unsupported", "config.")
+            "flow.orchestrate_disabled", "flow.review_not_independent", "flow.delegate_role_unsupported", "config.")
 #: Without a confinement image, a parallel member (permissions: readonly) is refused
 #: before any session; init says so.
 NEEDS_IMAGE = {"dual-review", "team-build"}
+
+
+@pytest.fixture(autouse=True)
+def orchestrate_on():
+    """The settings.yaml switch the packaged ``orchestrate`` flow needs; init never writes
+    it (#1241, ``tests/test_packaged_orchestrate.py``)."""
+    path = Path(os.environ["GARUDA_GLOBAL_SETTINGS"])
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("flows:\n  orchestrate: true\n")
 
 
 def _main(monkeypatch, capsys, *argv):
@@ -98,7 +107,9 @@ def _independent(doc: dict, flows) -> None:
             if not step.get("review"):
                 continue
             spec = step.get("delegate") or {}
-            for reviewed in ([step["role"]] if "role" in step else [spec["lead"], spec["worker"]]):
+            for reviewed in ([step["role"]] if "role" in step
+                             else orchestrate.step_roles(step) if "orchestrate" in step
+                             else [spec["lead"], spec["worker"]]):
                 assert ident(steps[-1]["role"]) != ident(reviewed), (name, reviewed)
 
 
@@ -146,7 +157,7 @@ def test_init_flows_proposes_what_each_packaged_flow_needs(claude_and_codex, mon
                                                            flow):
     doc, out = _init(monkeypatch, capsys, claude_and_codex, flow)
     assert not packaged.missing_roles(packaged.FLOWS[flow], gy.resolve(doc, None))
-    assert set(packaged.needed_settings(packaged.FLOWS[flow], None)) == {
+    assert set(packaged.needed_settings(packaged.FLOWS[flow], None)) - packaged.SETTINGS_YAML == {
         f"approvals.{key}" for key in doc.get("approvals", {})}
     _independent(doc, [flow])
     # reviewed-plan's planner moves to Codex, read-only there: it needs Codex's image.
