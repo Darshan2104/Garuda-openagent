@@ -142,8 +142,8 @@ garuda flow list
 ```text title="What you should see"
 [not-checked] coder: codex — settable on a proven adapter; run with --probe to check what the installed harness offers
 [not-checked] coder (fallback 1): claude sonnet — settable on a proven adapter; run with --probe to check what the installed harness offers
-[not-checked] planner: claude sonnet — read-only: runs in its Docker confinement image, which is not probed
-[not-checked] reviewer: claude opus — read-only: runs in its Docker confinement image, which is not probed
+[not-checked] planner: claude sonnet — read-only: refused when it runs (workspace.readonly_unenforced): it has no confinement image (harnesses.claude.confinement.image)
+[not-checked] reviewer: claude opus — read-only: refused when it runs (workspace.readonly_unenforced): it has no confinement image (harnesses.claude.confinement.image)
 ```
 
 `garuda flow list` then shows `health-endpoint` with source `user` beside the
