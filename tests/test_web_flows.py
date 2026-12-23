@@ -186,7 +186,8 @@ def test_a_broken_configuration_still_lists_the_packaged_flows(context):
     assert data["config_error"]["code"].startswith("config.")
     assert {row["name"] for row in data["flows"]} == {
         "plan-only", "pair", "plan-build-review", "research", "scout-plan-build-review",
-        "reviewed-plan", "dual-review", "team-build", "gated-build", "split-build-review"}
+        "reviewed-plan", "dual-review", "team-build", "gated-build", "split-build-review",
+        "orchestrate"}
     assert all(row["error"] for row in data["flows"])  # no roles without a configuration
 
 

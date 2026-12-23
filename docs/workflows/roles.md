@@ -91,7 +91,8 @@ garuda init --flows all --model claude=sonnet --model claude=opus
 
 - **Roles.** `lead`, `researcher` and `citer` for `research` (Claude Code roles
   with `permissions: smart`; without Claude Code, init refuses
-  `init.flow_unsupported`), `lead` for `dual-review` and `split-build-review`,
+  `init.flow_unsupported`), `lead` for `dual-review`, `split-build-review`
+  and `orchestrate`,
   and `second-reviewer` and `qa` for the parallel groups of `dual-review` and
   `team-build`, as `permissions: readonly` roles.
 - **Independent reviewers.** A reviewer must run as another harness or model
@@ -99,7 +100,7 @@ garuda init --flows all --model claude=sonnet --model claude=opus
   second model for the reviewer's harness (`--model claude=sonnet --model
   claude=opus`), the reviewer gets the second one and every role stays on that
   harness. Otherwise the roles it reviews (`coder`, `planner` for
-  `reviewed-plan`, `lead` for `split-build-review`) move to another harness
+  `reviewed-plan`, `lead` for `split-build-review` and `orchestrate`) move to another harness
   init found, such as Codex; when one of them must stay on Claude Code
   (`research`'s `lead`), the reviewer moves instead. The output names each
   reviewer's harness and model and the roles it reviews.
@@ -111,7 +112,8 @@ garuda init --flows all --model claude=sonnet --model claude=opus
 - **Opt-in settings.** `approvals.signoff_steps: true` for `gated-build` and
   `approvals.parallel_edits: true` for `split-build-review`, each with a comment
   saying what it turns on. Both are user-only, which is why `--flows` does not
-  apply to `--project`.
+  apply to `--project`. `orchestrate` needs `flows: {orchestrate: true}` in your
+  user `settings.yaml`, which init never writes: turn it on first, then run init.
 - **Read-only roles.** A role that ends up read-only on a harness without a
   [confinement image](#read-only-roles-run-in-docker) is named in a note: a flow
   that uses it is refused before any session (`workspace.readonly_unenforced`).

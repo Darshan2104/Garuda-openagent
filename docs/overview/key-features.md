@@ -264,13 +264,13 @@ Several agents on one task. Section: [Workflows](../workflows/index.md).
 
     [:octicons-arrow-right-24: Prompting](../workflows/prompting.md)
 
--   :material-package-variant: **Ten packaged flows**
+-   :material-package-variant: **Eleven packaged flows**
 
     ---
 
     `plan-only`, `reviewed-plan`, `dual-review`, `research`, `pair`,
     `plan-build-review`, `scout-plan-build-review`, `gated-build`,
-    `team-build` and `split-build-review`, each with a diagram.
+    `team-build`, `split-build-review` and `orchestrate`, each with a diagram.
 
     [:octicons-arrow-right-24: Packaged flows](../workflows/starters.md#packaged-flows)
 

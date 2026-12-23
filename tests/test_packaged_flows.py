@@ -71,7 +71,10 @@ roles:
 def test_the_packaged_flows_validate_and_keep_readers_read_only():
     assert set(packaged.FLOWS) == {"plan-only", "pair", "plan-build-review", "research",
                                    "scout-plan-build-review", "reviewed-plan", "dual-review",
-                                   "team-build", "gated-build", "split-build-review"}
+                                   "team-build", "gated-build", "split-build-review",
+                                   "orchestrate"}
+    # orchestrate needs the settings.yaml switch (#1241).
+    Path(os.environ["GARUDA_GLOBAL_SETTINGS"]).write_text("flows:\n  orchestrate: true\n")
     roles = gy.parse(gy.load_text(TEAM_ROLES))
     research_roles = gy.parse(gy.load_text(RESEARCH_ROLES))
     for name, flow in packaged.FLOWS.items():
@@ -739,7 +742,7 @@ def test_gated_build_is_plan_build_review_with_a_signoff_on_the_plan():
     assert packaged.needed_settings(flow, on) == {"approvals.signoff_steps": True}
     assert all(packaged.needed_settings(other, None) == {}
                for name, other in packaged.FLOWS.items()
-               if name not in ("gated-build", "split-build-review"))
+               if name not in ("gated-build", "split-build-review", "orchestrate"))
     assert packaged.PREVIOUS.get("gated-build") is None
 
 
@@ -782,7 +785,7 @@ def test_flow_list_says_gated_build_needs_signoff_steps(repo, monkeypatch, capsy
     assert rows["gated-build"]["settings"] == {"approvals.signoff_steps": setting}
     assert rows["gated-build"]["missing_roles"] == []
     assert all("settings" not in row for name, row in rows.items()
-               if name not in ("gated-build", "split-build-review"))
+               if name not in ("gated-build", "split-build-review", "orchestrate"))
     code, out = _main(monkeypatch, capsys, "config", "show", "--flow", "gated-build",
                       "--workspace", str(repo))
     assert code == 0, out
@@ -961,7 +964,8 @@ def test_adding_gated_build_changes_no_earlier_packaged_digest():
 
     assert {name: digest(packaged.FLOWS[name]) for name in BEFORE_GATED_BUILD} == (
         BEFORE_GATED_BUILD)
-    assert set(packaged.FLOWS) == {*BEFORE_GATED_BUILD, "gated-build", "split-build-review"}
+    assert set(packaged.FLOWS) == {*BEFORE_GATED_BUILD, "gated-build", "split-build-review",
+                                   "orchestrate"}
 
 
 # --- split-build-review (#1136) -----------------------------------------------------

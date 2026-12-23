@@ -113,6 +113,16 @@ Select a card for the flow's diagram and the roles it needs.
 
     [:octicons-arrow-right-24: split-build-review](#split-build-review)
 
+-   :material-account-network: **A lead that decides as it goes**
+
+    ---
+
+    Use it when you cannot plan the parts ahead: a lead hands out tasks, reads the results and calls agents back.
+
+    `garuda flow run orchestrate -t "Add rate limiting to the API, with tests and docs"`
+
+    [:octicons-arrow-right-24: orchestrate](#orchestrate)
+
 </div>
 
 `garuda flow list` shows which of these are ready on your roles and what each
@@ -121,7 +131,7 @@ their set-up.
 
 ## What ships with Garuda
 
-You do not have to write a flow to use one. Garuda ships ten **packaged
+You do not have to write a flow to use one. Garuda ships eleven **packaged
 flows** that run on the roles you define, and five **starters**: guided
 journeys (plan a change, build and review, ask a specialist…) that take
 structured fields, show a preview with readiness and the equivalent command,
@@ -143,7 +153,7 @@ garuda starter run plan-change --goal "Add reconnect status" --source client.py
 
 ## Packaged flows
 
-Ten flows ship with Garuda. They run by name on the roles you define in
+Eleven flows ship with Garuda. They run by name on the roles you define in
 `garuda.yaml`. You do not copy them into your file to use them.
 
 ```bash
@@ -169,10 +179,12 @@ Running a flow whose roles are missing refuses and lists them.
 | To approve the plan yourself before any code is written | [`gated-build`](#gated-build) | Yes | `approvals.signoff_steps: true` |
 | More checking: QA and a second reviewer before the final review | [`team-build`](#team-build) | Yes | `qa` and `second-reviewer` roles |
 | Speed: several coders on parts that touch separate files | [`split-build-review`](#split-build-review) | Yes | `lead` role and `approvals.parallel_edits: true` |
+| A lead that decides who does what, turn by turn | [`orchestrate`](#orchestrate) | Yes | `lead` role and `flows.orchestrate: true` in `settings.yaml` |
 
 `garuda init` proposes the roles `scout`, `planner`, `coder` and `reviewer`.
 `garuda init --flows NAME[,NAME...]` (or `--flows all`) also proposes every
-other role the flows you name need, turns on their opt-in settings, and puts
+other role the flows you name need, turns on their opt-in settings in
+`garuda.yaml`, and puts
 each reviewer on another harness or model than the roles it reviews where what
 is installed allows it; see
 [Roles and opt-in settings for packaged flows](roles.md#roles-and-opt-in-settings-for-packaged-flows).
@@ -188,8 +200,8 @@ A test checks that every step and role in that file appears here.
 - The words on an arrow are the artifacts that step hands on (`plan`,
   `patch`, `review`, `findings`, `notes`, `summary`). "+ plan" means the step
   also gets an artifact from an earlier step.
-- A frame around several boxes is one step: a parallel group, or a delegate
-  step with its lead and workers.
+- A frame around several boxes is one step: a parallel group, or a delegate or
+  orchestrate step with its lead and workers or agents.
 - A six-sided box is a sign-off: the flow stops and waits for you.
 - An arrow back to an earlier step is a review loop. `max_rounds` is how many
   times that step may run again: `max_rounds: 2` allows three rounds in all.
@@ -561,6 +573,69 @@ See [Parallel editing](defining-flows.md#parallel-editing)
 and
 [Review rounds on a parallel editing step](defining-flows.md#review-rounds-on-a-parallel-editing-step)
 for the details.
+
+### `orchestrate`
+
+A `lead` decides turn by turn who does what. It gives tasks to three agents, a
+`coder`, a `tester` and a `writer`, reads what they return and gives more tasks
+until the work is done. Each task runs in its own copy of your workspace.
+Garuda then writes every accepted change into your workspace together, and
+`reviewer` reviews the result.
+
+```mermaid
+flowchart TD
+  task(["Your task"]) --> solve
+  subgraph solve ["solve · orchestrate step"]
+    direction TB
+    lead["lead<br/>hands out tasks,<br/>reads the results"] -->|"tasks, max_rounds: 3"| agents["coder, tester, writer<br/>max_parallel: 3 tasks at once<br/>each task edits its own copy"]
+    agents -->|"notes and changes"| lead
+    lead -->|summary| apply[["Garuda applies every<br/>accepted change once"]]
+  end
+  solve -->|summary| review["review · reviewer<br/>read-only"]
+  review -->|"changes requested<br/>max_rounds: 1,<br/>up to 2 rounds"| solve
+  review -->|"review: approved"| result(["A reviewed change"])
+```
+
+- **Roles:** `lead`, `coder`, `reviewer`. All three agents run on the `coder`
+  role. The reviewer must run on another harness or model than the lead and the
+  coder (`flow.review_not_independent`).
+- **Edits code:** yes (the agents; Garuda applies their changes)
+- **Opt-in setting:** `flows.orchestrate: true`, in your user
+  `~/.agent/settings.yaml` (not in `garuda.yaml`)
+- **Run:** `garuda flow run orchestrate -t "Add rate limiting to the API, with tests and docs"`
+- **Runs from:** a terminal, with or without `--check` (Linux), and the dashboard.
+  Checked and dashboard runs need a lead and a coder that are external harness
+  roles and not read-only (`flow.orchestrate_unsupported`).
+
+```yaml
+# ~/.agent/settings.yaml
+flows:
+  orchestrate: true
+```
+
+```bash
+garuda init --flows orchestrate --model claude=sonnet --model claude=opus
+garuda flow run orchestrate -t "Add rate limiting to the API, with tests and docs"
+```
+
+Turn the switch on before you run `garuda init`. On Claude Code without a Docker
+image, init also writes a copy of the flow whose reviewer needs no Docker, and it
+can do that only with the switch on. If you turn the switch off later, remove that
+copy from `garuda.yaml`, or the file is refused (`config.orchestrate_disabled`).
+To let the agents run your tests, allow the command in the `coder` role
+([Quick start](orchestrate.md#quick-start)).
+
+Prefer `split-build-review` when one round of separate parts is enough: it costs
+less. Pick `orchestrate` when later work depends on what the first agents find,
+or when an agent may have to be called back. The step can use up to 17 sessions,
+and up to 17 more if the reviewer asks for changes.
+
+While the switch is off, `garuda flow list` marks the flow
+`needs flows.orchestrate: true in settings.yaml (off)`, and
+`garuda flow run orchestrate` refuses before any session starts
+(`flow.orchestrate_disabled`). Every other flow works as before. To choose your own
+agents and harnesses, see
+[Dynamic workflows](orchestrate.md#write-your-own-team).
 
 ### Roles for the parallel flows
 
