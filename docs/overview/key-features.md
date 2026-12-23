@@ -503,6 +503,15 @@ Watch, script, diagnose and measure. Section: [Features](../features/index.md).
 
     [:octicons-arrow-right-24: CI and scripts](../features/ci-and-scripts.md)
 
+-   :material-source-pull: **GitHub Action**
+
+    ---
+
+    Label an issue and get a reviewed pull request, run on a GitHub-hosted
+    runner.
+
+    [:octicons-arrow-right-24: GitHub Action](../features/github-action.md)
+
 -   :material-calendar-clock: **Scheduled recovery**
 
     ---

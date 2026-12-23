@@ -248,6 +248,7 @@ Features that serve both pillars. See the [More features](../features/index.md) 
 |---|---|---|---|---|
 | Recipes | Parameterised multi-step YAML | `garuda recipe run file.yaml` | Native (API key) | [Docs](../features/recipes.md) · [Level 6](../use-cases/automate.md#run-a-multi-step-recipe) |
 | CI and scripts | Exit status and JSON events | `garuda run --json -t "…"` | Native or harness | [Docs](../features/ci-and-scripts.md) · [Level 6](../use-cases/automate.md#use-garuda-in-scripts-and-ci) |
+| GitHub Action | Label an issue and get a reviewed pull request from a GitHub-hosted runner | `uses: Darshan2104/Garuda-openagent/action@main` | Harness | [Docs](../features/github-action.md) |
 | JSON everywhere | Machine-readable sessions, doctor, agents | `garuda sessions show latest --json` | Native or harness | [Docs](../features/ci-and-scripts.md) · [Level 6](../use-cases/automate.md#use-garuda-in-scripts-and-ci) |
 | Trajectories | Export a run's events | `garuda run --trajectory run.jsonl -t "…"` | Native or harness | [Docs](../features/ci-and-scripts.md) · [Level 6](../use-cases/automate.md#use-garuda-in-scripts-and-ci) |
 | Artifact completeness | See complete, partial, failed or unavailable retained output, provenance and retention; malformed flow receipts retain valid sibling evidence with explicit coverage | `garuda sessions show latest --json` | Any | [Docs](../features/ci-and-scripts.md) · [Use Garuda in scripts](../use-cases/automate.md#use-garuda-in-scripts-and-ci) |

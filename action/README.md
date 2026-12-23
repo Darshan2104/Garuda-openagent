@@ -24,6 +24,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false   # keep the push token away from the agents
+      # Set up what your check needs here (setup-python, pip install, ...)
       - id: garuda
         uses: Darshan2104/Garuda-openagent/action@main
         with:
@@ -52,8 +53,9 @@ never interpolated into a `run:` script.
 | `publish` | `true` | Open a pull request when the flow is approved |
 | `base` | checked-out branch | Pull request base branch |
 | `title` | Garuda's | Pull request title |
-| `github-token` | `github.token` | Token `gh` opens the pull request with |
-| `python-version` | `3.12` | Python for Garuda |
+| `protections` | `true` | Turn on `flows.protections`: a silence watchdog, and short outages are waited out |
+| `github-token` | `github.token` | Token that pushes the branch and opens the pull request |
+| `python-version` | `3.12` | Python for Garuda, 3.12 or later; your check keeps the job's own `python` |
 
 ## Outputs
 
@@ -80,8 +82,8 @@ step fails; a file that was there before is restored. Garuda never reads it.
 The push token is kept away from the agents too. Check out with
 `persist-credentials: false`: the Action then gives `github-token` to `git push`
 only during the publish step, through git's environment config. If the checkout
-stored a token in `.git/config`, the Action warns, because the flow's agents can
-read that file.
+stored a token, the Action warns, because the flow's agents can read it. This is
+a guardrail, not isolation: the agents run as the runner's own user.
 
 ## Limits
 
@@ -90,7 +92,7 @@ read that file.
   `github-token` to get CI; with `persist-credentials: false` it is also the
   token that pushes.
 - Issue text is untrusted input that reaches a model. Trigger on a label, which
-  only maintainers can add; never on `issue_comment` or other events anyone can
+  only maintainers can add (keep it out of issue templates); never on `issue_comment` or other events anyone can
   cause.
 - Read-only roles (planner, reviewer) are held back by a guardrail, not by
   Docker confinement.

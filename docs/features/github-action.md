@@ -82,6 +82,13 @@ jobs:
           # The Action gives it to git only while it publishes.
           persist-credentials: false
 
+      # Install what your check needs, as your CI does: the packages, not the project
+      # itself. The check runs in the flow's own worktree, not in this checkout.
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install pytest
+
       - name: Build the task from the issue
         id: task
         env:
@@ -134,6 +141,12 @@ jobs:
   The flow's agents can read that file, so a stored token would let them push
   anywhere the token can, or leak it. The Action gives the token to `git` only
   while it publishes.
+- The `setup-python` and `pip install` steps are for the check: replace them with
+  what your project needs. The Action keeps its own Python out of the way, so the
+  check finds the `python` and packages the job set up before it. Install the
+  dependencies, not the project itself: an editable install points at the
+  checkout, and the check runs in the flow's worktree. For a `src/` layout, use
+  a check such as `PYTHONPATH=src python -m pytest -q`.
 - `permissions`: `contents: write` pushes the branch, `pull-requests: write`
   opens the pull request, and `issues: write` lets the last step comment.
 - `concurrency` gives each issue its own queue, so two runs for the same issue
@@ -156,7 +169,7 @@ jobs:
 | Input | Default | What it does |
 |---|---|---|
 | `task` | (required) | What Garuda should do. Usually the issue title and body. |
-| `flow` | `plan-build-review` | A [packaged flow](../workflows/starters.md#packaged-flows) or a flow your `config` defines. |
+| `flow` | `plan-build-review` | A [packaged flow](../workflows/starters.md#packaged-flows) or a flow your `config` defines. See [Choose a flow](#choose-a-flow). |
 | `check` | empty | An acceptance command, passed as `--check`. The flow passes only when it exits 0. |
 | `harness` | `claude` | `claude` (Claude Code), `codex` (Codex), or `none`: install no harness, because your `config` brings its own. |
 | `model` | empty | Model for the planner and coder. Empty: `sonnet` on Claude Code. On Codex, required for a flow with a review. |
@@ -170,7 +183,7 @@ jobs:
 | `title` | empty | Pull request title. Empty: Garuda's own title. |
 | `github-token` | `${{ github.token }}` | Token that pushes the branch and opens the pull request. The Action gives it to `git` and `gh` only in the publish step. See [Get CI to run on the pull request](#get-ci-to-run-on-the-pull-request). |
 | `protections` | `true` | Turns on [`flows.protections`](../reference/configuration.md#flowsprotections-in-settingsyaml) in the runner's user `settings.yaml`: a step stops after 30 minutes without a message from its harness (120 while a tool runs), a short provider or network outage is waited out instead of failing the step, and a failed read-only step is retried once. `false` leaves it off. |
-| `python-version` | `3.12` | Python used to install Garuda. |
+| `python-version` | `3.12` | Python used to install Garuda, 3.12 or later. It does not change the `python` your check finds. |
 
 ## Outputs
 
@@ -188,6 +201,19 @@ artifact. The Action's step fails when the flow did not start or complete,
 when the check failed, or when publishing failed. A flow that completed but
 changed nothing (`publish.no_change`) is not a failure: the Action adds a
 notice and opens no pull request.
+
+## Choose a flow
+
+| Flow | On a GitHub-hosted runner |
+|---|---|
+| `plan-build-review`, `pair`, `scout-plan-build-review` | Opens a pull request. Works with and without `check`. |
+| [`orchestrate`](../workflows/starters.md#orchestrate) | Opens a pull request. A lead hands parts of the task to coder, tester and writer agents; more sessions, so more cost. The Action turns on [`flows.orchestrate`](../reference/configuration.md#flowsorchestrate-in-settingsyaml) for it, and for a `config` file that has an `orchestrate` step. |
+| `split-build-review` | Opens a pull request. Leave `check` empty: a checked flow refuses its parallel editing step. |
+| `plan-only`, `reviewed-plan`, `research` | Changes no code. Set `publish: "false"` and read the result in the trajectory; for `research`, leave `check` empty. |
+| `gated-build`, `dual-review`, `team-build` | Not for this Action: `gated-build` waits for a person, and the other two need a Docker confinement image. |
+
+A packaged flow with no review stops with an error before it starts when
+`publish` is `true`, because Garuda publishes only a reviewed result.
 
 ## Models
 
@@ -214,19 +240,22 @@ on another model than the roles it reviews; otherwise it stops with
 1. Checks the inputs: a known `harness`, a credential for it, and a
    `reviewer-model` that differs from `model`. The workspace must be a Git
    checkout, so run `actions/checkout` first.
-2. Sets up Python and, unless `harness: none`, Node 22 with the harness CLI
-   and its ACP adapter (Claude Code with `claude-agent-acp`, or Codex with
-   `codex-acp`).
+2. Sets up a Python for Garuda, without changing the job's own, and, unless
+   `harness: none`, Node 22 with the harness CLI and its ACP adapter (Claude
+   Code with `claude-agent-acp`, or Codex with `codex-acp`). Node 22 is then the
+   `node` on `PATH`, also for your check.
 3. Installs Garuda from the Action's own checkout into a virtualenv of its own,
-   `~/.garuda-action/venv`, and puts it first on `PATH` for the rest of the job.
+   `~/.garuda-action/venv`, and puts only the `garuda` command on `PATH` for the
+   rest of the job.
 4. Stores the credential for the harness (see [Credentials](#credentials)).
 5. Writes the roles with `garuda init --flows FLOW --model HARNESS=MODEL --model HARNESS=REVIEWER_MODEL --yes`,
    or copies your `config` to `~/.agent/garuda.yaml`. In the runner's
-   `~/.agent/settings.yaml` it turns on publishing (when `publish` is `true`)
-   and `flows.protections` (when `protections` is `true`). It
+   `~/.agent/settings.yaml` it turns on publishing (when `publish` is `true`),
+   `flows.protections` (when `protections` is `true`) and `flows.orchestrate`
+   (when the flow needs it). It
    sets a Git identity of `github-actions[bot]` if the checkout has none, then
-   runs `garuda config check`. If `actions/checkout` stored a token in
-   `.git/config`, it warns: check out with `persist-credentials: false`.
+   runs `garuda config check`. If `actions/checkout` stored a token in the
+   Git configuration, it warns: check out with `persist-credentials: false`.
 6. Runs `garuda flow run FLOW -f TASK_FILE --isolation worktree`, with
    `--check` if you gave one.
 7. Removes the stored credential as soon as the flow ends, whatever the result.
@@ -302,9 +331,11 @@ roles it reviews. See the
 **Read-only steps and `check`.** A flow run with `check` refuses a read-only
 step on Claude Code or Codex that has no Docker confinement, with
 `workspace.readonly_unenforced`; `readonly_without_docker: copy` does not
-apply under `--check`. The default setup works because `garuda init` writes
-guardrail copies of the packaged flows, without `write_policy: no-edits` on
-their plan and review steps. If your own file keeps `write_policy: no-edits`
+apply under `--check`. The default setup works because the planner and the
+reviewer are [guardrail roles](../workflows/roles.md#read-only-roles-run-in-docker)
+in a copy of the flow without `write_policy: no-edits`: Claude Code's `default`
+mode (written by `garuda init`) or Codex's `read-only` mode (written by the
+Action), where every change is asked for and denied. If your own file keeps `write_policy: no-edits`
 (or a `permissions: readonly` role) on a plan or review step, either drop it,
 which leaves the step read-only by a guardrail only, or set a
 [confinement image](../workflows/roles.md#read-only-roles-run-in-docker) for
@@ -348,6 +379,9 @@ people you trust decide what runs:
 - **Trigger on a label only.** Only people with triage or write access can add
   a label, so a maintainer decides which issue runs. Read the issue before you
   label it. Adding the label again starts a new run.
+- **Keep the label out of issue templates.** GitHub adds a template's `labels:`
+  to every issue opened from it, whoever opens it, so a template with this
+  label would let anyone start a run.
 - **Never trigger on comments.** Do not run the Action on `issue_comment`, or
   on `issues: opened` or `edited`, from anyone. Those let any GitHub user start
   a run with text they wrote.
@@ -368,7 +402,14 @@ people you trust decide what runs:
   spend limit. The Action removes it as soon as the flow ends.
 - **Keep the push token from the agents.** Check out with
   `persist-credentials: false`, as the example does, so `.git/config` holds no
-  token while the flow runs. The Action warns when it finds one.
+  token while the flow runs. The Action warns when it finds one. This is a
+  guardrail, not a wall: the agents run as the runner's own user, so a hijacked
+  agent could leave something behind (a Git hook, a changed program) that a
+  later step of the same job runs with a token. Protect your main branch, and
+  give the job no other secrets.
+- **The trajectory is as public as the repository.** Anyone who can read the
+  repository's Actions runs can download the artifact with the task, the
+  agents' output and the logs.
 - **Least privilege.** Grant the job only `contents: write`,
   `pull-requests: write` and, for the comment, `issues: write`. The pull request is a proposal: branch protection and
   your own review decide what merges.
@@ -406,23 +447,15 @@ The flow stopped (`state` is `stopped`): `stop-code` says why. Common ones:
 | `flow.step_failed` | An agent session failed. | Look at the failing step in the trajectory. |
 | `flow.review_not_independent` | The reviewer runs as the same harness and model as a role it reviews (with `config`). | Give the reviewer another model in your file. |
 | `workspace.readonly_unenforced` | A flow run with `check` reached a read-only step that has no Docker confinement (with `config`). | Drop `write_policy: no-edits` from that step, or set a confinement image: see [Use your own garuda.yaml](#use-your-own-garudayaml). |
+| `flow.source_folder_untrusted` | A flow run with `check` reads its configuration from a folder other users can write to, for example `~/.agent` on a self-hosted runner. | Run `chmod go-w` on the folder the message names. |
 | `flow.step_silent` | With `protections` on, the harness sent nothing for 30 minutes (120 while a tool ran). | Look at the step in the trajectory; split the issue into smaller tasks. |
 | `role.start_failed` | The harness could not start, for example because it found no credential. | Check that the secret exists, is not empty and is passed to the input for your `harness`. |
 | `flow.quota_wait` | A Claude Code step hit the account's usage limit. | Label the issue again after the reset. |
 
-The flow ended with `state` `error` and `stop-code`
-`flow.verification_reconciliation_required` at its first step: a flow run with
-`check` refuses configuration it reads from a folder that other users can
-write to, and that includes the harness catalogs inside the Garuda install.
-The Action installs Garuda under `~/.garuda-action/venv` for this reason
-(GitHub's shared tool cache is writable by everyone) and warns when that folder
-or one above it is group- or world-writable. On a self-hosted runner, make the
-runner's home folder and `~/.agent` writable by their owner only.
-
 When the Action fails before the flow starts (`state` is empty), the
 `::error` line in the log says why: a missing credential, `reviewer-model`
-equal to `model`, Codex without both models, a `config` file that is not
-there, or no Git checkout.
+equal to `model`, Codex without both models, a flow without a review while
+`publish` is `true`, a `config` file that is not there, or no Git checkout.
 
 The flow completed but there is no pull request: `garuda flow publish`
 refused, and the step failed with its code (except `publish.no_change`,

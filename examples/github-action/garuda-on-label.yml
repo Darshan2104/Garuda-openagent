@@ -4,9 +4,10 @@
 # ANTHROPIC_API_KEY repository secret.
 # Docs: https://darshan2104.github.io/Garuda-openagent/features/github-action/
 #
-# Only users with triage access or more can add a label, so only maintainers start a
-# run. Never trigger on issue_comment or anything else anyone can do: the issue text is
-# untrusted input that reaches a model.
+# Only users with triage access or more can add a label to an issue, so only maintainers
+# start a run. Do not put this label in an issue template: GitHub then adds it to issues
+# anyone opens. Never trigger on issue_comment or anything else anyone can do: the issue
+# text is untrusted input that reaches a model.
 name: Garuda on label
 
 on:
@@ -34,6 +35,13 @@ jobs:
           # Keep the push token out of .git/config, where the flow's agents could read it.
           # The Action gives it to git only while it publishes.
           persist-credentials: false
+
+      # Install what your check needs, as your CI does: the packages, not the project
+      # itself. The check runs in the flow's own worktree, not in this checkout.
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install pytest
 
       - name: Build the task from the issue
         id: task

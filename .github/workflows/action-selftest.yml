@@ -38,6 +38,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           path: garuda-src
+          persist-credentials: false
 
       - name: Make the fixture project the workspace repository
         run: |
@@ -65,6 +66,10 @@ jobs:
             "$RUNNER_TEMP/selftest-bin/garuda-selftest-acp"
           echo "$RUNNER_TEMP/selftest-bin" >> "$GITHUB_PATH"
 
+      - name: Note the job's own Python
+        id: before
+        run: echo "python=$(command -v python3)" >> "$GITHUB_OUTPUT"
+
       - name: Run the Action
         id: garuda
         uses: ./garuda-src/action
@@ -75,56 +80,10 @@ jobs:
           check: python3 -B -m unittest -q check_calc
           publish: "false"
 
-      - name: Show why the flow failed
-        # Garuda reports some failures without their cause ("protected flow evidence
-        # is unavailable"). On a failure, run the same flow again with those hidden
-        # errors printed, once in a fresh copy of the project and once in the
-        # workspace itself, and show the host facts that usually explain them.
-        if: failure()
-        run: |
-          set +e
-          echo "::group::Host"
-          id; umask; git --version; python3 --version
-          command -v bwrap || echo "no bwrap on PATH"
-          sysctl kernel.unprivileged_userns_clone kernel.apparmor_restrict_unprivileged_userns 2>&1
-          ls -l /proc/self/fd/
-          realpath "$HOME" "$GITHUB_WORKSPACE" "$RUNNER_TEMP"
-          df -T "$HOME" "$GITHUB_WORKSPACE" "$RUNNER_TEMP"
-          ls -ld "$HOME" "$HOME/.agent" "$HOME"/.agent/* "$GITHUB_WORKSPACE"
-          git config --list --show-origin | grep -v extraheader
-          echo "::endgroup::"
-          cat > "$RUNNER_TEMP/trace.py" <<'PY'
-          import sys, traceback
-          import garuda.core.acceptance_work as work
-          import garuda.runtime.strict_store as store
-
-          def show(cls):
-              original = cls.__init__
-              def init(self, *args, **kwargs):
-                  print("HIDDEN ERROR", type(self).__name__, args, file=sys.stderr)
-                  traceback.print_stack(limit=14, file=sys.stderr)
-                  original(self, *args, **kwargs)
-              cls.__init__ = init
-
-          show(store.StorageError)
-          show(work.AcceptanceWorkError)
-          from garuda.interfaces.main import main
-          sys.exit(main())
-          PY
-          task="Fix the off-by-one in total() in calc.py so the tests in check_calc.py pass."
-          copy="$RUNNER_TEMP/selftest-copy"
-          mkdir -p "$copy"
-          cp -R garuda-src/tests/fixtures/github_action/project/. "$copy"
-          git -C "$copy" init -q -b main
-          git -C "$copy" add -A
-          git -C "$copy" -c user.name=selftest -c user.email=selftest@example.invalid commit -qm "Fixture project"
-          for dir in "$copy" "$GITHUB_WORKSPACE"; do
-            echo "::group::The same flow in $dir"
-            (cd "$dir" && python3 "$RUNNER_TEMP/trace.py" flow run plan-build-review -t "$task" \
-              --isolation worktree "--check=python3 -B -m unittest -q check_calc")
-            echo "exit $?"
-            echo "::endgroup::"
-          done
+      - name: The check still finds the job's own Python
+        env:
+          BEFORE: ${{ steps.before.outputs.python }}
+        run: test "$(command -v python3)" = "$BEFORE"
 
       - name: Check the Action's outputs
         env:
