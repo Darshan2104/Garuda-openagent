@@ -320,6 +320,16 @@ Several agents on one task. Section: [Workflows](../workflows/index.md).
 
     [:octicons-arrow-right-24: Parallel editing](../workflows/defining-flows.md#parallel-editing)
 
+-   :material-account-network: **Dynamic workflows**
+
+    ---
+
+    List agents on any harness and model and give the task: a lead agent
+    splits it, hands out the parts, calls agents back and writes the summary.
+    Off unless you turn it on.
+
+    [:octicons-arrow-right-24: Orchestrate](../workflows/orchestrate.md)
+
 -   :material-hand-back-right: **Sign-off steps**
 
     ---
