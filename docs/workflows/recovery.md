@@ -180,6 +180,11 @@ sessions whose work was lost do not, so a resume has as much room as the stopped
 attempt had. All attempts of the step together may start 90 sessions, then it stops
 with `flow.orchestrate_sessions_spent`.
 
+With [`review`](defining-flows.md#review-or-check-an-orchestrate-step) on the step, a
+flow stopped at the review resumes with the reviewer only. One stopped inside a
+review round resumes that round, with the findings, and reuses only that round's
+work; the 90 sessions are per review round.
+
 An attempt that began writing its changes into your workspace is never run again
 (`flow.quarantined`), and neither is one whose `garuda` process was killed: inspect
 the workspace, then start a new flow. The step's copies of the workspace are

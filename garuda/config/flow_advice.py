@@ -152,6 +152,14 @@ def _edit_unchecked(steps, i, roles, checks_configured):
         if steps[n].get("review") or "check" in steps[n]:
             return []
     last = steps[-1].get("role")
+    if gy.is_orchestrate(step):
+        # No --check, checks: or write_policy here: the step refuses them (#1240).
+        if last in _own_roles(step):
+            last = None  # a step cannot review itself
+        return [("advice.edit_unchecked",
+                 "this step may edit and nothing after it reviews or checks the result.",
+                 f"add review: {{by: {last or '<a reviewer role>'}}} on the step (the role of the "
+                 "flow's last step, with outputs: [review]), or a later check step.")]
     reviewer = f"review: {{by: {last}}}" if last else "review: {by: <a reviewer role>}"
     return [("advice.edit_unchecked",
              "this step may edit and nothing after it reviews or checks the result "

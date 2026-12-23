@@ -65,7 +65,7 @@ def _step_uses(flow: dict | None, role: str) -> list[bool]:
             uses += [False] * members.count(role)
         elif "orchestrate" in step:
             # Its lead and agents run in their own copies, never confined (#1234).
-            from garuda.config.garuda_yaml import step_roles
+            from garuda.flows.orchestrate import step_roles
 
             uses += [False] * step_roles(step).count(role)
         else:

@@ -383,6 +383,9 @@ def _reviewed_roles(step: dict, reviewed_plan) -> list[tuple[str, Any]]:
     if "delegate" in step:
         lead_plan, worker_plan = reviewed_plan
         return [(step["delegate"]["lead"], lead_plan), (step["delegate"]["worker"], worker_plan)]
+    if "orchestrate" in step:
+        # The lead's role and every agent's (#1240): ``reviewed_plan`` is ``{role: plan}``.
+        return list(reviewed_plan.items())
     return [(step["role"], reviewed_plan)]
 
 
@@ -411,16 +414,18 @@ def _infra_continuation(on: bool, meta: dict) -> dict | None:
 
 
 def _edit_review_continuation(steps: list[dict], meta: dict) -> dict | None:
-    """The review checkpoint of an editing delegate step with ``review`` (#1136): a
-    plain resume continues its review loop where it stopped (its reviewer, or the
-    next review round), never by running the step again; ``None`` otherwise."""
-    from garuda.config.garuda_yaml import is_edit_delegate
+    """The review checkpoint of an editing delegate step (#1136) or an orchestrate step
+    (#1240) with ``review``: a plain resume continues its review loop where it stopped
+    (its reviewer, or the next review round), never by running the step again; ``None``
+    otherwise."""
+    from garuda.config.garuda_yaml import is_edit_delegate, is_orchestrate
 
     continuation = meta.get("flow_continuation")
     if not isinstance(continuation, dict):
         return None
     build = next((s for s in steps if s["id"] == continuation.get("build")), None)
-    if build is None or not build.get("review") or not is_edit_delegate(build):
+    if build is None or not build.get("review") \
+            or not (is_edit_delegate(build) or is_orchestrate(build)):
         return None
     return continuation
 
@@ -1389,6 +1394,11 @@ class FlowRunner:
 
             lead_plan, worker_plan, _ = delegate_edit.session_plans(self, step)
             reviewed_plan = (lead_plan, worker_plan)
+        elif "orchestrate" in step:
+            # Its lead and every agent (#1240): any of them may have made the change.
+            from garuda.flows import orchestrate
+
+            reviewed_plan = orchestrate.session_plans(self, step)
         else:
             reviewed_plan = self._role_plan(step["role"], step=step["id"],
                                             no_edits=self._no_edits(step, step["role"]))
@@ -2977,6 +2987,11 @@ class FlowRunner:
                     # Re-read on every run and resume; it writes no receipt (#1053).
                     await self._signoff_gate(step, done, lease, tried)
                     continue
+                if "orchestrate" in step and step.get("review"):
+                    # An orchestrate step with review rounds (#1240).
+                    await self._review_loop(step, steps[-1], done, lease, tried)
+                    completed_steps.add(steps[-1]["id"])
+                    continue
                 if "orchestrate" in step:
                     # A lead splits the task across named agents (#1234, #1236).
                     from garuda.flows import orchestrate
@@ -3598,9 +3613,10 @@ class FlowRunner:
         reviewer = reviewer_receipt.get("role_plan") or {}
         mine = (reviewer.get("runtime_id"), reviewer.get("model_id"))
         attempts = [r for r in done if r.get("step") == step["id"]]
-        if "delegate" in step:
-            # An editing delegate step (#1136): every session of every attempt (its
-            # lead turns and workers) is what ran for the reviewed step.
+        if "delegate" in step or "orchestrate" in step:
+            # An editing delegate step (#1136) or an orchestrate step (#1240): every session
+            # of every attempt (lead turns, workers or agents) is what ran for the
+            # reviewed step.
             # A reused lead turn lists all its sessions (its repair too).
             attempts = [{"attempt": a.get("attempt"), "role_plan": m.get("role_plan"),
                          "session_id": sid}
@@ -3757,7 +3773,9 @@ class FlowRunner:
                     "was consulted for the reviewed step")
                 raise FlowStopped("flow.review_not_independent", why, step=terminal["id"])
 
-        edit = "delegate" in step
+        # An orchestrate step (#1240) applies its work once per round, as an editing
+        # delegate step does, so the same rules hold for it.
+        edit = "delegate" in step or "orchestrate" in step
         if edit and pending == step["id"]:
             # An editing delegate step's round is never run twice (#1136): when this
             # round's attempt already has a done receipt (the flow stopped after it,
@@ -3792,11 +3810,13 @@ class FlowRunner:
                 tried[target["id"]] = tried.get(target["id"], 0) + 1
                 self._resume_note_pending = False  # a review round never gets the resume note
                 if edit and target is step:
+                    from garuda.flows import orchestrate
                     from garuda.flows.delegate_edit import run_edit
 
+                    run_round = orchestrate.run if "orchestrate" in step else run_edit
                     # A new round only on the recorded changes-requested review of the
                     # previous round's exact candidate (``history[-1]``), never otherwise.
-                    receipt = await run_edit(
+                    receipt = await run_round(
                         self, step, done, lease, attempt=tried[step["id"]],
                         prompt_extra=prompt_extra,
                         review_round={"round": pair + 1, "history": history,
@@ -4250,6 +4270,13 @@ class FlowRunner:
                     try:
                         if br.is_check(step):
                             receipt = await self._run_check_step(step, done, attempt=attempt)
+                        elif "orchestrate" in step:
+                            # On the main line only, so it runs to ``done`` once (#1240).
+                            from garuda.flows import orchestrate
+
+                            self._resume_note_pending = False
+                            receipt = await orchestrate.run(self, step, done, lease,
+                                                            attempt=attempt)
                         else:
                             receipt = await self._run_with_retries(
                                 step, done, lease, tried, extra=br.route_note(state, sid))

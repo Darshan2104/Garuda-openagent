@@ -1033,8 +1033,8 @@ engine gate asks (`FlowRunner._orchestrate_gate`, also first in
 `_parallel_edits_gate`, `_owned_delegate_gate` and `_confined_copies_gate`):
 checked, dashboard-started, owned, queued and quota-recovered runs refuse the step
 (`flow.orchestrate_unsupported`), and so does a run with the switch off
-(`flow.orchestrate_disabled`). Crash reconciliation, branching flows and quota
-auto-recovery refuse it too. The parser is `garuda_yaml._orchestrate_step`.
+(`flow.orchestrate_disabled`). Crash reconciliation and quota auto-recovery
+refuse it too, and so does a branching flow without a check step. The parser is `garuda_yaml._orchestrate_step`.
 
 The loop (#1236) is `orchestrate.run` and `_Orchestration`; it does not
 subclass `delegate._Delegate` but reuses its helpers (`validate_tasks` with an
@@ -1080,6 +1080,17 @@ not) and the total over all attempts (`flow.orchestrate_sessions_spent`).
 `recovered_fields` gives an interrupted attempt's receipt its rounds; `table_lines`
 is the `garuda flow show` table and `read_model._orchestrate_attempt` the
 `orchestrate` block of `flow show --json` and `flow export`.
+
+`orchestrate_review.py` (#1240) is the step's side of `review: {by}`. The engine's
+`_review_loop` runs `orchestrate.run` once per review round, under the rules of a
+reviewed edit delegate: `begin_session` records the workspace baseline before the
+intent (the receipt's `session_id`), the lead gets the findings
+(`findings_block`), and `earlier_combine` lets an attempt follow applied work only
+as the next round of exactly the reviewed attempt. Records are reused only within a
+review round, and each round has its own session total. `_reviewed_roles` and
+`review.reviewed_role` name the lead and every agent; `_independence` reads every
+member session. A check step flow runs the step from `_run_branching`;
+`branching._orchestrate_once` proves at load that no route leads back to it.
 
 `signoff.py` (#1053) owns sign-off steps: write-once request, decision and
 "note returned" records under `<flow>/flow/signoffs/`, each named by step and
