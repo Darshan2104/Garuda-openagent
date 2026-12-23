@@ -1879,8 +1879,9 @@ class FlowRunner:
 
         def acp(s) -> bool:
             # The roles whose sessions get the step's limits: a role step's role, a
-            # parallel group's members (_run_group) and a delegate step's lead, workers
-            # and citer (delegate.py); listed when any of them runs on ACP.
+            # parallel group's members (_run_group), a delegate step's lead, workers
+            # and citer (delegate.py) and an orchestrate step's lead and agents
+            # (orchestrate.py, #1236); listed when any of them runs on ACP.
             if any(k in s for k in ("check", "signoff")):
                 return False
             if "parallel" in s:
@@ -1888,6 +1889,10 @@ class FlowRunner:
             elif "delegate" in s:
                 roles = [r for r in ((s.get("delegate") or {}).get(k)
                                      for k in ("lead", "worker", "citer")) if r]
+            elif "orchestrate" in s:
+                from garuda.flows.orchestrate import step_roles
+
+                roles = step_roles(s)
             else:
                 roles = [s["role"]] if s.get("role") else []
             for role in roles:
@@ -2973,7 +2978,7 @@ class FlowRunner:
                     await self._signoff_gate(step, done, lease, tried)
                     continue
                 if "orchestrate" in step:
-                    # Its loop arrives in #1236: until then it stops before any session.
+                    # A lead splits the task across named agents (#1234, #1236).
                     from garuda.flows import orchestrate
 
                     attempt = tried.get(step["id"], 0) + 1

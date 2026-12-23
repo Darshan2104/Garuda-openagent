@@ -2763,6 +2763,11 @@ def run_flow(args) -> int:
         for line in consult_view.step_exposure_lines(store, receipt):  # inert grant (#927)
             print(f"[garuda] {receipt['step']} (attempt {receipt.get('attempt', '?')}){mark}: "
                   f"{line}")
+        if receipt.get("kind") == "orchestrate" and not mark:
+            from garuda.flows.orchestrate import summary_lines
+
+            for line in summary_lines(store, result.flow_session, receipt):
+                print(line)  # the lead's final answer (#1236)
     review = outcome.review
     if review:
         print(f"[garuda] {review['status']} after {review['rounds']} round(s) "

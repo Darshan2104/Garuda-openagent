@@ -1034,9 +1034,38 @@ engine gate asks (`FlowRunner._orchestrate_gate`, also first in
 checked, dashboard-started, owned, queued and quota-recovered runs refuse the step
 (`flow.orchestrate_unsupported`), and so does a run with the switch off
 (`flow.orchestrate_disabled`). Crash reconciliation, branching flows and quota
-auto-recovery refuse it too. The parser is `garuda_yaml._orchestrate_step`. Until
-the loop lands (#1236), `run` stops the flow at the step with
-`flow.orchestrate_unavailable` before any session or intent.
+auto-recovery refuse it too. The parser is `garuda_yaml._orchestrate_step`.
+
+The loop (#1236) is `orchestrate.run` and `_Orchestration`; it does not
+subclass `delegate._Delegate` but reuses its helpers (`validate_tasks` with an
+orchestrate `TaskSchema`, the notes repair turn, the progress file and
+`attempt_proof` quarantine) and `combine`'s copies. `capture_base0` takes Base_0
+of the Git workspace and makes the rolling integration copy I. Each lead turn
+(`lead_turn`, labels `lead-N` and `lead-N-retry`, one fresh retry with a
+`[garuda]` note) runs in a throwaway copy of I with the lead role's permissions
+and `prompting.assemble_orchestrator` (agents table, the condensed rules, plan,
+task ledger, the latest round's notes in full, older notes cut, the round's
+diff; about 40,000 characters, older notes dropped first, then the diff).
+`parse_lead` checks the `tasks` (ids `r<round>-<id>`, a known agent, disjoint
+edit `paths`, `inputs` naming earlier done tasks, the round's `task_room` under
+the run-time session cap) or `summary` block. `run_round` runs the round's tasks
+at once, at most `min(max_parallel, harnesses.<id>.max_parallel)` per runtime,
+each in its own copy of I with its agent's role, `approvals.allow` and, with
+`web: true`, the `fetch` tool kind (`prompting.assemble_agent`); `run_task`
+verifies the base, captures the change and fails a task that changed a file
+outside its `paths` or gave no notes after the repair turn. Accepted patches are
+proved and applied to I (`_integrate`) and kept under
+`<flow>/orchestrate/<step>-<attempt>/round-N/`. On the summary, `finish`
+captures I against Base_0, checks it against the union of accepted paths and
+applies it to the workspace (refused as `combine.stale_base` if the workspace
+moved). When the last, summary-only turn gives no usable reply after its retry
+and some work was accepted, `_garuda_summary` stores Garuda's own summary (the
+task table) and the receipt's `warning` (`flow.orchestrate_lead_no_summary`), and
+the work is applied as usual. Two rounds in a row where every task failed stop as
+`flow.orchestrate_stalled`; a Claude usage limit pauses the step
+(`flow.quota_wait`), another runtime's limit fails that task. `cleanup` removes
+every copy on every exit path. `summary_lines` prints the summary in
+`garuda flow run`.
 
 `signoff.py` (#1053) owns sign-off steps: write-once request, decision and
 "note returned" records under `<flow>/flow/signoffs/`, each named by step and

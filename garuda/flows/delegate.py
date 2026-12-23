@@ -261,7 +261,8 @@ def session_plans(runner, step: dict):
 class TaskSchema:
     """The keys of one task in a ``tasks`` block and how :func:`validate_tasks` reads them.
 
-    ``fields`` lists every key in order, ``id`` first and ``objective`` second. A
+    ``fields`` lists every key in order, ``id`` first and ``objective`` second (the
+    second key's name is ``objective`` unless the schema says otherwise). A
     key in ``readers`` is read by its function, which takes the parsed JSON value
     and returns ``(value, None)`` or ``(None, why)`` (``why`` follows "task N", e.g.
     "has an invalid paths entry"); it must not raise, and an exception counts as an
@@ -277,6 +278,9 @@ class TaskSchema:
         field(default_factory=lambda: MappingProxyType({}))
     check_list: Callable[[list[dict]], str | None] | None = None
     chars_per_task: int = TASK_BLOCK_CHARS_PER_TASK
+    #: The key of the long text field (at most :data:`OBJECTIVE_MAX` characters): the
+    #: second of ``fields``. An orchestrate step's tasks name it ``task`` (#1234).
+    objective: str = "objective"
 
 
 #: The research mode's tasks: five strings (:data:`garuda.flows.prompting.TASK_FIELDS`).
@@ -330,8 +334,10 @@ def validate_tasks(text: str, max_workers: int,
         if item["id"] in seen:
             return None, f"task {number} repeats the id of an earlier task"
         seen.add(item["id"])
-        if len(item["objective"]) > OBJECTIVE_MAX:
-            return None, f"task {number} has an objective longer than {OBJECTIVE_MAX} characters"
+        if len(item[schema.objective]) > OBJECTIVE_MAX:
+            what = ("an objective" if schema.objective == "objective"
+                    else f"a {schema.objective}")
+            return None, f"task {number} has {what} longer than {OBJECTIVE_MAX} characters"
         for key in texts[2:]:
             if len(item[key]) > FIELD_MAX:
                 return None, f"task {number} has a {key} longer than {FIELD_MAX} characters"
