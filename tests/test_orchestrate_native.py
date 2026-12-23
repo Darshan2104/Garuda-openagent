@@ -602,6 +602,13 @@ app.run()
 '''
 
 
+@pytest.fixture(autouse=True)
+def _slow_start(monkeypatch):
+    """These tests start a real server; its import can outlast the 10 s handshake limit
+    on a loaded machine, and none of them is about that limit."""
+    monkeypatch.setattr("garuda.mcp.client.MCP_HANDSHAKE_TIMEOUT", 50.0)
+
+
 def _mcp(repo, *, required=True, trusted=True, script=SERVER):
     (repo / "tools").mkdir(exist_ok=True)
     (repo / "tools/server.py").write_text(script)
@@ -622,7 +629,8 @@ async def test_a_granted_server_runs_in_the_copy_without_a_new_grant(repo, model
     _mcp(repo)
     store = trust.trust_store_path().read_bytes()
     row, _prompt, result, found = await _one_task(repo, models, [SAVE, _done("Saved the file.")])
-    assert row["status"] == "done" and row["changed"] == ["src/api/saved.txt"], row
+    assert (row["reason"], row["changed"]) == (None, ["src/api/saved.txt"])
+    assert row["status"] == "done"
     told = next(m.content for m in found.of("r1-api")[0]["messages"] if m.role.value == "tool")
     assert str(_flow(result) / "copies") in told or "/copies/" in told  # its working folder
     assert (repo / "src/api/saved.txt").read_text() == "kept"  # by the final apply
