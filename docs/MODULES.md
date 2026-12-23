@@ -1032,7 +1032,8 @@ at load, `plan_problem` and `session_plans` before launch,
 engine gate asks (`FlowRunner._orchestrate_gate`, also first in
 `_parallel_edits_gate`, `_owned_delegate_gate` and `_confined_copies_gate`):
 queued, quota-recovered and other owned runs, and owned runs with
-`approvals.confined_copies` or a native-loop or read-only member (`owned_member`), refuse the step
+`approvals.confined_copies` or a member that is read-only on an external harness
+(`owned_member`), refuse the step
 (`flow.orchestrate_unsupported`), and so does a run with the switch off
 (`flow.orchestrate_disabled`). A branching flow without a check step and quota
 auto-recovery refuse it too. The parser is `garuda_yaml._orchestrate_step`.
@@ -1092,7 +1093,12 @@ directories before a copy is captured (`drop_caches`). `StepLaunch.copy_of` name
 flow workspace a session's copy was made from. Only `_Orchestration.session` sets it.
 `agents/setup.py` uses it to keep the project's own agent definitions project content
 in the copy, and `mcp/trust.py` to check a server in the copy against the workspace's
-grant; nothing is ever granted for a copy.
+grant; nothing is ever granted for a copy. In an owned run (#1247) the session runs in its
+worker (`role_worker._native_in_copy`): the request carries `copy_of` and the lead's tools as
+plain values (`LeadReply.record`, with the turn's `orchestrate.ReplyRules`), the worker
+rebuilds them and holds the same deadline, and its result's `native` record says how the
+session ended and whether its text is an accepted or refused submission. The parent parses
+the reply again with the same `ReplyRules`.
 
 `orchestrate_review.py` (#1240) is the step's side of `review: {by}`. The engine's
 `_review_loop` runs `orchestrate.run` once per review round, under the rules of a

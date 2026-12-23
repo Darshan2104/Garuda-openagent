@@ -20,8 +20,8 @@
 - the refusals of every run that cannot hold the step yet
   (``flow.orchestrate_unsupported``): owned runs other than checked CLI flows and
   dashboard flows, queued background runs, quota recovery continuations, and owned
-  runs with ``approvals.confined_copies`` on or a native-loop or read-only lead or
-  agent (:func:`owned_member`).
+  runs with ``approvals.confined_copies`` on or a lead or agent that is read-only on
+  an external harness (:func:`owned_member`).
 
 **Owned runs (#1242).** In a checked flow (``--check``) or a dashboard flow every
 session is an owned worker whose closure is proved before its reply or copy is read:
@@ -168,6 +168,7 @@ import re
 import secrets
 import time
 import unicodedata
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -396,16 +397,14 @@ CONFINED_MESSAGE = ("step {step} is an orchestrate step, whose agents cannot be 
 
 OWNED_MEMBER_MESSAGE = ("step {step} is an orchestrate step whose {part} role {role} {why}; "
                         "{fix}, or {how}")
-#: An owned worker's launch request cannot carry what a native session of this step needs
-#: (its copy's grants and the lead's reply tools), so an owned run refuses it (#1238, #1242).
-_NATIVE_OWNED = ("runs on the native loop, which checked (--check) and dashboard runs cannot hold "
-                 "yet", "give the role an external harness")
-#: Nor a read-only one (#1239): the tier without Docker is never allowed in an owned run, and
-#: the closure this step proves for each session does not require a Docker session's
-#: containers to be gone, as a read-only step's does. Never run as an ordinary session.
-_READ_ONLY_OWNED = ("is read-only, which checked (--check) and dashboard runs cannot hold yet",
+#: A read-only external harness role (#1239): the tier without Docker is never allowed in an
+#: owned run, and the closure this step proves for each session does not require a Docker
+#: session's containers to be gone, as a read-only step's does. Never run as an ordinary
+#: session. A native one runs: its writes are denied by Garuda's own rules (#1247).
+_READ_ONLY_OWNED = ("is read-only on an external harness, which checked (--check) and dashboard "
+                    "runs cannot hold yet",
                     "give the role permissions that may edit its own copy (a task that changes "
-                    "nothing has paths: [])")
+                    "nothing has paths: []) or harness: native")
 
 
 def owned_member_problem(plan, spec: dict) -> tuple[str, str] | None:
@@ -414,7 +413,7 @@ def owned_member_problem(plan, spec: dict) -> tuple[str, str] | None:
     from garuda.runtime.registry import BUILTIN_NATIVE_ID
 
     if native.is_native(plan) or (plan is None and spec.get("harness") == BUILTIN_NATIVE_ID):
-        return _NATIVE_OWNED
+        return None
     if (read_only(plan) or spec.get("write_policy") == "no-edits"
             or (plan is None and spec.get("permissions") == "readonly")):
         return _READ_ONLY_OWNED
@@ -524,6 +523,108 @@ def task_schema(agents) -> Any:
         chars_per_task=2 * (32 + delegate.OBJECTIVE_MAX + 2 * 64
                             + combine.MAX_TASK_PATHS * (combine.PATH_MAX + 4)
                             + MAX_INPUTS * 40 + 200))
+
+
+@dataclass(frozen=True)
+class ReplyRules:
+    """What one lead turn's reply may say, as plain values, so an owned native lead's
+    worker checks a submitted reply with the parent's own rules (#1247). The parent parses
+    the reply again: what a worker says it accepted decides nothing."""
+
+    turn: int
+    last: bool
+    #: How many tasks the round may have.
+    room: int
+    agents: tuple[str, ...]
+    #: The agents that can change no file (#1239).
+    read_only: tuple[str, ...]
+    #: ``{id: status}`` of every task so far.
+    earlier: dict
+
+    def record(self) -> dict:
+        return {"turn": self.turn, "last": self.last, "room": self.room,
+                "agents": list(self.agents), "read_only": list(self.read_only),
+                "earlier": dict(self.earlier)}
+
+    @classmethod
+    def from_record(cls, value: dict) -> "ReplyRules":
+        return cls(**{**value, "agents": tuple(value["agents"]),
+                      "read_only": tuple(value["read_only"])})
+
+    def check_read_only(self, tasks: list[dict]) -> str | None:
+        """No task gives a read-only agent ``paths`` to change (#1239)."""
+        for number, task in enumerate(tasks, 1):
+            if task["paths"] and task["agent"] in self.read_only:
+                return (f"task {number} gives paths to the agent {_show(task['agent'])}, which is "
+                        "read-only and can change no file: its paths must be [] (give work that "
+                        "changes files to an agent that is not read-only)")
+        return None
+
+    @staticmethod
+    def check_inputs(tasks: list[dict], earlier: dict) -> str | None:
+        """Every task's ``inputs`` name tasks of earlier rounds that finished (``done``)."""
+        for number, task in enumerate(tasks, 1):
+            for ref in task["inputs"]:
+                if ref not in earlier:
+                    return (f"task {number} names the input {_show(ref)}, which is no earlier "
+                            "task of this step (inputs name earlier tasks as the task list shows "
+                            "them; tasks of the same round run at the same time)")
+                if earlier[ref] != "done":
+                    return (f"task {number} names the input {_show(ref)}, which did not finish "
+                            f"({earlier[ref]}); only a done task's notes can be passed on")
+        return None
+
+    def parse(self, reply: str, *, plain: bool = False,
+              ) -> tuple[dict | None, tuple[str, str] | None]:
+        """:meth:`_Orchestration.parse_lead`, for this turn."""
+        from garuda.config.garuda_yaml import ARTIFACTS
+        from garuda.context.redact import redact_text
+        from garuda.flows import artifacts as art
+        from garuda.flows.delegate import OUTPUT_STOP, TASKS_STOP, _encodable, validate_tasks
+
+        last, room, turn = self.last, self.room, self.turn
+        try:
+            found = art.extract(reply, types=ARTIFACTS + ("tasks",))
+        except art.ArtifactError as exc:
+            return None, (exc.code, "its artifact blocks are malformed (a stray or unclosed "
+                          "<garuda-artifact> tag)")
+        if plain and not found and reply.strip():
+            found["summary"] = reply.strip()
+        tasks, summary = found.get("tasks"), found.get("summary")
+        expected = OUTPUT_STOP if last else TASKS_STOP
+        for kind in ("plan", "tasks", "summary"):
+            if found.get(kind) is not None and not _encodable(found[kind]):
+                return None, (TASKS_STOP if kind == "tasks" else expected,
+                              f"its {kind} block has text that is not valid Unicode "
+                              "(a lone surrogate)")
+        if tasks is not None and summary is not None:
+            return None, (expected, "it has both a tasks block and a summary block; give "
+                          "exactly one")
+        if tasks is None and summary is None:
+            return None, (OUTPUT_STOP, "it has neither a tasks block nor a summary block")
+        if tasks is not None and (last or room < 1):
+            return None, (OUTPUT_STOP, "this is the last turn: give a summary block, not a "
+                          "tasks block; no more agents can run" if last else
+                          "no session is left for another round: give a summary block, not a "
+                          "tasks block")
+        decision: dict[str, Any] = {"plan": found.get("plan")}
+        if tasks is not None:
+            valid, why = validate_tasks(tasks, room, task_schema(self.agents))
+            if why is None:
+                why = self.check_inputs(valid, self.earlier) or self.check_read_only(valid)
+            if why:
+                return None, (TASKS_STOP, why)
+            for task in valid:
+                task["id"] = f"r{turn}-{task['id']}"
+            decision.update(decision="tasks", tasks=valid)
+        else:
+            size = len(summary) if len(summary) > 4 * art.MAX_ARTIFACT_CHARS \
+                else len(redact_text(summary)[0])
+            if size > art.MAX_ARTIFACT_CHARS:
+                return None, ("flow.artifact_too_large", f"its summary block is {size} "
+                              f"characters (at most {art.MAX_ARTIFACT_CHARS})")
+            decision.update(decision="summary", summary=summary)
+        return decision, None
 
 
 def _cover(prefixes) -> list[str]:
@@ -1069,7 +1170,9 @@ class _Orchestration(OwnedSessions):
         if native.is_native(plan):
             extra["copy_of"] = str(self.runner.workspace)
             if reply is not None:
-                extra.update(extra_tools=reply.tools, reply_ends_turn=reply.forced)
+                # An owned worker gets the tools' values and rebuilds them (#1247).
+                extra.update({"lead_reply": reply.record()} if self.owned
+                             else {"extra_tools": reply.tools}, reply_ends_turn=reply.forced)
         if self.separated(plan):
             extra["separated"] = True
         launch = StepLaunch(
@@ -1182,29 +1285,18 @@ class _Orchestration(OwnedSessions):
             native=native.is_native(self.lead_plan), read_only=read_only(self.lead_plan)) \
             + orchestrate_review.findings_block(self.findings, sizes)
 
-    def check_read_only(self, tasks: list[dict]) -> str | None:
-        """No task gives a read-only agent ``paths`` to change (#1239)."""
-        for number, task in enumerate(tasks, 1):
-            if task["paths"] and read_only(self.plans[self.agents[task["agent"]]["role"]]):
-                return (f"task {number} gives paths to the agent {_show(task['agent'])}, which is "
-                        "read-only and can change no file: its paths must be [] (give work that "
-                        "changes files to an agent that is not read-only)")
-        return None
+    def reply_rules(self, turn: int) -> "ReplyRules":
+        """What lead turn ``turn`` may reply now."""
+        return ReplyRules(
+            turn=turn, last=turn >= self.max_turns, room=self.task_room(turn),
+            agents=tuple(self.agents),
+            read_only=tuple(name for name, agent in self.agents.items()
+                            if read_only(self.plans[agent["role"]])),
+            earlier={row["id"]: row["status"] for row in self.ledger})
 
     def check_inputs(self, tasks: list[dict]) -> str | None:
         """Every task's ``inputs`` name tasks of earlier rounds that finished (``done``)."""
-        known = {row["id"]: row for row in self.ledger}
-        for number, task in enumerate(tasks, 1):
-            for ref in task["inputs"]:
-                row = known.get(ref)
-                if row is None:
-                    return (f"task {number} names the input {_show(ref)}, which is no earlier "
-                            "task of this step (inputs name earlier tasks as the task list shows "
-                            "them; tasks of the same round run at the same time)")
-                if row["status"] != "done":
-                    return (f"task {number} names the input {_show(ref)}, which did not finish "
-                            f"({row['status']}); only a done task's notes can be passed on")
-        return None
+        return ReplyRules.check_inputs(tasks, {row["id"]: row["status"] for row in self.ledger})
 
     def lead_reply(self, turn: int):
         """A native lead session's reply tools for ``turn``; None for an ACP lead."""
@@ -1217,61 +1309,14 @@ class _Orchestration(OwnedSessions):
 
         room = self.task_room(turn)
         return native.LeadReply(check, agents=self.agents, max_tasks=room,
-                                max_inputs=MAX_INPUTS, forced=room < 1)
+                                max_inputs=MAX_INPUTS, forced=room < 1,
+                                rules=lambda: self.reply_rules(turn))
 
     def parse_lead(self, reply: str, turn: int, *, plain: bool = False,
                    ) -> tuple[dict | None, tuple[str, str] | None]:
         """The lead's decision, or ``(code, problem)`` in Garuda's words. ``plain``: a
         reply without any block is the summary (a native lead's last turn)."""
-        from garuda.config.garuda_yaml import ARTIFACTS
-        from garuda.context.redact import redact_text
-        from garuda.flows import artifacts as art
-        from garuda.flows.delegate import OUTPUT_STOP, TASKS_STOP, _encodable, validate_tasks
-
-        last = turn >= self.max_turns
-        try:
-            found = art.extract(reply, types=ARTIFACTS + ("tasks",))
-        except art.ArtifactError as exc:
-            return None, (exc.code, "its artifact blocks are malformed (a stray or unclosed "
-                          "<garuda-artifact> tag)")
-        if plain and not found and reply.strip():
-            found["summary"] = reply.strip()
-        tasks, summary = found.get("tasks"), found.get("summary")
-        expected = OUTPUT_STOP if last else TASKS_STOP
-        for kind in ("plan", "tasks", "summary"):
-            if found.get(kind) is not None and not _encodable(found[kind]):
-                return None, (TASKS_STOP if kind == "tasks" else expected,
-                              f"its {kind} block has text that is not valid Unicode "
-                              "(a lone surrogate)")
-        if tasks is not None and summary is not None:
-            return None, (expected, "it has both a tasks block and a summary block; give "
-                          "exactly one")
-        if tasks is None and summary is None:
-            return None, (OUTPUT_STOP, "it has neither a tasks block nor a summary block")
-        room = self.task_room(turn)
-        if tasks is not None and (last or room < 1):
-            return None, (OUTPUT_STOP, "this is the last turn: give a summary block, not a "
-                          "tasks block; no more agents can run" if last else
-                          "no session is left for another round: give a summary block, not a "
-                          "tasks block")
-        decision: dict[str, Any] = {"plan": found.get("plan")}
-        if tasks is not None:
-            valid, why = validate_tasks(tasks, room, task_schema(self.agents))
-            if why is None:
-                why = self.check_inputs(valid) or self.check_read_only(valid)
-            if why:
-                return None, (TASKS_STOP, why)
-            for task in valid:
-                task["id"] = f"r{turn}-{task['id']}"
-            decision.update(decision="tasks", tasks=valid)
-        else:
-            size = len(summary) if len(summary) > 4 * art.MAX_ARTIFACT_CHARS \
-                else len(redact_text(summary)[0])
-            if size > art.MAX_ARTIFACT_CHARS:
-                return None, ("flow.artifact_too_large", f"its summary block is {size} "
-                              f"characters (at most {art.MAX_ARTIFACT_CHARS})")
-            decision.update(decision="summary", summary=summary)
-        return decision, None
+        return self.reply_rules(turn).parse(reply, plain=plain)
 
     async def lead_turn(self, turn: int, base):
         """Run lead turn ``turn`` in throwaway copies of ``base``: its record, or a stop."""

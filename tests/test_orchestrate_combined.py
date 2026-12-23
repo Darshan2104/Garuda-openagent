@@ -304,20 +304,32 @@ def _owned_runner(repo, config, fields):
 @pytest.mark.parametrize("fields", OWNED_KINDS, ids=["checked", "dashboard"])
 @pytest.mark.parametrize("roles,part", [(_roles(coder=ACP), "lead role boss"),
                                         (_roles(lead=ACP), "agent coder role coder")])
-async def test_an_owned_run_refuses_a_native_member_before_anything(repo, fields, roles, part):
-    runner = _owned_runner(repo, _native_config(roles=roles), fields)
+async def test_an_owned_run_admits_a_native_member_and_not_a_read_only_external_one(
+        repo, fields, roles, part):
+    """A native member is held (#1247); the same step with its other member read-only on an
+    external harness is refused before anything."""
+    config = _native_config(roles=roles)
+    assert orchestrate.run_refusal(_owned_runner(repo, config, fields)) is None
+    name = part.split()[-1]
+    config["roles"] = {**config["roles"], name: {**ACP, "permissions": "readonly"}}
+    runner = _owned_runner(repo, config, fields)
     with pytest.raises(FlowStopped) as stopped:
         await runner.run()
     assert stopped.value.code == orchestrate.UNSUPPORTED_STOP and stopped.value.step == STEP
-    assert part in str(stopped.value) and "native loop" in str(stopped.value)
+    assert part in str(stopped.value) and "read-only on an external harness" in str(stopped.value)
     assert "garuda flow run solve" in str(stopped.value)
     assert not SessionStore().session_dir(runner.flow_session).exists()
 
 
-def test_a_role_that_only_resolves_to_the_native_loop_is_refused_by_its_plan(repo, monkeypatch):
+def test_a_role_that_only_resolves_to_a_read_only_harness_is_refused_by_its_plan(
+        repo, monkeypatch):
     runner = _owned_runner(repo, _native_config(roles=_roles(ACP, ACP)), OWNED_KINDS[0])
     assert orchestrate.run_refusal(runner) is None
-    plan = SimpleNamespace(kind="native", write_policy="edits", permissions="smart")
+    plan = SimpleNamespace(kind="native", write_policy="no-edits", permissions="readonly")
+    runner.prepared_roles = {"boss": plan}
+    assert orchestrate.run_refusal(runner) is None  # a native role is held (#1247)
+    runner.prepared_roles = None
+    plan = SimpleNamespace(kind="acp", write_policy="edits", permissions="readonly")
     monkeypatch.setattr(runner, "_role_plan", lambda *a, **k: plan)
     with pytest.raises(FlowStopped) as stopped:
         orchestrate.session_plans(runner, runner.steps[0])
@@ -340,12 +352,9 @@ def _authority(config, *, role_plans=None, max_permission="yolo"):
 
 
 @pytest.mark.parametrize("roles", [_roles(coder=ACP), _roles(lead=ACP)])
-def test_the_dashboard_preview_refuses_a_native_member(roles):
+def test_the_dashboard_preview_admits_a_native_member(roles):
     authority = _authority(_native_config(roles=roles))
-    row, = authority["diagnostics"]
-    assert authority["can_start"] is False and row["code"] == orchestrate.UNSUPPORTED_STOP
-    assert "native loop" in row["message"] and "external harness" in row["fix"]
-    assert "orchestrate" not in authority["envelope"]["flow"]
+    assert orchestrate.UNSUPPORTED_STOP not in [r["code"] for r in authority["diagnostics"]]
 
 
 # --- a check step in owned runs -----------------------------------------------------------------

@@ -44,6 +44,8 @@ DEADLINE_SEC = 3600.0
 STOP_GRACE_SEC = 120.0
 #: The refusal code of a native session its configuration kept from starting.
 START_REFUSED = "flow.orchestrate_session_refused"
+#: The same refusal as an owned worker reports it (a worker never reports a flow's code).
+WORKER_REFUSED = "config.invalid"
 #: How a lead's session may end without ``task_complete`` and still be read as a reply
 #: (its one fresh retry applies); any other failure stops the step as an ACP lead's does.
 SOFT_ENDS = frozenset({"max_turns", "no_tool_calls", "repeated_failure"})
@@ -72,8 +74,15 @@ async def start(launcher, launch):
 
     window = asyncio.timeout(launch.limits.deadline_sec + STOP_GRACE_SEC)
     try:
-        async with window:
+        if getattr(launch, "require_owned", False):
+            # Its worker holds the same window (#1247): cancelled from here, a session that
+            # is only late would read as an interrupted flow.
             outcome = await launcher(launch)
+            if outcome.refusal is not None and outcome.refusal["code"] == WORKER_REFUSED:
+                outcome.refusal = {**outcome.refusal, "code": START_REFUSED}
+        else:
+            async with window:
+                outcome = await launcher(launch)
         if not outcome.success and outcome.native_end and not outcome.error:
             said = " ".join(redact_text(outcome.output)[0].split())[:300]
             outcome.error = f"{outcome.native_end}: {said}" if said else outcome.native_end
@@ -86,8 +95,14 @@ async def start(launcher, launch):
     except ConfigError as exc:
         why = " ".join(redact_text(str(exc))[0].split())[:600]
         return StepResult("", False, "", error=why,
-                          refusal={"code": START_REFUSED,
-                                   "message": f"the native session could not start: {why}"})
+                          refusal={"code": START_REFUSED, "message": refused_message(exc)})
+
+
+def refused_message(exc: BaseException) -> str:
+    from garuda.context.redact import redact_text
+
+    why = " ".join(redact_text(str(exc))[0].split())[:600]
+    return f"the native session could not start: {why}"
 
 
 # --- the lead's reply ----------------------------------------------------------------------
@@ -182,16 +197,45 @@ class LeadReply:
     last accepted submission counts; without one, the last refused one goes to the
     step's fresh retry. ``forced`` is a turn that can only end in a summary: only
     ``submit_summary`` is offered and a plain reply is the summary.
+
+    In an owned run (#1247) the tools live in the session's worker: the launch carries
+    :meth:`record`, the worker rebuilds them (:meth:`from_record`) and its result says
+    whether its text is an accepted or a refused submission (:attr:`state`).
     """
 
     def __init__(self, check: Callable[[str], str | None], *, agents, max_tasks: int,
-                 max_inputs: int, forced: bool):
+                 max_inputs: int, forced: bool, rules: Callable[[], Any] | None = None):
         self._check = check
+        self._rules = rules
+        self._offer = {"agents": list(agents), "max_tasks": max_tasks,
+                       "max_inputs": max_inputs, "forced": forced}
         self.forced = forced
         self.accepted: str | None = None
         self.refused: str | None = None
         self.tools: tuple = (SubmitSummaryTool(self),) if forced else (
             SubmitTasksTool(self, agents, max_tasks, max_inputs), SubmitSummaryTool(self))
+
+    def record(self) -> dict:
+        """The tools as plain values, with the rules a submission is checked by now."""
+        return {**self._offer, "rules": self._rules().record()}
+
+    @classmethod
+    def from_record(cls, value: dict) -> "LeadReply":
+        from garuda.flows.orchestrate import ReplyRules
+
+        rules = ReplyRules.from_record(value["rules"])
+
+        def check(reply: str) -> str | None:
+            problem = rules.parse(reply)[1]
+            return problem[1] if problem is not None else None
+
+        return cls(check, **{key: value[key] for key in (
+            "agents", "max_tasks", "max_inputs", "forced")})
+
+    @property
+    def state(self) -> str | None:
+        return ("accepted" if self.accepted is not None else
+                "refused" if self.refused is not None else None)
 
     def submit(self, reply: str) -> str | None:
         problem = self._check(reply)
@@ -204,6 +248,10 @@ class LeadReply:
     def settle(self, outcome) -> tuple[Any, bool]:
         """``(outcome, plain)``: the session's result with the submitted reply as its
         output, and whether a plain reply may be read as the summary."""
+        if outcome.reply == "accepted":  # an owned worker's (#1247); parsed again as any reply
+            self.accepted = outcome.output
+        elif outcome.reply == "refused":
+            self.refused = outcome.output
         if self.accepted is not None:
             # Decided: how the session wound down afterwards changes nothing.
             return replace(outcome, success=True, output=self.accepted, error="",
