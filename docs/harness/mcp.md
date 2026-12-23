@@ -138,6 +138,20 @@ the grant then covers the configuration only, not what gets downloaded or
 imported. Until trusted, runs skip the server with
 `agent.untrusted_project_code`.
 
+### Servers in an orchestrate step
+
+A native-loop role of an [`orchestrate` step](../reference/configuration.md#native-loop-roles-in-an-orchestrate-step)
+works in a throwaway copy of your workspace, and its project servers start with that
+copy as their working folder. Garuda uses the trust you gave the server in the
+workspace; it writes no trust for the copy. The trust holds only while the copy has
+exactly what you trusted: if a task changes the entry or a launch file, that server
+does not start in that copy, or in any later copy that has the change. It also does not start when a launch file is
+missing from the copy because Git ignores it, or when the entry points into your workspace by
+an absolute path; use relative paths and commit the launch files.
+
+For a server shown as **code not pinned** the trust covers the configuration only, so
+code it downloads or imports may be code an earlier task of the step changed.
+
 ### Startup and failures
 
 - Servers start together behind one 60-second barrier. A `required` server

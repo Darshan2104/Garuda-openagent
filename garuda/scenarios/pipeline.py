@@ -155,13 +155,20 @@ def _check_display(check: dict) -> dict:
             **({"timeout_min": check["timeout_min"]} if "timeout_min" in check else {})}
 
 
+def _orchestrate_roles(step: dict) -> list[str]:
+    """The lead's role, then each agent role; its reviewer (#1240) is a step of its own."""
+    from garuda.flows.orchestrate import step_roles
+
+    return step_roles(step)
+
+
 def _step(flow, step, roles, role_plans, fallback_plans, context, unknown, path) -> dict:
     delegate = step.get("delegate")
     parts = (("lead", "worker") + (("citer",) if delegate.get("citer") else ())
              if delegate else ())
     orchestrate = step.get("orchestrate") if isinstance(step.get("orchestrate"), dict) else None
     members = ([delegate[part] for part in parts] if delegate
-               else gy.step_roles(step) if orchestrate
+               else _orchestrate_roles(step) if orchestrate
                else [] if "signoff" in step or "check" in step
                else list(step.get("parallel") or [step.get("role")]))
     rows = [_member(step, role, roles, role_plans, fallback_plans, context, unknown,

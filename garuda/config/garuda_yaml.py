@@ -509,7 +509,8 @@ def _step(value, path) -> dict:
 
 
 def _review(value, path: str) -> dict:
-    """A step's ``review`` mapping (a role step's, or an editing delegate step's)."""
+    """A step's ``review`` mapping (a role step's, an editing delegate step's or an
+    orchestrate step's)."""
     review = _mapping(value, path,
                       ("by", "max_rounds", "independent", "gate", "verify_reported_model"))
     out = {"by": _name(review.get("by"), f"{path}.by")}
@@ -633,12 +634,9 @@ def is_edit_delegate(step: dict) -> bool:
     return isinstance(step.get("delegate"), dict) and step["delegate"].get("mode") == "edit"
 
 
-#: Step keys an ``orchestrate`` step refuses, with why (review and check steps
-#: after it arrive in #1240).
+#: Step keys an ``orchestrate`` step refuses, with why.
 _ORCHESTRATE_REFUSED = {
     "write_policy": "its lead and agents run with their own roles' permissions",
-    "review": "an independent review of an orchestrate step is not supported yet; put a "
-              "reviewer role step after it",
     "retries": "a failed orchestrate step is never retried automatically yet",
     "long_run": "its sessions are bounded by max_rounds and max_parallel",
     "on_result": "an orchestrate step cannot route on its result yet",
@@ -660,8 +658,9 @@ def _orchestrate_step(data: dict, out: dict, path: str) -> dict:
     characters). The possible sessions (every lead turn with its retry, and
     ``max_parallel`` tasks per round) are at most :data:`DELEGATE_MAX_SESSIONS`.
 
-    ``outputs`` is ``[summary]`` (the default); ``inputs``, ``prompt`` and
-    ``limits`` are allowed; every other step key is refused. Whether the roles
+    ``outputs`` is ``[summary]`` (the default); ``inputs``, ``prompt``, ``limits``
+    and ``review`` (#1240; each review round runs the step again on top of the
+    applied work) are allowed; every other step key is refused. Whether the roles
     exist and can run here is checked with the whole configuration
     (:func:`_check_resolved`), and the user-level switch ``flows.orchestrate`` too.
     """
@@ -722,6 +721,8 @@ def _orchestrate_step(data: dict, out: dict, path: str) -> dict:
         out["limits"] = _limits(data["limits"], f"{path}.limits")
     if "prompt" in data:
         out["prompt"] = step_prompt(data["prompt"], f"{path}.prompt")
+    if "review" in data:
+        out["review"] = _review(data["review"], f"{path}.review")
     return out
 
 
@@ -1026,6 +1027,13 @@ def validate_flow_reviews(steps: list[dict], *, path: str) -> None:
             if review["by"] == (step.get("delegate") or {}).get(key):
                 _fail(f"{path}[{i}].review.by", f"a step cannot review itself: {review['by']} "
                       f"is its {key}")
+        if is_orchestrate(step):
+            from garuda.flows.orchestrate import parts
+
+            for part, role in parts(step):
+                if review["by"] == role:
+                    _fail(f"{path}[{i}].review.by", f"a step cannot review itself: {role} is "
+                          f"the role of its {part}")
         terminal = steps[-1]
         if i == len(steps) - 1 or terminal.get("role") != review["by"]:
             _fail(f"{path}[{i}].review.by",
@@ -1706,15 +1714,16 @@ def _check_orchestrate(step: dict, roles: dict, at: str, fail) -> None:
     """An orchestrate step's switch and roles, with the whole configuration (#1234).
 
     The user-level ``flows: {orchestrate: true}`` in ``settings.yaml`` must be on
-    (``config.orchestrate_disabled``); every role exists (checked above) and is a
-    harness role that is not read-only, as far as the configuration says.
+    (``config.orchestrate_disabled``); every role exists (checked above) and no
+    native-loop or read-only agent has ``web: true``, as far as the configuration says.
     """
     from garuda.flows import orchestrate
 
     if not orchestrate.enabled():
         fail(at, orchestrate.DISABLED_MESSAGE, code=orchestrate.CONFIG_DISABLED)
     for part, role in orchestrate.parts(step):
-        why = orchestrate.configured_role_problem(roles[role])
+        why = orchestrate.configured_role_problem(roles[role],
+                                                  web=orchestrate.part_web(step, part))
         if why:
             fail(f"{at}.lead" if part == "lead" else f"{at}.agents.{part.split(' ', 1)[1]}",
                  f"the {part} role {role} {why}")

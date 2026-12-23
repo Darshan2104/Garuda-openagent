@@ -419,9 +419,14 @@ def identities(config: dict, role: str, plan) -> set[tuple[str, str | None]]:
 
 def reviewed_role(step: dict) -> str:
     """The role a review reviews: a role step's role, or an editing delegate step's
-    lead and worker roles (``"lead, worker"``, #1136)."""
+    lead and worker roles (``"lead, worker"``, #1136), or an orchestrate step's lead
+    and agent roles (#1240)."""
     if "role" in step:
         return step["role"]
+    if "orchestrate" in step:
+        from garuda.flows.orchestrate import step_roles
+
+        return ", ".join(step_roles(step))
     spec = step.get("delegate") or {}
     return ", ".join(dict.fromkeys(r for r in (spec.get("lead"), spec.get("worker")) if r))
 

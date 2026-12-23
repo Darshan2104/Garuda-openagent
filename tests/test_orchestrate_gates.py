@@ -1,10 +1,9 @@
 """Every path that gates a ``delegate`` step also gates an ``orchestrate`` step (#1235).
 
-Until its loop lands (#1236), a flow with an orchestrate step runs only from
-``garuda flow run`` without checks, with ``flows.orchestrate`` on, and stops at
-the step with ``flow.orchestrate_unavailable`` before any session of it. Every
-other run kind refuses it before anything starts. A scripted launcher stands in
-for harnesses; no model runs.
+A flow with an orchestrate step runs from ``garuda flow run`` and, as owned workers
+(#1242), in checked CLI flows and dashboard flows, with ``flows.orchestrate`` on, where
+the step's loop (#1236) runs. Every other run kind refuses it before anything starts. A
+scripted launcher stands in for harnesses; no model runs.
 """
 
 from __future__ import annotations
@@ -92,28 +91,32 @@ def _journal(flow_id):
     return [(e["event"], e["step"]) for e in engine.journal(SessionStore(), flow_id)]
 
 
-# --- the dispatch stub ----------------------------------------------------------------------
+# --- the dispatch -----------------------------------------------------------------------
+# (#1235's stub stopped here with flow.orchestrate_unavailable; #1236 runs the loop.)
 
 
-async def test_a_plain_run_stops_at_the_step_with_orchestrate_unavailable(repo):
-    script = Script()
+async def test_a_plain_run_reaches_the_orchestrate_loop(repo):
+    script = Script()  # every reply is a plan block only: the lead gives no tasks or summary
     result = await _runner(repo, steps=[PLAN, SOLVE], launcher=script).run()
-    assert result.stopped.code == orchestrate.UNAVAILABLE_STOP
-    assert result.stopped.step == "solve" and "#1236" in str(result.stopped)
-    # The step before it ran and kept its receipt; nothing ran for the orchestrate step.
-    assert [launch.step_id for launch in script.launches] == ["plan"]
-    assert _journal(result.flow_session) == [("intent", "plan"), ("receipt", "plan")]
+    assert result.stopped.code == "flow.output_missing"
+    assert result.stopped.step == "solve"
+    # The step before it ran and kept its receipt; the lead ran once and once again.
+    assert [launch.step_id for launch in script.launches] == [
+        "plan", "solve:lead-1", "solve:lead-1-retry"]
+    assert _journal(result.flow_session) == [("intent", "plan"), ("receipt", "plan"),
+                                             ("intent", "solve"), ("receipt", "solve")]
     meta = SessionStore().load_meta(result.flow_session)
-    assert meta["flow_stop"]["code"] == orchestrate.UNAVAILABLE_STOP
+    assert meta["flow_stop"]["code"] == "flow.output_missing"
     assert meta["flow_state"] == "stopped"
     assert (repo / "a.txt").read_text() == "a\n"
 
 
-async def test_a_first_orchestrate_step_launches_nothing(repo):
+async def test_a_first_orchestrate_step_launches_its_lead(repo):
     script = Script()
     result = await _runner(repo, launcher=script).run()
-    assert result.stopped.code == orchestrate.UNAVAILABLE_STOP
-    assert script.launches == [] and _journal(result.flow_session) == []
+    assert result.stopped.code == "flow.output_missing"
+    assert [launch.step_id for launch in script.launches] == ["solve:lead-1",
+                                                               "solve:lead-1-retry"]
 
 
 # --- the switch at run time -----------------------------------------------------------------
@@ -136,17 +139,12 @@ async def test_with_the_switch_off_at_run_time_nothing_starts(repo, how):
     assert not SessionStore().session_dir(runner.flow_session).exists()
 
 
-# --- refused run kinds: --check, dashboard, owned, queued, quota recovery --------------------
+# --- refused run kinds: other owned runs, queued, quota recovery ------------------------------
 
 
 @pytest.mark.parametrize("kind,fields,needle", [
-    ("checked", {"require_owned": True, "verification_cli_checks": ("true",)},
-     "a checked flow (--check)"),
     ("checked-request", {"require_owned": True, "verification_request": object()},
      "a checked flow (--check)"),
-    ("dashboard", {"require_owned": True, "owned_flow": True,
-                   "operation_binding": {"workspace_identity": [0, 0]}},
-     "a dashboard-started flow"),
     ("owned", {"require_owned": True}, "an owned, queued or background run"),
     ("queued", {"background_admission": {"queued": True}}, "an owned, queued or background run"),
     ("quota", {"quota_recovery": object()}, "quota recovery cannot continue"),
@@ -163,8 +161,29 @@ async def test_run_kinds_that_cannot_hold_the_step_refuse_it_before_anything(
     assert not SessionStore().session_dir(runner.flow_session).exists()
 
 
-async def test_a_checked_refusal_wins_over_the_switch(repo):
-    runner = _runner(repo, require_owned=True, verification_cli_checks=("true",))
+@pytest.mark.parametrize("fields", [
+    {"require_owned": True, "verification_cli_checks": ("true",)},
+    {"require_owned": True, "owned_flow": True,
+     "operation_binding": {"workspace_identity": [0, 0]}},
+    {"require_owned": True, "owned_flow": True, "verification_request": object(),
+     "operation_binding": {"workspace_identity": [0, 0]}},
+])
+def test_checked_and_dashboard_flows_are_admitted_with_the_switch_on(repo, fields):
+    runner = _runner(repo, **fields)
+    runner._orchestrate_gate()  # their sessions are owned workers (#1242)
+    refused = _runner(repo, approvals={"confined_copies": True}, **fields)
+    with pytest.raises(FlowStopped) as stopped:
+        refused._orchestrate_gate()
+    assert stopped.value.code == orchestrate.UNSUPPORTED_STOP
+    assert "approvals.confined_copies" in str(stopped.value)
+    _switch(False)
+    with pytest.raises(FlowStopped) as stopped:
+        runner._orchestrate_gate()
+    assert stopped.value.code == orchestrate.DISABLED_STOP
+
+
+async def test_an_unsupported_run_kind_wins_over_the_switch(repo):
+    runner = _runner(repo, background_admission={"queued": True})
     _switch(False)
     with pytest.raises(FlowStopped) as stopped:
         await runner.run()
@@ -181,7 +200,7 @@ EDIT = {"id": "split", "delegate": {"mode": "edit", "lead": "boss", "worker": "c
 
 def test_the_owned_delegate_gate_refuses_an_orchestrate_step(repo):
     runner = _runner(repo, steps=[DELEGATE, SOLVE], approvals={"owned_delegate": True},
-                     require_owned=True, verification_cli_checks=("true",))
+                     require_owned=True, background_admission={"queued": True})
     with pytest.raises(FlowStopped) as stopped:
         runner._owned_delegate_gate()
     assert stopped.value.code == orchestrate.UNSUPPORTED_STOP
@@ -205,7 +224,7 @@ async def test_the_parallel_edits_gate_refuses_an_orchestrate_step_while_the_swi
     runner = _runner(repo, steps=[EDIT, SOLVE], approvals={"parallel_edits": True})
     _switch(on)
     if on:
-        await runner._parallel_edits_gate()  # admitted: the stub stops it later
+        await runner._parallel_edits_gate()  # admitted: the loop runs it later
         return
     with pytest.raises(FlowStopped) as stopped:
         await runner._parallel_edits_gate()
@@ -265,7 +284,7 @@ async def test_quota_auto_recovery_does_not_enrol_an_orchestrate_flow(repo, monk
     script = Script()
     monkeypatch.setattr("garuda.flows.launch.launch_step", script)
     outcome = await FlowExecutionService().run("solve", "Add rate limiting", str(repo))
-    assert outcome.flow.stopped.code == orchestrate.UNAVAILABLE_STOP
+    assert outcome.flow.stopped.code == "flow.output_missing"  # the loop ran; no summary
     meta = SessionStore().load_meta(outcome.flow.flow_session)
     assert meta["quota_recovery"] == {"state": "unsupported", "reason":
                                       "quota recovery does not support orchestrate steps yet"}
@@ -275,24 +294,25 @@ async def test_quota_auto_recovery_does_not_enrol_an_orchestrate_flow(repo, monk
 # --- the dashboard preview -------------------------------------------------------------------
 
 
-def test_the_dashboard_preview_blocks_an_orchestrate_step():
+@pytest.mark.parametrize("how", ["admitted", "confined", "off"])
+def test_the_dashboard_preview_decides_as_the_engine_does(how):
     from types import SimpleNamespace
 
     from garuda.interfaces.web.flows import SHAPE_CODES
     from garuda.scenarios.authority import flow_authority
 
     assert orchestrate.UNSUPPORTED_STOP in SHAPE_CODES
-    resolved = gy.resolve(gy.parse(_config([PLAN, SOLVE])), None)
+    approvals = {"confined_copies": True} if how == "confined" else None
+    resolved = gy.resolve(gy.parse(_config([PLAN, SOLVE], approvals=approvals)), None)
+    _switch(how != "off")
     flow = resolved.config["flows"]["solve"]
     plan = SimpleNamespace(kind="flow", target="solve", workspace="/w", provenance={},
                            checks=[], options={})
     context = SimpleNamespace(kind="flow", flow=flow, resolved=resolved, role_plans={})
     authority = flow_authority(plan, context, max_permission="yolo", server_epoch="",
                                backend_available=True, approval_available=True)
-    assert authority["can_start"] is False
-    rows = [r for r in authority["diagnostics"] if r["code"] == orchestrate.UNSUPPORTED_STOP]
-    assert rows == [{"code": orchestrate.UNSUPPORTED_STOP,
-                     "message": "Step solve is an orchestrate step, which a dashboard start "
-                                "cannot run yet.",
-                     "fix": "Run `garuda flow run solve` from a terminal without --check.",
-                     "level": "error"}]
+    assert authority["can_start"] is (how == "admitted")
+    assert authority["envelope"]["flow"].get("orchestrate") is (True if how == "admitted" else None)
+    codes = [row["code"] for row in authority["diagnostics"]]
+    assert codes == {"admitted": [], "confined": [orchestrate.UNSUPPORTED_STOP],
+                     "off": [orchestrate.DISABLED_STOP]}[how]

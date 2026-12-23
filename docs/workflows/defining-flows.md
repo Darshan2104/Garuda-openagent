@@ -1084,6 +1084,49 @@ steps in the same flow, ending processes that left the command's process
 group, capping the output file while the command runs, and streaming the
 check's output while it runs.
 
+### Review or check an orchestrate step
+
+An `orchestrate` step's changes are in your workspace once its lead gives the
+summary. Let another model review them, or let Garuda run a command on them. A
+flow does one or the other: a reviewed flow cannot have a check step.
+
+```yaml
+steps:
+  - id: solve
+    orchestrate:
+      lead: boss
+      agents: {coder: "Writes code.", tester: "Writes and runs tests."}
+    review: {by: reviewer, max_rounds: 1}
+  - {id: review, role: reviewer, inputs: [summary], outputs: [review]}
+```
+
+- **Independence:** the reviewer must differ from the lead and from every agent,
+  also one that got no task (`flow.review_not_independent`).
+- **What is reviewed:** exactly what the step applied, as Garuda's own diff from
+  before the step. If the workspace changes after the apply or during the review,
+  the flow stops with `flow.review_stale_candidate`. A step that changed no file is
+  reviewed too, from its summary.
+- **Changes requested:** the step runs again as a new review round. Its lead gets
+  the findings and its agents work on top of what is already applied; nothing is
+  undone or applied twice. After the last round the flow stops with
+  `flow.review_changes_requested`, and the applied work stays in your workspace.
+
+```yaml
+steps:
+  - id: solve
+    orchestrate: {lead: boss, agents: {coder: "Writes code."}}
+  - {id: tests, check: "pytest -q"}
+```
+
+A [check step](#check-steps-run-a-command-and-branch-on-pass-or-fail) can stop the
+flow (`flow.check_failed`) or route to a fix step. The `orchestrate` step itself
+takes no `on_result`, and no route may lead back to it: once its work is applied it
+never runs again outside a review round.
+
+A reviewed step also runs with `--check` and from the dashboard; the check then runs
+after the approval. A flow with a check step does not (`flow.branching_unsupported`):
+use `--check` instead of the check step there.
+
 ## Isolation: shared or worktree
 
 ```yaml

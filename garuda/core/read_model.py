@@ -224,6 +224,8 @@ def _attempt(receipt: dict) -> dict:
         "measure": receipt.get("measure") if isinstance(receipt.get("measure"), dict) else None,
         # A delegate step's attempt: its rounds (lead decision, tasks, workers) and final turn.
         **(_delegate_attempt(receipt) if receipt.get("kind") == "delegate" else {}),
+        # An orchestrate step's attempt (#1237): its settings, rounds and sessions.
+        **(_orchestrate_attempt(receipt) if receipt.get("kind") == "orchestrate" else {}),
         # A check step's attempt (#1138): its measured result, exit code and command.
         **({"check": receipt["check"]} if receipt.get("kind") == "check"
            and isinstance(receipt.get("check"), dict) else {}),
@@ -278,6 +280,27 @@ def _delegate_attempt(receipt: dict) -> dict:
                                                        "reused_from")}
                          | {"sessions": sessions("citer")}
                          if isinstance(citation, dict) else None)}
+
+
+def _orchestrate_attempt(receipt: dict) -> dict:
+    """An orchestrate attempt's own block: the lead and agents, the rounds with every
+    task (who, on what, status, files changed), the lead's last turn, the session
+    count, what a resume reused and what was combined, as recorded."""
+    settings = receipt.get("orchestrate") if isinstance(receipt.get("orchestrate"), dict) else {}
+    agents = settings.get("agents") if isinstance(settings.get("agents"), dict) else {}
+    rounds = receipt.get("rounds") if isinstance(receipt.get("rounds"), list) else []
+
+    def block(key: str) -> dict | None:
+        return receipt[key] if isinstance(receipt.get(key), dict) else None
+
+    return {"kind": "orchestrate", "orchestrate": {
+        "lead": settings.get("lead"),
+        "agents": {name: {k: agent.get(k) for k in ("role", "web")}
+                   for name, agent in agents.items() if isinstance(agent, dict)},
+        "max_rounds": settings.get("max_rounds"), "max_parallel": settings.get("max_parallel"),
+        "rounds": [r for r in rounds if isinstance(r, dict)], "final": block("final"),
+        "sessions": receipt.get("sessions"), "reused": block("reused"),
+        "combine": block("combine"), "warning": block("warning")}}
 
 
 #: The stop code a usage-limit pause records (``flows.quota_recovery`` and the engine raise
