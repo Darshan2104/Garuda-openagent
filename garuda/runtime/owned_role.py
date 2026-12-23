@@ -239,6 +239,7 @@ async def execute_owned_role(request: OwnedRoleRequest, capability, *, approval=
     ECHILD receipt is a failed step whose holdings are released (#723).
     """
     from garuda.flows.engine import StepResult
+    from garuda.workspace.confined_acp import ConfinementRefused
 
     payload = json.loads(request.payload)
     if (payload.get("workspace") != request.workspace or payload.get("session_id") != request.session_id
@@ -250,9 +251,14 @@ async def execute_owned_role(request: OwnedRoleRequest, capability, *, approval=
         from garuda.workspace.confined_acp import Confinement
         from garuda.workspace.owned_confinement import DockerRoleOwner
 
-        confinement = DockerRoleOwner(
-            request.workspace, request.session_id,
-            Confinement.from_config(payload["role"]["harness"]), payload["manifest"]["command"])
+        try:
+            confinement = DockerRoleOwner(
+                request.workspace, request.session_id,
+                Confinement.from_config(payload["role"]["harness"]), payload["manifest"]["command"])
+        except ConfinementRefused as exc:
+            if not payload.get("delegate_session"):
+                raise
+            raise _unstarted(exc) from exc
     readonly = confinement is not None or (payload.get("kind") == "native" and payload.get("no_edits") is True
                 and payload.get("native", {}).get("config", {}).get("permission_mode") == "readonly")
     flow = payload["flow"]
@@ -348,6 +354,8 @@ async def execute_owned_role(request: OwnedRoleRequest, capability, *, approval=
 
                 await control.guard.race(confinement.persist(
                     SessionStore(payload["sessions_root"]), flow["flow_session"], control.parent_snapshot))
+                if session_workspace:
+                    await control.guard.race(confinement.require_image())
                 payload["owned_container"] = await control.guard.race(confinement.prepare())
                 payload["owned_docker"] = confinement.docker
                 await control.guard.race(validate_sources())
@@ -459,7 +467,19 @@ async def execute_owned_role(request: OwnedRoleRequest, capability, *, approval=
                         no_child = (not activation_attempted and process.result is not None
                                     and process.result.command is None)
                         await control.close(closed=(normal_result or no_child) and process.result is not None)
+    except ConfinementRefused as exc:
+        # Raised only while the container is prepared, and only after the closing above
+        # proved every container absent (it raises CleanupUncertain otherwise). An
+        # orchestrate session (#1253) then fails alone, as one refused before it started.
+        if session_workspace and _never_activated(started, activation_attempted, control, process):
+            raise _unstarted(exc) from exc
+        raise
     except asyncio.CancelledError as exc:
+        if (session_workspace and confinement is not None and confinement.creations_answered()
+                and _never_activated(started, activation_attempted, control, process)):
+            await confinement.close()  # the settled evidence: raises when it is unproved
+            exc.nothing_started = True
+            raise
         # Cancelled (SIGTERM/Ctrl-C of a checked flow, #760) after the whole
         # subtree and any confinement closed above: report the proved closure
         # so the parent can settle the attempt instead of losing it.
@@ -474,6 +494,21 @@ async def execute_owned_role(request: OwnedRoleRequest, capability, *, approval=
         raise StepInterrupted(StepResult(
             request.session_id, False, "", closure=closure,
             error="the step was interrupted before it finished")) from exc
+
+
+def _never_activated(started, activation_attempted, control, process) -> bool:
+    """Whether a session's worker was never started and its supervisor is proved closed."""
+    return bool(started and not activation_attempted and not control.quarantine_requested
+                and process.result is not None and process.result.command is None)
+
+
+def _unstarted(exc):
+    """A confinement refusal of a session whose worker never started, with nothing left of it."""
+    from garuda.runtime.roles import RoleRefused
+
+    refused = RoleRefused(exc.code, exc.message)
+    refused.harness_closed = True
+    return refused
 
 
 def _delegate_scratch(payload, request) -> str:

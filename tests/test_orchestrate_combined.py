@@ -782,8 +782,7 @@ EDITS = _work(("src/api/a.py", "a = 2\n"))
 
 
 @pytest.mark.parametrize("fields", OWNED_KINDS, ids=["checked", "dashboard"])
-@pytest.mark.parametrize("claude", [COPY, IMAGE, {**COPY, **IMAGE}, {}],
-                         ids=["separated", "image", "both", "neither"])
+@pytest.mark.parametrize("claude", [COPY, {}], ids=["separated", "neither"])  # an image: #1253
 @pytest.mark.parametrize("spelling", SPELLINGS, ids=["permissions", "write-policy"])
 @pytest.mark.parametrize("part", ["lead role boss", "agent scout role scout"])
 async def test_an_owned_run_refuses_a_read_only_member_before_anything(

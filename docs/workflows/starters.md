@@ -604,8 +604,8 @@ flowchart TD
   `~/.agent/settings.yaml` (not in `garuda.yaml`)
 - **Run:** `garuda flow run orchestrate -t "Add rate limiting to the API, with tests and docs"`
 - **Runs from:** a terminal, with or without `--check` (Linux), and the dashboard.
-  Checked and dashboard runs need a lead and a coder that are external harness
-  roles and not read-only (`flow.orchestrate_unsupported`).
+  There, a lead or coder that is read-only on an external harness needs a Docker
+  confinement image (`flow.orchestrate_unsupported` otherwise).
 
 ```yaml
 # ~/.agent/settings.yaml

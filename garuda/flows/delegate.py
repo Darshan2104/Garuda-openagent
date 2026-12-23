@@ -677,11 +677,19 @@ class _Delegate:
                                   refusal=refusal)
             # Refused after its worker tree was proved closed (flow.authority_changed).
             outcome = exc.result
-        except BaseException:
-            self.unproved = True
+        except BaseException as exc:
+            # Only a session cancelled while its container was being prepared, with
+            # everything it had started proved gone, says so (#1253).
+            if getattr(exc, "nothing_started", False) is not True:
+                self.unproved = True
             raise
         await self._prove_closure(launch, outcome)
         return outcome
+
+    def _contained(self, launch) -> bool:
+        """Whether an owned session's closure must prove its Docker containers gone: never
+        here, where no role is read-only (an orchestrate step's may be, #1253)."""
+        return False
 
     def _session_directory(self, launch):
         """The directory an owned session's closure must name as its own
@@ -711,7 +719,8 @@ class _Delegate:
             closure = self.runner._closed_step(outcome, self.step, self.attempt,
                                                interrupted=interrupted,
                                                session_step=launch.step_id,
-                                               session_workspace=scratch)
+                                               session_workspace=scratch,
+                                               contained=self._contained(launch))
         except FlowStopped as stop:
             self.unproved = True
             if self.unproved_stop is None:
