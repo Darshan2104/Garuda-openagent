@@ -341,7 +341,7 @@ def _orchestrate_scope(plan, context, step: dict, index: int, roles: dict, steps
     every agent role is scoped against the dashboard ceiling like any role's, and each
     is listed with its part and, for an agent, whether it may fetch from the web; so is
     its ``review.by`` reviewer. A lead or agent that is read-only on an
-    external harness is refused.
+    external harness needs a confinement image and Docker (#1253), or is refused.
     """
     from garuda.flows import orchestrate
 
@@ -371,7 +371,7 @@ def _orchestrate_scope(plan, context, step: dict, index: int, roles: dict, steps
     for part, role in orchestrate.parts(step):
         if role not in context.role_plans:
             continue
-        # Only a native role can be read-only here (`owned_member`).
+        # A native role, or an external one with a confinement image (`owned_member`).
         no_edits = orchestrate.read_only(context.role_plans[role])
         roles[role] = _role_scope(context, role, no_edits=no_edits,
                                   max_permission=max_permission, block=block)

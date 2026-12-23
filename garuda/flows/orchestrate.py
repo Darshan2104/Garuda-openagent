@@ -21,7 +21,7 @@
   (``flow.orchestrate_unsupported``): owned runs other than checked CLI flows and
   dashboard flows, queued background runs, quota recovery continuations, and owned
   runs with ``approvals.confined_copies`` on or a lead or agent that is read-only on
-  an external harness (:func:`owned_member`).
+  an external harness without a confinement image (:func:`owned_member`, #1253).
 
 **Owned runs (#1242).** In a checked flow (``--check``) or a dashboard flow every
 session is an owned worker whose closure is proved before its reply or copy is read:
@@ -323,6 +323,12 @@ def read_only(plan) -> bool:
     return plan.write_policy == "no-edits" or mode == "readonly"
 
 
+def needs_container(plan) -> bool:
+    """Whether a session of this resolved role runs in Docker in an owned run (#1253): a
+    read-only one on an external harness."""
+    return plan is not None and plan.kind == "acp" and read_only(plan)
+
+
 def plan_problem(plan, spec: dict, *, web: bool = False) -> str | None:
     """Why a resolved role plan cannot lead or be an agent (``web``: with ``web: true``),
     or None."""
@@ -397,27 +403,35 @@ CONFINED_MESSAGE = ("step {step} is an orchestrate step, whose agents cannot be 
 
 OWNED_MEMBER_MESSAGE = ("step {step} is an orchestrate step whose {part} role {role} {why}; "
                         "{fix}, or {how}")
-#: A read-only external harness role (#1239): the tier without Docker is never allowed in an
-#: owned run, and the closure this step proves for each session does not require a Docker
-#: session's containers to be gone, as a read-only step's does. Never run as an ordinary
-#: session. A native one runs: its writes are denied by Garuda's own rules (#1247).
-_READ_ONLY_OWNED = ("is read-only on an external harness, which checked (--check) and dashboard "
-                    "runs cannot hold yet",
-                    "give the role permissions that may edit its own copy (a task that changes "
+#: A read-only external harness role (#1239) runs in an owned run only in Docker, where its
+#: containers are proved gone (#1253). The tier without Docker is never allowed there. A
+#: native one runs: its writes are denied by Garuda's own rules (#1247).
+_READ_ONLY_OWNED = ("is read-only on an external harness without a Docker confinement image, "
+                    "which checked (--check) and dashboard runs need "
+                    "(readonly_without_docker: copy does not apply there)",
+                    "set harnesses.{harness}.confinement.image in your user garuda.yaml, or give "
+                    "the role permissions that may edit its own copy (a task that changes "
                     "nothing has paths: []) or harness: native")
 
 
-def owned_member_problem(plan, spec: dict) -> tuple[str, str] | None:
+def owned_member_problem(plan, spec: dict, harnesses: dict | None = None) -> tuple[str, str] | None:
     """``(why, fix)`` when an owned run cannot hold this lead or agent role, from its
-    resolved ``plan`` or, without one, its configuration (``spec``); else None."""
+    resolved ``plan`` or, without one, its configuration (``spec`` and the configured
+    ``harnesses``); else None."""
     from garuda.runtime.registry import BUILTIN_NATIVE_ID
+    from garuda.workspace.confined_acp import Confinement
 
     if native.is_native(plan) or (plan is None and spec.get("harness") == BUILTIN_NATIVE_ID):
         return None
-    if (read_only(plan) or spec.get("write_policy") == "no-edits"
+    if not (read_only(plan) or spec.get("write_policy") == "no-edits"
             or (plan is None and spec.get("permissions") == "readonly")):
-        return _READ_ONLY_OWNED
-    return None
+        return None
+    name = spec.get("harness")
+    harness = (harnesses or {}).get(name) if plan is None else getattr(plan, "harness", None)
+    if Confinement.from_config(harness) is not None:
+        return None
+    why, fix = _READ_ONLY_OWNED
+    return why, fix.format(harness=name or getattr(plan, "runtime_id", None) or "<id>")
 
 
 def owned_member(step: dict, config: dict | None, plans=None) -> tuple[str, str, str, str] | None:
@@ -427,7 +441,8 @@ def owned_member(step: dict, config: dict | None, plans=None) -> tuple[str, str,
     :func:`session_plans`."""
     roles = (config or {}).get("roles") or {}
     for part, role in parts(step):
-        found = owned_member_problem((plans or {}).get(role), roles.get(role) or {})
+        found = owned_member_problem((plans or {}).get(role), roles.get(role) or {},
+                                     (config or {}).get("harnesses"))
         if found is not None:
             return part, role, *found
     return None
@@ -834,7 +849,8 @@ class _Orchestration(OwnedSessions):
                         plan.permissions, plan.write_policy, plan.profile, plan.harness_mode,
                         plan.agent_digest, list(plan.approvals_allow),
                         # A session is recorded with the read-only tier it ran in (#1239).
-                        *(["separated"] if self.separated(plan) else [])]
+                        *(["separated"] if self.separated(plan) else
+                          ["docker"] if self.owned and needs_container(plan) else [])]
                  for role, plan in self.plans.items()}
         return "sha256:" + hashlib.sha256(json.dumps({
             "lead": self.settings["lead"], "agents": self.agents,
@@ -1184,8 +1200,8 @@ class _Orchestration(OwnedSessions):
                 raise
             except ConfinementRefused as exc:  # before its harness starts (#1239): settled
                 if launch.require_owned:
-                    # Never expected: an owned run refuses read-only roles. Its worker's
-                    # end carries no closure, so it stays unproved.
+                    # An owned session's refusal arrives as a RoleRefused once nothing of it
+                    # is left (#1253); this one proves nothing, so it stays unproved.
                     raise delegate._LaunchError(exc) from exc
                 return StepResult("", False, "", error=str(exc),
                                   refusal={"code": exc.code, "message": exc.message})

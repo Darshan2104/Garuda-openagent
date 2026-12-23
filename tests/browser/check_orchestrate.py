@@ -90,7 +90,7 @@ LIVE = {
     "lead-3": _block("summary", SUMMARY)}
 
 
-def _runner(repo, table, *, gates=None, flow_session=None, on_start=None, **settings):
+def _runner(repo, table, *, gates=None, flow_session=None, on_start=None, limits=None, **settings):
     from garuda.config import garuda_yaml as gy
     from garuda.core.sessions import SessionStore
     from garuda.flows.engine import FlowRunner, StepResult
@@ -115,7 +115,8 @@ def _runner(repo, table, *, gates=None, flow_session=None, on_start=None, **sett
         return StepResult(f"session-{label}-{next(count)}", True, answer)
 
     config = gy.resolve(gy.parse({"version": 1, "roles": ROLES, "flows": {"solve": {"steps": [
-        {"id": STEP, "orchestrate": {"lead": "boss", "agents": AGENTS, **settings}}]}}}), None)
+        {"id": STEP, "orchestrate": {"lead": "boss", "agents": AGENTS, **settings},
+         **({"limits": limits} if limits else {})}]}}}), None)
     return FlowRunner(SessionStore(), repo, "solve", config.config["flows"]["solve"], config,
                       task="Add CSV export to the reports page", launcher=launcher,
                       **({"flow_session": flow_session} if flow_session else {}))
@@ -176,7 +177,7 @@ def live(root: Path) -> None:
             target.with_suffix(".tmp").rename(target)
 
     result = asyncio.run(_runner(_repo(root / "repos" / "live"), LIVE, gates=root / "gates",
-                                 on_start=started).run())
+                                 on_start=started, limits={"silence_min": 10, "tool_silence_min": 20}).run())
     assert result.completed, result.stopped
 
 
@@ -258,6 +259,10 @@ def main() -> int:
             block = page.locator("#flow-live").inner_text()
             check("the step in flight shows no single-session facts", "Lead turn 1" in block
                   and "Context occupancy" not in block and "step session not created" not in block, block[:300])
+            quiet = page.locator('#flow-live [data-live="quiet"]').inner_text()
+            check("each session's silence limit is shown, as flow show words it",
+                  "limit for each lead and agent session: 600s, 1200s during a tool call" in quiet
+                  and "no silence limit" not in quiet and "quiet for" not in quiet, quiet)
             shot("before-tasks")
 
             # --- round 1 --------------------------------------------------------------------
