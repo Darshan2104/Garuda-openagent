@@ -701,6 +701,8 @@ class _Orchestration(OwnedSessions):
         self.copies_root = runner.dir / "copies"
         self.copies: dict[str, Path] = {}
         self.base0 = None
+        #: The cache files the workspace's own index tracks: a change to one counts (#1250).
+        self.tracked_caches: frozenset[str] = frozenset()
         self.integration: Path | None = None
         self.inputs: list = []
         self.attached: dict = {}
@@ -1039,7 +1041,9 @@ class _Orchestration(OwnedSessions):
         (self.runner.dir / "orchestrate").mkdir(mode=0o700, exist_ok=True)
         self.root.mkdir(mode=0o700)
         (self.root / "bases").mkdir(mode=0o700)
-        return combine.capture_base(self.runner.workspace, self.root / "bases" / "0")
+        base = combine.capture_base(self.runner.workspace, self.root / "bases" / "0")
+        self.tracked_caches = native.tracked_caches(self.runner.workspace)
+        return base
 
     def _copy(self, label: str, base) -> Path:
         """A new detached repository of ``base`` for one session (or the integration
@@ -1506,8 +1510,8 @@ class _Orchestration(OwnedSessions):
         return ref.to_dict(), None
 
     def _capture(self, label: str, base, task: dict):
-        """Check the base, capture and scope-check a task's copy (a native session's
-        without the caches running code left). Raises ``CombineRefused`` only."""
+        """Check the base, capture and scope-check a task's copy, without the untracked
+        caches running code left (#1250). Raises ``CombineRefused`` only."""
         from garuda.flows import combine
 
         holder = self.copies.get(label)
@@ -1515,8 +1519,7 @@ class _Orchestration(OwnedSessions):
             raise combine.CombineRefused(combine.WORKER_UNREADABLE, "the task has no copy",
                                          task=task["id"])
         combine.verify_base(base)
-        if native.is_native(self.plans[self.agents[task["agent"]]["role"]]):
-            native.drop_caches(holder / "work", base)
+        native.drop_caches(holder / "work", base, self.tracked_caches)
         result = combine.capture_worker(holder / "work", base, task=task["id"])
         combine.check_scope(result, task["paths"], task=task["id"])
         return result

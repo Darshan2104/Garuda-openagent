@@ -1089,7 +1089,8 @@ outlives it and turns a configuration refusal into a failed result,
 `flow.orchestrate_session_refused`), the lead's `submit_tasks` and `submit_summary`
 tools (`LeadReply`, checked by the same `parse_lead`), notes built from the
 `task_complete` summary and the measured files (`built_notes`), and removal of cache
-directories before a copy is captured (`drop_caches`). `StepLaunch.copy_of` names the
+directories before a copy is captured (`drop_caches`, for every agent since #1250; a file
+the workspace's index tracks still counts). `StepLaunch.copy_of` names the
 flow workspace a session's copy was made from. Only `_Orchestration.session` sets it.
 `agents/setup.py` uses it to keep the project's own agent definitions project content
 in the copy, and `mcp/trust.py` to check a server in the copy against the workspace's

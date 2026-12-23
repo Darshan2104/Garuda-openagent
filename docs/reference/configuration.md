@@ -921,9 +921,6 @@ loop (`harness: native`), alone or beside external harness roles. What differs:
 - **Notes.** When an agent finishes without a `notes` block, Garuda builds its notes
   from its `task_complete` summary and the files it measured as changed. An empty
   summary, a failed session or a malformed block fails the task.
-- **Caches.** Changes under `__pycache__`, `.pytest_cache`, `.mypy_cache` and
-  `.ruff_cache` are undone in the copy before the task's `paths` are checked. Any
-  other file outside `paths` fails the task.
 - **MCP servers.** A project server runs in the session's copy, under the trust you
   gave it in the workspace, and only while the copy holds exactly what you trusted
   ([Servers in an orchestrate step](../harness/mcp.md#servers-in-an-orchestrate-step)).

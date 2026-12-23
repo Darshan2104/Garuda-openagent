@@ -150,7 +150,9 @@ sequenceDiagram
    what it did, what it changed, how it checked it and what is still open.
 3. **Garuda checks each task.** A change outside the task's `paths` fails the task,
    and so does any change in a read-only task (`paths: []`). A failed task's
-   changes are dropped, the lead is told why, and the run goes on.
+   changes are dropped, the lead is told why, and the run goes on. Files Git does
+   not track in `__pycache__`, `.pytest_cache`, `.mypy_cache` and `.ruff_cache`
+   folders are neither counted nor applied.
 4. **Next lead turn.** The lead sees the status of every task, the latest notes
    and a diff of the last round. It sends more tasks or a summary.
 5. **Finish.** On a summary, Garuda writes all accepted changes to your workspace,

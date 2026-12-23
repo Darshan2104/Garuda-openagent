@@ -17,8 +17,8 @@
   (``_Orchestration.parse_lead``) validates both. Blocks in the ``task_complete``
   summary still work.
 - **Notes** (:func:`built_notes`) for an agent that finished without a ``notes`` block.
-- **Caches** (:func:`drop_caches`): bytecode and tool caches running code leaves in a
-  copy are no part of the task's work.
+- **Caches** (:func:`drop_caches`, for every agent since #1250): untracked bytecode and
+  tool caches running code leaves in a copy are no part of the task's work.
 """
 
 from __future__ import annotations
@@ -290,10 +290,22 @@ def _cached(path: str) -> bool:
     return any(part in CACHE_DIRS for part in path.split("/")[:-1])
 
 
-def drop_caches(work: Path, base) -> None:
-    """Put every cache directory of ``work`` back as ``base`` holds it: new files go, a
-    cache file the workspace already had is restored. Only :data:`CACHE_DIRS`; any
-    other stray file stays and fails the task's scope check."""
+def tracked_caches(workspace: Path) -> frozenset[str]:
+    """The files under a cache directory that the workspace's own Git index tracks: part of
+    the project, so a change to one counts like any other (#1250)."""
+    from garuda.flows.combine import git
+
+    listed = git(Path(workspace), "ls-files", "-z").stdout.decode("utf-8", "surrogateescape")
+    return frozenset(path for path in listed.split("\0") if _cached(path))
+
+
+def drop_caches(work: Path, base, tracked: frozenset[str] = frozenset()) -> None:
+    """Put the untracked files under every cache directory of ``work`` back as ``base``
+    holds them, for any agent, on the native loop or not (#1250): new files go, one the
+    workspace already had is restored. Only :data:`CACHE_DIRS`, and never a file in
+    ``tracked`` (:func:`tracked_caches`), a symlink, or a file or link that is itself named
+    like a cache directory: those, and every other stray file, stay for the task's scope
+    check. ``work`` is the session's throwaway copy, whose session has ended."""
     from garuda.flows.combine import git
 
     work = Path(work)
@@ -305,18 +317,22 @@ def drop_caches(work: Path, base) -> None:
             dirs[:] = [name for name in dirs if name != ".git"]
         for name in files:
             path = (at / name).relative_to(work).as_posix()
-            if _cached(path) and path not in had:
+            if (_cached(path) and path not in had and path not in tracked
+                    and not (at / name).is_symlink()):
                 (at / name).unlink(missing_ok=True)
     for path, mode in had.items():
         target = work / path
-        if (mode == "120000" or target.is_symlink()
-                or target.parent.resolve() != work.resolve() / Path(path).parent):
-            continue  # a link is a change the scope check reports; never write through one
+        if (path in tracked or mode == "120000" or target.is_symlink() or target.is_dir()
+                or target.parent.resolve() != work.resolve() / Path(path).parent
+                or any(p.exists() and not p.is_dir() for p in target.parents)):
+            continue  # a link or a replaced folder is a change the scope check reports
         blob = git(Path(base.repo), "cat-file", "blob", f"{base.tree}:{path}").stdout
-        if not target.is_file() or target.read_bytes() != blob:
+        runs = mode == "100755"
+        if (not target.is_file() or target.read_bytes() != blob
+                or bool(target.stat().st_mode & 0o100) != runs):
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(blob)
-            target.chmod(0o755 if mode == "100755" else 0o644)
+            target.chmod(0o755 if runs else 0o644)
 
 
 def drop_python_cache(work: Path) -> None:
