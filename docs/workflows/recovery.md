@@ -186,11 +186,23 @@ review round resumes that round, with the findings, and reuses only that round's
 work; the 90 sessions are per review round.
 
 An attempt that began writing its changes into your workspace is never run again
-(`flow.quarantined`), and neither is one whose `garuda` process was killed: inspect
-the workspace, then start a new flow. The step's copies of the workspace are
+(`flow.quarantined`), and neither is one of an unchecked `garuda flow run` whose
+`garuda` process was killed: inspect the workspace, then start a new flow. The step's copies of the workspace are
 deleted when an attempt ends. Its patches
 (`flow/orchestrate/<step>-<attempt>/round-<N>/`) stay until the flow's session is
 deleted.
+
+In a checked flow (`--check`) and a flow started from the dashboard, every lead and
+agent session is a supervised worker:
+
+- stopping the flow or the dashboard before the changes are applied settles the step as
+  `flow.interrupted`. Continue with `garuda flow resume FLOW_ID`, or the dashboard's
+  Resume for a flow it started;
+- if the process was killed, the same resume continues once Garuda proves every session
+  the attempt launched is gone, and only if nothing was being applied and the workspace
+  is unchanged. It reuses only work whose session was proved closed;
+- a checked flow's stored patches are part of its evidence: if one is missing or
+  changed, resume and the checks refuse instead of running the task again.
 
 A **checked** flow runs each step in a supervised worker, so it can settle an
 interrupted step itself: once the worker tree (and any confinement container)

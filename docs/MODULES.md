@@ -1032,10 +1032,11 @@ at load, `plan_problem` and `session_plans` before launch,
 `flow.orchestrate_role_unsupported`) and `run_refusal`, the one question every
 engine gate asks (`FlowRunner._orchestrate_gate`, also first in
 `_parallel_edits_gate`, `_owned_delegate_gate` and `_confined_copies_gate`):
-checked, dashboard-started, owned, queued and quota-recovered runs refuse the step
+queued, quota-recovered and other owned runs, and owned runs with
+`approvals.confined_copies` or a native-loop member (`native_member`), refuse the step
 (`flow.orchestrate_unsupported`), and so does a run with the switch off
-(`flow.orchestrate_disabled`). Crash reconciliation and quota auto-recovery
-refuse it too, and so does a branching flow without a check step. The parser is `garuda_yaml._orchestrate_step`.
+(`flow.orchestrate_disabled`). A branching flow without a check step and quota
+auto-recovery refuse it too. The parser is `garuda_yaml._orchestrate_step`.
 
 The loop (#1236) is `orchestrate.run` and `_Orchestration`; it does not
 subclass `delegate._Delegate` but reuses its helpers (`validate_tasks` with an
@@ -1104,6 +1105,22 @@ review round, and each round has its own session total. `_reviewed_roles` and
 `review.reviewed_role` name the lead and every agent; `_independence` reads every
 member session. A check step flow runs the step from `_run_branching`;
 `branching._orchestrate_once` proves at load that no route leads back to it.
+
+`orchestrate_owned.py` (#1242) runs the step in checked CLI flows and dashboard flows.
+`OwnedSessions`, a base of `_Orchestration`, launches every session through
+`_Delegate._owned_launch` (its own capability on the flow's lease, `delegate_session`)
+and proves its closure before anything reads its reply or copy; an unproved one stops
+the heartbeat and quarantines the flow. `settle_interruption` settles a stop as
+`flow.interrupted` until the attempt records `combine: applying`. The receipt gets
+`closures`, each done task's `patch` digest and one `evidence_boundary` taken after the
+apply; `_evidence_coverage` checks them with `check_receipt` and `check_patches`. A
+reviewed attempt must also name its own `orchestrate-combine` session record and its
+review round there; an unreviewed one may name neither.
+`gate_history` reuses only turns and tasks whose sessions an earlier receipt proves
+closed. After the flow's process was killed, `crash_sessions` gives `crash.prove` every
+session the attempt launched, and `crash_fields` gives `_settle_crashed` the receipt's
+rounds and closures (refused when `applying` was recorded or the workspace changed).
+`scenarios/authority._orchestrate_scope` is the dashboard's admission.
 
 `signoff.py` (#1053) owns sign-off steps: write-once request, decision and
 "note returned" records under `<flow>/flow/signoffs/`, each named by step and

@@ -230,6 +230,8 @@ def flow_authority(plan, context, *, max_permission: str, server_epoch: str,
     steps = []
     #: Whether an owned delegate step is admitted (``approvals.owned_delegate``, #1172).
     delegated = False
+    #: Whether an orchestrate step is admitted (``flows.orchestrate``, #1242).
+    orchestrated = False
     flow = context.flow or {"steps": []}
     checked = _checked(plan)
     shapes = _owned_shapes(context)
@@ -250,12 +252,9 @@ def flow_authority(plan, context, *, max_permission: str, server_epoch: str,
                   f"Run `garuda flow run {plan.target}` from a terminal, which runs parallel "
                   "groups, or make the step sequential for one-click Start.")
         if step.get("orchestrate"):
-            from garuda.flows.orchestrate import UNSUPPORTED_STOP
-
-            block(UNSUPPORTED_STOP,
-                  f"Step {step.get('id')} is an orchestrate step, which a dashboard start "
-                  "cannot run yet.",
-                  f"Run `garuda flow run {plan.target}` from a terminal without --check.")
+            orchestrated = _orchestrate_scope(plan, context, step, index, roles, steps,
+                                              max_permission=max_permission,
+                                              block=block) or orchestrated
             continue
         if step.get("delegate"):
             owned = _delegate_scope(plan, context, step, index, roles, steps,
@@ -310,6 +309,8 @@ def flow_authority(plan, context, *, max_permission: str, server_epoch: str,
                  # off after a preview changes the digest, so the start refuses.
                  **({"confined_copies": True} if delegated and _confined(context) and any(
                      (s.get("delegate") or {}).get("mode") == "edit" for s in steps) else {}),
+                 # Bound only when admitted (#1242), as owned_delegate above.
+                 **({"orchestrate": True} if orchestrated else {}),
                  # Bound whenever it is on (#1207, see `shaped` above); absent when off.
                  **({"owned_shapes": True} if shaped else {})},
         "capabilities": _capabilities(backend_available, approval_available),
@@ -328,6 +329,44 @@ def _confined(context) -> bool:
     from garuda.config.garuda_yaml import confined_copies_enabled
 
     return confined_copies_enabled(getattr(getattr(context, "resolved", None), "config", None))
+
+
+def _orchestrate_scope(plan, context, step: dict, index: int, roles: dict, steps: list, *,
+                       max_permission: str, block) -> bool:
+    """An orchestrate step of a dashboard start (#1242): admitted, or refused before
+    admission as the engine would (:func:`garuda.flows.orchestrate.run_refusal`).
+
+    It needs the user-level ``flows.orchestrate`` switch and refuses
+    ``approvals.confined_copies``, whose lock this step does not have. Its lead and
+    every agent role is scoped against the dashboard ceiling like any role's, and each
+    is listed with its part and, for an agent, whether it may fetch from the web.
+    """
+    from garuda.flows import orchestrate
+
+    if _confined(context):
+        block(orchestrate.UNSUPPORTED_STOP,
+              f"Step {step.get('id')} is an orchestrate step, whose agents cannot be locked to "
+              "their copies yet, and approvals.confined_copies is on.",
+              "Set approvals.confined_copies: false in your user garuda.yaml, or run "
+              f"`garuda flow run {plan.target}` from a terminal without --check.")
+        return False
+    if not orchestrate.enabled():
+        block(orchestrate.DISABLED_STOP,
+              f"Step {step.get('id')} is an orchestrate step: {orchestrate.DISABLED_MESSAGE}.",
+              f"Set {orchestrate.SWITCH}.")
+        return False
+    agents = step["orchestrate"]["agents"]
+    for part, role in orchestrate.parts(step):
+        if role not in context.role_plans:
+            continue
+        roles[role] = _role_scope(context, role, no_edits=False,
+                                  max_permission=max_permission, block=block)
+        name = part.removeprefix("agent ")
+        steps.append({"index": index, "id": step.get("id"), "role": role,
+                      "permission": roles[role]["permission"], "no_edits": False,
+                      "orchestrate": {"part": part} if part == "lead" else
+                      {"part": part, "web": agents[name]["web"]}})
+    return True
 
 
 def _delegate_scope(plan, context, step: dict, index: int, roles: dict, steps: list, *,
