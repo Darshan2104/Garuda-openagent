@@ -1,0 +1,15 @@
+{
+  "claude": {
+    "login": "claude auth login",
+    "argv": ["claude", "-p", "/usage", "--output-format", "json", "--strict-mcp-config",
+             "--no-session-persistence", "--model", "garuda-no-model-call",
+             "--settings", "{\"disableAllHooks\": true}"],
+    "done_pattern": "\"local_command\":\\s*\"usage\"",
+    "version_argv": ["claude", "--version"],
+    "version_pattern": "^(\\d+)\\.(\\d+)\\.(\\d+) \\(Claude Code\\)",
+    "min_version": [2, 1, 330]
+  },
+  "codex": {
+    "login": "codex login"
+  }
+}

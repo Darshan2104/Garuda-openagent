@@ -405,8 +405,7 @@ tokens rotate, so a refresh that cannot be saved leaves the stored login stale;
 during this work Claude Code on dev1 ended up logged out. The design above keeps
 the real `~/.claude` (and its lock) read-only: a session whose access token has
 expired cannot take the refresh lock, so it does not refresh, and fails with
-`Authentication required` instead of spending the user's refresh token. Running
-any unconfined `claude` command refreshes the login.
+`Authentication required` instead of spending the user's refresh token.
 
 This relies on the installed Claude Code taking `~/.claude/.oauth_refresh.lock`
 before it refreshes. That lock sits in the read-only `~/.claude`. It held for
@@ -416,6 +415,44 @@ upgrade needs this checked again.
 Codex has no such lock file. Inside the confinement its token refresh URL is
 forced to an unreachable address, so a confined Codex can never spend its
 refresh token. A confined Codex whose token has expired fails to authenticate.
+
+**Refreshing the login outside the lock (#1190).** `_EditDelegate._call` awaits
+`login_refresh.refresh` just before each confined launch (after any wait for a
+round slot). It runs the harness's own command from `login_refresh.json`; Garuda
+never reads the expiry or writes the login. Measured with Claude Code 2.1.330 in
+a namespace with no network, a scratch `HOME`, a fake login and a fake token
+endpoint:
+
+| Command | Login with over 5 minutes left | Near or past expiry | Token answer after 6 to 25 seconds |
+|---|---|---|---|
+| `claude auth status` | no token request | refreshes | exits after about 5 to 8 seconds, the new login **lost** |
+| `claude -p /usage` | no token request | refreshes, no model request | waits, the new login saved |
+
+So `claude -p /usage` is used. Four at once made one token request (Claude Code's
+own lock), and the login file is replaced, not rewritten in place. With
+`~/.claude` read-only, as inside the lock, an expired login made no token request.
+Claude Code gives up on a token answer after 30 seconds; one that comes later is
+lost, as in any Claude Code session.
+
+`/usage` is a documented command, but the refresh is a side effect of it, not a
+documented contract, so a Claude Code upgrade needs this checked again. A CLI that
+did not know the command would send the text to a model, so Garuda requires 2.1.330
+or later and names a model that does not exist.
+
+The command is never killed: a refresh stopped between the answer and the save
+loses the login. It runs in its own session, and after 120 seconds Garuda stops
+waiting, leaves it running and starts no second one beside it. Within a process one
+run is shared, and reused for 60 seconds. A failed refresh does not stop the launch,
+since the access token may still be good.
+
+Codex 0.171.0 has no command here. It saves its login atomically under a lock, but
+its source says that network requests never hold that lock, so two processes can
+spend the same rotating refresh token. Its documentation names only a model run as
+the way to refresh, and says not to share one login between concurrent jobs.
+
+A session the harness refuses for its login fails with `harness.login_expired`,
+which names the login command. The step stops `flow.step_failed`, so a resume keeps
+the finished workers.
 
 **Where it is applied.** `_EditDelegate.session` builds the spec
 (`session_spec`: version 2, its holder as the only write root, the state
@@ -503,11 +540,12 @@ Reviewers and checks should treat such files as code.
 `/dev/fuse` and `/sys/kernel/debug/tracing` remain read-write mounts. Only
 Landlock protects them.
 
-The harness login is read-only inside. A confined Claude worker whose login
-token has expired fails with `Authentication required`. Refreshing the login
-outside the lock before each worker is planned; a follow-up issue will be
-linked here. The Claude side depends on the Claude Code version, as described
-above.
+The harness login is read-only inside, and is refreshed only before a session
+starts. Claude Code refreshes only in the last five minutes, so a login with six
+minutes left is not refreshed and expires during a longer session, unless a
+later session's start refreshes it meanwhile. That session fails with
+`harness.login_expired`. The Claude side depends on the Claude Code version, as
+described above.
 
 A unix socket passed in as an open descriptor would still work, but the
 launcher passes none (the ACP pipes only). The holder's own `state` directory is

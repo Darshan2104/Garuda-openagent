@@ -99,6 +99,7 @@ garuda = [
     "config/defaults/*.yaml",
     "acp/builtin/*.json",
     "runtime/harness_state.json",
+    "runtime/login_refresh.json",
     "eval/fixtures/*.json",
     "scenarios/data/*.yaml",
     "scenarios/briefs/*.md",

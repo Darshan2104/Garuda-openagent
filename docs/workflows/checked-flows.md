@@ -236,17 +236,27 @@ from the start.
 
 What changes for the sessions: a write outside those places fails with
 "Read-only file system". Claude Code then skips saving `~/.claude.json` and
-carries on. It cannot refresh an expired login inside (the login stays
-read-only, so a refreshed token could not be saved): run any `claude` command
-first if your login may have expired, or the session fails with
-`Authentication required`. This relies on Claude Code taking its refresh lock
-(`~/.claude/.oauth_refresh.lock`); it held for Claude Code 2.1.330, and a
-later version could change it. Refreshing the login outside the lock before
-each worker is planned (a follow-up issue will be linked). A confined Codex
-cannot refresh at all, because its refresh URL is forced to an unreachable
-address, so run any `codex` command first if its login may have expired. Another harness gets only its copy and temporary
-directory. A tool that writes to a fixed path in `/tmp` instead of `TMPDIR`
-fails the same way.
+carries on. Another harness gets only its copy and temporary directory. A tool
+that writes to a fixed path in `/tmp` instead of `TMPDIR` fails the same way.
+
+A session cannot refresh an expired login inside the lock, because the login is
+read-only there and a refreshed one could not be saved:
+
+- **Claude Code** (2.1.330 or later): before each session starts, Garuda runs
+  `claude -p /usage` outside the lock. It calls no model. If the login has
+  expired or has under five minutes left, Claude Code refreshes and saves it
+  itself; otherwise it leaves it alone. Garuda never reads or writes the login.
+  Sessions that start together share one run. Garuda waits up to two minutes
+  and never stops the command, because a refresh cut off before it is saved
+  would log you out.
+- **Codex**: nothing is run, because Codex has no refresh that is safe beside
+  another Codex process. If its login may have expired, use `codex` once before
+  the flow.
+
+If the login still turns out to be expired, or expires while a session runs, the
+step stops with the cause `harness.login_expired` and nothing is applied. The
+message names the command to run (`claude auth login` or `codex login`). Then
+`garuda flow resume` keeps the finished workers and runs the others again.
 
 On macOS, a kernel without Landlock, a host that blocks unprivileged user
 namespaces (for example Ubuntu 23.10 or later with AppArmor's default
