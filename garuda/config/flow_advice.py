@@ -144,7 +144,7 @@ def _own_roles(step: dict) -> list[str]:
     return out
 
 
-def _edit_unchecked(steps, i, roles, checks_configured, confined_copies=False):
+def _edit_unchecked(steps, i, roles, checks_configured, confined_copies=False, harnesses=None):
     step = steps[i]
     if checks_configured or not may_edit(step, roles) or step.get("review"):
         return []
@@ -156,11 +156,11 @@ def _edit_unchecked(steps, i, roles, checks_configured, confined_copies=False):
         from garuda.flows import orchestrate
 
         # No write_policy: the step refuses it. A checked run (#1242) refuses a member
-        # that is read-only on an external harness and approvals.confined_copies: --check and
-        # checks: are named only without.
+        # that is read-only on an external harness without a confinement image (#1253) and
+        # approvals.confined_copies: --check and checks: are named only without.
         own = _own_roles(step)
         checkable = not confined_copies and not any(
-            orchestrate.owned_member_problem(None, _spec(roles, name)) for name in own)
+            orchestrate.owned_member_problem(None, _spec(roles, name), harnesses) for name in own)
         if last in own:
             last = None  # a step cannot review itself
         return [("advice.edit_unchecked",
@@ -263,17 +263,17 @@ def _retry_keeps_edits(flow, step, roles):
 
 def advise(name: str, flow: dict, *, roles: dict, external_roles,
            checks_configured: bool, protections_on: bool,
-           confined_copies: bool = False) -> list[dict]:
+           confined_copies: bool = False, harnesses: dict | None = None) -> list[dict]:
     """Findings for one normalized flow, ordered by step index then ``CODES``.
 
-    Reads ``flow`` and ``roles`` only; nothing is written to either.
+    Reads ``flow``, ``roles`` and ``harnesses`` only; nothing is written to either.
     """
     steps = gy.effective_flow_steps(flow)
     external = set(external_roles or ())
     found = []
     for i, step in enumerate(steps):
         hits = []
-        hits += _edit_unchecked(steps, i, roles, checks_configured, confined_copies)
+        hits += _edit_unchecked(steps, i, roles, checks_configured, confined_copies, harnesses)
         if not protections_on:
             hits += _no_silence_limit(flow, step, external)
         hits += _output_unread(steps, i)

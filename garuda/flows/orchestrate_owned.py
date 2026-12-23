@@ -6,7 +6,10 @@ In a checked CLI flow or a dashboard flow every lead and agent session of an
 are (#1172): it runs in its own copy under the Linux subreaper, borrows the flow's
 lease through its own capability (revoked on every exit) and has no approval
 handler. Its bound closure is proved before its reply or its copy is read; one that
-cannot be proved stops the heartbeat and quarantines the flow.
+cannot be proved stops the heartbeat and quarantines the flow. A read-only session on
+an external harness (#1253) runs in Docker, outside that process tree: its closure must
+also prove its probe's and its run's containers gone, exactly as a read-only step's does
+(:meth:`~garuda.flows.engine.FlowRunner._closed_step`).
 
 :class:`OwnedSessions` is what :class:`~garuda.flows.orchestrate._Orchestration` adds
 for that. The launch, the closure proof and its error handling are
@@ -70,7 +73,8 @@ class OwnedSessions:
         label = launch.step_id.partition(":")[2]
         if label not in self._launched:
             try:
-                await self._record({"event": "launch", "attempt": self.attempt, "label": label})
+                await self._record({"event": "launch", "attempt": self.attempt, "label": label,
+                                    **({"contained": True} if self._contained(launch) else {})})
             except Exception as exc:  # noqa: BLE001 - nothing was launched: a failed session
                 _reraise_cancellation()
                 return StepResult("", False, "", error="its launch could not be recorded "
@@ -80,6 +84,10 @@ class OwnedSessions:
             outcome = await _Delegate._call(self, launch)
         except CapacityUnavailable:
             await self._never_started(label)  # refused before its worker started
+            raise
+        except asyncio.CancelledError as exc:
+            if getattr(exc, "nothing_started", False) is True:
+                await self._never_started(label)  # stopped while its container was prepared
             raise
         if not outcome.session_id:
             await self._never_started(label)
@@ -98,6 +106,11 @@ class OwnedSessions:
                 launch.workspace):
             return None
         return holder / "work"
+
+    def _contained(self, launch) -> bool:
+        from garuda.flows.orchestrate import needs_container
+
+        return needs_container(launch.role_plan)
 
     async def _prove_closure(self, launch, outcome, *, interrupted: bool = False) -> None:
         await _Delegate._prove_closure(self, launch, outcome, interrupted=interrupted)
@@ -166,7 +179,8 @@ def _base_label(label) -> str | None:
 
 def proved_sessions(rows, step_id: str, before: int) -> dict[str, str]:
     """``{session_id: label}`` of every session a receipt of ``step_id``'s attempts below
-    ``before`` lists with its proved closure."""
+    ``before`` lists with its proved closure; a read-only external role's names its
+    containers' absence too (#1253)."""
     out: dict[str, str] = {}
     for row in rows:
         if (not isinstance(row, dict) or row.get("step") != step_id
@@ -174,11 +188,31 @@ def proved_sessions(rows, step_id: str, before: int) -> dict[str, str]:
                 or row.get("kind") != "orchestrate" or row.get("status") not in ("done", "stopped")
                 or not isinstance(row.get("closures"), list)):
             continue
+        members = row["members"] if isinstance(row.get("members"), list) else []
+        contained = {member.get("session_id") for member in members if isinstance(member, dict)
+                     and isinstance(member.get("session_id"), str)
+                     and _contained_record(member.get("role_plan"))}
         for entry in row["closures"]:
             if isinstance(entry, dict) and isinstance(entry.get("session_id"), str) \
-                    and entry.get("interrupted") is not True:
+                    and entry.get("interrupted") is not True \
+                    and (entry["session_id"] not in contained or _absent(entry)):
                 out[entry["session_id"]] = _base_label(entry.get("label"))
     return out
+
+
+def _contained_record(record) -> bool:
+    """:func:`garuda.flows.orchestrate.needs_container` for a recorded role plan."""
+    return (isinstance(record, dict) and record.get("kind") == "acp"
+            and (record.get("permissions") == "readonly" or record.get("write_policy") == "no-edits"))
+
+
+def _absent(entry: dict) -> bool:
+    """Whether a listed closure proves its session's containers gone."""
+    from garuda.flows.engine import containers_absent
+
+    closure = entry.get("closure")
+    return isinstance(closure, dict) and containers_absent(entry["session_id"],
+                                                           closure.get("confinement"))
 
 
 # --- the evidence of a checked flow -----------------------------------------------------------
@@ -222,6 +256,35 @@ def check_patches(flow_dir, receipt: dict) -> None:
             _refuse(f"the stored patch of task {task.get('id')} is missing or changed", step_id)
 
 
+def _contained_labels(runner, receipt: dict, spec: dict):
+    """``label -> bool``: whether that session's closure must prove its containers gone
+    (#1253), by its role's recorded plan or the flow's own configuration. A label that
+    names no role must, when any role of the step does."""
+    plans = {spec["lead"]: receipt.get("role_plan")}
+    recorded = receipt.get("agent_role_plans")
+    for name, agent in spec["agents"].items():
+        plans.setdefault(agent["role"], recorded.get(name) if isinstance(recorded, dict) else None)
+    roles = runner.resolved.config.get("roles", {})
+
+    def needs(role) -> bool:
+        plan, configured = plans.get(role), roles.get(role) or {}
+        if not isinstance(plan, dict):
+            _refuse("an orchestrate attempt's receipt does not record its roles", receipt.get("step"))
+        return _contained_record(plan) or (plan.get("kind") == "acp" and (
+            configured.get("permissions") == "readonly"
+            or configured.get("write_policy") == "no-edits"))
+
+    contained = {role for role in plans if needs(role)}
+    named = {task["id"]: task.get("role") for task in _tasks_of(receipt)
+             if isinstance(task.get("id"), str) and isinstance(task.get("role"), str)}
+
+    def label_needs(label: str) -> bool:
+        role = spec["lead"] if _LEAD_LABEL.fullmatch(label) else named.get(label)
+        return role in contained if role in plans else bool(contained)
+
+    return label_needs
+
+
 def check_receipt(runner, receipt: dict, step: dict, attempt: int, *, interrupted: bool,
                   history: dict) -> None:
     """An orchestrate attempt's receipt describes this step and binds every session (#1242).
@@ -246,6 +309,7 @@ def check_receipt(runner, receipt: dict, step: dict, attempt: int, *, interrupte
             or len(closures) > 512 or len(members) > 512):
         _refuse("an orchestrate attempt does not list its sessions' closures", step_id)
     _check_review_session(runner, receipt, step, attempt, history)
+    contained = _contained_labels(runner, receipt, spec)
     closed: dict[str, str] = {}
     for entry in closures:
         if (not isinstance(entry, dict) or not isinstance(entry.get("label"), str)
@@ -256,7 +320,8 @@ def check_receipt(runner, receipt: dict, step: dict, attempt: int, *, interrupte
             _refuse("an orchestrate session's closure is malformed", step_id)
         runner._closed_step(StepResult(entry["session_id"], True, "", entry.get("closure")),
                             step, attempt, interrupted=entry.get("interrupted") is True,
-                            session_step=f"{step_id}:{entry['label']}")
+                            session_step=f"{step_id}:{entry['label']}",
+                            contained=contained(entry["label"]))
         closed[entry["session_id"]] = entry["label"]
 
     roles: dict[str, str] = {}
@@ -405,10 +470,14 @@ def crash_fields(runner, step: dict, attempt: int, crash: dict) -> dict:
             "step is never replayed. Inspect the workspace (`git status`), then start a new flow",
             step=step_id)
     fields = orchestrate.recovered_fields(runner.dir, step, attempt)
+    # A session in Docker also proved its containers gone, or its closure is left out (#1253).
+    contained = {row.get("label") for row in rows
+                 if row.get("event") == "launch" and row.get("contained") is True}
     fields["closures"] = [
         {key: row[key] for key in ("label", "session_id", "closure", "interrupted") if key in row}
         for row in rows if row.get("event") == "closure"
-        and _bound(row, runner.flow_session, step_id, attempt, crash.get("parent_owner"))]
+        and _bound(row, runner.flow_session, step_id, attempt, crash.get("parent_owner"))
+        and (row["label"] not in contained or _absent(row))]
     _discard_copies(runner.dir, step_id, attempt, rows)
     if isinstance(start.get("session_id"), str):
         # A reviewed attempt's own record (#1240) ran in the dead process: settled with it.

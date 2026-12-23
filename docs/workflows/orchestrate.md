@@ -301,7 +301,7 @@ Every key is in the [Configuration reference](../reference/configuration.md#flow
   external harness they need a [Docker image](roles.md#read-only-roles-run-in-docker),
   or, on Claude Code and Codex only, `readonly_without_docker: copy`
   ([details](../reference/configuration.md#read-only-roles-in-an-orchestrate-step)).
-  Checked and dashboard runs hold a read-only role only with `harness: native`.
+  In checked and dashboard runs an external one needs the Docker image.
 - **A read-only lead cannot run tests.** Give them to an agent that can.
 
 You rarely need a read-only agent: the lead can give any agent a task with
@@ -318,7 +318,9 @@ You rarely need a read-only agent: the lead can give any agent a task with
 | [Automatic quota recovery](recovery.md#automatic-quota-recovery) | No: resume the flow yourself after the limit resets |
 
 Checked and dashboard runs refuse the step when the lead or an agent is read-only on an
-external harness, or when `approvals.confined_copies` is on. Every refusal is
+external harness without a [Docker image](roles.md#read-only-roles-run-in-docker)
+(`readonly_without_docker: copy` does not count there), or when
+`approvals.confined_copies` is on. Every refusal is
 `flow.orchestrate_unsupported`, before any session starts.
 
 ## Limits to know about
@@ -417,9 +419,9 @@ Start with `garuda flow show latest`: it says why each task failed.
 | Code | What to do first |
 |---|---|
 | `config.orchestrate_disabled`, `flow.orchestrate_disabled` | Turn the [switch](#quick-start) on |
-| `flow.orchestrate_unsupported` | Run it from a terminal without `--check`, or give a read-only role `harness: native` ([Where it runs](#where-it-runs)) |
+| `flow.orchestrate_unsupported` | Run it from a terminal without `--check`, or give a read-only role's harness a Docker image ([Where it runs](#where-it-runs)) |
 | `flow.orchestrate_role_unsupported` | Remove `web: true` from a native or read-only agent |
-| `workspace.readonly_unenforced` | Give the read-only role an image or `readonly_without_docker: copy` |
+| `workspace.readonly_unenforced` | Give the read-only role an image or `readonly_without_docker: copy`. In a checked or dashboard run: start Docker and have the image on this host, then resume |
 | `flow.review_not_independent` | Give the reviewer another model than the lead and every agent |
 | `flow.delegate_workspace_unsupported` | Run it in a plain Git repository |
 | `flow.tasks_invalid`, `flow.output_missing` | The lead gave no usable reply, even after its retry: use a stronger model, then resume |

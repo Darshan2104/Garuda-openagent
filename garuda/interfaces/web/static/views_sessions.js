@@ -1064,16 +1064,29 @@ function quietText(live) {
   return "quiet for " + liveMinutes(live.idle_sec) + (limit ? " of a " + liveMinutes(limit) + " limit" : "");
 }
 
+/* The limits each session of an orchestrate step has (`session_silence`), in the words of
+ * `garuda flow show`; "" for every other step. No idle time is compared with them. */
+function sessionQuietWords(live) {
+  var limits = live.session_silence;
+  if (!limits || typeof limits !== "object") return "";
+  var parts = [["silence_sec", ""], ["tool_silence_sec", " during a tool call"]].filter(function (part) {
+    return typeof limits[part[0]] === "number";
+  }).map(function (part) { return limits[part[0]] + "s" + part[1]; });
+  return parts.length ? "limit for each " + (limits.external_only ? "external harness session" : "lead and agent session") +
+    ": " + parts.join(", ") : "";
+}
+
 function liveQuietFact(live) {
   var state = live.silence_state;
   var known = state ? QUIET_STATES[state] : null;
   if (!state) return "";  // the reader did not judge it: say nothing rather than guess
-  var text = quietText(live);
+  var sessions = sessionQuietWords(live);
+  var text = sessions ? "" : quietText(live);
   var word = known ? known.word : "silence state not recognised";
   // Without a silence limit (a step with no limits.silence_min) there is no limit to be
   // within: say so rather than imply one.
   if (!quietLimit(live) && (state === "ok" || state === "tool_running")) {
-    word = (state === "tool_running" ? "a tool call is running; " : "") + "no silence limit is set for this step";
+    word = (state === "tool_running" ? "a tool call is running; " : "") + (sessions || "no silence limit is set for this step");
   }
   return liveFact("quiet", "Quiet",
     '<span class="pill ' + esc(known ? known.pill : "unknown") + '" data-state="' + esc(known ? known.state : "unknown") +

@@ -163,7 +163,8 @@ def flow_advice_rows(resolved, external_roles, *, protections_on: bool) -> list[
     for name in sorted(flows):
         found += flow_advice.advise(name, flows[name], roles=roles, external_roles=external_roles,
                                     checks_configured=checks, protections_on=protections_on,
-                                    confined_copies=confined_copies_enabled(resolved.config))
+                                    confined_copies=confined_copies_enabled(resolved.config),
+                                    harnesses=resolved.config.get("harnesses"))
     return found
 
 

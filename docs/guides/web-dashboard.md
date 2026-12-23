@@ -1082,7 +1082,10 @@ A session's page leads with the work, and keeps the evidence below:
   as a state: within its limit; a tool call running (the longer tool limit
   applies); waiting on an approval (silence is not counted); nearing the limit;
   or past it. A step without a silence limit (no `limits.silence_min`) reads
-  **no silence limit is set for this step** instead of "within its limit". **Recent turns** lists the attempt's last turns newest first
+  **no silence limit is set for this step** instead of "within its limit". An
+  `orchestrate` step's limits apply to each session on its own, so its line shows them
+  as `garuda flow show` does (**limit for each lead and agent session: 600s**), without
+  a quiet time. **Recent turns** lists the attempt's last turns newest first
   (turn, harness session, what happened in words, duration, files changed,
   context), three shown and the rest one click away. A field the live view
   does not report (a step without limits, an older flow) leaves its line out

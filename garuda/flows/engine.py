@@ -976,6 +976,13 @@ def recover(store, flow_session: str) -> list[str]:
     return quarantined
 
 
+def containers_absent(session_id: str, confinement) -> bool:
+    """Whether a closure's ``confinement`` proves both of an owned read-only external
+    session's containers, its probe's and its run's, absent from Docker."""
+    prefix = f"garuda-role-{session_id}"
+    return confinement == {"backend": "docker", "absent": [f"{prefix}-probe", f"{prefix}-run"]}
+
+
 class FlowRunner:
     """Run one flow. ``launcher`` starts a step's session (see :class:`StepLaunch`)."""
 
@@ -1471,7 +1478,8 @@ class FlowRunner:
 
     def _closed_step(self, outcome: StepResult, step: dict, attempt: int, role_record=None,
                      *, interrupted: bool = False, session_step: str | None = None,
-                     session_workspace: list | None = None, member: bool = False) -> dict:
+                     session_workspace: list | None = None, member: bool = False,
+                     contained: bool = False) -> dict:
         """Keep only bound lifetime facts, never raw process output tails.
 
         Only an ``interrupted`` attempt (#760) may have closed as ``cancelled``:
@@ -1485,6 +1493,8 @@ class FlowRunner:
         scratch directory, so :meth:`_delegate_binding` does not apply; an ACP
         member (always a no-edits role) must prove its containers absent, as a
         no-edits role step does. Its return value is a role step's.
+        With ``contained`` (#1253) the session is a read-only external role's of an
+        ``orchestrate`` step: it must prove its containers absent in the same way.
         """
         from garuda.core.acceptance_request import is_digest
 
@@ -1520,12 +1530,11 @@ class FlowRunner:
                               "a delegate session's closure is not bound to this flow's "
                               "workspace, operation and scratch directory", step=step["id"])
         confinement = closure.get("confinement")
-        if isinstance(role_record, dict) and role_record.get("kind") == "acp" and (
+        if contained or (isinstance(role_record, dict) and role_record.get("kind") == "acp" and (
                 (member and session_step is not None)
                 or (session_step is None and (self._no_edits(step, step["role"])
-                                              or role_record.get("permissions") == "readonly"))):
-            prefix = f"garuda-role-{outcome.session_id}"
-            if confinement != {"backend": "docker", "absent": [f"{prefix}-probe", f"{prefix}-run"]}:
+                                              or role_record.get("permissions") == "readonly")))):
+            if not containers_absent(outcome.session_id, confinement):
                 raise FlowStopped("flow.cleanup_unproved", "ACP container closure is unproved", step=step["id"])
         return {key: closure[key] for key in ("version", "request_digest", "session_id",
                                              "parent_id", "step_id", "attempt",
