@@ -1345,6 +1345,8 @@ class FlowRunner:
                 continue  # owned: refused, or each member checked per attempt (owned_group)
             if "delegate" in step:
                 continue  # never confined: its roles are checked by _check_delegate_roles
+            if "orchestrate" in step:
+                continue  # never confined: its roles are checked by _check_orchestrate_roles
             if "signoff" in step or "check" in step:
                 continue  # launches no agent
             for role in step.get("parallel") or (step["role"],):
@@ -1361,6 +1363,15 @@ class FlowRunner:
             if "delegate" in step:
                 # mode: edit runs its roles as configured (#1136)
                 (delegate_edit if is_edit_delegate(step) else delegate).session_plans(self, step)
+
+    def _check_orchestrate_roles(self) -> None:
+        """Refuse an orchestrate step's native-loop or read-only lead or agent role
+        before anything launches (#1234, ``flow.orchestrate_role_unsupported``)."""
+        from garuda.flows import orchestrate
+
+        for step in self.steps:
+            if "orchestrate" in step:
+                orchestrate.session_plans(self, step)
 
     def _review_plans(self, step: dict, terminal: dict):
         """Resolve the reviewed and reviewer plans, refusing a configured collision.
@@ -2166,7 +2177,7 @@ class FlowRunner:
 
         step_id, attempt = crash["step"], crash["attempt"]
         step = next((s for s in self.steps if s["id"] == step_id), None)
-        if step is None or "parallel" in step or "delegate" in step:
+        if step is None or "parallel" in step or "delegate" in step or "orchestrate" in step:
             raise FlowStopped("flow.verification_reconciliation_required",
                               f"the crashed attempt's step {step_id} is not a plain step of this flow",
                               step=step_id)
@@ -2374,11 +2385,28 @@ class FlowRunner:
         is off, before the lease or any session (#1136)."""
         from garuda.config.garuda_yaml import is_edit_delegate, parallel_edits_enabled
 
+        self._orchestrate_gate()
         edit = next((step for step in self.steps if is_edit_delegate(step)), None)
         if edit is not None and not parallel_edits_enabled(self.resolved.config):
             from garuda.flows.delegate_edit import DISABLED_MESSAGE, DISABLED_STOP
 
             raise FlowStopped(DISABLED_STOP, DISABLED_MESSAGE, step=edit["id"])
+
+    def _orchestrate_gate(self) -> None:
+        """Refuse a flow with an orchestrate step (#1234) in a run that cannot hold it
+        yet, or while ``flows.orchestrate`` is off, before the lease or any session.
+
+        Checked (``--check``), dashboard-started, other owned or queued runs and quota
+        recovery continuations refuse it (``flow.orchestrate_unsupported``); with the
+        user-level switch off it is ``flow.orchestrate_disabled``. A no-op for a flow
+        without one. Every gate that admits a delegate step asks this first.
+        """
+        from garuda.flows import orchestrate
+
+        refusal = orchestrate.run_refusal(self)
+        if refusal is not None:
+            step = next(s for s in self.steps if "orchestrate" in s)
+            raise FlowStopped(*refusal, step=step["id"])
 
     def _owned_shapes_admitted(self, *, resume: bool) -> bool:
         """``approvals.owned_shapes`` for this run (#1207), decided before any refusal.
@@ -2416,6 +2444,7 @@ class FlowRunner:
         """
         from garuda.config.garuda_yaml import owned_delegate_enabled
 
+        self._orchestrate_gate()
         first = next(step for step in self.steps if "delegate" in step)
         checked_cli = (self.verification_cli_checks is not None and self.operation_binding is None
                        and self.background_admission is None and self.launch_kind == "flow"
@@ -2439,6 +2468,7 @@ class FlowRunner:
         fallback."""
         from garuda.config.garuda_yaml import confined_copies_enabled, is_edit_delegate
 
+        self._orchestrate_gate()
         edit = next((step for step in self.steps if is_edit_delegate(step)), None)
         if edit is None or not confined_copies_enabled(self.resolved.config):
             return
@@ -2550,6 +2580,9 @@ class FlowRunner:
             if not (self.owned_shapes and self.quota_recovery is None
                     and not any(is_check(step) for step in self.steps)):
                 raise FlowStopped(UNSUPPORTED_STOP, unsupported_message(self.steps))
+        # An orchestrate step (#1234) is refused here in every run that cannot hold it,
+        # and while flows.orchestrate is off; a no-op without one.
+        self._orchestrate_gate()
         if self.require_owned and any("delegate" in step for step in self.steps):
             self._owned_delegate_gate()
         gate = next((step for step in self.steps if "signoff" in step), None)
@@ -2713,6 +2746,7 @@ class FlowRunner:
                 # flow whose review could never be independent (#753).
                 await _settled_sync(self._check_review_independence)
                 await _settled_sync(self._check_delegate_roles)
+                await _settled_sync(self._check_orchestrate_roles)
             if checked_resume:
                 prior, baseline_digest, candidate, coverage, existing = await _settled_sync(
                     self._resume_inputs, checked_checkpoint)
@@ -2937,6 +2971,14 @@ class FlowRunner:
                 if "signoff" in step:
                     # Re-read on every run and resume; it writes no receipt (#1053).
                     await self._signoff_gate(step, done, lease, tried)
+                    continue
+                if "orchestrate" in step:
+                    # Its loop arrives in #1236: until then it stops before any session.
+                    from garuda.flows import orchestrate
+
+                    attempt = tried.get(step["id"], 0) + 1
+                    self._resume_note_pending = False
+                    done.append(await orchestrate.run(self, step, done, lease, attempt=attempt))
                     continue
                 if "delegate" in step and step.get("review"):
                     # An editing delegate step with review rounds (#1136).

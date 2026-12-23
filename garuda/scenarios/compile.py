@@ -93,6 +93,13 @@ def _limits(flow: dict | None, *, owned_shapes: bool = False) -> dict:
             else:
                 invocations += sessions
             continue
+        if "orchestrate" in step:
+            # Every lead turn (the last a final summary) may take a retry session, and
+            # every round up to max_parallel tasks (#1234).
+            spec = step["orchestrate"]
+            invocations += (2 * (spec["max_rounds"] + 1)
+                            + spec["max_parallel"] * spec["max_rounds"])
+            continue
         if "check" in step:
             continue  # a command Garuda runs (#1138); no agent of its own
         if "signoff" in step:

@@ -245,8 +245,10 @@ def global_settings_path() -> Path:
 #: branching (#1054); ``check_steps``: check steps (#1138, read by
 #: garuda.flows.branching); ``protections``: the shared engine-protections switch
 #: (read by ``garuda.flows.protections``, #1203). ``infra_wait`` is per flow in
-#: ``garuda.yaml``, not here.
-FLOWS_SETTING_KEYS = frozenset({"keep_awake", "branching", "check_steps", "protections"})
+#: ``garuda.yaml``, not here. ``orchestrate``: the ``orchestrate`` step (#1234, read
+#: by ``garuda.flows.orchestrate``).
+FLOWS_SETTING_KEYS = frozenset({"keep_awake", "branching", "check_steps", "protections",
+                                "orchestrate"})
 
 
 def read_global_settings() -> dict:

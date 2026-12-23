@@ -26,9 +26,13 @@ reason; nothing is guessed. Shape (``version`` 1)::
      "unknown": [{"path": "steps[1].members[0].model_id", "reason": str}, ...]}
 
     STEP = {"id": str,                       # the engine's effective id (role-N when unset)
-            "index": int, "kind": "role" | "parallel" | "delegate" | "signoff" | "check",
+            "index": int, "kind": "role" | "parallel" | "delegate" | "signoff" | "check"
+                                 | "orchestrate",
             "delegate": {"lead", "worker", "max_workers", "max_rounds",
                          "citer"?},                               # delegate only
+            "orchestrate": {"lead", "max_rounds", "max_parallel",
+                            "agents": {NAME: {"role", "web"}}},  # orchestrate only; its
+                                             # members: the lead's role, then each agent role
             "signoff": {"artifact", "timeout_min"?, "max_rounds"?},  # signoff only (no members)
             "write_policy": "edits" | "no-edits" | null,   # as the step configures it
             "members": [MEMBER, ...],        # one for a role step; each group member;
@@ -155,7 +159,9 @@ def _step(flow, step, roles, role_plans, fallback_plans, context, unknown, path)
     delegate = step.get("delegate")
     parts = (("lead", "worker") + (("citer",) if delegate.get("citer") else ())
              if delegate else ())
+    orchestrate = step.get("orchestrate") if isinstance(step.get("orchestrate"), dict) else None
     members = ([delegate[part] for part in parts] if delegate
+               else gy.step_roles(step) if orchestrate
                else [] if "signoff" in step or "check" in step
                else list(step.get("parallel") or [step.get("role")]))
     rows = [_member(step, role, roles, role_plans, fallback_plans, context, unknown,
@@ -174,8 +180,13 @@ def _step(flow, step, roles, role_plans, fallback_plans, context, unknown, path)
     return {"id": step.get("id"), "index": step.get("index"),
             "kind": ("parallel" if "parallel" in step
                      else "delegate" if delegate else "signoff" if "signoff" in step
-                     else "check" if "check" in step else "role"),
+                     else "check" if "check" in step
+                     else "orchestrate" if orchestrate else "role"),
             **({"delegate": dict(delegate)} if delegate else {}),
+            **({"orchestrate": {k: v for k, v in orchestrate.items() if k != "agents"}
+                | {"agents": {name: {"role": agent["role"], "web": agent["web"]}
+                              for name, agent in orchestrate["agents"].items()}}}
+               if orchestrate else {}),
             **({"signoff": dict(step["signoff"])} if "signoff" in step else {}),
             **({"check": _check_display(step["check"])} if "check" in step else {}),
             "write_policy": step.get("write_policy"),
@@ -371,7 +382,7 @@ def _long_run(flow, step, members, unknown, path) -> dict | None:
     # The engine runs a step's turn loop on an ACP role only; a parallel group never.
     kind = members[0]["kind"] if members else None
     applies = (False if "parallel" in step or "delegate" in step or "signoff" in step
-               or "check" in step
+               or "check" in step or "orchestrate" in step
                else None if kind is None else kind == "acp")
     if applies is None:
         unknown.append({"path": f"{path}.long_run.applies",

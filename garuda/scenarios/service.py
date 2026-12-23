@@ -63,6 +63,11 @@ def _step_uses(flow: dict | None, role: str) -> list[bool]:
         if "delegate" in step:
             members = [step["delegate"].get(key) for key in ("lead", "worker", "citer")]
             uses += [False] * members.count(role)
+        elif "orchestrate" in step:
+            # Its lead and agents run in their own copies, never confined (#1234).
+            from garuda.config.garuda_yaml import step_roles
+
+            uses += [False] * step_roles(step).count(role)
         else:
             uses += [no_edits] * list(step.get("parallel") or (step.get("role"),)).count(role)
     return uses
