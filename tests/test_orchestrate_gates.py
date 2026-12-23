@@ -1,8 +1,7 @@
 """Every path that gates a ``delegate`` step also gates an ``orchestrate`` step (#1235).
 
-Until its loop lands (#1236), a flow with an orchestrate step runs only from
-``garuda flow run`` without checks, with ``flows.orchestrate`` on, and stops at
-the step with ``flow.orchestrate_unavailable`` before any session of it. Every
+A flow with an orchestrate step runs only from ``garuda flow run`` without
+checks, with ``flows.orchestrate`` on, where the step's loop (#1236) runs. Every
 other run kind refuses it before anything starts. A scripted launcher stands in
 for harnesses; no model runs.
 """
@@ -92,28 +91,32 @@ def _journal(flow_id):
     return [(e["event"], e["step"]) for e in engine.journal(SessionStore(), flow_id)]
 
 
-# --- the dispatch stub ----------------------------------------------------------------------
+# --- the dispatch -----------------------------------------------------------------------
+# (#1235's stub stopped here with flow.orchestrate_unavailable; #1236 runs the loop.)
 
 
-async def test_a_plain_run_stops_at_the_step_with_orchestrate_unavailable(repo):
-    script = Script()
+async def test_a_plain_run_reaches_the_orchestrate_loop(repo):
+    script = Script()  # every reply is a plan block only: the lead gives no tasks or summary
     result = await _runner(repo, steps=[PLAN, SOLVE], launcher=script).run()
-    assert result.stopped.code == orchestrate.UNAVAILABLE_STOP
-    assert result.stopped.step == "solve" and "#1236" in str(result.stopped)
-    # The step before it ran and kept its receipt; nothing ran for the orchestrate step.
-    assert [launch.step_id for launch in script.launches] == ["plan"]
-    assert _journal(result.flow_session) == [("intent", "plan"), ("receipt", "plan")]
+    assert result.stopped.code == "flow.output_missing"
+    assert result.stopped.step == "solve"
+    # The step before it ran and kept its receipt; the lead ran once and once again.
+    assert [launch.step_id for launch in script.launches] == [
+        "plan", "solve:lead-1", "solve:lead-1-retry"]
+    assert _journal(result.flow_session) == [("intent", "plan"), ("receipt", "plan"),
+                                             ("intent", "solve"), ("receipt", "solve")]
     meta = SessionStore().load_meta(result.flow_session)
-    assert meta["flow_stop"]["code"] == orchestrate.UNAVAILABLE_STOP
+    assert meta["flow_stop"]["code"] == "flow.output_missing"
     assert meta["flow_state"] == "stopped"
     assert (repo / "a.txt").read_text() == "a\n"
 
 
-async def test_a_first_orchestrate_step_launches_nothing(repo):
+async def test_a_first_orchestrate_step_launches_its_lead(repo):
     script = Script()
     result = await _runner(repo, launcher=script).run()
-    assert result.stopped.code == orchestrate.UNAVAILABLE_STOP
-    assert script.launches == [] and _journal(result.flow_session) == []
+    assert result.stopped.code == "flow.output_missing"
+    assert [launch.step_id for launch in script.launches] == ["solve:lead-1",
+                                                               "solve:lead-1-retry"]
 
 
 # --- the switch at run time -----------------------------------------------------------------
@@ -205,7 +208,7 @@ async def test_the_parallel_edits_gate_refuses_an_orchestrate_step_while_the_swi
     runner = _runner(repo, steps=[EDIT, SOLVE], approvals={"parallel_edits": True})
     _switch(on)
     if on:
-        await runner._parallel_edits_gate()  # admitted: the stub stops it later
+        await runner._parallel_edits_gate()  # admitted: the loop runs it later
         return
     with pytest.raises(FlowStopped) as stopped:
         await runner._parallel_edits_gate()
@@ -265,7 +268,7 @@ async def test_quota_auto_recovery_does_not_enrol_an_orchestrate_flow(repo, monk
     script = Script()
     monkeypatch.setattr("garuda.flows.launch.launch_step", script)
     outcome = await FlowExecutionService().run("solve", "Add rate limiting", str(repo))
-    assert outcome.flow.stopped.code == orchestrate.UNAVAILABLE_STOP
+    assert outcome.flow.stopped.code == "flow.output_missing"  # the loop ran; no summary
     meta = SessionStore().load_meta(outcome.flow.flow_session)
     assert meta["quota_recovery"] == {"state": "unsupported", "reason":
                                       "quota recovery does not support orchestrate steps yet"}
