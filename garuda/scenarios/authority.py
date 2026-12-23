@@ -339,7 +339,8 @@ def _orchestrate_scope(plan, context, step: dict, index: int, roles: dict, steps
     It needs the user-level ``flows.orchestrate`` switch and refuses
     ``approvals.confined_copies``, whose lock this step does not have. Its lead and
     every agent role is scoped against the dashboard ceiling like any role's, and each
-    is listed with its part and, for an agent, whether it may fetch from the web.
+    is listed with its part and, for an agent, whether it may fetch from the web; so is
+    its ``review.by`` reviewer. A lead or agent on the native loop is refused.
     """
     from garuda.flows import orchestrate
 
@@ -355,6 +356,15 @@ def _orchestrate_scope(plan, context, step: dict, index: int, roles: dict, steps
               f"Step {step.get('id')} is an orchestrate step: {orchestrate.DISABLED_MESSAGE}.",
               f"Set {orchestrate.SWITCH}.")
         return False
+    config = getattr(getattr(context, "resolved", None), "config", None) or {}
+    found = orchestrate.native_member(step, config, context.role_plans)
+    if found is not None:
+        how = f"run `garuda flow run {plan.target}` from a terminal without --check"
+        block(orchestrate.UNSUPPORTED_STOP,
+              orchestrate.NATIVE_OWNED_MESSAGE.format(step=step.get("id"), part=found[0],
+                                                      role=found[1], how=how) + ".",
+              f"Give role {found[1]} an external harness, or {how}.")
+        return False
     agents = step["orchestrate"]["agents"]
     for part, role in orchestrate.parts(step):
         if role not in context.role_plans:
@@ -366,6 +376,14 @@ def _orchestrate_scope(plan, context, step: dict, index: int, roles: dict, steps
                       "permission": roles[role]["permission"], "no_edits": False,
                       "orchestrate": {"part": part} if part == "lead" else
                       {"part": part, "web": agents[name]["web"]}})
+    reviewer = (step.get("review") or {}).get("by")
+    if reviewer and reviewer in context.role_plans:
+        # A reviewed step's reviewer (#1240) is scoped like any other's.
+        no_edits = (config.get("roles", {}).get(reviewer) or {}).get("write_policy") == "no-edits"
+        roles[reviewer] = _role_scope(context, reviewer, no_edits=no_edits,
+                                      max_permission=max_permission, block=block)
+        steps.append({"index": index, "id": step.get("id"), "role": reviewer,
+                      "permission": roles[reviewer]["permission"], "no_edits": no_edits})
     return True
 
 

@@ -138,6 +138,7 @@ def check_roles(workspace, *, probe: bool = False, probe_plan=None) -> list[dict
 def flow_advice_rows(resolved, external_roles, *, protections_on: bool) -> list[dict]:
     """Design advice (#1208) for every flow of the effective configuration, by name."""
     from garuda.config import flow_advice
+    from garuda.config.garuda_yaml import confined_copies_enabled
 
     flows = resolved.config.get("flows", {})
     roles = resolved.config.get("roles", {})
@@ -145,7 +146,8 @@ def flow_advice_rows(resolved, external_roles, *, protections_on: bool) -> list[
     found: list[dict] = []
     for name in sorted(flows):
         found += flow_advice.advise(name, flows[name], roles=roles, external_roles=external_roles,
-                                    checks_configured=checks, protections_on=protections_on)
+                                    checks_configured=checks, protections_on=protections_on,
+                                    confined_copies=confined_copies_enabled(resolved.config))
     return found
 
 

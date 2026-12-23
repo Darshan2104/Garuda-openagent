@@ -14,7 +14,7 @@ daemon (``docker run -d``), systemd (``systemd-run --user``) or launchd
 so it is outside the proof.
 
 A launch outside the scan (a Docker container, a native step's tools) is never
-proved, and neither is a delegate edit attempt that began applying its
+proved, and neither is a delegate edit or orchestrate attempt that began applying its
 workers' changes in Garuda's own process (:func:`attempt_proof`). Nothing here
 signals or kills a process.
 """
@@ -75,7 +75,7 @@ def prove(lineage, pending, *, scan=None) -> dict:
 def attempt_proof(proof: dict, flow_dir, step_id: str, attempt: int) -> dict:
     """``proof`` as it holds for one attempt.
 
-    A delegate edit attempt whose last ``combine`` progress record is
+    A delegate edit or orchestrate attempt whose last ``combine`` progress record is
     ``applying`` or ``applied`` may have written its workers' changes into the
     workspace from Garuda's own process, which no process scan accounts for,
     so it is never proved (docs/workflows/recovery.md); a later attempt is
@@ -83,12 +83,16 @@ def attempt_proof(proof: dict, flow_dir, step_id: str, attempt: int) -> dict:
     """
     from garuda.flows.delegate import progress_path, read_progress
 
-    rows = [row for row in read_progress(progress_path(flow_dir, step_id, attempt))
-            if row.get("event") == "combine"]
+    records = read_progress(progress_path(flow_dir, step_id, attempt))
+    rows = [row for row in records if row.get("event") == "combine"]
     status = rows[-1].get("status") if rows else None
     if status not in ("applying", "applied"):
         return proof
-    why = (f"{step_id} (delegate edit) had started writing its workers' changes into the "
+    orchestrated = any(row.get("event") == "start" and isinstance(row.get("orchestrate"), dict)
+                       for row in records)
+    who = "(orchestrate step) had started writing its agents'" if orchestrated \
+        else "(delegate edit) had started writing its workers'"
+    why = (f"{step_id} {who} changes into the "
            f"workspace (combine: {status}) and did not settle")
     if proof.get("proved") is not True:
         why = f"{why}; {proof.get('why')}"

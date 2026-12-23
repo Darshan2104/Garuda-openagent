@@ -671,10 +671,10 @@ def test_what_a_check_step_flow_still_refuses():
 # --- the advice ---------------------------------------------------------------------------------------
 
 
-def _advice(config):
+def _advice(config, **kw):
     flow = gy.parse(config)["flows"]["solve"]
     found = flow_advice.advise("solve", flow, roles=config["roles"], external_roles=set(),
-                               checks_configured=False, protections_on=True)
+                               **{"checks_configured": False, "protections_on": True, **kw})
     return [item for item in found if item["code"] == "advice.edit_unchecked"
             and item["step"] == STEP]
 
@@ -684,12 +684,24 @@ def test_every_fix_the_unchecked_edit_advice_names_loads_and_ends_it():
     (item,) = _advice(_config(after=[review]))
     assert "add review: {by: reviewer} on the step" in item["fix"]
     assert "a later check step" in item["fix"]
-    for refused in ("--check", "checks:", "write_policy"):  # the step cannot use these
-        assert refused not in item["detail"] + item["fix"]
+    # A checked run holds the step (#1242), so the advice names --check and checks: again.
+    assert "--check" in item["detail"] and "checks: in garuda.yaml" in item["fix"]
+    assert "write_policy" not in item["detail"] + item["fix"]  # the step refuses it
     fixed = _config(after=[review])
     fixed["flows"]["solve"]["steps"][0]["review"] = {"by": "reviewer"}
     assert _advice(fixed) == []
     assert _advice(_config(after=[_check("true")])) == []
+    assert _advice(_config(after=[review]), checks_configured=True) == []
+
+
+@pytest.mark.parametrize("why", ["a native member", "confined copies"])
+def test_the_advice_names_no_checked_run_the_step_would_be_refused_in(why):
+    config = _config(after=[])
+    if why == "a native member":
+        config["roles"]["scout"] = {"harness": "native", "model_id": "n/1"}
+    (item,) = _advice(config, confined_copies=why == "confined copies")
+    assert "a later check step" in item["fix"]
+    assert "--check" not in item["detail"] and "checks:" not in item["fix"]
 
 
 @pytest.mark.parametrize("after", [[], [{"id": "last", "role": "coder"}]])

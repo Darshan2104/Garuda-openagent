@@ -1123,6 +1123,10 @@ flow (`flow.check_failed`) or route to a fix step. The `orchestrate` step itself
 takes no `on_result`, and no route may lead back to it: once its work is applied it
 never runs again outside a review round.
 
+A reviewed step also runs with `--check` and from the dashboard; the check then runs
+after the approval. A flow with a check step does not (`flow.branching_unsupported`):
+use `--check` instead of the check step there.
+
 ## Isolation: shared or worktree
 
 ```yaml

@@ -245,11 +245,13 @@ def check_receipt(runner, receipt: dict, step: dict, attempt: int, *, interrupte
     if (not isinstance(closures, list) or not isinstance(members, list)
             or len(closures) > 512 or len(members) > 512):
         _refuse("an orchestrate attempt does not list its sessions' closures", step_id)
+    _check_review_session(runner, receipt, step, attempt, history)
     closed: dict[str, str] = {}
     for entry in closures:
         if (not isinstance(entry, dict) or not isinstance(entry.get("label"), str)
                 or not isinstance(entry.get("session_id"), str) or not entry["session_id"]
                 or entry["session_id"] in closed
+                or entry["session_id"] == receipt.get("session_id")  # Garuda's own record
                 or (entry.get("interrupted") is True and not interrupted)):
             _refuse("an orchestrate session's closure is malformed", step_id)
         runner._closed_step(StepResult(entry["session_id"], True, "", entry.get("closure")),
@@ -297,6 +299,31 @@ def check_receipt(runner, receipt: dict, step: dict, attempt: int, *, interrupte
         if task["id"] not in ran or ran[task["id"]] != (task.get("session_id") or None) \
                 or (task.get("status") == "done" and ran[task["id"]] is None):
             _refuse("an orchestrate task does not name its own session", step_id)
+
+
+def _check_review_session(runner, receipt: dict, step: dict, attempt: int, history: dict) -> None:
+    """A reviewed attempt (#1240) names Garuda's own session record of exactly this attempt,
+    whose baseline its review packet starts from, and its review round, one more than the
+    finished attempts before it. An attempt without ``review`` names neither."""
+    step_id, session = step["id"], receipt.get("session_id")
+    if not step.get("review"):
+        if session is not None or "review_round" in receipt:
+            _refuse("an orchestrate attempt without a review names a review session", step_id)
+        return
+    finished = sum(1 for (name, number), row in history.items()
+                   if name == step_id and type(number) is int and number < attempt
+                   and isinstance(row, dict) and row.get("status") == "done")
+    try:
+        meta = runner.store.load_meta(session) if isinstance(session, str) and session else {}
+    except (OSError, ValueError):
+        meta = {}
+    if (meta.get("kind") != "orchestrate-combine"
+            or meta.get("flow_step") != {"flow_session": runner.flow_session, "step": step_id,
+                                         "attempt": attempt}
+            or type(receipt.get("review_round")) is not int
+            or receipt["review_round"] != finished + 1):
+        _refuse("a reviewed orchestrate attempt does not name its own session record and "
+                "review round", step_id)
 
 
 # --- a flow whose process was killed ----------------------------------------------------------
@@ -383,6 +410,11 @@ def crash_fields(runner, step: dict, attempt: int, crash: dict) -> dict:
         for row in rows if row.get("event") == "closure"
         and _bound(row, runner.flow_session, step_id, attempt, crash.get("parent_owner"))]
     _discard_copies(runner.dir, step_id, attempt, rows)
+    if isinstance(start.get("session_id"), str):
+        # A reviewed attempt's own record (#1240) ran in the dead process: settled with it.
+        from garuda.flows.delegate_edit import _finish_session
+
+        _finish_session(runner, start["session_id"], False)
     return fields
 
 
