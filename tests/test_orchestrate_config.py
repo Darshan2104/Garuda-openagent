@@ -240,12 +240,11 @@ def test_a_signoff_cannot_sign_off_on_an_orchestrate_step(on):
 
 
 @pytest.mark.parametrize("role,why", [
-    ({"harness": "native", "model_id": "m/1"}, "runs on the native loop"),
     ({"harness": "claude", "permissions": "readonly"}, "is read-only"),
     ({"harness": "codex", "write_policy": "no-edits"}, "is read-only"),
 ])
 @pytest.mark.parametrize("where", ["lead", "agent"])
-def test_native_loop_and_read_only_roles_are_refused_at_load(on, role, why, where):
+def test_read_only_roles_are_refused_at_load(on, role, why, where):
     roles = {**ROLES, "odd": role}
     spec = (_spec(lead="odd") if where == "lead"
             else _spec(agents={"x": {"role": "odd", "prompt": "p"}}))

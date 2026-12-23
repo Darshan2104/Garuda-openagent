@@ -930,6 +930,27 @@ def orchestrator_instructions(*, last: bool, max_tasks: int, max_inputs: int) ->
     ])
 
 
+def native_orchestrator_instructions(*, last: bool, max_tasks: int, max_inputs: int) -> str:
+    """:func:`orchestrator_instructions` for a lead on the native loop (#1238): one tool
+    call instead of text blocks."""
+    if last or max_tasks < 1:
+        return ("This is your last turn: no more agents can run. Call submit_summary with your "
+                "final answer (what was done, and which tasks failed), then call task_complete. "
+                "A plain text reply is also taken as the summary.")
+    return "\n".join([
+        "End your turn with exactly one of these tool calls, then call task_complete:",
+        f"- submit_tasks, to run a round of agents: a list of 1 to {max_tasks} tasks, each with "
+        "id (lower-case letters, digits and hyphens; Garuda prefixes the round, so `fix-auth` "
+        "in round 2 becomes `r2-fix-auth`), agent (one of the agent names above), task (what "
+        "the agent does), paths (the relative files or folders the task may change; [] for a "
+        "task that changes no file; no two tasks may share a path) and inputs (at most "
+        f"{max_inputs} ids of earlier tasks that finished, such as \"r1-scan\", whose notes the "
+        "agent gets; [] for none). An optional plan is given back to you next turn.",
+        "- submit_summary, to finish: your final answer.",
+        "Only that call is passed on; any other text is not.",
+    ])
+
+
 def agent_table(agents: list[dict]) -> str:
     """The agents the lead may name: ``agents`` rows ``{name, role, runtime, model, web,
     prompt}``. Names, roles and prompts are operator configuration (a prompt cannot start
@@ -958,7 +979,8 @@ def assemble_orchestrator(*, task: str, flow: str, step: dict, role: str, inputs
                           plan: str | None = None, diff: str | None = None,
                           rounds_left: int, max_tasks: int, max_inputs: int,
                           note: str | None = None, attached: dict | None = None,
-                          budget: int = ORCHESTRATOR_BUDGET, sizes: list | None = None) -> str:
+                          budget: int = ORCHESTRATOR_BUDGET, sizes: list | None = None,
+                          native: bool = False) -> str:
     """The prompt of an orchestrate step's lead for lead turn ``turn`` (of ``max_turns``).
 
     ``agents`` (:func:`agent_table`) are the agents it may name; ``ledger`` every
@@ -976,7 +998,8 @@ def assemble_orchestrator(*, task: str, flow: str, step: dict, role: str, inputs
     cut (to 2,000 characters each, then to :data:`ORCHESTRATOR_OLD_NOTES`). The
     ``sizes`` parts are those of :func:`assemble` plus ``agents``, ``lead_rules``,
     ``lead_plan``, ``lead_tasks``, ``lead_notes``, ``lead_older_notes`` and
-    ``round_diff``.
+    ``round_diff``. ``native``: the lead runs on the native loop and replies with a
+    tool call (:func:`native_orchestrator_instructions`).
     """
     levels = ((None, ORCHESTRATOR_OLD_NOTES, ORCHESTRATOR_DIFF),
               (None, 0, ORCHESTRATOR_DIFF), (None, 0, 0), (2_000, 0, 0),
@@ -989,7 +1012,7 @@ def assemble_orchestrator(*, task: str, flow: str, step: dict, role: str, inputs
             max_turns=max_turns, agents=agents, ledger=ledger, latest=latest or [],
             older=older or [], plan=plan, diff=diff, rounds_left=rounds_left,
             max_tasks=max_tasks, max_inputs=max_inputs, note=note, attached=attached or {},
-            cuts=(latest_cut, older_cut, diff_cut), sizes=parts)
+            cuts=(latest_cut, older_cut, diff_cut), sizes=parts, native=native)
         if len(text) <= budget:
             break
     if sizes is not None:
@@ -999,7 +1022,7 @@ def assemble_orchestrator(*, task: str, flow: str, step: dict, role: str, inputs
 
 def _orchestrator_prompt(*, task, flow, step, role, inputs, turn, max_turns, agents, ledger,
                          latest, older, plan, diff, rounds_left, max_tasks, max_inputs, note,
-                         attached, cuts, sizes) -> str:
+                         attached, cuts, sizes, native=False) -> str:
     latest_cut, older_cut, diff_cut = cuts
     latest = [(label, status, _cut(content, latest_cut) if latest_cut else content)
               for label, status, content in latest]
@@ -1080,7 +1103,8 @@ def _orchestrator_prompt(*, task, flow, step, role, inputs, turn, max_turns, age
             f"start, each of at most {max_tasks} task(s)." if rounds_left and max_tasks > 0
             else "[garuda] No round of agents remains.")
     add(preamble, "", left)
-    add(("output_instructions",), "", orchestrator_instructions(
+    instruct = native_orchestrator_instructions if native else orchestrator_instructions
+    add(("output_instructions",), "", instruct(
         last=turn == max_turns or not rounds_left, max_tasks=max_tasks, max_inputs=max_inputs))
     if note:
         add(("note",), "", note)
@@ -1090,7 +1114,8 @@ def _orchestrator_prompt(*, task, flow, step, role, inputs, turn, max_turns, age
 
 def assemble_agent(*, task: str, flow: str, step: dict, name: str, role: str, prompt: str,
                    label: str, brief: dict, inputs: list | None = None, web: bool = False,
-                   marker: str | None = None, sizes: list | None = None) -> str:
+                   marker: str | None = None, sizes: list | None = None,
+                   native: bool = False) -> str:
     """The prompt of one orchestrate agent session (#1234).
 
     The overall task as background, the agent's configured ``prompt`` (operator
@@ -1100,6 +1125,8 @@ def assemble_agent(*, task: str, flow: str, step: dict, name: str, role: str, pr
     fenced, with no authority), the paths rule, the agent rules and the ``notes``
     output instructions. ``sizes`` parts: ``task``, ``preamble``, ``agent_prompt``,
     ``assignment``, ``input_notes``, ``agent_rules`` and ``output_instructions``.
+    ``native``: the agent runs on the native loop, whose reply is its ``task_complete``
+    summary (#1238).
     """
     inputs = [(source, _cut(content, DELEGATE_NOTES_MAX)) for source, content in inputs or []]
     body = "\n".join([f"task: {brief['task']}",
@@ -1134,7 +1161,11 @@ def assemble_agent(*, task: str, flow: str, step: dict, name: str, role: str, pr
     add("output_instructions", "", "\n".join([
         art.instructions(["notes"]),
         f"The notes block may be at most {DELEGATE_NOTES_MAX} characters, with these parts: "
-        + "; ".join(AGENT_NOTES_PARTS) + ". Without a notes block your task fails."]))
+        + "; ".join(AGENT_NOTES_PARTS) + ". Without a notes block your task fails."])
+        if not native else
+        "When you are done, call task_complete. Its summary is the only thing passed on to the "
+        "lead, so say in it: " + "; ".join(AGENT_NOTES_PARTS)
+        + ". An empty summary fails your task.")
     if sizes is not None:
         sizes.extend(part_sizes(parts, labels))
     return "\n".join(parts)

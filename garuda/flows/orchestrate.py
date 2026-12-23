@@ -8,11 +8,11 @@
   (fail closed, with one warning). While it is off, a configuration with an
   ``orchestrate`` step is refused when it loads (``config.orchestrate_disabled``)
   and a flow with one is refused before it starts (``flow.orchestrate_disabled``);
-- the role rule: the lead and every agent run on a harness (ACP) role that is
-  not read-only; a native-loop or read-only role is refused when the
-  configuration loads (by its configured ``harness`` and ``permissions``) and
-  again before the flow starts (by its resolved plan,
-  ``flow.orchestrate_role_unsupported``);
+- the role rule: the lead and every agent run on a harness (ACP) or native-loop
+  (#1238) role that is not read-only; a read-only role, and ``web: true`` on a
+  native agent (it has no such approval), are refused when the configuration loads
+  (by its configured ``harness`` and ``permissions``) and again before the flow
+  starts (by its resolved plan, ``flow.orchestrate_role_unsupported``);
 - the refusals of every run that cannot hold the step yet
   (``flow.orchestrate_unsupported``): checked runs (``--check``),
   dashboard-started and other owned runs, queued background runs and quota
@@ -90,6 +90,18 @@ copy it made and its ``combine`` records; one journal ``intent`` and one
 ``receipt`` per attempt. Separation, not confinement: a session runs on the host
 with its role's permissions; Garuda detects writes to the workspace, the base
 repositories and the integration copy, not elsewhere.
+
+**Native-loop roles (#1238)**, in any role beside ACP ones
+(:mod:`garuda.flows.orchestrate_native`): always a deadline and no repair turn; the
+lead replies through ``submit_tasks`` or ``submit_summary``, validated by the same
+:meth:`_Orchestration.parse_lead` with the same one fresh retry, and a plain reply
+on its last turn is the summary; an agent that finishes without a ``notes`` block
+gets notes built from its ``task_complete`` summary and the files Garuda measured;
+bytecode and tool caches never count as its work. The project's MCP servers run in
+the session's copy, under the flow workspace's grant and only while the copy holds
+exactly what was granted (:mod:`garuda.mcp.trust`). Native ``bash``, ``grep``,
+``glob`` and ``ls`` are not confined to the copy; a write that reaches the workspace
+stops the final apply.
 """
 
 from __future__ import annotations
@@ -102,6 +114,8 @@ import secrets
 import time
 from pathlib import Path
 from typing import Any
+
+from garuda.flows import orchestrate_native as native
 
 logger = logging.getLogger(__name__)
 
@@ -200,36 +214,46 @@ def parts(step: dict) -> list[tuple[str, str]]:
                                        for name, agent in spec["agents"].items()]
 
 
-def configured_role_problem(role: dict) -> str | None:
+def part_web(step: dict, part: str) -> bool:
+    """Whether a :func:`parts` part is an agent with ``web: true``."""
+    kind, _, name = part.partition(" ")
+    return kind == "agent" and step["orchestrate"]["agents"][name].get("web") is True
+
+
+def configured_role_problem(role: dict, *, web: bool = False) -> str | None:
     """Why a configured role cannot lead or be an agent, from ``garuda.yaml`` alone, or None.
 
-    The same rule as :func:`plan_problem`, from what the configuration says: the
-    built-in native loop (``harness: native``) and read-only roles. A runtime
-    whose kind only its manifest knows is checked again, by its plan, before the
-    flow starts.
+    The same rule as :func:`plan_problem`, from what the configuration says:
+    read-only roles, and ``web: true`` (``web``) on the built-in native loop
+    (``harness: native``). A runtime whose kind only its manifest knows is checked
+    again, by its plan, before the flow starts.
     """
     from garuda.runtime.registry import BUILTIN_NATIVE_ID
 
-    if role.get("harness") == BUILTIN_NATIVE_ID:
-        return _NATIVE
+    if web and role.get("harness") == BUILTIN_NATIVE_ID:
+        return _NATIVE_WEB
     if role.get("permissions") == "readonly" or role.get("write_policy") == "no-edits":
         return _READ_ONLY
     return None
 
 
-_NATIVE = ("runs on the native loop; an orchestrate step runs harness (ACP) roles only in this "
-           "version (its agents need the repair turn for a missing notes block, which the "
-           "native loop does not take)")
+_NATIVE = ("runs on the native loop without a resolved role plan, so Garuda cannot tell its "
+           "model, permissions or limits; name the role's harness in garuda.yaml")
+_NATIVE_WEB = ("runs on the native loop, where web: true has no effect (it approves an external "
+               "harness's web requests); remove web: true, and give the role's agent definition "
+               "the web tools it needs")
 _READ_ONLY = ("is read-only (permissions: readonly or write_policy: no-edits); the lead and the "
               "agents of an orchestrate step work in their own copies of the workspace, so give "
               "the role another permissions mode (a read-only task is one with paths: [])")
 
 
-def plan_problem(plan, spec: dict) -> str | None:
-    """Why a resolved role plan cannot lead or be an agent, or None (as
-    ``delegate_edit._unsupported`` for an editing delegate step)."""
-    if plan is None or plan.kind != "acp":
+def plan_problem(plan, spec: dict, *, web: bool = False) -> str | None:
+    """Why a resolved role plan cannot lead or be an agent (``web``: with ``web: true``),
+    or None."""
+    if plan is None:
         return _NATIVE
+    if web and native.is_native(plan):
+        return _NATIVE_WEB
     if (plan.write_policy == "no-edits" or spec.get("write_policy") == "no-edits"
             or plan.permissions == "readonly"):
         return _READ_ONLY
@@ -239,18 +263,19 @@ def plan_problem(plan, spec: dict) -> str | None:
 def session_plans(runner, step: dict) -> dict[str, object]:
     """``{role: plan}`` for the lead and every agent role, as their sessions would run.
 
-    Refuses a native-loop or read-only role before anything launches
-    (``flow.orchestrate_role_unsupported``).
+    Refuses a role that cannot run here (:func:`plan_problem`) before anything
+    launches (``flow.orchestrate_role_unsupported``).
     """
     from garuda.flows.engine import FlowStopped
 
     plans: dict[str, object] = {}
     for part, role in parts(step):
-        if role in plans:
+        web = part_web(step, part)
+        if role in plans and not web:
             continue
-        plan = runner._role_plan(role, step=step["id"])
+        plan = plans[role] if role in plans else runner._role_plan(role, step=step["id"])
         spec = runner.resolved.config.get("roles", {}).get(role, {})
-        why = plan_problem(plan, spec)
+        why = plan_problem(plan, spec, web=web)
         if why:
             raise FlowStopped(ROLE_STOP, f"the {part} role {role} {why}", step=step["id"])
         plans[role] = plan
@@ -505,6 +530,7 @@ class _Orchestration:
 
         holder = self.copies.pop(label, None)
         if holder is not None:
+            native.drop_python_cache(holder / "work")
             _remove(holder)
 
     def _capture_integration(self, turn: int):
@@ -531,6 +557,7 @@ class _Orchestration:
             except Exception:  # noqa: BLE001 - the in-memory list still goes
                 recorded = []
             for holder in set(self.copies.values()) | set(recorded):
+                native.drop_python_cache(holder / "work")
                 _remove(holder)
             self.copies.clear()
             _remove(self.root / "bases")
@@ -552,6 +579,11 @@ class _Orchestration:
             budget = min(budget, self.limits.deadline_sec)
         return _CapacityWait(budget)
 
+    def limits_of(self, plan):
+        """The limits a session of ``plan`` gets: the step's, always with a deadline on
+        the native loop."""
+        return native.limits(self.limits) if native.is_native(plan) else self.limits
+
     async def _launch(self, launch, *, wait, slots=None):
         """The launcher's result; a launch refused for harness capacity gives its slot
         back and tries again while ``wait`` lasts (as a delegate step's sessions do)."""
@@ -560,12 +592,17 @@ class _Orchestration:
         from garuda.runtime.capacity import CapacityUnavailable
         from garuda.runtime.roles import RoleRefused
 
+        def started():
+            if native.is_native(launch.role_plan):
+                return native.start(self.runner.launcher, launch)
+            return self.runner.launcher(launch)
+
         while True:
             try:
                 if slots is None:
-                    return await self.runner.launcher(launch)
+                    return await started()
                 async with slots:
-                    return await self.runner.launcher(launch)
+                    return await started()
             except CapacityUnavailable:
                 left = wait.left()
                 if left <= 0:
@@ -579,18 +616,25 @@ class _Orchestration:
             await delegate._sleep(min(delegate.CAPACITY_POLL_SEC, max(left, 0.0)))
 
     async def session(self, label: str, plan, prompt: str, workspace: Path, *,
-                      approve: tuple = (), turns=None, wait=None, slots=None):
+                      approve: tuple = (), turns=None, wait=None, slots=None, reply=None):
         """One session in ``workspace`` (its own copy) with its role's own plan,
         permissions and harness mode; no lease capability (it takes its own lease on
-        its copy) and no approval handler (an ask nothing approves is denied)."""
+        its copy) and no approval handler (an ask nothing approves is denied). A native
+        session also gets the workspace its copy is of and, for a lead, ``reply``'s
+        tools (:class:`~garuda.flows.orchestrate_native.LeadReply`)."""
         from garuda.flows.engine import StepLaunch
 
         self.sessions += 1
+        extra: dict[str, Any] = {}
+        if native.is_native(plan):
+            extra["copy_of"] = str(self.runner.workspace)
+            if reply is not None:
+                extra.update(extra_tools=reply.tools, reply_ends_turn=reply.forced)
         launch = StepLaunch(
             flow_session=self.runner.flow_session, step_id=f"{self.step_id}:{label}",
             role=plan.role, role_plan=plan, prompt=prompt, workspace=str(workspace),
             capability=None, attempt=self.attempt, no_edits=False, store=self.runner.store,
-            limits=self.limits, turns=turns, approve_kinds=tuple(approve))
+            limits=self.limits_of(plan), turns=turns, approve_kinds=tuple(approve), **extra)
         outcome = await self._launch(launch, wait=wait or self.capacity_wait(), slots=slots)
         self.outcomes.append(outcome)
         return outcome
@@ -673,7 +717,8 @@ class _Orchestration:
             latest=self._notes_of(latest), older=self._notes_of(older),
             plan=self._load(self.plan_ref) if self.plan_ref else None, diff=self.round_diff,
             rounds_left=self.max_turns - turn, max_tasks=self.task_room(turn),
-            max_inputs=MAX_INPUTS, note=note, attached=self.attached, sizes=sizes)
+            max_inputs=MAX_INPUTS, note=note, attached=self.attached, sizes=sizes,
+            native=native.is_native(self.lead_plan))
 
     def check_inputs(self, tasks: list[dict]) -> str | None:
         """Every task's ``inputs`` name tasks of earlier rounds that finished (``done``)."""
@@ -690,8 +735,23 @@ class _Orchestration:
                             f"({row['status']}); only a done task's notes can be passed on")
         return None
 
-    def parse_lead(self, reply: str, turn: int) -> tuple[dict | None, tuple[str, str] | None]:
-        """The lead's decision, or ``(code, problem)`` in Garuda's words."""
+    def lead_reply(self, turn: int):
+        """A native lead session's reply tools for ``turn``; None for an ACP lead."""
+        if not native.is_native(self.lead_plan):
+            return None
+
+        def check(reply: str) -> str | None:
+            problem = self.parse_lead(reply, turn)[1]
+            return problem[1] if problem is not None else None
+
+        room = self.task_room(turn)
+        return native.LeadReply(check, agents=self.agents, max_tasks=room,
+                                max_inputs=MAX_INPUTS, forced=room < 1)
+
+    def parse_lead(self, reply: str, turn: int, *, plain: bool = False,
+                   ) -> tuple[dict | None, tuple[str, str] | None]:
+        """The lead's decision, or ``(code, problem)`` in Garuda's words. ``plain``: a
+        reply without any block is the summary (a native lead's last turn)."""
         from garuda.config.garuda_yaml import ARTIFACTS
         from garuda.context.redact import redact_text
         from garuda.flows import artifacts as art
@@ -703,6 +763,8 @@ class _Orchestration:
         except art.ArtifactError as exc:
             return None, (exc.code, "its artifact blocks are malformed (a stray or unclosed "
                           "<garuda-artifact> tag)")
+        if plain and not found and reply.strip():
+            found["summary"] = reply.strip()
         tasks, summary = found.get("tasks"), found.get("summary")
         expected = OUTPUT_STOP if last else TASKS_STOP
         for kind in ("plan", "tasks", "summary"):
@@ -771,13 +833,18 @@ class _Orchestration:
                 return None, _stopped("flow.step_failed", f"the copy for lead turn {turn} could "
                                       f"not be made ({_why(exc)}); nothing was applied",
                                       self.step_id)
+            submitted, plain = self.lead_reply(turn), False
             try:
-                outcome = await self.session(label, self.lead_plan, prompt, work)
+                outcome = await self.session(label, self.lead_plan, prompt, work,
+                                             reply=submitted)
             finally:
                 await _settled_sync(self._drop, label)  # nothing the lead changed is kept
+            if submitted is not None:
+                outcome, plain = submitted.settle(outcome)
             sessions.append(outcome.session_id)
             try:
-                handled = await self._lead_reply(turn, tries, label, outcome, sessions)
+                handled = await self._lead_reply(turn, tries, label, outcome, sessions,
+                                                 plain=plain)
             except Exception as exc:  # noqa: BLE001 - a lead's reply never unsettles the step
                 _reraise_cancellation()
                 return None, _stopped("flow.step_failed", f"Garuda could not handle the reply "
@@ -787,7 +854,8 @@ class _Orchestration:
             note = handled[1]
         raise AssertionError("the retry session always settles the turn")
 
-    async def _lead_reply(self, turn: int, tries: int, label: str, outcome, sessions: list):
+    async def _lead_reply(self, turn: int, tries: int, label: str, outcome, sessions: list,
+                          *, plain: bool = False):
         """One lead session's reply: ``("done", decision, stop)`` or ``("retry", note)``."""
         from garuda.flows.engine import _failed, _liveness_stop, _settled_sync
 
@@ -802,8 +870,8 @@ class _Orchestration:
                 stop = _stopped("flow.quota_wait", _failed(what, outcome, cause), self.step_id,
                                 cause)
             else:
-                stop = _liveness_stop(what, outcome, self.limits, self.step_id, cause,
-                                      self.runner._resume_hint()) \
+                stop = _liveness_stop(what, outcome, self.limits_of(self.lead_plan),
+                                      self.step_id, cause, self.runner._resume_hint()) \
                     or await _settled_sync(self.runner._infra_stop, self.step_id,
                                            _failed(what, outcome, cause), cause) \
                     or _stopped("flow.step_failed", _failed(what, outcome, cause), self.step_id,
@@ -811,7 +879,7 @@ class _Orchestration:
             self._member(label, self.lead_plan, outcome, status="failed", reason=stop.code)
             return "done", None, stop
         try:
-            decision, problem = self.parse_lead(outcome.output, turn)
+            decision, problem = self.parse_lead(outcome.output, turn, plain=plain)
         except Exception:  # noqa: BLE001 - the lead's reply never escapes the step
             from garuda.flows.delegate import OUTPUT_STOP, _reraise_cancellation
 
@@ -828,7 +896,10 @@ class _Orchestration:
                 stop.unusable_reply = (problem[1], list(sessions))
                 return "done", None, stop
             return "retry", (f"[garuda] Your last reply could not be used: {problem[1]}. Reply "
-                             "again in full, ending with the blocks described above.")
+                             "again in full, ending with the blocks described above."
+                             if not native.is_native(self.lead_plan) else
+                             f"[garuda] Your last reply could not be used: {problem[1]}. Reply "
+                             "again in full, as described above.")
         member = self._member(label, self.lead_plan, outcome, status="settled")
         stored = await self._store_lead(decision, turn, outcome.session_id)
         if not isinstance(stored, dict):
@@ -873,11 +944,24 @@ class _Orchestration:
         return prompting.assemble_agent(
             task=self.runner.task, flow=self.runner.name, step=self.step, name=task["agent"],
             role=agent["role"], prompt=agent["prompt"], label=task["id"], brief=task,
-            inputs=inputs, web=agent["web"])
+            inputs=inputs, web=agent["web"],
+            native=native.is_native(self.plans[agent["role"]]))
 
-    async def _notes(self, outcome, label: str) -> tuple[dict | None, str | None]:
-        """The stored notes ref of an agent's reply, or why there is none (as a delegate
-        worker's notes)."""
+    def _needs_built_notes(self, plan, outcome) -> bool:
+        """Whether a native agent finished with a summary and no ``notes`` block."""
+        from garuda.flows import artifacts as art
+
+        if not native.is_native(plan) or not outcome.output.strip():
+            return False
+        try:
+            return "notes" not in art.extract(outcome.output)
+        except art.ArtifactError:
+            return False  # malformed: _notes refuses it
+
+    async def _notes(self, outcome, label: str, built: str | None = None,
+                     ) -> tuple[dict | None, str | None]:
+        """The stored notes ref of an agent's reply (or of the notes Garuda ``built``), or
+        why there is none (as a delegate worker's notes)."""
         from garuda.context.redact import redact_text
         from garuda.flows import artifacts as art
         from garuda.flows import prompting
@@ -885,7 +969,7 @@ class _Orchestration:
         from garuda.flows.engine import _settled_sync
 
         try:
-            notes = art.extract(outcome.output).get("notes")
+            notes = built if built is not None else art.extract(outcome.output).get("notes")
         except art.ArtifactError:
             return None, "its notes block was malformed"
         if notes is None:
@@ -906,8 +990,8 @@ class _Orchestration:
         return ref.to_dict(), None
 
     def _capture(self, label: str, base, task: dict):
-        """Check the base, capture and scope-check a task's copy. Raises
-        ``CombineRefused`` only."""
+        """Check the base, capture and scope-check a task's copy (a native session's
+        without the caches running code left). Raises ``CombineRefused`` only."""
         from garuda.flows import combine
 
         holder = self.copies.get(label)
@@ -915,6 +999,8 @@ class _Orchestration:
             raise combine.CombineRefused(combine.WORKER_UNREADABLE, "the task has no copy",
                                          task=task["id"])
         combine.verify_base(base)
+        if native.is_native(self.plans[self.agents[task["agent"]]["role"]]):
+            native.drop_caches(holder / "work", base)
         result = combine.capture_worker(holder / "work", base, task=task["id"])
         combine.check_scope(result, task["paths"], task=task["id"])
         return result
@@ -922,7 +1008,7 @@ class _Orchestration:
     async def run_task(self, turn: int, task: dict, base, *, wait, slots) -> dict:
         """One task: its row whatever its agent did (only a launcher failure, a
         quarantine or a cancellation leaves without one). Its copy always goes."""
-        from garuda.flows import combine, delegate, long_step
+        from garuda.flows import combine, delegate, long_step, prompting
         from garuda.flows.engine import LIMIT_CAUSE_CODES, _settled_sync
 
         label = task["id"]
@@ -937,8 +1023,9 @@ class _Orchestration:
         try:
             try:
                 prompt = self.agent_prompt(task)
-                spec = long_step.turn_spec(step=label, attempt=self.attempt, outputs=["notes"],
-                                           run=None, progress_path=None, baseline_session=None)
+                spec = None if native.is_native(plan) else long_step.turn_spec(
+                    step=label, attempt=self.attempt, outputs=["notes"], run=None,
+                    progress_path=None, baseline_session=None)
             except Exception:  # noqa: BLE001 - the lead's task text never unsettles the step
                 delegate._reraise_cancellation()
                 row["reason"] = "its assignment could not be prepared"
@@ -965,18 +1052,25 @@ class _Orchestration:
                 elif outcome.liveness in ("deadline", "silence"):
                     row["reason"] = ("ran past its deadline" if outcome.liveness == "deadline"
                                      else "was silent past its silence limit")
+                elif outcome.refusal is not None and native.is_native(plan):
+                    row["reason"] = str(outcome.refusal["message"])[:600]
                 elif outcome.refusal is not None:
                     row["reason"] = f"its harness refused to start ({outcome.refusal['code']})"
                 elif outcome.error_code == delegate.CAPACITY_CODE:
                     row["reason"] = "no harness capacity became free"
+                elif outcome.native_end:
+                    row["reason"] = ("its session ended without an accepted task_complete "
+                                     f"({outcome.native_end})")
                 else:
                     row["reason"] = "its session failed"
                 return row
-            ref, why = await self._notes(outcome, label)
-            if ref is None:
-                row["reason"] = why
-                return row
-            row["notes"] = ref
+            build = self._needs_built_notes(plan, outcome)
+            if not build:
+                ref, why = await self._notes(outcome, label)
+                if ref is None:
+                    row["reason"] = why
+                    return row
+                row["notes"] = ref
             try:
                 result = await _settled_sync(self._capture, label, base, task)
             except combine.CombineRefused as exc:
@@ -990,6 +1084,13 @@ class _Orchestration:
                                     "message": f"its work could not be captured "
                                                f"({type(exc).__name__})"})
                 return row
+            if build:  # after the capture: they name the files Garuda measured
+                ref, why = await self._notes(outcome, label, native.built_notes(
+                    outcome.output, result.paths, prompting.DELEGATE_NOTES_MAX))
+                if ref is None:
+                    row["reason"] = why
+                    return row
+                row["notes"] = ref
             row.update(status="done", result=result, changed=list(result.paths[:_LISTED]),
                        changed_total=len(result.paths))
             return row
