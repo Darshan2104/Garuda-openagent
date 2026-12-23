@@ -14,9 +14,13 @@
   again before the flow starts (by its resolved plan,
   ``flow.orchestrate_role_unsupported``);
 - the refusals of every run that cannot hold the step yet
-  (``flow.orchestrate_unsupported``): checked runs (``--check``),
-  dashboard-started and other owned runs, queued background runs and quota
-  recovery continuations.
+  (``flow.orchestrate_unsupported``): owned runs other than checked CLI flows and
+  dashboard flows, queued background runs, quota recovery continuations, and owned
+  runs with ``approvals.confined_copies`` on.
+
+**Owned runs (#1242).** In a checked flow (``--check``) or a dashboard flow every
+session is an owned worker whose closure is proved before its reply or copy is read:
+:mod:`garuda.flows.orchestrate_owned`.
 
 The step's configuration is parsed by ``garuda.config.garuda_yaml._orchestrate_step``:
 every agent is ``{role, prompt, web}``, ``max_rounds`` task rounds of at most
@@ -136,6 +140,8 @@ import time
 import unicodedata
 from pathlib import Path
 from typing import Any
+
+from garuda.flows.orchestrate_owned import OwnedSessions
 
 logger = logging.getLogger(__name__)
 
@@ -298,29 +304,41 @@ def session_plans(runner, step: dict) -> dict[str, object]:
     return plans
 
 
+#: ``approvals.confined_copies`` locks an owned editing delegate step's sessions to their
+#: copies (#1183); that lock is not wired for this step, so it is never silently dropped.
+CONFINED_MESSAGE = ("step {step} is an orchestrate step, whose agents cannot be locked to their "
+                    "copies yet, and approvals.confined_copies is on for owned runs; set it to "
+                    "false in your user garuda.yaml, or {how}")
+
+
 def run_refusal(runner) -> tuple[str, str] | None:
     """``(code, message)`` refusing a flow with an orchestrate step in this run, or None.
 
     Every run kind the step cannot run in yet, then the switch. Read from the
-    runner's own fields only, so every gate asks the same question.
+    runner's own fields and configuration only, so every gate asks the same question.
+    Besides a plain ``garuda flow run`` two owned runs hold the step (#1242), each
+    session an owned worker: a checked CLI flow and a dashboard flow, checked or not.
     """
+    from garuda.config.garuda_yaml import confined_copies_enabled
+
     step = next((s for s in runner.steps if is_orchestrate(s)), None)
     if step is None:
         return None
     how = f"run `garuda flow run {runner.name}` from a terminal without --check"
-    if runner.verification_request is not None or runner.verification_cli_checks is not None:
+    checked_cli = runner.verification_cli_checks is not None and runner.operation_binding is None
+    if runner.verification_request is not None and not (checked_cli or runner.owned_flow):
         return UNSUPPORTED_STOP, (f"step {step['id']} is an orchestrate step, which a checked "
-                                  f"flow (--check) cannot run yet; {how}")
-    if runner.operation_binding is not None:
-        return UNSUPPORTED_STOP, (f"step {step['id']} is an orchestrate step, which a "
-                                  f"dashboard-started flow cannot run yet; {how}")
-    if runner.require_owned or runner.background_admission is not None \
-            or runner.launch_kind != "flow":
+                                  "flow (--check) runs only from `garuda flow run --check` or "
+                                  f"the dashboard; {how}")
+    if (runner.require_owned and not (checked_cli or runner.owned_flow)) \
+            or runner.background_admission is not None or runner.launch_kind != "flow":
         return UNSUPPORTED_STOP, (f"step {step['id']} is an orchestrate step, which an owned, "
                                   f"queued or background run cannot run yet; {how}")
     if runner.quota_recovery is not None:
         return UNSUPPORTED_STOP, (f"step {step['id']} is an orchestrate step, which quota "
                                   f"recovery cannot continue yet; {how}")
+    if runner.require_owned and confined_copies_enabled(runner.resolved.config):
+        return UNSUPPORTED_STOP, CONFINED_MESSAGE.format(step=step["id"], how=how)
     if not enabled():
         return DISABLED_STOP, DISABLED_MESSAGE
     return None
@@ -422,9 +440,10 @@ def _stopped(code: str, message: str, step: str, cause: dict | None = None):
 # --- one attempt ---------------------------------------------------------------------------
 
 
-class _Orchestration:
+class _Orchestration(OwnedSessions):
     """One attempt of an orchestrate step (not a :class:`garuda.flows.delegate._Delegate`,
-    which assumes one worker role; its module-level helpers are reused)."""
+    which assumes one worker role; its module-level helpers are reused). In an owned run
+    every session is an owned worker (:class:`garuda.flows.orchestrate_owned.OwnedSessions`)."""
 
     def __init__(self, runner, step: dict, done: list[dict], *, attempt: int, plans: dict):
         from garuda.flows.engine import step_limits
@@ -482,6 +501,7 @@ class _Orchestration:
         #: Sessions started here and by the step's earlier attempts.
         self.started = 0
         self.started_earlier = 0
+        self.init_owned(runner)
 
     # -- records -----------------------------------------------------------------------
 
@@ -849,15 +869,17 @@ class _Orchestration:
         while True:
             try:
                 if slots is None:
-                    return await self.runner.launcher(launch)
+                    return await self._call(launch)
                 async with slots:
-                    return await self.runner.launcher(launch)
+                    return await self._call(launch)
             except CapacityUnavailable:
                 left = wait.left()
                 if left <= 0:
                     return StepResult("", False, "", error=(
                         f"no {launch.role_plan.runtime_id} capacity became free before the "
                         "wait for capacity ended"), error_code=delegate.CAPACITY_CODE)
+            except delegate._LaunchError:
+                raise
             except (RoleRefused, StepCleanupUnproved) as exc:
                 raise delegate._Quarantine(exc, launch.role_plan.role) from exc
             except Exception as exc:
@@ -868,7 +890,8 @@ class _Orchestration:
                       approve: tuple = (), turns=None, wait=None, slots=None):
         """One session in ``workspace`` (its own copy) with its role's own plan,
         permissions and harness mode; no lease capability (it takes its own lease on
-        its copy) and no approval handler (an ask nothing approves is denied)."""
+        its copy; an owned one borrows the flow's, #1242) and no approval handler (an
+        ask nothing approves is denied)."""
         from garuda.flows.engine import StepLaunch
 
         self.sessions += 1
@@ -878,7 +901,7 @@ class _Orchestration:
             role=plan.role, role_plan=plan, prompt=prompt, workspace=str(workspace),
             capability=None, attempt=self.attempt, no_edits=False, store=self.runner.store,
             limits=self.limits, turns=turns, approve_kinds=tuple(approve))
-        outcome = await self._launch(launch, wait=wait or self.capacity_wait(), slots=slots)
+        outcome = await self._owned_launch(launch, wait=wait, slots=slots)
         self.outcomes.append(outcome)
         return outcome
 
@@ -1522,7 +1545,7 @@ class _Orchestration:
         recovery quarantines and never replays)."""
         from garuda.flows import combine
         from garuda.flows.delegate import _reraise_cancellation
-        from garuda.flows.engine import _settled_sync
+        from garuda.flows.engine import FlowStopped, _settled_sync
 
         try:
             combination = await _settled_sync(self._final_combination)
@@ -1535,6 +1558,12 @@ class _Orchestration:
                 "nothing was applied"))
         summary = {"patch_digest": combination.patch_digest, "tree": combination.tree,
                    "paths": len(combination.paths)}
+        try:
+            self.runner._validate_operation_workspace()
+        except FlowStopped as exc:  # a dashboard flow's admitted workspace was replaced
+            self.combine_record = {"status": "not_applied", "reason": exc.code}
+            return _stopped(exc.code, f"{exc}; nothing was applied", self.step_id)
+        self.applying = True
         await self._record({"event": "combine", "status": "applying", "attempt": self.attempt,
                             **summary})
         try:
@@ -1571,6 +1600,9 @@ def _task_record(row: dict) -> dict:
         out["refusal"] = row["refusal"]
     if row.get("reused_from") is not None:
         out["reused_from"] = row["reused_from"]
+    if row.get("status") == "done" and isinstance(row.get("patch"), dict):
+        # What a checked flow's evidence compares the stored patch with (#1242).
+        out["patch"] = {key: row["patch"].get(key) for key in ("file", "digest")}
     return out
 
 
@@ -1674,6 +1706,9 @@ async def run(runner, step: dict, done: list, lease, *, attempt: int) -> dict:
         raise FlowStopped(*refusal, step=step["id"])
     plans = session_plans(runner, step)
     work = _Orchestration(runner, step, done, attempt=attempt, plans=plans)
+    if work.owned:
+        runner._validate_operation_workspace()
+        work.lease = lease
     work.inputs = await runner._inputs(step, done)
     work.attached = await runner._attachments(work.inputs, done)
     work.version = version_before = await runner._version_for_flow()
@@ -1698,6 +1733,8 @@ async def run(runner, step: dict, done: list, lease, *, attempt: int) -> dict:
                        f"step: {message}; no session was started", step["id"]) from exc
     try:
         await _settled_sync(work.load_earlier)
+        if work.owned:
+            await _settled_sync(work.gate_history)
         await _settled_sync(_append, runner.dir / JOURNAL,
                             {"event": "intent", "index": step["index"], "step": step["id"],
                              "attempt": attempt, "at": _now()})
@@ -1715,8 +1752,20 @@ async def _attempt(runner, step: dict, work: _Orchestration, guard, version_befo
     """The attempt after its intent: the sessions, the apply and the receipt. Raises only
     for a quarantine or what leaves the intent without a receipt."""
     from garuda.flows import measure, stray_changes
-    from garuda.flows.delegate import _LaunchError, _Quarantine, _reraise_cancellation
-    from garuda.flows.engine import _now, _settled_sync, _stamp, _stop_record, _timing
+    from garuda.flows.delegate import (
+        _LaunchError,
+        _owned_boundary,
+        _Quarantine,
+        _reraise_cancellation,
+    )
+    from garuda.flows.engine import (
+        INTERRUPTED_STOP,
+        _now,
+        _settled_sync,
+        _stamp,
+        _stop_record,
+        _timing,
+    )
 
     started = (_stamp(), time.monotonic())
     await work._record({"event": "start", "attempt": attempt,
@@ -1734,14 +1783,26 @@ async def _attempt(runner, step: dict, work: _Orchestration, guard, version_befo
             raise
         except Exception as exc:  # noqa: BLE001 - nothing a session wrote unsettles the step
             _reraise_cancellation()
+            if work.unproved_stop is not None:
+                raise _LaunchError(work.unproved_stop) from exc  # an unproved session decides
             stop = _stopped("flow.step_failed", "Garuda could not complete the orchestrate "
                             f"step ({type(exc).__name__}); nothing was applied", step["id"])
+    except asyncio.CancelledError:
+        # A stop of an owned run (#1242) settles when every session is proved closed and
+        # nothing was applied; else the cancellation stands and the intent stays open.
+        stop = work.settle_interruption()
+        if stop is None:
+            raise
     except _LaunchError as exc:
         # The launcher itself failed: the attempt keeps its intent without a receipt.
+        if work.unproved_stop is not None and exc.exc is not work.unproved_stop:
+            raise work.unproved_stop from exc.exc
         raise exc.exc from exc.exc.__cause__
     except _Quarantine as exc:
         from garuda.flows.engine import StepCleanupUnproved
 
+        if work.owned:
+            await lease.stop_heartbeat()  # nothing proves that harness gone
         if isinstance(exc.exc, StepCleanupUnproved):
             stopped = await runner._quarantine_failed_turn(step, attempt, exc.role, exc.exc,
                                                            started)
@@ -1750,7 +1811,14 @@ async def _attempt(runner, step: dict, work: _Orchestration, guard, version_befo
                                                              started)
         raise stopped from exc.exc
     # Every session has settled: none of them may have touched the flow workspace.
-    check = await _settled_sync(guard.check)
+    try:
+        check = await _settled_sync(guard.check)
+    except asyncio.CancelledError:
+        interrupted = work.settle_interruption()
+        if interrupted is None:
+            raise
+        check = await _settled_sync(guard.check)
+        stop = stop or interrupted
     if not check.unchanged:
         stop = _stopped("flow.no_edits_changed",
                         stray_changes.stop_message(check, runner.workspace,
@@ -1759,9 +1827,16 @@ async def _attempt(runner, step: dict, work: _Orchestration, guard, version_befo
         await work._record_settled({"event": "withdrawn", "attempt": attempt,
                                     "reason": "flow.no_edits_changed"})
     if stop is None:
-        stop = await work.finish()
-    elif work.combine_record is None:
+        try:
+            stop = await work.finish()
+        except asyncio.CancelledError:
+            stop = work.settle_interruption()
+            if stop is None:
+                raise
+    if stop is not None and work.combine_record is None:
         work.combine_record = {"status": "not_applied", "reason": stop.code}
+    if stop is not None and stop.code == INTERRUPTED_STOP:
+        await _settled_sync(work.add_unfinished_rounds)
     # From here on nothing may fail in an ordinary way: the work may be applied.
     try:
         version_after = await runner._version_for_flow()
@@ -1772,6 +1847,9 @@ async def _attempt(runner, step: dict, work: _Orchestration, guard, version_befo
     if stop is not None:
         for member in work.members:
             member["outputs"] = []
+    # An owned attempt's one evidence boundary, after the apply, so it holds the applied
+    # work. If it cannot be published the intent keeps no receipt: never replayed.
+    boundary = await _owned_boundary(runner, lease, step["id"], attempt) if work.owned else None
     receipt: dict[str, Any] = {
         "index": step["index"], "step": step["id"], "kind": "orchestrate",
         "orchestrate": json.loads(json.dumps(work.settings)), "role": work.lead_plan.role,
@@ -1791,6 +1869,9 @@ async def _attempt(runner, step: dict, work: _Orchestration, guard, version_befo
         **({"limits": work.limits.record()} if work.limits is not None else {}),
         # Only an applied attempt: its message says Garuda applied the accepted work.
         **({"warning": work.warning} if work.warning is not None and stop is None else {}),
+        # An owned attempt (#1242): each launched session's proved closure, and the boundary.
+        **({"closures": work.closures} if work.owned else {}),
+        **({"evidence_boundary": boundary} if boundary is not None else {}),
     }
     receipt["workspace_version_after"] = version_after
     receipt["status"] = "done" if stop is None else "stopped"

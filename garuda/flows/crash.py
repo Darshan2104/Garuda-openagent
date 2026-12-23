@@ -27,7 +27,9 @@ written: the attempt stays quarantined and the refusal says what is uncertain
 and which command comes next. Unchecked CLI flows are never continued this way,
 and neither is a ``delegate`` step's attempt (#1172), which runs several owned
 sessions at once, nor an owned parallel group's attempt (#1207), which runs one
-owned worker per member.
+owned worker per member. An ``orchestrate`` step's attempt (#1242) is, when it never started
+writing into the workspace and facts 3 to 5 hold for every session its progress records
+say it launched (:func:`garuda.flows.orchestrate_owned.crash_sessions`).
 
 A **dashboard-started** (owned) flow, checked or not, runs every step in the
 same owned worker under the same subreaper and writes the same launch record,
@@ -196,62 +198,76 @@ def prove(store, flow_session: str, meta: dict, *, recover=None, owned: bool = F
                 f"{label} {flow_session} is still recorded running and its process cannot be "
                 f"proved gone; {recover_next}", step=step)
     from garuda.flows.delegate import PROGRESS_SUFFIX
+    from garuda.flows.orchestrate_owned import crash_sessions
 
-    if (engine.flow_dir(store, flow_session) / "progress"
-            / f"{step}-{attempt}{PROGRESS_SUFFIX}").exists():
+    directory = engine.flow_dir(store, flow_session)
+    sessions, why = crash_sessions(directory, step, attempt)
+    if why is not None:
+        refuse(f"it is an orchestrate step's attempt and {why}", new_flow)
+    if sessions is None and (directory / "progress"
+                             / f"{step}-{attempt}{PROGRESS_SUFFIX}").exists():
         # A delegate attempt (#1172) runs several owned sessions at once and has no
         # single launch record: its crash is never continued.
         refuse("it is a delegate step's attempt, whose several owned sessions and their "
                "records are never continued after the flow's process died", new_flow)
-    record = launches.read(engine.flow_dir(store, flow_session), step, attempt)
+    if sessions is None:
+        record = launches.read(directory, step, attempt)
+        records = [record]
+    else:
+        record, records = None, sessions
     if isinstance(record, dict) and record.get("kind") == launches.GROUP_KIND:
         # An owned parallel group's attempt (#1207), as its own record says: one
         # owned worker per member, each with its own launch record.
         refuse("it is a parallel group's attempt, whose several owned workers are never "
                "continued after the flow's process died", new_flow)
-    if (record is None or record.get("backend") != "linux-subreaper"
-            or not _identity(record.get("supervisor"))
-            or not _identity(record.get("parent_owner"))
-            or not isinstance(record.get("session_id"), str)):
-        refuse("no launch record shows the attempt's owned worker ran under Garuda's Linux "
-               "subreaper with recorded identities", new_flow)
-    command = record.get("command")
-    if record.get("phase") == "active" and not _identity(command):
-        refuse("the worker's launch was acknowledged without a usable identity", new_flow)
-    if record.get("phase") == "activating":
-        refuse("the worker was being activated and its identity was never recorded", new_flow)
-    if record.get("phase") not in {"prepared", "active"}:
-        refuse("the attempt's launch record is incomplete", new_flow)
-    # Every liveness and /proc fact below is about this kernel's pid namespace:
-    # refuse unless the attempt's processes and the flow's owner ran in it.
     from garuda.runtime.ownership import same_host_refusal
 
     state = meta.get("state") if isinstance(meta.get("state"), dict) else {}
     flow_owner = state.get("owner") if meta.get("flow_state") == "running" else None
-    elsewhere = same_host_refusal(record.get("host"), [
-        who for who in (record["supervisor"], command, record["parent_owner"], flow_owner)
-        if isinstance(who, dict)])
-    if elsewhere is not None:
-        raise engine.FlowStopped(
-            HOST_UNPROVED,
-            f"{label} {flow_session} lost its process while step {step} (attempt {attempt}) "
-            f"was running, and Garuda cannot prove that attempt ran on this host: {elsewhere}. "
-            "A process that is absent here may still run there, so the attempt stays "
-            f"quarantined and is never replayed. Next: resume from the host (and pid "
-            f"namespace) whose dashboard or flow ran it, or {new_flow}", step=step)
-    for role, who in (("subreaper supervisor", record["supervisor"]), ("worker", command)):
-        if who is None:
-            continue
-        alive = owner_liveness(who)
-        if alive is not False:
-            refuse(f"the step's {role} (pid {who['pid']}) "
-                   + ("is still running" if alive else "cannot be proved gone"),
-                   "wait for it to exit (it closes its tree when its parent dies), then "
-                   f"{resume} again")
-    parent = record["parent_owner"]
-    if owner_liveness(parent) is not False:
-        refuse(f"the lease owner the attempt ran under (pid {parent['pid']}) is not proved dead",
-               recover_next)
+    # One record per owned worker: a plain step's one, or every session's of an
+    # orchestrate attempt, all launched under one lease owner.
+    for record in records:
+        if (record is None or record.get("backend") != "linux-subreaper"
+                or not _identity(record.get("supervisor"))
+                or not _identity(record.get("parent_owner"))
+                or not isinstance(record.get("session_id"), str)):
+            refuse("no launch record shows the attempt's owned worker ran under Garuda's Linux "
+                   "subreaper with recorded identities", new_flow)
+        command = record.get("command")
+        if record.get("phase") == "active" and not _identity(command):
+            refuse("the worker's launch was acknowledged without a usable identity", new_flow)
+        if record.get("phase") == "activating":
+            refuse("the worker was being activated and its identity was never recorded", new_flow)
+        if record.get("phase") not in {"prepared", "active"}:
+            refuse("the attempt's launch record is incomplete", new_flow)
+        # Every liveness and /proc fact below is about this kernel's pid namespace:
+        # refuse unless the attempt's processes and the flow's owner ran in it.
+        elsewhere = same_host_refusal(record.get("host"), [
+            who for who in (record["supervisor"], command, record["parent_owner"], flow_owner)
+            if isinstance(who, dict)])
+        if elsewhere is not None:
+            raise engine.FlowStopped(
+                HOST_UNPROVED,
+                f"{label} {flow_session} lost its process while step {step} (attempt {attempt}) "
+                f"was running, and Garuda cannot prove that attempt ran on this host: {elsewhere}. "
+                "A process that is absent here may still run there, so the attempt stays "
+                f"quarantined and is never replayed. Next: resume from the host (and pid "
+                f"namespace) whose dashboard or flow ran it, or {new_flow}", step=step)
+        for role, who in (("subreaper supervisor", record["supervisor"]), ("worker", command)):
+            if who is None:
+                continue
+            alive = owner_liveness(who)
+            if alive is not False:
+                refuse(f"the step's {role} (pid {who['pid']}) "
+                       + ("is still running" if alive else "cannot be proved gone"),
+                       "wait for it to exit (it closes its tree when its parent dies), then "
+                       f"{resume} again")
+        parent = record["parent_owner"]
+        if owner_liveness(parent) is not False:
+            refuse(f"the lease owner the attempt ran under (pid {parent['pid']}) is not proved dead",
+                   recover_next)
+        if parent != records[0]["parent_owner"]:
+            refuse("its sessions ran under different lease owners", new_flow)
     if dry:
         survivors, why = descendant_scan(parent)
         if survivors is None:
@@ -290,7 +306,11 @@ def prove(store, flow_session: str, meta: dict, *, recover=None, owned: bool = F
         refuse(f"a live workspace lease still names the flow (pid {held[0].pid})", recover_next)
     if slots:
         refuse(f"capacity slot {slots[0]['holder']} still names the flow", recover_next)
-    return {"version": 1, "step": step, "attempt": attempt, "session_id": record["session_id"],
+    return {"version": 1, "step": step, "attempt": attempt,
+            "session_id": record["session_id"] if sessions is None else None,
+            **({"orchestrate": True, "sessions": [
+                {key: row.get(key) for key in ("label", "session_id", "supervisor", "command")}
+                for row in records]} if sessions is not None else {}),
             "backend": "linux-subreaper", "supervisor": dict(record["supervisor"]),
             "command": dict(command) if command else None,
             "parent_owner": dict(parent), "host": dict(record["host"]),
