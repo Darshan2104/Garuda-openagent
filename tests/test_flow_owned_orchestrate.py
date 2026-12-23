@@ -173,9 +173,9 @@ async def test_a_reply_and_a_copy_are_read_only_after_the_closure_is_proved(repo
         await prove(self, launch, outcome, **kw)
         order.append(("closed", launch.step_id.partition(":")[2]))
 
-    def parsed(self, reply, turn):
+    def parsed(self, reply, turn, **kw):
         order.append(("read", f"lead-{turn}"))
-        return parse(self, reply, turn)
+        return parse(self, reply, turn, **kw)
 
     def captured(self, label, base, task):
         order.append(("read", label))
