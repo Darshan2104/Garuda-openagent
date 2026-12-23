@@ -29,6 +29,8 @@ nothing**.
 Use a normal flow ([Defining a flow](defining-flows.md)) or a single
 `garuda run` when:
 
+- **The work fits in one agent session.** Use a single `garuda run`, even when the
+  work splits into independent files.
 - **The work is sequential.** If each part depends on the one before, splitting
   it only adds hand-offs.
 - **Cost matters.** A team costs about 3 to 10 times one agent ([Cost](#cost)).
@@ -36,7 +38,8 @@ Use a normal flow ([Defining a flow](defining-flows.md)) or a single
   [packaged flow](starters.md#packaged-flows) is cheaper and easier to predict.
 
 An orchestrate step pays off when the task splits into **independent parts on
-different files**, such as a feature, its tests and its docs.
+different files**, such as a feature, its tests and its docs, and each part is large
+enough to outweigh the lead's own turns.
 
 ## Quick start
 
@@ -347,7 +350,8 @@ before any work.
 | The most one attempt may use | 30 | about 660,000 |
 
 A requested change in a [review](defining-flows.md#review-or-check-an-orchestrate-step)
-runs the whole step again. To spend less:
+runs the whole step again. A reviewer on a stronger model than the agents can be about
+half of the bill. To spend less:
 
 - lower `max_rounds` and `max_parallel`;
 - give simple work to agents on a cheaper model;
