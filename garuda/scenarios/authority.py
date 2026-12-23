@@ -340,7 +340,8 @@ def _orchestrate_scope(plan, context, step: dict, index: int, roles: dict, steps
     ``approvals.confined_copies``, whose lock this step does not have. Its lead and
     every agent role is scoped against the dashboard ceiling like any role's, and each
     is listed with its part and, for an agent, whether it may fetch from the web; so is
-    its ``review.by`` reviewer. A native-loop or read-only lead or agent is refused.
+    its ``review.by`` reviewer. A lead or agent that is read-only on an
+    external harness is refused.
     """
     from garuda.flows import orchestrate
 
@@ -370,11 +371,13 @@ def _orchestrate_scope(plan, context, step: dict, index: int, roles: dict, steps
     for part, role in orchestrate.parts(step):
         if role not in context.role_plans:
             continue
-        roles[role] = _role_scope(context, role, no_edits=False,
+        # Only a native role can be read-only here (`owned_member`).
+        no_edits = orchestrate.read_only(context.role_plans[role])
+        roles[role] = _role_scope(context, role, no_edits=no_edits,
                                   max_permission=max_permission, block=block)
         name = part.removeprefix("agent ")
         steps.append({"index": index, "id": step.get("id"), "role": role,
-                      "permission": roles[role]["permission"], "no_edits": False,
+                      "permission": roles[role]["permission"], "no_edits": no_edits,
                       "orchestrate": {"part": part} if part == "lead" else
                       {"part": part, "web": agents[name]["web"]}})
     reviewer = (step.get("review") or {}).get("by")

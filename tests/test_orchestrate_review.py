@@ -694,16 +694,22 @@ def test_every_fix_the_unchecked_edit_advice_names_loads_and_ends_it():
     assert _advice(_config(after=[review]), checks_configured=True) == []
 
 
-@pytest.mark.parametrize("why", ["a native member", "a read-only member", "confined copies"])
+@pytest.mark.parametrize("why", ["a read-only member", "confined copies"])
 def test_the_advice_names_no_checked_run_the_step_would_be_refused_in(why):
     config = _config(after=[])
-    if why == "a native member":
-        config["roles"]["scout"] = {"harness": "native", "model_id": "n/1"}
     if why == "a read-only member":
         config["roles"]["scout"] = {"harness": "claude", "permissions": "readonly"}
     (item,) = _advice(config, confined_copies=why == "confined copies")
     assert "a later check step" in item["fix"]
     assert "--check" not in item["detail"] and "checks:" not in item["fix"]
+
+
+@pytest.mark.parametrize("more", [{}, {"permissions": "readonly"}])
+def test_the_advice_names_a_checked_run_for_a_native_member(more):
+    config = _config(after=[])
+    config["roles"]["scout"] = {"harness": "native", "model_id": "n/1", **more}
+    (item,) = _advice(config)
+    assert "--check" in item["detail"] and "checks: in garuda.yaml" in item["fix"]
 
 
 @pytest.mark.parametrize("after", [[], [{"id": "last", "role": "coder"}]])

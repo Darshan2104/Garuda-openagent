@@ -543,6 +543,12 @@ async def test_more_agents_than_harness_capacity_take_turns_and_finish(repo, mon
             busy["now"] = True
             try:
                 await asyncio.sleep(.05)
+                # The round's first session keeps the slot until another one was refused,
+                # however late a loaded machine starts it.
+                end = time.monotonic() + 30
+                while (":r1-" in launch.step_id and not busy["refused"]
+                       and time.monotonic() < end):
+                    await asyncio.sleep(.01)
                 if callable(answer):
                     return await answer(launch, session_id)
                 return StepResult(session_id, True, answer, _closure(launch, session_id))

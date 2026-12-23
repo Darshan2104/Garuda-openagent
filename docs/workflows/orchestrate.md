@@ -29,6 +29,8 @@ nothing**.
 Use a normal flow ([Defining a flow](defining-flows.md)) or a single
 `garuda run` when:
 
+- **The work fits in one agent session.** Use a single `garuda run`, even when the
+  work splits into independent files.
 - **The work is sequential.** If each part depends on the one before, splitting
   it only adds hand-offs.
 - **Cost matters.** A team costs about 3 to 10 times one agent ([Cost](#cost)).
@@ -36,7 +38,8 @@ Use a normal flow ([Defining a flow](defining-flows.md)) or a single
   [packaged flow](starters.md#packaged-flows) is cheaper and easier to predict.
 
 An orchestrate step pays off when the task splits into **independent parts on
-different files**, such as a feature, its tests and its docs.
+different files**, such as a feature, its tests and its docs, and each part is large
+enough to outweigh the lead's own turns.
 
 ## Quick start
 
@@ -150,7 +153,9 @@ sequenceDiagram
    what it did, what it changed, how it checked it and what is still open.
 3. **Garuda checks each task.** A change outside the task's `paths` fails the task,
    and so does any change in a read-only task (`paths: []`). A failed task's
-   changes are dropped, the lead is told why, and the run goes on.
+   changes are dropped, the lead is told why, and the run goes on. Files Git does
+   not track in `__pycache__`, `.pytest_cache`, `.mypy_cache` and `.ruff_cache`
+   folders are neither counted nor applied.
 4. **Next lead turn.** The lead sees the status of every task, the latest notes
    and a diff of the last round. It sends more tasks or a summary.
 5. **Finish.** On a summary, Garuda writes all accepted changes to your workspace,
@@ -283,7 +288,8 @@ Two agents may share a role with different prompts.
   [protections](defining-flows.md#protections-flowsprotections).
 - **Approvals.** Nobody answers an agent's requests during the step. What its
   role's permissions and `approvals.allow` do not cover is denied. Allow the
-  commands your agents need, such as your test command.
+  commands your agents need, such as your test command. Garuda tells each session its
+  role's list, and to run a command without pipes, redirects or chaining.
 
 Every key is in the [Configuration reference](../reference/configuration.md#flows).
 
@@ -295,6 +301,7 @@ Every key is in the [Configuration reference](../reference/configuration.md#flow
   external harness they need a [Docker image](roles.md#read-only-roles-run-in-docker),
   or, on Claude Code and Codex only, `readonly_without_docker: copy`
   ([details](../reference/configuration.md#read-only-roles-in-an-orchestrate-step)).
+  Checked and dashboard runs hold a read-only role only with `harness: native`.
 - **A read-only lead cannot run tests.** Give them to an agent that can.
 
 You rarely need a read-only agent: the lead can give any agent a task with
@@ -310,8 +317,8 @@ You rarely need a read-only agent: the lead can give any agent a task with
 | A queued background run | No |
 | [Automatic quota recovery](recovery.md#automatic-quota-recovery) | No: resume the flow yourself after the limit resets |
 
-Checked and dashboard runs refuse the step when the lead or an agent is a native
-or read-only role, or when `approvals.confined_copies` is on. Every refusal is
+Checked and dashboard runs refuse the step when the lead or an agent is read-only on an
+external harness, or when `approvals.confined_copies` is on. Every refusal is
 `flow.orchestrate_unsupported`, before any session starts.
 
 ## Limits to know about
@@ -344,7 +351,8 @@ before any work.
 | The most one attempt may use | 30 | about 660,000 |
 
 A requested change in a [review](defining-flows.md#review-or-check-an-orchestrate-step)
-runs the whole step again. To spend less:
+runs the whole step again. A reviewer on a stronger model than the agents can be about
+half of the bill. To spend less:
 
 - lower `max_rounds` and `max_parallel`;
 - give simple work to agents on a cheaper model;
@@ -409,7 +417,7 @@ Start with `garuda flow show latest`: it says why each task failed.
 | Code | What to do first |
 |---|---|
 | `config.orchestrate_disabled`, `flow.orchestrate_disabled` | Turn the [switch](#quick-start) on |
-| `flow.orchestrate_unsupported` | Run it from a terminal without `--check` ([Where it runs](#where-it-runs)) |
+| `flow.orchestrate_unsupported` | Run it from a terminal without `--check`, or give a read-only role `harness: native` ([Where it runs](#where-it-runs)) |
 | `flow.orchestrate_role_unsupported` | Remove `web: true` from a native or read-only agent |
 | `workspace.readonly_unenforced` | Give the read-only role an image or `readonly_without_docker: copy` |
 | `flow.review_not_independent` | Give the reviewer another model than the lead and every agent |

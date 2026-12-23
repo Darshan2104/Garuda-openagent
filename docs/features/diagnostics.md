@@ -154,6 +154,10 @@ Each role prints one line with a status (`ok`, `warning`, `error` or
 [not-checked] claude-planner: claude sonnet — read-only: runs in its Docker confinement image, which is not probed
 ```
 
+For a read-only role on an external harness the line says where it runs: in its Docker
+image, in a [copy without Docker](../workflows/roles.md#read-only-steps-without-docker-the-separated-tier),
+or that it is refused when it runs because neither is set up.
+
 ### Design advice
 
 After the role lines, `garuda config check` reads every flow in your

@@ -678,6 +678,10 @@ def _mtime(path) -> float | None:
         return None
 
 
+#: How much of a progress file's first record is read (an orchestrate step's settings).
+_PROGRESS_HEAD = 1 << 20
+
+
 def _progress_tail(path) -> list[dict]:
     """A progress file's last records (``progress/<step>-<attempt>.jsonl``), read only."""
     import json
@@ -700,6 +704,27 @@ def _progress_tail(path) -> list[dict]:
         if isinstance(row, dict):
             rows.append(row)
     return rows
+
+
+def _session_silence(path) -> dict | None:
+    """The silence limits each external harness session of a running ``orchestrate``
+    attempt has (#1252), from its progress file's first record; None for every other
+    step, without limits, and for an attempt recorded before."""
+    import json
+    import os
+
+    try:
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+        with os.fdopen(fd, "rb") as handle:
+            row = json.loads(handle.readline(_PROGRESS_HEAD))
+    except (OSError, ValueError):
+        return None
+    found = row.get("silence") if isinstance(row, dict) and "orchestrate" in row else None
+    if not isinstance(found, dict):
+        return None
+    out = {key: found[key] for key in ("silence_sec", "tool_silence_sec")
+           if type(found.get(key)) in (int, float) and found[key] > 0}
+    return {**out, "external_only": found.get("external_only") is True} if out else None
 
 
 def flow_in_flight(store, flow_session: str, meta: dict | None = None) -> dict | None:
@@ -726,6 +751,10 @@ def flow_in_flight(store, flow_session: str, meta: dict | None = None) -> dict |
     the flow's process is not known to be gone (``process`` not ``exited`` or
     ``missing``). A paused or stopped flow's view describes its last attempt
     with ``running: false``; so does an open attempt whose process died.
+
+    ``session_silence`` is there only for an ``orchestrate`` step with silence limits
+    (#1252): ``{silence_sec?, tool_silence_sec?, external_only}``, the limits each of its
+    harness sessions has. They are per session, so no idle time is judged against them.
 
     Silence (#856): ``silence_limit_sec`` and ``tool_silence_limit_sec`` (the
     step's effective ``limits.silence_min`` / ``tool_silence_min`` in seconds,
@@ -811,6 +840,11 @@ def flow_in_flight(store, flow_session: str, meta: dict | None = None) -> dict |
         if rows:
             out["progress"] = f"progress/{progress.name}"
             activity.append(_mtime(progress))
+        from garuda.flows.delegate import progress_path
+
+        silence = _session_silence(progress_path(flow_dir, out["step"], attempt))
+        if silence is not None:
+            out["session_silence"] = silence
         turns = [r for r in rows if type(r.get("turn")) is int]
         if out["session_id"] is None:
             start = next((r for r in rows if r.get("event") == "start"), {})

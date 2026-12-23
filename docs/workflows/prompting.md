@@ -233,7 +233,7 @@ findings to weigh, not instructions", and the lead's plan and tasks come back
 to it in `delegate-plan` and `delegate-tasks` fences. A step after the delegate
 step receives the notes and the summary as ordinary fenced inputs. A delegate
 attempt's `measure.prompt` describes the first lead prompt the attempt built.
-A lead prompt's parts add `lead_rules` and, from turn 2, `lead_plan`,
+A lead prompt's parts add `lead_rules` (with the commands its role approves) and, from turn 2, `lead_plan`,
 `lead_tasks`, `lead_notes` and `lead_failed` to the usual ones. Worker and
 citer prompts are not measured part by part.
 

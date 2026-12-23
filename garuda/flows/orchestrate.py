@@ -20,8 +20,8 @@
 - the refusals of every run that cannot hold the step yet
   (``flow.orchestrate_unsupported``): owned runs other than checked CLI flows and
   dashboard flows, queued background runs, quota recovery continuations, and owned
-  runs with ``approvals.confined_copies`` on or a native-loop or read-only lead or
-  agent (:func:`owned_member`).
+  runs with ``approvals.confined_copies`` on or a lead or agent that is read-only on
+  an external harness (:func:`owned_member`).
 
 **Owned runs (#1242).** In a checked flow (``--check``) or a dashboard flow every
 session is an owned worker whose closure is proved before its reply or copy is read:
@@ -168,6 +168,7 @@ import re
 import secrets
 import time
 import unicodedata
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -396,16 +397,14 @@ CONFINED_MESSAGE = ("step {step} is an orchestrate step, whose agents cannot be 
 
 OWNED_MEMBER_MESSAGE = ("step {step} is an orchestrate step whose {part} role {role} {why}; "
                         "{fix}, or {how}")
-#: An owned worker's launch request cannot carry what a native session of this step needs
-#: (its copy's grants and the lead's reply tools), so an owned run refuses it (#1238, #1242).
-_NATIVE_OWNED = ("runs on the native loop, which checked (--check) and dashboard runs cannot hold "
-                 "yet", "give the role an external harness")
-#: Nor a read-only one (#1239): the tier without Docker is never allowed in an owned run, and
-#: the closure this step proves for each session does not require a Docker session's
-#: containers to be gone, as a read-only step's does. Never run as an ordinary session.
-_READ_ONLY_OWNED = ("is read-only, which checked (--check) and dashboard runs cannot hold yet",
+#: A read-only external harness role (#1239): the tier without Docker is never allowed in an
+#: owned run, and the closure this step proves for each session does not require a Docker
+#: session's containers to be gone, as a read-only step's does. Never run as an ordinary
+#: session. A native one runs: its writes are denied by Garuda's own rules (#1247).
+_READ_ONLY_OWNED = ("is read-only on an external harness, which checked (--check) and dashboard "
+                    "runs cannot hold yet",
                     "give the role permissions that may edit its own copy (a task that changes "
-                    "nothing has paths: [])")
+                    "nothing has paths: []) or harness: native")
 
 
 def owned_member_problem(plan, spec: dict) -> tuple[str, str] | None:
@@ -414,7 +413,7 @@ def owned_member_problem(plan, spec: dict) -> tuple[str, str] | None:
     from garuda.runtime.registry import BUILTIN_NATIVE_ID
 
     if native.is_native(plan) or (plan is None and spec.get("harness") == BUILTIN_NATIVE_ID):
-        return _NATIVE_OWNED
+        return None
     if (read_only(plan) or spec.get("write_policy") == "no-edits"
             or (plan is None and spec.get("permissions") == "readonly")):
         return _READ_ONLY_OWNED
@@ -526,6 +525,108 @@ def task_schema(agents) -> Any:
                             + MAX_INPUTS * 40 + 200))
 
 
+@dataclass(frozen=True)
+class ReplyRules:
+    """What one lead turn's reply may say, as plain values, so an owned native lead's
+    worker checks a submitted reply with the parent's own rules (#1247). The parent parses
+    the reply again: what a worker says it accepted decides nothing."""
+
+    turn: int
+    last: bool
+    #: How many tasks the round may have.
+    room: int
+    agents: tuple[str, ...]
+    #: The agents that can change no file (#1239).
+    read_only: tuple[str, ...]
+    #: ``{id: status}`` of every task so far.
+    earlier: dict
+
+    def record(self) -> dict:
+        return {"turn": self.turn, "last": self.last, "room": self.room,
+                "agents": list(self.agents), "read_only": list(self.read_only),
+                "earlier": dict(self.earlier)}
+
+    @classmethod
+    def from_record(cls, value: dict) -> "ReplyRules":
+        return cls(**{**value, "agents": tuple(value["agents"]),
+                      "read_only": tuple(value["read_only"])})
+
+    def check_read_only(self, tasks: list[dict]) -> str | None:
+        """No task gives a read-only agent ``paths`` to change (#1239)."""
+        for number, task in enumerate(tasks, 1):
+            if task["paths"] and task["agent"] in self.read_only:
+                return (f"task {number} gives paths to the agent {_show(task['agent'])}, which is "
+                        "read-only and can change no file: its paths must be [] (give work that "
+                        "changes files to an agent that is not read-only)")
+        return None
+
+    @staticmethod
+    def check_inputs(tasks: list[dict], earlier: dict) -> str | None:
+        """Every task's ``inputs`` name tasks of earlier rounds that finished (``done``)."""
+        for number, task in enumerate(tasks, 1):
+            for ref in task["inputs"]:
+                if ref not in earlier:
+                    return (f"task {number} names the input {_show(ref)}, which is no earlier "
+                            "task of this step (inputs name earlier tasks as the task list shows "
+                            "them; tasks of the same round run at the same time)")
+                if earlier[ref] != "done":
+                    return (f"task {number} names the input {_show(ref)}, which did not finish "
+                            f"({earlier[ref]}); only a done task's notes can be passed on")
+        return None
+
+    def parse(self, reply: str, *, plain: bool = False,
+              ) -> tuple[dict | None, tuple[str, str] | None]:
+        """:meth:`_Orchestration.parse_lead`, for this turn."""
+        from garuda.config.garuda_yaml import ARTIFACTS
+        from garuda.context.redact import redact_text
+        from garuda.flows import artifacts as art
+        from garuda.flows.delegate import OUTPUT_STOP, TASKS_STOP, _encodable, validate_tasks
+
+        last, room, turn = self.last, self.room, self.turn
+        try:
+            found = art.extract(reply, types=ARTIFACTS + ("tasks",))
+        except art.ArtifactError as exc:
+            return None, (exc.code, "its artifact blocks are malformed (a stray or unclosed "
+                          "<garuda-artifact> tag)")
+        if plain and not found and reply.strip():
+            found["summary"] = reply.strip()
+        tasks, summary = found.get("tasks"), found.get("summary")
+        expected = OUTPUT_STOP if last else TASKS_STOP
+        for kind in ("plan", "tasks", "summary"):
+            if found.get(kind) is not None and not _encodable(found[kind]):
+                return None, (TASKS_STOP if kind == "tasks" else expected,
+                              f"its {kind} block has text that is not valid Unicode "
+                              "(a lone surrogate)")
+        if tasks is not None and summary is not None:
+            return None, (expected, "it has both a tasks block and a summary block; give "
+                          "exactly one")
+        if tasks is None and summary is None:
+            return None, (OUTPUT_STOP, "it has neither a tasks block nor a summary block")
+        if tasks is not None and (last or room < 1):
+            return None, (OUTPUT_STOP, "this is the last turn: give a summary block, not a "
+                          "tasks block; no more agents can run" if last else
+                          "no session is left for another round: give a summary block, not a "
+                          "tasks block")
+        decision: dict[str, Any] = {"plan": found.get("plan")}
+        if tasks is not None:
+            valid, why = validate_tasks(tasks, room, task_schema(self.agents))
+            if why is None:
+                why = self.check_inputs(valid, self.earlier) or self.check_read_only(valid)
+            if why:
+                return None, (TASKS_STOP, why)
+            for task in valid:
+                task["id"] = f"r{turn}-{task['id']}"
+            decision.update(decision="tasks", tasks=valid)
+        else:
+            size = len(summary) if len(summary) > 4 * art.MAX_ARTIFACT_CHARS \
+                else len(redact_text(summary)[0])
+            if size > art.MAX_ARTIFACT_CHARS:
+                return None, ("flow.artifact_too_large", f"its summary block is {size} "
+                              f"characters (at most {art.MAX_ARTIFACT_CHARS})")
+            decision.update(decision="summary", summary=summary)
+        return decision, None
+
+
 def _cover(prefixes) -> list[str]:
     """The fewest of ``prefixes`` that contain all of them (in order of first use)."""
     from garuda.flows import combine
@@ -566,6 +667,42 @@ def _stopped(code: str, message: str, step: str, cause: dict | None = None):
     return FlowStopped(code, message, step=step, cause=cause)
 
 
+def _approved_commands(plan) -> tuple[str, ...]:
+    """The ``approvals.allow`` patterns that apply to ``plan``'s sessions here. None on
+    the native loop: they are for a harness's requests, and Garuda's own permission rules
+    decide there and answer a refused call with the reason."""
+    from garuda.runtime.roles import step_allow_list
+
+    return () if native.is_native(plan) else step_allow_list(plan)
+
+
+def _silence_record(limits, plans) -> dict:
+    """The start record's silence limits (#1252): those every external harness session of
+    the step gets, for ``flow show``. The native loop has no silence watchdog."""
+    if limits is None or all(native.is_native(plan) for plan in plans.values()):
+        return {}
+    found = {key: value for key, value in (("silence_sec", limits.silence_sec),
+                                           ("tool_silence_sec", limits.tool_silence_sec))
+             if value}
+    if not found:
+        return {}
+    return {"silence": {**found, "external_only": any(native.is_native(plan)
+                                                      for plan in plans.values())}}
+
+
+def _retry(lead: dict) -> dict:
+    """A retried lead turn's recorded reason, for the next record (#1252)."""
+    why = lead.get("retry_reason")
+    return {"retry_reason": why} if isinstance(why, str) and why else {}
+
+
+def _why_retried(problem: str) -> str:
+    """Why a lead's reply was refused, for the records: redacted, one line, bounded."""
+    from garuda.context.redact import redact_text
+
+    return " ".join(redact_text(str(problem))[0].split())[:300]
+
+
 # --- one attempt ---------------------------------------------------------------------------
 
 
@@ -600,6 +737,8 @@ class _Orchestration(OwnedSessions):
         self.copies_root = runner.dir / "copies"
         self.copies: dict[str, Path] = {}
         self.base0 = None
+        #: The cache files the workspace's own index tracks: a change to one counts (#1250).
+        self.tracked_caches: frozenset[str] = frozenset()
         self.integration: Path | None = None
         self.inputs: list = []
         self.attached: dict = {}
@@ -807,7 +946,8 @@ class _Orchestration(OwnedSessions):
                       reused_from=row["reused_from"])
         return {"decision": row["decision"], "tasks": row.get("tasks"),
                 "plan_ref": row.get("plan"), "summary": row.get("summary"), "turn": turn,
-                "session_ids": sessions, "retried": retried, "reused_from": row["reused_from"]}
+                "session_ids": sessions, "retried": retried, **_retry(row),
+                "reused_from": row["reused_from"]}
 
     def _count_reused(self, what: str, sessions: int) -> None:
         self.reused[what] += 1
@@ -825,7 +965,7 @@ class _Orchestration(OwnedSessions):
             **entry, "status": "settled", "decision": lead["decision"],
             **({"tasks": lead["tasks"]} if lead["decision"] == "tasks" else {}),
             "plan": lead.get("plan_ref"), "summary": lead.get("summary"),
-            "session_ids": lead["session_ids"], "retried": lead["retried"],
+            "session_ids": lead["session_ids"], "retried": lead["retried"], **_retry(lead),
             "failed_rounds": self.failed_rounds})
 
     def _keep_patch(self, turn: int, label: str, result) -> dict:
@@ -938,7 +1078,9 @@ class _Orchestration(OwnedSessions):
         (self.runner.dir / "orchestrate").mkdir(mode=0o700, exist_ok=True)
         self.root.mkdir(mode=0o700)
         (self.root / "bases").mkdir(mode=0o700)
-        return combine.capture_base(self.runner.workspace, self.root / "bases" / "0")
+        base = combine.capture_base(self.runner.workspace, self.root / "bases" / "0")
+        self.tracked_caches = native.tracked_caches(self.runner.workspace)
+        return base
 
     def _copy(self, label: str, base) -> Path:
         """A new detached repository of ``base`` for one session (or the integration
@@ -1069,7 +1211,9 @@ class _Orchestration(OwnedSessions):
         if native.is_native(plan):
             extra["copy_of"] = str(self.runner.workspace)
             if reply is not None:
-                extra.update(extra_tools=reply.tools, reply_ends_turn=reply.forced)
+                # An owned worker gets the tools' values and rebuilds them (#1247).
+                extra.update({"lead_reply": reply.record()} if self.owned
+                             else {"extra_tools": reply.tools}, reply_ends_turn=reply.forced)
         if self.separated(plan):
             extra["separated"] = True
         launch = StepLaunch(
@@ -1179,32 +1323,22 @@ class _Orchestration(OwnedSessions):
             plan=self._load(self.plan_ref) if self.plan_ref else None, diff=self.round_diff,
             rounds_left=self.max_turns - turn, max_tasks=self.task_room(turn),
             max_inputs=MAX_INPUTS, note=note, attached=self.attached, sizes=sizes,
-            native=native.is_native(self.lead_plan), read_only=read_only(self.lead_plan)) \
+            native=native.is_native(self.lead_plan), read_only=read_only(self.lead_plan),
+            allow=_approved_commands(self.lead_plan)) \
             + orchestrate_review.findings_block(self.findings, sizes)
 
-    def check_read_only(self, tasks: list[dict]) -> str | None:
-        """No task gives a read-only agent ``paths`` to change (#1239)."""
-        for number, task in enumerate(tasks, 1):
-            if task["paths"] and read_only(self.plans[self.agents[task["agent"]]["role"]]):
-                return (f"task {number} gives paths to the agent {_show(task['agent'])}, which is "
-                        "read-only and can change no file: its paths must be [] (give work that "
-                        "changes files to an agent that is not read-only)")
-        return None
+    def reply_rules(self, turn: int) -> "ReplyRules":
+        """What lead turn ``turn`` may reply now."""
+        return ReplyRules(
+            turn=turn, last=turn >= self.max_turns, room=self.task_room(turn),
+            agents=tuple(self.agents),
+            read_only=tuple(name for name, agent in self.agents.items()
+                            if read_only(self.plans[agent["role"]])),
+            earlier={row["id"]: row["status"] for row in self.ledger})
 
     def check_inputs(self, tasks: list[dict]) -> str | None:
         """Every task's ``inputs`` name tasks of earlier rounds that finished (``done``)."""
-        known = {row["id"]: row for row in self.ledger}
-        for number, task in enumerate(tasks, 1):
-            for ref in task["inputs"]:
-                row = known.get(ref)
-                if row is None:
-                    return (f"task {number} names the input {_show(ref)}, which is no earlier "
-                            "task of this step (inputs name earlier tasks as the task list shows "
-                            "them; tasks of the same round run at the same time)")
-                if row["status"] != "done":
-                    return (f"task {number} names the input {_show(ref)}, which did not finish "
-                            f"({row['status']}); only a done task's notes can be passed on")
-        return None
+        return ReplyRules.check_inputs(tasks, {row["id"]: row["status"] for row in self.ledger})
 
     def lead_reply(self, turn: int):
         """A native lead session's reply tools for ``turn``; None for an ACP lead."""
@@ -1217,61 +1351,14 @@ class _Orchestration(OwnedSessions):
 
         room = self.task_room(turn)
         return native.LeadReply(check, agents=self.agents, max_tasks=room,
-                                max_inputs=MAX_INPUTS, forced=room < 1)
+                                max_inputs=MAX_INPUTS, forced=room < 1,
+                                rules=lambda: self.reply_rules(turn))
 
     def parse_lead(self, reply: str, turn: int, *, plain: bool = False,
                    ) -> tuple[dict | None, tuple[str, str] | None]:
         """The lead's decision, or ``(code, problem)`` in Garuda's words. ``plain``: a
         reply without any block is the summary (a native lead's last turn)."""
-        from garuda.config.garuda_yaml import ARTIFACTS
-        from garuda.context.redact import redact_text
-        from garuda.flows import artifacts as art
-        from garuda.flows.delegate import OUTPUT_STOP, TASKS_STOP, _encodable, validate_tasks
-
-        last = turn >= self.max_turns
-        try:
-            found = art.extract(reply, types=ARTIFACTS + ("tasks",))
-        except art.ArtifactError as exc:
-            return None, (exc.code, "its artifact blocks are malformed (a stray or unclosed "
-                          "<garuda-artifact> tag)")
-        if plain and not found and reply.strip():
-            found["summary"] = reply.strip()
-        tasks, summary = found.get("tasks"), found.get("summary")
-        expected = OUTPUT_STOP if last else TASKS_STOP
-        for kind in ("plan", "tasks", "summary"):
-            if found.get(kind) is not None and not _encodable(found[kind]):
-                return None, (TASKS_STOP if kind == "tasks" else expected,
-                              f"its {kind} block has text that is not valid Unicode "
-                              "(a lone surrogate)")
-        if tasks is not None and summary is not None:
-            return None, (expected, "it has both a tasks block and a summary block; give "
-                          "exactly one")
-        if tasks is None and summary is None:
-            return None, (OUTPUT_STOP, "it has neither a tasks block nor a summary block")
-        room = self.task_room(turn)
-        if tasks is not None and (last or room < 1):
-            return None, (OUTPUT_STOP, "this is the last turn: give a summary block, not a "
-                          "tasks block; no more agents can run" if last else
-                          "no session is left for another round: give a summary block, not a "
-                          "tasks block")
-        decision: dict[str, Any] = {"plan": found.get("plan")}
-        if tasks is not None:
-            valid, why = validate_tasks(tasks, room, task_schema(self.agents))
-            if why is None:
-                why = self.check_inputs(valid) or self.check_read_only(valid)
-            if why:
-                return None, (TASKS_STOP, why)
-            for task in valid:
-                task["id"] = f"r{turn}-{task['id']}"
-            decision.update(decision="tasks", tasks=valid)
-        else:
-            size = len(summary) if len(summary) > 4 * art.MAX_ARTIFACT_CHARS \
-                else len(redact_text(summary)[0])
-            if size > art.MAX_ARTIFACT_CHARS:
-                return None, ("flow.artifact_too_large", f"its summary block is {size} "
-                              f"characters (at most {art.MAX_ARTIFACT_CHARS})")
-            decision.update(decision="summary", summary=summary)
-        return decision, None
+        return self.reply_rules(turn).parse(reply, plain=plain)
 
     async def lead_turn(self, turn: int, base):
         """Run lead turn ``turn`` in throwaway copies of ``base``: its record, or a stop."""
@@ -1279,7 +1366,7 @@ class _Orchestration(OwnedSessions):
         from garuda.flows.delegate import _reraise_cancellation
         from garuda.flows.engine import _settled_sync
 
-        note, sessions = None, []
+        note, sessions, why = None, [], None
         for tries in (0, 1):
             label = f"lead-{turn}" + ("-retry" if tries else "")
             stop = self._cap_stop(f"lead turn {turn}")
@@ -1321,13 +1408,16 @@ class _Orchestration(OwnedSessions):
                 return None, _stopped("flow.step_failed", f"Garuda could not handle the reply "
                                       f"of lead turn {turn} ({type(exc).__name__})", self.step_id)
             if handled[0] == "done":
+                if handled[1] is not None and why:
+                    handled[1]["retry_reason"] = why
                 return handled[1], handled[2]
-            note = handled[1]
+            note, why = handled[1], _why_retried(handled[2])
         raise AssertionError("the retry session always settles the turn")
 
     async def _lead_reply(self, turn: int, tries: int, label: str, outcome, sessions: list,
                           *, plain: bool = False):
-        """One lead session's reply: ``("done", decision, stop)`` or ``("retry", note)``."""
+        """One lead session's reply: ``("done", decision, stop)`` or
+        ``("retry", note, why)``."""
         from garuda.flows.engine import _failed, _liveness_stop, _settled_sync
 
         what = f"lead turn {turn} of step {self.step_id}"
@@ -1370,7 +1460,7 @@ class _Orchestration(OwnedSessions):
                              "again in full, ending with the blocks described above."
                              if not native.is_native(self.lead_plan) else
                              f"[garuda] Your last reply could not be used: {problem[1]}. Reply "
-                             "again in full, as described above.")
+                             "again in full, as described above."), problem[1]
         member = self._member(label, self.lead_plan, outcome, status="settled")
         stored = await self._store_lead(decision, turn, outcome.session_id)
         if not isinstance(stored, dict):
@@ -1416,7 +1506,8 @@ class _Orchestration(OwnedSessions):
             task=self.runner.task, flow=self.runner.name, step=self.step, name=task["agent"],
             role=agent["role"], prompt=agent["prompt"], label=task["id"], brief=task,
             inputs=inputs, web=agent["web"],
-            native=native.is_native(self.plans[agent["role"]]))
+            native=native.is_native(self.plans[agent["role"]]),
+            allow=_approved_commands(self.plans[agent["role"]]))
 
     def _needs_built_notes(self, plan, outcome) -> bool:
         """Whether a native agent finished with a summary and no ``notes`` block."""
@@ -1461,8 +1552,8 @@ class _Orchestration(OwnedSessions):
         return ref.to_dict(), None
 
     def _capture(self, label: str, base, task: dict):
-        """Check the base, capture and scope-check a task's copy (a native session's
-        without the caches running code left). Raises ``CombineRefused`` only."""
+        """Check the base, capture and scope-check a task's copy, without the untracked
+        caches running code left (#1250). Raises ``CombineRefused`` only."""
         from garuda.flows import combine
 
         holder = self.copies.get(label)
@@ -1470,8 +1561,7 @@ class _Orchestration(OwnedSessions):
             raise combine.CombineRefused(combine.WORKER_UNREADABLE, "the task has no copy",
                                          task=task["id"])
         combine.verify_base(base)
-        if native.is_native(self.plans[self.agents[task["agent"]]["role"]]):
-            native.drop_caches(holder / "work", base)
+        native.drop_caches(holder / "work", base, self.tracked_caches)
         result = combine.capture_worker(holder / "work", base, task=task["id"])
         combine.check_scope(result, task["paths"], task=task["id"])
         return result
@@ -1615,6 +1705,7 @@ class _Orchestration(OwnedSessions):
         record = {"round": turn,
                   "lead": {"turn": turn, "session_ids": lead.get("session_ids") or [],
                            "decision": "tasks", "retried": bool(lead.get("retried")),
+                           **_retry(lead),
                            **({"reused_from": lead["reused_from"]}
                               if lead.get("reused_from") is not None else {})},
                   "tasks": [_task_record(row) for row in results], "combined": None}
@@ -1716,6 +1807,7 @@ class _Orchestration(OwnedSessions):
                 self.summary_ref = lead["summary"]
                 self.final = {"turn": turn, "decision": "summary",
                               "session_ids": lead["session_ids"], "retried": lead["retried"],
+                              **_retry(lead),
                               **({"reused_from": lead["reused_from"]}
                                  if lead.get("reused_from") is not None else {})}
                 return None
@@ -1925,7 +2017,7 @@ def recovered_fields(flow_dir: Path, step: dict, attempt: int) -> dict:
             lead = seen["lead"]
             sessions = lead.get("session_ids") or []
             told = {"turn": turn, "session_ids": sessions, "decision": lead.get("decision"),
-                    "retried": bool(lead.get("retried")),
+                    "retried": bool(lead.get("retried")), **_retry(lead),
                     **reused(lead, "turns", 2 if lead.get("retried") else 1)}
             member(f"lead-{turn}", {"session_id": (sessions or [None])[-1]}, "settled")
             if lead.get("decision") == "summary":
@@ -2055,6 +2147,7 @@ async def _attempt(runner, step: dict, work: _Orchestration, guard, version_befo
                         "orchestrate": json.loads(json.dumps(work.settings)),
                         "base": work.base0.tree, "context": work.context_digest(),
                         "reuses": work.reuse_from,
+                        **_silence_record(work.limits, work.plans),
                         **({"session_id": work.session_id} if work.session_id else {}),
                         **({"review_round": work.review_round} if step.get("review") else {}),
                         "agents": {name: {"role": agent["role"], "web": agent["web"],
@@ -2231,10 +2324,23 @@ def _dicts(value) -> list[dict]:
 def table_lines(receipt: dict) -> list[str]:
     """``garuda flow show``'s lines for an orchestrate attempt: the task table (round, id,
     agent, runtime/model, status, files changed), why each unfinished task is not done,
-    the lead's last decision, the sessions and what Garuda combined. ``flow show``
+    each lead turn that needed its retry and why, the lead's last decision, the sessions
+    and what Garuda combined. ``flow show``
     indents every line, so none can start as one of Garuda's own ``[garuda]`` lines."""
-    rows, reasons = [], []
+    rows, reasons, retries = [], [], []
+    codes = {member.get("role"): member.get("reason")
+             for member in _dicts(receipt.get("members")) if isinstance(member.get("role"), str)}
+
+    def why(lead: dict) -> str:
+        """A retried turn's reason, or, from an older record, its first session's code."""
+        return _cell(lead.get("retry_reason") or codes.get(f"lead-{lead.get('turn')}")
+                     or "no reason recorded", 300)
+
     for entry in _dicts(receipt.get("rounds")):
+        lead = entry.get("lead")
+        if isinstance(lead, dict) and lead.get("retried") is True:
+            retries.append(f"lead: turn {_cell(lead.get('turn'), 5)} was retried, its first "
+                           f"reply could not be used: {why(lead)}")
         for task in _dicts(entry.get("tasks")):
             name, status = _cell(task.get("id"), 40), _cell(task.get("status"), 12)
             ran = "/".join(_cell(v, 40) for v in (task.get("runtime"), task.get("model")) if v)
@@ -2257,13 +2363,13 @@ def table_lines(receipt: dict) -> list[str]:
         lines += ["  ".join([*(cell.ljust(width) for cell, width in zip(row, widths,
                                                                       strict=False)), row[5]])
                   for row in rows]
-    lines += reasons
+    lines += reasons + retries
     final, stop = receipt.get("final"), receipt.get("stop")
     if isinstance(final, dict):
         lines.append(("lead: no usable summary, Garuda wrote it, on turn "
                       if final.get("decision") == "garuda_summary" else "lead: summary on turn ")
-                     + _cell(final.get("turn"), 5) + (" (after a retry)" if final.get("retried")
-                                                      else ""))
+                     + _cell(final.get("turn"), 5) + (f" (after a retry: {why(final)})"
+                                                      if final.get("retried") else ""))
     elif isinstance(stop, dict):
         lines.append(f"lead: no summary ({_cell(stop.get('code'), 60)})")
     if type(receipt.get("sessions")) is int:

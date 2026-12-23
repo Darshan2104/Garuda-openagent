@@ -151,6 +151,9 @@ RESUMABLE_CHECKED_STOPS = {"workspace.readonly_unenforced", "flow.step_failed", 
                            # Two failed rounds of an orchestrate step (#1242): a resume
                            # keeps the earlier rounds and runs the last one again.
                            "flow.orchestrate_stalled",
+                           # A native lead its configuration refused (#1247), every launched
+                           # session proved closed: a resume runs its turn again.
+                           "flow.orchestrate_session_refused",
                            NO_PROGRESS_STOP, MAX_TURNS_STOP, REFUSED_STOP, CUT_OFF_STOP,
                            REPEATED_FAILURE_STOP, "flow.quota_wait",
                            "flow.infra_wait",
@@ -539,6 +542,9 @@ class StepLaunch:
     #: A native session whose plain reply, with no tool call, ends it (an orchestrate
     #: lead's last turn, #1238). False keeps the loop's nudge.
     reply_ends_turn: bool = False
+    #: The same lead's reply tools as plain values, for an owned worker to rebuild
+    #: (:meth:`garuda.flows.orchestrate_native.LeadReply.record`, #1247).
+    lead_reply: dict | None = None
 
 
 @dataclass
@@ -565,6 +571,9 @@ class StepResult:
     #: Why a native session ended without an accepted completion, as its
     #: ``session_end`` event says (``max_turns``, ``no_tool_calls``, ``model_error``...).
     native_end: str | None = None
+    #: Whether an owned native lead's ``output`` is a submission its reply tools
+    #: ``"accepted"`` or ``"refused"`` (#1247); None for every other session.
+    reply: str | None = None
 
 
 Launcher = Callable[[StepLaunch], Awaitable[StepResult]]
