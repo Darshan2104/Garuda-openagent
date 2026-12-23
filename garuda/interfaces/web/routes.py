@@ -427,10 +427,12 @@ def _session(request: Request, ctx: DashboardContext, match) -> Response:
     if refusal is not None:
         return refusal
     from garuda.interfaces.web.operation_approvals import count_on_rows
+    from garuda.interfaces.web.orchestrate import add_view
 
     # The same count as its list row and the Overview: this dashboard's broker asks too.
-    return projected(session_id, lambda: ok(count_on_rows(ctx, [read_model.session(
-        ctx.store, session_id, queue=_queue_or_none())])[0]))
+    # A flow with an orchestrate step also gets its task table (#1243).
+    return projected(session_id, lambda: ok(add_view(ctx.store, count_on_rows(ctx, [
+        read_model.session(ctx.store, session_id, queue=_queue_or_none())])[0])))
 
 
 def _diagnostic_categories(request: Request) -> list[str] | None:

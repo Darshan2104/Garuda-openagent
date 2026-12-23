@@ -1055,6 +1055,16 @@ A session's page leads with the work, and keeps the evidence below:
   by the supervisor's backstop (`flow.step_backstop`) is quarantined instead,
   and the page says to set `limits.deadline_min` for a step that runs that
   long.
+- **Orchestrated tasks**, for a flow with an `orchestrate` step (started here or in
+  a terminal): every task by round, updated in place while the flow runs, with its
+  agent, runtime and model, status, the files it changed and, for a task that is not
+  done, why. A task's notes and full assignment open with a click and stay open
+  through updates. Above the table are what runs now (**Lead turn 2** or **Round 1:
+  1 of 3 tasks settled**), the lead's latest plan and its summary. When the lead
+  gave no usable summary the card says **Garuda wrote this summary, not the lead**.
+  Every attempt is listed, newest first; tasks a resume kept say **reused from
+  attempt 1**. What agents wrote is shown as plain text, never as markup or links,
+  and long texts are cut with their full length named.
 - **Step in flight**, for a flow whose step is running now (the live view's
   `running`; an open attempt whose process is gone shows no card and no quiet
   line): the attempt, when it
@@ -1557,7 +1567,7 @@ Providers page discards it.
 | `GET /api/runs`, `GET /api/runs/<id>` | Runs (`q`, `status`, `agent`, `model`; `limit` up to 500 and `offset` page the whole store; the reply carries the true `total` and every `agents` name) and one run's trace |
 | `GET /api/runs/<id>/tail` | Poll a run for new events |
 | `GET /api/sessions` | Newest first: `limit` an integer >= 1 (default 100, capped at 500), `offset` >= 0, `q` (search) and `state` (a state label) filter across every session. `sessions` holds each row: the four facts, the derived `crashed` label, `pause` (why a stopped flow is paused on a resumable stop, or `null`), queue position, worker, approvals waiting (`approvals_pending`, of which `approvals_live` not expired), agent digest, resume provenance; with `total`, `matched`, `counts` (per state label, after the search), `next_offset` and `unreadable_sessions` |
-| `GET /api/sessions/<id>` | One session, with pending approvals (counted as on its list row and in the inbox), `approval_summary` (every ask: `requested`, `allowed`, `denied`, `by_outcome`, and `pending` while one can still be answered), its stored `final_message`, `files_changed`, `ended_at`/`duration_ms`, `starter_origin` and, for a flow, its steps, attempts, review outcome and `flow_progress` |
+| `GET /api/sessions/<id>` | One session, with pending approvals (counted as on its list row and in the inbox), `approval_summary` (every ask: `requested`, `allowed`, `denied`, `by_outcome`, and `pending` while one can still be answered), its stored `final_message`, `files_changed`, `ended_at`/`duration_ms`, `starter_origin` and, for a flow, its steps, attempts, review outcome and `flow_progress`; `flow.orchestrate` holds the task table of a flow with an `orchestrate` step and is absent otherwise |
 | `GET /api/sessions/<id>/stream` | Live events as server-sent events (the session page polls `/api/runs/<id>/tail` instead) |
 | `GET /api/sessions/<id>/conversation` | The Models used, links and lanes data |
 | `POST /api/sessions/<id>/cancel` | Stop a background session (write) |
