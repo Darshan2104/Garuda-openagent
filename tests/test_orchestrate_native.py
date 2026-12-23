@@ -252,10 +252,7 @@ def orchestrate_stop():
     return FlowStopped
 
 
-def test_a_read_only_native_role_and_an_unresolved_plan_stay_refused(repo):
-    for extra in ({"permissions": "readonly"}, {"write_policy": "no-edits"}):
-        with pytest.raises(gy.GarudaConfigError, match="is read-only"):
-            gy.resolve(gy.parse(_native_config(roles=_roles(coder={**NATIVE, **extra}))), None)
+def test_an_unresolved_plan_stays_refused():
     assert orchestrate.plan_problem(None, {}).startswith("runs on the native loop")
 
 

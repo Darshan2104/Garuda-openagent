@@ -883,6 +883,12 @@ ORCHESTRATOR_RULES = "\n".join([
     "accepted change to the workspace at once; a failed task's changes are never applied.",
 ])
 
+#: The same rules for a read-only lead (#1239), which cannot run tests in its copy.
+ORCHESTRATOR_RULES_READ_ONLY = ORCHESTRATOR_RULES.replace(
+    "You may read your copy and run checks to plan and to verify results.",
+    "You may read your copy to plan and to review results; have an agent that is not "
+    "read-only run the tests, and ask for their output.")
+
 #: An agent's rules (Garuda's own text).
 AGENT_RULES = "\n".join([
     "[garuda] How to work:",
@@ -953,8 +959,9 @@ def native_orchestrator_instructions(*, last: bool, max_tasks: int, max_inputs: 
 
 def agent_table(agents: list[dict]) -> str:
     """The agents the lead may name: ``agents`` rows ``{name, role, runtime, model, web,
-    prompt}``. Names, roles and prompts are operator configuration (a prompt cannot start
-    a line with ``[garuda]`` or contain ``fence=``, :func:`garuda.config.garuda_yaml.step_prompt`)."""
+    prompt}``, with ``read_only`` for one that can change no file (#1239). Names, roles
+    and prompts are operator configuration (a prompt cannot start a line with ``[garuda]``
+    or contain ``fence=``, :func:`garuda.config.garuda_yaml.step_prompt`)."""
     lines = ["[garuda] The agents you can give tasks to, from the flow's configuration (each "
              "runs in its own copy of the work so far):"]
     for row in agents:
@@ -962,7 +969,9 @@ def agent_table(agents: list[dict]) -> str:
         if row.get("model"):
             ran += f", model {row['model']}"
         lines.append(f"[garuda] - agent `{row['name']}`: role {row['role']} on {ran}; web: "
-                     f"{'yes' if row.get('web') else 'no'}. Its instructions:")
+                     f"{'yes' if row.get('web') else 'no'}"
+                     f"{'; read-only: its paths must be []' if row.get('read_only') else ''}. "
+                     "Its instructions:")
         lines += [f"  {line}" if line else "" for line in str(row["prompt"]).splitlines()]
     return "\n".join(lines)
 
@@ -980,7 +989,7 @@ def assemble_orchestrator(*, task: str, flow: str, step: dict, role: str, inputs
                           rounds_left: int, max_tasks: int, max_inputs: int,
                           note: str | None = None, attached: dict | None = None,
                           budget: int = ORCHESTRATOR_BUDGET, sizes: list | None = None,
-                          native: bool = False) -> str:
+                          native: bool = False, read_only: bool = False) -> str:
     """The prompt of an orchestrate step's lead for lead turn ``turn`` (of ``max_turns``).
 
     ``agents`` (:func:`agent_table`) are the agents it may name; ``ledger`` every
@@ -999,7 +1008,8 @@ def assemble_orchestrator(*, task: str, flow: str, step: dict, role: str, inputs
     ``sizes`` parts are those of :func:`assemble` plus ``agents``, ``lead_rules``,
     ``lead_plan``, ``lead_tasks``, ``lead_notes``, ``lead_older_notes`` and
     ``round_diff``. ``native``: the lead runs on the native loop and replies with a
-    tool call (:func:`native_orchestrator_instructions`).
+    tool call (:func:`native_orchestrator_instructions`). ``read_only``: the lead's role
+    changes no file and runs no tests.
     """
     levels = ((None, ORCHESTRATOR_OLD_NOTES, ORCHESTRATOR_DIFF),
               (None, 0, ORCHESTRATOR_DIFF), (None, 0, 0), (2_000, 0, 0),
@@ -1012,7 +1022,8 @@ def assemble_orchestrator(*, task: str, flow: str, step: dict, role: str, inputs
             max_turns=max_turns, agents=agents, ledger=ledger, latest=latest or [],
             older=older or [], plan=plan, diff=diff, rounds_left=rounds_left,
             max_tasks=max_tasks, max_inputs=max_inputs, note=note, attached=attached or {},
-            cuts=(latest_cut, older_cut, diff_cut), sizes=parts, native=native)
+            cuts=(latest_cut, older_cut, diff_cut), sizes=parts, native=native,
+            read_only=read_only)
         if len(text) <= budget:
             break
     if sizes is not None:
@@ -1022,7 +1033,7 @@ def assemble_orchestrator(*, task: str, flow: str, step: dict, role: str, inputs
 
 def _orchestrator_prompt(*, task, flow, step, role, inputs, turn, max_turns, agents, ledger,
                          latest, older, plan, diff, rounds_left, max_tasks, max_inputs, note,
-                         attached, cuts, sizes, native=False) -> str:
+                         attached, cuts, sizes, native=False, read_only=False) -> str:
     latest_cut, older_cut, diff_cut = cuts
     latest = [(label, status, _cut(content, latest_cut) if latest_cut else content)
               for label, status, content in latest]
@@ -1050,8 +1061,12 @@ def _orchestrator_prompt(*, task, flow, step, role, inputs, turn, max_turns, age
     add(preamble, "", f"[garuda] You are the {role} lead of orchestrate step `{step['id']}` of "
         f"flow `{flow}`; this is lead turn {turn} of at most {max_turns}.",
         "[garuda] Your working directory is your own copy of the work so far: the workspace "
-        "with every change accepted so far. Read it and run checks to plan and to verify. "
-        "Anything you change there is thrown away. You do not do the work yourself: you give "
+        "with every change accepted so far. "
+        + ("Read it to plan and to review; your role is read-only, so you cannot change files "
+           "or run tests. " if read_only else
+           "Read it and run checks to plan and to verify. "
+           "Anything you change there is thrown away. ")
+        + "You do not do the work yourself: you give "
         "tasks to the agents below, read what they return, and finish with a summary.")
     if instructions:
         add(("step_prompt", step_prompt_digest(instructions)), "", STEP_PROMPT_LINE,
@@ -1070,7 +1085,7 @@ def _orchestrator_prompt(*, task, flow, step, role, inputs, turn, max_turns, age
             add(("diff", None, ref.producer_step, position), "",
                 render_diff(ref.producer_step, added.diff, marker, moved_on=added.moved_on))
     _add_requirements(add, inputs, attached)
-    add(("lead_rules",), "", ORCHESTRATOR_RULES)
+    add(("lead_rules",), "", ORCHESTRATOR_RULES_READ_ONLY if read_only else ORCHESTRATOR_RULES)
     if plan:
         add(("lead_plan",), "", f"[garuda] Your plan from an earlier turn. {FENCE_RULE}",
             fence("orchestrate-plan", {}, plan, marker))

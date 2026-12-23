@@ -1357,7 +1357,7 @@ class FlowRunner:
             if "delegate" in step:
                 continue  # never confined: its roles are checked by _check_delegate_roles
             if "orchestrate" in step:
-                continue  # never confined: its roles are checked by _check_orchestrate_roles
+                continue  # its roles are checked by _check_orchestrate_roles
             if "signoff" in step or "check" in step:
                 continue  # launches no agent
             for role in step.get("parallel") or (step["role"],):
@@ -1376,8 +1376,9 @@ class FlowRunner:
                 (delegate_edit if is_edit_delegate(step) else delegate).session_plans(self, step)
 
     def _check_orchestrate_roles(self) -> None:
-        """Refuse an orchestrate step's native-loop or read-only lead or agent role
-        before anything launches (#1234, ``flow.orchestrate_role_unsupported``)."""
+        """Refuse an orchestrate step's lead or agent role that cannot run there before
+        anything launches (#1234): ``flow.orchestrate_role_unsupported``, or
+        ``workspace.readonly_unenforced`` for a read-only one nothing enforces."""
         from garuda.flows import orchestrate
 
         for step in self.steps:
