@@ -295,6 +295,7 @@ Every key is in the [Configuration reference](../reference/configuration.md#flow
   external harness they need a [Docker image](roles.md#read-only-roles-run-in-docker),
   or, on Claude Code and Codex only, `readonly_without_docker: copy`
   ([details](../reference/configuration.md#read-only-roles-in-an-orchestrate-step)).
+  Checked and dashboard runs hold a read-only role only with `harness: native`.
 - **A read-only lead cannot run tests.** Give them to an agent that can.
 
 You rarely need a read-only agent: the lead can give any agent a task with
@@ -310,8 +311,8 @@ You rarely need a read-only agent: the lead can give any agent a task with
 | A queued background run | No |
 | [Automatic quota recovery](recovery.md#automatic-quota-recovery) | No: resume the flow yourself after the limit resets |
 
-Checked and dashboard runs refuse the step when the lead or an agent is a native
-or read-only role, or when `approvals.confined_copies` is on. Every refusal is
+Checked and dashboard runs refuse the step when the lead or an agent is read-only on an
+external harness, or when `approvals.confined_copies` is on. Every refusal is
 `flow.orchestrate_unsupported`, before any session starts.
 
 ## Limits to know about
@@ -409,7 +410,7 @@ Start with `garuda flow show latest`: it says why each task failed.
 | Code | What to do first |
 |---|---|
 | `config.orchestrate_disabled`, `flow.orchestrate_disabled` | Turn the [switch](#quick-start) on |
-| `flow.orchestrate_unsupported` | Run it from a terminal without `--check` ([Where it runs](#where-it-runs)) |
+| `flow.orchestrate_unsupported` | Run it from a terminal without `--check`, or give a read-only role `harness: native` ([Where it runs](#where-it-runs)) |
 | `flow.orchestrate_role_unsupported` | Remove `web: true` from a native or read-only agent |
 | `workspace.readonly_unenforced` | Give the read-only role an image or `readonly_without_docker: copy` |
 | `flow.review_not_independent` | Give the reviewer another model than the lead and every agent |
