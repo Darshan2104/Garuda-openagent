@@ -1,3 +1,8 @@
+---
+search:
+  boost: 0.1
+---
+
 # Garuda — Major Changes
 
 What was broken, what we did, what it bought us. 2026-06-30 → 2026-08-01.

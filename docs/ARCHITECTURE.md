@@ -1,3 +1,8 @@
+---
+search:
+  boost: 0.1
+---
+
 # Garuda — Architecture
 
 Garuda is a coding-agent harness: it puts a model in a loop with tools, an
