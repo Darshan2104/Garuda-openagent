@@ -36,9 +36,11 @@ def _diagnostic(code, message, fix, *, level="warning"):
 def _refusal(exc) -> dict:
     code = getattr(exc, "code", "starter.resolution_not_checked")
     status = "not-checked" if isinstance(exc, (RegistryError, RuntimeSettingsError, RoleRefused)) else "needs-setup"
+    fix = ("`garuda config show` prints your roles." if code == "starter.missing_roles"
+           else "Review `garuda config show` and rerun `garuda init`.")
     return {"status": status, "can_run": False, "review_label": "not checked",
             "reviews": [], "bindings": {}, "remedies": [], "runtime_evidence": {},
-            "diagnostics": [_diagnostic(code, str(exc), "Review `garuda config show` and rerun `garuda init`.", level="error")]}
+            "diagnostics": [_diagnostic(code, str(exc), fix, level="error")]}
 
 
 def _independence_remedies(target: str) -> list[dict]:

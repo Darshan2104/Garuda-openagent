@@ -1123,7 +1123,8 @@ tr.session-row[data-pause] { --row-c: var(--st-pause-dot); }
 .starter-preview > h3:first-child { margin-top: 0; font-size: 15px; }
 :is(.starter-form, .starter-result) label { margin: var(--s3) 0; }
 :is(.starter-form, .starter-result) :is(input, textarea, select) { width: 100%; }
-.starter-options input[type="checkbox"] { width: auto; }
+:is(.starter-form, .starter-result) .starter-options input[type="checkbox"] { width: 15px; }
+.card .starter-options label:has(> input[type="checkbox"]) { display: flex; align-items: center; }
 .starter-options label input { margin-right: var(--s2); vertical-align: -2px; }
 :is(.starter-form, .starter-result, .starter-grid) details { margin: var(--s3) 0; }
 .starter-bindings :is(th, td) { padding: 7px 10px; overflow-wrap: anywhere; white-space: normal; }
@@ -1147,6 +1148,16 @@ tr.session-row[data-pause] { --row-c: var(--st-pause-dot); }
   margin: var(--s2) 0 0; font-size: 13px;
 }
 .flow-unknown { margin-top: var(--s3); font-size: 13px; }
+.flow-card-meta .stat-sub { min-width: 0; overflow-wrap: anywhere; }
+.flow-setup { font-size: 13px; }
+.flow-setup ol { margin: var(--s1) 0 var(--s2); padding-left: 20px; }
+.flow-setup li { margin: var(--s1) 0; overflow-wrap: anywhere; }
+.flow-agent-prompt { white-space: pre-wrap; }
+.pipe-own { margin: var(--s2) 0 0; font-size: 13px; overflow-wrap: anywhere; }
+.field-error { display: block; margin-top: 4px; color: var(--st-fail); font-size: 12.5px; font-weight: 500; }
+:is(input, textarea, select)[aria-invalid="true"] { border-color: var(--st-fail-dot); }
+.artifact-text > pre { max-height: 420px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+.artifact-text > summary { cursor: pointer; }
 .flow-disclosures li { margin: var(--s1) 0; }
 #session-operation-host .starter-operation-card { margin-bottom: var(--s4); }
 .resume-block { margin-top: var(--s3); padding-top: var(--s3); border-top: 1px solid var(--border); }

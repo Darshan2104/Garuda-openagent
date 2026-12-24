@@ -19,6 +19,19 @@ REGISTRY: dict[str, str] = {
     "config.project_widening": "Narrow {path} in the project file, or set it in your user file.",
     "config.project_untrusted": "Review the project file with `garuda config trust`.",
     "config.trust_requires_terminal": "Run `garuda config trust` in an interactive terminal.",
+    # A flow's opt-in step kinds; the message already names the setting (#1254).
+    "config.orchestrate_disabled": "Set `flows: {{orchestrate: true}}` in your user-level "
+                                   "settings.yaml, or remove {path} from {file}.",
+    "config.signoff_disabled": "Set `approvals: {{signoff_steps: true}}` in your user "
+                               "garuda.yaml, or remove {path} from {file}.",
+    "config.parallel_edits_disabled": "Set `approvals: {{parallel_edits: true}}` in your user "
+                                      "garuda.yaml, or remove {path} from {file}.",
+    "config.branching_signoff_unsupported": "Use two flows: one that branches, one with the "
+                                            "sign-off step at {path}.",
+    "flow.branching_disabled": "Set `flows: {{branching: true}}` in your user-level settings.yaml.",
+    "flow.check_steps_disabled": "Set `flows: {{branching: true, check_steps: true}}` in your "
+                                 "user-level settings.yaml.",
+    "fork.role_not_native": "Fork with a role on the native runtime, or drop --role.",
     "config.missing": "Create one with `garuda init`.",
     "config.ok": "Nothing to do.",
     "settings.invalid": "Fix {path} in {file} using the reported requirement; rerun `garuda doctor`.",
@@ -140,9 +153,20 @@ class Diagnostic:
         return f"{mark} {self.code}: {self.message}\n    fix: {self.fix}"
 
 
+#: The fix of a code this registry does not know: its message still reaches the user.
+UNREGISTERED_FIX = "Do what the message says; `garuda config check` repeats it."
+
+
 def diagnostic(code: str, message: str, *, level: str = "info", **fields) -> Diagnostic:
-    """A registered diagnostic; an unregistered code is a programming error."""
-    template = REGISTRY[code]
+    """A diagnostic with its registered fix.
+
+    An unregistered code is a programming error that the tests catch
+    (``test_every_raised_config_code_is_registered``); here it keeps its message under a
+    general fix, because `garuda doctor` and the Setup page must never crash on the very
+    problem they should explain."""
+    template = REGISTRY.get(code)
+    if template is None:
+        return Diagnostic(code=code, message=message, fix=UNREGISTERED_FIX, level=level)
     try:
         fix = template.format(**fields)
     except KeyError as exc:

@@ -1,5 +1,7 @@
 """`garuda init`, `doctor`, `config show` and the diagnostics registry (#158, C.4)."""
 
+import ast
+import importlib
 import json
 import os
 import stat
@@ -37,8 +39,64 @@ def test_every_code_has_a_fix_that_formats():
         assert template.strip(), code
         fields = {name: "x" for _, name, _, _ in string.Formatter().parse(template) if name}
         assert diagnostic(code, "m", **fields).fix
-    with pytest.raises(KeyError):
-        diagnostic("no.such.code", "m")
+
+
+def test_an_unregistered_code_keeps_its_message_instead_of_crashing():
+    found = diagnostic("no.such.code", "what went wrong", level="error", path="x")
+    assert (found.code, found.message, found.level) == ("no.such.code", "what went wrong", "error")
+    assert "garuda config check" in found.fix
+
+
+def _raised_config_codes() -> dict[str, str]:
+    """Every code the source gives a ``GarudaConfigError`` or ``diagnostic()``, with where."""
+    package = Path(gy.__file__).parents[1]
+    found = {}
+    for file in sorted(package.rglob("*.py")):
+        source = file.read_text(encoding="utf-8")
+        if "GarudaConfigError" not in source and "diagnostic(" not in source:
+            continue
+        module = ".".join(("garuda", *file.relative_to(package).with_suffix("").parts))
+        for call in (n for n in ast.walk(ast.parse(source)) if isinstance(n, ast.Call)):
+            name = getattr(call.func, "attr", getattr(call.func, "id", None))
+            if name in ("GarudaConfigError", "diagnostic"):
+                code = call.args[0] if call.args else None
+            elif name in ("_fail", "fail") and file.name == "garuda_yaml.py":
+                code = next((k.value for k in call.keywords if k.arg == "code"), None)
+            else:
+                continue
+            for node in ast.walk(code) if code is not None else ():
+                value = None
+                if isinstance(node, ast.Constant):
+                    value = node.value
+                elif isinstance(node, ast.Attribute) and node.attr.isupper():  # orchestrate.CONFIG_DISABLED
+                    value = getattr(importlib.import_module(f"garuda.flows.{node.value.id}"), node.attr)
+                elif isinstance(node, ast.Name) and node.id.isupper():
+                    value = getattr(importlib.import_module(module), node.id)
+                if isinstance(value, str) and "." in value:
+                    found[value] = f"{module}:{call.lineno}"
+    return found
+
+
+def test_every_raised_config_code_is_registered():
+    codes = _raised_config_codes()
+    assert {"config.invalid", "config.orchestrate_disabled", "flow.branching_disabled",
+            "fork.role_not_native"} <= set(codes)  # the scan sees literals and constants
+    assert {code: at for code, at in codes.items() if code not in REGISTRY} == {}
+
+
+def test_doctor_and_setup_survive_a_flow_whose_switch_is_off(tmp_path):
+    """Both crashed with a KeyError on the code of the very problem to explain."""
+    from garuda.core.setup_view import setup
+
+    gy.user_path().parent.mkdir(parents=True, exist_ok=True)
+    gy.user_path().write_text(gy.dump({"version": 1, "roles": {
+        "lead": {"harness": "native", "model_id": "a/b"}}, "flows": {"team": {"steps": [
+            {"id": "solve", "orchestrate": {"lead": "lead", "agents": {"one": {
+                "role": "lead", "prompt": "Do the task."}}}, "outputs": ["summary"]}]}}}))
+    (found,), resolved = onboarding._config_diagnostics(tmp_path)
+    assert resolved is None and found.code == "config.orchestrate_disabled"
+    assert "orchestrate: true" in found.fix and "flows.team" in found.fix
+    assert "config.orchestrate_disabled" in json.dumps(setup(str(tmp_path)), default=str)
 
 
 # --- login probe ------------------------------------------------------------------------

@@ -31,7 +31,7 @@ reason; nothing is guessed. Shape (``version`` 1)::
             "delegate": {"lead", "worker", "max_workers", "max_rounds",
                          "citer"?},                               # delegate only
             "orchestrate": {"lead", "max_rounds", "max_parallel",
-                            "agents": {NAME: {"role", "web"}}},  # orchestrate only; its
+                            "agents": {NAME: {"role", "web", "prompt"}}},  # orchestrate only; its
                                              # members: the lead's role, then each agent role
             "signoff": {"artifact", "timeout_min"?, "max_rounds"?},  # signoff only (no members)
             "write_policy": "edits" | "no-edits" | null,   # as the step configures it
@@ -82,6 +82,7 @@ from __future__ import annotations
 from typing import Any
 
 from garuda.config import garuda_yaml as gy
+from garuda.context.redact import redact_text
 
 VERSION = 1
 #: ``garuda flow list``'s labels for a flow's provenance (``packaged.SOURCE_LABELS``).
@@ -191,7 +192,8 @@ def _step(flow, step, roles, role_plans, fallback_plans, context, unknown, path)
                      else "orchestrate" if orchestrate else "role"),
             **({"delegate": dict(delegate)} if delegate else {}),
             **({"orchestrate": {k: v for k, v in orchestrate.items() if k != "agents"}
-                | {"agents": {name: {"role": agent["role"], "web": agent["web"]}
+                | {"agents": {name: {"role": agent["role"], "web": agent["web"],
+                                     "prompt": redact_text(agent.get("prompt") or "")[0][:2000]}
                               for name, agent in orchestrate["agents"].items()}}}
                if orchestrate else {}),
             **({"signoff": dict(step["signoff"])} if "signoff" in step else {}),

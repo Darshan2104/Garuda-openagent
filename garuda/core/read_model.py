@@ -1074,6 +1074,16 @@ def _metered(meta: dict) -> dict[str, Any] | None:
             "cost_unknown_calls": sum(number(r.get("cost_unknown_calls")) for r in rows)}
 
 
+def _typed_task(meta: dict) -> str | None:
+    """The goal, feedback or question a starter run was given (stored redacted)."""
+    starter = meta.get("starter")
+    inputs = starter.get("inputs") if isinstance(starter, dict) else None
+    if not isinstance(inputs, dict):
+        return None
+    return next((inputs[key] for key in ("goal", "feedback", "question")
+                 if isinstance(inputs.get(key), str) and inputs[key].strip()), None)
+
+
 def session_row(store, meta: dict, *, queue_index: dict | None = None, liveness=None) -> dict[str, Any]:
     """The shared row for one session."""
     session_id = meta.get("session_id") or ""
@@ -1094,6 +1104,8 @@ def session_row(store, meta: dict, *, queue_index: dict | None = None, liveness=
         "origin": meta.get("origin"),
         "background": bool(meta.get("background")),
         "task": meta.get("task"),
+        # What the user typed, when a starter compiled ``task`` around it; ``None`` otherwise.
+        "typed_task": _typed_task(meta),
         "agent": meta.get("agent"),
         "agent_digest": meta.get("agent_digest"),
         "agent_segment": meta.get("agent_segment"),

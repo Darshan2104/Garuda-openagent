@@ -254,6 +254,9 @@ def main() -> None:
         research = page.locator('[data-flow="research"]')
         check("the packaged research flow lists the roles it needs",
               "lead" in research.locator(".flow-missing").inner_text(), research.inner_text())
+        check("a flow with missing roles names the command that proposes them, and what it does to the file",
+              "garuda init --flows research" in research.inner_text()
+              and "replaces the whole file" in page.locator("#flows-setup").inner_text(), research.inner_text())
         team = page.locator('[data-flow="team-flow"]')
         check("a project flow carries its untrusted-project warning",
               team.locator('[data-flow-project="untrusted"]').count() == 1, team.inner_text())
@@ -272,6 +275,9 @@ def main() -> None:
               "deadline 20 min" in make.inner_text() and "30 min" in make.inner_text(), make.inner_text())
         check("permissions are shown configured → effective",
               "smart → readonly" in page.locator('#flow-pipeline [data-step="look"]').inner_text())
+        page.locator("#flow-preview-button").click()
+        check("an empty Task is named beside the field, and nothing is previewed",
+              page.locator("#field-error-goal").count() == 1 and page.locator("#flow-command").count() == 0)
         page.locator('[data-field="goal"]').fill(TASK)
         with page.expect_response(lambda r: r.url.endswith("/api/scenarios/preview")) as pending:
             page.locator("#flow-preview-button").click()
@@ -293,11 +299,15 @@ def main() -> None:
             check("Linux write mode offers Start for a supported flow", page.locator("#flow-start").count() == 1)
         else:
             check("a non-Linux host is copy-only", page.locator("#flow-start").count() == 0
-                  and "Linux supervisor" in page.locator("#flow-copy-only").inner_text())
+                  and "needs Linux with process supervision" in page.locator("#flow-copy-only").inner_text())
         page.locator('[data-field="goal"]').fill(TASK + " edited")
         check("editing a field invalidates the preview",
               page.locator("#flow-preview-stale").count() == 1 and page.locator("#flow-command").count() == 0)
         page.screenshot(path=str(SHOTS / "flows-detail-edited.png"), full_page=True)
+
+        page.reload()
+        expect(page.locator("#flow-pipeline .pipe-step")).to_have_count(2, timeout=20_000)
+        check("a reload keeps the typed task", page.locator('[data-field="goal"]').input_value() == TASK + " edited")
 
         # A parallel flow previews and copies but never offers Start.
         page.goto(BASE + "#/flows/fan-out")
