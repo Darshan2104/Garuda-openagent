@@ -9,10 +9,13 @@ of:
   documented logged-out answer;
 - ``timeout``: it did not answer in time;
 - ``unrecognized``: it answered something that matches neither pattern;
+- ``cannot_tell``: the status command was not run, because it could have lost a
+  login that was being refreshed (:mod:`garuda.acp.login_refresh`, Claude Code
+  only); :func:`cached_reason` says why;
 - ``no_probe``: the manifest documents no status command.
 
-Only the conclusion is cached (60 seconds), never the output, an account
-name or a credential.
+Only the conclusion (and that reason) is cached (60 seconds), never the output,
+an account name or a credential.
 """
 
 from __future__ import annotations
@@ -35,6 +38,7 @@ class LoginState(str, Enum):
     FAILED = "failed"
     TIMEOUT = "timeout"
     UNRECOGNIZED = "unrecognized"
+    CANNOT_TELL = "cannot_tell"
     NO_PROBE = "no_probe"
 
 
@@ -93,6 +97,30 @@ def cached_login(manifest, *, now=None) -> tuple[LoginState, float] | None:
         return None
 
 
+def cached_reason(manifest) -> str | None:
+    """Why the last recorded conclusion for ``manifest`` is ``cannot_tell``, else ``None``."""
+    try:
+        reason = json.loads(_cache_path().read_text(encoding="utf-8"))[_key(manifest)]["reason"]
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return None
+    return reason if isinstance(reason, str) else None
+
+
+def _check(manifest, run, timeout: float) -> tuple[LoginState, str | None]:
+    """The state now, and the reason when it cannot be told. An injected ``run`` is the
+    caller's own runner and is used as it is."""
+    argv = tuple(manifest.auth_probe.argv)
+    if run is None:
+        from garuda.acp import login_refresh
+
+        before = login_refresh.before_status(argv, timeout=timeout)
+        if before is not None and before.logged_in is None:
+            return LoginState.CANNOT_TELL, before.reason
+        if before is not None and before.logged_in:
+            return LoginState.AUTHENTICATED, None
+    return classify(manifest, (run or _run)(argv, timeout)), None
+
+
 def probe_login(manifest, *, timeout: float = 10.0, cache_ttl: float = CACHE_TTL,
                 run=None, now=None) -> LoginState:
     """The login state of one harness; see the module docstring."""
@@ -112,8 +140,9 @@ def probe_login(manifest, *, timeout: float = 10.0, cache_ttl: float = CACHE_TTL
             return LoginState(entry.get("state"))
         except ValueError:
             pass
-    state = classify(manifest, (run or _run)(tuple(manifest.auth_probe.argv), timeout))
-    cache[_key(manifest)] = {"state": state.value, "at": moment}
+    state, reason = _check(manifest, run, timeout)
+    cache[_key(manifest)] = {"state": state.value, "at": moment,
+                             **({"reason": reason} if reason else {})}
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_name(f".{path.name}.tmp")

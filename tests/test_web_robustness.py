@@ -899,9 +899,16 @@ def test_an_unavailable_proposal_store_is_503_not_the_clients_fault(tmp_path, mo
 # --- 6. Ctrl-C -------------------------------------------------------------------------
 
 
+def _subprocess_env(tmp_path) -> dict[str, str]:
+    """No installed harness and no real login: the dashboard checks logins as it starts, and
+    conftest's guard against that does not reach a subprocess (#1257)."""
+    return {**os.environ, "PYTHONPATH": os.pathsep.join(sys.path), "HOME": str(tmp_path),
+            "PATH": f"/usr/bin{os.pathsep}/bin"}
+
+
 @pytest.mark.skipif(sys.platform == "win32", reason="SIGINT delivery differs on Windows")
 def test_ctrl_c_stops_garuda_web_with_one_line_and_no_traceback(tmp_path):
-    env = {**os.environ, "PYTHONPATH": os.pathsep.join(sys.path)}
+    env = _subprocess_env(tmp_path)
     process = subprocess.Popen(
         [sys.executable, "-m", "garuda.interfaces.main", "web", "--no-browser", "--port", "0",
          "--sessions-dir", str(tmp_path / "sessions")],
@@ -929,7 +936,7 @@ def test_sigterm_stops_garuda_web_like_ctrl_c(tmp_path):
     """SIGTERM used to kill `garuda web` at once: no drain, so a flow step it owned never
     settled and the flow could not be resumed (seen on dev1, 2026-11-28: flow f5031002 stayed
     "running" with its process missing). It now stops the server and runs the same drain."""
-    env = {**os.environ, "PYTHONPATH": os.pathsep.join(sys.path)}
+    env = _subprocess_env(tmp_path)
     process = subprocess.Popen(
         [sys.executable, "-m", "garuda.interfaces.main", "web", "--no-browser", "--port", "0",
          "--sessions-dir", str(tmp_path / "sessions")],

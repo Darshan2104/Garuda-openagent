@@ -312,7 +312,8 @@ function loginAge(check) {
 function loginPill(check) {
   var state = (check && check.state) || "not_checked";
   var cls = state === "authenticated" ? "success" : (state === "logged_out" ? "failed" : "unknown");
-  return '<span class="pill ' + cls + '" data-login="' + esc(state) + '">login: ' + esc(state.replace(/_/g, " ")) +
+  var why = check && check.reason ? ' title="' + esc(check.reason) + '"' : "";
+  return '<span class="pill ' + cls + '"' + why + ' data-login="' + esc(state) + '">login: ' + esc(state.replace(/_/g, " ")) +
          "</span> " + '<span class="stat-sub login-age">' + esc(loginAge(check)) + "</span>";
 }
 

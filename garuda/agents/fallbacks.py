@@ -59,7 +59,7 @@ def default_model_check(manifest, record, model_id: str) -> bool:
 
 
 def _skip_reason(catalog, runtime_id: str, *, model_id: str | None = None, login_run=None,
-                 limit_check=None, model_check=None) -> str | None:
+                 limit_check=None, model_check=None, login_state=None) -> str | None:
     from garuda.acp.login_probe import LoginState, probe_login
 
     resolved = catalog.registry.get(runtime_id)
@@ -71,7 +71,8 @@ def _skip_reason(catalog, runtime_id: str, *, model_id: str | None = None, login
         return "harness.cli_missing"
     manifest = next(m for m in catalog.registry.manifests
                     if m.runtime_id == resolved.runtime_id)
-    if probe_login(manifest, cache_ttl=0, run=login_run) is LoginState.LOGGED_OUT:
+    # ``login_state``: the caller already checked (`fallback_probe.select_owned`).
+    if (login_state or probe_login(manifest, cache_ttl=0, run=login_run)) is LoginState.LOGGED_OUT:
         return "harness.logged_out"
     if (limit_check or (lambda rid: default_limit_check(catalog, rid)))(resolved.runtime_id):
         return "harness.limit_reached"

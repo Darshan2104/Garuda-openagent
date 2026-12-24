@@ -562,7 +562,17 @@ def _inspect(manifest, run: Callable[..., ProbeResult], timeout: float) -> Disco
         else:
             version = "unknown"
     auth = AuthStatus.UNKNOWN
-    if manifest.auth_probe is not None:
+    before = None
+    if manifest.auth_probe is not None and run is _run_probe:
+        from garuda.acp import login_refresh
+
+        # A status command that could lose a login near expiry waits for its refresh (#1257).
+        before = login_refresh.before_status(manifest.auth_probe.argv, timeout=timeout)
+    if before is not None and before.logged_in:
+        auth = AuthStatus.AUTHENTICATED
+    elif before is not None and before.logged_in is None:
+        warnings.append(f"login not checked: {before.reason}")
+    elif manifest.auth_probe is not None:
         output = run(tuple(manifest.auth_probe.argv), timeout=timeout)
         if isinstance(output, ProbeTimedOut):
             output = None

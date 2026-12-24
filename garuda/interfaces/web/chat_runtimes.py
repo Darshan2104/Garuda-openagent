@@ -177,7 +177,8 @@ def _login(reading: dict | None, discovered_auth: str | None) -> tuple[str, str]
     words = {"authenticated": "logged in", "logged_out": "logged out",
              "no_probe": "no login check", "not_checked": "login not checked yet",
              "failed": "login check failed", "timeout": "login check timed out",
-             "unrecognized": "login check unrecognized"}.get(state, f"login {state}")
+             "unrecognized": "login check unrecognized",
+             "cannot_tell": "login not checked"}.get(state, f"login {state}")
     return state, words
 
 

@@ -84,7 +84,10 @@ Codex and OpenCode install with npm, so first install
       effort and harness mode. On 0.110.1, `haiku` is Haiku 5.5 with effort
       levels and `auto`; on 0.85.0 it is Haiku 4.5, with neither. Consult
       forwarding is proven only on 0.85.0.
-    - Garuda checks the login with `claude auth status --json`.
+    - Garuda checks the login with `claude -p /usage`, which calls no model,
+      and, when that shows no subscription login, `claude auth status --json`.
+      This needs Claude Code 2.1.330 or later; on an older one the login shows
+      as not checked, and runs still start.
     - Authentication stays in the Claude Code login. Garuda doesn't pass
       `ANTHROPIC_API_KEY` or `CLAUDE_CONFIG_DIR` to the adapter, so it always
       uses your default Claude Code login.
@@ -194,10 +197,19 @@ garuda doctor --runtime claude
   in), `harness.logged_out`, `harness.cli_missing`, `harness.login_unknown`
   (no documented login check), or a warning when the check timed out, failed
   or answered something unexpected.
-- Only Claude Code (`claude auth status --json`) and Codex
-  (`codex login status`) have a login check. Garuda runs it with a minimal
+- Only Claude Code (`claude -p /usage`, then `claude auth status --json` if it
+  shows no subscription login) and Codex (`codex login status`) have a login
+  check. Garuda runs it with a minimal
   environment, keeps only the conclusion (for 60 seconds), and never reads a
   credential file. Every other shipped harness shows `unknown`.
+- `claude auth status` alone could log you out: within five minutes of the
+  login's expiry it starts a refresh and exits without waiting for it.
+  `claude -p /usage` waits. It also reads your recent session history, so on a
+  machine with a lot of it the check can take several seconds. If it takes longer
+  than the check allows (10 seconds), Garuda leaves it running, reports the login as not checked, and
+  reads the answer at the next check. The check contacts Anthropic's usage
+  endpoint, at most about once a minute per Garuda process while you are
+  logged in.
 - A run on a harness whose check says you are logged out stops before
   anything starts with `harness.logged_out`; see
   [Run a task directly on ACP](#run-a-task-directly-on-acp).
@@ -670,7 +682,8 @@ python scripts/capture_usage_sources.py --out tests/fixtures/usage
 ## Environment and protocol limits
 
 - Claude Code and Codex manifests check login with the CLI's own status command
-  (`claude auth status --json`, `codex login status`); only the conclusion is
+  (`claude auth status --json`, `codex login status`); for Claude Code
+  `claude -p /usage` runs first and usually answers alone. Only the conclusion is
   kept. A status command that exits non-zero is read only for its documented
   logged-out answer (`codex login status` prints `Not logged in` and exits 1),
   so `garuda runtime inspect` shows `unauthenticated`; any other failure

@@ -1,4 +1,5 @@
-"""Let a harness refresh its own login before a session locked to its copy starts (#1190).
+"""Let a harness refresh its own login, safely: before a session locked to its copy starts
+(#1190), and before its login is checked (#1257).
 
 Inside the lock of :mod:`garuda.runtime.copy_confinement` the harness login is
 read-only, so a session whose login has expired cannot refresh it and fails. Before
@@ -27,6 +28,14 @@ it running, and starts no second one beside it.
 under :data:`REUSE_SEC` ago is not repeated. Other Garuda processes are kept apart by
 the harness's own lock.
 
+**Login checks.** ``claude auth status`` is also Garuda's login check, so a check could
+lose the login. :func:`before_status` runs the command above first. Its answer already
+says whether a subscription login is in use, and then the status command is not run at
+all: with 5 minutes and a few seconds left the first command refreshes nothing, and a
+status command soon after it would. The status command runs only just after an answer
+without such a login (logged out, or an API key: nothing to refresh). When the command
+did not finish, failed or is too old, the login state is unknown, never logged out.
+
 Best effort: a refresh that fails never stops a session from starting. If the login
 really has expired the session fails at once, and :func:`expired` and :func:`message`
 turn that into :data:`EXPIRED`, naming the command to run.
@@ -36,6 +45,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -59,7 +69,8 @@ _REFUSED = re.compile(
     r"|access token has expired|failed to authenticate", re.IGNORECASE)
 
 #: Per harness (runtime id): the login command to name, and, when it has a safe one,
-#: the command that refreshes a login near expiry. Shipped data, as in
+#: the command that refreshes a login near expiry, with the status command it must run
+#: before (``status_argv``) and what its answer says about the login. Shipped data, as in
 #: ``garuda/runtime/harness_state.json``.
 HARNESSES: dict[str, dict] = json.loads(
     Path(__file__).with_name("login_refresh.json").read_text(encoding="utf-8"))
@@ -73,6 +84,10 @@ class _Run:
     finished: float | None = None
     #: Why the login may not have been refreshed; None when the command answered.
     problem: str | None = None
+    #: Whether the answer shows a subscription login; None when it does not say.
+    logged_in: bool | None = None
+    #: The login changed since it started (:func:`forget`): its answer is not reused.
+    stale: bool = False
 
 
 _RUNS: dict[str, _Run] = {}
@@ -95,6 +110,10 @@ def _settle(run: _Run, entry: dict) -> bool:
         run.problem = f"`{entry['argv'][0]}` exited {code}"
     elif not re.search(entry["done_pattern"], output):
         run.problem = f"`{entry['argv'][0]}` gave an answer Garuda does not know"
+    if run.problem is None:
+        run.logged_in = re.search(entry.get("logged_in_pattern") or r"(?!)", output) is not None
+    elif re.search(entry.get("no_login_pattern") or r"(?!)", output):
+        run.logged_in = False
     shutil.rmtree(run.directory, ignore_errors=True)
     run.finished = time.monotonic()
     return True
@@ -115,14 +134,18 @@ def _unusable(entry: dict) -> str | None:
     return None
 
 
-def _begin(runtime_id: str, entry: dict) -> _Run:
-    """The run to wait for: the one in progress, a recent one, or a new one."""
+def _begin(runtime_id: str, entry: dict, *, for_status: bool = False) -> _Run:
+    """The run to wait for: the one in progress, a recent one, or a new one.
+
+    ``for_status``: a finished run that showed no login is not reused, because the
+    status command it allows must follow it at once."""
     from garuda.acp import catalog
 
     with _LOCK:
         run = _RUNS.get(runtime_id)
         if run is not None and (not _settle(run, entry)
-                                or time.monotonic() - run.finished < REUSE_SEC):
+                                or (time.monotonic() - run.finished < REUSE_SEC and not run.stale
+                                    and not (for_status and run.logged_in is False))):
             return run
         run = _RUNS[runtime_id] = _Run(time.monotonic())
         run.problem = _unusable(entry)
@@ -150,6 +173,11 @@ def _finished(run: _Run, entry: dict) -> bool:
         return _settle(run, entry)
 
 
+def _left_running(run: _Run, entry: dict, timeout: float) -> str:
+    return (f"`{entry['argv'][0]}` did not finish within {timeout:g} seconds and "
+            f"was left running (pid {run.process.pid})")
+
+
 async def refresh(runtime_id: str | None) -> str | None:
     """Have the harness refresh its login if it is near expiry; None when its command
     answered or it has none, else why the login may not be fresh. Never raises (but
@@ -161,12 +189,73 @@ async def refresh(runtime_id: str | None) -> str | None:
         run = await asyncio.to_thread(_begin, runtime_id, entry)
         while not await asyncio.to_thread(_finished, run, entry):
             if time.monotonic() - run.started > TIMEOUT_SEC:
-                return (f"`{entry['argv'][0]}` did not finish within {TIMEOUT_SEC:g} seconds and "
-                        f"was left running (pid {run.process.pid})")
+                return _left_running(run, entry, TIMEOUT_SEC)
             await asyncio.sleep(_POLL_SEC)
         return run.problem
     except Exception as exc:  # noqa: BLE001 - never a reason not to start the session
         return f"it could not be refreshed ({type(exc).__name__})"
+
+
+@dataclass(frozen=True)
+class Before:
+    """What :func:`before_status` found: ``logged_in`` None means it cannot tell, and why."""
+
+    logged_in: bool | None
+    reason: str | None = None
+
+
+def _status_entry(argv) -> tuple[str, dict] | None:
+    """The run key and entry of the harness whose status command ``argv`` is, or None."""
+    argv = list(argv)
+    for runtime_id, entry in HARNESSES.items():
+        status = entry.get("status_argv")
+        if status and argv and os.path.basename(argv[0]) == status[0] \
+                and argv[1:len(status)] == status[1:]:
+            if argv[0] == status[0]:
+                return runtime_id, entry
+            # The same copy of the CLI the manifest names.
+            return argv[0], {**entry, "argv": [argv[0], *entry["argv"][1:]],
+                             "version_argv": [argv[0], *entry["version_argv"][1:]]}
+    return None
+
+
+def can_refresh(argv) -> bool:
+    """Whether the status command ``argv`` may start a login refresh it does not wait for."""
+    return _status_entry(argv) is not None
+
+
+def before_status(argv, *, timeout: float) -> Before | None:
+    """Finish any login refresh the status command ``argv`` could start. Blocking.
+
+    None: ``argv`` cannot start one, run it. ``logged_in`` True: the harness said so, do
+    not run ``argv``. False: nothing to refresh, run ``argv`` now. None: do not run it,
+    the login state is unknown. After ``timeout`` it stops waiting and leaves the
+    harness's command running; the next check reads its answer. Never raises."""
+    found = _status_entry(argv)
+    if found is None:
+        return None
+    key, entry = found
+    try:
+        while True:
+            run = _begin(key, entry, for_status=True)
+            while not _finished(run, entry):
+                if time.monotonic() - run.started > timeout:
+                    return Before(None, _left_running(run, entry, timeout))
+                time.sleep(_POLL_SEC)
+            if not run.stale:
+                return Before(run.logged_in, run.problem if run.logged_in is None else None)
+    except Exception as exc:  # noqa: BLE001 - a login check never breaks its caller
+        return Before(None, f"it could not be refreshed ({type(exc).__name__})")
+
+
+def forget(argv) -> None:
+    """The login behind the status command ``argv`` may have changed (a login or logout just
+    ran, or a person asked again): the next check asks the harness, not a recent answer."""
+    found = _status_entry(argv)
+    if found is not None:
+        with _LOCK:
+            if (run := _RUNS.get(found[0])) is not None:
+                run.stale = True
 
 
 def expired(cause: dict | None) -> bool:

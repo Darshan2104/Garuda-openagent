@@ -167,7 +167,7 @@ def _harness_diagnostics(catalog, targets: set[str], *, login_run=None,
     role itself can still start.
     """
     from garuda.acp.catalog import probe_version
-    from garuda.acp.login_probe import LoginState, probe_login
+    from garuda.acp.login_probe import LoginState, cached_reason, probe_login
     from garuda.runtime import managed_harnesses
 
     managed = managed_harnesses.enabled()
@@ -212,6 +212,10 @@ def _harness_diagnostics(catalog, targets: set[str], *, login_run=None,
             out.append(diagnostic("harness.login_unrecognized",
                                   f"{head}; login check answered unexpectedly",
                                   level="warning", argv=argv))
+        elif state is LoginState.CANNOT_TELL:
+            why = cached_reason(manifest) or "its login may be being refreshed"
+            out.append(diagnostic("harness.login_unknown", f"{head}; login not checked: {why}",
+                                  level="warning"))
         else:
             out.append(diagnostic("harness.login_unknown",
                                   f"{head}; no documented login check"))

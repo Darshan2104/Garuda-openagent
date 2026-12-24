@@ -572,10 +572,13 @@ class LoginManager:
 
     def _recheck(self, manifest) -> dict:
         """The runtime's existing login probe, run now (the Refresh login checks path)."""
+        from garuda.acp import login_refresh
         from garuda.acp.login_probe import probe_login
         from garuda.interfaces.web.providers import login_readings
 
         try:
+            if manifest.auth_probe is not None:
+                login_refresh.forget(manifest.auth_probe.argv)  # it may have just changed
             probe_login(manifest, cache_ttl=0, run=self.probe_run)
         except Exception:  # noqa: BLE001 - the reading below says "not checked"
             logger.warning("Login probe for %s failed after login", manifest.runtime_id,
