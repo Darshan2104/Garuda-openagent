@@ -932,7 +932,27 @@ class DefaultAgent:
             tool_result = await state.runner.run_one(call, turn)
             turn_images.extend(tool_result.images)
             self._note_call_outcome(state, call, tool_result, turn, note_repetition=False)
+            if state.runner.ended_by is not None:
+                return await self._ended_by_tool(
+                    state, response_calls or calls, tool_result, turn), False
         return None, False
+
+    async def _ended_by_tool(self, state: RunState, calls, tool_result, turn: int) -> AgentResult:
+        """End the run on a result that is its outcome (``ToolResult.ends_turn``).
+
+        A normal finish without the completion gate, which could only reject what the
+        tool already accepted: the response's later calls are answered as not run, the
+        processes the run started are swept, and no model is called again.
+        """
+        name = state.runner.ended_by
+        state.answer_open_calls(calls, None, terminal_name=name)
+        if state.config.enable_side_effect_sweep:
+            await state.ledger.sweep(state.runner.env)
+            state.events.append(EventType.SIDE_EFFECTS, state.ledger.summary())
+        if state.emit_session_events:
+            state.events.append(
+                EventType.SESSION_END, {"success": True, "turns": turn, "via": name})
+        return state.result(True, tool_result.content, turn, ended_by=name)
 
     @staticmethod
     def _scrub(response) -> None:

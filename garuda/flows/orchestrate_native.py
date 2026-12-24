@@ -14,8 +14,9 @@
   model server can enforce: one tool call is what a small model does dependably,
   while a JSON list inside a text block inside ``task_complete`` is not. The
   submitted values become the same reply text an ACP lead writes, so one parser
-  (``_Orchestration.parse_lead``) validates both. Blocks in the ``task_complete``
-  summary still work.
+  (``_Orchestration.parse_lead``) validates both. An accepted call is final and ends
+  the session's turn there (``ToolResult.ends_turn``, #1261): no later call runs, and no
+  completion check can reject it. Blocks in the ``task_complete`` summary still work.
 - **Notes** (:func:`built_notes`) for an agent that finished without a ``notes`` block.
 - **Caches** (:func:`drop_caches`, for every agent since #1250): untracked bytecode and
   tool caches running code leaves in a copy are no part of the task's work.
@@ -123,15 +124,14 @@ class _SubmitTool:
         if problem:
             return ToolResult(tool_call_id="", is_error=True, content=(
                 f"Not accepted: {problem}. Call {self.name} again with this corrected."))
-        return ToolResult(tool_call_id="", content=(
-            "Accepted. Your turn is over: call task_complete now, with the summary "
-            '"I submitted my decision."'))
+        return ToolResult(tool_call_id="", ends_turn=True, content=(
+            "Accepted. This decision is final and your turn is over."))
 
 
 class SubmitTasksTool(_SubmitTool):
     name = "submit_tasks"
-    description = ("Give the next round of tasks to your agents. They run after you end your "
-                   "turn, and you get their notes on your next turn.")
+    description = ("Give the next round of tasks to your agents. An accepted call ends your turn: "
+                   "the agents run then, and you get their notes on your next turn.")
 
     def __init__(self, box, agents, max_tasks: int, max_inputs: int):
         super().__init__(box)
@@ -177,8 +177,8 @@ class SubmitTasksTool(_SubmitTool):
 
 class SubmitSummaryTool(_SubmitTool):
     name = "submit_summary"
-    description = ("Finish the whole task with your final answer. No agent runs after this; "
-                   "Garuda then applies every accepted change.")
+    description = ("Finish the whole task with your final answer. An accepted call ends your turn "
+                   "and no agent runs after it; Garuda then applies every accepted change.")
     parameters = {"type": "object",
                   "properties": {"summary": {"type": "string", "description":
                                              "What was done, and which tasks failed, if any."}},
@@ -194,9 +194,9 @@ class LeadReply:
 
     ``check`` is the step's own validation of a reply (its problem, or None), so a
     refused submission is explained in the session and can be corrected there. The
-    last accepted submission counts; without one, the last refused one goes to the
-    step's fresh retry. ``forced`` is a turn that can only end in a summary: only
-    ``submit_summary`` is offered and a plain reply is the summary.
+    first accepted submission is final and ends the turn (#1261); without one, the last
+    refused one goes to the step's fresh retry. ``forced`` is a turn that can only end in
+    a summary: only ``submit_summary`` is offered and a plain reply is the summary.
 
     In an owned run (#1247) the tools live in the session's worker: the launch carries
     :meth:`record`, the worker rebuilds them (:meth:`from_record`) and its result says
@@ -238,6 +238,8 @@ class LeadReply:
                 "refused" if self.refused is not None else None)
 
     def submit(self, reply: str) -> str | None:
+        if self.accepted is not None:
+            return "your decision was already accepted and is final"
         problem = self._check(reply)
         if problem is None:
             self.accepted = reply

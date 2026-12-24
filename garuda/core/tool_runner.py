@@ -145,6 +145,10 @@ class ToolRunner:
     # Escalation for a call that keeps failing identically (core/repeat_guard.py).
     # Shared with the run's Steering, which owns the stop it may request.
     repeat_guard: RepeatFailureGuard | None = None
+    # The tool whose accepted result ended the run (``ToolResult.ends_turn``). Kept here,
+    # not read off the result, so an after-tool hook cannot undo it and a call made
+    # inside a code cell counts too.
+    ended_by: str | None = None
 
     def _cell_scope(self) -> dict | None:
         scope = _cell_provenance.get()
@@ -299,6 +303,8 @@ class ToolRunner:
                     is_error=True,
                 ), turn=turn)
             raise
+        if tool_result.ends_turn and not tool_result.is_error and self.ended_by is None:
+            self.ended_by = call.name
         # A sequential call's own duration *is* the wall-clock it consumed.
         if self.metrics is not None and (provenance is None or provenance["nested_index"] == 0):
             self.metrics.note_tool_wall(duration_ms)
@@ -566,6 +572,12 @@ class ToolRunner:
         call = ToolCall(id=f"{cell_id}:{index}", name=name, arguments=arguments)
         entered = False
         try:
+            if self.ended_by is not None:
+                entered = True
+                result = ToolResult(tool_call_id=call.id, is_error=True, content=(
+                    f"Not executed: the run ended when {self.ended_by} was accepted."))
+                self.record(call, result, turn=turn)
+                return {"content": result.content, "is_error": True}
             screened, denial = await self.screen(call, turn)
             if screened is None:
                 result = ToolResult(tool_call_id=call.id, content=denial.content, is_error=True)

@@ -97,7 +97,7 @@ After the calls, the loop updates its stuck detectors. Three consecutive failing
 
 ## 5. How a run finishes
 
-A run ends successfully in one of two ways.
+A run ends successfully in one of three ways.
 
 **Through `task_complete`.** When the sequential walk reaches a call to the terminal tool, the loop hands it to the terminal strategy instead of the tool runner. The default completion gate (`garuda/core/completion.py`) checks, depending on the mode:
 
@@ -109,6 +109,8 @@ A run ends successfully in one of two ways.
 - an LLM judge verdict, only when `enable_llm_verifier` is on.
 
 If the gate accepts, every open tool call in that response is closed and a `session_end` event is written with `"success": true`. If it rejects, the feedback becomes the tool result and the loop continues. Repeated rejections add a note asking the model to address the feedback rather than resubmit.
+
+**Through a tool that ends the turn.** A tool that has validated the run's outcome itself can return `ToolResult(ends_turn=True)`. The run then ends as completed: later calls in the same response are answered as not run, the completion gate is skipped, and the model is not called again. The flag is off by default and ignored on an error result. The only built-in tools that use it are the ones a native [`orchestrate`](../workflows/orchestrate.md) lead gives its decision with.
 
 **Through a plain answer, only without a gate.** If the model answers without any tool call and the structural gate (`enable_verifier`) is off and no output schema is set, that answer ends the run. With the gate on, which is the default in every mode, a tool-free answer instead gets a nudge to keep working or call `task_complete`. After 3 such answers in a row the note becomes specific; after `no_tool_stop_after` (5) the run winds down with reason `no_tool_calls`. In an interactive chat (the dashboard's **Chat** and `garuda chat`) a tool-free answer with text is instead the turn's reply: the turn ends there, recorded as a normal successful turn, with no nudge, and waits for your next message (an empty response still gets the nudge). Unattended runs (`garuda run`, flows, starters, evals) are unchanged.
 

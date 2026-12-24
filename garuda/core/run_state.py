@@ -177,12 +177,13 @@ class RunState:
             )
 
     def result(self, success: bool, final_message: str, turns: int, *, output=None,
-               error_code: str | None = None) -> AgentResult:
+               error_code: str | None = None, ended_by: str | None = None) -> AgentResult:
         """Build the AgentResult, surfacing how the run behaved in metadata.
 
         Repetition, cleanup, and which stated requirements were actually
         established are on the result so a caller can see them without replaying
-        the event log.
+        the event log. ``ended_by`` names the tool whose result ended the run
+        (``ToolResult.ends_turn``): the completion gate validated no output then.
         """
         if self.emit_session_events and self.steering.reminders is not None:
             self.steering.reminders.finish()
@@ -215,6 +216,8 @@ class RunState:
             }
         if error_code:
             metadata["error_code"] = error_code
+        if ended_by:
+            metadata["ended_by_tool"] = ended_by
         if self.config.output_schema is not None:
             from garuda.core.child_result import (
                 accepted_output_contract,
@@ -223,7 +226,7 @@ class RunState:
 
             output_contract = (
                 accepted_output_contract(self.config.output_schema, output)
-                if success
+                if success and not ended_by
                 else declared_output_contract(self.config.output_schema)
             )
             output_contract["agent_name"] = (
