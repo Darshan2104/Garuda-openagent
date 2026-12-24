@@ -1,5 +1,47 @@
 # Publish a flow and follow its pull request
 
+Push an approved flow's work as a branch, open a pull request, and send CI failures and review comments back to the coder.
+
+<p class="gd-facts" markdown>Before you start: a flow that ran with `isolation: worktree`
+and ends with a review step · the [GitHub CLI](https://cli.github.com/) logged
+in (`gh auth login`) · `publish.enabled: true` in your user settings</p>
+
+## Quick example
+
+Use this when a reviewed change should reach GitHub as a pull request.
+
+```yaml title="~/.agent/settings.yaml"
+publish:
+  enabled: true
+```
+
+```bash
+garuda flow run plan-build-review -t "Fix the rounding error in the invoice total" --isolation worktree
+garuda flow publish latest
+garuda flow follow latest --once
+```
+
+`flow publish` shows what it will push and asks `[y/N]` before it pushes.
+`flow follow --once` reads the pull request one time and starts at most one
+round.
+
+```mermaid
+flowchart TD
+  run["garuda flow run<br/>in a worktree"] -- "review approved" --> publish["garuda flow publish"]
+  publish -- "pushes the branch,<br/>opens the pull request" --> follow["garuda flow follow"]
+  follow -- "CI failed, or a comment<br/>from an allowed author" --> round["round: coder fixes,<br/>reviewer reviews"]
+  round -- "fresh approval:<br/>push, keep following" --> follow
+  follow -- "merged or closed" --> done(["follow ends"])
+  click publish "#publish-an-approved-flow" "Publish an approved flow"
+  click follow "#follow-the-pull-request" "Follow the pull request"
+```
+
+!!! note "Garuda never merges a pull request"
+    You merge it yourself. Publishing is never a flow step: each command is
+    one you run, for one flow.
+
+## What the two commands do
+
 A worktree flow ends with a local result: a review verdict and, for a checked
 flow, the result of its checks. Two opt-in commands take it further. Each is
 one you run yourself, for one flow:
@@ -11,16 +53,14 @@ one you run yourself, for one flow:
   coder gets the failure or the comment as fenced data, a reviewer reviews the
   new candidate, and only a fresh approval is pushed.
 
-Garuda never merges a pull request, and publishing is never a flow step.
-
 ## Turn it on
 
 Publishing is off until your **user** settings file turns it on. A project
 file can't: a `publish` or `follow` key in a project's `settings.yaml` is not
 read, and in a `garuda.yaml` it is refused with `config.conflict`.
 
-```yaml
-# ~/.agent/settings.yaml (or GARUDA_GLOBAL_SETTINGS)
+```yaml title="~/.agent/settings.yaml"
+# or the file GARUDA_GLOBAL_SETTINGS names
 publish:
   enabled: true
   remote: origin                 # where the branch is pushed
@@ -155,7 +195,7 @@ This is a guardrail on what Garuda pushes, not a sandbox: your own Git hooks
 and credentials apply to the push, and the coder in a round can do whatever
 its role allows in the worktree.
 
-**Deferred:**
+Not in this version:
 
 - other providers than GitHub;
 - [notifications](run-watch-resume.md#get-told-when-a-flow-stops-or-waits)
@@ -170,3 +210,41 @@ its role allows in the worktree.
 Within a round, only the reviewed step's first attempt gets the feedback, and
 a round re-runs the whole flow, earlier steps such as a planner included,
 without it.
+
+## Next steps
+
+<div class="grid cards" markdown>
+
+-   :material-source-branch: **Worktree isolation**
+
+    ---
+
+    Run a flow in its own worktree and merge it yourself.
+
+    [:octicons-arrow-right-24: Read](long-running-steps.md#worktree-isolation-and-checkpoints)
+
+-   :material-check-decagram: **Checked flows**
+
+    ---
+
+    Publish only work whose checks passed.
+
+    [:octicons-arrow-right-24: Add checks](checked-flows.md)
+
+-   :material-view-grid-outline: **Examples gallery**
+
+    ---
+
+    A complete flow that publishes a pull request.
+
+    [:octicons-arrow-right-24: Open the example](examples.md#publish-a-pull-request)
+
+-   :material-cog-outline: **Settings reference**
+
+    ---
+
+    Every `publish` and `follow` key.
+
+    [:octicons-arrow-right-24: Look up](../reference/configuration.md#publish-and-follow-in-settingsyaml)
+
+</div>

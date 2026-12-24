@@ -1094,8 +1094,13 @@ def plan_agent_run(
     model_binding: str | None = None,
     reasoning_effort: str | None = None,
     thinking_budget_tokens: int | None = None,
+    copy_of: str | None = None,
 ) -> NativeRunPlan:
-    """Resolve native configuration without constructing clients or starting tools."""
+    """Resolve native configuration without constructing clients or starting tools.
+
+    ``copy_of`` is the flow workspace that ``workspace`` is a flow's own copy of
+    (#1238): a definition from either is project content.
+    """
     from garuda.config.agent_home import resolve_agent_home, resolve_agents_dirs
 
     # Default the profiles dirs to the project's `.agent/agents` then `.garuda/agents`
@@ -1109,12 +1114,17 @@ def plan_agent_run(
     # permission mode above the user's project ceiling.
     from garuda.agents.authority import PROJECT, enforce_project_ceiling, profile_authority
 
+    # A flow binds its definitions in its workspace and runs them in a copy: judged by
+    # the copy alone, a repository's own profile would count as the user's.
+    authority_root = (copy_of if copy_of is not None
+                      and profile_authority(profile.source_path, copy_of) == PROJECT
+                      else workspace)
     profile_home = resolve_agent_home(workspace)
     enforce_project_ceiling(
         profile_name=profile.name,
         declared_mode=profile.permission_mode,
         source_path=profile.source_path,
-        workspace=workspace,
+        workspace=authority_root,
         explicit_permission_mode=permission_mode,
         global_settings=profile_home.global_settings,
     )
@@ -1223,7 +1233,7 @@ def plan_agent_run(
     if (
         not mcp_config_path
         and config.mcp_config_path
-        and profile_authority(profile.source_path, workspace) != PROJECT
+        and profile_authority(profile.source_path, authority_root) != PROJECT
     ):
         mcp_user_paths.append(config.mcp_config_path)
     toolkit_names = profile.tools
@@ -1300,6 +1310,7 @@ async def activate_agent_plan(
     approval_handler=None,
     extra_tools: list[Tool] | None = None,
     load_project_tools: bool | None = None,
+    copy_of: str | None = None,
 ) -> PreparedNativeRun:
     """Create fresh live dependencies from an already resolved native plan.
 
@@ -1360,6 +1371,7 @@ async def activate_agent_plan(
         mcp_servers=profile.mcp_servers,
         mcp_user_paths=mcp_user_paths,
         **({"mcp_configs": deepcopy(plan.mcp_configs)} if plan.mcp_configs is not None else {}),
+        **({"copy_of": copy_of} if copy_of is not None else {}),
     )
     if language_services and not {t.name for t in language_tools} & {t.name for t in tools}:
         # A caller-supplied tool of the same name wins; the services never start.
@@ -1431,6 +1443,8 @@ async def prepare_agent_run(
     model_binding: str | None = None,
     reasoning_effort: str | None = None,
     thinking_budget_tokens: int | None = None,
+    # The flow workspace `workspace` is a flow's own copy of (orchestrate steps, #1238).
+    copy_of: str | None = None,
 ) -> PreparedNativeRun:
     """Resolve a native plan and activate fresh clients and tools for this run.
 
@@ -1444,8 +1458,10 @@ async def prepare_agent_run(
         model=model, reasoning_model=reasoning_model, collection_model=collection_model,
         no_collection=no_collection, model_binding=model_binding,
         reasoning_effort=reasoning_effort, thinking_budget_tokens=thinking_budget_tokens,
+        **({"copy_of": copy_of} if copy_of is not None else {}),
     )
     return await activate_agent_plan(
         plan, approval_handler=approval_handler, extra_tools=extra_tools,
         load_project_tools=load_project_tools,
+        **({"copy_of": copy_of} if copy_of is not None else {}),
     )

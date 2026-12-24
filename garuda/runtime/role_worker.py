@@ -54,6 +54,8 @@ async def _execute(payload, control):
     session_id = request["session_id"]
     workspace_record = ({**request["workspace_plan"], "workspace_owner": request["workspace_owner"]}
                         if "workspace_plan" in request else {})
+    if request["kind"] == "native" and "copy_of" in request:
+        return await _native_in_copy(request, control, store, role, limits)
     if request["kind"] == "native":
         from garuda.agents.setup import activate_agent_plan
         from garuda.core.events import EventStore
@@ -156,6 +158,60 @@ async def _execute(payload, control):
                    if not success and isinstance(stop_reason, str) else {}),
                 **_turns(hook)}
     raise ValueError("unsupported role kind")
+
+
+async def _native_in_copy(request, control, store, role, limits):
+    """A native orchestrate session (#1247): :func:`garuda.flows.launch._native` from the
+    frozen request, with what :mod:`garuda.flows.orchestrate_native` adds in process. The
+    lead's reply tools are rebuilt from their values; the parent parses the reply again."""
+    from garuda.agents.setup import activate_agent_plan
+    from garuda.core.events import EventStore
+    from garuda.flows import orchestrate_native
+    from garuda.flows.launch import native_end
+    from garuda.interfaces.runner import run_agent_task
+    from garuda.model.config import ConfigError
+
+    session_id, workspace = request["session_id"], request["workspace"]
+    box = (orchestrate_native.LeadReply.from_record(request["lead_reply"])
+           if request.get("lead_reply") is not None else None)
+    deadline = limits["deadline_sec"]  # every native session of the step has one
+    events = EventStore(session_id)
+    started, late, result = time.monotonic(), False, None
+    window = asyncio.timeout(deadline + orchestrate_native.STOP_GRACE_SEC)
+    try:
+        async with window:
+            prepared = await activate_agent_plan(
+                native_from_document(request["native"]), approval_handler=control.answerer,
+                load_project_tools=False, copy_of=request["copy_of"],
+                extra_tools=list(box.tools) if box is not None else None)
+            prepared.config.deadline_sec = min(prepared.config.deadline_sec or deadline, deadline)
+            result = await run_agent_task(
+                task=request["prompt"], model=prepared.reasoning, agent=prepared.agent,
+                tools=prepared.tools, config=prepared.config, permissions=prepared.permissions,
+                workspace=workspace, events=events, mcp_manager=prepared.mcp_manager,
+                lease_capability=control, store=store, external_approvals=False,
+                session_record={"flow_step": request["flow"],
+                                **({"role": role.record()} if role else {})},
+                collection_model=prepared.collection,
+                collection_policy=prepared.collection_policy)
+    except TimeoutError:
+        if not window.expired():
+            raise
+        late = True
+    except ConfigError as exc:
+        return {"session_id": session_id, "success": False, "output": "", "refusal": {
+            "code": orchestrate_native.WORKER_REFUSED,
+            "message": orchestrate_native.refused_message(exc)}}
+    success = result is not None and bool(result.success)
+    late = late or (not success and time.monotonic() - started >= deadline)
+    state = box.state if box is not None else None
+    output = {"accepted": box.accepted, "refused": box.refused}[state] if state else (
+        (result.final_message or "") if result is not None else "")
+    return {"session_id": session_id, "success": success, "output": bounded_output(output),
+            "native": {"end": None if success else (native_end(events) or "")[:64] or None,
+                       "reply": state},
+            **({"failure": {"code": "run.deadline_exceeded", "liveness": "deadline"}}
+               if late else {})}
 
 
 def _confined(request):

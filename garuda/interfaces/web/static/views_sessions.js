@@ -683,6 +683,8 @@ function attemptHtml(attempt, flowPause, link, replacedBy, ranAs) {
     ((attempt.inputs || []).length ? '<div class="stat-sub">in: ' + attempt.inputs.map(function (r) { return esc(artifactText(r)); }).join(", ") + "</div>" : "") +
     ((attempt.outputs || []).length ? '<div class="stat-sub">out: ' + attempt.outputs.map(function (r) { return esc(artifactText(r)); }).join(", ") + "</div>" : "") +
     (attempt.kind === "delegate" ? delegateAttemptHtml(attempt) :
+      // An orchestrate step's members are its lead's turns and tasks (views_orchestrate.js).
+      attempt.kind === "orchestrate" && typeof orchestrateAttemptHtml === "function" ? orchestrateAttemptHtml(attempt) :
       ((attempt.members || []).length ? '<div class="stat-sub">reviewers: ' + attempt.members.map(function (m) { return esc(m.role) + (m.success ? " ✓" : " ✗") + (m.readonly_tier === "separated" ? " (separated)" : ""); }).join(", ") + "</div>" : "")) +
     requirementsHtml(attempt.requirements) +
     "</li>"
@@ -1062,16 +1064,29 @@ function quietText(live) {
   return "quiet for " + liveMinutes(live.idle_sec) + (limit ? " of a " + liveMinutes(limit) + " limit" : "");
 }
 
+/* The limits each session of an orchestrate step has (`session_silence`), in the words of
+ * `garuda flow show`; "" for every other step. No idle time is compared with them. */
+function sessionQuietWords(live) {
+  var limits = live.session_silence;
+  if (!limits || typeof limits !== "object") return "";
+  var parts = [["silence_sec", ""], ["tool_silence_sec", " during a tool call"]].filter(function (part) {
+    return typeof limits[part[0]] === "number";
+  }).map(function (part) { return limits[part[0]] + "s" + part[1]; });
+  return parts.length ? "limit for each " + (limits.external_only ? "external harness session" : "lead and agent session") +
+    ": " + parts.join(", ") : "";
+}
+
 function liveQuietFact(live) {
   var state = live.silence_state;
   var known = state ? QUIET_STATES[state] : null;
   if (!state) return "";  // the reader did not judge it: say nothing rather than guess
-  var text = quietText(live);
+  var sessions = sessionQuietWords(live);
+  var text = sessions ? "" : quietText(live);
   var word = known ? known.word : "silence state not recognised";
   // Without a silence limit (a step with no limits.silence_min) there is no limit to be
   // within: say so rather than imply one.
   if (!quietLimit(live) && (state === "ok" || state === "tool_running")) {
-    word = (state === "tool_running" ? "a tool call is running; " : "") + "no silence limit is set for this step";
+    word = (state === "tool_running" ? "a tool call is running; " : "") + (sessions || "no silence limit is set for this step");
   }
   return liveFact("quiet", "Quiet",
     '<span class="pill ' + esc(known ? known.pill : "unknown") + '" data-state="' + esc(known ? known.state : "unknown") +
@@ -1160,6 +1175,9 @@ function flowLiveHtml(row) {
   if (live.paused) return row.pause ? "" : flowPausedBlockHtml(live, row.session_id);
   // Not running now (its process is gone): no "Step in flight" card, no stale quiet line.
   if (live.running === false) return "";
+  // An orchestrate step has many sessions and its own table (views_orchestrate.js).
+  var orchestrated = flow.orchestrate && typeof orchestrateLiveHtml === "function" ? orchestrateLiveHtml(row, live) : "";
+  if (orchestrated) return orchestrated;
   var sid = live.session_id;
   var identity = sid ? LIVE_IDENTITY[sid] : null;
   var elapsed = live.started_at && !isNaN(new Date(live.started_at).getTime())
@@ -1632,7 +1650,9 @@ function sessionResultHtml(row) {
   } else if (isActive(state)) {
     body += '<p class="stat-sub" id="session-final">Still running: the result appears here when it finishes.</p>';
   } else {
-    body += '<p class="stat-sub" id="session-final">No final message was stored for this session.</p>';
+    // An orchestrate step's answer is in its own card (views_orchestrate.js), not in the session.
+    var answer = typeof orchAnswerText === "function" ? orchAnswerText(row.flow) : "";
+    body += '<p class="stat-sub" id="session-final">' + esc(answer || "No final message was stored for this session.") + "</p>";
   }
   var files = row.files_changed;
   if (files && files.files && files.files.length) {
@@ -1732,6 +1752,7 @@ function paintSessionPage(page) {
   paintHost("session-failure-host", sessionFailed(row) && !row.pause && row.failure_evidence
     ? '<div class="card">' + failureEvidenceHtml(row.failure_evidence) + "</div>" : "");
   paintHost("session-live-step-host", sessionLiveStepHtml(row), { keepSelection: true });
+  if (typeof paintOrchestrate === "function") paintOrchestrate(row);
   paintHost("session-flow-host", flowHtml(row.flow, row.flow_progress, { pause: row.pause, id: row.session_id, result: "session-cause",
     resumed: !!(row.dashboard_operation && row.dashboard_operation.resume_operation_id) }));
   // What each attempt's receipt measured, and the flow total: the trace page's own table.

@@ -468,7 +468,7 @@ class SubagentRunner:
 # when its configuration enables them, never the parent's bound instances.
 _RUN_SCOPED_TOOLS = frozenset({
     "delegate_collection", "submit_collection", "integrate_editing_worker",
-    "fan_out_editing_workers",
+    "fan_out_editing_workers", "submit_tasks", "submit_summary",
 })
 _MCP_META_TOOLS = frozenset({"search_tool", "use_tool"})
 

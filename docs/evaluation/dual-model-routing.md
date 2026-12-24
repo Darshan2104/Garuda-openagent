@@ -1,5 +1,7 @@
 # Dual-model and routing evaluation
 
+Compare a single-model baseline with a dual-model or routed configuration on the same tasks before you turn it on.
+
 Paired cost/quality baselines for dual-model delegation and initial runtime
 routing. Every claim compares the same task mix under a single-model baseline
 and a candidate configuration, measured over the complete trajectory.
@@ -111,3 +113,33 @@ If total-trajectory cost does not fall, collection remains opt-in while the
 measurements are analyzed. `compare_trials` / `format_comparison` implement
 the aggregation and the gate check. The committed fixture is an offline schema
 and gate example, not evidence that any live configuration has passed release.
+
+## Next steps
+
+<div class="grid cards" markdown>
+
+-   :material-magnify: **A cheaper model for investigation**
+
+    ---
+
+    Set up the collection model this page measures.
+
+    [:octicons-arrow-right-24: Subagents](../harness/subagents.md#a-cheaper-model-for-investigation)
+
+-   :material-swap-horizontal: **Routing and handoff**
+
+    ---
+
+    The routing rules and classifier being evaluated.
+
+    [:octicons-arrow-right-24: Routing and handoff](../features/routing-and-handoff.md)
+
+-   :material-chart-box-outline: **Evaluation**
+
+    ---
+
+    Trajectories, ablations and offline evidence.
+
+    [:octicons-arrow-right-24: Evaluation](index.md)
+
+</div>

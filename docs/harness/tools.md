@@ -1,8 +1,10 @@
 # Built-in tools
 
-The tools the harness gives a model: files, edits, shell, search, web,
-documents and more. An agent definition chooses which ones a run gets; MCP
-servers and your own Python tools are added on top.
+See every tool the harness can give a model, and choose which ones a run gets.
+
+The tools cover files, edits, shell, search, web, documents and more. An agent
+definition chooses which ones a run gets; MCP servers and your own Python
+tools are added on top.
 
 ## When to use it
 
@@ -12,8 +14,9 @@ servers and your own Python tools are added on top.
 
 ## Quick example
 
-```yaml
-# .agent/agents/docs-writer.yaml
+A docs-only agent: it can read, search and edit files, and has no shell.
+
+```yaml title=".agent/agents/docs-writer.yaml"
 version: 1
 extends: garuda/build
 tools:
@@ -25,6 +28,9 @@ tools:
 garuda agent show docs-writer
 garuda run --agent docs-writer -t "Fix the broken links in docs/"
 ```
+
+`garuda agent show` prints the final tool list, so you can check it before the
+run.
 
 ## How to use it
 
@@ -77,7 +83,7 @@ These are not in the `build` agent's list; name them in `tools.add`.
 | `debug_launch`, `debug_inspect`, `debug_variables`, `debug_control` | Launch a workspace Python file under `debugpy`, set breakpoints, inspect frames and variables, step | `debugpy` installed; local workspace |
 | `python_codemod` | Preview, then apply, a bounded `rename_import` across listed Python files | Python sources |
 
-```yaml
+```yaml title=".agent/agents/with-cell.yaml"
 version: 1
 extends: garuda/build
 tools:
@@ -134,9 +140,70 @@ An unknown tool name or option refuses the definition before the run starts.
 - **Persistent shell.** `garuda run --persistent-shell` keeps one shell across
   `bash` calls (local workspace), so `cd`, environment and an activated
   virtualenv persist.
+- **Commands get no input.** A `bash` command in a local or sandbox
+  workspace, and each command in the persistent shell, runs with standard
+  input at `/dev/null`. A command that reads input (`cat`, `tee`, `read`)
+  sees end of input at once and returns its own exit status. It never reads
+  Garuda's input or your terminal, and it does not wait for its timeout.
+- **A process left running with `&`.** In a local workspace, a `bash` call
+  returns when its shell exits. If the command left a process holding its
+  output open (`server &` without a redirect), the call waits at most 5
+  seconds more, keeps the output already read, and leaves the process
+  running. Only a real timeout stops the command and its children. For a
+  server or watcher, prefer `bash_background`.
+- **Timeouts keep output.** A `bash` command runs for at most 120 seconds
+  unless the call or `tools.options.bash.timeout_sec` says otherwise. A
+  command that times out keeps the output it had printed and gets a
+  `Command timed out after Ns` note, in local, Docker, remote and
+  existing-container workspaces alike.
+- **Edits keep line endings.** `edit` and `multi_edit` leave line endings
+  outside the replacement as they were, including mixed ones. When
+  `old_string` matches only after ignoring indentation, the new lines take the
+  line ending of the lines they replace.
 - **Post-edit checks.** After `write_file`, `edit` and `multi_edit`, a syntax
   check and a fast Python lint run
   ([Diagnostics](language-servers.md#post-edit-diagnostics)).
+
+## Examples
+
+### A reviewer that can read but not write
+
+Use this when an agent should inspect code and report, and must not have a
+writing tool at all. `read-only` keeps the built-in tools whose effect only
+reads, plus `task_complete`.
+
+```yaml title=".agent/agents/reader.yaml"
+version: 1
+extends: garuda/build
+tools:
+  preset: read-only
+permissions:
+  mode: readonly
+```
+
+```bash
+garuda agent check reader
+garuda run --agent reader -t "List the public functions in src/api/ that have no tests"
+```
+
+### Limit the web and cap the shell
+
+Use this when the agent may look things up, but only in the documentation you
+name, and no command should run longer than two minutes.
+
+```yaml title=".agent/agents/bounded.yaml"
+version: 1
+extends: garuda/build
+tools:
+  remove: [web_search]
+  options:
+    bash: {timeout_sec: 120, max_output_bytes: 65536}
+    web_fetch: {allowed_domains: [docs.python.org]}
+```
+
+```bash
+garuda run --agent bounded -t "Replace the deprecated datetime.utcnow() calls, following the Python docs"
+```
 
 ## In a workflow
 
@@ -147,17 +214,59 @@ Codex) uses its own tools; Garuda cannot add or remove them. See
 
 ## Limits and gotchas
 
-- Read-only permissions deny every writing tool even if the agent lists it.
-- `tmux_exec` and `tmux_capture` fail outside a `tmux` workspace.
-- `read_pdf` and `read_spreadsheet` need the `docs` extra installed.
-- `image_read` needs a vision-capable model.
+!!! warning "Tool lists are not a sandbox"
+    `allowed_domains` limits what the web tools request; it does not confine
+    the network. In a local workspace, a shell command can still reach
+    anything your user can, unless a permission rule refuses it. Use
+    [permission rules](permissions.md) and a
+    [Docker workspace](workspaces.md#docker) when that matters.
 
-## See also
+!!! note "Tools that need something else"
+    - Read-only permissions deny every writing tool even if the agent lists it.
+    - `tmux_exec` and `tmux_capture` fail outside a `tmux` workspace.
+    - `read_pdf` and `read_spreadsheet` need the `docs` extra installed.
+    - `image_read` needs a vision-capable model.
 
-- How it works: [How tools, skills and MCP servers are loaded](../how-it-works/tools-skills-mcp.md).
-- [Configuration reference](../reference/configuration.md),
-  [CLI reference](../reference/cli.md#garuda-run)
-- Tutorials: [Explore safely](../use-cases/explore.md),
-  [Teach it your project](../use-cases/customize.md)
-- [Agent definitions](agent-definitions.md#tools), [Permissions](permissions.md),
-  [MCP servers](mcp.md), [Custom Python tools](python-tools.md)
+## Next steps
+
+<div class="grid cards" markdown>
+
+-   :material-robot: **Agent definitions**
+
+    ---
+
+    Put a tool list, permissions and limits in one file.
+
+    [:octicons-arrow-right-24: Agent definitions](agent-definitions.md#tools)
+
+-   :material-shield-check: **Permissions**
+
+    ---
+
+    Decide which tool calls run, ask or are refused.
+
+    [:octicons-arrow-right-24: Permissions](permissions.md)
+
+-   :material-server-network: **MCP servers**
+
+    ---
+
+    Add tools from another system.
+
+    [:octicons-arrow-right-24: MCP servers](mcp.md)
+
+-   :material-language-python: **Custom Python tools**
+
+    ---
+
+    Write a tool of your own in a few lines.
+
+    [:octicons-arrow-right-24: Custom Python tools](python-tools.md)
+
+</div>
+
+More: [How tools, skills and MCP servers are loaded](../how-it-works/tools-skills-mcp.md) ·
+[Configuration reference](../reference/configuration.md) ·
+[CLI reference](../reference/cli.md#garuda-run) ·
+[Explore safely](../use-cases/explore.md) ·
+[Teach it your project](../use-cases/customize.md)

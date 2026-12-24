@@ -1,10 +1,19 @@
 # Language servers and diagnostics
 
-Code navigation and post-edit diagnostics. With a language server configured,
-the agent gets an `lsp` tool for definitions, references, hover, symbols and
-diagnostics, and an `lsp_apply` tool for previewed semantic refactors. Without
-any setup, every native edit is followed by a quick syntax check and, for
-Python, a lint.
+Give the agent code navigation through a language server, and see what is checked after every edit.
+
+With a language server configured, the agent gets an `lsp` tool for
+definitions, references, hover, symbols and diagnostics, and an `lsp_apply`
+tool for previewed semantic refactors. Without any setup, every native edit is
+followed by a quick syntax check and, for Python, a lint.
+
+## Before you start
+
+- A working native harness: a provider key or a local model
+  ([Before you start](index.md#before-you-start)).
+- For the `lsp` tools: a language server installed on this machine, as a name
+  on `PATH` or an absolute path (for example `pyright-langserver`). Post-edit
+  diagnostics need no setup.
 
 ## When to use it
 
@@ -14,22 +23,33 @@ Python, a lint.
 
 ## Quick example
 
-Name the server in your **global** `~/.agent/settings.yaml`:
+<div class="gd-steps" markdown>
 
-```yaml
-language_servers:
-  - name: pyright
-    command: pyright-langserver
-    args: ["--stdio"]
-    extensions: [py, pyi]
-```
+1.  **Name the server in your global settings**
 
-Check what a run would use. This reads configuration only and starts nothing:
+    ```yaml title="~/.agent/settings.yaml"
+    language_servers:
+      - name: pyright
+        command: pyright-langserver
+        args: ["--stdio"]
+        extensions: [py, pyi]
+    ```
 
-```bash
-garuda lsp list
-garuda run -t "Find every caller of load_profile, following re-exports"
-```
+2.  **Check what a run would use**
+
+    This reads configuration only and starts nothing.
+
+    ```bash
+    garuda lsp list
+    ```
+
+3.  **Ask a question text search gets wrong**
+
+    ```bash
+    garuda run -t "Find every caller of load_profile, following re-exports"
+    ```
+
+</div>
 
 ## How to use it
 
@@ -112,6 +132,42 @@ These checks are advice to the model, not verification. Use
 [`--check`](budgets-and-checks.md#acceptance-checks) for a result you can rely
 on.
 
+## Examples
+
+### Find every caller before you change a function
+
+Use this before changing a function's signature, when a plain text search
+would miss re-exports or find unrelated names. It is a read-only question, so
+run it in read-only mode.
+
+```bash
+garuda run --mode readonly -t "Use the language server to list every caller of parse_date in src/, with file and line. Do not change anything"
+```
+
+### Add a second server for another language
+
+Use this when a repository mixes languages. Each entry handles its own file
+extensions; set `language_id` when the LSP language id differs from the
+extension.
+
+```yaml title="~/.agent/settings.yaml"
+language_servers:
+  - name: pyright
+    command: pyright-langserver
+    args: ["--stdio"]
+    extensions: [py, pyi]
+  - name: typescript
+    command: typescript-language-server
+    args: ["--stdio"]
+    extensions: [ts]
+    language_id: typescript
+    startup_timeout: 60
+```
+
+```bash
+garuda lsp list
+```
+
 ## In a workflow
 
 Language servers and post-edit diagnostics are native-harness features. A
@@ -120,18 +176,50 @@ language integration. See [Workflows](../workflows/index.md).
 
 ## Limits and gotchas
 
-- Only local workspaces are served; Docker, remote, tmux and sandbox runs get
-  an explicit refusal from `lsp`.
-- The tool is labelled read-only because Garuda sends only read requests, but
-  the server itself is not confined and may write caches or index files.
-- Server requests to edit files are refused.
-- Large refactors need several smaller previews.
+!!! warning "The server is not confined"
+    The tool is labelled read-only because Garuda sends only read requests,
+    but the server itself is not confined and may write caches or index files.
+    Server requests to edit files are refused.
 
-## See also
+!!! note "Local workspaces only"
+    Only local workspaces are served; Docker, remote, tmux and sandbox runs
+    get an explicit refusal from `lsp`.
 
-- [CLI reference: `garuda lsp list`](../reference/cli.md#garuda-lsp-list),
-  [Configuration reference](../reference/configuration.md)
-- Tutorials: [Navigate code with a language server](../use-cases/customize.md#navigate-code-with-a-language-server),
-  [Preview and apply a semantic refactor](../use-cases/customize.md#preview-and-apply-a-semantic-refactor),
-  [Inspect post-edit diagnostics](../use-cases/change-code.md#inspect-post-edit-diagnostics)
-- [Built-in tools](tools.md), [Permissions](permissions.md)
+!!! note "Large refactors"
+    Large refactors need several smaller previews.
+
+## Next steps
+
+<div class="grid cards" markdown>
+
+-   :material-tools: **Built-in tools**
+
+    ---
+
+    See `grep`, `read_file` and the other tools `lsp` works beside.
+
+    [:octicons-arrow-right-24: Built-in tools](tools.md)
+
+-   :material-shield-check: **Permissions**
+
+    ---
+
+    Path rules screen what `lsp` reads and `lsp_apply` writes.
+
+    [:octicons-arrow-right-24: Permissions](permissions.md)
+
+-   :material-check-decagram: **Acceptance checks**
+
+    ---
+
+    Have your own test command decide whether the work is verified.
+
+    [:octicons-arrow-right-24: Budgets and acceptance checks](budgets-and-checks.md#acceptance-checks)
+
+</div>
+
+More: [CLI reference: `garuda lsp list`](../reference/cli.md#garuda-lsp-list) ·
+[Configuration reference](../reference/configuration.md) ·
+[Navigate code with a language server](../use-cases/customize.md#navigate-code-with-a-language-server) ·
+[Preview and apply a semantic refactor](../use-cases/customize.md#preview-and-apply-a-semantic-refactor) ·
+[Inspect post-edit diagnostics](../use-cases/change-code.md#inspect-post-edit-diagnostics)

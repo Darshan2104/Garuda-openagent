@@ -54,7 +54,7 @@ def test_diagram_matches_the_packaged_definition(name):
     assert block.startswith("flowchart "), name
     for step in flow["steps"]:
         sid = step["id"]
-        if "parallel" in step or "delegate" in step:
+        if "parallel" in step or "delegate" in step or "orchestrate" in step:
             assert re.search(rf'^\s*subgraph {re.escape(sid)} \["{re.escape(sid)} · ',
                              block, flags=re.MULTILINE), (name, sid)
         elif "signoff" in step:
@@ -82,6 +82,13 @@ def test_diagram_matches_the_packaged_definition(name):
                 assert "mode: edit" in block and "Garuda combines" in block, (name, sid)
             else:
                 assert f"max_rounds: {spec['max_rounds']} worker rounds" in block, (name, sid)
+        if "orchestrate" in step:
+            spec = step["orchestrate"]
+            for name_ in spec["agents"]:
+                assert name_ in block, (name, sid, name_)
+            assert f"max_rounds: {spec['max_rounds']}" in block, (name, sid)
+            assert f"max_parallel: {spec['max_parallel']} tasks at once" in block, (name, sid)
+            assert "Garuda applies" in block, (name, sid)
         if "review" in step:
             rounds = step["review"]["max_rounds"]
             assert f"max_rounds: {rounds}" in block, (name, sid)

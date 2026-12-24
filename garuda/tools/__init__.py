@@ -216,6 +216,7 @@ async def build_toolkit(
     lazy_mcp_threshold: int | None = None,
     mcp_user_paths: list[str] | tuple[str, ...] = (),
     mcp_configs: tuple[McpServerConfig, ...] | None = None,
+    copy_of: str | None = None,
 ) -> tuple[list[Tool], "McpClientManager | None"]:
     """Resolve a run's tool list from names, custom tools, and MCP servers.
 
@@ -226,7 +227,8 @@ async def build_toolkit(
 
     With ``workspace``, MCP servers defined by the project's own config files
     start only with a user trust grant; ``mcp_user_paths`` names config files the
-    user chose explicitly, which are never treated as project content.
+    user chose explicitly, which are never treated as project content. ``copy_of``
+    is the flow workspace whose grants cover ``workspace``, a flow's own copy of it.
     """
     from garuda.mcp.client import McpClientManager
 
@@ -292,6 +294,7 @@ async def build_toolkit(
                 allowed_servers=mcp_servers,
                 workspace=workspace,
                 user_paths=mcp_user_paths,
+                **({"copy_of": copy_of} if copy_of is not None else {}),
             )
         mcp_tools = manager.get_tools()
         threshold = lazy_mcp_threshold if lazy_mcp_threshold is not None else _default_lazy_threshold()

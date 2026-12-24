@@ -116,13 +116,13 @@ def _global_settings_diagnostics() -> list[Diagnostic]:
     from garuda.flows.notify import parse_notify_settings
 
     check("notify", lambda: parse_notify_settings(settings.get("notify")))
-    from garuda.flows import protections
+    from garuda.flows import orchestrate, protections
     from garuda.flows.branching import parse_flows_settings
 
-    # One ``flows`` entry, three readers: each validates its own key and accepts the others'.
+    # One ``flows`` entry, four readers: each validates its own key and accepts the others'.
     flows = settings.get(keep_awake.SETTINGS_KEY)
     check("flows", lambda: (parse_flows_settings(flows), keep_awake.parse_settings(flows),
-                            protections.parse_settings(flows)))
+                            protections.parse_settings(flows), orchestrate.parse_settings(flows)))
     check("harnesses", lambda: managed_harnesses.parse_settings(
         settings.get(managed_harnesses.SETTINGS_KEY)))
     check("runtime", lambda: tree_cleanup.parse_settings(settings.get(tree_cleanup.SETTINGS_KEY)))
@@ -156,6 +156,11 @@ def _config_diagnostics(workspace) -> tuple[list[Diagnostic], object]:
     return out, resolved
 
 
+#: How long `garuda doctor` waits for a login check that first finishes a login refresh. It
+#: exits after one check, so it cannot read a late answer at the next one (#1257).
+REFRESH_WAIT_SEC = 30.0
+
+
 def _harness_diagnostics(catalog, targets: set[str], *, login_run=None,
                          probe_timeout: float = 10.0,
                          fallback_only: frozenset[str] = frozenset()) -> list[Diagnostic]:
@@ -167,7 +172,8 @@ def _harness_diagnostics(catalog, targets: set[str], *, login_run=None,
     role itself can still start.
     """
     from garuda.acp.catalog import probe_version
-    from garuda.acp.login_probe import LoginState, probe_login
+    from garuda.acp.login_probe import LoginState, cached_reason, probe_login
+    from garuda.acp.login_refresh import can_refresh
     from garuda.runtime import managed_harnesses
 
     managed = managed_harnesses.enabled()
@@ -194,7 +200,9 @@ def _harness_diagnostics(catalog, targets: set[str], *, login_run=None,
                                   level=blocking, setup=manifest.setup or "see its docs"))
             continue
         caps = ", ".join(record.capabilities) or "none declared"
-        state = probe_login(manifest, timeout=probe_timeout, run=login_run)
+        refreshes = manifest.auth_probe is not None and can_refresh(manifest.auth_probe.argv)
+        wait = max(probe_timeout, REFRESH_WAIT_SEC) if refreshes else probe_timeout
+        state = probe_login(manifest, timeout=wait, run=login_run)
         argv = " ".join(manifest.auth_probe.argv) if manifest.auth_probe else ""
         head = f"{rid} {record.version} at {record.executable} (capabilities: {caps})"
         if state is LoginState.AUTHENTICATED:
@@ -204,7 +212,7 @@ def _harness_diagnostics(catalog, targets: set[str], *, login_run=None,
                                   login=manifest.login.instructions or "see its docs"))
         elif state is LoginState.TIMEOUT:
             out.append(diagnostic("harness.login_timeout", f"{head}; login check timed out",
-                                  level="warning", argv=argv, timeout=int(probe_timeout)))
+                                  level="warning", argv=argv, timeout=int(wait)))
         elif state is LoginState.FAILED:
             out.append(diagnostic("harness.login_probe_failed", f"{head}; login check failed",
                                   level="warning", argv=argv))
@@ -212,6 +220,10 @@ def _harness_diagnostics(catalog, targets: set[str], *, login_run=None,
             out.append(diagnostic("harness.login_unrecognized",
                                   f"{head}; login check answered unexpectedly",
                                   level="warning", argv=argv))
+        elif state is LoginState.CANNOT_TELL:
+            why = cached_reason(manifest) or "its login may be being refreshed"
+            out.append(diagnostic("harness.login_unknown", f"{head}; login not checked: {why}",
+                                  level="warning"))
         else:
             out.append(diagnostic("harness.login_unknown",
                                   f"{head}; no documented login check"))
@@ -512,7 +524,8 @@ def _guardrail_flows() -> dict:
     ``mode: edit`` (``split-build-review``, #1136). A copy is refused while
     ``approvals.signoff_steps`` or ``approvals.parallel_edits`` is off
     (``config.signoff_disabled``, ``config.parallel_edits_disabled``), so it too
-    would make the proposed file invalid.
+    would make the proposed file invalid. So would ``orchestrate`` (#1241) while
+    ``flows.orchestrate`` is off (``config.orchestrate_disabled``).
     """
     from garuda.flows.packaged import FLOWS, needed_settings, required_roles
 
@@ -645,6 +658,11 @@ SETTING_COMMENTS = {
     "approvals.parallel_edits": (
         "Turns on parallel editing: split-build-review's lead splits the task, coders edit "
         "their own copies of the workspace at once, and Garuda combines their changes."),
+    # In the user-level settings.yaml, which init never writes: named, not set.
+    "flows.orchestrate": (
+        "It turns on orchestrate steps and goes in your user-level settings.yaml "
+        "(~/.agent/settings.yaml) as `flows: {orchestrate: true}`; init does not write that "
+        "file."),
 }
 
 
@@ -678,7 +696,9 @@ def parse_flows(value: str) -> list[str]:
 def _reviews(flows: list[str]) -> list[tuple[str, str, str]]:
     """``(flow, reviewer, reviewed)`` for every required review of the chosen flows: the
     reviewer is the flow's last step's role, as the engine resolves it; an editing
-    delegate step is reviewed as its lead and its worker."""
+    delegate step is reviewed as its lead and its worker, an orchestrate step as its
+    lead and every agent."""
+    from garuda.flows.orchestrate import step_roles
     from garuda.flows.packaged import FLOWS
 
     out = []
@@ -690,6 +710,7 @@ def _reviews(flows: list[str]) -> list[tuple[str, str, str]]:
                 continue
             spec = step.get("delegate") or {}
             reviewed = ([step["role"]] if "role" in step
+                        else step_roles(step) if "orchestrate" in step
                         else [r for r in (spec.get("lead"), spec.get("worker")) if r])
             out += [(name, steps[-1]["role"], role) for role in reviewed]
     return out
@@ -737,7 +758,7 @@ def flows_proposal(catalog, flows: list[str], *, models: dict[str, list[str]] | 
     harness found.
     """
     from garuda.config import garuda_yaml as gy
-    from garuda.flows.packaged import FLOWS, needed_settings, required_roles
+    from garuda.flows.packaged import FLOWS, SETTINGS_YAML, needed_settings, required_roles
 
     models = {h: list(dict.fromkeys(ids)) for h, ids in (models or {}).items() if ids}
     first = {h: ids[0] for h, ids in models.items()}
@@ -825,6 +846,12 @@ def flows_proposal(catalog, flows: list[str], *, models: dict[str, list[str]] | 
     for name in flows:
         for setting in needed_settings(FLOWS[name], None):
             settings.setdefault(setting, []).append(name)
+    #: Settings init cannot write (they are in settings.yaml) that are off now.
+    elsewhere = {setting: names for setting, names in settings.items() if setting in SETTINGS_YAML}
+    settings = {setting: names for setting, names in settings.items() if setting not in elsewhere}
+    off = {setting: names for setting, names in elsewhere.items()
+           if not all(needed_settings(FLOWS[name], None)[setting] for name in names)}
+    not_copied = {name for names in off.values() for name in names}
 
     proposal: dict = {"version": 1, "defaults": {"role": "coder"}}
     used = {role["harness"] for role in roles.values()}
@@ -838,7 +865,9 @@ def flows_proposal(catalog, flows: list[str], *, models: dict[str, list[str]] | 
     if guardrail:
         wanted = set(_guardrail_flows()) | set(flows)
         for name, flow in FLOWS.items():
-            if name in wanted and (copy := _flow_copy(flow, roles)) is not None:
+            # A copy of a flow whose settings.yaml switch is off makes the file invalid.
+            if name in wanted and name not in not_copied \
+                    and (copy := _flow_copy(flow, roles)) is not None:
                 copies[name] = copy
         proposal["flows"] = copies
     doc = gy.parse(proposal)
@@ -856,6 +885,10 @@ def flows_proposal(catalog, flows: list[str], *, models: dict[str, list[str]] | 
     for setting, names in settings.items():
         lines.append(f"setting {setting}: true (for {', '.join(names)}). "
                      f"{SETTING_COMMENTS[setting]}")
+    for setting, names in off.items():
+        lines.append(f"NOT SET {setting}: true (for {', '.join(names)}). "
+                     f"{SETTING_COMMENTS[setting]} Set it, then run init again with the same "
+                     "--flows")
     # The base lines after its role lines: the invocations and the notes, less the
     # per-harness confinement note, which is written again below for every role.
     lines += [line for line in base_lines[1:] if not line.startswith("role ")

@@ -2097,6 +2097,13 @@ def _flow_silence_line(live: dict) -> str:
     line = f"silence: {state}"
     if state == "approval_parked":
         return line + " (a parked approval never counts as silence)"
+    sessions = live.get("session_silence")
+    if isinstance(sessions, dict):  # an orchestrate step: each session has its own (#1252)
+        parts = [f"{sessions[key]:g}s{what}" for key, what in (
+            ("silence_sec", ""), ("tool_silence_sec", " during a tool call"))
+            if type(sessions.get(key)) in (int, float)]
+        who = "external harness session" if sessions.get("external_only") else "lead and agent session"
+        return line + f" (limit for each {who}: {', '.join(parts)})"
     if type(limit) in (int, float) and live.get("idle_sec") is not None:
         line += (f" (idle {live['idle_sec']}s of {limit:g}s"
                  + (" tool-call limit" if tool else " limit") + ")")
@@ -2372,7 +2379,9 @@ def _list_flows(args) -> int:
     for row in rows:
         missing = (f"; undefined roles: {', '.join(row['missing_roles'])}"
                    if row["missing_roles"] else "")
-        missing += "".join(f"; needs {name}: true ({'on' if on else 'off'})"
+        missing += "".join(f"; needs {name}: true"
+                           f"{' in settings.yaml' if name in packaged.SETTINGS_YAML else ''}"
+                           f" ({'on' if on else 'off'})"
                            for name, on in row.get("settings", {}).items())
         print(f"{row['name']:<{width}}  {row['source']:<8}  {row['steps']} step(s)  "
               f"roles: {', '.join(row['roles'])}{missing}")
@@ -2642,6 +2651,11 @@ def run_flow(args) -> int:
 
                 for line in round_lines(receipt):
                     print(f"    {line}")
+            if receipt.get("kind") == "orchestrate":
+                from garuda.flows.orchestrate import table_lines
+
+                for line in table_lines(receipt):
+                    print(f"    {line}")  # who did what, on what (#1237)
             from garuda.flows.requirements import show_lines as requirement_lines
 
             for line in requirement_lines(receipt):
@@ -2763,6 +2777,11 @@ def run_flow(args) -> int:
         for line in consult_view.step_exposure_lines(store, receipt):  # inert grant (#927)
             print(f"[garuda] {receipt['step']} (attempt {receipt.get('attempt', '?')}){mark}: "
                   f"{line}")
+        if receipt.get("kind") == "orchestrate" and not mark:
+            from garuda.flows.orchestrate import summary_lines
+
+            for line in summary_lines(store, result.flow_session, receipt):
+                print(line)  # the lead's final answer (#1236)
     review = outcome.review
     if review:
         print(f"[garuda] {review['status']} after {review['rounds']} round(s) "

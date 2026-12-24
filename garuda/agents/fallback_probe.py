@@ -75,11 +75,28 @@ class ProbeCatalog(RuntimeCatalog):
         return records
 
 
+def _owner_logins(manifests) -> dict[str, str]:
+    """The login states only the owner may check, by runtime id.
+
+    Everything the owned probe starts is killed when it ends, detached commands too. A
+    login refresh must never be (#1257), so a status command that can start one is run
+    here, by the owner."""
+    from garuda.acp.login_probe import probe_login
+    from garuda.acp.login_refresh import can_refresh
+
+    return {m.runtime_id: probe_login(m, cache_ttl=0).value for m in manifests
+            if m.auth_probe is not None and can_refresh(m.auth_probe.argv)}
+
+
 def decide(payload):
+    from garuda.acp.login_probe import LoginState
     from garuda.agents.fallbacks import _skip_reason, default_limit_check
 
     manifests = [catalog_from_document(doc).registry.manifest_for(doc["runtime_id"])
                  for doc in payload["manifests"]]
+    logins = {rid: LoginState(state) for rid, state in payload.get("logins", {}).items()}
+    # The owner checked these: nothing here may run their status command.
+    manifests = [replace(m, auth_probe=None) if m.runtime_id in logins else m for m in manifests]
     catalog = ProbeCatalog(RuntimeRegistry(manifests))
     reverse = {value: key for key, value in REASONS.items()}
     def refresh(executable, store):
@@ -99,6 +116,7 @@ def decide(payload):
             catalog, candidate["runtime_id"],
             model_id=candidate["model_id"] if index < len(payload["choices"]) - 1 else None,
             login_run=bounded_probe,
+            login_state=logins.get(candidate["runtime_id"]),
             limit_check=lambda rid: default_limit_check(catalog, rid, refresh=refresh))
         if reason is None:
             record = getattr(catalog, "observed", {}).get(candidate["runtime_id"])
@@ -114,6 +132,10 @@ async def select_owned(candidates, catalog, workspace, owner, *, no_edits, publi
                             "confined": c.kind == "acp" and acp_permission(c, no_edits=no_edits) == "readonly"}
                            for c in candidates],
                "manifests": [freeze_acp(catalog, rid) for rid in dict.fromkeys(c.runtime_id for c in candidates)]}
+    unconfined = {c["runtime_id"] for c in payload["choices"] if not c["confined"]}
+    if logins := await owner.race(asyncio.to_thread(
+            _owner_logins, [catalog.registry.manifest_for(rid) for rid in sorted(unconfined)])):
+        payload["logins"] = logins
     raw = encode_document(payload)
     request_digest = hashlib.sha256(raw.encode()).hexdigest()
     bootstrap = ("import runpy,sys;sys.path.insert(0,sys.argv[1]);"

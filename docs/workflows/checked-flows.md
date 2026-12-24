@@ -1,5 +1,11 @@
 # Checked flows
 
+A checked flow ends with a test command you chose, and only that command can make the flow's result verified.
+
+<p class="gd-facts" markdown>Before you start: <span class="gd-pill">Linux only</span> ·
+a flow that runs ([Your first flow](first-flow.md)) · a command that exits 0
+when the work is good, such as your test suite</p>
+
 A **checked flow** ends with acceptance checks that you chose, such as your
 test suite. Garuda runs them once, after every step and review has settled,
 against the final workspace, and records a receipt for each. Only those
@@ -11,11 +17,13 @@ resumable (checked flows run each step in a supervised worker).
 
 ## Quick example
 
+Use `--check` to check one run. The command runs after the last step.
+
 ```bash
 garuda flow run plan-build-review -t "Add a --version flag" --check "python -m pytest -q"
 ```
 
-```text
+```text title="What you should see"
 [garuda] plan (attempt 1): done
 [garuda] build (attempt 1): done
 [garuda] review (attempt 1): done
@@ -23,6 +31,21 @@ garuda flow run plan-build-review -t "Add a --version flag" --check "python -m p
 [garuda] verification: passed (user-request)
 {"flow_session": "5d4e57e4-…", "state": "completed"}
 ```
+
+```mermaid
+flowchart LR
+  steps["steps and reviews<br/>each in a supervised worker"] -- "all settled" --> checks["your checks run once<br/>on the final workspace"]
+  checks -- "every check exits 0" --> passed(["verification: passed"])
+  checks -- "a check fails" --> failed(["verification: failed"])
+  none["a flow with no check"] --> unavailable(["verification: unavailable"])
+  click steps "../recovery/#crash-continuation-checked-flows" "Crash continuation"
+  click checks "#check-entries" "Check entries"
+```
+
+!!! warning "Checked flows run on Linux only"
+    On macOS and other hosts a checked `garuda flow run` refuses with
+    `flow.verification_unavailable` before any step starts. Run the flow
+    without checks and run your tests yourself.
 
 ## Make a flow checked
 
@@ -37,15 +60,11 @@ Checks from all sources join; an identical check runs once. A flow without any
 check has verification `unavailable`. The dashboard's `build-review` starter
 selects your authorized configured checks itself; planning starters do not.
 
-Checked flows need **Linux**. On other hosts `flow run` refuses with
-`flow.verification_unavailable` before any step starts; run the flow without
-checks and run your tests yourself.
-
 ## Check entries
 
 `checks` is a list. Each entry is a shell string or a mapping:
 
-```yaml
+```yaml title="garuda.yaml"
 checks:
   - "python -m pytest -q"
   - {run: [npm, test], cwd: web, env: {CI: "1"}}
@@ -86,7 +105,7 @@ trust again, and trusting needs a terminal.
 A check command may run for 900 seconds and a flow's whole check phase for
 3,600 seconds by default:
 
-```yaml
+```yaml title="garuda.yaml"
 check_limits: {timeout_sec: 7200, phase_timeout_sec: 21600}
 ```
 
@@ -123,7 +142,7 @@ A [delegate step](research-flows.md), such as the one in the packaged
 `research` or `split-build-review` flow, runs in a checked flow only when you
 turn it on in your user `~/.agent/garuda.yaml`:
 
-```yaml
+```yaml title="garuda.yaml"
 approvals:
   owned_delegate: true
 ```
@@ -176,7 +195,7 @@ copy, but nothing stops a running session from writing elsewhere, such as into
 another coder's copy or the step's progress records. On Linux you can lock each
 session to its own copy:
 
-```yaml
+```yaml title="garuda.yaml"
 approvals:
   owned_delegate: true
   parallel_edits: true
@@ -217,17 +236,27 @@ from the start.
 
 What changes for the sessions: a write outside those places fails with
 "Read-only file system". Claude Code then skips saving `~/.claude.json` and
-carries on. It cannot refresh an expired login inside (the login stays
-read-only, so a refreshed token could not be saved): run any `claude` command
-first if your login may have expired, or the session fails with
-`Authentication required`. This relies on Claude Code taking its refresh lock
-(`~/.claude/.oauth_refresh.lock`); it held for Claude Code 2.1.330, and a
-later version could change it. Refreshing the login outside the lock before
-each worker is planned (a follow-up issue will be linked). A confined Codex
-cannot refresh at all, because its refresh URL is forced to an unreachable
-address, so run any `codex` command first if its login may have expired. Another harness gets only its copy and temporary
-directory. A tool that writes to a fixed path in `/tmp` instead of `TMPDIR`
-fails the same way.
+carries on. Another harness gets only its copy and temporary directory. A tool
+that writes to a fixed path in `/tmp` instead of `TMPDIR` fails the same way.
+
+A session cannot refresh an expired login inside the lock, because the login is
+read-only there and a refreshed one could not be saved:
+
+- **Claude Code** (2.1.330 or later): before each session starts, Garuda runs
+  `claude -p /usage` outside the lock. It calls no model. If the login has
+  expired or has under five minutes left, Claude Code refreshes and saves it
+  itself; otherwise it leaves it alone. Garuda never reads or writes the login.
+  Sessions that start together share one run. Garuda waits up to two minutes
+  and never stops the command, because a refresh cut off before it is saved
+  would log you out.
+- **Codex**: nothing is run, because Codex has no refresh that is safe beside
+  another Codex process. If its login may have expired, use `codex` once before
+  the flow.
+
+If the login still turns out to be expired, or expires while a session runs, the
+step stops with the cause `harness.login_expired` and nothing is applied. The
+message names the command to run (`claude auth login` or `codex login`). Then
+`garuda flow resume` keeps the finished workers and runs the others again.
 
 On macOS, a kernel without Landlock, a host that blocks unprivileged user
 namespaces (for example Ubuntu 23.10 or later with AppArmor's default
@@ -365,7 +394,7 @@ garuda flow show latest
 garuda flow show latest --json
 ```
 
-```text
+```text title="What you should see"
 flow plan-only: completed
   verification: failed (user-request)
     check 1: failed, host, exit 1, 0.6s: python -m pytest -q tests
@@ -413,14 +442,19 @@ verified. See
 
 ## Limits and gotchas
 
-- Configured `checks:` make every `garuda flow run` checked, including flows
-  with parallel groups or retries, which then refuse (both run when
-  `approvals.owned_shapes` is on). Remove the key or move the checks to
-  `--check` on the runs that need them.
-- A checked step that may run longer than one hour must set
-  `limits.deadline_min`.
-- Quota recovery never runs checked flows; a checked flow waits out a Claude
-  usage limit itself ([Recovery](recovery.md#usage-limits-in-checked-flows)).
+!!! warning "Configured checks apply to every flow"
+    Configured `checks:` make every `garuda flow run` checked, including flows
+    with parallel groups or retries, which then refuse (both run when
+    `approvals.owned_shapes` is on). Remove the key or move the checks to
+    `--check` on the runs that need them.
+
+!!! warning "Long steps need a deadline"
+    A checked step that may run longer than one hour must set
+    `limits.deadline_min`.
+
+!!! note "Usage limits"
+    Quota recovery never runs checked flows; a checked flow waits out a Claude
+    usage limit itself ([Recovery](recovery.md#usage-limits-in-checked-flows)).
 
 ## See also
 
@@ -431,3 +465,41 @@ verified. See
 - [CLI reference](../reference/cli.md#garuda-flow-run).
 - [Require checks for every run in this project](../use-cases/teams.md#require-checks-for-every-run-in-this-project).
 - [Troubleshooting: checks and verification](../reference/troubleshooting.md#checks-and-verification).
+
+## Next steps
+
+<div class="grid cards" markdown>
+
+-   :material-lifebuoy: **Recovery**
+
+    ---
+
+    What a checked flow resumes after a crash, a Ctrl-C or a usage limit.
+
+    [:octicons-arrow-right-24: Recover a flow](recovery.md#checked-flows-what-resume-accepts)
+
+-   :material-clock-outline: **Long-running steps**
+
+    ---
+
+    Give a checked step a deadline so it can run past one hour.
+
+    [:octicons-arrow-right-24: Set limits](long-running-steps.md#step-limits)
+
+-   :material-source-pull: **Publish a pull request**
+
+    ---
+
+    Push a checked, approved flow as a pull request.
+
+    [:octicons-arrow-right-24: Publish](publish-and-follow.md)
+
+-   :material-view-grid-outline: **Examples gallery**
+
+    ---
+
+    A complete checked flow to copy.
+
+    [:octicons-arrow-right-24: Open the example](examples.md#checked-flow)
+
+</div>

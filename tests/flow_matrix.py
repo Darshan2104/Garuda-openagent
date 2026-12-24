@@ -223,7 +223,11 @@ PACKAGED_SHAPES: dict[str, str] = {
     "split-build-review": "delegate-edit",
 }
 #: A packaged flow that cannot run on the fake agent, with the typed reason. Empty: all can.
-PACKAGED_UNRUNNABLE: dict[str, str] = {}
+PACKAGED_UNRUNNABLE: dict[str, str] = {
+    # The fake answers with a tasks and a summary block at once, which no lead may (#1241).
+    "orchestrate": "flow.tasks_invalid: the fake agent cannot lead an orchestrate step; "
+                   "tests/test_packaged_orchestrate.py runs the flow with one that can",
+}
 
 
 def step_of(shape: Shape, role: str) -> dict:

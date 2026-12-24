@@ -1,10 +1,20 @@
 # Usage, cost and limits
 
+See which models and harnesses your runs used, what they cost, how close a subscription is to its limit, and cap what one native run may spend.
+
 Garuda records what every run used in a **usage ledger**: which model or
 harness ran, token counts, known cost and duration. It also shows the
 **limit readings** of your harness subscriptions, lets you **cap spend** on a
 native run, and can keep a more detailed **study trace** of what an external
 harness did.
+
+| You want to | Use | Section |
+|---|---|---|
+| See what ran and what it cost | Dashboard **Usage** page | [The usage ledger](#the-usage-ledger) |
+| See how close a subscription is to its limit | Dashboard **Providers** page | [Provider limits](#provider-limits) |
+| Stop a native run at a budget | `--max-run-tokens`, `--max-run-cost-usd` | [Spend caps](#spend-caps-on-a-native-run) |
+| Limit how many runs are active at once | `capacity:` in `settings.yaml` | [Runtime capacity](#runtime-capacity) |
+| See what a Claude Code or Codex step did | `observability.trace_detail` | [Study traces](#study-traces) |
 
 ## When to use it
 
@@ -19,7 +29,16 @@ harness did.
 garuda web --read-only
 ```
 
-Open **Usage** (`#/usage`) and **Providers** (`#/providers`) in the dashboard.
+Open the token URL it prints, then **Usage** (`#/usage`) and **Providers**
+(`#/providers`). `--read-only` serves history only, so looking changes nothing
+and no run can be started from that page.
+
+For one session or one flow, the terminal is enough:
+
+```bash
+garuda sessions show latest --json
+garuda flow show FLOW_ID --json
+```
 
 ## The usage ledger
 
@@ -37,6 +56,11 @@ prompts, outputs, tool arguments, account names or paths.
 | Native calls | Each model call once, as it happens, including summarizer, verifier and other auxiliary calls. Ledger totals equal the session's own metrics |
 | External harness turns | The harness's own usage reports, kept as **snapshots** (latest wins, never summed) until a policy for that adapter version is proven. Recorded after the harness closes, on every outcome, so a failed or cancelled turn keeps the cost its adapter reported |
 | Unknown cost | Stays unknown (`null`), never zero |
+
+For an external harness session, the model shown is the one the harness
+reported running, which can differ from the one the role asked for (Claude
+Code runs Sonnet in plan mode when the role names `haiku`). A harness that
+reports no model shows the requested one.
 
 ### Read it
 
@@ -110,18 +134,40 @@ garuda run --max-run-tokens 400000 --max-run-cost-usd 2 -t "Refactor the parser"
 | `--max-run-tokens N` | One token budget shared by the main loop, auxiliary calls, collection workers, subagents and consults. Each call reserves before it is sent |
 | `--max-run-cost-usd X` | Stop admitting model calls once reported spend reaches X. Unreported cost stops admission unless `--max-run-tokens` is also set |
 
-A run that hits a cap ends with `spend_limit`. Dollar caps work on reported
-spend; they are not a prepaid maximum. Both are native-loop only: on an
-external harness they are refused (`run.acp_limit_unenforceable`). Spend caps
-and the settled spend show in `garuda sessions show` and the dashboard.
+A run that hits a cap ends with `spend_limit`. Spend caps and the settled
+spend show in `garuda sessions show` and the dashboard. Reported spend includes
+the cost a provider bills on a streamed call, which is how `garuda run` and
+`garuda chat` call the model in a terminal.
+
+!!! warning "A dollar cap is not a prepaid maximum"
+    Dollar caps work on the spend providers report. A call in flight when
+    the cap is reached can overshoot it. For a model whose cost is not
+    reported, set `--max-run-tokens` as well.
+
+!!! note "Native harness only"
+    Both flags are refused on an external harness
+    (`run.acp_limit_unenforceable`). A Claude Code or Codex run is bounded by
+    `--deadline-sec` and by a flow step's `limits` instead; see
+    [Step limits](../workflows/long-running-steps.md#step-limits).
+
+### Example: a nightly refactor with a hard budget
+
+Use this when a native run works unattended and you want it to stop, not
+overspend:
+
+```bash
+garuda run --max-run-tokens 400000 --max-run-cost-usd 2 --deadline-sec 1800 --check "python -m pytest -q" -t "Remove the deprecated parse_v1 function and update its callers"
+```
+
+The run ends with `spend_limit` when either cap is reached, and the check
+still tells you whether the tests pass on what it changed.
 
 ## Runtime capacity
 
 Limit how many runs of one runtime may be active at once, across every way of
 starting one (CLI, SDK, dashboard, server, flow steps and handoffs):
 
-```yaml
-# ~/.agent/settings.yaml
+```yaml title="~/.agent/settings.yaml"
 capacity:
   native: 2
   claude: 1
@@ -154,8 +200,7 @@ usage reports, never the harness's messages or tool calls. To study and tune a
 flow, opt in to tool detail in your global settings (a project file cannot set
 it):
 
-```yaml
-# ~/.agent/settings.yaml
+```yaml title="~/.agent/settings.yaml"
 observability:
   trace_detail: commands   # metadata (default) | commands
 ```
@@ -184,17 +229,54 @@ events.
 
 ## Limits and gotchas
 
-- Your provider's billing page is the authority on cost. Garuda reports what
-  providers and harnesses told it.
+!!! warning "Your provider's bill is the authority"
+    Garuda reports what providers and harnesses told it. Use outside Garuda
+    draws on the same subscription quota and is not in the ledger.
+
 - These statistics are a report. They never choose a harness or model by
   themselves.
 - A session killed mid-run is incomplete in the ledger until it is reconciled
   from its event log.
+- Native calls, harness turns and snapshots are different units. No view adds
+  them together.
 
-## See also
+## Next steps
 
-- [Web dashboard](../guides/web-dashboard.md): the Usage and Providers pages.
-- [Diagnostics](diagnostics.md).
-- [CLI reference: `garuda run`](../reference/cli.md#garuda-run).
-- [Tutorial: see usage, cost and limits](../use-cases/parallel.md#see-usage-cost-and-limits)
-  and [study an external harness run](../use-cases/parallel.md#study-an-external-harness-run).
+<div class="grid cards" markdown>
+
+-   :material-monitor-dashboard: **Web dashboard**
+
+    ---
+
+    The Usage and Providers pages, and everything else the dashboard shows.
+
+    [:octicons-arrow-right-24: Open the dashboard guide](../guides/web-dashboard.md)
+
+-   :material-school: **Tutorial: usage, cost and limits**
+
+    ---
+
+    Read the Usage page step by step, then study an external harness run.
+
+    [:octicons-arrow-right-24: Follow the tutorial](../use-cases/parallel.md#see-usage-cost-and-limits)
+
+-   :material-swap-horizontal: **Skip a harness at its limit**
+
+    ---
+
+    Give a role a `fallback:` so a reached limit moves it to the next harness.
+
+    [:octicons-arrow-right-24: Routing and handoff](routing-and-handoff.md#skip-a-harness-at-its-limit)
+
+-   :material-stethoscope: **Diagnostics**
+
+    ---
+
+    Check logins and setup before a run fails.
+
+    [:octicons-arrow-right-24: Diagnostics](diagnostics.md)
+
+</div>
+
+More: [study an external harness run](../use-cases/parallel.md#study-an-external-harness-run)
+and the [`garuda run` flags](../reference/cli.md#garuda-run).

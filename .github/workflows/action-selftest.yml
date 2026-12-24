@@ -1,0 +1,117 @@
+name: Action self-test
+
+# Runs the GitHub Action in action/ end to end with no model, no secrets and no
+# model calls: a fake ACP agent (tests/fixtures/github_action/) plays planner,
+# coder and reviewer, the coder fixes an off-by-one in a tiny fixture project,
+# the reviewer approves, and the fixture's own test is the flow's check.
+# tests/test_github_action_fixture.py runs the same flow without the Action.
+
+on:
+  pull_request:
+    paths:
+      - "action/**"
+      - "tests/fixtures/github_action/**"
+      - ".github/workflows/action-selftest.yml"
+  push:
+    branches: [main]
+    paths:
+      - "action/**"
+      - "tests/fixtures/github_action/**"
+      - ".github/workflows/action-selftest.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: action-selftest-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  selftest:
+    name: action self-test (fake harness)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      # Garuda (and so the Action) goes to a subdirectory; the workspace root
+      # becomes the fixture project, the repository a user's workflow runs in.
+      - uses: actions/checkout@v4
+        with:
+          path: garuda-src
+          persist-credentials: false
+
+      - name: Make the fixture project the workspace repository
+        run: |
+          cp -R garuda-src/tests/fixtures/github_action/project/. .
+          # The Action's own checkout is not part of the project.
+          echo "/garuda-src/" >> .gitignore
+          git init -q -b main
+          git add -A
+          git -c user.name=selftest -c user.email=selftest@example.invalid \
+            commit -qm "Fixture project with an off-by-one"
+          git log --oneline
+          # The check fails before the flow: the fix must come from the flow.
+          if python3 -B -m unittest -q check_calc; then
+            echo "::error::the fixture's check passes before the flow ran"
+            exit 1
+          fi
+
+      - name: Install the fake harness
+        # A garuda.yaml cannot name an executable, so the fake agent's runtimes
+        # are in ~/.agent/settings.yaml; the agent itself goes on PATH.
+        run: |
+          mkdir -p "$HOME/.agent" "$RUNNER_TEMP/selftest-bin"
+          cp garuda-src/tests/fixtures/github_action/settings.yaml "$HOME/.agent/settings.yaml"
+          install -m 755 garuda-src/tests/fixtures/github_action/fake_acp_agent.py \
+            "$RUNNER_TEMP/selftest-bin/garuda-selftest-acp"
+          echo "$RUNNER_TEMP/selftest-bin" >> "$GITHUB_PATH"
+
+      - name: Note the job's own Python
+        id: before
+        run: echo "python=$(command -v python3)" >> "$GITHUB_OUTPUT"
+
+      - name: Run the Action
+        id: garuda
+        uses: ./garuda-src/action
+        with:
+          task: Fix the off-by-one in total() in calc.py so the tests in check_calc.py pass.
+          harness: none
+          config: garuda-src/tests/fixtures/github_action/garuda.yaml
+          check: python3 -B -m unittest -q check_calc
+          publish: "false"
+
+      - name: The check still finds the job's own Python
+        env:
+          BEFORE: ${{ steps.before.outputs.python }}
+        run: test "$(command -v python3)" = "$BEFORE"
+
+      - name: Check the Action's outputs
+        env:
+          FLOW_ID: ${{ steps.garuda.outputs.flow-id }}
+          STATE: ${{ steps.garuda.outputs.state }}
+          VERIFICATION: ${{ steps.garuda.outputs.verification }}
+          PR_URL: ${{ steps.garuda.outputs.pr-url }}
+        run: |
+          echo "flow-id=$FLOW_ID state=$STATE verification=$VERIFICATION pr-url=$PR_URL"
+          test -n "$FLOW_ID" || { echo "::error::flow-id is empty"; exit 1; }
+          test "$STATE" = completed || { echo "::error::state is '$STATE', not completed"; exit 1; }
+          test "$VERIFICATION" = passed || { echo "::error::verification is '$VERIFICATION', not passed"; exit 1; }
+          test -z "$PR_URL" || { echo "::error::publish is off but pr-url is '$PR_URL'"; exit 1; }
+
+      - name: Check the flow's own record
+        env:
+          FLOW_ID: ${{ steps.garuda.outputs.flow-id }}
+        run: |
+          garuda flow show "$FLOW_ID"
+          garuda flow show "$FLOW_ID" --json > "$RUNNER_TEMP/flow.json"
+          python3 - "$RUNNER_TEMP/flow.json" <<'PY'
+          import json, pathlib, sys
+          flow = json.loads(pathlib.Path(sys.argv[1]).read_text())
+          assert flow["state"] == "completed", flow["state"]
+          assert flow["verification"]["status"] == "passed", flow["verification"]
+          assert flow["review"]["status"] == "review_approved", flow["review"]
+          fixed = pathlib.Path(flow["workspace"]) / "calc.py"
+          assert "range(1, n + 1)" in fixed.read_text(), fixed.read_text()
+          assert "range(1, n)" in pathlib.Path("calc.py").read_text(), "the checkout changed"
+          print("review approved, check passed, fix in", flow["workspace"])
+          PY

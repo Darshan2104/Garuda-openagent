@@ -148,6 +148,12 @@ RESUMABLE_CHECKED_STOPS = {"workspace.readonly_unenforced", "flow.step_failed", 
                            "flow.review_invalid", INTERRUPTED_STOP, DEADLINE_STOP, SILENT_STOP,
                            # A delegate lead's unusable tasks block (#1172): like output_missing.
                            "flow.tasks_invalid",
+                           # Two failed rounds of an orchestrate step (#1242): a resume
+                           # keeps the earlier rounds and runs the last one again.
+                           "flow.orchestrate_stalled",
+                           # A native lead its configuration refused (#1247), every launched
+                           # session proved closed: a resume runs its turn again.
+                           "flow.orchestrate_session_refused",
                            NO_PROGRESS_STOP, MAX_TURNS_STOP, REFUSED_STOP, CUT_OFF_STOP,
                            REPEATED_FAILURE_STOP, "flow.quota_wait",
                            "flow.infra_wait",
@@ -383,6 +389,9 @@ def _reviewed_roles(step: dict, reviewed_plan) -> list[tuple[str, Any]]:
     if "delegate" in step:
         lead_plan, worker_plan = reviewed_plan
         return [(step["delegate"]["lead"], lead_plan), (step["delegate"]["worker"], worker_plan)]
+    if "orchestrate" in step:
+        # The lead's role and every agent's (#1240): ``reviewed_plan`` is ``{role: plan}``.
+        return list(reviewed_plan.items())
     return [(step["role"], reviewed_plan)]
 
 
@@ -411,16 +420,18 @@ def _infra_continuation(on: bool, meta: dict) -> dict | None:
 
 
 def _edit_review_continuation(steps: list[dict], meta: dict) -> dict | None:
-    """The review checkpoint of an editing delegate step with ``review`` (#1136): a
-    plain resume continues its review loop where it stopped (its reviewer, or the
-    next review round), never by running the step again; ``None`` otherwise."""
-    from garuda.config.garuda_yaml import is_edit_delegate
+    """The review checkpoint of an editing delegate step (#1136) or an orchestrate step
+    (#1240) with ``review``: a plain resume continues its review loop where it stopped
+    (its reviewer, or the next review round), never by running the step again; ``None``
+    otherwise."""
+    from garuda.config.garuda_yaml import is_edit_delegate, is_orchestrate
 
     continuation = meta.get("flow_continuation")
     if not isinstance(continuation, dict):
         return None
     build = next((s for s in steps if s["id"] == continuation.get("build")), None)
-    if build is None or not build.get("review") or not is_edit_delegate(build):
+    if build is None or not build.get("review") \
+            or not (is_edit_delegate(build) or is_orchestrate(build)):
         return None
     return continuation
 
@@ -523,6 +534,17 @@ class StepLaunch:
     #: ``approvals.confined_copies``): the :mod:`garuda.runtime.copy_confinement` spec
     #: its harness runs under. ``None`` launches as before.
     confine: dict | None = None
+    #: A native orchestrate session (#1238): the flow workspace ``workspace`` is the
+    #: flow's own copy of, whose MCP grants cover the copy (:mod:`garuda.mcp.trust`).
+    copy_of: str | None = None
+    #: Tools only this native session gets (an orchestrate lead's ``submit_*``, #1238).
+    extra_tools: tuple = ()
+    #: A native session whose plain reply, with no tool call, ends it (an orchestrate
+    #: lead's last turn, #1238). False keeps the loop's nudge.
+    reply_ends_turn: bool = False
+    #: The same lead's reply tools as plain values, for an owned worker to rebuild
+    #: (:meth:`garuda.flows.orchestrate_native.LeadReply.record`, #1247).
+    lead_reply: dict | None = None
 
 
 @dataclass
@@ -546,6 +568,12 @@ class StepResult:
     #: What the step's turns did (:meth:`garuda.flows.long_step.StepTurns.record`),
     #: with the loop's own ``stop`` when it paused the step; None for one plain turn.
     turns: dict | None = None
+    #: Why a native session ended without an accepted completion, as its
+    #: ``session_end`` event says (``max_turns``, ``no_tool_calls``, ``model_error``...).
+    native_end: str | None = None
+    #: Whether an owned native lead's ``output`` is a submission its reply tools
+    #: ``"accepted"`` or ``"refused"`` (#1247); None for every other session.
+    reply: str | None = None
 
 
 Launcher = Callable[[StepLaunch], Awaitable[StepResult]]
@@ -883,7 +911,10 @@ def _stopped_on_settled_refusal(store, flow_session: str, stop: dict) -> bool:
     if not isinstance(step, str) or not isinstance(code, str):
         return False
     rows = [row for row in receipts(store, flow_session) if row.get("step") == step]
-    return bool(rows) and _settled_refusal(rows[-1]) and rows[-1]["stop"].get("code") == code
+    # An owned orchestrate attempt (#1242) names its sessions by its closures.
+    settled = (_delegate_refusal if rows and rows[-1].get("kind") == "orchestrate"
+               and isinstance(rows[-1].get("closures"), list) else _settled_refusal)
+    return bool(rows) and settled(rows[-1]) and rows[-1]["stop"].get("code") == code
 
 
 def refuse_live_flow(leases, flow_session: str) -> None:
@@ -943,6 +974,13 @@ def recover(store, flow_session: str) -> list[str]:
              attempt=latest_attempt(store, flow_session, quarantined[0]),
              flow_state="quarantined")
     return quarantined
+
+
+def containers_absent(session_id: str, confinement) -> bool:
+    """Whether a closure's ``confinement`` proves both of an owned read-only external
+    session's containers, its probe's and its run's, absent from Docker."""
+    prefix = f"garuda-role-{session_id}"
+    return confinement == {"backend": "docker", "absent": [f"{prefix}-probe", f"{prefix}-run"]}
 
 
 class FlowRunner:
@@ -1345,6 +1383,8 @@ class FlowRunner:
                 continue  # owned: refused, or each member checked per attempt (owned_group)
             if "delegate" in step:
                 continue  # never confined: its roles are checked by _check_delegate_roles
+            if "orchestrate" in step:
+                continue  # its roles are checked by _check_orchestrate_roles
             if "signoff" in step or "check" in step:
                 continue  # launches no agent
             for role in step.get("parallel") or (step["role"],):
@@ -1362,6 +1402,16 @@ class FlowRunner:
                 # mode: edit runs its roles as configured (#1136)
                 (delegate_edit if is_edit_delegate(step) else delegate).session_plans(self, step)
 
+    def _check_orchestrate_roles(self) -> None:
+        """Refuse an orchestrate step's lead or agent role that cannot run there before
+        anything launches (#1234): ``flow.orchestrate_role_unsupported``, or
+        ``workspace.readonly_unenforced`` for a read-only one nothing enforces."""
+        from garuda.flows import orchestrate
+
+        for step in self.steps:
+            if "orchestrate" in step:
+                orchestrate.session_plans(self, step)
+
     def _review_plans(self, step: dict, terminal: dict):
         """Resolve the reviewed and reviewer plans, refusing a configured collision.
 
@@ -1378,6 +1428,11 @@ class FlowRunner:
 
             lead_plan, worker_plan, _ = delegate_edit.session_plans(self, step)
             reviewed_plan = (lead_plan, worker_plan)
+        elif "orchestrate" in step:
+            # Its lead and every agent (#1240): any of them may have made the change.
+            from garuda.flows import orchestrate
+
+            reviewed_plan = orchestrate.session_plans(self, step)
         else:
             reviewed_plan = self._role_plan(step["role"], step=step["id"],
                                             no_edits=self._no_edits(step, step["role"]))
@@ -1423,7 +1478,8 @@ class FlowRunner:
 
     def _closed_step(self, outcome: StepResult, step: dict, attempt: int, role_record=None,
                      *, interrupted: bool = False, session_step: str | None = None,
-                     session_workspace: list | None = None, member: bool = False) -> dict:
+                     session_workspace: list | None = None, member: bool = False,
+                     contained: bool = False) -> dict:
         """Keep only bound lifetime facts, never raw process output tails.
 
         Only an ``interrupted`` attempt (#760) may have closed as ``cancelled``:
@@ -1437,6 +1493,8 @@ class FlowRunner:
         scratch directory, so :meth:`_delegate_binding` does not apply; an ACP
         member (always a no-edits role) must prove its containers absent, as a
         no-edits role step does. Its return value is a role step's.
+        With ``contained`` (#1253) the session is a read-only external role's of an
+        ``orchestrate`` step: it must prove its containers absent in the same way.
         """
         from garuda.core.acceptance_request import is_digest
 
@@ -1472,12 +1530,11 @@ class FlowRunner:
                               "a delegate session's closure is not bound to this flow's "
                               "workspace, operation and scratch directory", step=step["id"])
         confinement = closure.get("confinement")
-        if isinstance(role_record, dict) and role_record.get("kind") == "acp" and (
+        if contained or (isinstance(role_record, dict) and role_record.get("kind") == "acp" and (
                 (member and session_step is not None)
                 or (session_step is None and (self._no_edits(step, step["role"])
-                                              or role_record.get("permissions") == "readonly"))):
-            prefix = f"garuda-role-{outcome.session_id}"
-            if confinement != {"backend": "docker", "absent": [f"{prefix}-probe", f"{prefix}-run"]}:
+                                              or role_record.get("permissions") == "readonly")))):
+            if not containers_absent(outcome.session_id, confinement):
                 raise FlowStopped("flow.cleanup_unproved", "ACP container closure is unproved", step=step["id"])
         return {key: closure[key] for key in ("version", "request_digest", "session_id",
                                              "parent_id", "step_id", "attempt",
@@ -1534,10 +1591,11 @@ class FlowRunner:
             delegate = receipt.get("kind") == "delegate"
             # A parallel group (#1207) by the step's definition, never by a receipt field.
             group = "parallel" in by_id.get(key[0], {})
+            orchestrated = "orchestrate" in by_id.get(key[0], {})  # likewise (#1242)
             stopped = (receipt.get("status") == "stopped" and self.verification_cli_checks is not None
                        and ((receipt.get("stop") or {}).get("code") in RESUMABLE_CHECKED_STOPS
                             or _settled_refusal(receipt)
-                            or ((delegate or group) and _delegate_refusal(receipt))))
+                            or ((delegate or group or orchestrated) and _delegate_refusal(receipt))))
             if (intent.get("event") != "intent" or recorded.get("event") != "receipt"
                     or key != (recorded.get("step"), recorded.get("attempt"))
                     or intent.get("index") != receipt.get("index")
@@ -1546,7 +1604,7 @@ class FlowRunner:
                     or type(key[1]) is not int
                     or not (stopped or (receipt.get("status") == "done" and receipt.get("success") is True))):
                 raise FlowStopped("flow.evidence_incomplete", "step receipt does not cover its intent")
-            if stopped and boundary is None and not group and (
+            if stopped and boundary is None and not group and not orchestrated and (
                     _unstarted_refusal(receipt)
                     or (receipt["stop"]["code"] == "workspace.readonly_unenforced"
                         and receipt.get("session_id") is None
@@ -1556,9 +1614,17 @@ class FlowRunner:
                     or not is_digest(boundary.get("boundary_digest"))):
                 raise FlowStopped("flow.evidence_incomplete",
                                   "step receipt or boundary does not cover its intent")
+            if orchestrated:
+                from garuda.flows import orchestrate_owned
+
+                orchestrate_owned.check_patches(self.dir, receipt)
             if key in self._prior_attempts:
                 if receipt != self._prior_attempts[key]:
                     raise FlowStopped("flow.evidence_incomplete", "a settled step receipt changed")
+            elif orchestrated:
+                orchestrate_owned.check_receipt(
+                    self, receipt, by_id[key[0]], key[1], history=history,
+                    interrupted=stopped and receipt["stop"]["code"] == INTERRUPTED_STOP)
             elif group:
                 self._group_closures(receipt, by_id[key[0]], key[1],
                                      interrupted=stopped and (
@@ -1868,8 +1934,9 @@ class FlowRunner:
 
         def acp(s) -> bool:
             # The roles whose sessions get the step's limits: a role step's role, a
-            # parallel group's members (_run_group) and a delegate step's lead, workers
-            # and citer (delegate.py); listed when any of them runs on ACP.
+            # parallel group's members (_run_group), a delegate step's lead, workers
+            # and citer (delegate.py) and an orchestrate step's lead and agents
+            # (orchestrate.py, #1236); listed when any of them runs on ACP.
             if any(k in s for k in ("check", "signoff")):
                 return False
             if "parallel" in s:
@@ -1877,6 +1944,10 @@ class FlowRunner:
             elif "delegate" in s:
                 roles = [r for r in ((s.get("delegate") or {}).get(k)
                                      for k in ("lead", "worker", "citer")) if r]
+            elif "orchestrate" in s:
+                from garuda.flows.orchestrate import step_roles
+
+                roles = step_roles(s)
             else:
                 roles = [s["role"]] if s.get("role") else []
             for role in roles:
@@ -2166,10 +2237,19 @@ class FlowRunner:
 
         step_id, attempt = crash["step"], crash["attempt"]
         step = next((s for s in self.steps if s["id"] == step_id), None)
-        if step is None or "parallel" in step or "delegate" in step:
+        # An orchestrate attempt only with a proof over every session it launched (#1242).
+        orchestrated = step is not None and "orchestrate" in step
+        if (step is None or "parallel" in step or "delegate" in step
+                or orchestrated != (crash.get("orchestrate") is True)):
             raise FlowStopped("flow.verification_reconciliation_required",
                               f"the crashed attempt's step {step_id} is not a plain step of this flow",
                               step=step_id)
+        recovered: dict = {}
+        if orchestrated:
+            from garuda.flows import orchestrate_owned
+
+            recovered = await _settled_sync(orchestrate_owned.crash_fields, self, step, attempt,
+                                            crash)
         boundary = None
         if self._evidence is not None:
             try:
@@ -2198,7 +2278,7 @@ class FlowRunner:
             **({"progress": f"progress/{progress.name}"} if progress.is_file() else {}),
             # The dead loop never reported its counts: the last known ones, marked
             # as recovered from the progress records (``turn_loop_source``).
-            **long_step.recovered_fields(progress),
+            **long_step.recovered_fields(progress), **recovered,
             "status": "stopped", "stop": _stop_record(stop)}
         await self._record_step_receipt(receipt)
         self._prior_attempts[(step_id, attempt)] = receipt
@@ -2374,11 +2454,29 @@ class FlowRunner:
         is off, before the lease or any session (#1136)."""
         from garuda.config.garuda_yaml import is_edit_delegate, parallel_edits_enabled
 
+        self._orchestrate_gate()
         edit = next((step for step in self.steps if is_edit_delegate(step)), None)
         if edit is not None and not parallel_edits_enabled(self.resolved.config):
             from garuda.flows.delegate_edit import DISABLED_MESSAGE, DISABLED_STOP
 
             raise FlowStopped(DISABLED_STOP, DISABLED_MESSAGE, step=edit["id"])
+
+    def _orchestrate_gate(self) -> None:
+        """Refuse a flow with an orchestrate step (#1234) in a run that cannot hold it
+        yet, or while ``flows.orchestrate`` is off, before the lease or any session.
+
+        A checked CLI flow and a dashboard flow run it as owned workers (#1242); other
+        owned or queued runs, quota recovery continuations and owned runs with
+        ``approvals.confined_copies`` refuse it (``flow.orchestrate_unsupported``); with
+        the user-level switch off it is ``flow.orchestrate_disabled``. A no-op for a flow
+        without one. Every gate that admits a delegate step asks this first.
+        """
+        from garuda.flows import orchestrate
+
+        refusal = orchestrate.run_refusal(self)
+        if refusal is not None:
+            step = next(s for s in self.steps if "orchestrate" in s)
+            raise FlowStopped(*refusal, step=step["id"])
 
     def _owned_shapes_admitted(self, *, resume: bool) -> bool:
         """``approvals.owned_shapes`` for this run (#1207), decided before any refusal.
@@ -2416,6 +2514,7 @@ class FlowRunner:
         """
         from garuda.config.garuda_yaml import owned_delegate_enabled
 
+        self._orchestrate_gate()
         first = next(step for step in self.steps if "delegate" in step)
         checked_cli = (self.verification_cli_checks is not None and self.operation_binding is None
                        and self.background_admission is None and self.launch_kind == "flow"
@@ -2439,6 +2538,7 @@ class FlowRunner:
         fallback."""
         from garuda.config.garuda_yaml import confined_copies_enabled, is_edit_delegate
 
+        self._orchestrate_gate()
         edit = next((step for step in self.steps if is_edit_delegate(step)), None)
         if edit is None or not confined_copies_enabled(self.resolved.config):
             return
@@ -2550,6 +2650,9 @@ class FlowRunner:
             if not (self.owned_shapes and self.quota_recovery is None
                     and not any(is_check(step) for step in self.steps)):
                 raise FlowStopped(UNSUPPORTED_STOP, unsupported_message(self.steps))
+        # An orchestrate step (#1234) is refused here in every run that cannot hold it,
+        # and while flows.orchestrate is off; a no-op without one.
+        self._orchestrate_gate()
         if self.require_owned and any("delegate" in step for step in self.steps):
             self._owned_delegate_gate()
         gate = next((step for step in self.steps if "signoff" in step), None)
@@ -2713,6 +2816,7 @@ class FlowRunner:
                 # flow whose review could never be independent (#753).
                 await _settled_sync(self._check_review_independence)
                 await _settled_sync(self._check_delegate_roles)
+                await _settled_sync(self._check_orchestrate_roles)
             if checked_resume:
                 prior, baseline_digest, candidate, coverage, existing = await _settled_sync(
                     self._resume_inputs, checked_checkpoint)
@@ -2938,6 +3042,19 @@ class FlowRunner:
                     # Re-read on every run and resume; it writes no receipt (#1053).
                     await self._signoff_gate(step, done, lease, tried)
                     continue
+                if "orchestrate" in step and step.get("review"):
+                    # An orchestrate step with review rounds (#1240).
+                    await self._review_loop(step, steps[-1], done, lease, tried)
+                    completed_steps.add(steps[-1]["id"])
+                    continue
+                if "orchestrate" in step:
+                    # A lead splits the task across named agents (#1234, #1236).
+                    from garuda.flows import orchestrate
+
+                    attempt = tried.get(step["id"], 0) + 1
+                    self._resume_note_pending = False
+                    done.append(await orchestrate.run(self, step, done, lease, attempt=attempt))
+                    continue
                 if "delegate" in step and step.get("review"):
                     # An editing delegate step with review rounds (#1136).
                     await self._review_loop(step, steps[-1], done, lease, tried)
@@ -3082,7 +3199,7 @@ class FlowRunner:
         (:func:`garuda.flows.interruption.attempt_proof`). A quarantined receipt
         gets no worktree checkpoint: a survivor may still be writing.
         """
-        from garuda.flows import interruption, launches, long_step
+        from garuda.flows import interruption, launches, long_step, orchestrate
 
         pending = await _settled_sync(unsettled_attempts, self.store, self.flow_session)
         if not pending:
@@ -3105,7 +3222,9 @@ class FlowRunner:
                 "inputs": [], "outputs": [], "recorded_at": _now(), "role_plan": None,
                 "interruption": here,
                 **({"progress": f"progress/{progress.name}"} if progress.is_file() else {}),
-                **long_step.recovered_fields(progress)}
+                **long_step.recovered_fields(progress),
+                # An orchestrate step's rounds so far (#1237); nothing for other kinds.
+                **orchestrate.recovered_fields(self.dir, step, attempt)}
             if here.get("proved") is True:
                 code = INTERRUPTED_STOP
                 message = (
@@ -3549,9 +3668,10 @@ class FlowRunner:
         reviewer = reviewer_receipt.get("role_plan") or {}
         mine = (reviewer.get("runtime_id"), reviewer.get("model_id"))
         attempts = [r for r in done if r.get("step") == step["id"]]
-        if "delegate" in step:
-            # An editing delegate step (#1136): every session of every attempt (its
-            # lead turns and workers) is what ran for the reviewed step.
+        if "delegate" in step or "orchestrate" in step:
+            # An editing delegate step (#1136) or an orchestrate step (#1240): every session
+            # of every attempt (lead turns, workers or agents) is what ran for the
+            # reviewed step.
             # A reused lead turn lists all its sessions (its repair too).
             attempts = [{"attempt": a.get("attempt"), "role_plan": m.get("role_plan"),
                          "session_id": sid}
@@ -3708,7 +3828,9 @@ class FlowRunner:
                     "was consulted for the reviewed step")
                 raise FlowStopped("flow.review_not_independent", why, step=terminal["id"])
 
-        edit = "delegate" in step
+        # An orchestrate step (#1240) applies its work once per round, as an editing
+        # delegate step does, so the same rules hold for it.
+        edit = "delegate" in step or "orchestrate" in step
         if edit and pending == step["id"]:
             # An editing delegate step's round is never run twice (#1136): when this
             # round's attempt already has a done receipt (the flow stopped after it,
@@ -3743,11 +3865,13 @@ class FlowRunner:
                 tried[target["id"]] = tried.get(target["id"], 0) + 1
                 self._resume_note_pending = False  # a review round never gets the resume note
                 if edit and target is step:
+                    from garuda.flows import orchestrate
                     from garuda.flows.delegate_edit import run_edit
 
+                    run_round = orchestrate.run if "orchestrate" in step else run_edit
                     # A new round only on the recorded changes-requested review of the
                     # previous round's exact candidate (``history[-1]``), never otherwise.
-                    receipt = await run_edit(
+                    receipt = await run_round(
                         self, step, done, lease, attempt=tried[step["id"]],
                         prompt_extra=prompt_extra,
                         review_round={"round": pair + 1, "history": history,
@@ -4201,6 +4325,13 @@ class FlowRunner:
                     try:
                         if br.is_check(step):
                             receipt = await self._run_check_step(step, done, attempt=attempt)
+                        elif "orchestrate" in step:
+                            # On the main line only, so it runs to ``done`` once (#1240).
+                            from garuda.flows import orchestrate
+
+                            self._resume_note_pending = False
+                            receipt = await orchestrate.run(self, step, done, lease,
+                                                            attempt=attempt)
                         else:
                             receipt = await self._run_with_retries(
                                 step, done, lease, tried, extra=br.route_note(state, sid))

@@ -1,5 +1,12 @@
 # External harnesses
 
+Connect the coding harnesses you already pay for, and see in full what Garuda does and does not control on them.
+
+!!! tip "In a hurry?"
+    [Use your subscriptions](../workflows/subscriptions.md) is the short
+    guide: install, log in, define a role and mix two harnesses in one flow.
+    This page is the complete reference behind it.
+
 Garuda can launch subscription-backed coding harnesses through the Agent Client
 Protocol (ACP) while keeping its native model-and-tool loop as the default. The
 shipped trusted catalog includes `claude`, `codex`, `cursor`, `opencode`, `pi`,
@@ -77,7 +84,10 @@ Codex and OpenCode install with npm, so first install
       effort and harness mode. On 0.110.1, `haiku` is Haiku 5.5 with effort
       levels and `auto`; on 0.85.0 it is Haiku 4.5, with neither. Consult
       forwarding is proven only on 0.85.0.
-    - Garuda checks the login with `claude auth status --json`.
+    - Garuda checks the login with `claude -p /usage`, which calls no model,
+      and, when that shows no subscription login, `claude auth status --json`.
+      This needs Claude Code 2.1.330 or later; on an older one the login shows
+      as not checked, and runs still start.
     - Authentication stays in the Claude Code login. Garuda doesn't pass
       `ANTHROPIC_API_KEY` or `CLAUDE_CONFIG_DIR` to the adapter, so it always
       uses your default Claude Code login.
@@ -187,10 +197,20 @@ garuda doctor --runtime claude
   in), `harness.logged_out`, `harness.cli_missing`, `harness.login_unknown`
   (no documented login check), or a warning when the check timed out, failed
   or answered something unexpected.
-- Only Claude Code (`claude auth status --json`) and Codex
-  (`codex login status`) have a login check. Garuda runs it with a minimal
+- Only Claude Code (`claude -p /usage`, then `claude auth status --json` if it
+  shows no subscription login) and Codex (`codex login status`) have a login
+  check. Garuda runs it with a minimal
   environment, keeps only the conclusion (for 60 seconds), and never reads a
   credential file. Every other shipped harness shows `unknown`.
+- `claude auth status` alone could log you out: within five minutes of the
+  login's expiry it starts a refresh and exits without waiting for it.
+  `claude -p /usage` waits. It also reads your recent session history, so on a
+  machine with a lot of it the check can take several seconds. If it takes longer
+  than the check allows (30 seconds in `garuda doctor`, 10 elsewhere), Garuda
+  leaves it running and reports the login as not checked; a dashboard that is
+  still open reads the answer at its next check. The check contacts Anthropic's usage
+  endpoint, at most about once a minute per Garuda process while you are
+  logged in.
 - A run on a harness whose check says you are logged out stops before
   anything starts with `harness.logged_out`; see
   [Run a task directly on ACP](#run-a-task-directly-on-acp).
@@ -207,8 +227,7 @@ garuda doctor --runtime claude
 
 A role says which harness runs it and, for Claude Code and Codex, which model:
 
-```yaml
-# ~/.agent/garuda.yaml
+```yaml title="garuda.yaml"
 version: 1
 roles:
   planner: {harness: claude, model_id: opus, effort: high, permissions: smart}
@@ -249,8 +268,7 @@ A role does not have to use an external harness. `harness: native` runs that
 role's steps on Garuda's own agent loop, with its tools, permission rules,
 skills and MCP servers, next to roles on subscription harnesses:
 
-```yaml
-# ~/.agent/garuda.yaml
+```yaml title="garuda.yaml"
 version: 1
 roles:
   scout:  {harness: native, model_id: openrouter/deepseek/deepseek-v4-flash-0731,
@@ -270,7 +288,7 @@ roles:
 
 See [Roles](../workflows/roles.md#with-the-native-harness),
 [Defining a flow](../workflows/defining-flows.md#with-the-native-harness) and
-[The Garuda harness](../harness/index.md).
+[The native harness](../harness/index.md).
 
 ## Run a task directly on ACP
 
@@ -507,7 +525,7 @@ export never launch a harness or query its login/quota state.
 
 - **Dashboard:** the Runtimes board lists and inspects catalog entries, previews
   and prepares handoffs, shows workspace deltas, and runs recovery. A
-  dashboard chat runs on the native loop or, picked under **Runtimes** in the
+  dashboard chat runs on the native harness or, picked under **Runtimes** in the
   Chat page's model list, on a ready harness through the `garuda run --runtime <harness>`
   path ([Chat on a runtime](web-dashboard.md#chat-on-a-runtime)).
 - **SDK:** `SoftwareAgent(runtime="codex")` runs one ACP turn in a fresh
@@ -665,7 +683,8 @@ python scripts/capture_usage_sources.py --out tests/fixtures/usage
 ## Environment and protocol limits
 
 - Claude Code and Codex manifests check login with the CLI's own status command
-  (`claude auth status --json`, `codex login status`); only the conclusion is
+  (`claude auth status --json`, `codex login status`); for Claude Code
+  `claude -p /usage` runs first and usually answers alone. Only the conclusion is
   kept. A status command that exits non-zero is read only for its documented
   logged-out answer (`codex login status` prints `Not logged in` and exits 1),
   so `garuda runtime inspect` shows `unauthenticated`; any other failure
@@ -735,8 +754,7 @@ a new, linked session on the same runtime with `S`'s brief attached
 Register any compatible stdio ACP server in trusted global settings. An entry
 with a shipped ID replaces that shipped manifest:
 
-```yaml
-# ~/.agent/settings.yaml
+```yaml title="settings.yaml"
 runtimes:
   - runtime_id: my-agent
     kind: acp
@@ -772,8 +790,7 @@ still read the version and login. Role options are proven per exact version, and
 the version that adapter reports is the one that is checked. `garuda runtime inspect` shows a
 `generic adapter` warning for a command other than the shipped one.
 
-```yaml
-# ~/.agent/settings.yaml
+```yaml title="settings.yaml"
 runtimes:
   - runtime_id: claude
     kind: acp
@@ -819,10 +836,41 @@ opted-in check. CI doesn't set this variable or consume a subscription.
 
 ## Next steps
 
-- How it works: [How Garuda drives another harness over ACP](../how-it-works/acp.md).
-- [Your first flow](../workflows/first-flow.md): run a plan → build → review flow on
-  Claude Code.
-- [Configuration](../workflows/configuration.md): roles, harness
-  modes, approvals and fallbacks in `garuda.yaml`.
-- [Level 7 · Advanced](../use-cases/advanced.md): quick recipes for installing
-  harnesses and handing off sessions.
+<div class="grid cards" markdown>
+
+-   :material-account-key: **Use your subscriptions**
+
+    ---
+
+    The short guide: connect a harness and mix subscriptions in one flow.
+
+    [:octicons-arrow-right-24: Connect them](../workflows/subscriptions.md)
+
+-   :material-rocket-launch: **Your first flow**
+
+    ---
+
+    Run a plan → build → review flow on Claude Code or Codex.
+
+    [:octicons-arrow-right-24: Run it](../workflows/first-flow.md)
+
+-   :material-cog: **Configuration**
+
+    ---
+
+    Roles, harness modes, approvals and fallbacks in `garuda.yaml`.
+
+    [:octicons-arrow-right-24: Configuration](../workflows/configuration.md)
+
+-   :material-transit-connection-variant: **How ACP works**
+
+    ---
+
+    How Garuda drives another harness over ACP.
+
+    [:octicons-arrow-right-24: How it works](../how-it-works/acp.md)
+
+</div>
+
+Quick recipes for installing harnesses and handing off sessions are in
+[Level 7 · Advanced](../use-cases/advanced.md).

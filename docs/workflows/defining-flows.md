@@ -1,5 +1,7 @@
 # Defining a flow
 
+Write your own flow in `garuda.yaml`: the steps, what each one reads and writes, who reviews whom, and what happens when a step fails.
+
 A **flow** is a named list of steps under `flows:` in `garuda.yaml`. Each step
 is run by a role (or a parallel group of roles, or a lead role and its
 workers) as its own session, takes typed artifacts from earlier steps and
@@ -7,11 +9,16 @@ produces its own. Steps run in order,
 in one workspace that nothing else can edit while the flow runs.
 
 Write your own flow when the [packaged flows](starters.md#packaged-flows) do not fit: you want a different sequence, extra
-reviewers, a step's own instructions, retries, limits or a worktree.
+reviewers, a step's own instructions, retries, limits or a worktree. New to
+flows? [Build your own workflow](build-your-own.md) builds one step by step;
+this page is the complete reference.
 
-## Quick example
+## At a glance
 
-```yaml
+The smallest useful flow: a coder builds, an independent reviewer reviews, and
+the coder gets at most two more rounds to fix what the reviewer finds.
+
+```yaml title="garuda.yaml"
 flows:
   build-and-review:
     description: Build, then an independent review.
@@ -25,6 +32,58 @@ garuda config check
 garuda flow list
 garuda flow run build-and-review -t "Make the retry delay configurable"
 ```
+
+`garuda config check` validates the file without starting anything, and
+`garuda flow list` shows the flow with the roles it needs.
+
+```mermaid
+flowchart LR
+  build["build<br/>role: coder"] -- "patch" --> review["review<br/>role: reviewer"]
+  review -- "changes requested<br/>(max_rounds: 2)" --> build
+  review -- "approved" --> done(["review_approved"])
+```
+
+### Every step key
+
+A step names exactly one of `role`, `parallel`, `delegate`, `orchestrate`,
+`signoff` or `check`. Everything else is optional.
+
+| Step key | In one line | Read more |
+|---|---|---|
+| `id` | The step's name in inputs, receipts and resume | [Steps](#steps) |
+| `role` | One role does the step | [Steps](#steps) |
+| `parallel` | Several read-only reviewers look at one snapshot at the same time | [Parallel groups](#parallel-groups) |
+| `delegate` | A lead role hands tasks to parallel workers: web research, or editing with `mode: edit` | [Delegate steps](#delegate-steps), [Parallel editing](#parallel-editing) |
+| `orchestrate` | A lead role decides turn by turn which of your agents does what | [Dynamic workflows](orchestrate.md) |
+| `signoff` | The flow waits for a person to approve an artifact | [Sign-off steps](#sign-off-steps) |
+| `check` | Garuda runs a command, with no agent, and the flow branches on pass or fail | [Check steps](#check-steps-run-a-command-and-branch-on-pass-or-fail) |
+| `inputs`, `outputs` | The typed artifacts a step reads and must write | [Artifacts](#artifacts-inputs-and-outputs) |
+| `write_policy` | `no-edits` makes the step read-only | [Read-only steps](#read-only-steps) |
+| `prompt` | The step's own instructions | [Prompting](prompting.md#the-step-prompt-key) |
+| `review` | The flow's last step reviews this one, for a limited number of rounds | [Review loops](#review-loops) |
+| `retries` | Extra attempts when the step fails | [Retries](#retries) |
+| `on_result`, `max_hops` | The step to run next for a result, and how often | [Branch on a step result](#branch-on-a-step-result) |
+| `requirements_gate` | Stop after a parallel group when a plan requirement is unmet | [Combined requirements](#combined-requirements) |
+| `repeat_watch` | End a step that repeats one failing tool call | [Protections](#protections-flowsprotections) |
+| `limits`, `long_run` | Deadlines, a silence watchdog and a multi-turn loop | [Long-running steps](long-running-steps.md) |
+
+A flow itself may set `description`, `isolation`
+([shared or worktree](#isolation-shared-or-worktree)), `infra_wait`
+([Infrastructure failures](recovery.md#infrastructure-failures-network-provider-harness-exit)),
+`repeat_watch`, and `limits` and `long_run` as defaults for its steps.
+
+### What is off until you turn it on
+
+| Feature | Turn it on with | Where |
+|---|---|---|
+| [Parallel editing](#parallel-editing) (`delegate` with `mode: edit`) | `approvals.parallel_edits: true` | Your user `garuda.yaml` |
+| [Sign-off steps](#sign-off-steps) | `approvals.signoff_steps: true` | Your user `garuda.yaml` |
+| [Orchestrate steps](orchestrate.md) | `flows.orchestrate: true` | Your user `settings.yaml` |
+| [Branching](#branch-on-a-step-result) (`on_result`) | `flows.branching: true` | Your user `settings.yaml` |
+| [Check steps](#check-steps-run-a-command-and-branch-on-pass-or-fail) | `flows.branching: true` and `flows.check_steps: true` | Your user `settings.yaml` |
+| [Protections](#protections-flowsprotections) (watchdog, waits, one read-only retry) | `flows.protections: true` | Your user `settings.yaml` |
+
+A project file can never turn these on.
 
 ## A complete annotated flow
 
@@ -98,6 +157,14 @@ role a step names must exist; a flow that needs an undefined role refuses and
 lists the roles it needs, and `garuda flow list` shows them as
 `undefined roles: …`.
 
+!!! note "When a step counts as done"
+    A step is recorded `done` only when its harness ended the turn normally
+    and the answer holds every declared output. A turn the harness refused
+    stops the flow with `flow.step_refused` and is never retried. With
+    [`flows.protections`](#protections-flowsprotections) on, a turn cut off at
+    an output or request limit gets one continuation, then stops with
+    `flow.step_cut_off` ([Cut-off turns](long-running-steps.md#cut-off-turns)).
+
 ## Artifacts: inputs and outputs
 
 Steps hand each other typed **artifacts** and nothing else. The types are
@@ -164,7 +231,7 @@ the reviewed step.
   files.
 - Its requests to change files or run changing commands are refused. On an
   external harness it runs in [Docker confinement](roles.md#read-only-roles-run-in-docker);
-  on the native loop, with read-only permissions.
+  on the native harness, with read-only permissions.
 - Afterwards Garuda compares the workspace with a manifest taken before (every
   file, ignored ones included, and the repository's refs, `HEAD`, hooks, config
   and index). If anything differs, the flow stops with `flow.no_edits_changed`,
@@ -240,46 +307,48 @@ can still run a different model than the one configured (a silent fallback), so
 Garuda also records the model each harness *reported* for the reviewer session
 and for every attempt of the reviewed step:
 
-- **Source.** The model in the session's usage updates (the last model of each
-  usage segment, from ACP `usage_update` reports): the model that ran. Only a
-  session whose usage updates named no model falls back to the model the agent
-  confirmed selecting, so a reviewer that asked for `haiku` but ran sonnet is
-  judged as sonnet. `sessions show` gives the model that ran as `reported_model`
-  and the model asked for as `requested_model`.
-- **Unknown.** A harness that reports no model (Codex today) is recorded as
-  `reported: unknown`. Unknown never matches and never blocks; the record says
-  `check: not_possible`.
-- **Normalisation.** Names compare as lower-case tokens split on `- . _ : / @`,
-  dropping a trailing `[...]`, 8-digit dates and `latest`. Equal token lists
-  match, and so does a shorter list with a letter that is a contiguous run of
-  the longer one: `sonnet`, `anthropic/claude-sonnet-5-5` and
-  `claude-sonnet-5-5-20261101` all equal `claude-sonnet-5-5`. The rule errs
-  toward "same", so an alias is never a mismatch and a match fails closed.
-- **Facts.** `model_mismatch` is set on a session whose reported model is not
-  its configured model. A match is a reviewer report equal to a report of a
-  reviewed attempt on the same runtime.
-- **Decision.** Only with `verify_reported_model: true` does a match make the
-  review `not_independent` (`flow.review_not_independent`, checked after the
-  reviewer ran). Off, the decision is today's. `independent: false` still waives.
+??? note "How reported models are recorded and compared"
 
-The facts are in the flow's `review.independence.reported` (`garuda flow show
---json`); `garuda flow show` prints a line for each `model_mismatch`, a match
-and a check that was not possible:
+    - **Source.** The model in the session's usage updates (the last model of each
+      usage segment, from ACP `usage_update` reports): the model that ran. Only a
+      session whose usage updates named no model falls back to the model the agent
+      confirmed selecting, so a reviewer that asked for `haiku` but ran sonnet is
+      judged as sonnet. `sessions show` gives the model that ran as `reported_model`
+      and the model asked for as `requested_model`.
+    - **Unknown.** A harness that reports no model (Codex today) is recorded as
+      `reported: unknown`. Unknown never matches and never blocks; the record says
+      `check: not_possible`.
+    - **Normalisation.** Names compare as lower-case tokens split on `- . _ : / @`,
+      dropping a trailing `[...]`, 8-digit dates and `latest`. Equal token lists
+      match, and so does a shorter list with a letter that is a contiguous run of
+      the longer one: `sonnet`, `anthropic/claude-sonnet-5-5` and
+      `claude-sonnet-5-5-20261101` all equal `claude-sonnet-5-5`. The rule errs
+      toward "same", so an alias is never a mismatch and a match fails closed.
+    - **Facts.** `model_mismatch` is set on a session whose reported model is not
+      its configured model. A match is a reviewer report equal to a report of a
+      reviewed attempt on the same runtime.
+    - **Decision.** Only with `verify_reported_model: true` does a match make the
+      review `not_independent` (`flow.review_not_independent`, checked after the
+      reviewer ran). Off, the decision is today's. `independent: false` still waives.
 
-```yaml
-- {id: build, role: coder, outputs: [patch],
-   review: {by: reviewer, verify_reported_model: true}}
-```
+    The facts are in the flow's `review.independence.reported` (`garuda flow show
+    --json`); `garuda flow show` prints a line for each `model_mismatch`, a match
+    and a check that was not possible:
 
-```text
-  model_mismatch: reviewer configured claude-opus-5-5, harness reported claude-sonnet-5-5
-  reported model match: reviewer claude-sonnet-5-5 and reviewed attempt 1 claude-sonnet-5-5 on claude-code (refused the review)
-```
+    ```yaml
+    - {id: build, role: coder, outputs: [patch],
+       review: {by: reviewer, verify_reported_model: true}}
+    ```
 
-Not done yet: reading the full ACP event trail (a model switch inside one usage
-segment can be missed), reported models of consult sessions and of parallel
-group members, a curated alias table, a user-level default for the flag,
-dashboard rendering, turning the flag on by default, and Codex model reporting.
+    ```text
+      model_mismatch: reviewer configured claude-opus-5-5, harness reported claude-sonnet-5-5
+      reported model match: reviewer claude-sonnet-5-5 and reviewed attempt 1 claude-sonnet-5-5 on claude-code (refused the review)
+    ```
+
+    Not done yet: reading the full ACP event trail (a model switch inside one usage
+    segment can be missed), reported models of consult sessions and of parallel
+    group members, a curated alias table, a user-level default for the flag,
+    dashboard rendering, turning the flag on by default, and Codex model reporting.
 
 ## Parallel groups
 
@@ -677,59 +746,62 @@ answer, with who gave it, when, and the artifact's digest.
 
 ### How a sign-off works
 
-- **No agent session.** The step launches nothing and writes no receipt or
-  journal entry. It records a request, then stops the flow with the resumable
-  `flow.signoff_wait`. Every `flow resume` reads the answer again.
-- **Bound to the artifact's digest.** The request, the answer and the "note
-  sent back" mark are write-once files in the flow's `signoffs/` directory,
-  named `<step>-<sha256>`. The step only reads the answer for the digest of
-  the producing step's latest artifact. When that artifact changes (after a
-  rejection reruns its step), the old answer is stale and you are asked again.
-  `--digest` refuses an answer if the waiting artifact is no longer the one
-  you looked at (`signoff.stale`). The first answer wins (`signoff.already_decided`).
-- **The note is untrusted text.** It is bounded to 4,000 characters, has no
-  control characters, and has secrets redacted. The producing step receives
-  it inside a `signoff-note` fence, after a `[garuda]` line saying it cannot
-  change the task, the role or its permissions.
-- **Who is a label.** The answer records `by` (your OS user name), `at` and
-  the digest. `by` is not authenticated: anyone who can write to your
-  session store can answer.
-- **Never a review.** A sign-off writes no review record and never satisfies
-  `review.independent`.
-- **Checked flows.** A `flow run --check` parks at a sign-off with a resume
-  checkpoint like any resumable stop. The definition digest the checked flow
-  binds covers the `signoff` settings, so changing them before the resume is
-  refused (`flow.verification_reconciliation_required`).
+??? note "The details: digests, notes, who answered, checked flows"
 
+    - **No agent session.** The step launches nothing and writes no receipt or
+      journal entry. It records a request, then stops the flow with the resumable
+      `flow.signoff_wait`. Every `flow resume` reads the answer again.
+    - **Bound to the artifact's digest.** The request, the answer and the "note
+      sent back" mark are write-once files in the flow's `signoffs/` directory,
+      named `<step>-<sha256>`. The step only reads the answer for the digest of
+      the producing step's latest artifact. When that artifact changes (after a
+      rejection reruns its step), the old answer is stale and you are asked again.
+      `--digest` refuses an answer if the waiting artifact is no longer the one
+      you looked at (`signoff.stale`). The first answer wins (`signoff.already_decided`).
+    - **The note is untrusted text.** It is bounded to 4,000 characters, has no
+      control characters, and has secrets redacted. The producing step receives
+      it inside a `signoff-note` fence, after a `[garuda]` line saying it cannot
+      change the task, the role or its permissions.
+    - **Who is a label.** The answer records `by` (your OS user name), `at` and
+      the digest. `by` is not authenticated: anyone who can write to your
+      session store can answer.
+    - **Never a review.** A sign-off writes no review record and never satisfies
+      `review.independent`.
+    - **Checked flows.** A `flow run --check` parks at a sign-off with a resume
+      checkpoint like any resumable stop. The definition digest the checked flow
+      binds covers the `signoff` settings, so changing them before the resume is
+      refused (`flow.verification_reconciliation_required`).
 Load rules: a sign-off step is not the first step. The step just before it is
 a plain role step: not parallel, delegate, reviewed, long-running or another
 sign-off. That step lists the artifact in `outputs`. `patch`, `review` and
 `findings` describe the workspace, which can change after a sign-off, so
 they are refused. A sign-off step sets only `id` and `signoff`.
 
-**Not yet supported (deferred):**
+??? note "Sign-off: not yet supported (deferred)"
 
-- answering from the dashboard approvals inbox. A dashboard start refuses
-  a flow with a sign-off step (`flow.signoff_unsupported`);
-- sign-off on `patch`, `review` or `findings`, which would bind the answer to
-  the workspace, as in "sign off before the merge";
-- naming a producer other than the step just before (`from:`), a reviewed,
-  parallel or delegate producer, or a sign-off after the terminal reviewer;
-- a live clock: expiry is checked when you answer and when the flow resumes.
-  Nothing wakes a parked flow;
-- automatic quota recovery for a flow with a sign-off step;
-- a sign-off step in a flow that uses `on_result`
-  (`config.branching_signoff_unsupported`,
-  see [Branch on a step result](#branch-on-a-step-result));
-- an authenticated `by`.
-
+    - answering from the dashboard approvals inbox. A dashboard start refuses
+      a flow with a sign-off step (`flow.signoff_unsupported`);
+    - sign-off on `patch`, `review` or `findings`, which would bind the answer to
+      the workspace, as in "sign off before the merge";
+    - naming a producer other than the step just before (`from:`), a reviewed,
+      parallel or delegate producer, or a sign-off after the terminal reviewer;
+    - a live clock: expiry is checked when you answer and when the flow resumes.
+      Nothing wakes a parked flow;
+    - automatic quota recovery for a flow with a sign-off step;
+    - a sign-off step in a flow that uses `on_result`
+      (`config.branching_signoff_unsupported`,
+      see [Branch on a step result](#branch-on-a-step-result));
+    - an authenticated `by`.
 ## Retries
 
 `retries: N` (0 to 10) runs a plain step again, up to N more times, when it
 failed (`flow.step_failed`), gave no required artifact
 (`flow.output_missing`), or gave one that was too large or malformed. Each
 attempt has its own number and receipt, and a retried attempt's prompt says an
-earlier attempt failed and its edits may already be in the workspace.
+earlier attempt failed and its edits may already be in the workspace. With
+[`flows.protections`](#protections-flowsprotections) on, the note also carries
+why the last attempt failed: its stop code and error text, as data
+([How Garuda assembles the prompt](prompting.md#how-garuda-assembles-the-prompt)).
 Refusals, `flow.no_edits_changed`, interruptions, `flow.quota_wait` and
 limit stops are never retried. With `infra_wait: true` on the flow, an attempt
 that stopped with `flow.infra_wait` (a network, provider or harness-crash
@@ -799,14 +871,12 @@ A step can send the flow to another step when its attempt fails, so "check
 fails, fix, check again" does not fail the whole flow. Branching is off by
 default: turn it on in your user-level `settings.yaml` (never a project file):
 
-```yaml
-# ~/.agent/settings.yaml
+```yaml title="settings.yaml"
 flows:
   branching: true
 ```
 
-```yaml
-# ~/.agent/garuda.yaml
+```yaml title="garuda.yaml"
 flows:
   fix-until-green:
     steps:
@@ -906,15 +976,13 @@ fix what fails, run them again until they pass" is one flow. Check steps need
 their own setting as well as branching, both in your user-level
 `settings.yaml`:
 
-```yaml
-# ~/.agent/settings.yaml
+```yaml title="settings.yaml"
 flows:
   branching: true
   check_steps: true
 ```
 
-```yaml
-# ~/.agent/garuda.yaml
+```yaml title="garuda.yaml"
 flows:
   fix-until-green:
     steps:
@@ -968,48 +1036,47 @@ flow with a check step cannot run checked or from the dashboard at all
 command runs outside any supervised worker, with no closure proof or evidence
 boundary.
 
-**How it runs** (the short design):
+??? note "How a check step runs (the short design)"
 
-- *Where.* In the flow's workspace: its own worktree for `isolation: worktree`,
-  your checkout for `shared`, plus `cwd`. It runs on the host as you, with
-  your environment plus `env`, as a host `checks:` entry does. This is a
-  guardrail, not a sandbox: the command can do anything you can.
-- *One writer.* It runs under the flow's workspace lease while no agent session
-  is open, with one intent and one receipt per attempt (receipt `kind: check`,
-  no session).
-- *Process tree.* The command starts in its own process group with stdin from
-  `/dev/null`; its output goes to a temporary file, so a background process
-  that keeps it open cannot hang the flow. On a timeout Garuda sends SIGTERM to
-  the group, then SIGKILL after two seconds; on Ctrl-C or SIGTERM to Garuda it
-  sends SIGKILL at once. After a normal exit the group is sent SIGKILL as well,
-  so nothing it left behind keeps writing. The same calls on macOS and Linux.
-  A process that left the group (`setsid`) is not tracked yet.
-- *Output.* The findings keep the last 8,000 characters of the output. Garuda
-  redacts the last 128,000 bytes of the output first and cuts the tail after
-  that, dropping a partial first line, so a cut cannot split a secret into a
-  piece no pattern matches. The output file itself is not capped while the
-  command runs, so a very noisy command can fill the temporary filesystem.
-- *Changed files.* A check that changes the workspace (a build, a test cache)
-  is not refused: its receipt records `workspace_changed: true` with the
-  versions before and after, the findings say so, and a worktree flow's
-  checkpoint labels the change as the check's.
-- *Reviewed flows.* A flow with a reviewed step cannot have a check step yet
-  (refused when the configuration loads).
-- *Sign-off steps.* A check step makes the flow a branching flow, so a flow
-  with a check step and a `signoff` step is refused when the configuration
-  loads (`config.branching_signoff_unsupported`), even if no step routes.
-- *Infrastructure waits.* With `infra_wait: true` on the flow, a check step's
-  own stops never become `flow.infra_wait`: its command is yours, so a timeout
-  or a command that cannot start stops as in the table above. An agent step
-  that `check.failed` routed to waits on a network, provider or harness error
-  like any step; the wait never routes and takes no hop, and the resume runs
-  that step again, still told which check failed.
-- *Trust.* The command comes only from the flow definition. In a project
-  `garuda.yaml`, a flow with a check step needs trust like `checks:` do: until
-  you run `garuda config trust`, the whole flow is withheld and reported
-  (`flows.NAME.steps[i].check`). Nothing an agent writes can add or change a
-  command.
-
+    - *Where.* In the flow's workspace: its own worktree for `isolation: worktree`,
+      your checkout for `shared`, plus `cwd`. It runs on the host as you, with
+      your environment plus `env`, as a host `checks:` entry does. This is a
+      guardrail, not a sandbox: the command can do anything you can.
+    - *One writer.* It runs under the flow's workspace lease while no agent session
+      is open, with one intent and one receipt per attempt (receipt `kind: check`,
+      no session).
+    - *Process tree.* The command starts in its own process group with stdin from
+      `/dev/null`; its output goes to a temporary file, so a background process
+      that keeps it open cannot hang the flow. On a timeout Garuda sends SIGTERM to
+      the group, then SIGKILL after two seconds; on Ctrl-C or SIGTERM to Garuda it
+      sends SIGKILL at once. After a normal exit the group is sent SIGKILL as well,
+      so nothing it left behind keeps writing. The same calls on macOS and Linux.
+      A process that left the group (`setsid`) is not tracked yet.
+    - *Output.* The findings keep the last 8,000 characters of the output. Garuda
+      redacts the last 128,000 bytes of the output first and cuts the tail after
+      that, dropping a partial first line, so a cut cannot split a secret into a
+      piece no pattern matches. The output file itself is not capped while the
+      command runs, so a very noisy command can fill the temporary filesystem.
+    - *Changed files.* A check that changes the workspace (a build, a test cache)
+      is not refused: its receipt records `workspace_changed: true` with the
+      versions before and after, the findings say so, and a worktree flow's
+      checkpoint labels the change as the check's.
+    - *Reviewed flows.* A flow with a reviewed step cannot have a check step yet
+      (refused when the configuration loads).
+    - *Sign-off steps.* A check step makes the flow a branching flow, so a flow
+      with a check step and a `signoff` step is refused when the configuration
+      loads (`config.branching_signoff_unsupported`), even if no step routes.
+    - *Infrastructure waits.* With `infra_wait: true` on the flow, a check step's
+      own stops never become `flow.infra_wait`: its command is yours, so a timeout
+      or a command that cannot start stops as in the table above. An agent step
+      that `check.failed` routed to waits on a network, provider or harness error
+      like any step; the wait never routes and takes no hop, and the resume runs
+      that step again, still told which check failed.
+    - *Trust.* The command comes only from the flow definition. In a project
+      `garuda.yaml`, a flow with a check step needs trust like `checks:` do: until
+      you run `garuda config trust`, the whole flow is withheld and reported
+      (`flows.NAME.steps[i].check`). Nothing an agent writes can add or change a
+      command.
 With either setting off, a flow with a check step is refused before it starts
 (`flow.check_steps_disabled`, or `flow.branching_disabled`); every other flow
 runs as before. Deferred: `mode: docker` and `image` in a check step, a check
@@ -1018,6 +1085,49 @@ starts, run parents and quota-recovered flows, parallel, delegate or sign-off
 steps in the same flow, ending processes that left the command's process
 group, capping the output file while the command runs, and streaming the
 check's output while it runs.
+
+### Review or check an orchestrate step
+
+An `orchestrate` step's changes are in your workspace once its lead gives the
+summary. Let another model review them, or let Garuda run a command on them. A
+flow does one or the other: a reviewed flow cannot have a check step.
+
+```yaml
+steps:
+  - id: solve
+    orchestrate:
+      lead: boss
+      agents: {coder: "Writes code.", tester: "Writes and runs tests."}
+    review: {by: reviewer, max_rounds: 1}
+  - {id: review, role: reviewer, inputs: [summary], outputs: [review]}
+```
+
+- **Independence:** the reviewer must differ from the lead and from every agent,
+  also one that got no task (`flow.review_not_independent`).
+- **What is reviewed:** exactly what the step applied, as Garuda's own diff from
+  before the step. If the workspace changes after the apply or during the review,
+  the flow stops with `flow.review_stale_candidate`. A step that changed no file is
+  reviewed too, from its summary.
+- **Changes requested:** the step runs again as a new review round. Its lead gets
+  the findings and its agents work on top of what is already applied; nothing is
+  undone or applied twice. After the last round the flow stops with
+  `flow.review_changes_requested`, and the applied work stays in your workspace.
+
+```yaml
+steps:
+  - id: solve
+    orchestrate: {lead: boss, agents: {coder: "Writes code."}}
+  - {id: tests, check: "pytest -q"}
+```
+
+A [check step](#check-steps-run-a-command-and-branch-on-pass-or-fail) can stop the
+flow (`flow.check_failed`) or route to a fix step. The `orchestrate` step itself
+takes no `on_result`, and no route may lead back to it: once its work is applied it
+never runs again outside a review round.
+
+A reviewed step also runs with `--check` and from the dashboard; the check then runs
+after the approval. A flow with a check step does not (`flow.branching_unsupported`):
+use `--check` instead of the check step there.
 
 ## Isolation: shared or worktree
 
@@ -1059,7 +1169,7 @@ native step can be held back by the native completion checker, which asks for
 evidence a read-only step cannot produce; the workaround is in
 [Level 5](../use-cases/teams.md#run-a-plan-build-review-flow). Native steps get
 no repair turn and cannot be `long_run`. See
-[The Garuda harness](../harness/index.md).
+[The native harness](../harness/index.md).
 
 ## Design advice
 
@@ -1115,6 +1225,44 @@ Notes:
   [harness modes](roles.md#a-roles-harness-mode) and
   [allowed commands](roles.md#commands-a-flow-step-may-run-without-you)
   so it can do its job.
+
+## Next steps
+
+<div class="grid cards" markdown>
+
+-   :material-message-text: **Prompting**
+
+    ---
+
+    Give a step its own instructions and see what each step is told.
+
+    [:octicons-arrow-right-24: Prompting](prompting.md)
+
+-   :material-check-decagram: **Checked flows**
+
+    ---
+
+    Make your tests decide whether the result is verified.
+
+    [:octicons-arrow-right-24: Add checks](checked-flows.md)
+
+-   :material-timer-sand: **Long-running steps**
+
+    ---
+
+    Deadlines, watchdogs and a turn loop for steps that work for hours.
+
+    [:octicons-arrow-right-24: Long steps](long-running-steps.md)
+
+-   :material-view-gallery: **Examples gallery**
+
+    ---
+
+    Runnable projects for common workflow shapes.
+
+    [:octicons-arrow-right-24: Examples](examples.md)
+
+</div>
 
 ## See also
 

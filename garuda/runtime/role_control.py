@@ -74,6 +74,15 @@ def valid_failure(failure) -> bool:
             and failure.get("liveness") in (None, "deadline", "silence"))
 
 
+def valid_native(record) -> bool:
+    """How an owned native orchestrate session ended (#1247): its ``session_end`` reason and
+    whether its output is a submission its reply tools accepted or refused."""
+    return (isinstance(record, dict) and set(record) == {"end", "reply"}
+            and (record["end"] is None
+                 or (isinstance(record["end"], str) and len(record["end"]) <= 64))
+            and record["reply"] in (None, "accepted", "refused"))
+
+
 def valid_turns(record) -> bool:
     """A worker's turn record (:meth:`garuda.flows.long_step.StepTurns.record`), bounded."""
     from garuda.flows.long_step import valid_record
@@ -242,7 +251,7 @@ class RoleControl:
             return answer if isinstance(answer, Unanswered) else bool(answer)
         if operation == "result" and self.result is None:
             if (not isinstance(value, dict)
-                    or set(value) - {"refusal", "failure", "turns"} != {"session_id", "success", "output"}
+                    or set(value) - {"refusal", "failure", "turns", "native"} != {"session_id", "success", "output"}
                     or {"refusal", "failure"} <= set(value)
                     or not isinstance(value["session_id"], str)
                     or type(value["success"]) is not bool or not isinstance(value["output"], str)
@@ -254,7 +263,9 @@ class RoleControl:
                     or ("failure" in value and (not valid_failure(value["failure"])
                                                 or value["success"] is not False))
                     # What an ACP step's turns did (repair turn, turn loop); never with a refusal.
-                    or ("turns" in value and ("refusal" in value or not valid_turns(value["turns"])))):
+                    or ("turns" in value and ("refusal" in value or not valid_turns(value["turns"])))
+                    or ("native" in value and ("refusal" in value
+                                               or not valid_native(value["native"])))):
                 raise ValueError("invalid role result")
             from garuda.core.sessions import validate_session_ref
 

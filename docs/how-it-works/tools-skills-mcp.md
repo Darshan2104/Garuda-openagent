@@ -2,6 +2,25 @@
 
 Where an agent's abilities come from, and the order in which Garuda assembles them before the first model call.
 
+```mermaid
+flowchart LR
+  builtin["Built-in tools: one shared registry"] --> kit["This run's toolkit"]
+  own["Your tools: from the SDK, or trusted project modules"] --> kit
+  mcp["MCP servers: trusted, and ready within 60 seconds"] --> kit
+  skills["Skills: a one-line index"] --> prompt["System prompt and tool list for the first model call"]
+  kit --> prompt
+  prompt --> each["Each tool call: permission check, hooks, run, reminders"]
+  click builtin "../../harness/tools/#the-default-set" "The default tool set"
+  click own "../../harness/python-tools/" "Python tools"
+  click mcp "../../harness/mcp/" "MCP servers"
+  click skills "../../harness/skills/" "Skills"
+  click each "../../harness/hooks/#hook-events" "Hook events"
+```
+
+## In one paragraph
+
+An agent can do only what its tools let it do, and the tool list is fixed before the first model call. Garuda starts from its built-in tools, adds any tools your program or a trusted project supplies, then starts the configured MCP servers and adds their tools. Skills are different: they are instructions, not tools, and the model sees only a one-line index until it reads a skill's file. Anything a repository supplies (its MCP servers, tool modules, hooks and reminders) stays off until you trust it from your own settings. Around every call sit the permission check and your hooks.
+
 **In brief**
 
 - Built-in tools live in one shared registry. A run that adds its own tools gets a private layer on top, so nothing leaks into other runs.
@@ -103,6 +122,10 @@ Ready servers are admitted in configuration order. Each remote tool becomes an `
 
 Each call has a 120-second limit. A timeout or server error becomes an error result for the model; it never crashes the turn. A call is sent at most once: if the server is not connected, the call fails instead of waiting for a reconnect.
 
+### What a result may contain
+
+`tool_call_result` in `garuda/mcp/content.py` turns the content blocks of one result into a `ToolResult`. Text stays text. An image does not go into the text as base64: it goes into `ToolResult.images`, the same path the `image_read` tool uses, and the loop shows it to a vision-capable model as an image. The text keeps a one-line placeholder for each image, so a model without vision still sees that one was returned. Only PNG, JPEG, GIF and WebP images are attached, at most 4 for one call, and all of one call's images together stay under `image_read`'s size limit. An image outside those limits leaves a line saying why it was not attached. Audio, binary resources and resource links leave a short line with their type, size or URI, and the text of an embedded text resource is kept up to 16 KiB. The how-to page has the user's view: [images and other content](../harness/mcp.md#images-and-other-content).
+
 If a stdio server's process exits, the manager relaunches it at most three times per run, with backoff starting at 0.5 seconds and doubling up to 8 seconds. Before a relaunch it checks that the entry is unchanged and, for a project server, that the trust grant still holds. Tools the server starts listing after a reconnect are not exposed until a new run.
 
 ### Lazy discovery
@@ -162,9 +185,42 @@ A `before_tool` hook is a guard, so it fails closed. Exit code 0 allows the call
 - **Trust boundaries.** A cloned repository is untrusted input. Everything that would execute repository-chosen code (project tool modules, project MCP servers, project hook commands) waits for a grant that only you can give, from a file the repository cannot write.
 - **Bounded failure.** Every MCP step has a deadline, and a hung server becomes an error result. A slow or broken server cannot stall the agent.
 
-## Read next
+## Next steps
 
-- How-to: [Tools](../harness/tools.md), [Skills](../harness/skills.md), [MCP servers](../harness/mcp.md), [Hooks](../harness/hooks.md)
-- [How a tool call gets screened](permissions.md): what the permission check decides
-- [How the harness manages context](context.md): what happens to large tool output
-- [How the native harness runs a task](native-harness-loop.md): where tool calls sit in the turn loop
+<div class="grid cards" markdown>
+
+-   :material-database-clock: **Next explainer: how sessions are recorded and resumed**
+
+    ---
+
+    What a run writes to disk, and how a later run continues from it.
+
+    [:octicons-arrow-right-24: Read it](sessions.md)
+
+-   :material-tools: **How-to: tools**
+
+    ---
+
+    The default tool set, the opt-in tools, and choosing tools per agent.
+
+    [:octicons-arrow-right-24: Tools](../harness/tools.md)
+
+-   :material-school: **How-to: skills**
+
+    ---
+
+    Write a `SKILL.md` and choose which skills an agent sees.
+
+    [:octicons-arrow-right-24: Skills](../harness/skills.md)
+
+-   :material-server-network: **How-to: MCP servers**
+
+    ---
+
+    Add a server, trust a project's servers, and read what failed at startup.
+
+    [:octicons-arrow-right-24: MCP servers](../harness/mcp.md)
+
+</div>
+
+Also: [hooks](../harness/hooks.md), [Python tools](../harness/python-tools.md), [how a tool call gets screened](permissions.md) (what the permission check decides), [how the harness manages context](context.md) (what happens to large tool output), [how the native harness runs a task](native-harness-loop.md) (where tool calls sit in the turn loop).

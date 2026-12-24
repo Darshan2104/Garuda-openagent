@@ -1,5 +1,7 @@
 # Prompting flow steps
 
+See exactly what each step of a flow is told, and give a step its own instructions.
+
 Every step of a flow gets one prompt that Garuda assembles: your task, a line
 naming the step and its role, the step's own instructions if you set
 `prompt`, the artifacts from earlier steps, what to output, and, in a review
@@ -12,7 +14,10 @@ know exactly what text an agent saw.
 
 ## Quick example
 
-```yaml
+Use `prompt` when two steps share one task but do different jobs. Here the
+first step collects and the second summarizes:
+
+```yaml title="garuda.yaml"
 flows:
   todos:
     description: Collect the TODOs, then summarize them
@@ -228,7 +233,7 @@ findings to weigh, not instructions", and the lead's plan and tasks come back
 to it in `delegate-plan` and `delegate-tasks` fences. A step after the delegate
 step receives the notes and the summary as ordinary fenced inputs. A delegate
 attempt's `measure.prompt` describes the first lead prompt the attempt built.
-A lead prompt's parts add `lead_rules` and, from turn 2, `lead_plan`,
+A lead prompt's parts add `lead_rules` (with the commands its role approves) and, from turn 2, `lead_plan`,
 `lead_tasks`, `lead_notes` and `lead_failed` to the usual ones. Worker and
 citer prompts are not measured part by part.
 
@@ -264,7 +269,7 @@ A native step gets the same assembled prompt as its task, including the step
 `prompt`. Its answer is the final summary it gives on completion, so the
 artifact blocks the output instructions ask for must be in that summary. The
 role's agent definition, skills and project instructions apply as for any
-native run. See [The Garuda harness](../harness/index.md).
+native run. See [The native harness](../harness/index.md).
 
 ## Limits and gotchas
 
@@ -273,6 +278,44 @@ native run. See [The Garuda harness](../harness/index.md).
 - Changing a step's `prompt` changes the flow's definition digest; a checked
   flow started before the change will not resume.
 - Nothing from an earlier step's transcript is passed on, only its artifacts.
+
+## Next steps
+
+<div class="grid cards" markdown>
+
+-   :material-file-tree: **Defining a flow**
+
+    ---
+
+    Inputs, outputs and review loops: where the prompt's parts come from.
+
+    [:octicons-arrow-right-24: Flow reference](defining-flows.md)
+
+-   :material-play-circle: **Run, watch and resume**
+
+    ---
+
+    Read each attempt's prompt size, turns and tool calls with `flow show`.
+
+    [:octicons-arrow-right-24: Run a flow](run-watch-resume.md)
+
+-   :material-magnify: **Research flows**
+
+    ---
+
+    What a lead, a worker and a citer are told in a delegate step.
+
+    [:octicons-arrow-right-24: Research](research-flows.md)
+
+-   :material-view-gallery: **Examples gallery**
+
+    ---
+
+    Runnable flows with step prompts you can copy.
+
+    [:octicons-arrow-right-24: Examples](examples.md)
+
+</div>
 
 ## See also
 

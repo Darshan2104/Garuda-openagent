@@ -37,8 +37,9 @@ def encode_document(document):
     return json.dumps(document, default=_json_value, allow_nan=False, separators=(",", ":"))
 
 
-def freeze_native(plan: NativeRunPlan) -> dict:
-    """Capture the resolved run and trust-filtered MCP values before activation."""
+def freeze_native(plan: NativeRunPlan, *, copy_of: str | None = None) -> dict:
+    """Capture the resolved run and trust-filtered MCP values before activation.
+    ``copy_of``: the workspace whose grants cover ``plan.workspace``, a flow's copy of it."""
     if plan.sdk_reasoning is not None or plan.sdk_collection is not None:
         raise ConfigError("owned role workers require configured model transports, not SDK objects")
     if plan.collection_policy.enabled and plan.bindings.collection is not None:
@@ -50,7 +51,8 @@ def freeze_native(plan: NativeRunPlan) -> dict:
         raise ConfigError("owned role workers do not yet support executable project tool imports")
     configs = McpClientManager.resolve_configs(
         list(plan.mcp_paths), plan.profile.mcp_servers, workspace=plan.workspace,
-        user_paths=list(plan.mcp_user_paths))
+        user_paths=list(plan.mcp_user_paths),
+        **({"copy_of": copy_of} if copy_of is not None else {}))
     snapshot = replace(plan, mcp_paths=(), mcp_configs=tuple(configs))
     return json.loads(encode_document(asdict(snapshot)))
 

@@ -1,20 +1,28 @@
 # Configuration reference
 
-Every key `garuda.yaml` accepts, with its type, default, allowed values and how
-the user and project files combine. Your own file lives next to your global
-settings, normally `~/.agent/garuda.yaml` (the folder of
-`GARUDA_GLOBAL_SETTINGS` when that is set); a project file is `garuda.yaml` at
-the project root, which is the Git checkout root (a linked worktree maps to its
-main repository's root, and a folder outside Git is its own root). A project
-file's checks and native model strings apply only after `garuda config trust`
-covers its exact bytes. `garuda init` proposes a user file (`--project`
-proposes the project's checks), `garuda config show` prints the effective
-configuration and where each value came from, and `garuda config check` checks
-every role and fallback before a run.
+Every key that `garuda.yaml` and `settings.yaml` accept, with its type, default and allowed values.
+
+Garuda reads two kinds of file. `garuda.yaml` holds roles, flows and checks:
+what runs and in which order. `settings.yaml` holds models, hooks and the
+opt-in switches for your machine.
+
+| File | Where | Holds |
+|---|---|---|
+| User `garuda.yaml` | `~/.agent/garuda.yaml` (next to your global settings; the folder of `GARUDA_GLOBAL_SETTINGS` when that is set) | Your harnesses, roles, flows, checks and limits |
+| Project `garuda.yaml` | The project root, which is the Git checkout root (a linked worktree maps to its main repository's root, and a folder outside Git is its own root) | Project roles, flows and checks; it can only narrow what your file allows |
+| Global `settings.yaml` | `~/.agent/settings.yaml` (or the path in `GARUDA_GLOBAL_SETTINGS`) | Models, routing, hooks, capacity and opt-in switches ([list](#settingsyaml-keys-at-a-glance)) |
+| Project `settings.yaml` | `.agent/settings.yaml` in the project | Project defaults; it cannot turn on anything that runs code |
+
+A project file's checks and native model strings apply only after
+`garuda config trust` covers its exact bytes. `garuda init` proposes a user
+file (`--project` proposes the project's checks), `garuda config show` prints
+the effective configuration and where each value came from, and
+`garuda config check` checks every role and fallback before a run.
 
 Keys of `~/.agent/settings.yaml` (models, routing, runtimes, `capacity`,
-`agents.project_ceiling` and the rest) are covered in the
-[Where settings live](../harness/index.md#where-settings-live). For the
+`agents.project_ceiling` and the rest) are listed under
+[settings.yaml keys at a glance](#settingsyaml-keys-at-a-glance); where each file
+lives is in [Where settings live](../harness/index.md#where-settings-live). For the
 narrative explanation of roles and flows, see
 [Roles and flows: garuda.yaml](../workflows/configuration.md)
 and [Workflows](../workflows/index.md).
@@ -25,6 +33,126 @@ the stuck-run limits `limits.repeat_failure_steer_after`,
 `limits.no_tool_stop_after`) are not `garuda.yaml` keys: they live in the
 [agent definition](../harness/agent-definitions.md) a role names with
 `roles.<name>.agent`.
+
+## garuda.yaml at a glance
+
+Ten top-level sections. Only `version` is required.
+
+```text title="garuda.yaml sections"
+garuda.yaml
+├── version        required, always 1
+├── defaults       role used when you pass no --role
+├── harnesses      per harness: allowed models, parallel runs, confinement
+├── roles          a job: harness + model + permissions (+ fallback, agent)
+├── flows          a workflow: ordered steps run by roles
+│   └── steps      role | parallel | delegate | signoff | check
+├── checks         commands that verify a run or a checked flow
+├── check_limits   time limits for checks
+├── consults       limits for one role asking another
+├── sessions       default isolation, checkpoint retention
+└── approvals      approval timeout and opt-in flow features
+```
+
+| Section | What it sets | Jump to |
+|---|---|---|
+| `version` | The schema version | [version](#version) |
+| `defaults` | The default role | [defaults](#defaults) |
+| `harnesses` | Limits and confinement per harness | [harnesses](#harnesses) |
+| `roles` | Harness, model, effort and permissions for one job | [roles](#roles) |
+| `flows` | Steps, reviews, retries, limits and branches | [flows](#flows) |
+| `checks` | Acceptance commands | [checks](#checks) |
+| `check_limits` | Check timeouts | [check_limits](#check_limits) |
+| `consults` | Consult limits | [consults](#consults) |
+| `sessions` | Session isolation and retention | [sessions](#sessions) |
+| `approvals` | Parked-approval timeout and opt-in step kinds | [approvals](#approvals) |
+
+### A complete small example
+
+A user file that touches every section: three roles on two subscriptions and
+one flow that plans, builds and reviews a small change such as "add a /health
+endpoint". Save it as `~/.agent/garuda.yaml`, then check it without running
+anything.
+
+```yaml title="garuda.yaml"
+version: 1
+
+defaults:
+  role: coder                     # used when you pass no --role
+
+harnesses:
+  claude:
+    max_parallel: 2               # at most two Claude Code runs at once
+  codex: {}
+
+roles:
+  planner:
+    harness: claude
+    model_id: sonnet
+    write_policy: no-edits
+    description: Writes the plan; never edits.
+  coder:
+    harness: codex
+    permissions: auto
+    fallback:
+      - {harness: claude, model_id: sonnet}
+  reviewer:
+    harness: claude
+    model_id: opus
+    permissions: smart
+    write_policy: no-edits
+
+flows:
+  health-endpoint:
+    description: Plan, build and review one small change.
+    limits: {deadline_min: 120, silence_min: 30}
+    steps:
+      - {id: plan, role: planner, outputs: [plan]}
+      - id: build
+        role: coder
+        inputs: [plan]
+        outputs: [patch, summary]
+        review: {by: reviewer, max_rounds: 2}
+      - id: review
+        role: reviewer
+        inputs: [plan, patch]
+        outputs: [review]
+
+checks:
+  - python -m pytest -q
+
+check_limits:
+  timeout_sec: 1800
+
+consults:
+  max_per_session: 3
+
+sessions:
+  isolation: worktree
+  keep_days: 30
+
+approvals:
+  park_timeout_sec: 900
+```
+
+```bash
+garuda config check
+garuda flow list
+```
+
+```text title="What you should see"
+[not-checked] coder: codex — settable on a proven adapter; run with --probe to check what the installed harness offers
+[not-checked] coder (fallback 1): claude sonnet — settable on a proven adapter; run with --probe to check what the installed harness offers
+[not-checked] planner: claude sonnet — read-only: refused when it runs (workspace.readonly_unenforced): it has no confinement image (harnesses.claude.confinement.image)
+[not-checked] reviewer: claude opus — read-only: refused when it runs (workspace.readonly_unenforced): it has no confinement image (harnesses.claude.confinement.image)
+```
+
+`garuda flow list` then shows `health-endpoint` with source `user` beside the
+packaged flows. `not-checked` means the file is valid and nothing was launched;
+`garuda config check --probe` starts each harness once to check the models it
+offers. The `planner` and `reviewer` roles are `write_policy: no-edits`, so on
+an external harness they need a
+[confinement image or the separated tier](../workflows/roles.md#read-only-roles-run-in-docker)
+before they run.
 
 ## Rules for the whole file
 
@@ -53,7 +181,7 @@ the stuck-run limits `limits.repeat_failure_steer_after`,
   disagrees with `capacity`, or a CLI flag that contradicts the selected role),
   `config.unsupported_version`, `config.project_widening` (a project tried to
   add or raise something only you may set) and `config.project_untrusted`.
-- **Native loop.** Keys marked *Native loop only* matter only when a role runs
+- **Native harness.** Keys marked *Native harness only* matter only when a role runs
   on Garuda's own model loop (`harness: native`), which needs a provider API
   key. Keys marked *ACP only* apply only to external harnesses.
 
@@ -137,7 +265,7 @@ the project defines may not set `fallback`, `consult` or a non-empty
 |---|---|---|---|---|
 | `roles` | mapping | none | role name to role | The roles runs and flow steps can use. |
 | `roles.<name>` | mapping | none | the keys below | One role; a project role of the same name replaces yours, narrowed as above. |
-| `roles.<name>.harness` | name | required | `native`, a built-in ACP harness id, or a `runtimes:` id or alias from `settings.yaml` | The runtime the role runs on. `native` is Garuda's own model loop (*Native loop only*: needs a provider API key or a local model alias with `api_base`). An unknown or disabled harness refuses when the role is used. |
+| `roles.<name>.harness` | name | required | `native`, a built-in ACP harness id, or a `runtimes:` id or alias from `settings.yaml` | The runtime the role runs on. `native` is Garuda's own model loop (*Native harness only*: needs a provider API key or a local model alias with `api_base`). An unknown or disabled harness refuses when the role is used. |
 | `roles.<name>.model_id` | string | the harness's own default (for `native`, your configured model) | an exact model id, used as written | On `native`, a provider model string or a `settings.yaml` model alias, which a project file may set only once trusted; a string equal to an alias's `model` uses that alias's `api_base` ([local models](../harness/models.md#use-a-local-model)). On an ACP harness it is set with `session/set_config_option` on a proven adapter version, and the agent must offer the exact id. Must be in `harnesses.<id>.allowed_models` when that is set. |
 | `roles.<name>.effort` | string | the harness's or model's default | `minimal`, `low`, `medium`, `high` | Reasoning effort. Native runs use it as `--reasoning-effort`; ACP runs set it only on a proven adapter version. |
 | `roles.<name>.permissions` | string | unset (the run's own mode; an ACP run with no role setting may do at most `smart`) | `readonly`, `smart`, `auto`, `yolo` (most to least restrictive) | The role's permission ceiling; the stricter of it and the run's own mode applies. Layers intersect. `readonly` on an ACP harness needs `confinement`. |
@@ -149,7 +277,7 @@ the project defines may not set `fallback`, `consult` or a non-empty
 | `roles.<name>.fallback` | list of mappings | none | entries with `harness` and `model_id` | Harnesses to try, in order, before the run starts, when the role's own harness is missing, logged out, out of quota or no longer offers the model. User-only: a project may only remove entries, keeping the order. An entry keeps the role's effort, permissions, write policy and agent. |
 | `roles.<name>.fallback[].harness` | name | required | a harness id, as for `harness` | The fallback entry's harness. |
 | `roles.<name>.fallback[].model_id` | string | the harness's own default | an exact model id | The fallback entry's model; must be in that harness's `allowed_models` when set. |
-| `roles.<name>.consult` | list of names | none | other role names, no duplicates | *Native loop only* in practice: the roles this role may ask one question each through the `consult` tool. External askers are not offered the tool today (`consult.transport_unsupported`), and flow steps attach no consult host. A role cannot consult itself, and every name must be a role. User-only: a project may keep a subset. |
+| `roles.<name>.consult` | list of names | none | other role names, no duplicates | *Native harness only* in practice: the roles this role may ask one question each through the `consult` tool. External askers are not offered the tool today (`consult.transport_unsupported`), and flow steps attach no consult host. A role cannot consult itself, and every name must be a role. User-only: a project may keep a subset. |
 | `roles.<name>.approvals` | mapping | none | `allow` | *ACP only.* Approval settings for unattended flow steps of this role. |
 | `roles.<name>.approvals.allow` | list of strings | required when `approvals` is set | at most 32 distinct shell-glob patterns, each at most 200 characters, starting with a literal program name, with no semicolon, ampersand, pipe, backtick, dollar sign, `>`, `<`, parenthesis, backslash or line break | Shell commands an editing flow step of this role may run without a person. `[]` allows nothing. User-only: a project may repeat a subset of your patterns or `[]`. Never used by no-edits or read-only steps, parallel groups or `garuda run`. |
 
@@ -259,6 +387,12 @@ may not be shorter than the flow's `silence_min`).
 | `flows.<name>.steps[].delegate.citer` | name | none | a role name | Optional. After the lead's summary is accepted, one citer session, launched like a lead session (every request denied), adds citations from the workers' notes to it; its summary becomes the step's `summary` output, and the lead's uncited summary stays named in the receipt. An unusable reply gets one repair session, then `flow.output_missing`, or `flow.artifact_malformed` for a stray or unclosed block and `flow.artifact_too_large` for a summary over 64,000 characters. Not stored in the step when unset, so a definition without it keeps its digest. |
 | `flows.<name>.steps[].delegate.max_workers` | integer | 4 | 1 to 16 | Tasks per round; more is an invalid task list, never cut. At most `harnesses.<id>.max_parallel` workers run at once; the rest wait. A session refused because the harness has no free capacity (held by runs outside this flow) gives its slot back and tries again every 5 seconds; a round (or a lead turn) has one wait budget of 10 minutes, or the step's `limits.deadline_min` when shorter, which starts at its first capacity refusal, and a worker still without capacity then fails with "no harness capacity became free". |
 | `flows.<name>.steps[].delegate.max_rounds` | integer | 2 | 1 to 5, and `max_workers` x `max_rounds` at most 30 | Worker rounds; the lead takes up to `max_rounds + 1` turns. |
+| `flows.<name>.steps[].orchestrate` | mapping | none | `lead`, `agents`, `max_rounds`, `max_parallel` | A lead role splits the task across named agents, calls them back and finishes with a summary (#1234). Refused at load unless [`flows.orchestrate`](#flowsorchestrate-in-settingsyaml) is on in your user-level `settings.yaml` (`config.orchestrate_disabled`). Its `outputs` are `[summary]` (the default); `inputs`, `prompt`, `limits` and [`review`](../workflows/defining-flows.md#review-or-check-an-orchestrate-step) are allowed; `write_policy`, `retries`, `long_run`, `on_result`, `max_hops` and `repeat_watch` are refused. A flow with a [check step](../workflows/defining-flows.md#review-or-check-an-orchestrate-step) may have the step on its main line: no failure route may target it and no route may lead back to it. A flow with `on_result` and no check step refuses it. Every role it names must exist; external harness roles, [native-loop roles](#native-loop-roles-in-an-orchestrate-step) and [read-only roles](#read-only-roles-in-an-orchestrate-step) can be mixed. It runs from `garuda flow run`, with or without `--check`, and from the dashboard; queued and quota-recovered runs refuse it, and so do checked and dashboard runs while `approvals.confined_copies` is on, or when the lead or an agent is read-only on an external harness (`flow.orchestrate_unsupported`). A check step is still refused in checked and dashboard runs (`flow.branching_unsupported`). The workspace must be a Git repository (`flow.delegate_workspace_unsupported`). The lead works in a throwaway copy; each task runs in its own copy with its agent's role (runtime, model, permissions, `approvals.allow`) and may change only its `paths`; accepted changes gather in an integration copy, and only the lead's final summary applies them to your workspace, refused if the workspace changed meanwhile. The summary is the step's `summary` output, printed by `garuda flow run`; if the lead's last turn gives no usable summary even after its retry, Garuda still applies the accepted work and writes the summary itself (the task table), with the warning `flow.orchestrate_lead_no_summary`. A task with `paths` that changes nothing and returns its notes is done. After a stop, [`garuda flow resume`](../workflows/recovery.md#resuming-an-orchestrate-step) keeps the finished rounds and tasks. |
+| `flows.<name>.steps[].orchestrate.lead` | name | required | a role name | The role whose sessions plan the work, hand out tasks and write the summary. The same role may also back an agent; each is its own session. |
+| `flows.<name>.steps[].orchestrate.agents` | mapping | required | 1 to 16 entries: `NAME: PROMPT` or `NAME: {role, prompt, web}` | The agents the lead may hand tasks to. With a plain prompt the name is the role; the mapping form names the `role` (default: the name), so two agents can share a role with different prompts. A prompt follows the rules of a step `prompt` (1 to 4,000 characters, no `[garuda]` line, no `fence=`). |
+| `flows.<name>.steps[].orchestrate.agents.<name>.web` | boolean | `false` | `true`, `false` | Lets this agent fetch public web pages and search, as a research delegate worker may. Refused where it would have no effect: on a native-loop role (`harness: native`; give that role's agent definition the web tools instead) and on a read-only role. |
+| `flows.<name>.steps[].orchestrate.max_rounds` | integer | 3 | 1 to 5 | Rounds of agent tasks; the lead takes up to `max_rounds + 1` turns, the last a final summary. Raising it before a [resume](../workflows/recovery.md#resuming-an-orchestrate-step) keeps the finished rounds, when the file is not part of the workspace. |
+| `flows.<name>.steps[].orchestrate.max_parallel` | integer | 3 | 1 to 6, and `2 x (max_rounds + 1) + max_parallel x max_rounds` at most 30 | Tasks per round, run at once (also limited by `harnesses.<id>.max_parallel`). The bound counts every lead turn with its one retry and every task. |
 | `flows.<name>.steps[].write_policy` | string | `edits` | `edits`, `no-edits` | The step is no-edits when either the step or its role says `no-edits`. Refused as `no-edits` on a parallel group. |
 | `flows.<name>.steps[].inputs` | list | none | artifact types or `{type, from}` mappings | What the step receives. Each input must be an output of an earlier step; a type is asked for plainly or by producer, never both, and the same producer at most once. |
 | `flows.<name>.steps[].inputs[]` | string or mapping | none | `plan`, `patch`, `review`, `findings`, `notes`, `summary`, or a mapping with `type` and `from` | A plain type takes the latest earlier artifact of that type (every member's, after a parallel group). |
@@ -269,11 +403,15 @@ may not be shorter than the flow's `silence_min`).
 | `flows.<name>.steps[].retries` | integer | 0 | 0 to 10 | Extra attempts for a plain step that failed or gave no usable output. Refused on a parallel group, a reviewed step and the terminal reviewer of a reviewed flow; checked flows refuse a flow that sets it (`flow.retries_unsupported`) unless `approvals.owned_shapes` is on. |
 | `flows.<name>.steps[].on_result` | mapping | none | `done`, `flow.step_failed`, `flow.output_missing`, `flow.artifact_malformed`, `flow.artifact_too_large`, `flow.step_cut_off` to a step id of this flow | The step to run next for that result of this step's attempt ([Branch on a step result](../workflows/defining-flows.md#branch-on-a-step-result)). Needs [`flows.branching`](#flowsbranching-in-settingsyaml) on, else the flow is refused before it starts (`flow.branching_disabled`). Refused at load: an unknown result or target, a route to the step itself or to the terminal reviewer, a loop without `max_hops`, a graph that cannot reach the end, on a reviewed step, the terminal reviewer, a parallel group or a delegate step, with `retries`, and in a flow with a parallel group or a delegate step, or with a sign-off step (`config.branching_signoff_unsupported`). Quota-recovered runs refuse it (`flow.branching_unsupported`); checked and dashboard runs refuse it too unless `approvals.owned_shapes` is on. Stored only when written, so other flows keep their digest. |
 | `flows.<name>.steps[].check` | string or mapping | none | `run`, `cwd`, `env` as in a [`checks:`](#checks) entry, plus `timeout_min` (1 to 120, default 15) | A check step: Garuda runs the command in the flow's workspace and launches no agent; its result is `check.passed` (exit 0) or `check.failed` ([Check steps](../workflows/defining-flows.md#check-steps-run-a-command-and-branch-on-pass-or-fail)). Needs [`flows.check_steps`](#flowsbranching-in-settingsyaml) and `flows.branching` on (`flow.check_steps_disabled`, `flow.branching_disabled`). The step may also set only `id`, `outputs: [findings]`, `on_result` (`check.passed`, `check.failed`) and `max_hops`. Refused at load: `mode: docker`, another step key, and a check step in a reviewed flow. In a project file, the flow needs trust and is withheld until trusted. Stored only as written. |
+| `flows.<name>.steps[].check.run` | string or list of strings | required | a shell command string, or a non-empty argv list | The command of a check step, as [`checks[].run`](#checks). A bare string for `check` is the same as `{run: STRING}`. |
+| `flows.<name>.steps[].check.cwd` | string | `.` | a relative path inside the repository, without `..` | Where the check step's command runs. |
+| `flows.<name>.steps[].check.env` | mapping | none | variable names to non-empty strings | Added to the environment of the check step's command. |
+| `flows.<name>.steps[].check.timeout_min` | integer | 15 | 1 to 120 | How long the check step's command may run, in whole minutes. |
 | `flows.<name>.steps[].max_hops` | integer | none | 1 to 10 | How many times this step's `on_result` routes may be taken in one flow; one more stops the flow with `flow.max_hops_reached` (resumable, except in a checked or dashboard flow, where it is final). Every loop must pass through a step that sets it. Refused without `on_result`. |
 | `flows.<name>.steps[].review` | mapping | none | `by`, `max_rounds`, `independent`, `gate`, `verify_reported_model` | Has the flow's last step review this step and send it back with findings. |
-| `flows.<name>.steps[].review.by` | name | required when `review` is set | the role of the flow's last step | The terminal reviewer. It must not be the step's own role (on a delegate step with `mode: edit`, its lead or worker role), and the last step must output `review`. |
-| `flows.<name>.steps[].review.max_rounds` | integer | 1 | 0 to 10 | Extra review rounds: at most `max_rounds + 1` coder and reviewer rounds. On a delegate step with `mode: edit`, each round runs the whole step again (lead, workers, combine). |
-| `flows.<name>.steps[].review.independent` | boolean | `true` | `true`, `false` | When true, the reviewer may not run as the same harness and model as the reviewed role (on a delegate step with `mode: edit`, the lead or the worker), its fallbacks or a role it may consult (`flow.review_not_independent`); `false` records the check as waived. |
+| `flows.<name>.steps[].review.by` | name | required when `review` is set | the role of the flow's last step | The terminal reviewer. It must not be the step's own role (on a delegate step with `mode: edit`, its lead or worker role; on an `orchestrate` step, the role of its lead or of any agent), and the last step must output `review`. |
+| `flows.<name>.steps[].review.max_rounds` | integer | 1 | 0 to 10 | Extra review rounds: at most `max_rounds + 1` coder and reviewer rounds. On a delegate step with `mode: edit`, each round runs the whole step again (lead, workers, combine); on an `orchestrate` step too, on top of the work already applied. |
+| `flows.<name>.steps[].review.independent` | boolean | `true` | `true`, `false` | When true, the reviewer may not run as the same harness and model as the reviewed role (on a delegate step with `mode: edit`, the lead or the worker; on an `orchestrate` step, the lead or any agent), its fallbacks or a role it may consult (`flow.review_not_independent`); `false` records the check as waived. |
 | `flows.<name>.steps[].review.gate` | string | `strict` | `strict`, `labels` | `strict` derives severity from explicit signals: an `unmet` requirement in the review's ledger, or a minor or nit finding that cites one or itself states that a check fails or a stated requirement is not met, requests changes, and the finding sent back says what blocked it. An `unverified` requirement does not block; a structured finding's `verification` is not read. `labels` trusts the reviewer's labels (only blocker or major). |
 | `flows.<name>.steps[].review.verify_reported_model` | boolean | `false` | `true`, `false` | When true, a review whose reviewer's harness reported the same model as an attempt of the reviewed step on the same runtime is not independent (`flow.review_not_independent`). An unknown report never blocks. When false, the reported models, matches and `model_mismatch` facts are still recorded and shown by `flow show`, but do not change the decision. See [reported models](../workflows/defining-flows.md#reported-models). |
 | `flows.<name>.steps[].limits` | mapping | the flow's `limits` | at least one of `deadline_min`, `silence_min`, `tool_silence_min` | This step's liveness limits, overriding the flow's key by key. |
@@ -423,7 +561,7 @@ See [Check time limits](../workflows/checked-flows.md#check-time-limits).
 Limits for consults (one role asking another a question mid-task). At every
 layer the smaller value wins: a project value can only lower yours (or the
 default below when you set none), and a higher one is ignored rather than
-refused. The whole section is *Native loop
+refused. The whole section is *Native harness
 only* in practice, since only native askers are offered the `consult` tool
 today.
 
@@ -435,8 +573,8 @@ today.
 | `consults.max_question_chars` | integer | 4000 | 1 to 100000 | Longest question accepted. |
 | `consults.max_brief_tokens` | integer | 2048 | 1 to 32768 | Longest brief sent with the question, counted as 4 characters per token. |
 | `consults.max_answer_chars` | integer | 8000 | 1 to 100000 | Longest answer returned; a longer one is cut to this length. |
-| `consults.max_turns` | integer | 4 | 1 to 50 | *Native loop only.* Turns a native consulted role may take. |
-| `consults.max_output_tokens` | integer | 2048 | 1 to 32768 | *Native loop only.* Output tokens per model call of a native consulted role. |
+| `consults.max_turns` | integer | 4 | 1 to 50 | *Native harness only.* Turns a native consulted role may take. |
+| `consults.max_output_tokens` | integer | 2048 | 1 to 32768 | *Native harness only.* Output tokens per model call of a native consulted role. |
 
 ```yaml
 version: 1
@@ -477,7 +615,7 @@ sessions:
 | `approvals.parallel_edits` | boolean | `false` | `true`, `false` | Allow [parallel editing](../workflows/defining-flows.md#parallel-editing), a delegate step with `mode: edit`. While it is off, such a flow is refused at load (`config.parallel_edits_disabled`) and at run (`flow.parallel_edits_disabled`). A project file may turn it off, never on (`config.project_widening`). |
 | `approvals.owned_delegate` | boolean | `false` | `true`, `false` | Let a [checked flow](../workflows/checked-flows.md#delegate-steps-in-a-checked-flow) (`garuda flow run` with `--check`, Linux only) run a delegate step (`mode: research`, or `mode: edit` with `approvals.parallel_edits`), and a [dashboard start](../guides/web-dashboard.md#flows) run one too, with or without checks, each session in its own supervised worker. While it is off, such a flow is refused before anything starts (`flow.delegate_verification_unavailable`). A project file may turn it off, never on (`config.project_widening`). |
 | `approvals.owned_shapes` | boolean | `false` | `true`, `false` | Let a [checked flow](../workflows/checked-flows.md#retries-parallel-groups-and-branching) (`garuda flow run` with `--check`, Linux only) and a checked [dashboard start](../guides/web-dashboard.md#flows) run step `retries`: each attempt runs in its own supervised worker with its own closure proof and evidence, and the checks run once on the final workspace. It also lets a checked flow and a dashboard start (with or without checks) run a [parallel group](../workflows/checked-flows.md#parallel-groups): each member in its own supervised read-only worker in the workspace, every closure proved before the group's evidence. And it lets them run a flow whose steps use [`on_result`](../workflows/checked-flows.md#branching) (with `flows.branching` on): every visit in its own supervised worker, the same hop limits, the checks once on the final workspace; a flow with a check step stays refused (`flow.branching_unsupported`). A resume keeps the value the flow started with. While it is off, such a flow is refused: retries before anything starts (`flow.retries_unsupported`), a parallel group when the flow reaches it (`flow.parallel_verification_unavailable`) or at the dashboard preview (`starter.parallel_ownership_unavailable`), `on_result` before anything starts or at the preview (`flow.branching_unsupported`). A project file may turn it off, never on (`config.project_widening`). |
-| `approvals.confined_copies` | boolean | `false` | `true`, `false` | Lock each session of a delegate step with `mode: edit` that runs owned (`approvals.owned_delegate`: a checked flow or a dashboard start) to [its own copy](../workflows/checked-flows.md#lock-each-copy-to-its-session): its harness runs in its own user, mount and PID namespaces with a Landlock rule set on top, and can write only its copy, its own temporary directory, its own private harness state (the session, cache and database entries of `~/.claude` and `~/.codex`, and `~/.cache/claude-cli-nodejs`, are covered by private ones; the login, settings, hooks and plugins stay the real ones, read-only) and `/dev/null`; other copies, Garuda's records and local service sockets are hidden. Linux only (5.13 or later, Landlock, unprivileged user namespaces, x86_64 or aarch64); anywhere else, or when a harness's state directory and Garuda's sessions or the workspace overlap, the flow is refused before anything starts (`flow.copy_confinement_unavailable`). A dashboard start binds it into its authority. A project file may turn it off (`confined_copies: false`), never on (`config.project_widening`). A flow run from a terminal without `--check` is unchanged. |
+| `approvals.confined_copies` | boolean | `false` | `true`, `false` | Lock each session of a delegate step with `mode: edit` that runs owned (`approvals.owned_delegate`: a checked flow or a dashboard start) to [its own copy](../workflows/checked-flows.md#lock-each-copy-to-its-session): its harness runs in its own user, mount and PID namespaces with a Landlock rule set on top, and can write only its copy, its own temporary directory, its own private harness state (the session, cache and database entries of `~/.claude` and `~/.codex`, and `~/.cache/claude-cli-nodejs`, are covered by private ones; the login, settings, hooks and plugins stay the real ones, read-only; Claude Code refreshes a login near expiry outside the lock before each session) and `/dev/null`; other copies, Garuda's records and local service sockets are hidden. Linux only (5.13 or later, Landlock, unprivileged user namespaces, x86_64 or aarch64); anywhere else, or when a harness's state directory and Garuda's sessions or the workspace overlap, the flow is refused before anything starts (`flow.copy_confinement_unavailable`). A dashboard start binds it into its authority. A project file may turn it off (`confined_copies: false`), never on (`config.project_widening`). A flow run from a terminal without `--check` is unchanged. |
 
 ```yaml
 version: 1
@@ -521,6 +659,67 @@ project) each one is refused with `config.conflict` and a pointer to
 `settings.yaml`; `--write` writes it and keeps a backup of an existing file. It
 never removes anything from `settings.yaml`, and running it twice changes
 nothing.
+
+## settings.yaml keys at a glance
+
+Every top-level key the global `settings.yaml` reads, and the page that
+explains it. `garuda doctor` validates the file and reports a bad value as
+`settings.invalid` with the key.
+
+| Key | What it sets | Explained in |
+|---|---|---|
+| `models` | Named model aliases, including local models with an `api_base` | [Use a local model](../harness/models.md#use-a-local-model) |
+| `model_bindings`, `model_bindings_default` | Named bindings, each with a `reasoning` alias and an optional `collection` alias, and the binding used when nothing else picks one (default `default`) | [Name your models in settings](../harness/models.md#name-your-models-in-settings) |
+| `model_binding` | In a project's `.agent/settings.yaml`: picks one of your bindings. A project cannot define models, bindings or an `api_base` | [How the model is chosen](../harness/models.md#how-the-model-is-chosen) |
+| `collection` | The cheaper collection model for read-only investigation jobs | [A cheaper model for investigation](../harness/subagents.md#a-cheaper-model-for-investigation) |
+| `routing` | Rules that choose the starting runtime when you name none | [Choose the starting runtime](../features/routing-and-handoff.md#choose-the-starting-runtime) |
+| `runtimes` | Manifests for your own ACP harnesses | [Custom ACP servers](../guides/external-harnesses.md#custom-acp-servers) |
+| `disabled_runtimes`, `runtime_refs` | Harness ids turned off, and project aliases for runtime ids | [External harnesses](../guides/external-harnesses.md) |
+| `capacity` | A map of runtime id to a positive integer: how many runs of that runtime may be active at once | [Runtime capacity](../features/usage-and-limits.md#runtime-capacity) |
+| `agents.project_ceiling` | The loosest permission a project agent or project role may have: `readonly`, `smart` (default), `auto` or `yolo` | [Project agents and the ceiling](../harness/permissions.md#project-agents-and-the-ceiling) |
+| `hooks`, `reminders` | Shell hooks around tool calls and sessions, and conditional reminders | [Hooks](../harness/hooks.md) |
+| `trust_project_hooks` | `true` or `false` (default `false`): run hooks and reminders a project's own `settings.yaml` declares. Global file only | [Project hooks](../harness/hooks.md#project-hooks) |
+| `load_project_tools` | `true` or `false` (default `false`): import `.agent/tools/*.py`, which runs repository code. Global file only; `--load-project-tools` overrides it for one run | [Opting in](../harness/python-tools.md#opting-in) |
+| `language_servers` | Language servers for the `lsp` tool and post-edit diagnostics | [Language servers](../harness/language-servers.md#configuration) |
+| `mcp_merge` | `true` (default) merges the project MCP config with your global one; `false` uses the first file found. Read from the project's `settings.yaml`; the `GARUDA_MCP_MERGE` environment variable wins | [MCP servers](../harness/mcp.md) |
+| `observability.trace_detail` | `metadata` (default) or `commands`: how much of an external harness's run the saved trail keeps. Your settings only; an unknown value keeps `metadata` | [Study traces](../features/usage-and-limits.md#study-traces) |
+| `browser` | Turns on the `browser` tool | [browser](#browser-in-settingsyaml) |
+| `notify` | Tells you when a flow stops or waits | [notify](#notify-in-settingsyaml) |
+| `publish`, `follow` | `garuda flow publish` and `garuda flow follow` | [publish and follow](#publish-and-follow-in-settingsyaml) |
+| `flows.branching`, `flows.check_steps` | Result routing and check steps in flows | [flows.branching](#flowsbranching-in-settingsyaml) |
+| `flows.keep_awake` | Keep the machine awake while a flow runs | [flows.keep_awake](#flowskeep_awake-in-settingsyaml) |
+| `flows.protections` | One switch for several flow protections | [flows.protections](#flowsprotections-in-settingsyaml) |
+| `flows.orchestrate` | Orchestrate steps in flows | [flows.orchestrate](#flowsorchestrate-in-settingsyaml) |
+| `harnesses.managed_versions` | Side-by-side harness versions | [harnesses.managed_versions](#harnessesmanaged_versions-in-settingsyaml) |
+| `runtime.tree_cleanup` | Stop a step's leftover processes | [runtime.tree_cleanup](#runtimetree_cleanup-in-settingsyaml) |
+
+A small global file that allows two Claude Code runs at once, turns on two flow
+switches and keeps each tool call's command in saved trails:
+
+```yaml title="~/.agent/settings.yaml"
+capacity:
+  claude: 2
+flows:
+  protections: true
+  keep_awake: true
+observability:
+  trace_detail: commands
+```
+
+## Environment variables
+
+| Variable | Purpose |
+|---|---|
+| `GARUDA_GLOBAL_SETTINGS` | Read the global settings from this path instead of `~/.agent/settings.yaml`. Your user `garuda.yaml` is read from the same folder |
+| `GARUDA_SESSIONS_DIR` | Keep the session store here instead of `~/.agent/sessions` |
+| `GARUDA_REASONING_MODEL`, `GARUDA_MODEL` | The native reasoning model; `GARUDA_REASONING_MODEL` beats the older `GARUDA_MODEL`, and `--model` beats both |
+| `GARUDA_COLLECTION_MODEL` | The native collection model, used only when collection is enabled |
+| `GARUDA_MODEL_MAX_CONCURRENCY` | Cap on concurrent model calls per provider |
+| `GARUDA_TOKEN_PRICES` | Price overrides for cost figures in reports ([details](../harness/models.md#environment-variables)) |
+| `GARUDA_MCP_MERGE` | `1`, `true`, `yes` or `on` merges project and global MCP configs; `0`, `false`, `no` or `off` uses the first file found. Beats `mcp_merge` |
+| `GARUDA_SERVE_TOKEN` | Bearer token for `garuda serve` when `--token` is not passed |
+| `GARUDA_RECOVERY_ROOT` | The private store of [`garuda recovery`](cli.md#quota-recovery); export it before enabling recovery and before starting flows |
+| `GARUDA_NOTIFY_EVENT`, `GARUDA_NOTIFY_FLOW` | Set by Garuda in the environment of a [`notify.command`](#notify-in-settingsyaml); not read by Garuda |
 
 ## browser (in settings.yaml)
 
@@ -638,8 +837,9 @@ flows:
 | `flows.branching` | `true` lets a flow step route on its result with `on_result` and `max_hops` ([Branch on a step result](../workflows/defining-flows.md#branch-on-a-step-result)). Default `false`: a flow that uses `on_result` or has a check step is refused before it starts with `flow.branching_disabled`. |
 | `flows.check_steps` | `true` lets a flow have a `check` step, a command Garuda runs whose exit status the flow routes on ([Check steps](../workflows/defining-flows.md#check-steps-run-a-command-and-branch-on-pass-or-fail)); it also needs `branching: true`. Default `false`: a flow with a check step is refused before it starts with `flow.check_steps_disabled`. |
 
-- `branching`, `check_steps`, [`keep_awake`](#flowskeep_awake-in-settingsyaml) and
-  [`protections`](#flowsprotections-in-settingsyaml) are the keys read under `flows`; they can be set together. Any other key, or a
+- `branching`, `check_steps`, [`keep_awake`](#flowskeep_awake-in-settingsyaml),
+  [`protections`](#flowsprotections-in-settingsyaml) and
+  [`orchestrate`](#flowsorchestrate-in-settingsyaml) are the keys read under `flows`; they can be set together. Any other key, or a
   value that is not `true` or `false`, is reported by `garuda doctor` as
   `settings.invalid`; a flow treats it as off (with a warning).
 - `garuda.yaml` still parses and checks `on_result` and `check` steps with the
@@ -705,6 +905,104 @@ step that outputs a `patch` gets Garuda's own `change` measure on its receipt an
 `patch_change` in its review packet
 ([Garuda's diff of a patch](../workflows/prompting.md#garudas-diff-of-a-patch)).
 
+## Native-loop roles in an orchestrate step
+
+The lead and the agents of an [`orchestrate` step](#flows) may run on Garuda's own
+loop (`harness: native`), alone or beside external harness roles. What differs:
+
+- **Deadline.** A native session always has one: the step's `limits.deadline_min`,
+  or 60 minutes when the step sets none. It is checked between turns, and a session
+  still running 2 minutes after it is cancelled. The silence limits do not apply.
+- **Parallel sessions.** At most `harnesses.native.max_parallel` native agents run at once.
+- **The lead's reply.** A native lead gets two tools, `submit_tasks` and
+  `submit_summary` (only `submit_summary` on its last turn). A refused submission is
+  explained in the same session; an unusable reply still gets the one fresh retry.
+  On the last turn a plain reply is taken as the summary.
+- **Notes.** When an agent finishes without a `notes` block, Garuda builds its notes
+  from its `task_complete` summary and the files it measured as changed. An empty
+  summary, a failed session or a malformed block fails the task.
+- **MCP servers.** A project server runs in the session's copy, under the trust you
+  gave it in the workspace, and only while the copy holds exactly what you trusted
+  ([Servers in an orchestrate step](../harness/mcp.md#servers-in-an-orchestrate-step)).
+- **Checked and dashboard runs.** With `--check`, `checks:` or a dashboard start, each
+  native session runs in its own worker process, which Garuda proves is gone before it
+  uses the session's reply or files. The role's configuration is frozen when its session
+  starts. A native task that changes one of the files it came from (for example
+  `AGENTS.md`, `.agent/settings.yaml` or `.agent/mcp.json`) fails there: change those
+  yourself or in a plain `garuda flow run`. Project tools (`load_project_tools: true`) and
+  nested collection profiles are not available there; such a session is refused
+  (`flow.orchestrate_session_refused`).
+
+!!! warning "A copy is not a sandbox"
+    A native agent's `bash`, `grep`, `glob` and `ls` are not confined to its copy:
+    with an absolute path they reach whatever your user account can. If a stray write
+    changes your real workspace while the step runs, Garuda refuses the final apply,
+    so none of the step's changes are applied; it does not undo the stray write.
+
+## Read-only roles in an orchestrate step
+
+A role with `permissions: readonly` or `write_policy: no-edits` can lead an
+[`orchestrate` step](#flows) and can take tasks that change no file (`paths: []`),
+beside roles that edit. How it is kept from writing depends on where it runs:
+
+| Role runs on | What it needs | What stops a write |
+|---|---|---|
+| Any external harness, with `harnesses.<id>.confinement.image` | Docker and an image with the harness logged in | Docker mounts the session's copy read-only |
+| Claude Code or Codex, with `harnesses.<id>.readonly_without_docker: copy` and no image | Nothing more | [Separation](../workflows/roles.md#read-only-steps-without-docker-the-separated-tier), not confinement: a throwaway copy, the harness's read-only mode, every request denied |
+| Garuda's own loop (`harness: native`) | Nothing | Garuda's permission rules deny the write tools and every `bash` command that is not a plain read |
+
+An external harness with neither setting is refused before any session starts
+(`workspace.readonly_unenforced`). Cursor, Goose, omp, OpenCode and pi can only
+use an image.
+
+- **A read-only lead cannot run tests.** Its copy is read-only in Docker, a separated
+  Claude Code session has no shell, and a native one may run only commands that read.
+  Give the tests to an agent that is not read-only, or use a lead that is not.
+- **Tasks.** The lead is told which agents are read-only. A task that gives one any
+  `paths` makes the lead's reply invalid; it gets its one retry with the reason.
+- **Web access.** `web: true` on a read-only agent is refused.
+- **Checked and dashboard runs.** A read-only native role runs there, and so does one on
+  an external harness with a confinement image. Garuda reads such a session's reply only
+  after Docker confirms that both containers it used are gone; if it cannot confirm that,
+  the flow is quarantined and none of the step's work is applied. Without an image the step
+  is refused before anything runs (`flow.orchestrate_unsupported`), and
+  `readonly_without_docker: copy` does not help: set an image, use `harness: native`, or
+  give the role permissions that may edit its own copy (a task that changes nothing still
+  has `paths: []`). When Docker does not answer or the image is not on this host, an
+  agent's task fails, and a lead's session stops the step with
+  `workspace.readonly_unenforced`: fix it, then resume.
+- **Resuming.** A [resume](../workflows/recovery.md#resuming-an-orchestrate-step) keeps
+  finished work only while every role stays as it was: making a role read-only or
+  editing, or moving it between Docker and the separated tier, runs the step's tasks again.
+- **Checks afterwards.** A read-only agent that changed its copy fails its task. Your
+  workspace is compared with its state before the step even when there is nothing to
+  apply: any change stops the step with `flow.no_edits_changed` and nothing is applied.
+
+!!! warning "Only Docker is a sandbox"
+    The separated tier and native roles run on the host. A native role's rules cover
+    Garuda's built-in tools, and an `allow` in its `tool_rules` does not lift them, but
+    MCP tools and a project's own tools are not covered and can still write. The checks
+    above find such a write in the session's copy or in your workspace, and undo nothing
+    in your workspace. A write anywhere else is not detected.
+
+## flows.orchestrate (in settings.yaml)
+
+Lets a flow have an [`orchestrate` step](#flows), where a lead role splits the task
+across named agents (#1234). It is off by default and is read only from the
+global settings file (`~/.agent/settings.yaml`, or `GARUDA_GLOBAL_SETTINGS`); a
+`flows` key in a project's `settings.yaml` is not read, so a project cannot turn
+it on.
+
+```yaml
+# ~/.agent/settings.yaml
+flows:
+  orchestrate: true
+```
+
+| Key | Meaning |
+|---|---|
+| `flows.orchestrate` | `true` or `false` (default `false`). While it is off, a `garuda.yaml` with an `orchestrate` step is refused when it loads (`config.orchestrate_disabled`) and a flow with one is refused before it starts (`flow.orchestrate_disabled`). An invalid value is reported by `garuda doctor` as `settings.invalid`; Garuda treats it as off. |
+
 ## harnesses.managed_versions (in settings.yaml)
 
 Lets Garuda install harness versions side by side and keep the version each
@@ -757,3 +1055,40 @@ runtime:
 - How it works and what it does not cover:
   [Stop a step's leftover processes](../workflows/run-watch-resume.md#stop-a-steps-leftover-processes).
 
+## Next steps
+
+<div class="grid cards" markdown>
+
+-   :material-account-cog: **Roles**
+
+    ---
+
+    Pick a harness, model and permissions for each job.
+
+    [:octicons-arrow-right-24: Define roles](../workflows/roles.md)
+
+-   :material-sitemap: **Define a flow**
+
+    ---
+
+    Steps, artifacts, reviews, retries and branches, with examples.
+
+    [:octicons-arrow-right-24: Write a flow](../workflows/defining-flows.md)
+
+-   :material-console: **CLI reference**
+
+    ---
+
+    `garuda init`, `config show`, `config check` and every other command.
+
+    [:octicons-arrow-right-24: Look up a command](cli.md#configuration-and-setup)
+
+-   :material-lifebuoy: **Troubleshooting**
+
+    ---
+
+    What `config.invalid` and the other codes mean.
+
+    [:octicons-arrow-right-24: Find a code](troubleshooting.md#setup-and-configuration)
+
+</div>
