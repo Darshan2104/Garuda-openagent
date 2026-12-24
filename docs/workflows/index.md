@@ -200,6 +200,16 @@ counts as verified.
 
     [:octicons-arrow-right-24: Configuration](configuration.md)
 
+-   :material-account-network: **Dynamic workflows (orchestrate)**
+
+    ---
+
+    List your agents on any harness and model, give the task, and a lead
+    agent decides who does what. Off unless you turn it on.
+
+    [:octicons-arrow-right-24: Orchestrate](orchestrate.md) ·
+    [Tutorial](../use-cases/dynamic-workflow.md)
+
 </div>
 
 ### Run
@@ -262,15 +272,6 @@ counts as verified.
     subagents, then cite the sources.
 
     [:octicons-arrow-right-24: Research](research-flows.md)
-
--   :material-account-network: **Dynamic workflows (orchestrate)**
-
-    ---
-
-    List your agents on any harness and model, give the task, and a lead
-    agent decides who does what. Off unless you turn it on.
-
-    [:octicons-arrow-right-24: Orchestrate](orchestrate.md)
 
 </div>
 

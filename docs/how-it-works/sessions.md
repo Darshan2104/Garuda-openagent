@@ -148,7 +148,7 @@ The worker checks its launch record, records its own process identity, and waits
 
 `garuda sessions cancel <session>` removes a queued session from the queue. For a running one it sends SIGTERM to the worker's process group, but only after checking that the recorded process identity matches the live process, so a reused pid is never signalled.
 
-A background run has no terminal to ask you for approval. Its permission questions are *parked*: `garuda approvals list <session>` shows them and `garuda approvals answer` replies. An unanswered request is denied after `approvals.park_timeout_sec`, which defaults to 300 seconds. [How a tool call gets screened](permissions.md) covers this in detail.
+A background run has no terminal to ask you for approval, so `garuda run --bg` denies a permission question at once, as every `garuda run` does. Only a run queued from the dashboard (**Queue in background**) *parks* its questions: `garuda approvals list <session>` shows them and `garuda approvals answer` replies. An unanswered request is denied after `approvals.park_timeout_sec`, which defaults to 300 seconds. [How a tool call gets screened](permissions.md) covers this in detail.
 
 ## Leases: one editor per workspace
 

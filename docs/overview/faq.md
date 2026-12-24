@@ -145,6 +145,9 @@ Check it with `garuda config check --probe`, then run it with
 [packaged flows](../workflows/starters.md#packaged-flows) you can run as they
 are.
 
+Rather not write the steps? In a **dynamic workflow** you list the agents and a
+lead agent decides who does what: [Build a dynamic workflow](../use-cases/dynamic-workflow.md).
+
 ### What is the difference between a role, an agent definition and a profile?
 
 - A **role** is a named harness + exact model (+ effort, permissions,

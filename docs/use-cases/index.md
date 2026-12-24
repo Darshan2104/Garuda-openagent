@@ -1,6 +1,6 @@
 # Tutorials
 
-Short, copy-paste recipes for running Garuda, from two worked examples you can follow end to end to seven levels ordered from easy to hard.
+Short, copy-paste recipes for running Garuda, from three worked examples you can follow end to end to seven levels ordered from easy to hard.
 
 Each recipe says when to use it, gives the command, explains what happens and
 lists what to watch for. New to Garuda? Do the
@@ -11,7 +11,7 @@ lists what to watch for. New to Garuda? Do the
 
 ### Worked examples
 
-Follow one of these from start to finish. Both run on the Claude Code and
+Follow one of these from start to finish. They run on the Claude Code and
 Codex subscriptions you already have, with no provider API key.
 
 <div class="grid cards" markdown>
@@ -37,6 +37,17 @@ Codex subscriptions you already have, with no provider API key.
     plans or builds, the other reviews and can send the work back.
 
     [:octicons-arrow-right-24: Follow the worked example](codex-and-claude.md)
+
+-   :material-account-network: **Build a dynamic workflow**
+
+    ---
+
+    <span class="gd-pill gd-pill--brand">No API key</span> <span class="gd-pill">About 15 minutes</span>
+
+    Write a small team, let a lead agent split a task between a coder, a tester
+    and a writer, then add a reviewer.
+
+    [:octicons-arrow-right-24: Build the team](dynamic-workflow.md)
 
 </div>
 
@@ -140,6 +151,7 @@ The most common tasks, with the command each recipe is built around.
 | Try a packaged workflow on an example project | [Ready-to-use workflows](workflows.md) | `garuda starter list` |
 | Have one vendor build and the other review | [Codex and Claude together](codex-and-claude.md#4-custom-flows-codex-and-claude-working-together) | `garuda flow run scout-fix-review -t "…"` |
 | Write my own flow | [Level 5](teams.md#write-your-own-flow) | `garuda config show --flow plan-build-review` |
+| Let a lead agent split a task between several agents | [Build a dynamic workflow](dynamic-workflow.md) | `garuda flow run orchestrate -t "…"` |
 | Run Garuda in CI | [Level 6](automate.md#use-garuda-in-scripts-and-ci) | `garuda run --json -t "…"` |
 | Watch runs, flows and approvals in a browser | [Level 4](parallel.md#watch-it-all-in-the-dashboard) | `garuda web` |
 
@@ -296,6 +308,7 @@ Feature pages: [Roles](../workflows/roles.md), [Defining flows](../workflows/def
 | [Plan, build and review in one go](teams.md#run-a-plan-build-review-flow) | `garuda flow run plan-build-review -t "…"` |
 | [Verify a whole flow](teams.md#run-a-plan-build-review-flow) | `garuda flow run plan-build-review -t "…" --check "python -m pytest -q"` |
 | [Write my own flow](teams.md#write-your-own-flow) | `garuda config show --flow <name>` |
+| [Let a lead split the work between agents](dynamic-workflow.md) | `orchestrate:` on a flow step |
 | [Let one step work for hours](teams.md#let-one-step-work-for-hours) | `long_run:` on a flow step |
 | [Undo a flow step's edits](codex-and-claude.md#7-inspect-and-recover) | `garuda flow rollback <flow> --to N` |
 | [Let one role ask another](teams.md#let-one-role-ask-another) | `consult: [planner]` on a role |

@@ -61,9 +61,9 @@
 }
 
 .gb-options button[aria-pressed="true"] {
-  border-color: var(--md-primary-fg-color);
-  background: var(--md-primary-fg-color);
-  color: var(--md-primary-bg-color);
+  border-color: var(--gd-brand);
+  background: var(--gd-brand);
+  color: var(--gd-on-brand);
 }
 
 .gb-options button:disabled {

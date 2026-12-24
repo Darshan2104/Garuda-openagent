@@ -1,3 +1,8 @@
+---
+search:
+  boost: 0.1
+---
+
 # Garuda — Module Map
 
 What each package owns and the file to open first. Read

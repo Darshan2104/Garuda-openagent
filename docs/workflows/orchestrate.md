@@ -7,6 +7,9 @@ Define a team of agents, give them a task, and let a lead agent decide who does 
 in your user `settings.yaml` · a run costs several times a single agent
 ([Cost](#cost))</p>
 
+New to this? [Build a dynamic workflow](../use-cases/dynamic-workflow.md) is a
+15-minute tutorial that ends with a working team.
+
 ## What it is
 
 A normal flow is a fixed list of steps that you write. In an **orchestrate
@@ -441,6 +444,22 @@ Each code is explained in full in
 ## Next steps
 
 <div class="grid cards" markdown>
+
+-   :material-school: **Build a dynamic workflow**
+
+    ---
+
+    The tutorial: a small team, a practice project, and a reviewer.
+
+    [:octicons-arrow-right-24: Start](../use-cases/dynamic-workflow.md)
+
+-   :material-view-gallery: **Teams to copy**
+
+    ---
+
+    Three teams for real work, each with what it costs.
+
+    [:octicons-arrow-right-24: Recipes](examples.md#dynamic-teams)
 
 -   :material-account-group: **Roles**
 

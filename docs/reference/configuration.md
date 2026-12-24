@@ -45,7 +45,7 @@ garuda.yaml
 ├── harnesses      per harness: allowed models, parallel runs, confinement
 ├── roles          a job: harness + model + permissions (+ fallback, agent)
 ├── flows          a workflow: ordered steps run by roles
-│   └── steps      role | parallel | delegate | signoff | check
+│   └── steps      role | parallel | delegate | signoff | check | orchestrate
 ├── checks         commands that verify a run or a checked flow
 ├── check_limits   time limits for checks
 ├── consults       limits for one role asking another
@@ -68,7 +68,7 @@ garuda.yaml
 
 ### A complete small example
 
-A user file that touches every section: three roles on two subscriptions and
+A user file that touches every section but `checks`: three roles on two subscriptions and
 one flow that plans, builds and reviews a small change such as "add a /health
 endpoint". Save it as `~/.agent/garuda.yaml`, then check it without running
 anything.
@@ -88,10 +88,12 @@ roles:
   planner:
     harness: claude
     model_id: sonnet
-    write_policy: no-edits
+    permissions: smart
+    harness_mode: default         # asks before every edit, so it cannot edit in a flow
     description: Writes the plan; never edits.
   coder:
     harness: codex
+    model_id: gpt-6.2-sol
     permissions: auto
     fallback:
       - {harness: claude, model_id: sonnet}
@@ -99,7 +101,7 @@ roles:
     harness: claude
     model_id: opus
     permissions: smart
-    write_policy: no-edits
+    harness_mode: default
 
 flows:
   health-endpoint:
@@ -116,9 +118,6 @@ flows:
         role: reviewer
         inputs: [plan, patch]
         outputs: [review]
-
-checks:
-  - python -m pytest -q
 
 check_limits:
   timeout_sec: 1800
@@ -140,19 +139,26 @@ garuda flow list
 ```
 
 ```text title="What you should see"
-[not-checked] coder: codex — settable on a proven adapter; run with --probe to check what the installed harness offers
+[not-checked] coder: codex gpt-6.2-sol — settable on a proven adapter; run with --probe to check what the installed harness offers
 [not-checked] coder (fallback 1): claude sonnet — settable on a proven adapter; run with --probe to check what the installed harness offers
-[not-checked] planner: claude sonnet — read-only: refused when it runs (workspace.readonly_unenforced): it has no confinement image (harnesses.claude.confinement.image)
-[not-checked] reviewer: claude opus — read-only: refused when it runs (workspace.readonly_unenforced): it has no confinement image (harnesses.claude.confinement.image)
+[not-checked] planner: claude sonnet — settable on a proven adapter; run with --probe to check what the installed harness offers
+[not-checked] reviewer: claude opus — settable on a proven adapter; run with --probe to check what the installed harness offers
 ```
 
 `garuda flow list` then shows `health-endpoint` with source `user` beside the
 packaged flows. `not-checked` means the file is valid and nothing was launched;
 `garuda config check --probe` starts each harness once to check the models it
-offers. The `planner` and `reviewer` roles are `write_policy: no-edits`, so on
-an external harness they need a
-[confinement image or the separated tier](../workflows/roles.md#read-only-roles-run-in-docker)
-before they run.
+offers.
+
+The check also prints an `[advice]` line for the `review` step, which says it
+may edit. That is expected here: the `planner` and `reviewer` roles stay
+read-only because Claude Code asks before every edit and a flow denies what
+nobody allowed. For a read-only role that Garuda enforces, see
+[read-only roles](../workflows/roles.md#read-only-roles-run-in-docker).
+
+On Linux you can also add your own checks, for example
+`checks: ["python -m pytest -q"]`. A flow with configured checks does not start
+on macOS (`flow.verification_unavailable`).
 
 ## Rules for the whole file
 
@@ -295,7 +301,7 @@ roles:
     description: Writes the plan; never edits.
   coder:
     harness: codex
-    model_id: gpt-5-codex
+    model_id: gpt-6.2-sol
     effort: high
     permissions: auto
     harness_mode: agent
@@ -318,7 +324,7 @@ version: 1
 roles:
   coder:
     harness: codex
-    model_id: gpt-5-codex
+    model_id: gpt-6.2-sol
     permissions: smart          # stricter than your auto, so smart applies
     fallback: []                # removes your fallback entries
     approvals: {allow: ["npm test"]}
@@ -371,8 +377,8 @@ may not be shorter than the flow's `silence_min`).
 | `flows.<name>.long_run.max_turns` | integer | 200 | 1 to 1000 | The most turns the step sends; it pauses with `flow.step_max_turns`. |
 | `flows.<name>.long_run.no_progress_turns` | integer | 3 | 1 to 50 | Turns without a measurable change before the step pauses (`flow.step_no_progress`). |
 | `flows.<name>.steps` | list of mappings | required | 1 to 32 steps | The steps, run in order. A step cannot be a flow (a `flow` key is refused). |
-| `flows.<name>.steps[].id` | name | `<role>-<N>` for a role step, `group-<N>` for a parallel group, `delegate-<N>` for a delegate step, `signoff-<N>` for a sign-off step (N is the step's 1-based position; a role name too long for a 48-character id is cut to fit) | unique within the flow | The step's id, used by `inputs[].from`, receipts and resume. |
-| `flows.<name>.steps[].role` | name | none | a role name | The role that runs the step. Exactly one of `role`, `parallel`, `delegate` and `signoff` is required. |
+| `flows.<name>.steps[].id` | name | `<role>-<N>` for a role step, `group-<N>` for a parallel group, `delegate-<N>` for a delegate step, `signoff-<N>` for a sign-off step, `check-<N>` for a check step, `orchestrate-<N>` for an orchestrate step (N is the step's 1-based position; a role name too long for a 48-character id is cut to fit) | unique within the flow | The step's id, used by `inputs[].from`, receipts and resume. |
+| `flows.<name>.steps[].role` | name | none | a role name | The role that runs the step. Exactly one of `role`, `parallel`, `delegate`, `signoff`, `check` and `orchestrate` is required. |
 | `flows.<name>.steps[].repeat_watch` | boolean | the flow's `repeat_watch`, else the recorded `flows.protections` value | `true`, `false`; role steps only (refused on a parallel group, a delegate, sign-off or check step) | *ACP only.* The repeated-failure watch for this step, over the flow's key and the switch. Written into the definition only when set. |
 | `flows.<name>.steps[].requirements_gate` | boolean | `false` | `true` or `false`; a parallel group with a `review` or `findings` output that reads a `plan` and no `patch`, `review` or `findings` | Stop the flow with `flow.requirements_unmet` when a requirement of the plan is unmet in the group's combined requirements table. Records `not_run` instead, never a stop, when the plan numbers no requirement or no member wrote a ledger. Written into the definition only when set. See [Combined requirements](../workflows/defining-flows.md#combined-requirements). |
 | `flows.<name>.steps[].parallel` | list of names | none | 1 to 16 distinct role names | Roles that run side by side on one snapshot, usually reviewers. A parallel group cannot be reviewed, retried, given `long_run` or set `no-edits`. |
@@ -429,7 +435,7 @@ may not be shorter than the flow's `silence_min`).
 version: 1
 roles:
   planner: {harness: claude, model_id: sonnet, write_policy: no-edits}
-  coder: {harness: codex, model_id: gpt-5-codex, permissions: auto}
+  coder: {harness: codex, model_id: gpt-6.2-sol, permissions: auto}
   security: {harness: claude, model_id: sonnet, write_policy: no-edits}
   style: {harness: claude, model_id: haiku, write_policy: no-edits}
   reviewer: {harness: claude, model_id: haiku, write_policy: no-edits}
@@ -610,7 +616,7 @@ sessions:
 | Key | Type | Default | Allowed values | Notes |
 |---|---|---|---|---|
 | `approvals` | mapping | none | `park_timeout_sec`, `signoff_steps`, `parallel_edits`, `owned_delegate`, `confined_copies`, `owned_shapes` | Approval settings for runs answered outside the terminal. |
-| `approvals.park_timeout_sec` | integer | 300 | 30 to 86400 (24 hours) | How long an approval parked by a background run or a dashboard flow step waits in the inbox before it is denied. A project may only lower it: a project value at or above yours (or the default) is ignored. A foreground dashboard step uses the dashboard's own 5-minute timeout instead. |
+| `approvals.park_timeout_sec` | integer | 300 | 30 to 86400 (24 hours) | How long an approval parked by a run queued from the dashboard (**Queue in background**) or by an ACP server session waits in the inbox before it is denied. A project may only lower it: a project value at or above yours (or the default) is ignored. A foreground dashboard step uses the dashboard's own 5-minute timeout instead. |
 | `approvals.signoff_steps` | boolean | `false` | `true`, `false` | Allow flows with [sign-off steps](../workflows/defining-flows.md#sign-off-steps). While it is off, a flow with a `signoff` step is refused at load (`config.signoff_disabled`). A project file may turn it off, never on (`config.project_widening`). |
 | `approvals.parallel_edits` | boolean | `false` | `true`, `false` | Allow [parallel editing](../workflows/defining-flows.md#parallel-editing), a delegate step with `mode: edit`. While it is off, such a flow is refused at load (`config.parallel_edits_disabled`) and at run (`flow.parallel_edits_disabled`). A project file may turn it off, never on (`config.project_widening`). |
 | `approvals.owned_delegate` | boolean | `false` | `true`, `false` | Let a [checked flow](../workflows/checked-flows.md#delegate-steps-in-a-checked-flow) (`garuda flow run` with `--check`, Linux only) run a delegate step (`mode: research`, or `mode: edit` with `approvals.parallel_edits`), and a [dashboard start](../guides/web-dashboard.md#flows) run one too, with or without checks, each session in its own supervised worker. While it is off, such a flow is refused before anything starts (`flow.delegate_verification_unavailable`). A project file may turn it off, never on (`config.project_widening`). |
@@ -718,6 +724,7 @@ observability:
 | `GARUDA_TOKEN_PRICES` | Price overrides for cost figures in reports ([details](../harness/models.md#environment-variables)) |
 | `GARUDA_MCP_MERGE` | `1`, `true`, `yes` or `on` merges project and global MCP configs; `0`, `false`, `no` or `off` uses the first file found. Beats `mcp_merge` |
 | `GARUDA_SERVE_TOKEN` | Bearer token for `garuda serve` when `--token` is not passed |
+| `GARUDA_WEB_TOKEN` | Token for `garuda web`; without it each start makes a new random one |
 | `GARUDA_RECOVERY_ROOT` | The private store of [`garuda recovery`](cli.md#quota-recovery); export it before enabling recovery and before starting flows |
 | `GARUDA_NOTIFY_EVENT`, `GARUDA_NOTIFY_FLOW` | Set by Garuda in the environment of a [`notify.command`](#notify-in-settingsyaml); not read by Garuda |
 
@@ -862,8 +869,9 @@ flows:
 |---|---|
 | `flows.keep_awake` | `true` or `false` (default `false`). When `true`, a flow holds a sleep inhibitor: `caffeinate -i -w PID` on macOS, `systemd-inhibit` on Linux. When the tool is missing, Garuda prints one info line and the flow runs normally. |
 
-- `keep_awake`, [`protections`](#flowsprotections-in-settingsyaml) and
-  [`branching` and `check_steps`](#flowsbranching-in-settingsyaml)
+- `keep_awake`, [`protections`](#flowsprotections-in-settingsyaml),
+  [`branching` and `check_steps`](#flowsbranching-in-settingsyaml) and
+  [`orchestrate`](#flowsorchestrate-in-settingsyaml)
   are the keys read under `flows`; they can be set together. Each feature checks
   only its own value, so setting them together never makes any of them invalid.
   A key no feature reads, or a value that is not `true`/`false`, is reported by

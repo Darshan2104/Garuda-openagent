@@ -82,6 +82,7 @@ what you already have and gives you the first command.
 | Use the Claude Code or Codex subscription you already pay for | Workflows | [Use your subscriptions](workflows/subscriptions.md), [Connecting harnesses over ACP](guides/external-harnesses.md) |
 | Have one model plan, another build and a third review | Workflows | [Your first flow](workflows/first-flow.md), [Packaged flows](workflows/starters.md#packaged-flows) |
 | Write your own flow: your roles, steps, review rounds and checks | Workflows | [Build your own workflow](workflows/build-your-own.md), [Defining a flow](workflows/defining-flows.md) |
+| List some agents and let a lead agent split the work between them (a dynamic workflow) | Workflows | [Build a dynamic workflow](use-cases/dynamic-workflow.md), [Dynamic workflows](workflows/orchestrate.md) |
 | Let a step run for hours and recover from limits and crashes | Workflows | [Long-running steps](workflows/long-running-steps.md), [Recovery](workflows/recovery.md) |
 | Run Garuda's own agent as one role inside a team | Both | [Harness and workflows together](guides/harness-and-workflows.md) |
 | Call Garuda from Python | SDK | [Python SDK](sdk/index.md) |
@@ -206,7 +207,7 @@ trust, such as `--check "python -m pytest -q"` (on a flow, checks need Linux).
 |---|---|
 | [Get started](overview/quickstart.md) | Quickstart, install, [choosing a path](overview/choose-your-path.md), how Garuda works, [every feature on one page](overview/key-features.md) and the [FAQ](overview/faq.md) |
 | [Native harness](harness/index.md) | Running one agent: models, modes, permissions, tools, workspaces, `AGENTS.md`, agent definitions, skills, MCP, hooks, memory, sessions |
-| [Workflows](workflows/index.md) | Roles, connecting harnesses over ACP, defining flows, prompting, checked flows, long-running steps, recovery, starters |
+| [Workflows](workflows/index.md) | Roles, connecting harnesses over ACP, defining flows, dynamic workflows, prompting, checked flows, long-running steps, recovery, starters |
 | [Tutorials](use-cases/index.md) | "I want to… → run this" recipes from easy to advanced |
 | [Features](features/index.md) | Web dashboard, scheduled recovery (cron), CI and scripts, recipes, HTTP and ACP servers, routing, usage, benchmarks |
 | [SDK](sdk/index.md) | Using the harness and workflows from Python code |

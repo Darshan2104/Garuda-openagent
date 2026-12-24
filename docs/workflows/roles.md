@@ -306,7 +306,7 @@ step, a terminal reviewer or a parallel review member on that harness:
 
 ```bash
 garuda doctor          # readonly.separated: claude: read-only flow steps run separated ...
-garuda flow run plan-only "map the auth module"
+garuda flow run plan-only -t "map the auth module"
 garuda flow show       # plan (attempt 1): done; ...; read-only: separated (a throwaway copy, not confined)
 ```
 

@@ -184,7 +184,8 @@ Running a flow whose roles are missing refuses and lists them.
 `garuda init` proposes the roles `scout`, `planner`, `coder` and `reviewer`.
 `garuda init --flows NAME[,NAME...]` (or `--flows all`) also proposes every
 other role the flows you name need, turns on their opt-in settings in
-`garuda.yaml`, and puts
+`garuda.yaml` (not `flows.orchestrate`, which you set yourself in
+`settings.yaml`), and puts
 each reviewer on another harness or model than the roles it reviews where what
 is installed allows it; see
 [Roles and opt-in settings for packaged flows](roles.md#roles-and-opt-in-settings-for-packaged-flows).
@@ -635,7 +636,8 @@ While the switch is off, `garuda flow list` marks the flow
 `garuda flow run orchestrate` refuses before any session starts
 (`flow.orchestrate_disabled`). Every other flow works as before. To choose your own
 agents and harnesses, see
-[Dynamic workflows](orchestrate.md#write-your-own-team).
+[Dynamic workflows](orchestrate.md#write-your-own-team) or the tutorial
+[Build a dynamic workflow](../use-cases/dynamic-workflow.md).
 
 ### Roles for the parallel flows
 

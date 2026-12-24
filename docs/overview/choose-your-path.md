@@ -6,7 +6,9 @@ Pick the way of using Garuda that matches what you already have, and get the fir
 
 ## The short answer
 
-Find what you have in the first column. Every path starts after
+Already decided on a workflow? Jump to
+[Fixed steps or a dynamic team?](#fixed-steps-or-a-dynamic-team) Otherwise, find
+what you have in the first column. Every path starts after
 [installing Garuda](../guides/getting-started.md#1-install).
 
 | What you have | What to use | First command | Page to read |
@@ -270,6 +272,31 @@ local model alias such as `local`.
 
 [:octicons-arrow-right-24: Harness and workflows together](../guides/harness-and-workflows.md) ·
 [Roles](../workflows/roles.md#with-the-native-harness)
+
+## Fixed steps or a dynamic team?
+
+Once you use a workflow, there are two ways to shape it:
+
+- **Fixed steps:** you write the steps, such as plan → build → review. They run in
+  that order every time.
+- **A dynamic team** (a **dynamic workflow**): you list the agents, and a lead
+  agent splits the task and decides who does what. In `garuda.yaml` this is an
+  `orchestrate` step.
+
+| Your task | Use | Start at |
+|---|---|---|
+| Fits in one agent session | One agent, no workflow | `garuda run -t "…"` |
+| You can write the steps down now | Fixed steps | [Your first flow](../workflows/first-flow.md), [Build your own workflow](../workflows/build-your-own.md) |
+| Each part depends on the one before | Fixed steps | [Your first flow](../workflows/first-flow.md) |
+| Splits into large, independent parts on different files, such as a feature, its tests and its docs | A dynamic team | [Build a dynamic workflow](../use-cases/dynamic-workflow.md) |
+| You cannot tell the parts until an agent has looked | A dynamic team | [Find the cause, then fix it](../workflows/examples.md#find-and-fix-team) |
+
+Not sure? Start with fixed steps. They cost less and are easier to predict: a
+dynamic team costs about 3 to 10 times one agent
+([Cost](../workflows/orchestrate.md#cost)). Dynamic workflows are also off until
+you turn them on in your user settings.
+
+[:octicons-arrow-right-24: Dynamic workflows](../workflows/orchestrate.md)
 
 ## Good to know
 

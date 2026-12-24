@@ -1,0 +1,11 @@
+{% extends "main.html" %}
+{% block content %}
+<h1>Page not found</h1>
+<p>This page does not exist, or it has moved. Search the docs at the top of the page, or start from one of these:</p>
+<ul>
+  <li><a href="{{ 'overview/quickstart/' | url }}">Quickstart</a>: install Garuda and run a first task</li>
+  <li><a href="{{ 'workflows/' | url }}">Workflows</a>: run a team of agents</li>
+  <li><a href="{{ 'reference/troubleshooting/' | url }}">Troubleshooting</a>: look up a problem or an error code</li>
+  <li><a href="{{ '' | url }}">Home</a></li>
+</ul>
+{% endblock %}

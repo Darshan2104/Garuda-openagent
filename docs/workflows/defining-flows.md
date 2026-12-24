@@ -1120,7 +1120,8 @@ steps:
   - {id: tests, check: "pytest -q"}
 ```
 
-A [check step](#check-steps-run-a-command-and-branch-on-pass-or-fail) can stop the
+A [check step](#check-steps-run-a-command-and-branch-on-pass-or-fail) needs
+`flows.branching` and `flows.check_steps` turned on too. It can stop the
 flow (`flow.check_failed`) or route to a fix step. The `orchestrate` step itself
 takes no `on_result`, and no route may lead back to it: once its work is applied it
 never runs again outside a review round.
