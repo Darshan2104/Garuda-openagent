@@ -300,7 +300,8 @@ routes["/api/setup"] = [200, {roles: [{role: "hk"}, {role: "hk-review"}]}];
 await context.startersView("run-with-role", "workspace=0");
 out.html = nodes.view.innerHTML;
 """)
-    roles = re.search(r'<datalist id="starter-roles">(.*?)</datalist>', out["html"]).group(1)
+    roles = re.search(r'<select data-field="role">(.*?)</select>', out["html"]).group(1)
+    assert '<option value="">coder (default, not configured)</option>' in roles
     assert '<option value="hk">' in roles and '<option value="hk-review">' in roles
 
 
@@ -322,9 +323,9 @@ routes["/api/scenarios?"] = [200, {workspace: "/w", starters: [{id: "run-with-ro
 await context.startersView("run-with-role", "workspace=0");
 out.manifest = nodes.view.innerHTML;
 """)
-    field = r'data-field="role" list="starter-roles" placeholder="([^"]*)"'
-    assert re.search(field, out["configured"]).group(1) == "hk"
-    assert re.search(field, out["manifest"]).group(1) == "coder"
+    field = r'<select data-field="role"><option value="">([^<]*)</option>'
+    assert re.search(field, out["configured"]).group(1) == "hk (default)"
+    assert re.search(field, out["manifest"]).group(1) == "coder (default)"
 
 
 def test_overview_running_steps_say_waiting_while_an_approval_waits():

@@ -62,7 +62,9 @@ PINS = {
         "build-review": "46e38d1fd5e533457c6ee0ce9373c690031d7892bb4af23dc79e948e88163164",
         "plan-change": "7852a441b867b8171467bb2c6a73a8a5eb2b59fd47443af600a1e0e38a2c7e66",
         "plan-feedback": "f31059f39b1d90b0d9589d0fd3d34b530c8dcf275c1228a5779fc026d1235b70",
-        "refusals": "299630589b6938fd618ec74c8ba70e8e2b156acb96fc706180223486b150be5e",
+        # A role that is not configured is refused with the same code; its message now names
+        # the configured roles (`garuda init` would not define a mistyped one).
+        "refusals": "1444920e2e3aa2dc92e579a357a871cad978be7c19d5c3841ae18f2d2a6b481b",
         # Moved on purpose: the session is named after the user's task (#886),
         # then the configuration_digest moves above.
         "run-with-role": "4acfd6fb7a096e61e4b2bc689b549aefc0891cf79b1bd8cdef3ec0a80b10c6a3",
@@ -85,7 +87,9 @@ PINS = {
         "build-review": "10aff24b95dfe7bd656dd8bb648a5db7d5cb672503b1c927bdc9497209981e8a",
         "plan-change": "ebde357f5e60da76e5c74572633f94ec834d93020d2ef77b7b35ba71c92a0124",
         "plan-feedback": "14035ff0628bdfc803e1092a8629f300ab4c9d98f374726f14cc353d0e4c22e2",
-        "refusals": "299630589b6938fd618ec74c8ba70e8e2b156acb96fc706180223486b150be5e",
+        # A role that is not configured is refused with the same code; its message now names
+        # the configured roles (`garuda init` would not define a mistyped one).
+        "refusals": "1444920e2e3aa2dc92e579a357a871cad978be7c19d5c3841ae18f2d2a6b481b",
         # Moved on purpose: the session is named after the user's task (#886),
         # then the configuration_digest moves above.
         "run-with-role": "c9a1abdd13074ca80a9588483ddfdcfd58dfbb748cbacba9c91e8d1aaeef0e09",
