@@ -658,7 +658,7 @@ async def test_flow_show_and_export_list_every_task(repo, monkeypatch, capsys):
         ["1", "r1-api", "coder", "codex/gpt-5.5", "done", "1:", "src/api/a.py"],
         ["1", "r1-docs", "tester", "claude", "failed", "0"]]
     assert lines[at + 3:at + 7] == [
-        "    r1-docs: its session failed", "    lead: summary on turn 2", "    sessions: 4",
+        "    r1-docs: its session failed (boom)", "    lead: summary on turn 2", "    sessions: 4",
         "    combined: 1 file(s) applied to the workspace"]
     (attempt,) = [r for r in export_records(SessionStore(), result.flow_session)
                   if r["record"] == "attempt"]

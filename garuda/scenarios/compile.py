@@ -271,15 +271,15 @@ def _default_role(entry: Starter, root: Path) -> tuple[str, str]:
 
 def _no_role(name: str, root: Path) -> str:
     """Why ``name`` cannot run: it is not one of the configured roles, which are listed."""
+    define = "or define it under `roles:` in garuda.yaml"
     try:
         resolved = gy.load_effective(root)
-    except gy.GarudaConfigError:
-        resolved = None
+    except gy.GarudaConfigError:  # its roles are not known here, so none is named
+        return f"no role is named {name!r}; choose a configured one, {define}"
     roles = sorted((resolved.config.get("roles") or {}) if resolved is not None else {})
     if not roles:
         return f"define {name}: no role is configured yet, and `garuda init` proposes the first ones"
-    return (f"no role is named {name!r}; choose one of {', '.join(roles)}, or define it under "
-            "`roles:` in garuda.yaml")
+    return (f"no role is named {name!r}; choose one of {', '.join(roles)}, {define}")
 
 
 @dataclass(frozen=True)

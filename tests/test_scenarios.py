@@ -232,8 +232,9 @@ def test_preview_honors_selected_role_and_effective_check_authority(configured):
     with pytest.raises(StarterError) as caught:
         compile_scenario("ask-role", {"question": "q", "role": "unknown"}, configured)
     assert caught.value.code == "starter.missing_roles"
-    # `garuda init` would not define a mistyped role: the ones that exist are named instead.
-    assert "no role is named 'unknown'" in str(caught.value) and "planner" in str(caught.value)
+    # `garuda init` would not define a mistyped role. This file has a default role it lacks, so
+    # it does not load without one: which roles exist is not claimed.
+    assert "no role is named 'unknown'; choose a configured one" in str(caught.value)
 
 
 def test_run_with_role_runs_the_configured_default_role(configured):
