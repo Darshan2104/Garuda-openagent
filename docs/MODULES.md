@@ -1039,7 +1039,7 @@ engine gate asks (`FlowRunner._orchestrate_gate`, also first in
 `_parallel_edits_gate`, `_owned_delegate_gate` and `_confined_copies_gate`):
 queued, quota-recovered and other owned runs, and owned runs with
 `approvals.confined_copies` or a member that is read-only on an external harness
-(`owned_member`), refuse the step
+without a confinement image (`owned_member`, #1253), refuse the step
 (`flow.orchestrate_unsupported`), and so does a run with the switch off
 (`flow.orchestrate_disabled`). A branching flow without a check step and quota
 auto-recovery refuse it too. The parser is `garuda_yaml._orchestrate_step`.
@@ -1149,6 +1149,15 @@ role with neither an image nor the separated tier stops with
 `check_read_only` refuses a `tasks` block that gives such an agent `paths`; the
 workspace guard in `_attempt` runs whether or not there is anything to apply. The tier is
 part of `context_digest`, so a resume never reuses a session under another tier's name.
+
+In an owned run (#1253) a read-only harness role must have an image
+(`owned_member_problem`). `needs_container` marks its sessions, and `_closed_step` with
+`contained` then requires the same proof as a read-only step's: both of the session's
+containers absent (`engine.containers_absent`). `check_receipt`, `proved_sessions` and
+`crash_fields` ask it again of the recorded closures. `DockerRoleOwner.require_image`
+refuses before anything is created when Docker or the image is missing, and
+`owned_role` then reports the session as never started. A stop while the container is
+prepared settles only when Docker had answered every create (`creations_answered`).
 
 `signoff.py` (#1053) owns sign-off steps: write-once request, decision and
 "note returned" records under `<flow>/flow/signoffs/`, each named by step and

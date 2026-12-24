@@ -83,6 +83,13 @@ runner itself is in Docker, use `--init`, make its Docker CLI/daemon reachable,
 and mount the test temporary directory at the same absolute host/container path
 so sibling containers see the fixture workspace. Ordinary pytest does not opt in.
 
+The same variable runs an orchestrate step's read-only sessions on the daemon (normal
+end, stop, killed owner, review round, dashboard); without it they use a stand-in client:
+
+```bash
+GARUDA_LIVE_OWNED_DOCKER=1 python3.12 -m pytest tests/test_orchestrate_owned_readonly.py -k live -q
+```
+
 ## Documentation contract (P0.3)
 
 CI fails on broken local Markdown links, unexpected nested `README.md` files,

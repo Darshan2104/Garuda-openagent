@@ -200,7 +200,9 @@ agent session is a supervised worker:
   Resume for a flow it started;
 - if the process was killed, the same resume continues once Garuda proves every session
   the attempt launched is gone, and only if nothing was being applied and the workspace
-  is unchanged. It reuses only work whose session was proved closed;
+  is unchanged. It reuses only work whose session was proved closed. A read-only session's
+  Docker container can outlive the killed process: the resume then refuses and names it.
+  Run the `docker rm -f NAME` it prints, then resume again;
 - a checked flow's stored patches are part of its evidence: if one is missing or
   changed, resume and the checks refuse instead of running the task again.
 

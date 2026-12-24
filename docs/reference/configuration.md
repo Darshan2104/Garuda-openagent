@@ -961,11 +961,16 @@ use an image.
 - **Tasks.** The lead is told which agents are read-only. A task that gives one any
   `paths` makes the lead's reply invalid; it gets its one retry with the reason.
 - **Web access.** `web: true` on a read-only agent is refused.
-- **Checked and dashboard runs.** A read-only native role runs there. A lead or agent
-  that is read-only on an external harness is refused before anything runs
-  (`flow.orchestrate_unsupported`), with or without an image: use `harness: native`, or
-  give the role permissions that may edit its own copy; a task that changes nothing still
-  has `paths: []`.
+- **Checked and dashboard runs.** A read-only native role runs there, and so does one on
+  an external harness with a confinement image. Garuda reads such a session's reply only
+  after Docker confirms that both containers it used are gone; if it cannot confirm that,
+  the flow is quarantined and none of the step's work is applied. Without an image the step
+  is refused before anything runs (`flow.orchestrate_unsupported`), and
+  `readonly_without_docker: copy` does not help: set an image, use `harness: native`, or
+  give the role permissions that may edit its own copy (a task that changes nothing still
+  has `paths: []`). When Docker does not answer or the image is not on this host, an
+  agent's task fails, and a lead's session stops the step with
+  `workspace.readonly_unenforced`: fix it, then resume.
 - **Resuming.** A [resume](../workflows/recovery.md#resuming-an-orchestrate-step) keeps
   finished work only while every role stays as it was: making a role read-only or
   editing, or moving it between Docker and the separated tier, runs the step's tasks again.

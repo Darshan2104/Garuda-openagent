@@ -140,6 +140,21 @@ class DockerRoleOwner:
             "version": 1, "nonce": self.nonce, "name": name, "id": identity})
         return identity
 
+    async def require_image(self):
+        """Refuse, before anything is created, when Docker does not answer or lacks the
+        image: nothing exists then whose absence would have to be proved."""
+        image = self.confinement.image
+        if (await self._command("image", "inspect", "--format", "{{.Id}}", "--", image)).exit_code == 0:
+            return
+        if (await self._command("version", "--format", "{{.Server.Version}}")).exit_code != 0:
+            raise ConfinementRefused("Docker does not answer (is its daemon running, and may you use it?)")
+        raise ConfinementRefused(f"the confinement image {image} is not on this host; build or pull it")
+
+    def creations_answered(self) -> bool:
+        """Whether Docker answered every create with its container's identity. One cut off
+        midway might still make its container after a check found none."""
+        return all(name in self.identities for name in self.attempted)
+
     async def prepare(self):
         probe = await self._create("probe", ("sh", "-c", _PROBE))
         result = await self._command("start", "--attach", probe)

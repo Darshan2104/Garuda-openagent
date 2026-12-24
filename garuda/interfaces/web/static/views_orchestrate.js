@@ -228,7 +228,8 @@ function orchRunning(flow, live) {
 }
 
 /* The "Step in flight" block of an orchestrate step (flowLiveHtml): its sessions are the
- * lead's and the agents', so the one-session facts (turns, context, quiet) do not apply. */
+ * lead's and the agents', so the one-session facts (turns, context, idle time) do not apply;
+ * the silence limit each of them has does (#1254). */
 function orchestrateLiveHtml(row, live) {
   var attempt = orchRunning(row.flow, live);
   if (!attempt) return "";
@@ -240,7 +241,8 @@ function orchestrateLiveHtml(row, live) {
     esc(live.attempt) + " · " + (started ? "running for " + esc(started) : "start not recorded") +
     (here ? "" : ' · <a href="#/sessions/' + encodeURIComponent(row.session_id) + '">task table</a>') + "</p>" +
     '<dl class="live-facts">' + liveFact("now", "Now", esc(orchNowText(attempt))) + liveFact("started", "Started", liveWhenHtml(live.started_at)) +
-    liveFact("activity", "Last record", liveWhenHtml(attempt.updated_at)) + "</dl></div>";
+    liveFact("activity", "Last record", liveWhenHtml(attempt.updated_at)) +
+    (sessionQuietWords(live) ? liveQuietFact(live) : "") + "</dl></div>";
 }
 
 /* A finished attempt in the flow's pipeline, in one line (its table is in its own card). */

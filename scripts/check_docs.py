@@ -62,6 +62,8 @@ EXCLUDED_DIRS = frozenset(
 # README.md because people browse and copy that folder on its own; the examples
 # are tested by tests/test_examples.py.
 ALLOWED_NESTED_READMES: tuple[str, ...] = (
+    # GitHub shows it on the action folder that `uses:` points at.
+    "action/README.md",
     "examples/dashboard-flow/README.md",
     "examples/long-run-worktree/README.md",
     "examples/mixed-harnesses/README.md",
