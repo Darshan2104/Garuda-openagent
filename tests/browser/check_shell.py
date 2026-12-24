@@ -315,10 +315,14 @@ with sync_playwright() as p:
     page.locator("body").press("3")
     check("and the keys do what it says", settle(page, "() => location.hash.indexOf('#/starters') === 0"),
           page.evaluate("location.hash"))
+    # The hash changes before the page does: opening it moves the focus, so wait for that too,
+    # or the keys below race it.
+    page.wait_for_selector('.nav-link[data-nav="starters"][aria-current="page"]')
     check(f"'3' opens the tab the help lists third ({tabs[2] if len(tabs) > 2 else '?'})",
           len(tabs) > 2 and "Starters" in tabs[2])
     page.locator("body").press("c")
     check("'c' opens Chat", settle(page, "() => location.hash === '#/chat'"), page.evaluate("location.hash"))
+    page.wait_for_selector('.nav-link[data-nav="chat"][aria-current="page"]')
     # Keyboard: the help is modal, a page change moves the focus into the page, and the first
     # Tab stop skips the nav.
     page.focus("#keys-toggle")
