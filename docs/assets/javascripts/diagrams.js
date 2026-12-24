@@ -19,8 +19,30 @@
   var MIN = 0.4;
   var MAX = 5;
   var STEP = 1.25;
+  var NARROW = 720; // full screen below this width starts at a readable size
+  var READABLE = 0.85; // that size, as a part of the drawing's natural one (16px text)
   var DRAG_THRESHOLD = 5; // pixels a pointer must move before a press becomes a drag
   var isMac = /Mac|iPhone|iPad/.test(navigator.platform || "");
+
+  // Material colours the arrowheads of sequence diagrams by the id "arrowhead", but
+  // Mermaid now puts the diagram's own id in front of it, which leaves them dark
+  // grey in dark mode. Add the same rule for the new ids when Material sets Mermaid up.
+  if (typeof window.mermaid === "undefined") {
+    var library;
+    Object.defineProperty(window, "mermaid", {
+      configurable: true,
+      get: function () { return library; },
+      set: function (value) {
+        library = value;
+        if (!value || typeof value.initialize !== "function") return;
+        var initialize = value.initialize;
+        value.initialize = function (config) {
+          var fill = '[id$="-arrowhead"] path{fill:var(--md-mermaid-sequence-message-line-color);stroke:none}';
+          return initialize.call(value, Object.assign({}, config, { themeCSS: (config.themeCSS || "") + fill }));
+        };
+      }
+    });
+  }
 
   function clamp(value, low, high) {
     return Math.min(high, Math.max(low, value));
@@ -84,10 +106,15 @@
       zoomIn.disabled = scale >= MAX;
     }
 
-    // Zoom so that the point (x, y) of the viewport stays where it is.
+    // Zoom so that the point (x, y) of the viewport stays where it is. The host is
+    // scaled from its own top left corner, which is not the viewport's: there is
+    // padding, and full screen centres the host. (offsetLeft and offsetTop ignore
+    // the transform.)
     function zoomAt(x, y, next, animate) {
       next = clamp(next, MIN, MAX);
       if (next === scale) return;
+      x -= host.offsetLeft - viewport.offsetLeft;
+      y -= host.offsetTop - viewport.offsetTop;
       var ratio = next / scale;
       tx = x - (x - tx) * ratio;
       ty = y - (y - ty) * ratio;
@@ -106,13 +133,16 @@
       apply(animate);
     }
 
-    // Full screen starts with the drawing enlarged to fill the screen. The SVG is
-    // out of reach, so its size is worked out from the host, which is as tall as
-    // the drawing plus a fixed gap: its height at two narrow probe widths gives
-    // the drawing's proportions and that gap.
+    // Full screen starts with the drawing enlarged to fill the screen; on a narrow
+    // screen, where a whole drawing would be too small to read, it starts at a
+    // readable size and the reader pans. The SVG is out of reach, so its size is
+    // worked out from the host, which is as tall as the drawing plus a fixed gap:
+    // its height at two narrow probe widths gives the drawing's proportions and
+    // that gap, and its height when nothing limits it gives the natural size.
     function fitView() {
       host.classList.remove("gd-diagram__host--animate");
       host.style.transform = "";
+      host.style.flex = "none"; // or the full-screen flex box shrinks the wide probe
       function sizeAt(width) {
         host.style.width = width;
         return host.getBoundingClientRect();
@@ -120,17 +150,33 @@
       var box = sizeAt("");
       var low = sizeAt("200px"); // wide enough that the drawing is taller than one text line
       var high = sizeAt("400px");
+      var natural = sizeAt("6000px");
       host.style.width = "";
+      host.style.flex = "";
       var hostWidth = box.width;
       var boxHeight = box.height;
       var slope = (high.height - low.height) / (high.width - low.width); // height gained per pixel of width
       if (!(slope > 0) || !hostWidth) return resetView(false);
-      var height = boxHeight - Math.max(0, low.height - slope * low.width);
+      var gap = Math.max(0, low.height - slope * low.width);
+      var height = boxHeight - gap;
       var width = Math.min(hostWidth, height / slope);
       var room = 0.92; // leave a margin around the drawing
-      scale = clamp(Math.min((hostWidth * room) / width, (viewport.clientHeight * room) / height), MIN, MAX);
+      var fit = Math.min((hostWidth * room) / width, (viewport.clientHeight * room) / height);
+      if (viewport.clientWidth < NARROW) {
+        fit = Math.max(fit, (READABLE * (natural.height - gap)) / slope / width);
+      }
+      scale = clamp(fit, MIN, MAX);
       tx = (hostWidth - width * scale) / 2;
       ty = (boxHeight - height * scale) / 2;
+      // A drawing that no longer fits starts at its beginning: the top, and the
+      // left edge too when it is wider than it is tall.
+      var margin = 8;
+      if (width * scale > viewport.clientWidth && width > height) {
+        tx = margin - (host.offsetLeft - viewport.offsetLeft);
+      }
+      if (height * scale > viewport.clientHeight) {
+        ty = margin - (host.offsetTop - viewport.offsetTop);
+      }
       apply(false);
     }
 

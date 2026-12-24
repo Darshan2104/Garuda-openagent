@@ -1,3 +1,8 @@
+---
+search:
+  exclude: true
+---
+
 # Open Backlog
 
 **Living document. Residuals only.** An item leaves this file when it is fixed or

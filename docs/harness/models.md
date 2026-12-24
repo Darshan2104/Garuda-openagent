@@ -183,6 +183,9 @@ garuda run -t "Explain how this project is organized"
   string), or **local** in the dashboard's Chat model picker.
 - The model must support tool (function) calling: every action the harness
   takes is a tool call.
+- **Ollama** has no setting of its own in Garuda. Use the address of its
+  OpenAI-compatible API, by default `api_base: http://127.0.0.1:11434/v1`,
+  with `model: openai/` and the model's Ollama name.
 - Garuda takes the context window from LiteLLM's model metadata. A local model
   is usually unknown there, so the harness assumes 128,000 tokens. Set the real
   window in an agent definition with `context.max_tokens` ([Context

@@ -121,8 +121,9 @@ garuda --version
         fix: Create one with `garuda init`.
     ```
 
-    If `garuda` is not found, open a new terminal so your PATH is reloaded,
-    then see [Troubleshooting](../reference/troubleshooting.md).
+    If `garuda` is not found, run `uv tool update-shell` (or
+    `pipx ensurepath`) and open a new terminal. More in
+    [Troubleshooting](../reference/troubleshooting.md#install-and-models).
 
 </div>
 
@@ -156,6 +157,35 @@ garuda --version
     | `pip install -e ".[observability]"` | OpenTelemetry export |
     | `pip install -e ".[site]"` | MkDocs, to build these docs |
     | `pip install -e ".[dev]"` | pytest, for contributors |
+
+### Uninstall
+
+If you turned on [scheduled recovery](../features/scheduled-recovery.md), run
+`garuda recovery disable` first; it removes the scheduled job. Then remove the
+program the way you installed it:
+
+=== "uv tool"
+
+    ```bash
+    uv tool uninstall garuda-openagent
+    ```
+
+=== "pipx"
+
+    ```bash
+    pipx uninstall garuda-openagent
+    ```
+
+=== "Checkout"
+
+    Delete the cloned `Garuda-openagent` folder. The virtual environment is
+    inside it.
+
+Your settings, roles and saved sessions stay in `~/.agent/`. Session worktrees
+are there too, in `~/.agent/worktrees/`, and may hold work you never merged:
+run `garuda doctor` before you uninstall, and it lists them. Delete `~/.agent/`
+only when you want none of it back. The coding agents Garuda used, and their
+logins, are not touched.
 
 ## 2. Choose how models run
 

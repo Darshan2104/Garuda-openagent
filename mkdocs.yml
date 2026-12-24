@@ -5,9 +5,11 @@ repo_url: https://github.com/Darshan2104/Garuda-openagent
 repo_name: Darshan2104/Garuda-openagent
 edit_uri: edit/main/docs/
 docs_dir: docs
-# Blocks pulled into pages with the snippets extension; not pages themselves.
+# Not pages themselves: blocks pulled into pages with the snippets extension, and
+# the theme templates of `theme.custom_dir`.
 exclude_docs: |
   _snippets/
+  _theme/
 site_dir: site
 strict: true
 
@@ -19,6 +21,7 @@ validation:
 
 theme:
   name: material
+  custom_dir: docs/_theme
   font:
     text: Inter
     code: JetBrains Mono
@@ -79,6 +82,10 @@ extra_javascript:
   - assets/javascripts/explainers.js
 
 plugins:
+  # Reads .meta.yml: front matter for every page in a folder. It keeps project
+  # records (archive, plans, design, roadmap) out of search and ranks development
+  # pages below the guides.
+  - meta
   - search
   - redirects:
       redirect_maps:

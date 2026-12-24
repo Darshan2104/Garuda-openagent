@@ -197,6 +197,11 @@ matches what you have. Not sure? [Choose your path](choose-your-path.md).
         This starts each harness once, without a prompt, and prints one
         `[ok]` line for each role whose model the harness really offers.
 
+        About 20 `[advice]` lines follow. They suggest improvements to the
+        flows `garuda init` just wrote, mostly a limit on how long a step may
+        stay silent. They are not errors, and you can go on without changing
+        anything.
+
     4.  **Run a plan → build → review flow**
 
         ```bash
