@@ -1024,7 +1024,7 @@ spent. Independence is checked against the lead and the worker
 (`_reviewed_roles`) before the first session and against every member session
 after each review.
 With `approvals.confined_copies` (#1183) `runtime/copy_confinement.py` locks each
-session to its copy, and `runtime/login_refresh.py` (#1190) has the harness refresh
+session to its copy, and `acp/login_refresh.py` (#1190) has the harness refresh
 a login near expiry outside the lock just before each launch: it runs the command
 in `login_refresh.json` (Claude Code only), once for sessions that start together,
 never kills it, and never reads or writes a login. A session refused for its login

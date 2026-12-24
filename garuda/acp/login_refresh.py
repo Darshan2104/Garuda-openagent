@@ -60,7 +60,7 @@ _REFUSED = re.compile(
 
 #: Per harness (runtime id): the login command to name, and, when it has a safe one,
 #: the command that refreshes a login near expiry. Shipped data, as in
-#: ``harness_state.json``.
+#: ``garuda/runtime/harness_state.json``.
 HARNESSES: dict[str, dict] = json.loads(
     Path(__file__).with_name("login_refresh.json").read_text(encoding="utf-8"))
 

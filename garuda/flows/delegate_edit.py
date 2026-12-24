@@ -135,6 +135,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from garuda.acp import login_refresh
 from garuda.flows import artifacts as art
 from garuda.flows import combine, measure, patch_change, prompting, stray_changes
 from garuda.flows.delegate import (
@@ -148,7 +149,7 @@ from garuda.flows.delegate import (
     progress_path,
     read_progress,
 )
-from garuda.runtime import copy_confinement, login_refresh
+from garuda.runtime import copy_confinement
 
 DISABLED_STOP = "flow.parallel_edits_disabled"
 WORKSPACE_STOP = "flow.delegate_workspace_unsupported"

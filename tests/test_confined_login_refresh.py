@@ -1,6 +1,6 @@
 """A harness refreshes its own login before a session locked to its copy starts (#1190).
 
-:mod:`garuda.runtime.login_refresh` runs the harness's own command outside the lock.
+:mod:`garuda.acp.login_refresh` runs the harness's own command outside the lock.
 Every test uses a fake CLI and a scratch ``HOME`` holding a fake login; tripwires named
 like the real CLIs come first on ``PATH`` and fail the test if anything runs them. The
 flow tests run the real checked flow service with the fake owned launcher of
@@ -18,10 +18,10 @@ from pathlib import Path
 
 import pytest
 
+from garuda.acp import login_refresh as lr
 from garuda.core.sessions import SessionStore
 from garuda.flows import engine
 from garuda.flows.engine import StepResult
-from garuda.runtime import login_refresh as lr
 from tests.test_confined_copies import _config as _confined_config
 from tests.test_confined_copies import confinable, linux
 from tests.test_confined_copies import repo as _repo_fixture
