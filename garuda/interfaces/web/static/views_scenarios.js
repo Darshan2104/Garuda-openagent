@@ -9,8 +9,12 @@ function stopStarterViews() {
 }
 
 function starterErrorHtml(err) {
-  return '<div class="notice err"><div class="notice-title">' + esc(err.code || "Could not load starter") +
-    '</div><div class="notice-body">' + codeText(err.message) + "</div></div>";
+  // What is wrong, in words, leads; the code follows once, for looking it up.
+  var message = withoutCode(err.message, err.code);
+  message = message.charAt(0).toUpperCase() + message.slice(1);
+  return '<div class="notice err"' + (err.code ? ' data-error="' + esc(err.code) + '"' : "") + '><div class="notice-title">' +
+    (err.code ? codeText(message) : "The dashboard could not do this") + '</div><div class="notice-body">' +
+    (err.code ? '<code class="stat-sub">' + esc(err.code) + "</code>" : codeText(message)) + "</div></div>";
 }
 
 function starterBindingsHtml(bindings, recorded) {
@@ -34,7 +38,7 @@ function starterReadinessHtml(state) {
   return '<p class="starter-status">' + chip("readiness", state.status || "not checked", state.can_run ? "chip-on" : "chip-off") +
     " " + chip("review", state.review_label || "unknown") + '</p><p class="stat-sub">Configured preflight; runtime login, version and observed capabilities are not proven by this preview.</p>' +
     ((state.diagnostics || []).length ? '<ul class="starter-diagnostics">' + state.diagnostics.map(function (d) {
-      return '<li data-diagnostic="' + esc(d.code) + '">' + codeText(d.message) + '<br><span class="stat-sub">' + codeText(d.fix) + "</span></li>";
+      return '<li data-diagnostic="' + esc(d.code) + '">' + codeText(withoutCode(d.message, d.code)) + '<br><span class="stat-sub">' + codeText(d.fix) + "</span></li>";
     }).join("") + "</ul>" : "") +
     ((state.remedies || []).length ? '<ol class="starter-remedies">' + state.remedies.map(function (r) {
       return '<li><strong>' + esc(r.title) + '</strong> — ' + esc(r.description) +
@@ -79,7 +83,8 @@ function startersView(starterId, query) {
       var listed = library.starters.filter(function (r) { return r.id === starterId; })[0];
       state.defaultRole = listed && listed.launch && listed.launch.role;
       render('<div class="page-head"><h1>Starters</h1>' + starterWorkspaceHtml(workspace) +
-        '<a class="btn" href="#/sessions">Follow a run</a></div><p>Choose a goal and preview it. Supported starters can start here; every starter keeps its equivalent command.</p>' +
+        '<a class="btn" href="#/sessions">Follow a run</a></div><p>Choose a goal and preview it. ' + (starterStartHere() ? "Supported starters can start here; every starter keeps its equivalent command."
+          : "Every starter gives a command to run in a terminal.") + "</p>" + starterHostNoticeHtml() +
         '<p class="starter-context">Workspace: <code>' + esc(library.workspace) + '</code></p>' +
         (state.entry ? '<a href="#/starters?workspace=' + workspace + '">← All starters</a>' + starterFormHtml(state) :
           '<div class="grid starter-grid" id="starter-cards">' + library.starters.map(function (r) {
@@ -99,7 +104,8 @@ function startersView(starterId, query) {
         wireStarterForm(state);
         var initial = {};
         ["variant", "plan_artifact"].forEach(function (key) { if (params.has(key)) initial[key] = params.get(key); });
-        applyStarterInputs(state, initial);
+        if (Object.keys(initial).length) applyStarterInputs(state, initial);
+        else restoreDraft(el("starter-form"), starterDraftKey(state));
       }
     }).catch(function (err) {
       if (isSuperseded(err)) return;
@@ -107,7 +113,36 @@ function startersView(starterId, query) {
     });
 }
 
-function starterFieldHtml(name, field, entry, defaultRole) {
+function starterStartHere() {
+  return !!(STATE.health && STATE.health.capabilities && STATE.health.capabilities.starter_start);
+}
+
+/* Why nothing can start from this dashboard; "" where it can. */
+function starterHostReason() {
+  if (starterStartHere()) return "";
+  return dashboardReadOnly() ? "This dashboard is read-only." : FLOW_NEEDS_LINUX;
+}
+
+function starterHostNoticeHtml() {
+  var why = starterHostReason();
+  return why ? '<div class="notice" id="starters-copy-only"><div class="notice-title">Copy-only here</div><div class="notice-body">' + esc(why) +
+    " Preview a starter and copy its command to run it in a terminal.</div></div>" : "";
+}
+
+function starterDraftKey(state) { return "garuda_draft_starter:" + state.workspace + ":" + state.id; }
+
+/* The configured roles to choose from, the one an empty choice runs first. A free text box
+ * only when no role could be read. */
+function starterRoleHtml(label, roles, fallback) {
+  var names = Object.keys(roles || {}).sort();
+  if (!names.length) return "<label>" + label + ' <input type="text" data-field="role" placeholder="' + esc(fallback) + '"></label>';
+  return "<label>" + label + ' <select data-field="role"><option value="">' + esc(fallback) + " (default" +
+    (names.indexOf(fallback) === -1 ? ", not configured" : "") + ")</option>" + names.map(function (name) {
+      return name === fallback ? "" : '<option value="' + esc(name) + '">' + esc(name) + "</option>";
+    }).join("") + "</select></label>";
+}
+
+function starterFieldHtml(name, field, entry, defaultRole, roles) {
   var label = esc(field.label || name) + (field.required ? " *" : "");
   if (field.type === "execution-options") {
     return '<fieldset class="starter-options"><legend>Run options</legend>' + (entry.launch.options || []).map(function (option) {
@@ -122,20 +157,21 @@ function starterFieldHtml(name, field, entry, defaultRole) {
       return '<option value="' + esc(v) + '">' + esc(v) + "</option>";
     }).join("") + "</select></label>";
   }
-  if (name === "role") return '<label>' + label + ' <input type="text" data-field="role" list="starter-roles" placeholder="' + esc(defaultRole || entry.launch.role) + '"></label>';
+  if (name === "role") return starterRoleHtml(label, roles, defaultRole || entry.launch.role);
   return '<label>' + label + ' <textarea data-field="' + esc(name) + '" rows="' + (field.type === "source-refs" ? 3 : 2) + '"' +
     (field.type === "source-refs" ? ' placeholder="One source per line: repo/path#section or session:NAME"' : "") + '></textarea></label>';
 }
 
+var STARTER_PREVIEW_HINT = '<p class="stat-sub">Preview starts nothing. Preview again after sources or configuration change.</p>';
+
 function starterFormHtml(state) {
   var entry = state.entry;
   return '<section class="card starter-form"><h2>' + esc(entry.title) + '</h2>' + starterReadinessHtml(entry.readiness) +
-    '<form id="starter-form" novalidate>' + Object.keys(entry.fields).map(function (name) { return starterFieldHtml(name, entry.fields[name], entry, state.defaultRole); }).join("") +
-    '<datalist id="starter-roles">' + Object.keys(state.roles).map(function (r) { return '<option value="' + esc(r) + '"></option>'; }).join("") + '</datalist>' +
+    '<form id="starter-form" novalidate>' + Object.keys(entry.fields).map(function (name) { return starterFieldHtml(name, entry.fields[name], entry, state.defaultRole, state.roles); }).join("") +
     '<div class="row"><button type="submit" class="btn btn-primary" id="starter-preview-button">Preview command</button>' +
-    '<button type="button" class="btn" id="starter-example">Load reconnect example</button></div></form>' +
+    '<button type="button" class="btn" id="starter-example" title="Replaces what the form holds with a sample goal">Fill in an example</button></div></form>' +
     (entry.id === "build-review" ? '<div class="starter-build-check"><h3>Build and check · no review</h3><p>Use the current goal and constraints with the coder role instead of an independent review.</p><label>Explicit checks <textarea id="starter-remedy-checks" rows="2" placeholder="One command per line"></textarea></label><button type="button" class="btn" id="starter-build-check">Preview Build and check</button></div>' : "") +
-    '<div class="starter-preview" id="starter-preview" aria-live="polite"><p class="stat-sub">Preview starts nothing. Preview again after sources or configuration change.</p></div>' +
+    '<div class="starter-preview" id="starter-preview" aria-live="polite">' + STARTER_PREVIEW_HINT + "</div>" +
     '<div id="starter-operation" aria-live="polite"></div></section>';
 }
 
@@ -165,7 +201,9 @@ function invalidateStarterPreview(state) {
     if (operation) operation.innerHTML = "";
   }
   var target = el("starter-preview");
-  if (target) target.innerHTML = '<p class="stat-sub">Inputs changed. Preview again before copying a command or starting a new operation.</p>';
+  clearFieldErrors(el("starter-form"));
+  saveDraft(el("starter-form"), starterDraftKey(state));
+  if (target) target.innerHTML = !state.previewed ? STARTER_PREVIEW_HINT : '<p class="stat-sub">Inputs changed. Preview again before copying a command or starting a new operation.</p>';
 }
 
 function applyStarterInputs(state, values) {
@@ -174,6 +212,10 @@ function applyStarterInputs(state, values) {
     var key = node.getAttribute("data-field");
     if (!Object.prototype.hasOwnProperty.call(values, key)) return;
     var value = Array.isArray(values[key]) ? values[key].join("\n") : values[key];
+    if (key === "role" && node.tagName === "SELECT" && !Array.from(node.options).some(function (o) { return o.value === value; })) {
+      node.value = "";  // the default role, or one that is not configured here
+      return;
+    }
     if (node.tagName === "SELECT" && !Array.from(node.options).some(function (o) { return o.value === value; })) throw new Error("Unknown starter variant.");
     node.value = value;
   });
@@ -207,6 +249,19 @@ function requestStarterPreview(state, remedy) {
   }
   var revision = ++state.revision;
   state.preview = null;
+  clearFieldErrors(el("starter-form"));
+  // A recorded plan carries its own goal, so with one chosen the server decides what is missing.
+  var plan = el("starter-form").querySelector('[data-field="plan_artifact"]');
+  var empty = Object.keys(plan && /\S/.test(plan.value) ? {} : state.entry.fields).filter(function (name) {
+    var node = state.entry.fields[name].required && el("starter-form").querySelector('[data-field="' + name + '"]');
+    return node && !/\S/.test(node.value);
+  })[0];
+  if (empty) {
+    el("starter-preview").innerHTML = STARTER_PREVIEW_HINT;
+    showFieldError(el("starter-form"), empty, (state.entry.fields[empty].label || empty) + " is required.");
+    return Promise.resolve();
+  }
+  state.previewed = true;
   var body = { starter_id: state.id, inputs: starterInputs(state), workspace: state.workspace };
   if (remedy) {
     body.remedy = "build-and-check";
@@ -227,7 +282,10 @@ function requestStarterPreview(state, remedy) {
     if (start) start.addEventListener("click", function () { requestStarterStart(state); });
   }).catch(function (err) {
     if (isSuperseded(err)) return;
-    if (STATE.starterView === state && revision === state.revision) el("starter-preview").innerHTML = starterErrorHtml(err);
+    if (STATE.starterView === state && revision === state.revision) {
+      el("starter-preview").innerHTML = starterErrorHtml(err);
+      showPreviewError(el("starter-form"), err);
+    }
   });
 }
 
@@ -254,11 +312,20 @@ function starterPreviewHtml(data, state) {
     '<details><summary>Supplied source provenance and requested step posture</summary><p>Named repository sources are references; this does not prove a runtime has read them.</p><pre class="starter-data">' +
     esc(JSON.stringify({ sources: plan.sources, checks: plan.checks, options: plan.options, flow: plan.flow, provenance: plan.provenance, bindings: plan.bindings, configuration: data.configuration }, null, 2)) + '</pre></details>' +
     '<label>Equivalent CLI command <textarea id="starter-command" readonly rows="6">' + esc(plan.equivalent_command) + '</textarea></label>' +
-    '<button type="button" class="btn" id="starter-copy">Copy command</button>' +
+    '<button type="button" class="btn" id="starter-copy">Copy command</button> ' +
     (canStart ? '<button type="button" class="btn btn-primary" id="starter-start">' +
-      (plan.kind === "flow" ? "Start flow" : plan.provenance.no_edits ? "Ask role" : "Start run") + '</button>' : '') +
+      (plan.kind === "flow" ? "Start flow" : plan.provenance.no_edits ? "Ask role" : "Start run") + '</button>' :
+      state.operation && !state.operation.done ? '' : '<p class="stat-sub" id="starter-copy-only">Copy-only: ' + codeText(starterCopyOnlyReason(data)) + '</p>') +
     '<p class="stat-sub">This equivalent command records an ordinary run. The CLI <code>garuda starter run</code> also records structured starter inputs and source provenance.</p>' +
     '<p class="stat-sub">Plan digest: <code>' + esc(plan.digest) + '</code>. Sources and configuration can change after preview; create a fresh preview when they do.</p>' + authorityHtml;
+}
+
+function starterCopyOnlyReason(data) {
+  var why = starterHostReason();
+  if (why) return why;
+  var first = ((data.authority || {}).diagnostics || [])[0] ||
+    ((data.readiness || {}).diagnostics || []).filter(function (d) { return d.level === "error"; })[0];
+  return first ? withoutCode(first.message, first.code) + " (" + first.code + ")" : "this preview cannot start here.";
 }
 
 function requestStarterStart(state) {
@@ -278,6 +345,7 @@ function requestStarterStart(state) {
   }}).then(function (row) {
     // Its approvals stay alive from any page of this tab (views_flows.js watcher).
     if (typeof watchOperation === "function") watchOperation(operation.id);
+    dropDraft(starterDraftKey(state));
     if (STATE.starterView !== state || state.operation !== operation) return;
     renderStarterOperation(state, row, []);
     pollStarterOperation(state);
@@ -386,6 +454,7 @@ function operationReasonHtml(row) {
   var history = row.reason === "owner.lost";
   return '<p class="notice' + (history ? "" : " err") + ' operation-reason" data-reason="' + esc(row.reason) + '">' +
     (known ? esc(known) + " " : "") + "<code>" + esc(row.reason) + "</code>" +
+    (row.reason === "workspace.busy" ? ' <a href="#/sessions">See what is running</a>' : "") +
     // A background worker's recorded cause, one redacted line with its next step.
     (row.detail ? '<br><span class="operation-detail">' + esc(row.detail) + "</span>" : "") + "</p>";
 }
@@ -397,19 +466,24 @@ function starterOperationHtml(row, approvals, where, grace, timeout, settled) {
     '(also when a step runs in its own process). Each waits up to ' + esc(timeout || 300) + ' seconds unanswered, then it is denied; ' +
     'about ' + esc(grace || 90) + ' seconds after no dashboard tab is watching this run (its tabs were closed), a waiting approval ' +
     'is denied as "stopped watching" and the step sees the denial, while the run keeps going on the server. If the dashboard ' +
-    'stops, a waiting approval is denied at once.</p>';
+    'stops, a waiting approval is denied at once.</p>' +
+    '<p class="stat-sub operation-stop-note"><strong>To stop this run</strong>, stop the dashboard itself (Ctrl-C where <code>garuda web</code> runs). ' +
+    "There is no button for one run: stopping the dashboard interrupts everything it started.</p>";
   var resume = row.kind === "resume";
+  // A settled operation asks nothing more: how approvals expire would only push its result
+  // (or why it was refused) down the page.
+  var settledNow = OPERATION_SETTLED.indexOf(row.status || row.phase) !== -1;
   var follow = (resume ? '<p class="stat-sub" data-resumes="' + esc(row.resumes) + '">Resumes start operation <code>' + esc(row.resumes) + "</code>.</p>" : "") +
     (row.resumed_by ? '<p class="stat-sub" id="operation-resumed-by" data-resumed-by="' + esc(row.resumed_by) + '">Resumed by operation ' +
       (row.session_id ? '<a href="#/sessions/' + encodeURIComponent(row.session_id) + "?operation=" + encodeURIComponent(row.resumed_by) + '">' : "") +
       "<code>" + esc(row.resumed_by) + "</code>" + (row.session_id ? "</a>" : "") + "; this start's own outcome is shown here.</p>" : "");
   return '<section class="card starter-operation-card"' + (resume ? ' data-kind="resume"' : "") + '><h3>' +
-    (resume ? "Dashboard resume" : where === "session" ? "Dashboard operation" : "Starter operation") + '</h3>' + follow + '<p>' +
+    (resume ? "Dashboard resume" : where === "session" ? "Dashboard operation" : "Starter operation") + '</h3>' + (settledNow ? operationReasonHtml(row) : "") + follow + '<p>' +
     chip("operation", row.status || row.phase) + ' ' + chip("flow", operationFlowState(row)) +
     '</p><p class="stat-sub">Operation <code>' + esc(row.operation_id) + '</code>' +
     (row.session_id ? ' · session <code>' + esc(row.session_id) + '</code>' : '') +
-    (row.background ? '. This run continues after the dashboard closes. Answer its durable requests in <a href="#/inbox">Approval inbox</a>.</p>' : keep) +
-    operationReasonHtml(row) + session +
+    (row.background ? '. This run continues after the dashboard closes. Answer its durable requests in <a href="#/inbox">Approval inbox</a>.</p>' : settledNow ? ".</p>" : keep) +
+    (settledNow ? "" : operationReasonHtml(row)) + session +
     '<div class="starter-operation-approvals">' + (row.background ? '<p class="stat-sub">Background approvals use the session channel.</p>' : approvals.length ? approvals.map(function (ask) {
       return '<div class="notice warn"><div class="notice-title">Approval required</div><div class="notice-body"><code>' +
         esc(ask.action) + '</code></div><button type="button" class="btn btn-primary" data-flow-approval="' +
@@ -417,7 +491,7 @@ function starterOperationHtml(row, approvals, where, grace, timeout, settled) {
         '" data-approved="true">Allow</button><button type="button" class="btn" data-flow-approval="' +
         esc(ask.ask_id) + '" data-owner="' + esc(ask.owner) + '" data-digest="' + esc(ask.digest) +
         '" data-approved="false">Deny</button></div>';
-    }).join("") : '<p class="stat-sub">No approval is waiting.</p>') + (row.background ? "" : operationSettledHtml(settled)) +
+    }).join("") : settledNow ? "" : '<p class="stat-sub">No approval is waiting.</p>') + (row.background ? "" : operationSettledHtml(settled)) +
     '</div></section>';
 }
 
@@ -429,7 +503,10 @@ function wireOperationApprovals(host, after) {
       var body = { approved: this.getAttribute("data-approved") === "true",
                    owner: this.getAttribute("data-owner"), digest: this.getAttribute("data-digest") };
       guardAction(this, function () {
-        return api("/api/approvals/" + encodeURIComponent(ask), { method: "POST", body: body }).then(after);
+        return api("/api/approvals/" + encodeURIComponent(ask), { method: "POST", body: body }).then(function (answer) {
+          if (typeof refreshInboxBadge === "function") refreshInboxBadge();
+          return after(answer);
+        });
       }, { busy: "Sending…" });
     });
   });
@@ -470,8 +547,9 @@ function starterResultHtml(row, split) {
   var again = typeof flowRunAgainHtml === "function" ? flowRunAgainHtml(row) : "";
   var result = '<details><summary>Stored output · ' + esc((row.output || {}).scope || "unknown") + '</summary><p class="stat-sub">Stored summaries may be clipped. Missing or withheld output is not success evidence.</p><pre class="starter-data">' +
     esc((row.output || {}).text != null ? row.output.text :
-      (row.output || {}).scope === "artifacts" ? "This flow stores no summary of its own. Its output is the step artifacts in the starter evidence" +
-        ((row.output.pointer || {}).command ? "; `" + row.output.pointer.command + "` lists them." : ".") :
+      (row.output || {}).scope === "artifacts" ? "A flow's output is what its steps wrote: " +
+        (split ? "the Result above shows the last step's, and the Flow card every step's." : "the artifacts in the evidence above.") +
+        ((row.output.pointer || {}).command ? "\n" + row.output.pointer.command + "   lists them in a terminal." : "") :
       "Output unavailable or withheld.") + '</pre></details>' +
     // "Run again" (a flow started from the Flows page) is a real next action on its own.
     (realAction || again ? '<h3>Next action</h3>' : "") +
@@ -500,12 +578,18 @@ function loadStarterResult(sessionId, offset) {
   if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(sessionId)) return;
   var request = {};
   STATE.starterResult = request;
+  // The session page's Result and pipeline show the artifacts this read brings.
+  var page = STATE.sessionPage && STATE.sessionPage.id === sessionId ? STATE.sessionPage : null;
   var evidenceHost = el("starter-evidence-host");
   function current() {
     return STATE.starterResult === request && host.isConnected && el("starter-result-host") === host;
   }
   return api("/api/scenario-runs/" + encodeURIComponent(sessionId) + "?offset=" + (offset || 0)).then(function (row) {
     if (!current()) return;
+    if (page && STATE.sessionPage === page && page.row) {
+      page.artifacts = (offset ? page.artifacts || [] : []).concat(row.artifacts || []);
+      paintSessionPage(page);
+    }
     if (row.starter_metadata === "legacy") {
       host.innerHTML = "";
       if (evidenceHost) evidenceHost.innerHTML = "";
@@ -524,6 +608,7 @@ function loadStarterResult(sessionId, offset) {
     if (next) next.addEventListener("click", function () { loadStarterResult(sessionId, row.coverage.next_offset); });
   }).catch(function (err) {
     if (isSuperseded(err)) return;
-    if (current()) host.innerHTML = starterErrorHtml(err);
+    // A flow that no starter made has no card here, so there is nothing to report as missing.
+    if (current() && !(page && page.row && !page.row.starter_origin)) host.innerHTML = starterErrorHtml(err);
   });
 }

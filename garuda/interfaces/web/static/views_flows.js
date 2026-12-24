@@ -16,6 +16,11 @@
 
 var FLOW_SOURCE_LABEL = { packaged: "packaged example", user: "your config", project: "project file" };
 var FLOW_GUIDE = "https://darshan2104.github.io/Garuda-openagent/workflows/configuration/";
+var FLOW_DYNAMIC_GUIDE = "https://darshan2104.github.io/Garuda-openagent/workflows/orchestrate/";
+
+function flowGuideLinkHtml(href, text) {
+  return '<a href="' + href + '" target="_blank" rel="noopener noreferrer">' + esc(text) + "</a>";
+}
 
 function stopFlowViews() { STATE.flowView = null; }
 
@@ -81,6 +86,43 @@ function flowDelegateText(step) {
     (citer || d.citer ? "; citer " + (citer ? flowMemberText(citer) : d.citer) : "");
 }
 
+/* How often a reviewed step may run: the same words on the card and on the flow's page. */
+function flowReviewText(review) {
+  if (review.max_rounds === 0) return "once, with no further round";
+  return "up to " + review.max_rounds + " more round" + (review.max_rounds === 1 ? "" : "s");
+}
+
+/* A sign-off step in one phrase: a person decides, no agent runs. */
+function flowSignoffText(step) {
+  var s = step.signoff || {};
+  return "waits for you to approve " + (s.artifact ? "the " + s.artifact : "the step before it") +
+    (typeof s.timeout_min === "number" ? ", for up to " + s.timeout_min + " min" : "") +
+    (typeof s.max_rounds === "number" ? ", with up to " + s.max_rounds + " rejection" + (s.max_rounds === 1 ? "" : "s") : "");
+}
+
+function flowCheckText(step) { return "runs " + ((step.check || {}).command || "a command"); }
+
+/* An orchestrate step's bounds; its team has a row each in the step's table. */
+function flowTeamText(step) {
+  var o = step.orchestrate || {}, n = Object.keys(o.agents || {}).length;
+  return "1 lead, " + n + " agent" + (n === 1 ? "" : "s") +
+    (typeof o.max_rounds === "number" ? "; up to " + o.max_rounds + " round" + (o.max_rounds === 1 ? "" : "s") : "") +
+    (typeof o.max_parallel === "number" ? " of " + o.max_parallel + " task" + (o.max_parallel === 1 ? "" : "s") : "");
+}
+
+/* An orchestrate step's table rows: its lead, then every agent by name with what its prompt
+ * tells the lead. Two agents may share a role, so the role rows alone would hide one. */
+function flowTeamMembers(step) {
+  var o = step.orchestrate, agents = (o && o.agents) || {};
+  if (!o) return step.members || [];
+  var bound = function (role) {
+    return (step.members || []).filter(function (m) { return m.role === role; })[0] || { role: role };
+  };
+  return [Object.assign({}, bound(o.lead), { team: "lead" })].concat(Object.keys(agents).map(function (name) {
+    return Object.assign({}, bound(agents[name].role), { team: name, web: agents[name].web, prompt: agents[name].prompt });
+  }));
+}
+
 /* What an orchestrate step is in one phrase: its lead, its named agents and its bounds. */
 function flowOrchestrateText(step) {
   var o = step.orchestrate || {}, agents = o.agents || {};
@@ -94,7 +136,8 @@ function flowOrchestrateText(step) {
     (typeof o.max_parallel === "number" ? " of " + o.max_parallel + " task" + (o.max_parallel === 1 ? "" : "s") : "");
 }
 
-var FLOW_STEP_KIND = { parallel: "parallel group", delegate: "delegate step", orchestrate: "orchestrate step", role: "role step" };
+var FLOW_STEP_KIND = { parallel: "parallel group", delegate: "delegate step", orchestrate: "orchestrate step",
+  signoff: "sign-off step", check: "check step", role: "role step" };
 
 /* One line per step: role → harness/model, review loops, parallel groups and delegate steps visible. */
 function compactPipelineHtml(pipeline) {
@@ -104,9 +147,10 @@ function compactPipelineHtml(pipeline) {
     var members = (step.members || []).map(flowMemberText);
     var line = step.kind === "parallel" ? "parallel: " + members.join(" & ") :
       (step.kind === "delegate" ? flowDelegateText(step) :
-        step.kind === "orchestrate" ? flowOrchestrateText(step) : members.join(""));
+        step.kind === "orchestrate" ? flowOrchestrateText(step) :
+        step.kind === "signoff" ? flowSignoffText(step) : step.kind === "check" ? flowCheckText(step) : members.join(""));
     var review = step.review ? '<span class="flow-compact-review">↻ reviewed by ' + esc(step.review.by) +
-      ", up to " + esc(step.review.max_rounds + 1) + " round" + (step.review.max_rounds ? "s" : "") + "</span>" : "";
+      ", " + esc(flowReviewText(step.review)) + "</span>" : "";
     return '<li data-step="' + esc(step.id) + '"><strong>' + esc(step.id) + "</strong> " + esc(line) + " " + review + "</li>";
   }).join("") + "</ol>";
 }
@@ -161,19 +205,81 @@ function flowReasonFixHtml(reason, command) {
   return codeText(reason.fix);
 }
 
-function flowStartLineHtml(start, host, command) {
+/* A typed message without the code it starts with: the code is shown once, beside it. */
+function withoutCode(message, code) {
+  message = String(message || "");
+  return code && message.indexOf(code + ": ") === 0 ? message.slice(code.length + 2) : message;
+}
+
+/* Reasons the "needs setup" lines (flowSetupHtml) already give in full. */
+var FLOW_SETUP_REASONS = ["starter.missing_roles", "flow.orchestrate_disabled", "flow.signoff_disabled", "flow.parallel_edits_disabled"];
+
+function flowNeedsSetup(row) {
+  return !!((row.missing_roles || []).length || (row.settings_off || []).length);
+}
+
+/* What a flow still needs before it can run, once, in the order to do it: its opt-in switch,
+ * then its roles. `garuda init --flows` writes a whole new file, so `full` (the flow's page)
+ * says what happens to roles the user already has; the Flows page says it once for all. */
+function flowSetupHtml(row, full) {
+  if (!flowNeedsSetup(row)) return "";
+  var missing = row.missing_roles || [], lines = [];
+  // `garuda init --flows` writes the switches that live in garuda.yaml itself.
+  var written = (row.settings_off || []).filter(function (s) {
+    return missing.length && row.source === "packaged" && s.file === "garuda.yaml";
+  });
+  (row.settings_off || []).forEach(function (s) {
+    if (written.indexOf(s) !== -1) return;
+    lines.push('<li data-setting="' + esc(s.setting) + '">Turn it on: this kind of step is off by default. Set <code>' + esc(s.line) +
+      "</code> in your user-level <code>" + esc(s.file) + "</code>.</li>");
+  });
+  if (missing.length) {
+    lines.push('<li class="flow-missing">Define the role' + (missing.length === 1 ? "" : "s") + " <code>" + missing.map(esc).join("</code>, <code>") + "</code>: " +
+      (row.source === "packaged"
+        ? '<code class="flow-setup-command">garuda init --flows ' + esc(row.name) + "</code> proposes " + (missing.length === 1 ? "it" : "them") + written.map(function (s) {
+            return ' and turns on <code data-setting="' + esc(s.setting) + '">' + esc(s.line) + "</code>";
+          }).join("") + "."
+        : "add " + (missing.length === 1 ? "it" : "them") + " under <code>roles:</code> in garuda.yaml.") + "</li>");
+  }
+  return '<div class="flow-setup"><p><strong>Needs setup</strong></p><ol>' + lines.join("") + "</ol>" +
+    (full && missing.length && row.source === "packaged" ? flowInitNoteHtml() : "") + "</div>";
+}
+
+function flowInitNoteHtml() {
+  return '<p class="stat-sub flow-init-note"><code>garuda init --flows</code> shows the new garuda.yaml and asks before it writes. ' +
+    "Writing replaces the whole file and keeps the old one beside it as a backup, so roles and flows you wrote yourself have to be copied back. " +
+    "To keep your file as it is, add the missing roles under <code>roles:</code> by hand. For several flows, name them together: " +
+    "<code>--flows pair,orchestrate</code>.</p>";
+}
+
+/* A flow's own error, unless it is the missing roles that flowSetupHtml lists. */
+function flowErrorHtml(row) {
+  if (!row.error || (row.missing_roles || []).length) return "";
+  return '<div class="notice err flow-error" data-error="' + esc(row.error.code) + '"><div class="notice-title">This flow cannot be read</div><div class="notice-body">' +
+    codeText(withoutCode(row.error.message, row.error.code)) + "<br>" + codeText(row.error.fix) +
+    ' <span class="stat-sub"><code>' + esc(row.error.code) + "</code></span></div></div>";
+}
+
+function flowStartLineHtml(start, host, command, row) {
   start = start || { supported: false, reasons: [] };
   if (start.supported) return '<p class="flow-start-line" data-start="yes">Start from dashboard: <strong>yes</strong></p>';
-  var reasons = (start.reasons || []).filter(function (r) {
-    return !(host && !host.start_available && FLOW_HOST_REASONS.indexOf(r.code) !== -1);
+  var hosted = (start.reasons || []).filter(function (r) {
+    return host && !host.start_available && FLOW_HOST_REASONS.indexOf(r.code) !== -1;
   });
+  var setup = row && flowNeedsSetup(row);
+  var reasons = (start.reasons || []).filter(function (r) {
+    return hosted.indexOf(r) === -1 && !(setup && FLOW_SETUP_REASONS.indexOf(r.code) !== -1);
+  });
+  // Nothing to copy before the setup is done: a preview of it is refused.
+  if (setup && (row.missing_roles || []).length && !reasons.length) {
+    return '<p class="flow-start-line" data-start="copy-only">Start from dashboard: <strong>after the setup above</strong></p>';
+  }
   return '<div class="flow-start-line" data-start="copy-only"><p>Start from dashboard: <strong>copy-only</strong>' +
-    (reasons.length < (start.reasons || []).length ? ' <span class="stat-sub">(this dashboard' +
-      (reasons.length ? ", and:" : ")") + "</span>" : "") + "</p>" +
+    (hosted.length ? ' <span class="stat-sub">(this dashboard)</span>' : "") + (reasons.length && hosted.length ? ", and:" : "") + "</p>" +
     '<ul class="starter-diagnostics">' + reasons.map(function (r) {
-      return '<li data-reason="' + esc(r.code) + '"><code>' + esc(r.code) + "</code> " + codeText(r.message) +
+      return '<li data-reason="' + esc(r.code) + '">' + codeText(withoutCode(r.message, r.code)) +
         '<br><span class="stat-sub">' + flowReasonFixHtml(r, command) +
-        "</span></li>";
+        " <code>" + esc(r.code) + "</code></span></li>";
     }).join("") + "</ul></div>";
 }
 
@@ -182,22 +288,27 @@ function flowCardHtml(row, workspace, host) {
   return '<section class="card flow-card" data-flow="' + esc(row.name) + '"><h2><a href="' + flowHref(row.name, workspace) + '">' +
     esc(row.name) + "</a></h2>" +
     '<p class="chips flow-card-meta">' + flowSourceHtml(row) + " " +
-    chip("readiness", row.error ? "error" : (state.status || "not checked"), state.can_run ? "chip-on" : (row.error ? "chip-bad" : "chip-off")) +
+    chip("readiness", flowNeedsSetup(row) ? "needs setup" : row.error ? "error" : (state.status || "not checked"),
+      flowNeedsSetup(row) ? "chip-off" : state.can_run ? "chip-on" : (row.error ? "chip-bad" : "chip-off")) +
     " " + chip("steps", row.steps) + "</p>" +
     (row.description ? '<p class="stat-sub">' + esc(row.description) + "</p>" : "") +
-    compactPipelineHtml(row.pipeline) +
-    (row.error ? '<div class="notice err flow-error" data-error="' + esc(row.error.code) + '"><div class="notice-title">' +
-      esc(row.error.code) + '</div><div class="notice-body">' + codeText(row.error.message) + "<br>" + codeText(row.error.fix) + "</div></div>" : "") +
-    ((row.missing_roles || []).length ? '<p class="flow-missing">Missing roles: <code>' + row.missing_roles.map(esc).join("</code>, <code>") +
-      "</code> — define them in garuda.yaml (<code>garuda init</code> proposes them).</p>" : "") +
-    flowStartLineHtml(row.start, host, flowCliCommand(row.name, host && host.workspace)) +
+    compactPipelineHtml(row.pipeline) + (flowIsDynamic(row) ? '<p class="stat-sub">A dynamic workflow: the lead decides the tasks while it runs. ' +
+      flowGuideLinkHtml(FLOW_DYNAMIC_GUIDE, "How it works") + "</p>" : "") +
+    flowErrorHtml(row) + flowSetupHtml(row) +
+    flowStartLineHtml(row.start, host, flowCliCommand(row.name, host && host.workspace), row) +
     '<a class="btn" href="' + flowHref(row.name, workspace) + '">Open flow</a></section>';
 }
+
+function flowIsDynamic(row) {
+  return ((row.pipeline && row.pipeline.steps) || []).some(function (s) { return s.kind === "orchestrate"; });
+}
+
+var FLOW_NEEDS_LINUX = "Starting from the dashboard needs Linux with process supervision, which this host does not have.";
 
 function flowHostNoticeHtml(host) {
   if (!host || host.start_available) return "";
   var why = host.mode === "read-only" ? "This dashboard is read-only." :
-    "This host has no Linux supervisor, which owned dashboard starts need.";
+    FLOW_NEEDS_LINUX;
   return '<div class="notice" id="flows-copy-only"><div class="notice-title">Copy-only here</div><div class="notice-body">' +
     esc(why) + " Preview any flow and copy its command to run it in a terminal.</div></div>";
 }
@@ -213,11 +324,16 @@ function flowsView() {
     var ordered = own.concat(data.flows.filter(function (row) { return row.source === "packaged"; }));
     render('<div class="page-head"><h1>Flows</h1>' + flowWorkspaceHtml(workspace) +
       '<a class="btn" href="#/sessions">Follow a run</a></div>' +
-      "<p>A flow runs ordered steps, each by a role bound to a coding agent. Choose one to see its pipeline, preview a run and start it.</p>" +
+      '<p id="flows-intro">A flow runs ordered steps, each by a role bound to a coding agent. In a dynamic workflow (<code>orchestrate</code>) one step has a lead ' +
+      "that splits the task between a team of agents while it runs; " + flowGuideLinkHtml(FLOW_DYNAMIC_GUIDE, "read how it works") +
+      ". Choose a flow to see its pipeline, preview a run and start it.</p>" +
       flowHostNoticeHtml(data.host) +
       (data.config_error ? '<div class="notice err" id="flows-config-error"><div class="notice-title">' + esc(data.config_error.code) +
         '</div><div class="notice-body">' + codeText(data.config_error.message) + "<br>" + codeText(data.config_error.fix) +
         " Only the packaged flows are listed until it loads.</div></div>" : "") +
+      (ordered.some(function (row) { return row.source === "packaged" && (row.missing_roles || []).length; })
+        ? '<div class="notice" id="flows-setup"><div class="notice-title">Some flows need roles you have not defined</div><div class="notice-body">Each card names what its flow needs.' +
+          flowInitNoteHtml() + "</div></div>" : "") +
       (own.length ? "" : '<div class="empty" id="flows-empty"><p><strong>No flows of your own yet.</strong> A flow is a list of steps under ' +
         "<code>flows:</code> in garuda.yaml, each run by one of your roles; <code>garuda config show --flow plan-only</code> prints one to copy.</p>" +
         '<p><a href="' + FLOW_GUIDE + '" target="_blank" rel="noopener noreferrer">How to define a flow</a> · the packaged examples are below.</p></div>') +
@@ -250,15 +366,20 @@ function flowInputText(input) {
 }
 
 function flowMembersHtml(members) {
+  if (!(members || []).length) return "";  // a sign-off or a check has no agent of its own
+  var team = members.some(function (m) { return m.team; });
   // .table-stack with data-th: at phone width each row stacks into labelled cells.
   function cell(label, html) { return '<td data-th="' + label + '">' + html + "</td>"; }
-  return '<div class="table-wrap"><table class="starter-bindings table-stack flow-members"><thead><tr><th>Role</th><th>Runtime / model</th>' +
+  return '<div class="table-wrap"><table class="starter-bindings table-stack flow-members"><thead><tr><th>' + (team ? "Agent" : "Role") + '</th><th>Runtime / model</th>' +
     "<th>Effort</th><th>Permission: configured → effective</th><th>Writes</th><th>Fallbacks</th></tr></thead><tbody>" +
     (members || []).map(function (m) {
       var perm = m.permission || {};
       var part = flowDelegatePart(m);
-      return '<tr data-role="' + esc(m.role) + '"' + (part ? ' data-part="' + esc(part) + '"' : "") + ">" +
-        cell("Role", esc(m.role) + (part ? ' <span class="stat-sub">(' + esc(part) + ")</span>" : "")) +
+      return '<tr data-role="' + esc(m.role) + '"' + (m.team ? ' data-agent="' + esc(m.team) + '"' : "") + (part ? ' data-part="' + esc(part) + '"' : "") + ">" +
+        cell(m.team ? "Agent" : "Role", (m.team
+          ? "<strong>" + esc(m.team) + '</strong> <span class="stat-sub">role ' + esc(m.role) + (m.web ? " · web" : "") + "</span>" +
+            (m.prompt ? '<div class="stat-sub flow-agent-prompt">' + esc(m.prompt) + "</div>" : "")
+          : esc(m.role) + (part ? ' <span class="stat-sub">(' + esc(part) + ")</span>" : ""))) +
         cell("Runtime / model", esc(m.runtime_id || "unknown") + " / " + esc(m.model_id || "harness default") +
           (m.harness_mode ? " · mode " + esc(m.harness_mode) : "")) +
         cell("Effort", esc(m.effort || "default")) +
@@ -281,25 +402,27 @@ function flowPipelineHtml(pipeline) {
       return '<li class="pipe-step pipe-pending" data-step="' + esc(step.id) + '"><div class="pipe-head"><span class="pipe-no">' + (index + 1) +
         "</span><strong>" + esc(step.id) + '</strong> <span class="pill unknown">' + esc(FLOW_STEP_KIND[step.kind] || "role step") +
         "</span>" + (step.write_policy ? " " + chip("write policy", step.write_policy) : "") + "</div>" +
-        flowMembersHtml(step.members) +
+        flowMembersHtml(flowTeamMembers(step)) +
+        (step.kind === "signoff" ? '<p class="pipe-own">Sign-off: ' + esc(flowSignoffText(step)) + ".</p>" :
+          step.kind === "check" ? '<p class="pipe-own">Check: ' + esc(flowCheckText(step)) + "</p>" : "") +
         '<dl class="pipe-detail">' +
         (step.kind === "delegate" ? "<dt>Delegate</dt><dd>" + esc(flowDelegateText(step)) +
           (step.delegate && step.delegate.mode === "edit"
             ? " · runs on the host, separated, not confined: each session edits its own copy, and Garuda combines the workers' proved work into the workspace once</dd>"
             : " · runs on the host under a guardrail, not confinement: the lead's" + (step.delegate && step.delegate.citer ? " and the citer's" : "") +
               " requests are denied, a worker's public web fetches are approved</dd>") : "") +
-        (step.kind === "orchestrate" ? "<dt>Orchestrate</dt><dd>" + esc(flowOrchestrateText(step)) + "</dd>" : "") +
-        "<dt>Inputs</dt><dd>" + ((step.inputs || []).length ? step.inputs.map(function (i) { return esc(flowInputText(i)); }).join(", ") : "none") + "</dd>" +
+        (step.kind === "orchestrate" ? "<dt>Team</dt><dd>" + esc(flowTeamText(step)) + "</dd>" : "") +
+        // A sign-off has no agent, artifacts or limits of its own: nothing to list.
+        (step.kind === "signoff" ? "</dl>" : "<dt>Inputs</dt><dd>" + ((step.inputs || []).length ? step.inputs.map(function (i) { return esc(flowInputText(i)); }).join(", ") : "none") + "</dd>" +
         "<dt>Outputs</dt><dd>" + ((step.outputs || []).length ? step.outputs.map(esc).join(", ") : "none") + "</dd>" +
-        (step.review ? "<dt>Review</dt><dd>by " + esc(step.review.by) + ", up to " + esc(step.review.max_rounds) + " more round" +
-          (step.review.max_rounds === 1 ? "" : "s") + " · " + (step.review.independent ? "independent reviewer required" : "independence waived") + "</dd>" : "") +
+        (step.review ? "<dt>Review</dt><dd>by " + esc(step.review.by) + ", " + esc(flowReviewText(step.review)) + " · " + (step.review.independent ? "independent reviewer required" : "independence waived") + "</dd>" : "") +
         "<dt>Retries</dt><dd>" + esc(step.retries) + "</dd>" +
         "<dt>Limits</dt><dd>" + esc(flowLimitsText(step.limits)) + "</dd>" +
         (step.long_run ? "<dt>Long run</dt><dd>" + (step.long_run.applies === false ? "not used (only ACP role steps run long) · " :
           step.long_run.applies === null ? "unknown whether it applies · " : "") + esc("up to " + step.long_run.max_hours + " h, " +
           step.long_run.max_turns + " turns, a new session every " + step.long_run.session_turns + " turns or " + step.long_run.session_hours +
           " h, stop after " + step.long_run.no_progress_turns + " turns without progress (from the " + step.long_run.source + ")") + "</dd>" : "") +
-        "<dt>Owned backstop</dt><dd>" + esc(flowBackstopText(step.owned_backstop)) + "</dd></dl>" +
+        "<dt>Owned backstop</dt><dd>" + esc(flowBackstopText(step.owned_backstop)) + "</dd></dl>") +
         (passes.length ? '<div class="pipe-pass stat-sub">passes on: ' + passes.map(function (e) {
           return esc(e.kind === "review" ? "its work for review" : e.type + (e.member ? " (" + e.member + ")" : "")) + " → " + esc(e.to);
         }).join(", ") + "</div>" : "") + "</li>";
@@ -318,6 +441,8 @@ function flowLoginsHtml(logins) {
   }).join(" · ") + "</p>";
 }
 
+var FLOW_PREVIEW_HINT = '<p class="stat-sub">Preview starts nothing. Editing any field discards the preview.</p>';
+
 function flowFormHtml() {
   return '<section class="card starter-form flow-run"><h2>Run this flow</h2>' +
     '<form id="flow-form" novalidate>' +
@@ -325,7 +450,7 @@ function flowFormHtml() {
     '<label>Sources <textarea data-field="sources" rows="2" placeholder="One source per line: repo/path#section or session:NAME"></textarea></label>' +
     '<label>Explicit checks <textarea data-option="checks" rows="2" placeholder="One command per line; they join the configured checks"></textarea></label>' +
     '<div class="row"><button type="submit" class="btn btn-primary" id="flow-preview-button">Preview</button></div></form>' +
-    '<div id="flow-preview" class="starter-preview" aria-live="polite"><p class="stat-sub">Preview starts nothing. Editing any field discards the preview.</p></div>' +
+    '<div id="flow-preview" class="starter-preview" aria-live="polite">' + FLOW_PREVIEW_HINT + "</div>" +
     '<div id="flow-operation" aria-live="polite"></div></section>';
 }
 
@@ -341,17 +466,19 @@ function flowDetailView(name) {
       '<a class="btn" href="#/flows?workspace=' + esc(workspace) + '">All flows</a></div>' +
       '<p class="chips flow-card-meta">' + flowSourceHtml(row) + (row.source_file ? ' <span class="stat-sub">' + esc(row.source_file) + "</span>" : "") + "</p>" +
       (row.description ? "<p>" + esc(row.description) + "</p>" : "") +
-      flowHostNoticeHtml(data.host) +
-      (row.error ? '<div class="notice err flow-error" data-error="' + esc(row.error.code) + '"><div class="notice-title">' + esc(row.error.code) +
-        '</div><div class="notice-body">' + codeText(row.error.message) + "<br>" + codeText(row.error.fix) + "</div></div>" : "") +
+      (flowIsDynamic(row) ? '<p id="flow-dynamic">A dynamic workflow: the lead splits the task between the agents below while it runs, round by round. ' +
+        flowGuideLinkHtml(FLOW_DYNAMIC_GUIDE, "Read how it works") + ".</p>" : "") +
+      flowHostNoticeHtml(data.host) + flowErrorHtml(row) +
+      (flowNeedsSetup(row) ? '<div class="notice" id="flow-setup">' + flowSetupHtml(row, true) + "</div>" : "") +
       flowPipelineHtml(row.pipeline) +
       '<section class="card" id="flow-readiness"><h2>Readiness</h2>' +
       (row.readiness ? starterReadinessHtml(row.readiness) : '<p class="stat-sub">Not checked: the flow did not resolve.</p>') +
-      flowLoginsHtml(data.logins) + flowStartLineHtml(row.start, data.host, flowCliCommand(row.name, data.workspace)) + "</section>" +
+      flowLoginsHtml(data.logins) + flowStartLineHtml(row.start, data.host, flowCliCommand(row.name, data.workspace), row) + "</section>" +
       flowFormHtml());
     wireFlowWorkspace("#/flows/" + encodeURIComponent(name));
     wireFlowForm(state);
-    prefillFlowTask(state, routeParams().from);
+    if (routeParams().from) prefillFlowTask(state, routeParams().from);
+    else restoreDraft(el("flow-form"), flowDraftKey(state));
   }).catch(function (err) {
     if (isSuperseded(err) || STATE.flowView !== state) return;
     if (err.status === 401) { render(tokenRequiredPanel()); return; }
@@ -391,12 +518,85 @@ function flowInputs() {
   return values;
 }
 
+/* --- drafts ------------------------------------------------------------------
+ * What was typed in a flow or starter form, kept for this tab (sessionStorage) until the run
+ * starts: a reload, Back or a look at another flow never empties a form. */
+function flowDraftKey(state) { return "garuda_draft_flow:" + state.workspace + ":" + state.name; }
+
+function draftFields(form) { return Array.from(form.querySelectorAll("[data-field], [data-option]")); }
+
+function draftName(node) { return node.getAttribute("data-field") || "option:" + node.getAttribute("data-option"); }
+
+function saveDraft(form, key) {
+  var values = {};
+  draftFields(form).forEach(function (node) {
+    var value = node.type === "checkbox" ? node.checked : node.value;
+    if (value) values[draftName(node)] = value;
+  });
+  try {
+    if (Object.keys(values).length) sessionStorage.setItem(key, JSON.stringify(values));
+    else sessionStorage.removeItem(key);
+  } catch (e) { /* no storage: this page only */ }
+}
+
+function restoreDraft(form, key) {
+  var values = null;
+  try { values = JSON.parse(sessionStorage.getItem(key) || "null"); } catch (e) { values = null; }
+  if (!form || !values || typeof values !== "object") return;
+  draftFields(form).forEach(function (node) {
+    var name = draftName(node);
+    if (!Object.prototype.hasOwnProperty.call(values, name)) return;
+    if (node.type === "checkbox") { node.checked = values[name] === true; return; }
+    var before = node.value;
+    node.value = String(values[name]);
+    if (node.tagName === "SELECT" && node.selectedIndex === -1) node.value = before;  // no longer offered
+  });
+}
+
+function dropDraft(key) { try { sessionStorage.removeItem(key); } catch (e) { /* nothing kept */ } }
+
+/* --- what is wrong with a form, beside the field --- */
+function clearFieldErrors(form) {
+  form.querySelectorAll(".field-error").forEach(function (node) { node.remove(); });
+  form.querySelectorAll("[aria-invalid]").forEach(function (node) {
+    node.removeAttribute("aria-invalid");
+    node.removeAttribute("aria-describedby");
+  });
+}
+
+/* Marks `name`'s field, says why under it and moves the focus there. False: no such field. */
+function showFieldError(form, name, message) {
+  var field = form.querySelector('[data-field="' + name + '"]');
+  if (!field) return false;
+  var note = document.createElement("span");
+  note.className = "field-error";
+  note.id = "field-error-" + name;
+  note.textContent = message;
+  field.insertAdjacentElement("afterend", note);
+  field.setAttribute("aria-invalid", "true");
+  field.setAttribute("aria-describedby", note.id);
+  field.focus();
+  return true;
+}
+
+/* A refused preview, beside the field it is about: which one its typed code names. */
+function showPreviewError(form, err) {
+  var code = String(err.code || "");
+  var name = code.indexOf("starter.source_") === 0 ? "sources"
+    : code === "starter.missing_roles" || code === "starter.role_invalid" ? "role" : null;
+  return !!name && showFieldError(form, name, withoutCode(err.message, code).replace(/`/g, ""));
+}
+
 function invalidateFlowPreview(state) {
+  var previewed = !!state.previewed;
   state.revision++;
   state.preview = null;
   state.operation = null;
+  clearFieldErrors(el("flow-form"));
+  saveDraft(el("flow-form"), flowDraftKey(state));
   var target = el("flow-preview");
-  if (target) target.innerHTML = '<p class="stat-sub" id="flow-preview-stale">Inputs changed. Preview again before copying the command or starting.</p>';
+  if (target) target.innerHTML = previewed
+    ? '<p class="stat-sub" id="flow-preview-stale">Inputs changed. Preview again before copying the command or starting.</p>' : FLOW_PREVIEW_HINT;
   var operation = el("flow-operation");
   if (operation) operation.innerHTML = "";
 }
@@ -415,6 +615,13 @@ function requestFlowPreview(state) {
   var revision = ++state.revision;
   state.preview = null;
   state.operation = null;
+  clearFieldErrors(el("flow-form"));
+  if (!/\S/.test(el("flow-form").querySelector('[data-field="goal"]').value)) {
+    el("flow-preview").innerHTML = FLOW_PREVIEW_HINT;
+    showFieldError(el("flow-form"), "goal", "Task is required.");
+    return Promise.resolve();
+  }
+  state.previewed = true;
   var inputs = Object.assign({ flow: state.name }, flowInputs());
   var stillHere = viewGuard();
   var submitted = submittedViewInputs(el("flow-form"));
@@ -435,6 +642,7 @@ function requestFlowPreview(state) {
     }, function (err) {
       if (isSuperseded(err) || !stillHere() || STATE.flowView !== state || revision !== state.revision) return;
       el("flow-preview").innerHTML = starterErrorHtml(err);
+      showPreviewError(el("flow-form"), err);
     });
 }
 
@@ -516,9 +724,9 @@ function flowPreviewHtml(data, state) {
   var blockers = ((data.authority || {}).diagnostics || []);
   return "<h3>Preview</h3>" + starterReadinessHtml(data.readiness) +
     (blockers.length ? '<ul class="starter-diagnostics" id="flow-authority">' + blockers.map(function (d) {
-      return '<li data-diagnostic="' + esc(d.code) + '"><code>' + esc(d.code) + "</code> " + codeText(d.message) +
+      return '<li data-diagnostic="' + esc(d.code) + '">' + codeText(withoutCode(d.message, d.code)) +
         '<br><span class="stat-sub">' + flowReasonFixHtml(d, flowCommandWithoutChecks(plan.equivalent_command, d.code)) +
-        "</span></li>";
+        " <code>" + esc(d.code) + "</code></span></li>";
     }).join("") + "</ul>" : "") +
     '<p class="chips">' + chip("verification", plan.provenance.verification) + " " + chip("role invocations ≤", plan.limits.max_role_invocations) + " " +
     chip("review pairs ≤", plan.limits.review_pairs) + " " + chip("cost", plan.limits.cost) + "</p>" +
@@ -533,7 +741,7 @@ function flowPreviewHtml(data, state) {
 function flowCopyOnlyReason(data) {
   var health = STATE.health || {};
   if (!health.capabilities || !health.capabilities.starter_start) {
-    return health.mode === "read-only" ? "this dashboard is read-only." : "this host cannot own a flow start (it needs the Linux supervisor).";
+    return health.mode === "read-only" ? "this dashboard is read-only." : "starting from the dashboard needs Linux with process supervision.";
   }
   var first = ((data.authority || {}).diagnostics || [])[0] ||
     ((data.readiness || {}).diagnostics || []).filter(function (d) { return d.level === "error"; })[0];
@@ -564,6 +772,7 @@ function requestFlowStart(state) {
   }}).then(function (row) {
     // Remembered for this tab before anything else: its approvals now stay alive on any page.
     watchOperation(row.operation_id);
+    dropDraft(flowDraftKey(state));
     if (!stillHere() || STATE.flowView !== state || state.operation !== operation) return;
     followFlowOperation(state, row);
   }, function (err) {

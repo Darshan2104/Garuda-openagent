@@ -19,7 +19,9 @@ Payload (``GET /api/flows``)::
             "platform": "linux" | <other>, "max_permission": str | null}
     FLOW = {"name", "description", "source": "packaged" | "user" | "project",
             "source_file", "trusted", "steps": int, "roles": [ROLE],
-            "missing_roles": [ROLE], "error": {"code", "message", "fix"} | null,
+            "missing_roles": [ROLE],
+            "settings_off": [{"setting", "file", "line"}],   # opt-in switches it still needs
+            "error": {"code", "message", "fix"} | null,
             "readiness": READINESS | null,   # the run-flow readiness, owned when write mode
             "pipeline": PIPELINE,            # garuda.scenarios.pipeline
             "start": {"supported": bool, "reasons": [{"code", "message", "fix"}]}}
@@ -97,7 +99,7 @@ def _probe(name: str, root, context):
                                                       "flow_source": context.source})
 
 
-def _start(ctx, name: str, root, context, state, failure=None) -> dict:
+def _start(ctx, name: str, root, context, state, failure=None, settings_off=()) -> dict:
     """Whether the dashboard would start this flow now, and every reason it would not."""
     reasons: list[dict] = []
 
@@ -131,7 +133,35 @@ def _start(ctx, name: str, root, context, state, failure=None) -> dict:
         failure = failure or {"code": "flow.not_resolved",
                               "message": "The flow's roles could not be resolved.", "fix": _NAME_FIX}
         add(failure["code"], failure["message"], failure["fix"])
+        # The checks above did not run: name the switch now, not after the roles are fixed.
+        for row in settings_off:
+            add(_SETTING_CODES.get(row["setting"], "flow.setting_disabled"),
+                f"This flow needs `{row['line']}`, which is off.",
+                f"Set `{row['line']}` in your user-level {row['file']}.")
     return {"supported": not reasons, "reasons": reasons}
+
+
+#: The typed reason of a flow whose opt-in switch is off, as `garuda flow run` refuses it.
+_SETTING_CODES = {"approvals.signoff_steps": "flow.signoff_disabled",
+                  "approvals.parallel_edits": "flow.parallel_edits_disabled",
+                  "flows.orchestrate": "flow.orchestrate_disabled"}
+
+
+def _settings_off(flow: dict, resolved) -> list[dict]:
+    """The opt-in settings ``flow`` needs that are off: each with its file and its line."""
+    from garuda.flows import packaged
+
+    try:
+        needed = packaged.needed_settings(flow, resolved)
+    except Exception:  # noqa: BLE001 - unknown: the start checks still answer
+        return []
+    out = []
+    for setting in (name for name, on in needed.items() if not on):
+        section, _, key = setting.partition(".")
+        out.append({"setting": setting, "line": f"{section}: {{{key}: true}}",
+                    "file": "settings.yaml" if setting in packaged.SETTINGS_YAML
+                    else "garuda.yaml"})
+    return out
 
 
 def _row(ctx, entry, root, name: str, flow: dict, source: str, resolved) -> dict:
@@ -141,7 +171,7 @@ def _row(ctx, entry, root, name: str, flow: dict, source: str, resolved) -> dict
     row = {"name": name, "description": flow.get("description"),
            "source": _SOURCES.get(source, source), "source_file": None, "trusted": None,
            "steps": len(flow.get("steps", [])), "roles": roles, "missing_roles": missing,
-           "error": None, "readiness": None}
+           "settings_off": _settings_off(flow, resolved), "error": None, "readiness": None}
     context = state = None
     try:
         context = resolve_launch(entry, {"flow": name}, root)
@@ -152,14 +182,19 @@ def _row(ctx, entry, root, name: str, flow: dict, source: str, resolved) -> dict
         if not isinstance(exc, RESOLUTION_ERRORS):
             logger.warning("Flow %s could not be resolved", name, exc_info=True)
         row["error"] = {"code": getattr(exc, "code", "flow.not_resolved"), "message": str(exc),
-                        "fix": (f"Define {', '.join(missing)} in your garuda.yaml (`garuda init` proposes them)."
-                                if missing else _NAME_FIX)}
+                        "fix": _roles_fix(name) if missing else _NAME_FIX}
         context = state = None
         row["pipeline"] = _static(project_static, name, flow, source, resolved, root)
     origin = (context.flow_origin if context is not None else None) or _origin(source, root)
     row["source_file"], row["trusted"] = origin.get("file"), origin.get("trusted")
-    row["start"] = _start(ctx, name, root, context, state, row["error"])
+    row["start"] = _start(ctx, name, root, context, state, row["error"], row["settings_off"])
     return row
+
+
+def _roles_fix(name: str) -> str:
+    from garuda.flows import packaged
+
+    return packaged.roles_fix(name)
 
 
 def _origin(source: str, root) -> dict:

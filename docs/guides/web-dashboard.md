@@ -371,7 +371,8 @@ that changes anything.
 your own (from your `garuda.yaml`), the project's (from its `garuda.yaml`, with a
 warning that it is not your configuration and whether that file is trusted), and
 the packaged examples. Each card shows its steps (step → role → harness/model,
-with review loops and parallel groups), readiness, missing roles with the fix,
+with review loops and parallel groups), readiness, missing roles and settings with
+the command that sets them up,
 and **Start from dashboard: yes** or **copy-only** with the reason. A flow whose
 roles cannot be resolved is listed with its error and its configured steps; a
 `garuda.yaml` that cannot be loaded leaves the packaged flows listed beside its
@@ -394,7 +395,8 @@ starting: a step without `deadline_min` is stopped at the backstop (the actual
 minutes), a flow started here resumes only through a write-mode dashboard's
 owned resume ([Resume a dashboard flow](#resume-a-dashboard-flow); `garuda flow
 resume` refuses it with `flow.operation_managed`), and stopping the dashboard
-interrupts it. Editing any field discards the preview. The task the flow receives starts with a title made of the first words
+interrupts it. Editing any field discards the preview. What you typed is kept in
+this browser tab until the flow starts, so a reload does not lose it. The task the flow receives starts with a title made of the first words
 of your **Task** (lowercase letters and digits only), so its session is named
 after your task, as the equivalent `garuda flow run` command names it (`implement-the-textkit-package-so`,
 then the next free suffix such as `-2`; step sessions draw from the same names,
@@ -715,7 +717,8 @@ Start with `garuda web --read-only --allow-workspace .` and open **Starters**.
 Choose a journey, enter its goal or question, and optionally name repository
 regular non-symlink repository sources (`path#section`) or existing context
 (`session:NAME`), one per line.
-**Load reconnect example** fills the installed example; it does not create files.
+**Fill in an example** replaces what the form holds with a sample goal; it does not
+create files. What you typed is kept in this browser tab, so a reload does not lose it.
 The build starter lets you select its flow variant and an explicit validated
 plan reference. Select a workspace from the operator's allowlist.
 
@@ -997,7 +1000,9 @@ A session's page leads with the work, and keeps the evidence below:
   run started from **Starters** stores no result on its own session (its
   runtime reads `flow`): its Result shows its step session's final message and
   files, with a link to that session (`result_from` in the session's JSON).
-  A multi-step flow shows its steps' results in its pipeline instead.
+  A completed multi-step flow shows what its last step wrote (for example the plan
+  or the review); each **out:** name in its pipeline opens that step's text. A flow
+  that stopped says why once, with the command that resumes it.
 - For a flow, a vertical pipeline of its steps: who ran each (role → harness
   and model), its status, attempts with their duration, workspace change and
   a link to each attempt's session, the artifacts it passed on, and the review
@@ -1060,7 +1065,8 @@ A session's page leads with the work, and keeps the evidence below:
   agent, runtime and model, status, the files it changed and, for a task that is not
   done, why. A task's notes and full assignment open with a click and stay open
   through updates. Above the table are what runs now (**Lead turn 2** or **Round 1:
-  1 of 3 tasks settled**), the lead's latest plan and its summary. When the lead
+  1 of 3 tasks settled**), the lead's latest plan, its earlier plans (closed) and its
+  summary. Each round links to the lead session that decided it. When the lead
   gave no usable summary the card says **Garuda wrote this summary, not the lead**.
   Once the flow completes, the **Result** card points to that summary.
   Every attempt is listed, newest first; tasks a resume kept say **reused from
@@ -1084,7 +1090,7 @@ A session's page leads with the work, and keeps the evidence below:
   or past it. A step without a silence limit (no `limits.silence_min`) reads
   **no silence limit is set for this step** instead of "within its limit". An
   `orchestrate` step's limits apply to each session on its own, so its line shows them
-  as `garuda flow show` does (**limit for each lead and agent session: 600s**), without
+  in minutes (**each lead and agent session may be silent for 10 min**), without
   a quiet time. **Recent turns** lists the attempt's last turns newest first
   (turn, harness session, what happened in words, duration, files changed,
   context), three shown and the rest one click away. A field the live view
@@ -1095,7 +1101,8 @@ A session's page leads with the work, and keeps the evidence below:
   **interrupted · attempt 1**, says the process exited before it recorded an
   outcome, and links the attempt's step session and trace. A step stopped on something that is
   not a pause (a quarantine) says why here, and `garuda flow resume <id>`
-  where the engine lists the stop as resumable. An older flow, or one whose
+  where the engine lists the stop as resumable. Before the first step the page says
+  **Starting the first step…**, or that the run waits in the queue. An older flow, or one whose
   records the reader cannot read, says **No live detail recorded for this
   step**. Every value is the shared live view (`garuda flow show --json`'s
   `live`), nothing estimated; the block updates in place on the page's

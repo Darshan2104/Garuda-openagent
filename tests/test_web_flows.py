@@ -175,9 +175,20 @@ def test_a_packaged_flow_with_missing_roles_names_them(context):
     gy.user_path().write_text(gy.dump({"version": 1, "roles": roles, "flows": {"mine": MINE}}))
     row = _body(_get(context, "/api/flows/plan-only"))["flow"]
     assert row["error"]["code"] == "starter.missing_roles"
-    assert row["missing_roles"] == ["planner"] and "planner" in row["error"]["fix"]
+    assert row["missing_roles"] == ["planner"] and "planner" in row["error"]["message"]
+    # The command that proposes this flow's roles, and what it does to the file (it replaces it).
+    assert "garuda init --flows plan-only" in row["error"]["fix"]
+    assert "replaces your garuda.yaml" in row["error"]["fix"] and "backup" in row["error"]["fix"]
     assert row["pipeline"]["resolution"] == "static"
     assert row["pipeline"]["missing_roles"] == ["planner"]
+
+
+def test_a_flow_names_its_switch_before_its_roles_are_defined(context):
+    row = _body(_get(context, "/api/flows/orchestrate"))["flow"]
+    assert row["settings_off"] == [{"setting": "flows.orchestrate", "file": "settings.yaml",
+                                    "line": "flows: {orchestrate: true}"}]
+    assert "flow.orchestrate_disabled" in {r["code"] for r in row["start"]["reasons"]}
+    assert _body(_get(context, "/api/flows/mine"))["flow"]["settings_off"] == []
 
 
 def test_a_broken_configuration_still_lists_the_packaged_flows(context):
