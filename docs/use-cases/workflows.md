@@ -515,6 +515,14 @@ and [common first-run failures](../features/diagnostics.md#common-first-run-fail
 
     [:octicons-arrow-right-24: Level 5](teams.md#write-your-own-flow)
 
+-   :material-account-network: **Build a dynamic workflow**
+
+    ---
+
+    List a few agents and let a lead decide who does what.
+
+    [:octicons-arrow-right-24: Tutorial](dynamic-workflow.md)
+
 -   :material-monitor-dashboard: **Starters in the dashboard**
 
     ---

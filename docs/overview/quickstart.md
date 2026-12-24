@@ -197,6 +197,11 @@ matches what you have. Not sure? [Choose your path](choose-your-path.md).
         This starts each harness once, without a prompt, and prints one
         `[ok]` line for each role whose model the harness really offers.
 
+        About 20 `[advice]` lines follow. They suggest improvements to the
+        flows `garuda init` just wrote, mostly a limit on how long a step may
+        stay silent. They are not errors, and you can go on without changing
+        anything.
+
     4.  **Run a plan → build → review flow**
 
         ```bash
@@ -291,6 +296,9 @@ enough.
     [:octicons-arrow-right-24: Install](../guides/getting-started.md)
 
 </div>
+
+Later, when a task is too big for one agent, a lead agent can split it between
+several: [Build a dynamic workflow](../use-cases/dynamic-workflow.md).
 
 More: [Tutorials](../use-cases/index.md) in seven levels,
 [Features](../features/index.md), the [FAQ](faq.md) and

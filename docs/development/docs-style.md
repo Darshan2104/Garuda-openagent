@@ -191,3 +191,11 @@ mkdocs build --strict
 python scripts/check_diagram_links.py site
 python -m pytest -q tests/test_docs_contract.py tests/test_docs_flow_diagrams.py
 ```
+
+## Search and theme files
+
+Each folder's `.meta.yml` sets how its pages rank in search: user guides are
+boosted, `development/` is lowered, and `archive/`, `plans/`, `design/` and
+`roadmap/` are left out. A page can override its folder with `search:` in its
+front matter. Template overrides, such as the "Page not found" page, are in
+`docs/_theme/`.

@@ -468,6 +468,15 @@ The roles can be assigned either way. The [home page](../index.md), the
 Code plans and reviews, Codex builds. To swap the two, change only the
 `harness` and `model_id` lines. The flow stays the same.
 
+### Or let a lead hand out the work
+
+In the flow above you fixed the steps. You can also list agents on your
+subscriptions and let a **lead** agent decide who does what: a
+[dynamic workflow](orchestrate.md). It uses more of your plan, about 3 to 10 times
+one agent, and is off until you turn it on. To try it, follow
+[Build a dynamic workflow](../use-cases/dynamic-workflow.md), or copy
+[a team on mixed harnesses](examples.md#mixed-harness-team).
+
 ### Why the reviewer runs on a different model
 
 A reviewer that is the same model as the coder tends to agree with it. Garuda

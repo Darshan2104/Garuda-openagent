@@ -1,11 +1,12 @@
 # Examples gallery
 
-Ten small `garuda.yaml` files you can copy, each with the command to run it and what happens when you do.
+Small `garuda.yaml` files you can copy, each with the command to run it and what happens when you do.
 
 <p class="gd-facts" markdown>Before you start: Garuda installed and one harness logged in
 ([Install and first run](../guides/getting-started.md)) · a Git repository with
 at least one commit to run in · no API key, except for the
-[native harness example](#native-and-external)</p>
+[native harness example](#native-and-external) and the
+[mixed team](#mixed-harness-team)</p>
 
 ## Pick an example
 
@@ -91,6 +92,15 @@ at least one commit to run in · no API key, except for the
 
     [:octicons-arrow-right-24: research-flow](#research-flow)
 
+-   :material-account-network: **A dynamic team**
+
+    ---
+
+    A lead agent splits the task and decides who does what (`orchestrate`).
+    Three teams to copy.
+
+    [:octicons-arrow-right-24: dynamic-teams](#dynamic-teams)
+
 </div>
 
 ## At a glance
@@ -107,6 +117,9 @@ at least one commit to run in · no API key, except for the
 | [checked-flow](#checked-flow) | Plan → build → review, then your checks | Claude Code; Linux |
 | [publish-a-pull-request](#publish-a-pull-request) | Reviewed build in a worktree, then a pull request | Claude Code, the GitHub CLI, one setting |
 | [research-flow](#research-flow) | A lead delegates web research to parallel subagents, then a citation pass | Claude Code with web search and fetch |
+| [feature-team](#feature-team) | Dynamic: a lead hands out code, tests and docs, then a review | Claude Code; one setting turned on |
+| [mixed-harness-team](#mixed-harness-team) | Dynamic: the same on three harnesses | Claude Code, Codex and a provider API key or a local model; one setting |
+| [find-and-fix-team](#find-and-fix-team) | Dynamic: a cheap scout looks, a coder fixes, your tests run | Claude Code; three settings turned on |
 
 More runnable folders are listed under [More example folders](#more-example-folders).
 
@@ -659,6 +672,209 @@ from a terminal and without `--check`.
     A research run starts many sessions and costs many times a single run; see
     [Cost](research-flows.md#cost).
 
+## Dynamic teams { #dynamic-teams }
+
+In these three flows you list the agents and a **lead** decides, turn by turn,
+who does what. New to this? Follow
+[Build a dynamic workflow](../use-cases/dynamic-workflow.md) first. Every key is
+explained in [Dynamic workflows](orchestrate.md).
+
+Dynamic workflows are off by default. Turn them on in your user settings file:
+
+```yaml title="~/.agent/settings.yaml"
+flows:
+  orchestrate: true
+```
+
+!!! warning "Cost"
+    A team costs about 3 to 10 times one agent, because every session starts with
+    its own context ([Cost](orchestrate.md#cost)). When the task fits in one agent
+    session, use `garuda run`. When you already know the steps, use a fixed flow
+    such as [review-loop](#review-loop).
+
+### Feature, tests and docs { #feature-team }
+
+Use it for a feature whose code, tests and docs are separate files, each large
+enough to be a job of its own.
+
+```yaml title="garuda.yaml"
+version: 1
+roles:
+  lead:
+    harness: claude
+    model_id: sonnet
+    permissions: smart
+    approvals:
+      allow: ["python -m pytest*"]     # the lead may run the tests in its copy
+  coder:
+    harness: claude
+    model_id: sonnet
+    permissions: auto                  # nobody answers requests during the step
+    approvals:
+      allow: ["python -m pytest*"]     # your test command
+  reviewer:
+    harness: claude
+    model_id: opus                     # not a model the lead or an agent uses
+    permissions: smart
+    harness_mode: default
+flows:
+  feature-team:
+    description: A lead splits a feature between code, tests and docs; another model reviews it.
+    limits: {silence_min: 30}          # stop a session that is silent for 30 minutes
+    steps:
+      - id: solve
+        orchestrate:
+          lead: lead
+          agents:
+            coder:  "Writes and changes code. Touch only the files you are given."
+            tester: {role: coder, prompt: "Writes tests and runs them. Report failures with the output."}
+            writer: {role: coder, prompt: "Updates the README and docs to match the change."}
+          max_rounds: 3
+          max_parallel: 3
+        review: {by: reviewer, max_rounds: 1}
+      - {id: review, role: reviewer, inputs: [summary], outputs: [review]}
+```
+
+```bash
+garuda flow run feature-team -t "Add CSV export to the reports page, with tests and docs"
+garuda flow show latest
+```
+
+**What happens:** the lead gives tasks to up to three agents at a time, for at most
+three rounds. Garuda applies the accepted changes to your checkout once, and the
+reviewer reads the diff. If it asks for changes, the team works once more with its
+findings.
+
+**Cost compared with one agent:** at most 17 sessions for one pass of the team, and
+at most 17 more if the reviewer asks for changes. Each review is one more session.
+To spend less, lower `max_rounds` and `max_parallel`.
+
+### A team on mixed harnesses { #mixed-harness-team }
+
+Use it when you want each job on the harness that suits it, or want to spread the
+work over several accounts: Claude Code leads, Codex writes the code and the tests,
+and Garuda's own agent writes the docs on a cheap provider model.
+
+```yaml title="garuda.yaml"
+version: 1
+roles:
+  lead:
+    harness: claude                    # Claude Code plans and hands out the work
+    model_id: opus
+    permissions: smart
+  coder:
+    harness: codex                     # Codex writes the code and the tests
+    model_id: gpt-6.2-sol
+    permissions: auto
+    approvals:
+      allow: ["python -m pytest*"]
+  writer:
+    harness: native                    # Garuda's own agent; needs the provider's API key
+    model_id: openrouter/deepseek/deepseek-v4-flash-0731
+    permissions: smart
+  reviewer:
+    harness: codex
+    model_id: gpt-5.6-sol              # not a model the lead or an agent uses
+    permissions: smart
+    harness_mode: read-only
+flows:
+  mixed-orchestra:
+    description: Claude Code leads, Codex codes, a native agent writes the docs.
+    limits: {silence_min: 30}          # applies to the external harnesses
+    steps:
+      - id: solve
+        orchestrate:
+          lead: lead
+          agents:
+            coder:  "Writes and changes code. Touch only the files you are given."
+            tester: {role: coder, prompt: "Writes tests and runs them. Report failures with the output."}
+            writer: "Updates the README and docs to match the change."
+          max_rounds: 2
+          max_parallel: 3
+        review: {by: reviewer, max_rounds: 0}   # one review, no second try
+      - {id: review, role: reviewer, inputs: [summary], outputs: [review]}
+```
+
+```bash
+export OPENROUTER_API_KEY=YOUR_KEY
+garuda config check --probe
+garuda flow run mixed-orchestra -t "Add rate limiting to the public API, with tests and docs"
+```
+
+**What happens:** `garuda flow show latest` names the harness and model of every
+task. The reviewer is another Codex model than the coder, so the review is
+independent. With `max_rounds: 0` a review that asks for changes stops the flow
+(`flow.review_changes_requested`), and the team's work stays in your checkout.
+
+**Cost compared with one agent:** at most 13 sessions, shared between two
+subscriptions and one API key. The Claude Code account pays only for the lead.
+
+No API key? Point `model_id` at a [local model](../harness/models.md#use-a-local-model),
+or run the writer on `harness: claude` with `model_id: sonnet` and
+`permissions: auto`. For a team with Pi in it, see
+[three harnesses in one team](orchestrate.md#example-three-harnesses-in-one-team).
+
+### Find the cause, then fix it { #find-and-fix-team }
+
+Use it when you do not know yet which files are wrong, so you cannot write the
+steps in advance. A scout on a cheaper model reads, a coder fixes what it found,
+and your own tests run at the end. The test run is a
+[check step](defining-flows.md#check-steps-run-a-command-and-branch-on-pass-or-fail),
+which needs two more settings:
+
+```yaml title="~/.agent/settings.yaml"
+flows:
+  orchestrate: true
+  branching: true
+  check_steps: true
+```
+
+```yaml title="garuda.yaml"
+version: 1
+roles:
+  lead:
+    harness: claude
+    model_id: sonnet
+    permissions: smart
+  scout:
+    harness: claude
+    model_id: haiku                    # a cheaper model for the reading
+    permissions: smart
+  coder:
+    harness: claude
+    model_id: sonnet
+    permissions: auto
+    approvals:
+      allow: ["python -m pytest*"]     # your test command
+flows:
+  find-and-fix:
+    description: A cheap scout looks, a coder fixes, then your tests run.
+    limits: {silence_min: 30}
+    steps:
+      - id: solve
+        orchestrate:
+          lead: lead
+          agents:
+            scout: "Reads code and reports what it finds with file:line. Never changes a file."
+            coder: "Fixes one cause at a time. Touch only the files you are given. Run the tests."
+          max_rounds: 2
+          max_parallel: 2
+      - {id: tests, check: {run: "python -m pytest -q", timeout_min: 20}}
+```
+
+```bash
+garuda flow run find-and-fix -t "Some orders are exported twice. Find out why, fix it, and add a test"
+```
+
+**What happens:** the lead can send the scout first and pass its notes to the coder
+in the next round. If the tests fail at the end, the flow stops with
+`flow.check_failed` and the changes stay in your checkout for you to look at. Run
+this flow from a terminal without `--check`: a flow with a check step does not run
+checked or from the dashboard.
+
+**Cost compared with one agent:** at most 10 sessions, some of them on the cheaper
+model. The test run starts no agent.
+
 ## More example folders
 
 These folders in the repository are runnable as they are. Each README has the
@@ -725,7 +941,8 @@ CLI). See [Watch in the dashboard](run-watch-resume.md#watch-in-the-dashboard).
 ## With the native harness
 
 None of the examples needs an API key, except
-[native-and-external](#native-and-external). To try a step of any other
+[native-and-external](#native-and-external) and
+[mixed-harness-team](#mixed-harness-team). To try a step of any other
 example on the native harness, change that role to `harness: native`. Its
 `model_id` is a provider model string or the name of a model alias from
 `~/.agent/settings.yaml`, and the role needs the provider's API key or a local
@@ -735,11 +952,14 @@ only, and do not use it for the `long_run` step. See
 
 ## Limits and gotchas
 
+- The [dynamic teams](#dynamic-teams) have no example folder. Their files were
+  checked with `garuda config check`, not run with real models.
 - The example folders were run end to end on Garuda's fake harness in its test
   suite; the outputs in the READMEs come from those runs or from real runs
   where stated. Model names depend on your plan.
 - A configured `checks:` key in your `garuda.yaml` makes every flow checked,
-  which breaks `fix-until-green`, `parallel-review` and `research-flow`.
+  which breaks `fix-until-green`, `find-and-fix-team`, `parallel-review` and
+  `research-flow`.
 - One user file holds all your roles. Two examples that define a `coder`
   differently cannot both be pasted whole: keep one `coder`, or rename one.
 

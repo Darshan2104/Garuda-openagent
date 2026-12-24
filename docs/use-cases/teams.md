@@ -568,6 +568,7 @@ flows:
     | "Check fails, fix, check again" in one flow | Branching on a step result, with a required loop limit | [Branch on a step result](../workflows/defining-flows.md#branch-on-a-step-result) |
     | A step that runs your tests and launches no agent | A check step | [Check steps](../workflows/defining-flows.md#check-steps-run-a-command-and-branch-on-pass-or-fail) |
     | Several coders editing their own parts at once | Parallel editing, with `approvals.parallel_edits: true` | [Parallel editing](../workflows/defining-flows.md#parallel-editing) |
+    | A lead agent that decides who does what (a dynamic workflow) | An `orchestrate` step, with `flows.orchestrate: true` in `~/.agent/settings.yaml` | [Build a dynamic workflow](dynamic-workflow.md) |
     | Safe defaults for silent agents, outages and failed read-only steps | `flows.protections: true` in `~/.agent/settings.yaml` | [Protections](../workflows/defining-flows.md#protections-flowsprotections) |
     | A message when a flow stops, pauses, waits or finishes | `notify:` in `~/.agent/settings.yaml` | [Get told when a flow stops or waits](../workflows/run-watch-resume.md#get-told-when-a-flow-stops-or-waits) |
     | The machine to stay awake while a flow runs | `flows.keep_awake: true` in `~/.agent/settings.yaml` | [Keep the machine awake](../workflows/run-watch-resume.md#keep-the-machine-awake) |

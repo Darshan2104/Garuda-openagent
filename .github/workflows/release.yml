@@ -35,11 +35,11 @@ jobs:
           twine check --strict dist/*
 
       - name: The release tag must match the package version
-        if: github.event_name == release
+        if: github.event_name == 'release'
         env:
           TAG: ${{ github.event.release.tag_name }}
         run: |
-          version=$(python -c "import tomllib; print(tomllib.load(open(pyproject.toml, rb))[project][version])")
+          version=$(python -c "import tomllib; print(tomllib.load(open('pyproject.toml', 'rb'))['project']['version'])")
           if [ "${TAG#v}" != "$version" ]; then
             echo "::error::release tag $TAG does not match pyproject.toml version $version"
             exit 1
@@ -61,7 +61,7 @@ jobs:
 
   publish:
     name: publish to PyPI
-    if: github.event_name == release
+    if: github.event_name == 'release'
     needs: build
     runs-on: ubuntu-latest
     environment:

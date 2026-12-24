@@ -179,7 +179,8 @@ html.gd-diagram-open {
   gap: 0.35rem;
 }
 
-.md-typeset .gd-ex button {
+/* Not the copy button of a code block, which keeps the theme's own look. */
+.md-typeset .gd-ex button:where(:not(.md-code__button)) {
   padding: 0.32rem 0.75rem;
   border: 1px solid var(--gd-border);
   border-radius: 1rem;
@@ -193,7 +194,7 @@ html.gd-diagram-open {
   transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease;
 }
 
-.md-typeset .gd-ex button:hover:not(:disabled) {
+.md-typeset .gd-ex button:where(:not(.md-code__button)):hover:not(:disabled) {
   border-color: var(--gd-brand);
   color: var(--gd-brand);
 }

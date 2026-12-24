@@ -1,3 +1,8 @@
+---
+search:
+  boost: 4
+---
+
 # Run, watch and resume
 
 Start a flow with `garuda flow run`, follow it from any shell with `garuda flow show`, and continue it with `garuda flow resume` after it stopped.
@@ -274,9 +279,11 @@ A flow step has no one at a terminal to answer a harness's approval request:
   list covers.
 - A step started from the dashboard in the foreground asks the dashboard; the
   request waits there for up to 5 minutes, and no answer is a denial.
-- A background run's requests are **parked** in the session's inbox for
+- A run queued from the dashboard (**Queue in background**) has its requests
+  **parked** in the session's inbox for
   `approvals.park_timeout_sec` (default 300 seconds, 30 to 86,400; a project
-  file may only lower it), then time out as denials.
+  file may only lower it), then time out as denials. `garuda run --bg` is
+  different: like every `garuda run`, it is denied at once.
 
 Answer a parked request from any terminal or from the dashboard's Approvals
 page:

@@ -374,74 +374,127 @@ that changes anything.
 ## Flows
 
 **Flows** lists every flow `garuda flow list` shows for the selected workspace:
-your own (from your `garuda.yaml`), the project's (from its `garuda.yaml`, with a
-warning that it is not your configuration and whether that file is trusted), and
-the packaged examples. Each card shows its steps (step → role → harness/model,
-with review loops and parallel groups), readiness, missing roles and settings with
-the command that sets them up,
-and **Start from dashboard: yes** or **copy-only** with the reason. A flow whose
-roles cannot be resolved is listed with its error and its configured steps; a
-`garuda.yaml` that cannot be loaded leaves the packaged flows listed beside its
-error. Without any flow of your own the page explains how to define one.
+
+- your own, from your `garuda.yaml`;
+- the project's, from its `garuda.yaml`, with a warning that it is not your
+  configuration and whether that file is trusted;
+- the packaged examples.
+
+Each card shows its steps (step → role → harness/model, with review loops and
+parallel groups), readiness, missing roles and settings with the command that
+sets them up, and **Start from dashboard: yes** or **copy-only** with the reason. Without any flow of your own
+the page explains how to define one.
+
+A flow whose roles cannot be resolved is listed with its error and its
+configured steps. If a `garuda.yaml` cannot be loaded, the packaged flows are
+still listed beside its error.
 
 Open a flow for its full pipeline, drawn like a finished flow on its session
-page: each step's roles with runtime, model, effort, configured and effective
-permission, write policy and fallbacks; its inputs (with `from` for an input
-taken from a named step), outputs, review, retries, limits, `long_run`, and the
-backstop a dashboard start gives it (one hour without `limits.deadline_min`,
-else its deadline plus a margin). Values the dashboard cannot know are listed
-as unknown with the reason.
+page. Each step shows:
+
+- its roles, with runtime, model, effort, configured and effective permission,
+  write policy and fallbacks;
+- its inputs (with `from` for an input taken from a named step) and outputs;
+- its review, retries, limits and `long_run`;
+- the backstop a dashboard start gives it: one hour without
+  `limits.deadline_min`, else its deadline plus a margin.
+
+Values the dashboard cannot know are listed as unknown with the reason.
+
+### Preview and start a flow
 
 Fill **Task** (required), **Sources** and **Explicit checks** (one command per
-line) and press **Preview**. The preview shows readiness with every blocker and
-warning and its fix, who runs each step with configured and effective permission
-against the dashboard ceiling, the checks and their authority, limits, the
-equivalent `garuda flow run` command with **Copy**, and what to know before
-starting: a step without `deadline_min` is stopped at the backstop (the actual
-minutes), a flow started here resumes only through a write-mode dashboard's
-owned resume ([Resume a dashboard flow](#resume-a-dashboard-flow); `garuda flow
-resume` refuses it with `flow.operation_managed`), and stopping the dashboard
-interrupts it. Editing any field discards the preview. What you typed is kept in
-this browser tab until the flow starts, so a reload does not lose it. The task the flow receives starts with a title made of the first words
-of your **Task** (lowercase letters and digits only), so its session is named
-after your task, as the equivalent `garuda flow run` command names it (`implement-the-textkit-package-so`,
-then the next free suffix such as `-2`; step sessions draw from the same names,
-so the next run can be `-3`), rather than after the starter's instructions: a
-short Task is the whole name (`wait` is named `wait`), since a name takes its
-words from the task's first paragraph only. A
-role run from **Starters** (**Run a task as a chosen role**) is named after its
-**Goal** the same way when **Session name** is left empty.
+line) and press **Preview**. The preview shows:
 
-**Start flow** appears only in write mode on Linux, for a flow the owned engine
-runs (no step retries in a flow with checks, no `isolation` other than `shared`,
-no parallel group or `on_result` unless `approvals.owned_shapes` is on, no check step, no delegate step, no `long_run` on a non-ACP role), with every step within the
-ceiling and readiness without errors. Whether a flow can start is the server's
-answer (`start.supported` on **Flows**, the preview's authority); the page adds
-no rule of its own. It sends the `run-flow` starter's preview and authority digests
-with one operation id, reused on a retry, so a repeated click returns the same
-flow. Once admitted, the page opens the flow's session at
-`#/sessions/<id>?operation=<uuid>`, whose operation panel shows the operation and
-its approvals: **Allow** or **Deny** them there or on **Approvals** (each waits
-up to 5 minutes unanswered, then it is denied), which lists
-them beside the session-file requests (marked **dashboard flow**, linking to the
-session) and counts them in the nav badge and the Overview; the step's own file request for the same ask is shown and counted once, as this one. Such an approval is
-held by this dashboard, not a session file: an answer is the decision at once,
-bound to the ask's owner and digest, so any tab that lists it may answer it. Every
-run a tab started or opened stays watched from any page of that tab, even
-hidden; about 90 seconds after no dashboard tab is watching a run (its tabs were
-closed), a waiting approval is denied, recorded as "stopped watching", and the
-step sees the denial while the flow keeps running; if the dashboard stops, a
-waiting approval is denied at once. Below its waiting asks the operation panel
-lists the ones already settled, each with who settled it as the dashboard
-recorded it: **denied by you** (or approved), **the dashboard stopped
-watching**, or **nobody answered**; the dashboard keeps that record in memory,
-so a restart forgets it (the step session's own record keeps only allow, deny
-or disconnected). An answered card on **Approvals** leaves at once and does not
-come back while the server still lists the request. A finished run's starter card
-offers **Run again**, back to the flow with the workspace selected and the
-recorded task filled in to edit.
+- readiness, with every blocker and warning and its fix;
+- who runs each step, with configured and effective permission against the
+  dashboard ceiling;
+- the checks and their authority, and the limits;
+- the equivalent `garuda flow run` command with **Copy**;
+- what to know before starting: a step without `deadline_min` is stopped at the
+  backstop (the actual minutes), stopping the dashboard interrupts the flow, and
+  a flow started here resumes only from a write-mode dashboard
+  ([Resume a dashboard flow](#resume-a-dashboard-flow); `garuda flow resume`
+  refuses it with `flow.operation_managed`).
+
+Editing any field discards the preview. What you typed is kept in this browser tab
+until the flow starts, so a reload does not lose it.
+
+**Start flow** appears only in write mode on Linux, for a flow the dashboard can
+run, with every step within the permission ceiling and readiness without errors.
+Otherwise the flow is [copy-only](#when-a-flow-is-copy-only). A repeated click
+returns the same flow, never a second one. Once it starts, the page opens the
+flow's session at `#/sessions/<id>?operation=<uuid>`.
+
+**Answer its approvals** on that page or on **Approvals**: **Allow** or **Deny**.
+Each waits up to 5 minutes and is then denied. Keep a dashboard tab open: about
+90 seconds after no tab is watching a run, a waiting approval is denied, the step
+sees the denial, and the flow keeps running. If the dashboard stops, a waiting
+approval is denied at once.
+
+A finished run's starter card offers **Run again**, back to the flow with the
+workspace selected and the recorded task filled in to edit.
+
+<details class="note" markdown>
+<summary>How it works: session names, start and approvals</summary>
+
+The task the flow receives starts with a title made of the first words of your **Task**
+(lowercase letters and digits only), so its session is named after your task,
+as the equivalent `garuda flow run` command names it
+(`implement-the-textkit-package-so`, then the next free suffix such as `-2`;
+step sessions draw from the same names, so the next run can be `-3`), rather
+than after the starter's instructions: a short Task is the whole name (`wait`
+is named `wait`), since a name takes its words from the task's first paragraph
+only.
+
+A role run from **Starters** (**Run a task as a chosen role**) is named after
+its **Goal** the same way when **Session name** is left empty.
+
+The owned engine runs a flow with no step retries in a flow with checks, no
+`isolation` other than `shared`, no parallel group or `on_result` unless
+`approvals.owned_shapes` is on, no check step, no delegate step unless
+`approvals.owned_delegate` is on, and no `long_run` on a non-ACP role. Whether a
+flow can start is the server's answer (`start.supported` on **Flows**, the
+preview's authority); the page adds no rule of its own. It sends the `run-flow`
+starter's preview and authority digests with one operation id, reused on a retry.
+
+**Approvals** lists a flow's asks beside the session-file requests (marked
+**dashboard flow**, linking to the session) and counts them in the nav badge and
+the Overview. The step's own file request for the same ask is shown and counted
+once, as this one. Such an approval is held by this dashboard, not a session file:
+an answer is the decision at once, bound to the ask's owner and digest, so any tab
+that lists it may answer it. Every run a tab started or opened stays watched from
+any page of that tab, even hidden.
+
+Below its waiting asks the operation panel lists the ones already settled, each
+with who settled it as the dashboard recorded it: **denied by you** (or approved),
+**the dashboard stopped watching**, or **nobody answered**. The dashboard keeps
+that record in memory, so a restart forgets it (the step session's own record
+keeps only allow, deny or disconnected). An answered card on **Approvals** leaves
+at once and does not come back while the server still lists the request.
+
+</details>
 
 ### Resume a dashboard flow
+
+A flow a dashboard started is resumed only from a write-mode dashboard. When it
+stopped on a resumable stop (a pause, an interruption, a usage limit after its
+reset), its session page shows **Resume** in its Result. The confirmation says
+which step runs again. Before a usage limit's reset the button is disabled, with
+the time it becomes available. The Overview's paused rows and the Sessions list
+link to the same button.
+
+Stopping the dashboard while a step runs is safe: the step is recorded as
+interrupted, and after a restart **Resume** runs it again. After a hard kill
+(SIGKILL, out of memory, a reboot), start the dashboard again and press
+**Resume**; no `garuda runtime recover` is needed first. Garuda resumes only when
+it can prove the old step's processes are gone, and otherwise says what is
+uncertain.
+
+A flow run from the CLI keeps its `garuda flow resume` command.
+
+<details class="note" markdown>
+<summary>How it works: when a resume is admitted</summary>
 
 A flow a dashboard started is resumed only by a write-mode dashboard's owned
 flow gateway, as one durable operation under the same guarantees as its start.
@@ -464,71 +517,88 @@ flow gateway, as one durable operation under the same guarantees as its start.
   `role.model_unavailable`, or `flow.workspace_changed` / `flow.authority_changed`;
   the step runs again only after the workspace and authority checks pass), or an
   interruption between steps; or a flow whose dashboard was killed hard mid-step,
-  on proof (below). Running, completed, quarantined and unsettled flows refuse;
+  on proof (see the next
+  note). Running, completed, quarantined and unsettled flows refuse;
 - no other resume of the flow is unfinished.
 
 Stopping the dashboard while a step runs settles that attempt as a resumable
 `flow.interrupted` stop once the supervisor proved its tree closed, so a
-dashboard restart is followed by a resume, never a replay. The workspace lease,
-review independence, approvals and evidence work as in the start; the engine
-proves the stop again under the lease before any step runs. A resume that
-cannot prove its owned workers closed before that point quarantines the flow
-rather than refusing. A retry with the same `operation_id` returns the recorded
-operation. A refusal names its code (below); nothing is written to make a flow
-resumable.
+dashboard restart is followed by a resume, never a replay.
 
-**After a hard kill.** A dashboard killed by SIGKILL, the OOM killer or a reboot
-while a step runs leaves that attempt launched and never settled, the flow
-recorded running and its operation admitted under a dead owner (the operation
-page shows it `uncertain`, `owner.uncertain`). Start the dashboard again and
-resume the flow; no `garuda runtime recover` is needed first. The owned resume
-continues it under exactly the proof a checked `garuda flow resume` uses after a
-crash: the journal ends with that attempt's intent, the only unsettled one; the
-flow's owner (the dead dashboard) is dead; the attempt's launch record shows it
-ran in an owned worker under Garuda's Linux subreaper, and its supervisor, its
-worker and the lease owner are dead by pid and start identity; then what
-`garuda runtime recover` proves (every step worker gone, every recorded confined
-container absent, the dead dashboard's leases and slots reclaimed); then no live
-process carries the dead dashboard's lineage and no lease or slot names the flow.
-Admission checks the process facts read only; the full proof, which reclaims the
-holdings, runs only once the resume holds the flow's resume claim, and the engine
-then settles the attempt under the workspace lease as a stopped
-`flow.interrupted` attempt with its proof (`crash`, `owned: true`), so the journal
-keeps two entries per attempt, and runs the step again. A checked flow reopens
-its evidence from the on-disk history (the original check request unchanged,
-every settled attempt covered by its boundary, a boundary for the crashed attempt
-as it was left) and runs its original checks. The dead dashboard's admitted
-operations of the flow settle `terminal` with outcome `interrupted`, the start
-projecting `resumed_by`. Any fact that cannot be proved writes nothing: the
-resume refuses `flow.interrupted_unsettled` (or `flow.recovery_required` while
-the dashboard may still live), naming what is uncertain and what to do next,
-and the attempt is never replayed.
+The workspace lease, review independence, approvals and evidence work as in the
+start; the engine proves the stop again under the lease before any step runs. A
+resume that cannot prove its owned workers closed before that point quarantines
+the flow rather than refusing.
 
-Every fact of that proof is about processes of this host's kernel and pid
-namespace, so the launch record also names where the attempt ran (boot id, pid
-namespace, machine id, hostname). A pid that is absent here is only proved dead
-when the attempt ran here: in this pid namespace under the current boot, or
-under an earlier boot of the same machine (same machine id and hostname) in the
-same namespace. Otherwise, or without that record (an attempt from an older
-Garuda), the resume refuses `flow.owner_host_unproved` before anything is
-reclaimed: resume it from the dashboard of the host that ran it. The same rule
-applies to `garuda flow resume` of a checked CLI flow.
-
-Admission's check is read only: the process facts, every step worker and
-recorded confinement container gone (Docker is asked by name, nothing is
-removed), and every lease and capacity slot naming the flow reclaimable. A
-refusal there records nothing, not even an operation. A fact that changes
-between admission and the full proof (run once the resume holds the flow's
-claim) refuses then, and that resume operation is recorded `refused`. The
-session page's Resume block uses the same read-only check (reused for a few
-seconds per flow state). Malformed or unreadable step records refuse
-`flow.resume_record_mismatch` (409), never as a malformed request.
+A retry with the same `operation_id` returns the recorded operation. A refusal
+names its code (below); nothing is written to make a flow resumable.
 
 A resume whose dashboard died before its resume binding (`launch-authorized`)
 never ran a step: the next resume replaces its claim and records it `refused`
 with reason `owner.lost`. One that died after binding settles `terminal` with
 the flow's outcome. Both happen only when its dashboard is proved dead on this
 host and pid namespace, with no process carrying its lineage.
+
+</details>
+
+<details class="note" markdown>
+<summary>How it works: the proof after a hard kill</summary>
+
+A dashboard killed by SIGKILL, the OOM killer or a
+reboot while a step runs leaves that attempt launched and never settled, the
+flow recorded running and its operation admitted under a dead owner (the
+operation page shows it `uncertain`, `owner.uncertain`). Start the dashboard
+again and resume the flow; no `garuda runtime recover` is needed first.
+
+The owned resume continues it under exactly the proof a checked `garuda flow
+resume` uses after a crash: the journal ends with that attempt's intent, the
+only unsettled one; the flow's owner (the dead dashboard) is dead; the
+attempt's launch record shows it ran in an owned worker under Garuda's Linux
+subreaper, and its supervisor, its worker and the lease owner are dead by pid
+and start identity; then what `garuda runtime recover` proves (every step
+worker gone, every recorded confined container absent, the dead dashboard's
+leases and slots reclaimed); then no live process carries the dead dashboard's
+lineage and no lease or slot names the flow.
+
+Admission checks the process facts read only; the full proof, which reclaims
+the holdings, runs only once the resume holds the flow's resume claim, and the
+engine then settles the attempt under the workspace lease as a stopped
+`flow.interrupted` attempt with its proof (`crash`, `owned: true`), so the
+journal keeps two entries per attempt, and runs the step again.
+
+A checked flow reopens its evidence from the on-disk history (the original
+check request unchanged, every settled attempt covered by its boundary, a
+boundary for the crashed attempt as it was left) and runs its original checks.
+The dead dashboard's admitted operations of the flow settle `terminal` with
+outcome `interrupted`, the start projecting `resumed_by`.
+
+Any fact that cannot be proved writes nothing: the resume refuses
+`flow.interrupted_unsettled` (or `flow.recovery_required` while the dashboard
+may still live), naming what is uncertain and what to do next, and the attempt
+is never replayed.
+
+Every fact of that proof is about processes of this host's kernel and pid
+namespace, so the launch record also names where the attempt ran (boot id, pid
+namespace, machine id, hostname). A pid that is absent here is only proved dead
+when the attempt ran here: in this pid namespace under the current boot, or
+under an earlier boot of the same machine (same machine id and hostname) in the
+same namespace.
+
+Otherwise, or without that record (an attempt from an older Garuda), the resume
+refuses `flow.owner_host_unproved` before anything is reclaimed: resume it from
+the dashboard of the host that ran it. The same rule applies to `garuda flow
+resume` of a checked CLI flow.
+
+Admission's check is read only: the process facts, every step worker and
+recorded confinement container gone (Docker is asked by name, nothing is
+removed), and every lease and capacity slot naming the flow reclaimable. A
+refusal there records nothing, not even an operation. A fact that changes
+between admission and the full proof (run once the resume holds the flow's
+claim) refuses then, and that resume operation is recorded `refused`.
+
+The session page's Resume block uses the same read-only check (reused for a few
+seconds per flow state). Malformed or unreadable step records refuse
+`flow.resume_record_mismatch` (409), never as a malformed request.
 
 **Limit.** The proof finds a crashed attempt's processes by pid, start identity
 and the lineage token every Garuda launch passes on. A process that escapes that
@@ -537,37 +607,55 @@ under `sudo` or another user, through `systemd-run`, or a container the step
 started itself (`docker run -d`) rather than Garuda's recorded confinement
 container. Make sure such a process has exited before resuming.
 
-**On the session page.** A dashboard-started flow stopped on a resumable stop (a
-pause, an interruption, a usage limit after its reset) shows **Resume** in its
-Result. Its confirmation says which step runs again; the button sends one
+</details>
+
+<details class="note" markdown>
+<summary>How it works: what the session page shows</summary>
+
+A dashboard-started flow stopped on a resumable stop
+(a pause, an interruption, a usage limit after its reset) shows **Resume** in
+its Result. Its confirmation says which step runs again; the button sends one
 operation id, kept for the tab and reused on a retry, then the page shows the
 resume's operation panel (its approvals are keyed by the resume operation and
 follow you across pages like a start's) and the new attempt live, marked
-**resumed** in the pipeline. Before a usage limit's reset the button is disabled
-with the time it becomes available. The start's operation panel then says
-**Resumed by** the resume operation. A flow quarantined by a resume that could
-not prove its workers closed says so. The Overview's paused rows and the Sessions
-list link to that block (**Resume**). A flow run from the CLI keeps its
-`garuda flow resume` command. If the dashboard's server was killed (SIGKILL, OOM)
-or the machine rebooted while a step ran, the restarted dashboard offers
-**Resume** once the crash proof's process facts hold (see **After a hard kill**
-above); otherwise the block shows the refusal and what is uncertain. Such a flow
-is still recorded running, so the read model says so in its own fact
-(`dashboard_operation.dashboard_died`, with `crash`: the step and attempt that
-never settled and the read-only proof's answer): the page, the Sessions list and
-the Overview call it **stopped (dashboard died)**, never running or crashed. Its
-Result says "The dashboard stopped without settling step `<id>` (attempt N); its
-processes were proved gone, so Resume runs it again." and offers **Resume**; when
-the proof fails it shows the refusal's own message in full, which names what is
-uncertain (a surviving process, a lease still held) and the next step (stop that
-process, or `garuda runtime recover --session FLOW_ID`), then **Resume** again.
-While the dashboard that ran it may still be alive (the proof has no answer yet; it
-is cached for a few seconds per flow state) the block says it is checking and that
-dashboard may still be running, offers nothing, and the page asks again; the
-Overview says **checking: the dashboard that ran it may still be running**. A
-resume whose own dashboard died before it ran any step is shown refused with
+**resumed** in the pipeline. Before a usage limit's reset the button is
+disabled with the time it becomes available.
+
+The start's operation panel then says **Resumed by** the resume operation. A
+flow quarantined by a resume that could not prove its workers closed says so.
+The Overview's paused rows and the Sessions list link to that block
+(**Resume**). A flow run from the CLI keeps its `garuda flow resume` command.
+
+If the dashboard's server was killed (SIGKILL, OOM) or the machine rebooted
+while a step ran, the restarted dashboard offers **Resume** once the crash
+proof's process facts hold (see "the proof after a hard kill"); otherwise the
+block shows the refusal and what is uncertain.
+
+Such a flow is still recorded running, so the read model says so in its own
+fact (`dashboard_operation.dashboard_died`, with `crash`: the step and attempt
+that never settled and the read-only proof's answer): the page, the Sessions
+list and the Overview call it **stopped (dashboard died)**, never running or
+crashed. Its Result says "The dashboard stopped without settling step `<id>`
+(attempt N); its processes were proved gone, so Resume runs it again." and
+offers **Resume**; when the proof fails it shows the refusal's own message in
+full, which names what is uncertain (a surviving process, a lease still held)
+and the next step (stop that process, or `garuda runtime recover --session
+FLOW_ID`), then **Resume** again.
+
+While the dashboard that ran it may still be alive (the proof has no answer
+yet; it is cached for a few seconds per flow state) the block says it is
+checking and that dashboard may still be running, offers nothing, and the page
+asks again; the Overview says **checking: the dashboard that ran it may still
+be running**.
+
+A resume whose own dashboard died before it ran any step is shown refused with
 `owner.lost` as history ("Its dashboard died before this resume ran any step");
 a later resume continues the flow.
+
+</details>
+
+<details class="note" markdown>
+<summary>Every refusal code of a resume</summary>
 
 Each refusal, as the page words it:
 
@@ -599,247 +687,371 @@ Each refusal, as the page words it:
 The start's transport and mode refusals apply too (`unauthorized`,
 `forbidden_origin`, `forbidden_host`, `read_only`).
 
-Everything else is copy-only, with its reason: a read-only dashboard
-(`dashboard.read_only`), a host without the Linux supervisor
-(`starter.ownership_unavailable`), an unsupported flow shape
-(`starter.isolation_unsupported`, `starter.parallel_ownership_unavailable` while
-`approvals.owned_shapes` is off,
-`flow.delegate_verification_unavailable` for a delegate step while
-`approvals.owned_delegate` is off,
-`flow.long_run_unsupported`, `flow.retries_unsupported` for step retries in a
-checked flow while `approvals.owned_shapes` is off, and `flow.branching_unsupported`
-for `on_result` while it is off or for a check step whatever it is), a step above the ceiling (`starter.permission_exceeds_ceiling`), a role the project
-file chose (`starter.project_role`), or another readiness error. Preview and Copy
-always work. A flow with parallel groups stays CLI-only unless you set
-`approvals.owned_shapes: true` in your user `~/.agent/garuda.yaml`: its reason says
-"Parallel groups run only from the CLI" with the exact `garuda flow run` command
-(with your task once previewed). A flow with a delegate step, such as the
-packaged `research` flow, stays CLI-only the same way unless you set
-`approvals.owned_delegate: true` in your user `~/.agent/garuda.yaml`: its reason
-says "Delegate steps run only from the CLI, without checks" with the command
-without its `--check` arguments. Its card and pipeline label the step a delegate step
-and name its lead, worker and citer roles; a session page shows each delegate attempt's
-rounds, every worker's task, status and reason, the lead's sessions and the
-citation pass.
+</details>
+
+### When a flow is copy-only
+
+Preview and Copy always work. **Start flow** is missing, with its reason, when:
+
+- the dashboard is read-only (`dashboard.read_only`);
+- the host has no Linux supervisor (`starter.ownership_unavailable`);
+- the flow has a shape the dashboard does not run, listed below;
+- a step is above the ceiling (`starter.permission_exceeds_ceiling`);
+- the project file chose a role (`starter.project_role`);
+- there is another readiness error.
+
+| Reason | Shape of the flow | To start it from the dashboard |
+|---|---|---|
+| `starter.isolation_unsupported` | `isolation` other than `shared` | Not possible |
+| `flow.long_run_unsupported` | `long_run` on a native role | Not possible |
+| `flow.branching_unsupported` | A check step | Not possible: its command runs outside any owned worker |
+| `flow.signoff_unsupported` | A sign-off step | Not possible |
+| `starter.parallel_ownership_unavailable` | A parallel group | `approvals.owned_shapes: true` |
+| `flow.branching_unsupported` | `on_result` | `approvals.owned_shapes: true` |
+| `flow.retries_unsupported` | Step `retries` in a flow with checks | `approvals.owned_shapes: true`, or remove the checks |
+| `flow.delegate_verification_unavailable` | A delegate step, such as in `research` | `approvals.owned_delegate: true` |
+| `flow.delegate_verification_unavailable` | A delegate step with `mode: edit`, such as in `split-build-review` | `approvals.owned_delegate: true` and `approvals.parallel_edits: true` |
+
+Set these in your user `~/.agent/garuda.yaml`. The reason shows the exact
+`garuda flow run` command, with your task once previewed. For a delegate step or
+retries with checks it is the command without its `--check` arguments.
+
+<details class="note" markdown>
+<summary>How it works: delegate steps (<code>approvals.owned_delegate</code>)</summary>
+
+A flow's card and pipeline label the step a delegate step and name its lead,
+worker and citer roles. A session page shows each delegate attempt's rounds, every
+worker's task, status and reason, the lead's sessions and the citation pass.
 
 With `approvals.owned_delegate: true`, Start runs a flow whose delegate steps
 have `mode: research` (such as `research`), with or without checks
-([#1172](https://github.com/Darshan2104/Garuda-openagent/issues/1172)). Each
-lead, worker and citer session runs in its own supervised worker, in its own
-empty scratch folder, with the same guardrail as from a terminal: the lead's and
-the citer's requests are denied and a worker may only search the web and fetch
-public pages. These requests never reach the dashboard's approvals. Each session
-is listed as a step of the flow (`step research:lead-1`, `step research:r1-eu`)
-while it runs. The setting is part of what you previewed: turn it off and a
-start or resume of that preview refuses. If Garuda cannot prove a session's
-processes are gone, or a session reports a closure for another operation or
-workspace, the flow is quarantined (`flow.cleanup_unproved`) and never resumed.
+([#1172](https://github.com/Darshan2104/Garuda-openagent/issues/1172)).
+
+Each lead, worker and citer session runs in its own supervised worker, in its
+own empty scratch folder, with the same guardrail as from a terminal: the
+lead's and the citer's requests are denied and a worker may only search the web
+and fetch public pages. These requests never reach the dashboard's approvals.
+
+Each session is listed as a step of the flow (`step research:lead-1`, `step
+research:r1-eu`) while it runs.
+
+The setting is part of what you previewed: turn it off and a start or resume of
+that preview refuses. If Garuda cannot prove a session's processes are gone, or
+a session reports a closure for another operation or workspace, the flow is
+quarantined (`flow.cleanup_unproved`) and never resumed.
+
 Stopping the dashboard mid-step settles the step once every session's processes
 are proved gone; Resume runs it again and keeps the lead turns and workers that
 had finished. If the dashboard itself dies during the step, the step is never
 continued (`flow.interrupted_unsettled`); start a new flow.
 
-With `approvals.owned_delegate: true` and `approvals.parallel_edits: true`, Start
-also runs a flow whose delegate step has `mode: edit`, such as
+With `approvals.owned_delegate: true` and `approvals.parallel_edits: true`,
+Start also runs a flow whose delegate step has `mode: edit`, such as
 `split-build-review`, with or without checks
 ([#1172](https://github.com/Darshan2104/Garuda-openagent/issues/1172)). Without
-`approvals.parallel_edits` it refuses as from a terminal. The lead and each coder
-run in their own supervised worker, each in its own copy of the workspace, with
-their roles' own permissions (scoped by the dashboard ceiling, as for any role);
-asks their roles' `approvals.allow` does not cover are denied and never reach the
-dashboard's approvals. The flow always runs in the dashboard's own checkout:
-Garuda combines the coders' proved work into it once, and checks just before
-that it is still the folder you started in (a folder replaced at the same path
-stops the step with `flow.workspace_changed` and nothing is written). With checks,
-they run on the combined result. A session that reports a closure for another
-operation or another session's copy quarantines the flow with nothing combined.
-Stopping the dashboard while sessions run settles the step with nothing combined;
-Resume runs it again, keeping the lead's turns and the coders whose work still
-applies. Stopping it while Garuda writes the combined change leaves the step
-unsettled: it is never run again, so start a new flow after checking
-`git status`. The session page shows each attempt's combine: applied (and how
-many files changed), refused (with Garuda's reason) or not applied (and why).
+`approvals.parallel_edits` it refuses as from a terminal.
+
+The lead and each coder run in their own supervised worker, each in its own
+copy of the workspace, with their roles' own permissions (scoped by the
+dashboard ceiling, as for any role); asks their roles' `approvals.allow` does
+not cover are denied and never reach the dashboard's approvals.
+
+The flow always runs in the dashboard's own checkout: Garuda combines the
+coders' proved work into it once, and checks just before that it is still the
+folder you started in (a folder replaced at the same path stops the step with
+`flow.workspace_changed` and nothing is written). With checks, they run on the
+combined result. A session that reports a closure for another operation or
+another session's copy quarantines the flow with nothing combined.
+
+Stopping the dashboard while sessions run settles the step with nothing
+combined; Resume runs it again, keeping the lead's turns and the coders whose
+work still applies. Stopping it while Garuda writes the combined change leaves
+the step unsettled: it is never run again, so start a new flow after checking
+`git status`.
+
+The session page shows each attempt's combine: applied (and how many files
+changed), refused (with Garuda's reason) or not applied (and why).
+
 With `approvals.confined_copies: true` each session can also write only its own
-copy ([locked copies](../workflows/checked-flows.md#lock-each-copy-to-its-session));
-the setting is part of what you previewed, and a host without Linux Landlock or
-unprivileged user namespaces blocks Start with `flow.copy_confinement_unavailable`. A
-flow whose steps set `retries` starts here
-unless checks would run; then its reason says "A flow with checks cannot retry
-steps — remove the checks, or start it from the CLI without checks", with that
-command without its `--check` arguments.
+copy ([locked
+copies](../workflows/checked-flows.md#lock-each-copy-to-its-session)); the
+setting is part of what you previewed, and a host without Linux Landlock or
+unprivileged user namespaces blocks Start with
+`flow.copy_confinement_unavailable`.
+
+</details>
+
+<details class="note" markdown>
+<summary>How it works: step retries</summary>
+
+A flow whose steps set `retries` starts here unless checks would run; then its
+reason says "A flow with checks cannot retry steps — remove the checks, or start
+it from the CLI without checks", with that command without its `--check`
+arguments.
 
 Step `retries` start and resume from the dashboard like `garuda flow run` runs
 them: a plain step that stops with a retryable stop (`flow.step_failed`,
 `flow.output_missing`, `flow.artifact_malformed`, `flow.artifact_too_large`)
 after it launched runs again, each attempt its own owned worker with its own
 closure proof, intent and receipt, under the same approval broker, lease and
-permission ceiling. Refusals, interruptions, liveness and quota stops are never
-retried, and an attempt whose cleanup is unproved quarantines the flow instead.
-The `retries` values are part of the preview digest, so an edited value refuses a
-start (`starter.preview_changed`) or a resume (`flow.resume_definition_changed`).
-A checked flow (configured or explicit checks) refuses retries
-(`flow.retries_unsupported`) unless `approvals.owned_shapes` is on, as a
-terminal run with `--check` does. Whenever the setting is on, the preview binds it
-(it also decides whether `flows.protections` gives a checked flow's read-only steps
-their default retry), so turning it on or off after a preview refuses the start
-(`starter.authority_changed`). The preview
-of a flow with retries lists, under **Before you start**, how many more times each
-such step may run. On the session page each attempt is listed: an attempt the
-engine ran again in the same run is marked **retry** (an attempt a resume ran is
-marked **resumed**), the step says how many retries it took, a running retry says
-so in **Step in flight**, and an earlier failed attempt reads as history,
-"failed · replaced by attempt 2", once a later attempt succeeds. Approvals belong
-to the flow's operation, so every attempt's asks show in the same operation panel.
+permission ceiling.
+
+Refusals, interruptions, liveness and quota stops are never retried, and an
+attempt whose cleanup is unproved quarantines the flow instead.
+
+The `retries` values are part of the preview digest, so an edited value refuses
+a start (`starter.preview_changed`) or a resume
+(`flow.resume_definition_changed`). A checked flow (configured or explicit
+checks) refuses retries (`flow.retries_unsupported`) unless
+`approvals.owned_shapes` is on, as a terminal run with `--check` does.
+
+Whenever the setting is on, the preview binds it (it also decides whether
+`flows.protections` gives a checked flow's read-only steps their default
+retry), so turning it on or off after a preview refuses the start
+(`starter.authority_changed`).
+
+The preview of a flow with retries lists, under **Before you start**, how many
+more times each such step may run. On the session page each attempt is listed:
+an attempt the engine ran again in the same run is marked **retry** (an attempt
+a resume ran is marked **resumed**), the step says how many retries it took, a
+running retry says so in **Step in flight**, and an earlier failed attempt
+reads as history, "failed · replaced by attempt 2", once a later attempt
+succeeds.
+
+Approvals belong to the flow's operation, so every attempt's asks show in the
+same operation panel.
+
+</details>
+
+<details class="note" markdown>
+<summary>How it works: parallel groups and branching (<code>approvals.owned_shapes</code>)</summary>
 
 With `approvals.owned_shapes: true`, **Start flow** also starts a flow with a
-parallel group, checked or not. The preview scopes each member as a no-edits role
-against the ceiling and binds the setting (turning it off after a preview refuses
-the start, and refuses an owned resume). Each member runs as its own owned worker
-in the workspace, read-only and with no approval broker (every ask is denied),
-and its closure is bound to the operation's workspace. Stop during the group
-settles it as `flow.interrupted`; **Resume** runs the whole group again. See
-[Parallel groups](../workflows/checked-flows.md#parallel-groups).
+parallel group, checked or not. The preview scopes each member as a no-edits
+role against the ceiling and binds the setting (turning it off after a preview
+refuses the start, and refuses an owned resume).
+
+Each member runs as its own owned worker in the workspace, read-only and with
+no approval broker (every ask is denied), and its closure is bound to the
+operation's workspace.
+
+Stop during the group settles it as `flow.interrupted`; **Resume** runs the
+whole group again. See [Parallel
+groups](../workflows/checked-flows.md#parallel-groups).
 
 With `approvals.owned_shapes: true` (and `flows: {branching: true}` in
-`settings.yaml`), **Start flow** also starts a flow whose steps use `on_result`,
-checked or not. The preview binds the setting, and its role-invocation estimate
-counts one pass over the steps per `max_hops` hop the flow allows, plus one.
+`settings.yaml`), **Start flow** also starts a flow whose steps use
+`on_result`, checked or not. The preview binds the setting, and its
+role-invocation estimate counts one pass over the steps per `max_hops` hop the
+flow allows, plus one.
+
 Every visit runs as its own owned worker with the same routes and hop limits as
 from a terminal; with checks they run once, after the last visit, and
 `flow.max_hops_reached` is final. Stop during a visit settles it as
-`flow.interrupted`; **Resume** continues the path with the same hop counts. A
-flow with a check step stays copy-only whatever the setting
+`flow.interrupted`; **Resume** continues the path with the same hop counts.
+
+A flow with a check step stays copy-only whatever the setting
 (`flow.branching_unsupported`): its command runs outside any owned worker. See
 [Branching](../workflows/checked-flows.md#branching).
 
-With the setting off (the default), parallel groups stay copy-only: their
-members run concurrently in-process on a snapshot, outside the owned worker
-supervision, closure proof and approval broker every owned attempt needs. The
-equivalent `garuda flow run NAME` command runs them.
+With the setting off (the default), a parallel group's reason says "Parallel
+groups run only from the CLI". Its members would run concurrently in-process on a
+snapshot, outside the owned worker supervision, closure proof and approval broker
+every owned attempt needs. The equivalent `garuda flow run NAME` command runs
+them.
+
+</details>
 
 ## Starters
 
-Start with `garuda web --read-only --allow-workspace .` and open **Starters**.
-Choose a journey, enter its goal or question, and optionally name repository
-regular non-symlink repository sources (`path#section`) or existing context
-(`session:NAME`), one per line.
+Open **Starters** and choose a journey, enter its goal or question, and
+optionally name sources, one per line: regular files in the repository
+(`path#section`, no symlinks) or an earlier session (`session:NAME`). To look
+around without starting anything, run
+`garuda web --read-only --allow-workspace .`.
+
 **Fill in an example** replaces what the form holds with a sample goal; it does not
-create files. What you typed is kept in this browser tab, so a reload does not lose it.
-The build starter lets you select its flow variant and an explicit validated
-plan reference. Select a workspace from the operator's allowlist.
+create files. What you typed is kept in this browser tab, so a reload does not
+lose it. The build starter lets you select its flow variant and an explicit
+validated plan reference. Select a workspace from the operator's allowlist.
 
 **Preview command** shows the effective flow source, configured runtime/model
 bindings, permission posture, review policy, source and configuration digests,
 checks and their authority, configured invocation/review bounds, and unknown
-cost. Expand the provenance details to inspect these values. Readiness describes
-configured preflight; it does not prove current login, versions or observed
-capabilities. Named sources do not prove a runtime read them. A question also
-shows its live-checkout/no-edits limitation.
+cost. Expand the provenance details to inspect these values.
+
+Readiness describes configured preflight; it does not prove current login,
+versions or observed capabilities.
+
+Named sources do not prove a runtime read them. A question also shows its
+live-checkout/no-edits limitation.
 
 With one harness, remedies appear in order: connect a second harness, **Build
-and check** (explicitly **no review**), or author a waiver in your configuration.
-A user-authored waiver stays labelled **review not independent**. Build-review
-previews show authorized configured checks and their authority. Linux CLI starts
-and Linux write-mode browser flow starts can produce candidate-bound
-verification. Preview itself remains pure and never launches a check.
+and check** (explicitly **no review**), or author a waiver in your
+configuration. A user-authored waiver stays labelled **review not
+independent**.
+
+Build-review previews show authorized configured checks and their authority.
+Linux CLI starts and Linux write-mode browser flow starts can produce
+candidate-bound verification. Preview itself remains pure and never launches a
+check.
 
 **Copy command** copies the exact quoted CLI command. Run it explicitly in a
 terminal. Changing inputs invalidates the preview; preview again after sources
-or configuration change. Equivalent commands use the ordinary flow/run CLI and
-record ordinary sessions; `garuda starter run` additionally records structured
-starter inputs/source provenance and recompiles at launch. Library/detail/result
-reads and POST preview create no sessions, queue rows, files, processes or model
-calls.
+or configuration change.
 
-On Linux, a dashboard started without `--read-only` shows **Start flow** when a
-flow-kind preview is ready, fits `--max-permission`, and has the required runtime,
-approval and process-owner capabilities. Start creates one durable operation and
-runs through the existing flow engine. The operation ID stays with the page while
-it polls, so a duplicate request returns the same admission and never launches a
-second flow. Source, configuration, role/runtime scope or authority changes after
-preview refuse before a child starts. A busy workspace, full runtime capacity or
-another refusal raised before the flow reserves its parent session is reported as
-`refused`; that operation stays refused, so preview and start again. Closing the
-tab does not cancel the owned
-operation, and nothing on the dashboard stops a running foreground flow or run:
-**Stop** is offered only for a background session, and
-`POST /api/sessions/<id>/cancel` answers `409 not_background` for a foreground
-one. Stopping the dashboard (Ctrl-C or SIGTERM) is the only way to end it;
-afterwards a flow can be resumed
+Equivalent commands use the ordinary flow/run CLI and record ordinary sessions;
+`garuda starter run` additionally records structured starter inputs/source
+provenance and recompiles at launch.
+
+Library/detail/result reads and POST preview create no sessions, queue rows,
+files, processes or model calls.
+
+### Start from the dashboard
+
+On Linux, a dashboard started without `--read-only` can also start a ready
+preview, when it fits `--max-permission` and the runtime, approval and
+process-owner capabilities it needs are there:
+
+- **Start flow** for a flow starter;
+- **Start run** for `run-with-role`, and **Ask role** for `ask-role`;
+- **Queue in background** for a run that should continue after you close the tab
+  or the dashboard.
+
+A duplicate click never launches a second one. If the workspace is busy or the
+runtime has no free slot, the start is `refused`: preview and start again.
+Read-only dashboards, unsupported hosts and unsupported run options stay
+copy-only.
+
+**To stop one:** closing the tab does not cancel it. **Stop** is offered only for
+a background session. A foreground flow or run ends only when the dashboard stops
+(Ctrl-C or SIGTERM); afterwards a flow can be resumed
 ([Resume a dashboard flow](#resume-a-dashboard-flow)) and a role run started
-again. Garuda stops new admission
-during server shutdown, drains its tasks, and never replays uncertain work after
-restart. Read-only dashboards, unsupported
-hosts and unsupported run options remain copy-only.
+again.
 
-The same Linux write-mode dashboard shows **Start run** for a ready
-`run-with-role` preview and **Ask role** for `ask-role`. Each runs as one owned
-parent session with exactly one role step, under the same operation, digest,
-duplicate and refusal rules as **Start flow**. Foreground runs drain on
-server shutdown; background runs belong to their detached worker. The role child receives
-the exact previewed task, through the shared owned native/ACP role executor;
-ACP never runs through a dashboard chat. Ask-role runs read-only with the
-no-edits check and withholds output if the checkout changed. Configured and
+**To answer its approvals:** they appear on the **Approvals** page. A foreground
+run's request waits up to 5 minutes. A background run's can also be answered with
+`garuda approvals`.
+
+<details class="note" markdown>
+<summary>How it works: a foreground start</summary>
+
+Start creates one durable operation and runs through the existing flow engine.
+The operation ID stays with the page while it polls, so a duplicate request
+returns the same admission. Source, configuration, role/runtime scope or authority
+changes after preview refuse before a child starts. A refusal raised before the
+flow reserves its parent session is reported as `refused`, and that operation
+stays refused. `POST /api/sessions/<id>/cancel` answers `409 not_background` for a
+foreground session.
+
+Garuda stops new admission during server shutdown, drains its tasks, and never
+replays uncertain work after restart. A foreground operation remains nonterminal
+while its completed parent awaits the matching terminal intent publication; status
+reads only project the durable record and do not advance or replay it. Permissions
+above `--max-permission` refuse before any operation is recorded; copy the
+equivalent command if that ceiling is unsuitable.
+
+</details>
+
+<details class="note" markdown>
+<summary>How it works: role runs (<code>run-with-role</code> and <code>ask-role</code>)</summary>
+
+Each runs as one owned parent session with exactly one role step, under the same
+operation, digest, duplicate and refusal rules as **Start flow**. The role child
+receives the exact previewed task, through the shared owned native/ACP role
+executor; ACP never runs through a dashboard chat. Ask-role runs read-only with
+the no-edits check and withholds output if the checkout changed. Configured and
 explicit checks run through the flow engine's candidate-bound verification.
+
 Session names and `worktree`/`auto` isolation are supported. The parent selects
 and leases the execution checkout before launching its child, preserving the
 previewed source authority. Uncommitted source changes are not copied to a
 worktree; its session records that fact. Refused, never-admitted worktrees are
 removed after preparation settles; admitted worktrees remain for inspection.
-An approval the role child asks appears on the **Approvals** page and waits there
-for up to 5 minutes, like any dashboard approval, even though the child runs in
-its own process. An answer after that is a denial, and so is a dashboard that
-stops while the request waits.
-**Queue in background** creates the intent's reserved session and binds its
-operation before enqueueing. The detached Linux worker waits without a workspace
-lease, revalidates the admitted configuration and sources, then owns the role
-and any checks. It continues after tab or dashboard shutdown. Requests with the
-same operation ID inspect that session and queue binding, including after a
-restart or a lost HTTP response; they never enqueue or spawn again. Answer
-background requests in the **Approval inbox**, or with `garuda approvals`.
-A worker that ends before a result records why on its session and its
-operation (the code as the reason, and one redacted line with the next step),
-so the session's Result and `garuda sessions show` say it; the traceback stays
-in the session's `worker.log`. A busy workspace or full capacity before the run
-starts is `refused` (`workspace.busy`, `capacity.unavailable`), as in the
-foreground; the workspace's lease is never taken over.
-**Stop** uses the recorded worker identity and waits for owned cleanup; uncertain
-closure retains capacity. Queued cancellation removes work before dispatch.
+
+The child runs in its own process, but its approval waits on the **Approvals**
+page like any dashboard approval. An answer after 5 minutes is a denial, and so is
+a dashboard that stops while the request waits.
+
+An unchecked native ask-role takes a read-only parent lease, so it can inspect
+alongside an editor. Configured acceptance checks retain a mutating parent lease
+because checks may write. The authority preview discloses the effective lease mode;
+concurrent edits can still invalidate a no-edits answer.
+
+</details>
+
+<details class="note" markdown>
+<summary>How it works: Queue in background</summary>
+
+It creates the intent's reserved session and binds its operation before
+enqueueing. The detached Linux worker waits without a workspace lease, revalidates
+the admitted configuration and sources, then owns the role and any checks.
+Requests with the same operation ID inspect that session and queue binding,
+including after a restart or a lost HTTP response; they never enqueue or spawn
+again.
+
+A worker that ends before a result records why on its session and its operation
+(the code as the reason, and one redacted line with the next step), so the
+session's Result and `garuda sessions show` say it; the traceback stays in the
+session's `worker.log`.
+
+A busy workspace or full capacity before the run starts is `refused`
+(`workspace.busy`, `capacity.unavailable`), as in the foreground; the
+workspace's lease is never taken over.
+
+**Stop** uses the recorded worker identity and waits for owned cleanup;
+uncertain closure retains capacity. Queued cancellation removes work before
+dispatch.
+
 Missing or conflicting publication is shown as uncertainty and is never retried
-automatically. A foreground operation remains nonterminal while its completed
-parent awaits the matching terminal intent publication; status reads only project
-the durable record and do not advance or replay it. Permissions above
-`--max-permission` still refuse before any
-operation is recorded; copy the equivalent command if that ceiling is unsuitable. An unchecked native ask-role takes a read-only parent lease,
-so it can inspect alongside an editor. Configured acceptance checks retain a
-mutating parent lease because checks may write. The authority preview discloses
-the effective lease mode; concurrent edits can still invalidate a no-edits answer.
+automatically.
+
+</details>
+
+<details class="note" markdown>
+<summary>How it works: confinement and fallbacks</summary>
+
 Read-only/no-edits ACP roles require a user-configured confinement image and
-Docker. Their runtime can be installed only in that image. Readiness decides
-this per step: a role that also runs an editing step (or a delegate session)
-needs its harness CLI on the host as well, and reports `harness.cli_missing`
-without it. The parent owns the
-probe and execution containers, records their identities before launch, and
-verifies removal before releasing its lease or capacity. Failed confinement
-never substitutes a host run; ambiguous cleanup retains quarantine.
+Docker. Their runtime can be installed only in that image.
+
+Readiness decides this per step: a role that also runs an editing step (or a
+delegate session) needs its harness CLI on the host as well, and reports
+`harness.cli_missing` without it.
+
+The parent owns the probe and execution containers, records their identities
+before launch, and verifies removal before releasing its lease or capacity.
+Failed confinement never substitutes a host run; ambiguous cleanup retains
+quarantine.
+
 Roles with fallback chains probe only after durable parent admission. The
 preview freezes every candidate and enforces the permission ceiling on each.
+
 Missing CLIs, documented logged-out answers and proved quota exhaustion can
 select the next candidate; uncertain status keeps the current one. Probe
 descendants close and the selection is recorded before the runtime is prompted.
+
 Image-only read-only candidates retain unknown host availability until owned
 confinement starts them; host absence does not select another harness.
 
-Follow the resulting session through **Sessions** (flows and ACP) or its existing
-native trace. The shared starter panel keeps process, work, outcome, review and
-verification separate; it shows actual recorded identities, historical artifacts
-and acceptance receipts, supplied-source provenance, and bounded selected-session
-coverage. Ordinary runs show **Recorded run evidence** with absent starter
-provenance explicitly unknown. Missing or unreadable records stay unknown;
-a partial page does not
-prove project completion. Historical receipts do not probe the current workspace.
+</details>
+
+### Results
+
+Follow the resulting session through **Sessions** (flows and ACP) or its
+existing native trace. The shared starter panel keeps process, work, outcome,
+review and verification separate; it shows actual recorded identities,
+historical artifacts and acceptance receipts, supplied-source provenance, and
+bounded selected-session coverage.
+
+Ordinary runs show **Recorded run evidence** with absent starter provenance
+explicitly unknown. Missing or unreadable records stay unknown; a partial page
+does not prove project completion. Historical receipts do not probe the current
+workspace.
+
 **Preview implementation of this plan** opens the build form with the validated
-plan selected. It requires another explicit preview/copy step and starts nothing.
+plan selected. It requires another explicit preview/copy step and starts
+nothing.
+
 See [Ready-to-use workflows](../use-cases/workflows.md) for the five journeys.
 
 ## Runs
@@ -1027,62 +1239,18 @@ A session's page leads with the work, and keeps the evidence below:
   or the review); each **out:** name in its pipeline opens that step's text. A flow
   that stopped says why once, with the command that resumes it.
 - For a flow, a vertical pipeline of its steps: who ran each (role → harness
-  and model), its status, attempts with their duration, workspace change and
-  a link to each attempt's session, the artifacts it passed on, and the review
+  and model), its status, attempts with their duration, workspace change and a
+  link to each attempt's session, the artifacts it passed on, and the review
   outcome with its rounds, such as **approved after 2 rounds** (never shown as
   verification), with **coverage: partial** when the reviewer saw only part of
   the change set. A long step's attempt adds its turn loop as its receipt
   recorded it (**7 turns · 1 rotation · 5 continuations · 1 repair**); a
   one-turn step shows none. A stopped attempt names its stop code in a plain
-  sentence, in red only while its failure stands: an attempt a later attempt
-  of the same step replaced with a success is history, drawn neutral
-  (**interrupted · replaced by attempt 2** with its sentence). The step in flight is highlighted. When the flow stopped, the
-  Result says why in one sentence and, for a resumable stop (a deadline,
-  silence, no progress, the turn budget, a refusal, a failed step or missing
-  output), that `garuda flow resume <id>` runs the step again. A paused flow
-  leads its Result with the pause: why, and for a usage limit when it resets
-  (**resets 13:24 (in 12 min)**), how it ends as the session row's
-  `pause.resume` says (**automatic**: quota recovery resumes it after the
-  reset; **manual**: the `garuda flow resume <id>` command, with a Copy
-  button, to run after the reset — a checked flow stopped on a usage limit is
-  manual). Without a recorded reset time it shows the read model's own
-  sentence (`pause.action`), any timestamp in it in local time; a raw
-  timestamp is never shown. Once the reset time has passed and nothing
-  resumed it, it says **reset passed; run the command to continue** rather
-  than counting below zero. A pause is not a failure to investigate: its
-  failure evidence stays in the collapsed **Details and evidence**. The pause
-  is said once, there: a paused flow has no live step card (it is not
-  running), the pipeline's paused step reads **paused — usage limit, see
-  Result**, its stopped attempt reads **stopped on a usage limit — see
-  Result** in the pause style (the raw stop code in its tooltip; the red
-  callout is for failures only), and the header, the flow trace, the Overview's paused rows and
-  the Sessions list keep one line each. A flow paused on its own pause (a usage limit, a
-  deadline, silence, no progress, the turn budget or a refusal) says **paused**
-  in its header; a checked flow whose step SIGTERM or Ctrl-C stopped after its
-  worker tree was proved closed (`flow.interrupted`) says **interrupted**, with
-  the `garuda flow resume <id>` command that runs the step again, as `garuda
-  flow show` does. Its recorded outcome stays as stored (`failed`) and the
-  session row's `pause` field says why (`{"kind": "interrupted"}` for the
-  latter), the same in `garuda sessions --json`.
-  A failed step is a failure, not a pause. An interrupted attempt shows the
-  counts its receipt recovered from the step's progress file, labelled **last
-  known, from the progress file**, with its last turn's decision and time.
-  A usage-limit stop the session row has no `pause` for says it resumes by
-  itself only while quota recovery waits for it (its record's state, or the
-  live block's next check); otherwise it gives the `garuda flow resume <id>`
-  command for after the reset, unless the checked run that stopped is still
-  waiting for the reset. Quota recovery never runs a checked flow, a flow
-  started before `garuda recovery enable`, or one whose waiting process was
-  killed.
-  A flow whose process stopped mid-step (`interrupted`, no recorded stop) says
-  so: **Interrupted: the flow's process stopped before step build finished**
-  and, for an attempt settled as `flow.interrupted`, that `garuda flow resume
-  <id>` runs it again; a launched attempt that recorded no outcome is never
-  replayed, and the page says that instead.
-  A step killed
-  by the supervisor's backstop (`flow.step_backstop`) is quarantined instead,
-  and the page says to set `limits.deadline_min` for a step that runs that
-  long.
+  sentence, in red only while its failure stands: an attempt a later attempt of
+  the same step replaced with a success is history, drawn neutral
+  (**interrupted · replaced by attempt 2** with its sentence). The step in
+  flight is highlighted. When the flow stopped, the Result says why and how to
+  resume it.
 - **Orchestrated tasks**, for a flow with an `orchestrate` step (started here or in
   a terminal): every task by round, updated in place while the flow runs, with its
   agent, runtime and model, status, the files it changed and, for a task that is not
@@ -1097,39 +1265,16 @@ A session's page leads with the work, and keeps the evidence below:
   and long texts are cut with their full length named.
 - **Step in flight**, for a flow whose step is running now (the live view's
   `running`; an open attempt whose process is gone shows no card and no quiet
-  line): the attempt, when it
-  started and for how long, who runs it (role → harness/model, read from the
-  step's own session), links to that session and its trace, turns · rotations
-  · continuations, the last turn's stop reason and decision in plain words,
-  the last activity and how long the step has been idle, context occupancy as
-  **56k of 200k (28%)** with a small meter (how full the harness reported its
-  window, not billed tokens), time left to the step's deadline, the last
-  checkpoint, and the agent's own last progress note (escaped, collapsed when
-  long, labelled as its words rather than a Garuda fact). A **Quiet** line
-  shows how long the step has been quiet against the silence limit that applies
-  (**quiet for 12 min of a 20 min limit**) with the live view's own judgement
-  as a state: within its limit; a tool call running (the longer tool limit
-  applies); waiting on an approval (silence is not counted); nearing the limit;
-  or past it. A step without a silence limit (no `limits.silence_min`) reads
-  **no silence limit is set for this step** instead of "within its limit". An
-  `orchestrate` step's limits apply to each session on its own, so its line shows them
-  in minutes (**each lead and agent session may be silent for 10 min**), without
-  a quiet time. **Recent turns** lists the attempt's last turns newest first
-  (turn, harness session, what happened in words, duration, files changed,
-  context), three shown and the rest one click away. A field the live view
-  does not report (a step without limits, an older flow) leaves its line out
-  rather than guessing. The step never reads
-  "not run yet" while it is in flight, nor once a launched attempt's process is
-  gone without a recorded outcome (a Stop, a crash): the pipeline then reads
-  **interrupted · attempt 1**, says the process exited before it recorded an
-  outcome, and links the attempt's step session and trace. A step stopped on something that is
-  not a pause (a quarantine) says why here, and `garuda flow resume <id>`
-  where the engine lists the stop as resumable. Before the first step the page says
-  **Starting the first step…**, or that the run waits in the queue. An older flow, or one whose
-  records the reader cannot read, says **No live detail recorded for this
-  step**. Every value is the shared live view (`garuda flow show --json`'s
-  `live`), nothing estimated; the block updates in place on the page's
-  refresh. The flow's Trace page shows the same block.
+  line): the attempt, when it started and for how long, who runs it (role →
+  harness/model, read from the step's own session), links to that session and
+  its trace, turns · rotations · continuations, the last turn's stop reason and
+  decision in plain words, the last activity and how long the step has been
+  idle, context occupancy as **56k of 200k (28%)** with a small meter (how full
+  the harness reported its window, not billed tokens), time left to the step's
+  deadline, the last checkpoint, and the agent's own last progress note
+  (escaped, collapsed when long, labelled as its words rather than a Garuda
+  fact). It also shows how long the step has been quiet and its recent turns. A
+  field that was not recorded is left out, never guessed.
 - A finished flow's **Measured** table: what each attempt's receipt measured
   (prompt size, turns, tool calls, wall time, peak context, reported cost) and
   the flow total, the same table as its Trace page.
@@ -1155,6 +1300,101 @@ A session's page leads with the work, and keeps the evidence below:
   instead when the session failed or crashed), and a Starter's coverage,
   integrity and recorded identities.
 
+<details class="note" markdown>
+<summary>How it works: how a stopped or paused flow is shown</summary>
+
+When the flow stopped, the Result says why in one sentence and, for a resumable
+stop (a deadline, silence, no progress, the turn budget, a refusal, a failed
+step or missing output), that `garuda flow resume <id>` runs the step again.
+
+A paused flow leads its Result with the pause: why, and for a usage limit when
+it resets (**resets 13:24 (in 12 min)**), how it ends as the session row's
+`pause.resume` says (**automatic**: quota recovery resumes it after the reset;
+**manual**: the `garuda flow resume <id>` command, with a Copy button, to run
+after the reset — a checked flow stopped on a usage limit is manual). Without a
+recorded reset time it shows the read model's own sentence (`pause.action`),
+any timestamp in it in local time; a raw timestamp is never shown.
+
+Once the reset time has passed and nothing resumed it, it says **reset passed;
+run the command to continue** rather than counting below zero. A pause is not a
+failure to investigate: its failure evidence stays in the collapsed **Details
+and evidence**.
+
+The pause is said once, there: a paused flow has no live step card (it is not
+running), the pipeline's paused step reads **paused — usage limit, see
+Result**, its stopped attempt reads **stopped on a usage limit — see Result**
+in the pause style (the raw stop code in its tooltip; the red callout is for
+failures only), and the header, the flow trace, the Overview's paused rows and
+the Sessions list keep one line each.
+
+A flow paused on its own pause (a usage limit, a deadline, silence, no
+progress, the turn budget or a refusal) says **paused** in its header; a
+checked flow whose step SIGTERM or Ctrl-C stopped after its worker tree was
+proved closed (`flow.interrupted`) says **interrupted**, with the `garuda flow
+resume <id>` command that runs the step again, as `garuda flow show` does. Its
+recorded outcome stays as stored (`failed`) and the session row's `pause` field
+says why (`{"kind": "interrupted"}` for the latter), the same in `garuda
+sessions --json`.
+
+A failed step is a failure, not a pause. An interrupted attempt shows the
+counts its receipt recovered from the step's progress file, labelled **last
+known, from the progress file**, with its last turn's decision and time.
+
+A usage-limit stop the session row has no `pause` for says it resumes by itself
+only while quota recovery waits for it (its record's state, or the live block's
+next check); otherwise it gives the `garuda flow resume <id>` command for after
+the reset, unless the checked run that stopped is still waiting for the reset.
+Quota recovery never runs a checked flow, a flow started before `garuda
+recovery enable`, or one whose waiting process was killed.
+
+A flow whose process stopped mid-step (`interrupted`, no recorded stop) says
+so: **Interrupted: the flow's process stopped before step build finished** and,
+for an attempt settled as `flow.interrupted`, that `garuda flow resume <id>`
+runs it again; a launched attempt that recorded no outcome is never replayed,
+and the page says that instead.
+
+A step killed by the supervisor's backstop (`flow.step_backstop`) is
+quarantined instead, and the page says to set `limits.deadline_min` for a step
+that runs that long.
+
+</details>
+
+<details class="note" markdown>
+<summary>How it works: the step in flight</summary>
+
+A **Quiet** line shows how long the step has been quiet against the silence
+limit that applies (**quiet for 12 min of a 20 min limit**) with the live
+view's own judgement as a state: within its limit; a tool call running (the
+longer tool limit applies); waiting on an approval (silence is not counted);
+nearing the limit; or past it. A step without a silence limit (no
+`limits.silence_min`) reads **no silence limit is set for this step** instead
+of "within its limit".
+
+An `orchestrate` step's limits apply to each session on its own, so its line
+shows them in minutes (**each lead and agent session may be silent for 10 min**),
+without a quiet time.
+
+**Recent turns** lists the attempt's last turns newest first (turn, harness
+session, what happened in words, duration, files changed, context), three shown
+and the rest one click away. A field the live view does not report (a step
+without limits, an older flow) leaves its line out rather than guessing.
+
+The step never reads "not run yet" while it is in flight, nor once a launched
+attempt's process is gone without a recorded outcome (a Stop, a crash): the
+pipeline then reads **interrupted · attempt 1**, says the process exited before
+it recorded an outcome, and links the attempt's step session and trace. A step
+stopped on something that is not a pause (a quarantine) says why here, and
+`garuda flow resume <id>` where the engine lists the stop as resumable.
+
+An older flow, or one whose records the reader cannot read, says **No live
+detail recorded for this step**.
+
+Every value is the shared live view (`garuda flow show --json`'s `live`),
+nothing estimated; the block updates in place on the page's refresh. The flow's
+Trace page shows the same block.
+
+</details>
+
 While the session is active the page re-reads it every 10 seconds and as soon
 as its log shows the state changed or ended, and updates each section in place:
 what you opened stays open. **Stop**, for a background session, asks you to
@@ -1163,23 +1403,31 @@ answer: the session leaves the queue, or its worker is stopped once its
 recorded process identity matches.
 
 `garuda sessions --json` prints the same rows: the CLI and the dashboard read
-one model. A session whose record is damaged (a `meta.json` that isn't a JSON
-object, an `updated_at` that isn't text, a file the dashboard can't read, or a
-field whose wrong type stops its row from being built) is left out
-of the Runs, Sessions, Approvals and Overview lists, and each page says **N
-sessions could not be read**, naming each one with a link to its page; that page
-says in one sentence what is wrong with the record (`session_unreadable`)
-instead of failing. `garuda sessions` leaves the same records out: the table
-says on stderr how many it could not read and names them, and `--json` adds
-`unreadable_sessions: {"count", "ids"}`. Other fields are not checked for
-type, so a record with one odd value is listed rather than left out: a `state`
-that isn't the four-fact object, for example, is read from the legacy `status`
-field. A flow step's own session names its flow and step in the
-list (**step build (attempt 1) of flow …**) and on its page. A queue that can't be read shows as `unknown`, not as empty. A
-row's `metered` block has the tokens and cost a finished native run recorded
-(shown as **≥** when some calls reported none); without one, usage and cost read
-`unknown`. The Usage page has the totals, and a session's detail adds `reported_usage`, what an external harness's
-adapter reported (see [Sessions](../harness/sessions.md#external-harness-sessions)).
+one model.
+
+A session whose record is damaged (a `meta.json` that isn't a JSON object, an
+`updated_at` that isn't text, a file the dashboard can't read, or a field whose
+wrong type stops its row from being built) is left out of the Runs, Sessions,
+Approvals and Overview lists, and each page says **N sessions could not be
+read**, naming each one with a link to its page; that page says in one sentence
+what is wrong with the record (`session_unreadable`) instead of failing.
+
+`garuda sessions` leaves the same records out: the table says on stderr how
+many it could not read and names them, and `--json` adds `unreadable_sessions:
+{"count", "ids"}`.
+
+Other fields are not checked for type, so a record with one odd value is listed
+rather than left out: a `state` that isn't the four-fact object, for example,
+is read from the legacy `status` field.
+
+A flow step's own session names its flow and step in the list (**step build
+(attempt 1) of flow …**) and on its page.
+
+A queue that can't be read shows as `unknown`, not as empty. A session row's
+`metered` block has the tokens and cost a finished native run recorded (shown as
+**≥** when some calls reported none); without one, usage and cost read `unknown`.
+The Usage page has the totals, and a session's detail adds `reported_usage`, what an external harness's adapter
+reported (see [Sessions](../harness/sessions.md#external-harness-sessions)).
 
 ## Chat
 
@@ -1238,6 +1486,17 @@ Picking a runtime hides **Agent** (the harness runs its own agent), limits
 as OpenCode, needs `auto`), and the line under the form reads, for example,
 `ready: Claude Code logged in (checked 2m ago) · adapter 0.110.1 · runs sonnet`.
 
+The chat opens at once. The first message starts the harness; later messages go to
+the same harness session. Every ask the harness makes waits for **Allow** or
+**Deny** on the Chat page. **Stop** cancels the turn and ends the harness session;
+the chat stays open and its next message starts a new one. **End chat** closes the
+harness and frees the workspace. The replies are kept only by the open chat; the
+session in **Runs** has the run's record. At most 8 harness chats can be open at
+once.
+
+<details class="note" markdown>
+<summary>How it works: what the server checks, sessions and limits</summary>
+
 The server never trusts the picker. `POST /api/chat` with `runtime` (and
 `model`, the harness's model id) repeats every gate before anything exists and
 refuses with the CLI's typed codes: `harness.unknown`, `harness.disabled`,
@@ -1246,14 +1505,17 @@ admission runs), `role.model_not_allowed`, `role.options_unproven` (a model on
 an adapter version where selecting one is not proved),
 `workspace.readonly_unenforced` (readonly with no confinement image),
 `role.mode_exceeds_permissions` (no mode of the harness runs at the chat's
-permission, such as OpenCode under `smart`) and `role.workspace_unsupported`, all
-400s, and `workspace_busy` (409) when another chat, flow or run holds the
-workspace for editing. The workspace index, the permission ceiling and the
-workspace-kind floor apply exactly as to any chat; a request with no
-`permission_mode` runs at the dashboard's ceiling (`--max-permission`, `smart`
-by default), as a native chat does. `agent` and `mode` are refused with
-`runtime`. The dashboard holds at most 8 harness chats at once; a ninth start
-is refused with `chat.too_many` (429).
+permission, such as OpenCode under `smart`) and `role.workspace_unsupported`,
+all 400s, and `workspace_busy` (409) when another chat, flow or run holds the
+workspace for editing.
+
+The workspace index, the permission ceiling and the workspace-kind floor apply
+exactly as to any chat; a request with no `permission_mode` runs at the
+dashboard's ceiling (`--max-permission`, `smart` by default), as a native chat
+does. `agent` and `mode` are refused with `runtime`.
+
+The dashboard holds at most 8 harness chats at once; a ninth start is refused
+with `chat.too_many` (429).
 
 The picker's models and readiness are worked out against the dashboard's first
 workspace (its `garuda.yaml` and runtime settings); the start checks again
@@ -1268,23 +1530,35 @@ the harness, applies the model and the harness mode for the chat's permission,
 and checks the mode the agent reports before the prompt; later messages go to
 the same harness session; every ask the harness makes waits for **Allow** or
 **Deny** on the Chat page, through the same approval broker as a native chat's
-(a `readonly` chat runs confined and denies every ask). **End chat** (or the
-idle reaper) finishes the run: the harness is closed, the session settles with
-its workspace delta and the lease is released. **Stop** cancels the turn, which
-ends the harness session (a harness turn cannot be cancelled on its own); the
-chat stays open and its next message starts a new harness session. The
-workspace lease is held only while a harness session is alive: between
+(a `readonly` chat runs confined and denies every ask).
+
+**End chat** (or the idle reaper) finishes the run: the harness is closed, the
+session settles with its workspace delta and the lease is released.
+
+**Stop** cancels the turn, which ends the harness session (a harness turn
+cannot be cancelled on its own); the chat stays open and its next message
+starts a new harness session.
+
+The workspace lease is held only while a harness session is alive: between
 sessions (after **Stop**, an error, or the harness exiting) a flow or another
 chat can take the workspace. So every new harness session repeats the start's
 checks first (login, allowed models, permission, the workspace lease), and a
 message the checks refuse is not sent: the page shows the typed code and the
-chat stays open. **Stop** while those checks run, or a send that times out
-(504), cancels the message before anything starts. Garuda records an external harness's trail, not its
-messages, so the replies are kept only by the open chat (`GET
-/api/chat/<id>/transcript`, the latest 2,000 events, each reply cut at 64 KB and
-marked); the session in **Runs** has the run's record. That bounds the memory a
-harness chat can hold to about 2,000 events of up to 64 KB each (roughly 128 MB
-in the worst case), for at most 8 harness chats per dashboard.
+chat stays open.
+
+**Stop** while those checks run, or a send that times out (504), cancels the
+message before anything starts.
+
+Garuda records an external harness's trail, not its messages, so the replies
+are kept only by the open chat (`GET /api/chat/<id>/transcript`, the latest
+2,000 events, each reply cut at 64 KB and marked); the session in **Runs** has
+the run's record.
+
+That bounds the memory a harness chat can hold to about 2,000 events of up to
+64 KB each (roughly 128 MB in the worst case), for at most 8 harness chats per
+dashboard.
+
+</details>
 
 - A typed message is kept per chat while you visit other pages.
 - A model reply with no text, such as one that only calls tools (a local model
@@ -1556,51 +1830,78 @@ Every request passes the same `Host` and `Origin` checks. Every `/api/` route
 also needs the dashboard token in the `X-Garuda-Token` header; the page shell
 (`/`, `/index.html`, `/favicon.ico`) and `/static/*` are served without it by
 design, because they carry no session data and must load before the page can
-send the header. Write routes are refused in `--read-only` (`503 read_only`,
-whose message names what was refused: a conversation, Stop, an approval answer,
-a provider refresh and so on).
+send the header.
+
+Write routes are refused in `--read-only` (`503 read_only`, whose message names
+what was refused: a conversation, Stop, an approval answer, a provider refresh
+and so on).
+
+<details class="note" markdown>
+<summary>Request limits</summary>
 
 The HTTP transport checks Host, Origin and token before reading request bodies.
 `Content-Length` must contain only decimal digits. Invalid values, differing
-duplicate lengths and any `Transfer-Encoding` receive HTTP 400; lengths
-above 12 MiB receive HTTP 413, without reading the body. Header refusals close
-the connection so an unread body cannot become another request. The dashboard
-allows up to 32 simultaneous connections, each with a 30-second read timeout;
-one more is answered `503` with `Retry-After` and the message *too many open
-dashboard connections; close some tabs*.
+duplicate lengths and any `Transfer-Encoding` receive HTTP 400; lengths above
+12 MiB receive HTTP 413, without reading the body. Header refusals close the
+connection so an unread body cannot become another request.
 
-**Errors.** Every API error is JSON, `{"error": {"code", "message"}}`, with the
+The dashboard allows up to 32 simultaneous connections, each with a 30-second
+read timeout; one more is answered `503` with `Retry-After` and the message
+*too many open dashboard connections; close some tabs*.
+
+</details>
+
+<details class="note" markdown>
+<summary>Errors</summary>
+
+Every API error is JSON, `{"error": {"code", "message"}}`, with the
 same security headers as any response. `400 invalid_request` means the request
 itself was wrong (a malformed session id, query parameter or JSON body). A
 fault while serving a valid request is `500 internal_error`, logged with its
-traceback on the server; the response carries no internal detail. One damaged
-session is `409 session_unreadable` on its own routes (a session id longer than
-255 characters is malformed, not unreadable); one still being written
-by a non-atomic writer is `503 session_being_written` with `Retry-After`. An
-agent loop that does not answer in time is `504 unavailable`.
+traceback on the server; the response carries no internal detail.
 
-**List responses.** `/api/runs`, `/api/sessions`, `/api/inbox` and `/api/overview` carry
-`unreadable_sessions: {"count", "ids", "being_written"}` (at most 50 ids; the
-count is exact). The lists are served from an in-memory index of session
-records only: queue positions, approvals, leases and flow journals are read on
-every request. A record is re-read when its `meta.json`, its session directory
-or its publication policy record changes, and sessions created or deleted since
-the last request are noticed. Listing never waits on a writer: a record locked
+One damaged session is `409 session_unreadable` on its own routes (a session id
+longer than 255 characters is malformed, not unreadable); one still being
+written by a non-atomic writer is `503 session_being_written` with
+`Retry-After`. An agent loop that does not answer in time is `504 unavailable`.
+
+</details>
+
+<details class="note" markdown>
+<summary>List responses and runtime discovery</summary>
+
+`/api/runs`, `/api/sessions`, `/api/inbox` and
+`/api/overview` carry `unreadable_sessions: {"count", "ids", "being_written"}`
+(at most 50 ids; the count is exact). The lists are served from an in-memory
+index of session records only: queue positions, approvals, leases and flow
+journals are read on every request.
+
+A record is re-read when its `meta.json`, its session directory or its
+publication policy record changes, and sessions created or deleted since the
+last request are noticed. Listing never waits on a writer: a record locked
 mid-publication shows its previous version, or with none is listed under
-`being_written` and read again on the next request. Records over 1 MiB are
-reported unreadable rather than read. `/api/runs/<id>/buffers` and
-`/api/memory/proposals` take `limit` (default 200, at most 1000) and report
-`total`; `/api/runs/<id>/raw` refuses a document over 16 MiB with `413 too_large`.
+`being_written` and read again on the next request.
+
+Records over 1 MiB are reported unreadable rather than read.
+`/api/runs/<id>/buffers` and `/api/memory/proposals` take `limit` (default 200,
+at most 1000) and report `total`; `/api/runs/<id>/raw` refuses a document over
+16 MiB with `413 too_large`.
+
 Every list route reads `limit` the same way: an integer >= 1, and anything else
-(`0`, a negative number or a non-integer) is `400 invalid_request` rather than an
-empty page or an ignored value. `/api/inbox` returns every pending approval
-unless `limit` caps the rows (longest waiting first); its `total` counts them all.
+(`0`, a negative number or a non-integer) is `400 invalid_request` rather than
+an empty page or an ignored value. `/api/inbox` returns every pending approval
+unless `limit` caps the rows (longest waiting first); its `total` counts them
+all.
 
 **Runtime discovery.** `/api/runtimes`, `/api/runtimes/<id>` and
 `/api/providers` share one harness discovery for 30 seconds, so moving between
 those pages doesn't re-run every harness's version and status checks. A
 runtime's detail on its own checks only that runtime. **Refresh** on the
 Providers page discards it.
+
+</details>
+
+The main routes:
 
 | Route | Purpose |
 |---|---|
@@ -1643,42 +1944,64 @@ Providers page discards it.
 | `GET /api/approvals`, `POST /api/approvals/<ask>` | A chat's pending asks (polling them is the heartbeat), and answer one with `approved`, `owner` and `digest` (write) |
 | `GET /api/jobs/<id>`, `POST /api/jobs/<id>/cancel` | One chat turn's job, and cancel it (write); `410 expired` once the job is no longer in memory (read its run instead) |
 
+<details class="note" markdown>
+<summary>Starter preview and start requests</summary>
+
 Starter preview accepts field data, never runtime, flow or catalog definitions,
 and cannot grant cross-project context access. Explicit Build and check uses
 `remedy: "build-and-check"` with `starter_id: "build-review"` and optional
-`checks`; it reuses the same role-run preview owner. Normal source/private-store
-authorization and request body limits apply. Start accepts exactly the fields in
-the table; `operation_id` is a canonical UUIDv4 and both digests are lowercase
-SHA-256 values returned by the matching preview. The server recompiles and derives
-current authority; browser-supplied envelopes, paths, definitions and executables
-are never accepted as authority. The same token, Host, Origin, workspace allowlist
-and body limits apply. Read-only mode refuses both operation routes.
+`checks`; it reuses the same role-run preview owner. Normal
+source/private-store authorization and request body limits apply.
 
-**The live stream.** Each event's `id` is a byte offset into the session's
-log, so reconnecting with `Last-Event-ID` continues with the next event.
-Both the run tail and the session stream skip complete records larger than
-their 4 MiB window by scanning to the next newline with bounded memory.
-The tail counts these records in `malformed`; the stream reports a `skipped`
-event with a `malformed` count. Later events remain available,
-and the persisted log is unchanged. A torn final record keeps its cursor until
-its newline arrives, including when it is oversized.
+Start accepts exactly the fields in the table; `operation_id` is a canonical
+UUIDv4 and both digests are lowercase SHA-256 values returned by the matching
+preview. The server recompiles and derives current authority; browser-supplied
+envelopes, paths, definitions and executables are never accepted as authority.
+
+The same token, Host, Origin, workspace allowlist and body limits apply.
+Read-only mode refuses both operation routes.
+
+</details>
+
+<details class="note" markdown>
+<summary>The live stream</summary>
+
+Each event's `id` is a byte offset into the session's log,
+so reconnecting with `Last-Event-ID` continues with the next event. Both the
+run tail and the session stream skip complete records larger than their 4 MiB
+window by scanning to the next newline with bounded memory. The tail counts
+these records in `malformed`; the stream reports a `skipped` event with a
+`malformed` count. Later events remain available, and the persisted log is
+unchanged. A torn final record keeps its cursor until its newline arrives,
+including when it is oversized.
+
 If reading the session fails mid-stream (its record is locked or damaged), the
 stream sends an `error` event, `{"error": {"code": "stream_failed", …}}`, whose
-`id` is the last delivered offset, and closes cleanly for the client to reconnect.
-The stream sends a heartbeat every 15 seconds,
-ends with an `end` event once the session is finished and a poll delivers no
-records and makes no cursor progress, including a torn final append, and closes
-after a minute for the client to reconnect. A browser `EventSource` can't send
-the token header, so read it with `fetch`.
+`id` is the last delivered offset, and closes cleanly for the client to
+reconnect.
 
-**Jobs.** A chat turn returns a `job_id`. `GET /api/jobs/<id>` answers
+The stream sends a heartbeat every 15 seconds, ends with an `end` event once
+the session is finished and a poll delivers no records and makes no cursor
+progress, including a torn final append, and closes after a minute for the
+client to reconnect. A browser `EventSource` can't send the token header, so
+read it with `fetch`.
+
+</details>
+
+<details class="note" markdown>
+<summary>Jobs</summary>
+
+A chat turn returns a `job_id`. `GET /api/jobs/<id>` answers
 `job_id`, `session_id`, `task`, `state`, `done`, `error`, `success` and
 `turns`. `state` is `queued`, `running`, `succeeded`, `failed` or `cancelled`.
-`success` is `null` while the job is queued or running, `true` for
-`succeeded`, `false` for `failed` (the run raised, or ended unsuccessfully),
-and `null` for `cancelled`, which stopped before it reached a verdict. Read
-`state` or `done` to tell a cancelled job from an unfinished one. `garuda
+`success` is `null` while the job is queued or running, `true` for `succeeded`,
+`false` for `failed` (the run raised, or ended unsuccessfully), and `null` for
+`cancelled`, which stopped before it reached a verdict.
+
+Read `state` or `done` to tell a cancelled job from an unfinished one. `garuda
 serve`'s `status` method uses the same rule.
+
+</details>
 
 Resume refusals are listed in [Resume a dashboard flow](#resume-a-dashboard-flow).
 
@@ -1717,25 +2040,31 @@ commands with its own authority; read
 [External harnesses](external-harnesses.md#native-and-acp-behavior-differ)
 before using one on untrusted code.
 
-**Runtime login.** **Log in** runs only the command the trusted manifest
-names (`login.argv` or `login.logout_argv`); the browser sends a runtime id and
-an action, never a command, and what you type is written to the command's
-terminal as input, never placed on a command line or passed to a shell. The
-command gets the login checks' minimal environment (`PATH`, `HOME`, `USER`,
+**Runtime login.** **Log in** runs only the command the trusted manifest names
+(`login.argv` or `login.logout_argv`); the browser sends a runtime id and an
+action, never a command, and what you type is written to the command's terminal
+as input, never placed on a command line or passed to a shell.
+
+The command gets the login checks' minimal environment (`PATH`, `HOME`, `USER`,
 `LANG`), not the dashboard's, so neither the dashboard token nor a provider key
-reaches it. Garuda never reads, writes or parses the credentials the vendor
-command stores: success is decided by the runtime's existing login check. The
-output is kept in memory only, redacted before it is sent, with your own input
-masked in its echo; the server log records only that a login started and how it
-ended. It needs write mode and passes the same token, Host and Origin checks as
-every other write. A runtime disabled in global settings (`disabled_runtimes`)
-offers no buttons and its login routes refuse with `409 runtime_disabled`.
+reaches it.
+
+Garuda never reads, writes or parses the credentials the vendor command stores:
+success is decided by the runtime's existing login check. The output is kept in
+memory only, redacted before it is sent, with your own input masked in its
+echo; the server log records only that a login started and how it ended.
+
+It needs write mode and passes the same token, Host and Origin checks as every
+other write. A runtime disabled in global settings (`disabled_runtimes`) offers
+no buttons and its login routes refuse with `409 runtime_disabled`.
+
 Input is accepted only while the command is asking for it (`409
 not_awaiting_input` otherwise), one line of at most 4095 bytes; a command that
 stops reading its terminal gets `409 input_not_read` instead of holding the
 request.
 
-Known limits of runtime login:
+<details class="note" markdown>
+<summary>Known limits of runtime login</summary>
 
 - A process the command starts in a new session of its own (`setsid`) is
   outside its process group, so Cancel and the timeout don't reach it; and if
@@ -1748,6 +2077,8 @@ Known limits of runtime login:
   logged.
 - The process group is signalled by its id, so there is a small window in which
   a reused id could be signalled after the group has already exited.
+
+</details>
 
 See [Workspaces and sandboxes](../harness/workspaces.md) and
 [Permissions](../harness/permissions.md) for workspace and permission

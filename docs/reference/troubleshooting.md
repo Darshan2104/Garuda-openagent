@@ -120,13 +120,18 @@ The problems below are grouped by area. Click a problem to see the fix.
 
 ??? question "`garuda: command not found`"
 
-    Activate the virtual environment you installed into
-    (`source .venv/bin/activate`), or put its `bin` directory on `PATH`. Check
-    the install from the same environment:
+    The folder that holds the `garuda` command is not on your `PATH`. Run the
+    line for the way you installed it, then open a new terminal:
 
     ```bash
-    python -m pip show garuda-openagent
+    uv tool update-shell    # installed with uv tool
+    pipx ensurepath         # installed with pipx
     ```
+
+    `uv tool list` or `pipx list` shows whether `garuda-openagent` is
+    installed. If you installed from a checkout, activate its virtual
+    environment (`source .venv/bin/activate`) in every new terminal instead;
+    `python -m pip show garuda-openagent` checks that install.
 
 ??? question "`requires a different Python` or `python3.12: command not found`"
 
@@ -199,9 +204,9 @@ The problems below are grouped by area. Click a problem to see the fix.
 
 ## Permissions and modes
 
-??? question "A background flow step's approval timed out and was denied"
+??? question "An approval of a run queued from the dashboard timed out"
 
-    A background flow step parks each approval in the inbox for 300 seconds,
+    A run started with **Queue in background** parks each approval in the inbox for 300 seconds,
     then denies it (`Approval timed out: ...`). Answer it from the
     dashboard's Approvals page or with `garuda approvals answer`, or give it
     more time with `approvals: {park_timeout_sec: 1800}` in `~/.agent/garuda.yaml`
@@ -1193,7 +1198,7 @@ These refusals come before a flow's first step. The CLI prints `Error: CODE: mes
 | `flow.isolation_resume` | Internal guard: a resume was asked to change the flow's isolation. A resumed flow keeps the workspace it ran in, and `garuda flow resume` has no `--isolation` flag. | Nothing; resume without changing isolation. If you see it, collect `garuda runtime support --session FLOW` and report it. |
 | `flow.delegate_verification_unavailable` | The flow has a delegate step and runs checked (`--check`) or from the dashboard without `approvals.owned_delegate: true` in your user `garuda.yaml`. Nothing starts. | Set `approvals.owned_delegate: true` in your user `~/.agent/garuda.yaml` ([checked flows](../workflows/checked-flows.md#delegate-steps-in-a-checked-flow), [dashboard](../guides/web-dashboard.md#flows)); an editing step also needs `approvals.parallel_edits: true`. Otherwise run the flow from a terminal without `--check`: `garuda flow run NAME`. |
 | `flow.copy_confinement_unavailable` | `approvals.confined_copies` is on, the flow has a delegate step with `mode: edit` and runs owned (checked or from the dashboard), but this host cannot lock each session to its own copy: it is not Linux, the kernel offers no Landlock (5.13 or later, `landlock` in `/sys/kernel/security/lsm`), the machine is not x86_64 or aarch64, unprivileged user namespaces are blocked (the message says how the probe failed: `kernel.unprivileged_userns_clone=0`, `user.max_user_namespaces=0`, AppArmor's `kernel.apparmor_restrict_unprivileged_userns=1` on Ubuntu 23.10 and later, or a container that forbids nested namespaces), or a harness's state directory (`~/.claude`, `~/.cache/claude-cli-nodejs`, `~/.codex`) and Garuda's sessions folder or the workspace overlap (one inside the other, for example `HOME` as the workspace). Nothing starts. If a session's launcher itself cannot set up the namespaces or the rule set, that session's harness is never started and it fails with this code. | Run on a Linux host with Landlock and unprivileged user namespaces (on Ubuntu 23.10 or later an AppArmor profile for Garuda's Python, or `sysctl kernel.apparmor_restrict_unprivileged_userns=0`, allows them), keep the sessions folder (`GARUDA_SESSIONS_DIR`) and the workspace apart from every harness state directory, or set `approvals.confined_copies: false` in your user `~/.agent/garuda.yaml` to run the sessions unlocked ([locked copies](../workflows/checked-flows.md#lock-each-copy-to-its-session)). A confined worker that fails with `Authentication required` is a separate case: its login token expired and it cannot refresh inside the lock, so run any `claude` (or `codex`) command first. |
-| `flow.delegate_role_unsupported` | With `mode: edit`: the lead or worker runs on the native harness, or is read-only. Otherwise: a delegate step's lead, worker or citer role is not a `claude` role with `permissions: smart`. A read-only role promises Docker confinement, which a delegate step does not give; `auto` and `yolo` may approve requests before Garuda's policy sees them; Codex's read-only mode runs read-only commands in its own sandbox without asking, so the guardrail cannot be shown to hold. Nothing starts. | Give both roles `permissions: smart` on `claude`. |
+| `flow.delegate_role_unsupported` | With `mode: edit`: the lead or worker runs on the native harness, or is read-only. Otherwise: a delegate step's lead, worker or citer role is not a `claude` role with `permissions: smart`. A read-only role promises Docker confinement, which a delegate step does not give; `auto` and `yolo` may approve requests before Garuda's policy sees them; Codex's read-only mode runs read-only commands in its own sandbox without asking, so the guardrail cannot be shown to hold. Nothing starts. | With `mode: edit`, put the lead and the worker on an external harness, with permissions that may edit. Otherwise give the lead, the worker and the citer `permissions: smart` on `claude`. |
 | `flow.parallel_edits_disabled` | The flow has a delegate step with `mode: edit` but `approvals.parallel_edits` is off for this run, so it stopped before any session started. Loading `garuda.yaml` normally refuses this first as `config.parallel_edits_disabled`; the packaged `split-build-review` is not part of your file, so it is refused here. | Set `approvals.parallel_edits: true` in your user `~/.agent/garuda.yaml`. |
 | `flow.orchestrate_disabled` | The flow has an `orchestrate` step but `flows.orchestrate` is off for this run (it was turned off after the configuration loaded), so it stopped before the lease or any session. Loading `garuda.yaml` normally refuses this first as `config.orchestrate_disabled`; the packaged `orchestrate` flow is not part of your file, so it is refused here. | Set `flows: {orchestrate: true}` in `~/.agent/settings.yaml`, or use a flow without an `orchestrate` step. |
 | `flow.orchestrate_unsupported` | The flow has an `orchestrate` step and runs where the step cannot run yet: as a queued or background run, as a quota recovery continuation, or checked (`--check`) or from the dashboard while `approvals.confined_copies` is on or while the lead or an agent is [read-only on an external harness without a confinement image](configuration.md#read-only-roles-in-an-orchestrate-step). Nothing starts. | Run the flow from a terminal without `--check`: `garuda flow run NAME`. With `approvals.confined_copies` on, you can also set it to `false` in your user `garuda.yaml`. For a read-only role, you can also set `harnesses.<id>.confinement.image` (`readonly_without_docker: copy` does not apply to these runs), or give the role permissions that may edit, or `harness: native`. |
@@ -1574,7 +1579,7 @@ These come only from a write-mode dashboard (`garuda web` without `--read-only`)
 
 ### Dashboard operations and background runs
 
-The first eight codes are the `reason` of a dashboard start, resume or **Queue in background** operation, shown in its operation panel and in `GET /api/scenario-operations/<id>`. The last two refuse `--bg` runs from any surface.
+Most of these are the `reason` of a dashboard start, resume or **Queue in background** operation, shown in its operation panel and in `GET /api/scenario-operations/<id>`. Two are refusals of a `garuda run --bg`: `background.admission_changed` and `background.fallback_unbound`.
 
 | Code | Meaning | What to do |
 |---|---|---|
