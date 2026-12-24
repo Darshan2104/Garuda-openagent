@@ -1029,6 +1029,14 @@ a login near expiry outside the lock just before each launch: it runs the comman
 in `login_refresh.json` (Claude Code only), once for sessions that start together,
 never kills it, and never reads or writes a login. A session refused for its login
 fails with `harness.login_expired` (`_EditDelegate._call`).
+The same command guards the login check (#1257): `claude auth status` can start a
+refresh it does not wait for, so `login_probe.probe_login` and `catalog._inspect`
+call `login_refresh.before_status` first. A subscription login is read from that
+command's own answer and the status command is not run; it runs only right after an
+answer without one. A refresh that is unfinished, failed or unproved (Claude Code
+older than 2.1.330) reads `cannot_tell`, never logged out. In a flow the owner
+checks such logins before the owned fallback probe (`fallback_probe._owner_logins`),
+because that probe kills everything it started.
 
 `orchestrate.py` (#1234, first part #1235) owns the `orchestrate` step: the
 user-level `flows.orchestrate` switch (`parse_settings`, `enabled`; fail closed),

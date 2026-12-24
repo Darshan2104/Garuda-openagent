@@ -183,7 +183,13 @@ def capture(claude: str, codex: str) -> dict:
     }
     code, version = _run([claude, "--version"])
     claude_entry: dict[str, Any] = {"version": version.strip() if code == 0 else None}
-    code, out = _run([claude, "auth", "status", "--json"])
+    status = [claude, "auth", "status", "--json"]
+    from garuda.acp.login_refresh import before_status
+
+    # The status command does not wait for a login refresh it starts (#1257).
+    before = before_status(status, timeout=TIMEOUT)
+    blocked = before is not None and before.logged_in is None
+    code, out = (f"not run: {before.reason}", "") if blocked else _run(status)
     if code == 0:
         try:
             claude_entry["auth_status"] = {

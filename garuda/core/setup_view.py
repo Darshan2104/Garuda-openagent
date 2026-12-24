@@ -25,7 +25,7 @@ from garuda.diagnostics import Diagnostic, diagnostic
 
 
 def _harness_diagnostics(workspace: str, resolved) -> list[Diagnostic]:
-    from garuda.acp.login_probe import LoginState, cached_login
+    from garuda.acp.login_probe import LoginState, cached_login, cached_reason
     from garuda.agents.setup import prepare_runtime_catalog
 
     catalog = prepare_runtime_catalog(workspace)
@@ -63,7 +63,9 @@ def _harness_diagnostics(workspace: str, resolved) -> list[Diagnostic]:
         elif cached[0] is LoginState.AUTHENTICATED:
             out.append(diagnostic("harness.ok", f"{head}; logged in (last check)"))
         else:
-            out.append(diagnostic("harness.login_unknown", f"{head}; login state {cached[0].value}"))
+            why = cached_reason(manifest)
+            out.append(diagnostic("harness.login_unknown", f"{head}; login not checked: {why}" if why
+                                  else f"{head}; login state {cached[0].value}"))
     return out
 
 

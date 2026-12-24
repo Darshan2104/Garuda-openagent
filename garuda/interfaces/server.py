@@ -302,7 +302,8 @@ class JsonRpcServer:
             "api": f"runtime/v{RUNTIME_API_VERSION}",
             "runtimes": [
                 health_of(entry)
-                for entry in discover(registry.manifests, disabled=registry.disabled_ids)
+                for entry in await asyncio.to_thread(
+                    discover, registry.manifests, disabled=registry.disabled_ids)
             ],
         }
 
@@ -315,7 +316,8 @@ class JsonRpcServer:
         registry = self._runtime_registry(params)
         found = {
             entry.runtime_id: entry
-            for entry in discover(registry.manifests, disabled=registry.disabled_ids)
+            for entry in await asyncio.to_thread(
+                discover, registry.manifests, disabled=registry.disabled_ids)
         }
         if runtime_id not in found:
             raise ValueError(f"Unknown runtime {runtime_id!r}")
@@ -345,7 +347,8 @@ class JsonRpcServer:
 
             found = {
                 entry.runtime_id: entry
-                for entry in discover(registry.manifests, disabled=registry.disabled_ids)
+                for entry in await asyncio.to_thread(
+                    discover, registry.manifests, disabled=registry.disabled_ids)
             }
             if not found.get(target) or not found[target].available:
                 raise ValueError(f"Runtime {target!r} is unavailable")
