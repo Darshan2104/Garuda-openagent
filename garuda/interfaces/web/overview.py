@@ -34,6 +34,9 @@ RECENT = 8
 #: bounded body. Each list also reports its full ``total``.
 LIST_CAP = 50
 
+#: How much of a task's first line a row carries.
+TASK_CHARS = 160
+
 #: The row fields the page renders, all copied from ``session_row``.
 ROW_FIELDS = (
     "session_id", "name", "kind", "origin", "background", "runtime", "model", "label",
@@ -69,6 +72,9 @@ def _row(store, meta: dict, queue_index: dict, *, active: bool) -> dict[str, Any
     row = {key: full.get(key) for key in ROW_FIELDS}
     role = full.get("role")
     row["role"] = {"name": role.get("name")} if isinstance(role, dict) else None
+    # The task's first line, to tell apart runs of the same name.
+    task = full.get("task")
+    row["task"] = next(iter(task.strip().splitlines()), "")[:TASK_CHARS] if isinstance(task, str) else None
     if active:
         pending = read_model.approvals(store, row["session_id"])
         row["approvals_pending"] = len(pending)

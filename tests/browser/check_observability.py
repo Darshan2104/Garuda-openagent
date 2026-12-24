@@ -9,6 +9,7 @@ any console error or page error.
 """
 
 import os
+import re
 import tempfile
 from pathlib import Path
 
@@ -157,6 +158,15 @@ with sync_playwright() as p:
     check("the export is the schema fields only", exported["fields"][0] == "time"
           and all(set(r) == set(exported["fields"]) for r in exported["rows"]))
     check("the export holds the 30d rows", len(exported["rows"]) >= 16 + 4)
+    # Tokens per day: a slot for every day of the window, dated, over a scale.
+    page.goto(f"{BASE}#/usage?range=30d", wait_until="load")
+    page.wait_for_selector("#daily-card svg")
+    ticks = page.locator("#daily-card .axis-text").all_text_contents()
+    dates = [t for t in ticks if re.match(r"[A-Z][a-z]{2} \d+$", t)]
+    check("the daily chart has dates and a scale", len(dates) >= 5 and "0" in ticks, str(ticks))
+    gaps = page.locator("#daily-card rect.bar").evaluate_all(
+        "r => r.map(x => Number(x.getAttribute('x'))).map((x, i, all) => i ? x - all[i - 1] : 0).slice(1)")
+    check("empty days keep their place", len(gaps) >= 1 and max(gaps) > 60, str(gaps))
     page.screenshot(path=str(SHOTS / "obs-usage.png"))
     # --- Setup lists the agents: digests and sizes, never instruction text ---------------------------
     page.goto(f"{BASE}#/setup", wait_until="load")

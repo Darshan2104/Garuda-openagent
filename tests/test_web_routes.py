@@ -439,7 +439,11 @@ def test_overview_finds_crashed_and_waiting_sessions_older_than_the_newest_200(c
     recent = payload["recent"][0]
     assert recent["state"]["outcome"] == "completed"
     assert recent["verification"]["status"] == "unavailable"
-    assert "spend" not in recent and "task" not in recent
+    assert "spend" not in recent and "workspace" not in recent
+    # The task's first line only: what tells apart two runs of one name.
+    store.begin("long-task", task="First line " + "x" * 400 + "\nsecond", model="m", agent="a", workspace=".")
+    task = body(call(ctx, "/api/overview"))["running"]["items"][0]["task"]
+    assert task.startswith("First line x") and len(task) == 160 and "second" not in task
 
 
 def test_inbox_lists_an_approval_older_than_the_newest_200_sessions(ctx, store):

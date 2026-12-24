@@ -292,6 +292,8 @@ def recover_report(store, session_id: str, *, run: bool = False) -> dict[str, An
     """Classify (read-only) or recover (write-mode) a session."""
     from garuda.runtime.recovery import RecoveryError, classify
 
+    if not (store.session_dir(session_id) / "meta.json").exists():
+        return {"session_id": session_id, "error": f"No session {session_id!r}."}
     if run:
         try:
             return report_to_dict(recover(store, session_id))

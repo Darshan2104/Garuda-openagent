@@ -197,6 +197,12 @@ function queueText(queue) {
   return queue.state || "unknown";
 }
 
+/* Work a live process is doing or waiting to do: a crashed session's record still says
+ * "working", but nothing is running any more. */
+function isLive(row) {
+  return isActive(row.state) && !row.crashed && !(typeof dashboardCrash === "function" && dashboardCrash(row));
+}
+
 function isActive(state) { return ["queued", "working", "waiting"].indexOf((state || {}).work) >= 0; }
 
 /* Every spend-gate field as its own chip: the session page and the Usage page show these. */
@@ -217,6 +223,17 @@ function spendHtml(spend) {
     html += chip("inherited source", spend.inherited.source) + chip("inherited tokens", spend.inherited.inherited_tokens);
   }
   return html;
+}
+
+/* What a native run's own metrics recorded (`metered`), else the row's "unknown". A sum with
+ * calls that reported nothing is a lower bound, and nothing reported at all is unknown. */
+function meteredText(row) {
+  var m = row.metered;
+  if (!m) return { usage: row.usage, cost: row.cost };
+  return {
+    usage: !m.total_tokens ? "unknown" : (m.tokens_unknown_calls ? "≥ " : "") + fmt.tokens(m.total_tokens) + " tokens",
+    cost: m.cost_unknown_calls && !m.cost_usd ? "unknown" : (m.cost_unknown_calls ? "≥ " : "") + fmt.cost(m.cost_usd)
+  };
 }
 
 function knownText(value, format) {
@@ -312,6 +329,7 @@ function sessionRowHtml(row) {
   var task = fmt.truncate(firstLine(row.task), 64);
   var where = row.workspace ? fmt.tail(row.workspace, 30) : "—";
   var summary = spendSummaryText(row.spend);
+  var metered = meteredText(row);
   // A flow whose dashboard died mid-step: the read model's fact, said as such.
   var died = typeof dashboardCrashPill === "function" ? dashboardCrashPill(row) : null;
   return (
@@ -334,7 +352,7 @@ function sessionRowHtml(row) {
     verificationChip(row.verification) + selfCheckChip(row.self_check) + "</td>" +
     '<td class="s-clip" data-th="Workspace" title="' + esc((row.workspace || "") + (row.branch ? " @ " + row.branch : "")) + '">' +
     esc(where) + (row.branch ? '<div class="s-sub">@ ' + esc(row.branch) + "</div>" : "") + "</td>" +
-    '<td class="s-usage" data-th="Usage / cost"><span class="mono">' + esc(row.usage) + " / " + esc(row.cost) + "</span>" +
+    '<td class="s-usage" data-th="Usage / cost"><span class="mono">' + esc(metered.usage) + " / " + esc(metered.cost) + "</span>" +
     (summary ? '<div class="s-sub s-spend" title="' + esc(summary) + '">' + esc(summary) + "</div>" : "") + "</td>" +
     '<td class="num s-approvals" data-th="Approvals"' + (row.approvals_pending ? " data-waiting" : "") + ">" +
       approvalsCellHtml(row) + "</td>" +
@@ -349,7 +367,8 @@ function sessionRowHtml(row) {
  * usage / cost and the spend line), one tap away. Hidden at desktop width (app.css), where
  * those columns are shown; usage / cost is left out when neither is known. */
 function sessionRowMoreHtml(row, where, summary) {
-  var usage = row.usage === "unknown" && row.cost === "unknown" ? "" : row.usage + " / " + row.cost;
+  var metered = meteredText(row);
+  var usage = metered.usage === "unknown" && metered.cost === "unknown" ? "" : metered.usage + " / " + metered.cost;
   return '<td class="s-more"><details class="s-details" data-key="s-more:' + esc(row.session_id) + '">' +
     "<summary>details</summary><dl>" +
     "<dt>Workspace</dt><dd>" + esc(where) + (row.branch ? " @ " + esc(row.branch) : "") + "</dd>" +
@@ -1383,7 +1402,7 @@ function quietSessionHtml(row, streamable) {
   var parts = [];
   if (!row.spend) parts.push("no spend snapshot (spend gates are recorded for native run trees)");
   if (!streamable) {
-    parts.push(row.kind === "flow" ? "no event log of its own: each step's session below has its own"
+    parts.push(row.kind === "flow" ? "no event log of its own: each step's session has one"
       : (row.event_log && row.event_log.external ? "no native event log: the harness's own trail is on the Trace page"
                                                  : "no event log recorded"));
   }
@@ -1594,7 +1613,7 @@ function sessionHeadHtml(page) {
     // the pointer (a second click once landed on the link that slid into its place).
     (stopHtml ? '<span class="session-stop-area">' + stopHtml + "</span>" : "") +
     (page.syncError ? '<span class="stat-sub err-text" id="session-sync">could not refresh: ' + esc(page.syncError) + "</span>"
-                    : (isActive(state) ? '<span class="stat-sub" id="session-sync">live</span>' : ""));
+                    : (isLive(row) ? '<span class="stat-sub" id="session-sync">live</span>' : ""));
 }
 
 function sessionOverviewHtml(row) {
@@ -1605,8 +1624,8 @@ function sessionOverviewHtml(row) {
   if (preview.length > 400) preview = preview.slice(0, 399) + "…";
   var longer = preview !== task;
   var times = "Started " + relativeTimeHtml(row.created_at) + ' <span class="stat-sub">(' + esc(absoluteTime(row.created_at)) + ")</span>";
-  if (isActive(state) && !(typeof dashboardCrash === "function" && dashboardCrash(row))) {
-    times += " · running" + (row.created_at ? " for " + esc(fmt.duration(Math.max(0, Date.now() - new Date(row.created_at).getTime()))) : "");
+  if (isLive(row)) {
+    times += (state.work === "queued" ? " · in the queue" : " · running") + (row.created_at ? " for " + esc(fmt.duration(Math.max(0, Date.now() - new Date(row.created_at).getTime()))) : "");
   } else if (row.ended_at) {
     times += " · Ended " + relativeTimeHtml(row.ended_at) + ' <span class="stat-sub">(' + esc(absoluteTime(row.ended_at)) + ")</span>" +
       " · took " + esc(fmt.duration(row.duration_ms));
@@ -1647,9 +1666,10 @@ function sessionResultHtml(row) {
     body += '<p class="stat-sub" id="session-final">The output was withheld; it is not shown here.</p>';
   } else if (typeof dashboardCrash === "function" && dashboardCrash(row)) {
     body += '<p class="stat-sub" id="session-final">The dashboard that ran it stopped mid-step; no result was recorded.</p>';
-  } else if (isActive(state)) {
-    body += '<p class="stat-sub" id="session-final">Still running: the result appears here when it finishes.</p>';
-  } else {
+  } else if (isLive(row)) {
+    body += '<p class="stat-sub" id="session-final">' + (state.work === "queued" ? "Waiting in the queue" : "Still running") +
+      ": the result appears here when it finishes.</p>";
+  } else if (!row.crashed) {
     // An orchestrate step's answer is in its own card (views_orchestrate.js), not in the session.
     var answer = typeof orchAnswerText === "function" ? orchAnswerText(row.flow) : "";
     body += '<p class="stat-sub" id="session-final">' + esc(answer || "No final message was stored for this session.") + "</p>";
@@ -1700,8 +1720,9 @@ function sessionResultHtml(row) {
 }
 
 function sessionUsageHtml(row, streamable) {
+  var usage = meteredText(row);
   return '<section class="card" id="session-usage"><h2>Usage</h2><div class="chips">' +
-    chip("usage", row.usage) + chip("cost", row.cost) + "</div>" + reportedUsageHtml(row) +
+    chip("usage", usage.usage) + chip("cost", usage.cost) + "</div>" + reportedUsageHtml(row) +
     (row.spend ? '<div id="session-spend"><h3>Spend gate</h3><p class="stat-sub">' + esc(spendSummaryText(row.spend)) + '</p><div class="chips">' + spendHtml(row.spend) + "</div></div>" : "") +
     quietSessionHtml(row, streamable) + "</section>";
 }
@@ -1743,6 +1764,7 @@ function paintHost(id, html, options) {
 function paintSessionPage(page) {
   var row = page.row;
   paintHost("session-head", sessionHeadHtml(page));
+  setPageTitle(row.name || String(row.session_id).slice(0, 8));
   paintHost("session-overview-host", sessionOverviewHtml(row));
   paintHost("session-approvals-host", sessionApprovalsHtml(row));
   paintHost("session-result-host", sessionResultHtml(row));
@@ -2182,11 +2204,14 @@ function inboxView() {
     '<div id="inbox-root"><div class="page-head"><h1>Approvals</h1><span class="meta" id="inbox-count">loading…</span>' +
     '<button type="button" class="btn" id="inbox-refresh">Refresh</button></div>' +
     // How long each kind of request waits (#871), exactly as the brokers enforce it.
-    '<p class="stat-sub page-lede" id="inbox-timeouts">A session-file request (a chat, a background flow step) ' +
+    '<p class="stat-sub page-lede">An agent asks here before it does something its permissions do not cover. ' +
+    "A request nobody answers in time is denied.</p>" +
+    '<details class="inbox-how"><summary>How long a request waits</summary>' +
+    '<p class="stat-sub" id="inbox-timeouts">A session-file request (a chat, a background flow step) ' +
     "waits until its expiry, shown on its card (300 s; for a background step, <code>approvals.park_timeout_sec</code>, " +
     "300 s by default), then it is denied. A flow started from this dashboard asks here directly: its request is answered at once, " +
     "and denied after its timeout unanswered, about 90 s after no tab is watching its run, or at once if the " +
-    "dashboard stops, also when the step runs in its own process.</p>" +
+    "dashboard stops, also when the step runs in its own process.</p></details>" +
     '<div class="notice err" id="inbox-error" hidden></div><div id="inbox-unreadable"></div>' +
     '<ul class="approvals" id="inbox-list"></ul>' +
     '<div class="empty" id="inbox-empty" hidden><p>Nothing is waiting for you.</p></div>' +
@@ -2498,7 +2523,15 @@ function loadConversationPanel(sessionId) {
  * nothing here edits a file or starts anything. */
 
 function copyButtonHtml(text) {
-  return '<button type="button" class="btn copy-fix" data-copy="' + esc(text) + '">Copy</button>';
+  return '<button type="button" class="btn btn-small copy-fix" data-copy="' + esc(text) + '">Copy</button>';
+}
+
+/* A click listener for a container of Copy buttons. */
+function copyClicked(event) {
+  var button = event.target.closest("button.copy-fix");
+  if (!button) return;
+  (navigator.clipboard ? navigator.clipboard.writeText(button.getAttribute("data-copy")) : Promise.reject())
+    .then(function () { toast("Copied"); }, function () { toast("Copy is not available here; select the text"); });
 }
 
 /* Agents (H.11): read-only. Source, declared settings with where each came from, the definition
@@ -2561,7 +2594,19 @@ function diagnosticHtml(d) {
     '<span class="pill ' + (d.level === "error" ? "failed" : (d.level === "warning" ? "running" : "unknown")) + '">' + esc(d.level) + "</span> " +
     "<strong>" + esc(d.code) + "</strong> " + esc(d.message) +
     (d.code && d.code.indexOf("harness.") === 0 && "checked_at" in d ? " <span class=\"stat-sub login-age\">(" + esc(loginAge(d)) + ")</span>" : "") +
-    (d.fix ? '<div class="stat-sub">Fix: <code>' + esc(d.fix) + "</code> " + copyButtonHtml(d.fix) + "</div>" : "") + "</li>";
+    fixHtml(d.fix) + "</li>";
+}
+
+/* A fix is prose with its commands in backticks: each `garuda …` command gets its own Copy
+ * button, so what is copied can be pasted into a terminal. Prose alone has nothing to copy. */
+function fixHtml(fix) {
+  if (!fix || fix === "Nothing to do.") return "";
+  return '<div class="stat-sub">Fix: ' + String(fix).split(/(`[^`]+`)/).map(function (part) {
+    if (!/^`[^`]+`$/.test(part)) return esc(part);
+    var text = part.slice(1, -1);
+    // A setting (`version: 1`), an option or a lone word is not a command to run.
+    return "<code>" + esc(text) + "</code>" + (/^[a-z][\w.-]* \S/.test(text) ? " " + copyButtonHtml(text) : "");
+  }).join("") + "</div>";
 }
 
 /* Worst level first, and a code that repeats (one stale lease per crashed run, say) folds into
@@ -2629,17 +2674,11 @@ function setupView() {
       setupAgentsHtml(s.agents) + setupConsultsHtml(s.consults) +
       '<div class="card"><h2>Flows</h2><div class="table-wrap"><table class="table table-stack" id="flows-table"><thead><tr><th>Flow</th><th>From</th><th>Steps</th><th>Roles</th><th>Missing</th></tr></thead><tbody>' + flows + "</tbody></table></div></div>" +
       '<div class="card"><h2>Where each value came from</h2>' + (s.withheld.length ? '<p class="stat-sub" id="withheld">Withheld until trusted: ' + esc(s.withheld.join(", ")) + "</p>" : "") +
-      '<table class="table" id="provenance-table"><tbody>' + s.provenance.map(function (p) {
+      (s.provenance.length ? '<table class="table" id="provenance-table"><tbody>' + s.provenance.map(function (p) {
         return "<tr><td>" + esc(p.key) + "</td><td>" + esc(p.source) + "</td></tr>";
-      }).join("") + "</tbody></table></div></div>"
+      }).join("") + "</tbody></table>" : '<p class="stat-sub">No configuration values were read.</p>') + "</div></div>"
     );
-    el("setup-root").addEventListener("click", function (event) {
-      var button = event.target.closest("button.copy-fix");
-      if (!button) return;
-      var text = button.getAttribute("data-copy");
-      (navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject()).then(function () { toast("Copied"); },
-        function () { toast("Copy is not available here; select the text"); });
-    });
+    el("setup-root").addEventListener("click", copyClicked);
   }).catch(function (err) {
     if (isSuperseded(err)) return;
     if (err.status === 401) { render(tokenRequiredPanel()); return; }

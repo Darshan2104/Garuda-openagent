@@ -96,6 +96,20 @@ def test_rows_report_the_four_facts_and_derived_crash(world):
     assert crashed["crashed"] and crashed["label"] == "crashed"
     assert waiting["approvals_pending"] == 1
     assert done["usage"] == "unknown" and done["cost"] == "unknown"  # accounting is Set E's
+    assert done["metered"] is None
+
+
+def test_a_native_runs_recorded_metrics_are_its_metered_usage():
+    def metered(purposes):
+        return read_model.session_row(None, {"session_id": "s", "metrics": {"by_call_purpose": purposes}})["metered"]
+
+    assert metered({
+        "controller": {"calls": 2, "total_tokens": 2100, "cost_usd": 0.004, "cost_unknown_calls": 0},
+        "summarizer": {"calls": 1, "total_tokens": 50, "cost_usd": 0.0, "cost_unknown_calls": 1,
+                       "usage_unknown_calls": {"completion_tokens": 1, "total_tokens": 1}},
+    }) == {"calls": 3, "total_tokens": 2150, "tokens_unknown_calls": 1, "cost_usd": 0.004,
+           "cost_unknown_calls": 1}
+    assert metered({}) is None and metered("damaged") is None
 
 
 def test_a_review_outcome_is_never_verification(world):

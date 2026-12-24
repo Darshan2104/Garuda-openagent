@@ -135,8 +135,9 @@ with sync_playwright() as p:
     verified = recent.filter(has_text="overview-verified").inner_text()
     check("verification is its own chip", "outcome: completed" in verified
           and "verification: passed (user-config)" in verified, verified)
+    chips = recent.locator(".home-chips").all_inner_texts()  # a row's task may well say "review"
     check("recent never shows a review or self-check as verification",
-          "review" not in text(page, "#home-recent-list") and "self-check" not in text(page, "#home-recent-list"))
+          chips and not [c for c in chips if "review" in c or "self-check" in c], str(chips))
     check("recent links to every session", page.locator('#home-recent a[href="#/sessions"]').count() == 1)
 
     harnesses = text(page, "#home-harness-list")
@@ -153,6 +154,7 @@ with sync_playwright() as p:
     check("a read-only dashboard shows no control that would be refused",
           page.locator("#home-root button").count() == 0)
     check("no horizontal scroll at 1440", no_horizontal_scroll(page))
+    check("Get started is gone once a session exists", page.locator("#home-start li").count() == 0)
     for scheme in ("light", "dark"):
         page.emulate_media(color_scheme=scheme)
         page.screenshot(path=str(SHOTS / f"overview-1440-{scheme}.png"), full_page=True)
@@ -273,7 +275,13 @@ with sync_playwright() as p:
         except Exception:
             print(empty.locator("#home-root").inner_text())
             raise
-        check("empty: nothing needs you", "Nothing needs you right now" in text(empty, "#home-attention-status"))
+        steps = empty.locator("#home-start li")
+        check("empty: Get started lists the three steps", steps.evaluate_all("r => r.map(x => x.dataset.step)")
+              == ["login", "init", "run"], str(steps.count()))
+        check("empty: the init step copies its command",
+              steps.nth(1).locator('button[data-copy="garuda init"]').count() == 1)
+        check("empty: never calm while no run can start",
+              "Nothing needs you" not in text(empty, "#home-attention-status"))
         check("empty, write mode: links to Starters",
               "Nothing is running" in text(empty, "#home-running-status")
               and empty.locator('#home-running-status a[href="#/starters"]').count() == 1)
@@ -281,6 +289,23 @@ with sync_playwright() as p:
         check("empty: no roles", "No roles configured" in text(empty, "#home-harness-status"))
         empty.emulate_media(color_scheme="dark")
         empty.screenshot(path=str(SHOTS / "overview-empty-1440-dark.png"), full_page=True)
+
+        # --- the rest of a fresh install: Setup's fix, empty tables, tab titles, a bad link
+        empty.evaluate("location.hash = '#/setup'")
+        empty.wait_for_selector("#setup-diagnostics")
+        check("the missing config's fix copies the command alone", empty.locator(
+            '.diag[data-code="config.missing"] button.copy-fix').get_attribute("data-copy") == "garuda init")
+        check("the browser tab names the page", empty.title() == "Setup · Garuda", empty.title())
+        empty.evaluate("location.hash = '#/usage'")
+        empty.wait_for_selector("#usage-tiles")
+        check("empty usage tables say so", empty.locator("#view table").count() == 0
+              and text(empty, "#view").count("No usage in this range.") >= 4)
+        empty.evaluate("location.hash = '#/runs/%zz'")
+        empty.wait_for_selector("#no-such-view")
+        empty.reload(wait_until="load")
+        empty.wait_for_selector("#no-such-view")
+        check("a link that does not decode is no such view, also on reload",
+              empty.locator("#boot-error").count() == 0 and empty.title() == "No such view · Garuda", empty.title())
         empty.close()
     else:
         print("empty-store checks: skipped (GARUDA_CHECK_EMPTY_BASE not set)")
