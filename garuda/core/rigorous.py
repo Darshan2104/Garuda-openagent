@@ -250,6 +250,14 @@ class RigorousAgent:
                     deadline_at=deadline_at,
                 )
 
+                if exec_result.metadata.get("ended_by_tool"):
+                    # A tool already accepted the run's outcome (ToolResult.ends_turn):
+                    # there is nothing left for the critic to reject.
+                    if emit_session_events:
+                        events.append(EventType.SESSION_END, {
+                            "success": True, "mode": "rigorous",
+                            "via": exec_result.metadata["ended_by_tool"]})
+                    return exec_result
                 if exec_result.metadata.get("spend_limit"):
                     # The budget is gone: a critic call would only be refused, and
                     # its rejection would hide why the run stopped.

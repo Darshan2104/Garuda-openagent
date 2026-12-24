@@ -413,7 +413,8 @@ Tests in tests/test_limits.py pass.
 
 All five keys are required. A reply Garuda cannot use gets one retry in a new lead
 session that is told what was wrong. A native lead calls the tools `submit_tasks`
-and `submit_summary` instead of writing blocks.
+and `submit_summary` instead of writing blocks. The first call Garuda accepts is
+final and ends the lead's turn; a refused one is corrected in the same session.
 
 ## Troubleshooting
 

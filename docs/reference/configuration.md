@@ -923,7 +923,9 @@ loop (`harness: native`), alone or beside external harness roles. What differs:
   still running 2 minutes after it is cancelled. The silence limits do not apply.
 - **Parallel sessions.** At most `harnesses.native.max_parallel` native agents run at once.
 - **The lead's reply.** A native lead gets two tools, `submit_tasks` and
-  `submit_summary` (only `submit_summary` on its last turn). A refused submission is
+  `submit_summary` (only `submit_summary` on its last turn). The first accepted
+  submission is final and ends the turn: no later call runs, no `task_complete` is
+  needed, and no completion check can reject it. A refused submission is
   explained in the same session; an unusable reply still gets the one fresh retry.
   On the last turn a plain reply is taken as the summary.
 - **Notes.** When an agent finishes without a `notes` block, Garuda builds its notes
