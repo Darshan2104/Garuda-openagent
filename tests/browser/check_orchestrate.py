@@ -260,8 +260,8 @@ def main() -> int:
             check("the step in flight shows no single-session facts", "Lead turn 1" in block
                   and "Context occupancy" not in block and "step session not created" not in block, block[:300])
             quiet = page.locator('#flow-live [data-live="quiet"]').inner_text()
-            check("each session's silence limit is shown, as flow show words it",
-                  "limit for each lead and agent session: 600s, 1200s during a tool call" in quiet
+            check("each session's silence limit is shown, in minutes",
+                  "each lead and agent session may be silent for 10 min, 20 min during a tool call" in quiet
                   and "no silence limit" not in quiet and "quiet for" not in quiet, quiet)
             shot("before-tasks")
 
@@ -353,7 +353,15 @@ def main() -> int:
             check("a stopped step says why", page.locator('.orch .notice.err[data-code="flow.orchestrate_stalled"]').count() == 1
                   and page.locator('tr.orch-task[data-status="failed"]').count() == 3)
             check("a stopped flow has no answer to point to", page.locator("#session-final").inner_text()
-                  == "No final message was stored for this session.")
+                  == "The flow did not finish, so it has no result.")
+            check("the stop is explained once, with the command to copy",
+                  page.locator("#view").inner_text().count("Every task failed in two rounds") == 1
+                  and page.locator("#session-next button.copy-fix").get_attribute("data-copy")
+                  == f"garuda flow resume {ids['stalled']}")
+            check("a failed task shows its session's own error",
+                  page.locator(".orch .orch-error").all_inner_texts() == ["the agent crashed"] * 3)
+            check("each round links to the lead session that decided it",
+                  page.locator(".orch a.orch-lead").count() == 2)
             shot("stalled")
             visit("notasks")
             check("a step without tasks says so", "The lead finished without giving out any task." in page.locator(card).inner_text())
@@ -374,6 +382,11 @@ def main() -> int:
                 ".orch, #session-orchestrate-host").count() == 0)
             page.goto(f"{BASE}#/runs/{flow}", wait_until="load")
             check("the trace page sums it up too", count_is(page, ".orch-attempt-line", 1))
+            visit_trace = page.inner_text("#view")
+            check("the trace shows the task table, like the session page",
+                  page.locator("#flow-tasks tr.orch-task").count() > 0, str(page.locator("#flow-tasks").count()))
+            check("Measured says the figure is only the lead's first prompt",
+                  "lead's first prompt only" in visit_trace)
             check("nothing left this dashboard", all(url.startswith(BASE) for url in asked),
                   str([url for url in asked if not url.startswith(BASE)][:3]))
             browser.close()

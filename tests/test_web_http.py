@@ -154,3 +154,12 @@ def test_ambiguous_framing_is_400_and_closes_before_next_request(handler, framin
     assert bytes(connection.output).startswith(b"HTTP/1.1 400 ")
     assert connection.input.consumed == unread_boundary
     assert bytes(connection.output).count(b"HTTP/1.1 ") == 1
+
+
+def test_the_listen_backlog_holds_every_connection_the_server_allows():
+    """One page load opens more connections at once than socketserver's default backlog of 5;
+    past it the kernel drops one and that request hangs in the browser."""
+    from garuda.interfaces.web import http
+    from garuda.interfaces.web.security import MAX_CONNECTIONS
+
+    assert http._Server.request_queue_size >= MAX_CONNECTIONS

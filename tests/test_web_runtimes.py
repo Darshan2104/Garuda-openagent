@@ -184,6 +184,11 @@ def test_diff_timeline_and_recover(ctx, ro_ctx, store):
     for method in ("GET", "POST"):
         absent = call(ctx, "/api/runs/abc/recover", method=method)
         assert absent.status == 200
-        assert payload(absent)["session_id"] == "abc" and payload(absent)["error"]
-    missing = call(ctx, "/api/runs/nope/diff")
-    assert missing.status == 404
+        assert payload(absent)["session_id"] == "abc" and payload(absent)["error"] == "No session 'abc'."
+    # A typo is said to be one, without the missing file's path; the wrong field is not blamed.
+    for path, query in (("diff", ""), ("handoff", "to=zzz")):
+        missing = call(ctx, f"/api/runs/nope/{path}", query=query)
+        assert missing.status == 404
+        assert payload(missing)["error"]["message"] == "No session 'nope'."
+    wrong = payload(call(ctx, "/api/runs/s1/handoff", query="to=zzz"))["error"]["message"]
+    assert wrong.startswith("Cannot hand off to 'zzz'") and "readable session" not in wrong

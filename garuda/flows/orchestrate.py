@@ -1640,6 +1640,9 @@ class _Orchestration(OwnedSessions):
                                      f"({outcome.native_end})")
                 else:
                     row["reason"] = "its session failed"
+                    # For the user's table only (redacted, bounded): the lead's prompt
+                    # carries Garuda's own reason, never a harness's words.
+                    row["error"] = (cause or {}).get("detail") or (cause or {}).get("code")
                 return row
             build = self._needs_built_notes(plan, outcome)
             if not build:
@@ -1960,6 +1963,8 @@ def _task_record(row: dict) -> dict:
                                          "session_id")}
     if row.get("changed_total") is not None:
         out["changed_total"] = row["changed_total"]
+    if row.get("error"):
+        out["error"] = row["error"]
     if isinstance(row.get("refusal"), dict):
         out["refusal"] = row["refusal"]
     if row.get("reused_from") is not None:
@@ -2371,7 +2376,9 @@ def table_lines(receipt: dict) -> list[str]:
                          ran or "-", status + (" (reused)" if task.get("reused_from") is not None
                                                else ""), files))
             if task.get("status") != "done":
-                reasons.append(f"{name}: {_cell(task.get('reason') or 'no reason recorded', 300)}")
+                error = f" ({_cell(task['error'], 200)})" if task.get("error") else ""
+                reasons.append(f"{name}: {_cell(task.get('reason') or 'no reason recorded', 300)}"
+                               + error)
     lines = []
     if rows:
         rows.insert(0, ("round", "task", "agent", "runs on", "status", "files changed"))

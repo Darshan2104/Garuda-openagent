@@ -49,7 +49,7 @@ EXTRA = ("i9-ampersand-model", "j10-external-acp", "k11-long-log",
 FLOW_STEP_SESSIONS = 7
 LISTED = len(EXPECT) + len(EXTRA) + FLOW_STEP_SESSIONS
 # A flow parent's trace must never say any of these: it has no event log by design.
-NATIVE_LOG_ALARMS = ("No session_end", "empty_log", "No turns in this log",
+NATIVE_LOG_ALARMS = ("The log has no end record", "without recording an outcome", "empty_log", "No turns in this log",
                      "No budget snapshots", "Raw events", "0 in / 0 out")
 LONG = "k11-long-log"
 NEEDLE = "needle-7f3a"
@@ -148,12 +148,18 @@ with sync_playwright() as p:
             problems.append(f"{sid}: the context-pressure chart rendered nothing")
 
         collapsed = page.inner_text("#view")
-        if want.get("no_never_finished") and "TURN NEVER FINISHED" in collapsed:
+        if want.get("no_never_finished") and "never finished" in collapsed.lower():
             problems.append(f"{sid}: raised TURN NEVER FINISHED on a log that cannot record it")
         if want.get("stopped_alarms"):
-            for alarm in ("No session_end in the log", "TURN NEVER FINISHED"):
-                if alarm not in collapsed:
-                    problems.append(f"{sid}: a run that stopped (not live) lost its {alarm!r} notice")
+            cause = page.inner_text("#trace-cause")
+            for alarm in ("stopped without recording an outcome", "process is gone",
+                          "It stopped in turn 2, which never finished", "bash was called there and never returned"):
+                if alarm not in cause:
+                    problems.append(f"{sid}: a run that stopped (not live) does not say {alarm!r}")
+            # One kill is one notice (RUNS-18), and the same word as on Runs and Sessions (RUNS-2).
+            notices = page.query_selector_all("#trace-why .notice, #trace-flags .notice")
+            if len(notices) != 1 or page.inner_text("#trace-status").strip() != "crashed":
+                problems.append(f"{sid}: {len(notices)} notices, pill {page.inner_text('#trace-status')!r}")
 
         # Collapse-all then expand-all: both buttons, and the round trip proves the toggle
         # is not one-way. `inner_text` skips hidden nodes, so anything inside a body must be
@@ -271,6 +277,78 @@ with sync_playwright() as p:
         if page.query_selector_all(".sub-turn"):
             problems.append("clicking again did not close the nested trace")
 
+    # --- a failed run says why on the first screen, with the way to its session page ----------
+    page.set_viewport_size({"width": 1440, "height": 900})
+    page.goto(f"{BASE}#/runs/g7-truncated", wait_until="networkidle")
+    page.wait_for_selector("#trace-cause")
+    cause = page.inner_text("#trace-cause")
+    print(f"\nfailed run: {' '.join(cause.split())}")
+    for said in ("It failed with max_turns", "used every turn", "gave up", "turn 1 (response cut off)"):
+        if said not in cause:
+            problems.append(f"a failed run's trace does not say {said!r}: {cause!r}")
+    below = page.evaluate("""() => { const n = document.getElementById('trace-cause');
+        const link = n.querySelector('a[href="#/sessions/g7-truncated"]');
+        return !link || link.getBoundingClientRect().bottom > innerHeight || scrollY > 0; }""")
+    if below or not page.query_selector('.page-head a[href="#/sessions/g7-truncated"]'):
+        problems.append("the cause or the session link of a failed run needs scrolling")
+    order = page.evaluate("""() => document.getElementById('traj').compareDocumentPosition(
+        document.getElementById('conversation-host')) & Node.DOCUMENT_POSITION_FOLLOWING""")
+    if not order:
+        problems.append("Models used still stands above the trace")
+
+    # Bad turns are flagged while closed, in their header and in the overview.
+    page.click("#collapse-all")
+    if "response cut off" not in page.inner_text('.turn[data-turn="0"] .turn-flags').lower() or \
+            "response cut off" not in page.inner_text('.flow-row[data-scroll="0"]'):
+        problems.append("a truncated response is not flagged on its closed turn")
+    head = page.locator('.turn[data-turn="0"] .turn-head')
+    before = head.get_attribute("aria-expanded")
+    head.click()
+    if (before, head.get_attribute("aria-expanded")) != ("false", "true"):
+        problems.append("a turn header does not say whether it is open")
+
+    # Clipped text opens, and what a step ran, wrote back or logged can be copied.
+    page.evaluate("""() => Object.defineProperty(navigator, 'clipboard', {configurable: true,
+        value: {writeText: t => { window.__copied = t; return Promise.resolve(); }}})""")
+    more = page.locator("details.diff-more").first
+    if more.count() != 1 or "more lines" not in more.inner_text():
+        problems.append("a clipped diff has no control for the rest")
+    else:
+        more.locator("summary").click()
+        if more.locator(".ins").inner_text().count("\n") < 50:
+            problems.append("opening a clipped diff did not show the rest")
+    page.click("[data-copy-text='g7-truncated']")
+    if page.evaluate("window.__copied") != "g7-truncated":
+        problems.append("the run id was not copied")
+    page.click("#raw-load")
+    count_at_least(page, "#raw-body [data-raw]")
+    longest = page.locator("#raw-body [data-raw]", has_text="Show all").first
+    longest.click()
+    page.locator("[data-copy-raw]").click()
+    copied = page.evaluate("() => { try { return JSON.parse(window.__copied).type; } catch (e) { return null; } }")
+    if longest.get_attribute("aria-expanded") != "true" or not copied:
+        problems.append(f"a long raw event did not open and copy whole: {copied!r}")
+    page.goto(f"{BASE}#/runs/d4-killed-midrun", wait_until="networkidle")
+    count_at_least(page, "[data-copy-out]")
+    page.locator("[data-copy-out]").first.click()
+    out = page.evaluate("[window.__copied, document.querySelector('.step pre.out').textContent]")
+    page.locator(".step [data-copy-text]").first.click()
+    if not out[0] or out[0] != out[1] or page.evaluate("window.__copied") == out[0]:
+        problems.append(f"a step's output or command was not copied: {out}")
+
+    page.goto(f"{BASE}#/runs/b2-rejected-then-passed", wait_until="networkidle")
+    count_at_least(page, ".turn", 6)
+    page.click("#collapse-all")
+    flags = page.eval_on_selector_all(".turn", "t => t.map(n => n.querySelector('.turn-flags').textContent)")
+    if ["completion rejected" in f for f in flags] != [False] * 4 + [True, False]:
+        problems.append(f"the rejected completion is not flagged on its own turn: {flags}")
+
+    # Unknown figures are not zeros (RUNS-13).
+    page.goto(f"{BASE}#/runs/f6-old-format", wait_until="networkidle")
+    count_at_least(page, ".turn")
+    if "0ms" in page.inner_text("#traj"):
+        problems.append("an old log's unrecorded model time reads 0ms")
+
     # --- a run that does not exist: a way back, not a dead end ------------------------------
     EXPECTED_ERRORS[0] = True
     page.goto(f"{BASE}#/runs/no-such-run", wait_until="networkidle")
@@ -337,6 +415,24 @@ with sync_playwright() as p:
     if render_ms > 1500:
         problems.append(f"a 1,500-turn trace took {render_ms:.0f} ms to render")
     count_is(page, ".turn", 1500)
+    # The overview scrolls in its own card, so the trace is not 41,000 px down (RUNS-10).
+    top = page.evaluate("() => document.getElementById('traj').getBoundingClientRect().top + scrollY")
+    if top > 1800:
+        problems.append(f"the trace of a long run starts {top:.0f} px down the page")
+    # A turn has an address that survives a reload (RUNS-16).
+    page.locator('.flow-row[data-address="900"]').click()
+    if "turn=900" not in page.evaluate("location.hash"):
+        problems.append(f"jumping to a turn left the address at {page.evaluate('location.hash')}")
+    # Models used is read after the trace; a reload before it lands would abort that read.
+    page.wait_for_selector("#conversation-panel", timeout=60_000)
+    page.reload(wait_until="networkidle")
+    page.wait_for_selector("#conversation-panel", timeout=60_000)
+    count_is(page, ".turn", 1500, timeout=20_000)
+    seen = settle(page, """() => { const t = document.querySelector('.turn.open');
+        const y = t && t.getBoundingClientRect().top;
+        return !!t && t.querySelector('.turn-no').textContent === '900' && y >= 0 && y < innerHeight; }""")
+    if not seen:
+        problems.append("a reload of ?turn=900 did not open and show turn 900")
     page.click("#raw-load")
     count_at_least(page, "#raw-body .raw-row", 500)
     page.fill("#raw-filter", NEEDLE)
@@ -439,10 +535,16 @@ with sync_playwright() as p:
     flow_page("m13-flow-stopped")
     stopped = page.inner_text("#flow-stopped") if page.query_selector("#flow-stopped") else ""
     print(f"stopped flow: {' '.join(stopped.split())}")
-    if "The step failed" not in stopped or "review" not in stopped:
+    if "The step failed" not in stopped or "review failed: the harness exited" not in stopped:
         problems.append(f"a stopped flow does not say how it stopped: {stopped!r}")
 
+    failed_step = page.inner_text('#flow-steps [data-step="review"] .pipe-head')
+    if "paused" in failed_step:
+        problems.append(f"a failed step is called paused: {failed_step!r}")
+
     flow_page("n14-flow-running")
+    if page.inner_text("#trace-status").strip() != "running":
+        problems.append(f"a running flow's pill reads {page.inner_text('#trace-status')!r}")
     progress = page.inner_text("#flow-progress-line") if page.query_selector("#flow-progress-line") else ""
     print(f"running flow: {progress}")
     if "Step 2 of 2 in progress: review (attempt 1)" not in progress:

@@ -209,6 +209,19 @@ with sync_playwright() as p:
           and page.locator("#runs-table tbody tr").count() == want["failed"])
     check("the charts follow the filter", len(plotted(page)) == want["failed"], str(len(plotted(page))))
 
+    # The grey part too: runs that never recorded how they ended (RUNS-4).
+    open_runs(page)
+    boxes = page.evaluate("() => document.getElementById('charts').__runsCharts.charts"
+                          ".find(c => c.kind === 'outcomes').boxes.map(b => [b.part.key, b.x, b.w])")
+    grey = next(b for b in boxes if b[0] == "none")
+    bar = page.locator('.rc-plot[data-plot="outcomes"]').bounding_box()
+    page.mouse.click(bar["x"] + grey[1] + grey[2] / 2, bar["y"] + 14)
+    settle(page, "() => location.hash.includes('status=no_outcome')")
+    open_runs(page, "?status=no_outcome")
+    check("clicking the grey part lists exactly its runs",
+          page.locator("#runs-table tbody tr").count() == want["none"]
+          and page.input_value("#f-status") == "no_outcome", page.evaluate("location.hash"))
+
     # --- filters: an agent with no tokens and no prices says why -----------------------------------
     open_runs(page)
     page.select_option("#f-agent", "claude")

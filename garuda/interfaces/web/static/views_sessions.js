@@ -197,6 +197,12 @@ function queueText(queue) {
   return queue.state || "unknown";
 }
 
+/* Work a live process is doing or waiting to do: a crashed session's record still says
+ * "working", but nothing is running any more. */
+function isLive(row) {
+  return isActive(row.state) && !row.crashed && !(typeof dashboardCrash === "function" && dashboardCrash(row));
+}
+
 function isActive(state) { return ["queued", "working", "waiting"].indexOf((state || {}).work) >= 0; }
 
 /* Every spend-gate field as its own chip: the session page and the Usage page show these. */
@@ -217,6 +223,17 @@ function spendHtml(spend) {
     html += chip("inherited source", spend.inherited.source) + chip("inherited tokens", spend.inherited.inherited_tokens);
   }
   return html;
+}
+
+/* What a native run's own metrics recorded (`metered`), else the row's "unknown". A sum with
+ * calls that reported nothing is a lower bound, and nothing reported at all is unknown. */
+function meteredText(row) {
+  var m = row.metered;
+  if (!m) return { usage: row.usage, cost: row.cost };
+  return {
+    usage: !m.total_tokens ? "unknown" : (m.tokens_unknown_calls ? "≥ " : "") + fmt.tokens(m.total_tokens) + " tokens",
+    cost: m.cost_unknown_calls && !m.cost_usd ? "unknown" : (m.cost_unknown_calls ? "≥ " : "") + fmt.cost(m.cost_usd)
+  };
 }
 
 function knownText(value, format) {
@@ -309,9 +326,10 @@ function flowStepLinkHtml(link) {
 function sessionRowHtml(row) {
   var state = row.state || {};
   var id = String(row.session_id || "");
-  var task = fmt.truncate(firstLine(row.task), 64);
+  var task = fmt.truncate(firstLine(row.typed_task || row.task), 64);
   var where = row.workspace ? fmt.tail(row.workspace, 30) : "—";
   var summary = spendSummaryText(row.spend);
+  var metered = meteredText(row);
   // A flow whose dashboard died mid-step: the read model's fact, said as such.
   var died = typeof dashboardCrashPill === "function" ? dashboardCrashPill(row) : null;
   return (
@@ -334,7 +352,7 @@ function sessionRowHtml(row) {
     verificationChip(row.verification) + selfCheckChip(row.self_check) + "</td>" +
     '<td class="s-clip" data-th="Workspace" title="' + esc((row.workspace || "") + (row.branch ? " @ " + row.branch : "")) + '">' +
     esc(where) + (row.branch ? '<div class="s-sub">@ ' + esc(row.branch) + "</div>" : "") + "</td>" +
-    '<td class="s-usage" data-th="Usage / cost"><span class="mono">' + esc(row.usage) + " / " + esc(row.cost) + "</span>" +
+    '<td class="s-usage" data-th="Usage / cost"><span class="mono">' + esc(metered.usage) + " / " + esc(metered.cost) + "</span>" +
     (summary ? '<div class="s-sub s-spend" title="' + esc(summary) + '">' + esc(summary) + "</div>" : "") + "</td>" +
     '<td class="num s-approvals" data-th="Approvals"' + (row.approvals_pending ? " data-waiting" : "") + ">" +
       approvalsCellHtml(row) + "</td>" +
@@ -349,7 +367,8 @@ function sessionRowHtml(row) {
  * usage / cost and the spend line), one tap away. Hidden at desktop width (app.css), where
  * those columns are shown; usage / cost is left out when neither is known. */
 function sessionRowMoreHtml(row, where, summary) {
-  var usage = row.usage === "unknown" && row.cost === "unknown" ? "" : row.usage + " / " + row.cost;
+  var metered = meteredText(row);
+  var usage = metered.usage === "unknown" && metered.cost === "unknown" ? "" : metered.usage + " / " + metered.cost;
   return '<td class="s-more"><details class="s-details" data-key="s-more:' + esc(row.session_id) + '">' +
     "<summary>details</summary><dl>" +
     "<dt>Workspace</dt><dd>" + esc(where) + (row.branch ? " @ " + esc(row.branch) : "") + "</dd>" +
@@ -574,6 +593,45 @@ function artifactText(ref) {
   return ref.type + " from " + ref.producer_step + " (" + String(ref.digest || "").slice(0, 8) + ")";
 }
 
+/* The text of one recorded artifact, from the evidence the session page read (validated
+ * against its digest there); null while it is not read or could not be proved. */
+function artifactContent(artifacts, step, attempt, type) {
+  var found = (artifacts || []).filter(function (a) {
+    return a.producer_step === step && a.attempt === attempt && a.type === type && typeof a.content === "string";
+  })[0];
+  return found ? found.content : null;
+}
+
+/* An attempt's outputs: each name opens its text where that is known. */
+function attemptOutputsHtml(attempt, step, artifacts) {
+  if (!(attempt.outputs || []).length) return "";
+  var known = attempt.outputs.map(function (ref) { return artifactContent(artifacts, step, attempt.attempt, ref.type); });
+  if (known.every(function (text) { return text === null; })) {
+    return '<div class="stat-sub">out: ' + attempt.outputs.map(function (r) { return esc(artifactText(r)); }).join(", ") + "</div>";
+  }
+  return '<div class="stat-sub attempt-outputs">out: ' + attempt.outputs.map(function (ref, i) {
+    return known[i] === null ? "<span>" + esc(artifactText(ref)) + "</span>" :
+      '<details class="artifact-text" data-key="' + esc("artifact:" + step + ":" + attempt.attempt + ":" + ref.type) + '"><summary>' + esc(artifactText(ref)) +
+      '</summary><pre tabindex="0">' + esc(known[i]) + "</pre></details>";
+  }).join(" ") + "</div>";
+}
+
+/* What a finished flow produced: the artifacts of its last step that recorded any. */
+function flowOutputHtml(row, artifacts) {
+  var steps = (row.flow && row.flow.steps) || [];
+  for (var i = steps.length - 1; i >= 0; i--) {
+    var attempt = (steps[i].attempts || []).filter(function (a) { return a.status === "done" && (a.outputs || []).length; }).slice(-1)[0];
+    if (!attempt) continue;
+    var shown = attempt.outputs.map(function (ref) {
+      var text = artifactContent(artifacts, steps[i].id, attempt.attempt, ref.type);
+      return text === null ? "" : '<div class="session-final" data-artifact="' + esc(ref.type) + '"><div class="stat-label">' + esc(ref.type) +
+        ' <span class="stat-sub">written by step ' + esc(steps[i].id) + "</span></div>" + '<pre class="final-text" tabindex="0">' + esc(text) + "</pre></div>";
+    }).join("");
+    return shown ? '<div id="session-final">' + shown + "</div>" : "";
+  }
+  return "";
+}
+
 function ranText(attempt) {
   var who = attempt.runtime ? attempt.runtime + (attempt.model ? "/" + attempt.model : "") : "harness not recorded";
   return (attempt.role ? attempt.role + " → " : "") + who;
@@ -625,12 +683,18 @@ function attemptStopHtml(attempt, pauseKind, link, replacedBy) {
       " · replaced by attempt " + replacedBy) + (known ? " — " + esc(known.text) : "") + "</div>";
   }
   if (!pauseKind) {
-    return '<div class="stat-sub attempt-stop">stopped: ' + esc(stop.code) + (known ? " — " + esc(known.text) : "") + "</div>";
+    // `link`: the page already says why, and how to go on, where it points.
+    return '<div class="stat-sub attempt-stop">stopped: ' + esc(stop.code) + (link ? stopLinkHtml(link)
+      : known ? " — " + esc(known.text) : "") + "</div>";
   }
   return '<div class="stat-sub attempt-stop" data-state="paused" data-code="' + esc(stop.code) + '" title="' +
     esc("stop code: " + stop.code + (known ? " — " + known.text : "")) + '">' +
     esc(pauseKind === "quota" ? "stopped on a usage limit" : "stopped: " + (PAUSE_KINDS[pauseKind] || "paused")) +
-    (link ? ' — see <a href="#' + esc(link.id) + '" data-scroll-to="' + esc(link.id) + '">' + esc(link.label) + "</a>" : "") + "</div>";
+    (link ? stopLinkHtml(link) : "") + "</div>";
+}
+
+function stopLinkHtml(link) {
+  return ' — see <a href="#' + esc(link.id) + '" data-scroll-to="' + esc(link.id) + '">' + esc(link.label) + "</a>";
 }
 
 /* What a replaced attempt's stop was, in a word (the full sentence follows). */
@@ -658,7 +722,7 @@ function ranAsHtml(ranAs, attempt) {
 /* `replacedBy`: the number of a later attempt of the same step that succeeded, when there is
  * one. Its stop is then history, drawn neutral; red is for a failure that stands. `ranAs`:
  * "retry" or "resume" (ranAsHtml), else nothing. */
-function attemptHtml(attempt, flowPause, link, replacedBy, ranAs) {
+function attemptHtml(attempt, flowPause, link, replacedBy, ranAs, step, artifacts) {
   var delta = attempt.delta === null ? "unknown" : (attempt.delta ? "changed" : "unchanged");
   var replaced = attempt.status !== "done" && replacedBy !== null && replacedBy !== undefined;
   var pauseKind = replaced ? null : (attempt.pause || (flowPause && flowPause.kind) || null);
@@ -681,7 +745,7 @@ function attemptHtml(attempt, flowPause, link, replacedBy, ranAs) {
     turnLoopHtml(attempt.turn_loop) +
     attemptStopHtml(attempt, pauseKind, link, replaced ? replacedBy : null) +
     ((attempt.inputs || []).length ? '<div class="stat-sub">in: ' + attempt.inputs.map(function (r) { return esc(artifactText(r)); }).join(", ") + "</div>" : "") +
-    ((attempt.outputs || []).length ? '<div class="stat-sub">out: ' + attempt.outputs.map(function (r) { return esc(artifactText(r)); }).join(", ") + "</div>" : "") +
+    attemptOutputsHtml(attempt, step, artifacts) +
     (attempt.kind === "delegate" ? delegateAttemptHtml(attempt) :
       // An orchestrate step's members are its lead's turns and tasks (views_orchestrate.js).
       attempt.kind === "orchestrate" && typeof orchestrateAttemptHtml === "function" ? orchestrateAttemptHtml(attempt) :
@@ -869,7 +933,7 @@ function flowHtml(flow, progress, options) {
   if (!flow) return "";
   options = options || {};
   // Where the pause is said on this page (the session's Result, the trace's "How it ended").
-  var link = options.pause && options.result ? { id: options.result, label: options.resultLabel || "Result" } : null;
+  var link = (options.pause || options.ended) && options.result ? { id: options.result, label: options.resultLabel || "Result" } : null;
   var review = flow.review;
   var edges = flow.edges || [];
   return (
@@ -893,7 +957,8 @@ function flowHtml(flow, progress, options) {
       // The journal's progress names the open attempt, but the live view says its process is
       // gone: it is not in flight (there is no step block to point at).
       if (stopped && current && current.step === stopped.step && String(current.attempt) === String(stopped.attempt)) current = null;
-      var status = stepStatus(step, current, flowPaused(flow), stopped);
+      // `ended`: the page says the flow failed, so a stop that could be resumed is not "paused".
+      var status = stepStatus(step, current, options.ended ? null : flowPaused(flow), stopped);
       var attempts = step.attempts || [];
       var last = attempts[attempts.length - 1];
       var durations = attempts.map(function (a) { return a.duration_ms; });
@@ -923,12 +988,13 @@ function flowHtml(flow, progress, options) {
           " · " + esc(total === null ? "duration unknown" : fmt.duration(total)) + "</span>" : "") + "</div>" +
         (attempts.length ? '<ul class="attempts">' + attempts.map(function (a, i) {
           // The flow's pause names its stopped step: its last attempt is the paused one.
-          var paused = options.pause && flow.stop && flow.stop.step === step.id && i === attempts.length - 1;
+          var stoppedHere = flow.stop && flow.stop.step === step.id && i === attempts.length - 1;
+          var paused = options.pause && stoppedHere;
           var later = attempts.slice(i + 1).filter(function (b) { return b.status === "done"; })[0];
           // The read model's `ran_as` when known; else, on a flow a dashboard resumed, the
           // attempt that ran again after a stopped one (records without owned closures).
           var ranAs = a.ran_as || (options.resumed && i > 0 && attempts[i - 1].status !== "done" ? "resume" : null);
-          return attemptHtml(a, paused ? options.pause : null, link, later ? later.attempt : null, ranAs);
+          return attemptHtml(a, paused ? options.pause : null, a.pause || stoppedHere ? link : null, later ? later.attempt : null, ranAs, step.id, options.artifacts);
         }).join("") + "</ul>" : "") +
         // The step in flight is described in its own block, a paused one in the Result (said
         // once, with its command); never "not run yet".
@@ -1064,16 +1130,16 @@ function quietText(live) {
   return "quiet for " + liveMinutes(live.idle_sec) + (limit ? " of a " + liveMinutes(limit) + " limit" : "");
 }
 
-/* The limits each session of an orchestrate step has (`session_silence`), in the words of
- * `garuda flow show`; "" for every other step. No idle time is compared with them. */
+/* The limits each session of an orchestrate step has (`session_silence`), in minutes as the
+ * configuration sets them; "" for every other step. No idle time is compared with them. */
 function sessionQuietWords(live) {
   var limits = live.session_silence;
   if (!limits || typeof limits !== "object") return "";
   var parts = [["silence_sec", ""], ["tool_silence_sec", " during a tool call"]].filter(function (part) {
     return typeof limits[part[0]] === "number";
-  }).map(function (part) { return limits[part[0]] + "s" + part[1]; });
-  return parts.length ? "limit for each " + (limits.external_only ? "external harness session" : "lead and agent session") +
-    ": " + parts.join(", ") : "";
+  }).map(function (part) { return liveMinutes(limits[part[0]]) + part[1]; });
+  return parts.length ? "each " + (limits.external_only ? "external harness session" : "lead and agent session") +
+    " may be silent for " + parts.join(", ") : "";
 }
 
 function liveQuietFact(live) {
@@ -1156,6 +1222,24 @@ function flowPausedBlockHtml(live, flowId) {
     "</dl>" + (resume ? '<p class="live-resume"><code>' + esc(resume) + "</code></p>" : "") + "</div>";
 }
 
+/* A run with no step on record yet: still queued, or created moments ago. An old flow, or
+ * one whose records cannot be read, has had time to record a step and is not this. */
+var FLOW_START_MS = 90000;
+
+function flowNotStarted(row) {
+  if ((row.flow.steps || []).some(function (step) { return (step.attempts || []).length; })) return false;
+  if ((row.state || {}).work === "queued") return true;
+  var age = Date.now() - new Date(row.created_at).getTime();
+  return age < FLOW_START_MS;  // false for an unknown start (NaN)
+}
+
+/* The Result says why this failed flow stopped and how to go on, so nothing below repeats
+ * it. A paused flow is not one: its steps stay paused and point to the Result themselves. */
+function flowStopTold(row) {
+  var stop = row.flow && row.flow.stop;
+  return !!(stop && !row.pause && FLOW_STOPS[stop.code] && FLOW_STOPS[stop.code].resume && sessionFailed(row));
+}
+
 /* The block for a flow's step in flight, or paused: the session page's "Step in flight" card
  * and the flow trace page's In progress card draw it through this one function. */
 function flowLiveHtml(row) {
@@ -1165,6 +1249,10 @@ function flowLiveHtml(row) {
   if (typeof dashboardCrash === "function" && dashboardCrash(row)) return "";
   if (!live) {
     // A running flow whose reader returned nothing: an older flow, or unreadable records.
+    if (isActive((row || {}).state) && flow && flowNotStarted(row)) {
+      return '<div class="live-step" id="flow-live" data-state="starting"><p class="stat-sub">' +
+        ((row.state || {}).work === "queued" ? "Waiting in the queue: no step has started yet." : "Starting the first step…") + "</p></div>";
+    }
     return isActive((row || {}).state) && flow
       ? '<div class="live-step" id="flow-live" data-state="none"><p class="stat-sub">No live detail ' +
         "recorded for this step (an older flow, or records the reader could not read).</p></div>"
@@ -1172,7 +1260,8 @@ function flowLiveHtml(row) {
   }
   // A paused flow is not running: its pause is said once, in the Result. A stop the read
   // model does not call a pause (a quarantine) keeps its block here.
-  if (live.paused) return row.pause ? "" : flowPausedBlockHtml(live, row.session_id);
+  // A finished flow whose stop the Result explains, with its command, is said there too.
+  if (live.paused) return row.pause || flowStopTold(row) ? "" : flowPausedBlockHtml(live, row.session_id);
   // Not running now (its process is gone): no "Step in flight" card, no stale quiet line.
   if (live.running === false) return "";
   // An orchestrate step has many sessions and its own table (views_orchestrate.js).
@@ -1383,7 +1472,7 @@ function quietSessionHtml(row, streamable) {
   var parts = [];
   if (!row.spend) parts.push("no spend snapshot (spend gates are recorded for native run trees)");
   if (!streamable) {
-    parts.push(row.kind === "flow" ? "no event log of its own: each step's session below has its own"
+    parts.push(row.kind === "flow" ? "no event log of its own: each step's session has one"
       : (row.event_log && row.event_log.external ? "no native event log: the harness's own trail is on the Trace page"
                                                  : "no event log recorded"));
   }
@@ -1418,6 +1507,7 @@ var FLOW_STOPS = {
   "flow.interrupted": { text: "The step was interrupted by a signal after its processes were proved stopped.", resume: true },
   "flow.step_backstop": { text: "The step's worker did not stop in time, so the supervisor's backstop killed it and the step is quarantined.",
                           next: "Next: inspect the step's workspace; a step that runs this long must set limits.deadline_min." },
+  "flow.orchestrate_stalled": { text: "Every task failed in two rounds in a row, so nothing was applied. Orchestrated tasks says why each one failed: fix that first.", resume: true },
   "flow.quota_wait": { text: "The flow is waiting for its harness's usage limit to reset.", resume: true },
   "flow.infra_wait": { text: "The step hit an infrastructure failure (network, provider or harness exit); the process that ran it waits and runs it again.", resume: true }
 };
@@ -1462,7 +1552,8 @@ function flowStopSentence(stop, sessionId, flow) {
              next: "Next: open the stopped step's session below to see what it did." };
   }
   return { cause: known.text.replace(/\.$/, "") + where + ".",
-           next: known.resume ? "Next: garuda flow resume " + sessionId + " runs the step again." : known.next };
+           next: known.resume ? "Next: garuda flow resume " + sessionId + " runs the step again." : known.next,
+           command: known.resume ? "garuda flow resume " + sessionId : null };
 }
 
 /* A flow whose process stopped mid-step (`flow_state: interrupted`) records no flow_stop: say
@@ -1594,19 +1685,22 @@ function sessionHeadHtml(page) {
     // the pointer (a second click once landed on the link that slid into its place).
     (stopHtml ? '<span class="session-stop-area">' + stopHtml + "</span>" : "") +
     (page.syncError ? '<span class="stat-sub err-text" id="session-sync">could not refresh: ' + esc(page.syncError) + "</span>"
-                    : (isActive(state) ? '<span class="stat-sub" id="session-sync">live</span>' : ""));
+                    : (isLive(row) ? '<span class="stat-sub" id="session-sync">live</span>' : ""));
 }
 
 function sessionOverviewHtml(row) {
   var state = row.state || {};
-  var task = row.task ? String(row.task) : "";
+  // A starter compiles a brief around what the user typed: their words lead, and the exact
+  // text the agents get stays one click away.
+  var sent = row.task ? String(row.task) : "";
+  var task = row.typed_task ? String(row.typed_task) : sent;
   var lines = task.split("\n");
   var preview = lines.slice(0, TASK_PREVIEW_LINES).join("\n");
   if (preview.length > 400) preview = preview.slice(0, 399) + "…";
   var longer = preview !== task;
   var times = "Started " + relativeTimeHtml(row.created_at) + ' <span class="stat-sub">(' + esc(absoluteTime(row.created_at)) + ")</span>";
-  if (isActive(state) && !(typeof dashboardCrash === "function" && dashboardCrash(row))) {
-    times += " · running" + (row.created_at ? " for " + esc(fmt.duration(Math.max(0, Date.now() - new Date(row.created_at).getTime()))) : "");
+  if (isLive(row)) {
+    times += (state.work === "queued" ? " · in the queue" : " · running") + (row.created_at ? " for " + esc(fmt.duration(Math.max(0, Date.now() - new Date(row.created_at).getTime()))) : "");
   } else if (row.ended_at) {
     times += " · Ended " + relativeTimeHtml(row.ended_at) + ' <span class="stat-sub">(' + esc(absoluteTime(row.ended_at)) + ")</span>" +
       " · took " + esc(fmt.duration(row.duration_ms));
@@ -1615,7 +1709,8 @@ function sessionOverviewHtml(row) {
   }
   return '<section class="card session-overview" id="session-overview">' +
     (task ? '<div class="session-task" id="session-task"><div class="stat-label">Task</div><p class="task-preview">' + esc(preview) + "</p>" +
-      (longer ? '<details data-key="task"><summary>Show the full task</summary><pre class="task-full">' + esc(task) + "</pre></details>" : "") + "</div>"
+      (longer ? '<details data-key="task"><summary>Show the full task</summary><pre class="task-full">' + esc(task) + "</pre></details>" : "") +
+      (sent && sent !== task ? '<details data-key="task-sent"><summary>Show the exact text the agents get</summary><pre class="task-full">' + esc(sent) + "</pre></details>" : "") + "</div>"
           : '<p class="stat-sub" id="session-task">Task not recorded.</p>') +
     '<p class="session-line" id="session-identity">' + esc(identityText(row)) + (row.agent ? ' · agent ' + esc(row.agent) : "") + "</p>" +
     flowStepLinkHtml(row.flow_step) +
@@ -1637,7 +1732,7 @@ function sessionApprovalsHtml(row) {
     }).join("") + '</ul><a class="btn btn-primary" href="#/inbox">Answer in Approvals</a></section>';
 }
 
-function sessionResultHtml(row) {
+function sessionResultHtml(row, artifacts) {
   var state = row.state || {};
   var body = "";
   if (row.final_message) {
@@ -1647,12 +1742,17 @@ function sessionResultHtml(row) {
     body += '<p class="stat-sub" id="session-final">The output was withheld; it is not shown here.</p>';
   } else if (typeof dashboardCrash === "function" && dashboardCrash(row)) {
     body += '<p class="stat-sub" id="session-final">The dashboard that ran it stopped mid-step; no result was recorded.</p>';
-  } else if (isActive(state)) {
-    body += '<p class="stat-sub" id="session-final">Still running: the result appears here when it finishes.</p>';
-  } else {
+  } else if (isLive(row)) {
+    body += '<p class="stat-sub" id="session-final">' + (state.work === "queued" ? "Waiting in the queue" : "Still running") +
+      ": the result appears here when it finishes.</p>";
+  } else if (!row.crashed) {
     // An orchestrate step's answer is in its own card (views_orchestrate.js), not in the session.
     var answer = typeof orchAnswerText === "function" ? orchAnswerText(row.flow) : "";
-    body += '<p class="stat-sub" id="session-final">' + esc(answer || "No final message was stored for this session.") + "</p>";
+    var output = answer || row.kind !== "flow" || state.outcome !== "completed" ? "" : flowOutputHtml(row, artifacts);
+    body += output || '<p class="stat-sub" id="session-final">' + esc(answer || (row.kind !== "flow"
+      ? "No final message was stored for this session." : state.outcome === "completed"
+        ? "This flow stored no final text; its steps below list what each one wrote."
+        : "The flow did not finish, so it has no result.")) + "</p>";
   }
   var files = row.files_changed;
   if (files && files.files && files.files.length) {
@@ -1690,7 +1790,8 @@ function sessionResultHtml(row) {
   } else if (sessionFailed(row)) {
     var why = failureSentence(row);
     body += '<div class="session-cause" id="session-cause"><p class="err-text">' + esc(why.cause) + "</p>" +
-      '<p class="stat-sub" id="session-next">' + esc(why.next) + "</p></div>";
+      '<p class="stat-sub pause-block" id="session-next">' + esc(why.next) + (why.command
+        ? ' <button type="button" class="btn btn-small copy-fix" data-copy="' + esc(why.command) + '">Copy command</button>' : "") + "</p></div>";
   }
   return '<section class="card" id="session-result"><h2>Result</h2>' +
     // Outcome and verification are two facts: two chips, never one.
@@ -1700,8 +1801,9 @@ function sessionResultHtml(row) {
 }
 
 function sessionUsageHtml(row, streamable) {
+  var usage = meteredText(row);
   return '<section class="card" id="session-usage"><h2>Usage</h2><div class="chips">' +
-    chip("usage", row.usage) + chip("cost", row.cost) + "</div>" + reportedUsageHtml(row) +
+    chip("usage", usage.usage) + chip("cost", usage.cost) + "</div>" + reportedUsageHtml(row) +
     (row.spend ? '<div id="session-spend"><h3>Spend gate</h3><p class="stat-sub">' + esc(spendSummaryText(row.spend)) + '</p><div class="chips">' + spendHtml(row.spend) + "</div></div>" : "") +
     quietSessionHtml(row, streamable) + "</section>";
 }
@@ -1743,9 +1845,11 @@ function paintHost(id, html, options) {
 function paintSessionPage(page) {
   var row = page.row;
   paintHost("session-head", sessionHeadHtml(page));
+  setPageTitle(row.name || String(row.session_id).slice(0, 8));
   paintHost("session-overview-host", sessionOverviewHtml(row));
   paintHost("session-approvals-host", sessionApprovalsHtml(row));
-  paintHost("session-result-host", sessionResultHtml(row));
+  var artifacts = row.output_withheld ? null : page.artifacts;
+  paintHost("session-result-host", sessionResultHtml(row, artifacts));
   // Failure evidence leads only when something failed; otherwise it is under the details.
   // A pause is not a failure to investigate: it leads with the pause block, its evidence
   // stays under the collapsed details.
@@ -1754,6 +1858,7 @@ function paintSessionPage(page) {
   paintHost("session-live-step-host", sessionLiveStepHtml(row), { keepSelection: true });
   if (typeof paintOrchestrate === "function") paintOrchestrate(row);
   paintHost("session-flow-host", flowHtml(row.flow, row.flow_progress, { pause: row.pause, id: row.session_id, result: "session-cause",
+    artifacts: artifacts, ended: flowStopTold(row),
     resumed: !!(row.dashboard_operation && row.dashboard_operation.resume_operation_id) }));
   // What each attempt's receipt measured, and the flow total: the trace page's own table.
   paintHost("session-measure-host", row.flow && typeof flowMeasuredHtml === "function"
@@ -1811,7 +1916,7 @@ function loadSessionDetail(page, id, prefixChecked) {
       el("live-retry").addEventListener("click", function () { if (page.tail) page.tail.retry(); });
     }
     if (isActive(row.state)) startSessionRowPoller(page);
-    if (row.starter_origin) loadStarterResult(row.session_id);
+    if (sessionReadsEvidence(row)) loadStarterResult(row.session_id);
     if (routeParams().focus === "resume" && el("session-resume")) el("session-resume").scrollIntoView({ block: "center" });
     // Landed here from a dashboard start (Flows): the operation and its approvals. A running
     // flow this dashboard owns shows them without the link's ?operation= too: its approvals
@@ -1882,6 +1987,20 @@ function startSessionRowPoller(page) {
     if (first) { first = false; return; }
     return refreshSessionRow(page);
   }, SESSION_ROW_MS).start();
+  paceSessionRow(page);
+}
+
+/* Between steps, and before the first one, the next change is seconds away: read sooner. */
+var SESSION_ROW_SOON_MS = 2000;
+
+function paceSessionRow(page) {
+  var soon = page.row.flow && !flowInFlight(page.row.flow) && !page.row.pause;
+  if (page.rowPoller) page.rowPoller.interval = soon ? Math.min(SESSION_ROW_SOON_MS, SESSION_ROW_MS) : SESSION_ROW_MS;
+}
+
+/* The evidence read: a starter's own card, and any finished flow's artifacts. */
+function sessionReadsEvidence(row) {
+  return !!row.starter_origin || (row.kind === "flow" && !isActive(row.state));
 }
 
 function refreshSessionRow(page) {
@@ -1897,9 +2016,10 @@ function refreshSessionRow(page) {
     if (!isActive(row.state)) {
       if (page.rowPoller) { page.rowPoller.stop(); page.rowPoller = null; }
       // The starter card summarises a finished run; read it again once it has finished.
-      if (wasActive && row.starter_origin) loadStarterResult(row.session_id);
+      if (wasActive && sessionReadsEvidence(row)) loadStarterResult(row.session_id);
     } else {
       startSessionRowPoller(page);
+      paceSessionRow(page);
     }
   }).catch(function (err) {
     page.refreshing = false;
@@ -2162,13 +2282,20 @@ function approvalRowHtml(a) {
     ? '<button type="button" class="btn btn-primary" data-act="allow">Allow</button> ' +
       '<button type="button" class="btn" data-act="deny">Deny</button>'
     : '<span class="stat-sub">' + (a.expired ? "expired — it will be denied" : "read-only dashboard") + "</span>";
+  // An open chat says its own permission and current message. A bare digest of the ceiling (what
+  // the broker binds the answer to) tells a person nothing, so it is left out.
+  var chat = a.chat;
+  var ceiling = chat ? " · permission " + esc(chat.permission_mode)
+    : a.ceiling && !/^[0-9a-f]{64}$/.test(a.ceiling) ? " · ceiling " + esc(a.ceiling) : "";
+  var task = chat && chat.message ? "message: " + chat.message : a.task;
   return (
     '<li class="approval-item" data-session="' + esc(a.session_id) + '" data-approval="' + esc(a.approval_id) +
     '" data-digest="' + esc(a.digest) + '">' +
     '<div><strong><a href="#/sessions/' + encodeURIComponent(a.session_id) + '">' + esc(a.name || String(a.session_id).slice(0, 8)) + "</a></strong> " +
-    '<span class="stat-sub">' + esc(a.family) + " · ceiling " + esc(a.ceiling) +
-    (typeof a.expires_at === "number" ? " · " + esc(expiryText(a.expires_at)) : "") + "</span></div>" +
-    (a.task ? '<div class="stat-sub approval-task">' + esc(fmt.truncate(firstLine(a.task), 140)) + "</div>" : "") +
+    '<span class="stat-sub">' + esc(a.family) + ceiling +
+    (typeof a.expires_at === "number" ? " · " + esc(expiryText(a.expires_at)) : "") + "</span>" +
+    (chat ? ' <a class="approval-chat" href="#/chat" data-open-chat="' + esc(chat.chat_id) + '">Open chat</a>' : "") + "</div>" +
+    (task ? '<div class="stat-sub approval-task">' + esc(fmt.truncate(firstLine(task), 140)) + "</div>" : "") +
     "<pre>" + esc(a.action) + "</pre>" +
     '<div class="approval-actions">' + buttons + ' <span class="stat-sub approval-result" aria-live="polite"></span></div></li>'
   );
@@ -2182,11 +2309,14 @@ function inboxView() {
     '<div id="inbox-root"><div class="page-head"><h1>Approvals</h1><span class="meta" id="inbox-count">loading…</span>' +
     '<button type="button" class="btn" id="inbox-refresh">Refresh</button></div>' +
     // How long each kind of request waits (#871), exactly as the brokers enforce it.
-    '<p class="stat-sub page-lede" id="inbox-timeouts">A session-file request (a chat, a background flow step) ' +
+    '<p class="stat-sub page-lede">An agent asks here before it does something its permissions do not cover. ' +
+    "A request nobody answers in time is denied.</p>" +
+    '<details class="inbox-how"><summary>How long a request waits</summary>' +
+    '<p class="stat-sub" id="inbox-timeouts">A session-file request (a chat, a background flow step) ' +
     "waits until its expiry, shown on its card (300 s; for a background step, <code>approvals.park_timeout_sec</code>, " +
     "300 s by default), then it is denied. A flow started from this dashboard asks here directly: its request is answered at once, " +
     "and denied after its timeout unanswered, about 90 s after no tab is watching its run, or at once if the " +
-    "dashboard stops, also when the step runs in its own process.</p>" +
+    "dashboard stops, also when the step runs in its own process.</p></details>" +
     '<div class="notice err" id="inbox-error" hidden></div><div id="inbox-unreadable"></div>' +
     '<ul class="approvals" id="inbox-list"></ul>' +
     '<div class="empty" id="inbox-empty" hidden><p>Nothing is waiting for you.</p></div>' +
@@ -2196,6 +2326,8 @@ function inboxView() {
   );
   el("inbox-refresh").addEventListener("click", function () { refreshInbox(inbox); });
   el("inbox-root").addEventListener("click", function (event) {
+    var link = event.target.closest("[data-open-chat]");
+    if (link) { event.preventDefault(); goToChat(link.getAttribute("data-open-chat")); return; }
     var button = event.target.closest("button[data-act]");
     if (!button || STATE.inbox !== inbox) return;
     answerInboxApproval(button.closest(".approval-item"), button.getAttribute("data-act") === "allow");
@@ -2498,7 +2630,15 @@ function loadConversationPanel(sessionId) {
  * nothing here edits a file or starts anything. */
 
 function copyButtonHtml(text) {
-  return '<button type="button" class="btn copy-fix" data-copy="' + esc(text) + '">Copy</button>';
+  return '<button type="button" class="btn btn-small copy-fix" data-copy="' + esc(text) + '">Copy</button>';
+}
+
+/* A click listener for a container of Copy buttons. */
+function copyClicked(event) {
+  var button = event.target.closest("button.copy-fix");
+  if (!button) return;
+  (navigator.clipboard ? navigator.clipboard.writeText(button.getAttribute("data-copy")) : Promise.reject())
+    .then(function () { toast("Copied"); }, function () { toast("Copy is not available here; select the text"); });
 }
 
 /* Agents (H.11): read-only. Source, declared settings with where each came from, the definition
@@ -2561,7 +2701,19 @@ function diagnosticHtml(d) {
     '<span class="pill ' + (d.level === "error" ? "failed" : (d.level === "warning" ? "running" : "unknown")) + '">' + esc(d.level) + "</span> " +
     "<strong>" + esc(d.code) + "</strong> " + esc(d.message) +
     (d.code && d.code.indexOf("harness.") === 0 && "checked_at" in d ? " <span class=\"stat-sub login-age\">(" + esc(loginAge(d)) + ")</span>" : "") +
-    (d.fix ? '<div class="stat-sub">Fix: <code>' + esc(d.fix) + "</code> " + copyButtonHtml(d.fix) + "</div>" : "") + "</li>";
+    fixHtml(d.fix) + "</li>";
+}
+
+/* A fix is prose with its commands in backticks: each `garuda …` command gets its own Copy
+ * button, so what is copied can be pasted into a terminal. Prose alone has nothing to copy. */
+function fixHtml(fix) {
+  if (!fix || fix === "Nothing to do.") return "";
+  return '<div class="stat-sub">Fix: ' + String(fix).split(/(`[^`]+`)/).map(function (part) {
+    if (!/^`[^`]+`$/.test(part)) return esc(part);
+    var text = part.slice(1, -1);
+    // A setting (`version: 1`), an option or a lone word is not a command to run.
+    return "<code>" + esc(text) + "</code>" + (/^[a-z][\w.-]* \S/.test(text) ? " " + copyButtonHtml(text) : "");
+  }).join("") + "</div>";
 }
 
 /* Worst level first, and a code that repeats (one stale lease per crashed run, say) folds into
@@ -2629,17 +2781,11 @@ function setupView() {
       setupAgentsHtml(s.agents) + setupConsultsHtml(s.consults) +
       '<div class="card"><h2>Flows</h2><div class="table-wrap"><table class="table table-stack" id="flows-table"><thead><tr><th>Flow</th><th>From</th><th>Steps</th><th>Roles</th><th>Missing</th></tr></thead><tbody>' + flows + "</tbody></table></div></div>" +
       '<div class="card"><h2>Where each value came from</h2>' + (s.withheld.length ? '<p class="stat-sub" id="withheld">Withheld until trusted: ' + esc(s.withheld.join(", ")) + "</p>" : "") +
-      '<table class="table" id="provenance-table"><tbody>' + s.provenance.map(function (p) {
+      (s.provenance.length ? '<table class="table" id="provenance-table"><tbody>' + s.provenance.map(function (p) {
         return "<tr><td>" + esc(p.key) + "</td><td>" + esc(p.source) + "</td></tr>";
-      }).join("") + "</tbody></table></div></div>"
+      }).join("") + "</tbody></table>" : '<p class="stat-sub">No configuration values were read.</p>') + "</div></div>"
     );
-    el("setup-root").addEventListener("click", function (event) {
-      var button = event.target.closest("button.copy-fix");
-      if (!button) return;
-      var text = button.getAttribute("data-copy");
-      (navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject()).then(function () { toast("Copied"); },
-        function () { toast("Copy is not available here; select the text"); });
-    });
+    el("setup-root").addEventListener("click", copyClicked);
   }).catch(function (err) {
     if (isSuperseded(err)) return;
     if (err.status === 401) { render(tokenRequiredPanel()); return; }

@@ -299,6 +299,10 @@ def _too_many_connections() -> bytes:
 
 class _Server(ThreadingHTTPServer):
     daemon_threads = True
+    # The listen backlog. socketserver's default of 5 is less than one page load opens at
+    # once: the kernel then drops a connection and that request hangs in the browser.
+    # Connections past MAX_CONNECTIONS are still refused, by process_request.
+    request_queue_size = 128
 
     def __init__(self, address, handler, bind_and_activate=True):
         self._slots = threading.BoundedSemaphore(MAX_CONNECTIONS)

@@ -12,18 +12,22 @@ plan and summary (:func:`garuda.flows.artifacts.load`, digests checked)::
     ATTEMPT = {"attempt": int, "state": "running" | "interrupted" | a receipt's status,
                "paused": bool, "started_at", "updated_at": ISO | null,
                "lead": ROLE, "max_rounds", "max_parallel": int | null,
+               "lead_runtime", "lead_model": str | null,         # once the attempt settled
+               "leads": [{"turn": int, "sessions": [ID]}],       # each settled lead turn
+               "silence": {"silence_sec", "tool_silence_sec", "external_only"} | null,
                "agents": [{"name", "role", "runtime", "model", "web"}],
                "now": {"phase": "lead" | "round" | "finishing",
                        "turn": int, "retry": bool} | null,       # while it runs
                "rounds": [{"round": int, "retried": bool, "reused_from": int | null,
                            "combined": {"status", "code", "paths"} | null, "tasks": [TASK]}],
                "plan": TEXT | null, "plan_turn": int | null,     # the lead's latest plan
+               "earlier_plans": [{"turn": int, "plan": TEXT}],   # those before it, newest first
                "summary": TEXT | null, "summary_by": "lead" | "garuda" | null,
                "warning", "stop": {"code", "message"} | null,
                "applied": {"status", "code", "paths"} | null,    # the final combine
                "sessions": int | null, "reused": {"from", "turns", "tasks", "sessions"} | null,
                "unreadable": true?}
-    TASK = {"id", "agent", "role", "runtime", "model", "web", "status", "reason",
+    TASK = {"id", "agent", "role", "runtime", "model", "web", "status", "reason", "error",
             "task": TEXT, "paths": [str], "paths_total": int, "inputs": [str],
             "changed": [str], "changed_total": int, "session_id", "reused_from",
             "notes": TEXT | null}
@@ -165,7 +169,7 @@ def _task(texts: _Texts, task: dict, row: dict | None, agents: dict, missing: tu
     return {"id": _cell(task.get("id")), "agent": _cell(task.get("agent")),
             **{key: _cell(ran.get(key), 120) for key in ("role", "runtime", "model")},
             "web": ran.get("web") is True, "status": _cell(row.get("status"), 20),
-            "reason": _cell(row.get("reason"), 1_000),
+            "reason": _cell(row.get("reason"), 1_000), "error": _cell(row.get("error"), 500),
             "task": texts.text(task.get("task"), TASK_MAX),
             "paths": _names(paths), "paths_total": len(paths),
             "inputs": _names(task.get("inputs")), "changed": _names(changed),
@@ -173,6 +177,25 @@ def _task(texts: _Texts, task: dict, row: dict | None, agents: dict, missing: tu
             "session_id": _session(row.get("session_id")),
             "reused_from": _int(row.get("reused_from")),
             "notes": texts.artifact(row.get("notes"), "notes", NOTES_MAX)}
+
+
+def _lead_turns(leads: list[dict], final: dict) -> list[dict]:
+    """Every settled lead turn with its sessions, oldest first: a retried turn has two."""
+    if type(final.get("turn")) is int and all(lead.get("turn") != final["turn"] for lead in leads):
+        leads = [*leads, final]  # Garuda wrote the summary: the turn's reply was unusable
+    out = []
+    for lead in leads:
+        ids = lead.get("session_ids") if isinstance(lead.get("session_ids"), list) else []
+        out.append({"turn": lead.get("turn"), "sessions": [s for s in map(_session, ids[:4]) if s]})
+    return out
+
+
+def _silence(start: dict) -> dict | None:
+    """The silence limits the attempt recorded for each of its sessions."""
+    found = _dict(start.get("silence"))
+    out = {key: found[key] for key in ("silence_sec", "tool_silence_sec")
+           if type(found.get(key)) in (int, float) and found[key] > 0}
+    return {**out, "external_only": found.get("external_only") is True} if out else None
 
 
 def _now(turns: dict, rows: list[dict], copies: set) -> dict:
@@ -253,7 +276,9 @@ def _attempt(flow_dir: Path, texts: _Texts, step: str, number: int, projected: d
         copies = {row.get("label") for row in rows if row.get("event") == "copy"
                   and isinstance(row.get("label"), str)}
         leads = [seen["lead"] for _turn, seen in sorted(turns.items())]
-        planned = next((lead for lead in reversed(leads) if lead.get("plan")), {})
+        plans_told = [lead for lead in reversed(leads) if lead.get("plan")]
+        planned = plans_told[0] if plans_told else {}
+        lead_plan = _dict(receipt.get("role_plan"))
         summary_ref = next((ref for ref in receipt.get("outputs") or []
                             if isinstance(ref, dict) and ref.get("type") == "summary"), None) \
             or next((lead["summary"] for lead in reversed(leads) if lead.get("summary")), None)
@@ -267,6 +292,10 @@ def _attempt(flow_dir: Path, texts: _Texts, step: str, number: int, projected: d
             "started_at": _cell(receipt.get("started_at") or start.get("at"), 40),
             "updated_at": _cell(rows[-1].get("at") if rows else receipt.get("recorded_at"), 40),
             "lead": _cell(settings.get("lead")),
+            "lead_runtime": _cell(lead_plan.get("runtime_id"), 120),
+            "lead_model": _cell(lead_plan.get("model_id"), 120),
+            "leads": _lead_turns(leads, _dict(receipt.get("final"))),
+            "silence": _silence(start),
             "max_rounds": _int(settings.get("max_rounds")),
             "max_parallel": _int(settings.get("max_parallel")),
             "agents": [{"name": _cell(name), "web": agent.get("web") is True,
@@ -278,6 +307,9 @@ def _attempt(flow_dir: Path, texts: _Texts, step: str, number: int, projected: d
             "plan": texts.artifact(planned.get("plan"), "plan", PLAN_MAX),
             "plan_turn": _int(planned.get("turn")),
             "rounds": _rounds(texts, turns, receipt, agents, copies, running),
+            "earlier_plans": [{"turn": _int(lead.get("turn")),
+                               "plan": texts.artifact(lead["plan"], "plan", PLAN_MAX)}
+                              for lead in plans_told[1:]],
             "warning": _coded(receipt.get("warning")), "stop": stop,
             "applied": _combined(receipt.get("combine") or (combines[-1] if combines else None)),
             "sessions": _int(receipt.get("sessions")),

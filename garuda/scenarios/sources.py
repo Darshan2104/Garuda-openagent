@@ -28,7 +28,7 @@ def _file(ref: str, root: Path) -> dict:
         physical = logical.resolve(strict=True)
         relative = physical.relative_to(root)
     except (OSError, ValueError, RuntimeError) as exc:
-        raise StarterError("starter.source_escapes", "source is missing or leaves the workspace") from exc
+        raise StarterError("starter.source_escapes", f"source {name!r} is missing or leaves the workspace") from exc
     if physical != logical:
         raise StarterError(
             "starter.source_invalid",

@@ -318,7 +318,7 @@ def snapshot_walk(browser, check) -> None:
             page.goto(f"{BASE}#/runs", wait_until="load")
             settle(page, "() => !!document.querySelector('#runs-table')")
             page.locator("body").press("?")
-            settle(page, "() => !document.getElementById('keys-help').hidden")
+            settle(page, "() => document.getElementById('keys-help').open")
             shot("keys-help")
             page.keyboard.press("Escape")
             if width == 390:

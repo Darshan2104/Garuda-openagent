@@ -297,6 +297,41 @@ def test_an_environment_read_mid_exec_is_retried_until_it_is_laid_out(monkeypatc
         assert reads == [b"never read"]
 
 
+def test_an_environment_refused_mid_exec_is_read_again(monkeypatch):
+    """Inside execve a process is non-dumpable for a moment: EACCES is not a verdict."""
+    import io
+
+    from garuda.runtime import ownership
+
+    def opener(reads):
+        def fake_open(*_args, **_kwargs):
+            read = reads.pop(0)
+            if isinstance(read, BaseException):
+                raise read
+            return io.BytesIO(read)
+        return fake_open
+
+    running = ["comm", "R", "1", *["0"] * 18]
+    reads = [PermissionError(13, "denied"), b"GARUDA_OWNER_LINEAGE=abc\0"]
+    monkeypatch.setattr(ownership, "open", opener(reads), raising=False)
+    assert ownership._reread_environ(42, lambda pid: running).endswith(b"abc\0")
+    assert reads == []
+
+    # A process that stays non-dumpable is still reported once the wait is over.
+    monkeypatch.setattr(ownership, "_EXEC_SETTLE_SEC", 0.02)
+    monkeypatch.setattr(ownership, "open", opener([PermissionError(13, "denied")] * 1000),
+                        raising=False)
+    with pytest.raises(PermissionError):
+        ownership._reread_environ(42, lambda pid: running)
+
+    # One that exits meanwhile is not waited on.
+    reads[:] = [PermissionError(13, "denied"), b"never read"]
+    monkeypatch.setattr(ownership, "open", opener(reads), raising=False)
+    with pytest.raises(PermissionError):
+        ownership._reread_environ(42, lambda pid: None)
+    assert reads == [b"never read"]
+
+
 def test_an_unreadable_process_is_ruled_out_only_through_an_older_ancestor():
     from garuda.runtime.ownership import _older_lineage
 

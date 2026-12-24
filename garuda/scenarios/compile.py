@@ -269,6 +269,19 @@ def _default_role(entry: Starter, root: Path) -> tuple[str, str]:
     return entry.launch.get("role"), gy.PACKAGE
 
 
+def _no_role(name: str, root: Path) -> str:
+    """Why ``name`` cannot run: it is not one of the configured roles, which are listed."""
+    define = "or define it under `roles:` in garuda.yaml"
+    try:
+        resolved = gy.load_effective(root)
+    except gy.GarudaConfigError:  # its roles are not known here, so none is named
+        return f"no role is named {name!r}; choose a configured one, {define}"
+    roles = sorted((resolved.config.get("roles") or {}) if resolved is not None else {})
+    if not roles:
+        return f"define {name}: no role is configured yet, and `garuda init` proposes the first ones"
+    return (f"no role is named {name!r}; choose one of {', '.join(roles)}, {define}")
+
+
 @dataclass(frozen=True)
 class LaunchContext:
     """Static resolution shared by listing, compilation and readiness; never persisted."""
@@ -304,7 +317,7 @@ def resolve_launch(entry: Starter, inputs: dict, root: Path, *, has_plan: bool =
         resolved = gy.load_effective(root, cli_role=target, cli_checks=options.get("checks", ()))
     except gy.GarudaConfigError as exc:
         if kind == "run" and exc.path == "--role":
-            raise StarterError("starter.missing_roles", f"define {target} with `garuda init`") from exc
+            raise StarterError("starter.missing_roles", _no_role(target, root)) from exc
         raise
     catalog = prepare_runtime_catalog(root)
     if kind == "flow":
@@ -336,7 +349,9 @@ def resolve_launch(entry: Starter, inputs: dict, root: Path, *, has_plan: bool =
         names, source = [target], role_source
         missing = [target] if resolved is None or target not in resolved.config.get("roles", {}) else []
     if missing:
-        raise StarterError("starter.missing_roles", f"define {', '.join(missing)} with `garuda init`")
+        raise StarterError("starter.missing_roles", (
+            f"define {', '.join(missing)}: {packaged.roles_fix(target)}" if kind == "flow"
+            else _no_role(target, root)))
     role_plans, fallback_plans = {}, {}
     for name in names:
         selected = replace(resolved, role=name)

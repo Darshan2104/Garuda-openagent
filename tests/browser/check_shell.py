@@ -224,7 +224,7 @@ with sync_playwright() as p:
     # --- 5. accessible names, live toast, clickable rows, focus ---------------------------------
     page.goto(f"{BASE}#/runs", wait_until="load")
     page.wait_for_selector("#runs-table")
-    for role, name in (("searchbox", "Search runs by task or id"), ("combobox", "Filter runs by outcome"),
+    for role, name in (("searchbox", "Search runs by name, task, id or model"), ("combobox", "Filter runs by status"),
                        ("combobox", "Filter runs by agent")):
         check(f"{name!r} has an accessible name", page.get_by_role(role, name=name).count() == 1)
     toast = page.locator("#toast")
@@ -315,10 +315,37 @@ with sync_playwright() as p:
     page.locator("body").press("3")
     check("and the keys do what it says", settle(page, "() => location.hash.indexOf('#/starters') === 0"),
           page.evaluate("location.hash"))
+    # The hash changes before the page does: opening it moves the focus, so wait for that too,
+    # or the keys below race it.
+    page.wait_for_selector('.nav-link[data-nav="starters"][aria-current="page"]')
     check(f"'3' opens the tab the help lists third ({tabs[2] if len(tabs) > 2 else '?'})",
           len(tabs) > 2 and "Starters" in tabs[2])
     page.locator("body").press("c")
     check("'c' opens Chat", settle(page, "() => location.hash === '#/chat'"), page.evaluate("location.hash"))
+    page.wait_for_selector('.nav-link[data-nav="chat"][aria-current="page"]')
+    # Keyboard: the help is modal, a page change moves the focus into the page, and the first
+    # Tab stop skips the nav.
+    page.focus("#keys-toggle")
+    page.keyboard.press("Enter")
+    inside = page.evaluate("document.getElementById('keys-help').contains(document.activeElement)")
+    page.keyboard.press("Tab")
+    check("the help takes the focus and keeps it", inside and page.evaluate(
+        "document.activeElement === document.body || document.getElementById('keys-help').contains(document.activeElement)"))
+    page.keyboard.press("Escape")
+    check("and gives it back", page.evaluate("document.activeElement.id") == "keys-toggle")
+    page.focus('.nav-link[data-nav="runs"]')
+    page.keyboard.press("Enter")
+    page.wait_for_selector("#runs-table")
+    check("a page change focuses the page", page.evaluate("document.activeElement.id") == "view")
+    page.reload(wait_until="load")
+    page.wait_for_selector("#runs-table")
+    page.keyboard.press("Tab")
+    skip = page.evaluate("document.activeElement.id")
+    page.keyboard.press("Enter")
+    check("the first Tab stop skips to the content", skip == "skip-link" and
+          page.evaluate("document.activeElement.id === 'view' && location.hash === '#/runs'"), skip)
+    page.set_viewport_size({"width": 320, "height": 700})
+    check("nothing scrolls sideways at 320 px", page.evaluate("document.documentElement.scrollWidth") <= 320)
     context.close()
 
     # --- 4. phone navigation and every page at both widths and themes ----------------------------

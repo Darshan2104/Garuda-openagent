@@ -34,6 +34,12 @@ var CHAT_HIDDEN_MS = 15000;
 /* Backoff while the dashboard cannot be reached: doubling from the poll interval, capped. */
 var CHAT_BACKOFF_MAX_MS = 30000;
 var CHAT_MAX_ROWS = 400;
+/* Longer transcript text is cut behind a "Show all" button; an answer gets more room than a
+ * tool's output, because its conclusion comes last. */
+var CHAT_ROW_CHARS = 4000;
+var CHAT_ANSWER_CHARS = 12000;
+/* The server's own limit on one message (live.MAX_TASK_CHARS; a test keeps them equal). */
+var CHAT_MESSAGE_CHARS = 20000;
 /* Must stay under the server's own decoded ceiling (grounding.MAX_SOURCE_BYTES, 8 MiB) so an
  * oversized file is refused here, with a sentence, instead of after a 12 MiB upload. */
 var MAX_UPLOAD_BYTES = 8 * 1024 * 1024;
@@ -140,8 +146,13 @@ function renderChatStart(options) {
       (chat.pending_approvals ? "" : " hidden") + ">waiting for your approval</span>" +
       '<button type="button" class="btn" data-resume="' + esc(chat.chat_id) + '">Resume</button></div>';
   }).join("");
+  // A chat holds its workspace, so one that is open elsewhere is named and not the default.
+  var holders = {};
+  (options.chats || []).forEach(function (chat) { holders[chat.workspace] = chat.chat_id; });
+  var free = (config.workspaces || []).filter(function (ws) { return !holders[ws.path]; })[0];
   var workspaces = (config.workspaces || []).map(function (ws) {
-    return '<option value="' + esc(ws.index) + '">' + esc(fmt.tail(ws.path, 60)) + "</option>";
+    return '<option value="' + esc(ws.index) + '"' + (ws === free ? " selected" : "") + ">" + esc(fmt.tail(ws.path, 60)) +
+      (holders[ws.path] ? " (open in chat " + esc(holders[ws.path].slice(0, 8)) + ")" : "") + "</option>";
   }).join("");
   var agents = (config.agents || []).map(function (name) {
     return '<option value="' + esc(name) + '"' + (name === config.default_agent ? " selected" : "") +
@@ -190,14 +201,34 @@ function renderChatStart(options) {
   el("chat-new-model-choice").addEventListener("change", function () { showModelChoice(choices); });
   showModelChoice(choices);
   loadChatRuntimes(choices);
-  view().querySelectorAll("[data-resume]").forEach(function (button) {
+  wireResume(view());
+  renderOtherChats();
+}
+
+function wireResume(root) {
+  root.querySelectorAll("[data-resume]").forEach(function (button) {
     button.addEventListener("click", function () {
       var id = button.getAttribute("data-resume");
       chatStore(CHAT_ID_KEY, id);
       openChat(id, null);
+      focusComposer();
     });
   });
-  renderOtherChats();
+}
+
+/* Open one chat from another page (the Approvals page's link). */
+function goToChat(id) {
+  chatStore(CHAT_ID_KEY, id);
+  if (!STATE.chat || STATE.chat.id !== id) STATE.chat = CHAT_OPEN[id] || null;
+  location.hash = "#/chat";
+}
+
+/* After Start, Resume or an answered card the next thing is the message box. On a touch
+ * screen that would raise the keyboard over the chat, so focus goes to the page instead. */
+function focusComposer() {
+  var touch = typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches;
+  var node = (!touch && el("chat-task")) || view();
+  if (node) node.focus({ preventScroll: true });
 }
 
 /* The models Garuda's own loop can call here (`native_models` from /api/config, the same
@@ -428,7 +459,7 @@ function startChat() {
   var spec = {
     workspace: value("chat-new-workspace") === "" ? 0 : Number(value("chat-new-workspace")),
     agent: value("chat-new-agent") || config.default_agent || undefined,
-    model: choice ? choice.value : (value("chat-new-model").trim() || undefined),
+    model: choice ? choice.value : value("chat-new-model").trim(),
     permission_mode: value("chat-new-permission") || config.max_permission || undefined
   };
   if (runtime) {
@@ -436,6 +467,17 @@ function startChat() {
     // allowed and able to honour the permission before anything starts.
     spec = { workspace: spec.workspace, runtime: runtime.row.runtime_id,
              model: runtime.model || undefined, permission_mode: spec.permission_mode };
+  }
+  if (!runtime && !choice && !spec.model) {
+    // Sending no model would start the default one, which is not what "Other model" asked for.
+    var missing = el("chat-new-error");
+    if (missing) {
+      missing.innerHTML = '<div class="notice err" role="alert" data-model-name="missing">Enter a model name, ' +
+        "or pick one from the Model list. Nothing was started.</div>";
+    }
+    var name = el("chat-new-model");
+    if (name) name.focus();
+    return Promise.resolve();
   }
   button.disabled = true;
   var state = el("chat-new-state");
@@ -445,7 +487,8 @@ function startChat() {
   return api("/api/chat", { method: "POST", body: spec })
     .then(function (chat) {
       chatStore(CHAT_ID_KEY, chat.chat_id);
-      if ((location.hash || "") === "#/chat") return openChat(chat.chat_id, chat);
+      if ((location.hash || "") !== "#/chat") return;
+      return openChat(chat.chat_id, chat).then(focusComposer);
     })
     .catch(function (err) {
       if (isSuperseded(err)) return;
@@ -467,6 +510,9 @@ function startChat() {
             '<div class="notice-body">See the <a href="#/runtimes">Runtimes</a> page. Nothing was started.</div></div>';
         }
         loadChatRuntimes(choices);
+      } else if (err.code === "workspace_busy") {
+        if (node) node.textContent = "";
+        showWorkspaceBusy(spec.workspace, err);
       } else if (node) {
         node.textContent = "Could not start the chat — " + err.code + ": " + err.message;
       }
@@ -475,18 +521,39 @@ function startChat() {
     });
 }
 
+/* The workspace is held. Say by which chat when it is one of ours, and offer it. */
+function showWorkspaceBusy(index, err) {
+  var workspace = ((STATE.config || {}).workspaces || []).filter(function (ws) { return ws.index === index; })[0];
+  return api("/api/chat").catch(function () { return {}; }).then(function (payload) {
+    var box = el("chat-new-error");
+    if (!box) return;
+    var holder = (payload.chats || []).filter(function (chat) { return workspace && chat.workspace === workspace.path; })[0];
+    box.innerHTML = '<div class="notice err" role="alert" data-workspace-busy>' +
+      '<div class="notice-title">That workspace is in use</div><div class="notice-body">' +
+      (holder ? 'Chat <span class="mono">' + esc(holder.chat_id.slice(0, 8)) + "</span> is open in it. Resume that chat, " +
+                "end it, or pick another workspace."
+              : "Another chat, run or flow is editing it. Pick another workspace, or wait until it ends.") +
+      '</div><div class="stat-sub">' + esc(err.code + ": " + err.message) + "</div>" +
+      (holder ? '<div class="composer-row"><button type="button" class="btn" data-resume="' + esc(holder.chat_id) +
+                '">Resume chat</button></div>' : "") + "</div>";
+    wireResume(box);
+  });
+}
+
 function newChatState(chatId, known) {
   return {
     id: chatId, info: known || null, offset: 0, poller: null,
     rows: [], seq: 0, renderedSeq: 0, liveHtml: null,
     approvals: [], settled: [], usedSettled: Object.create(null), seenAsks: Object.create(null),
     answering: Object.create(null), graceSeconds: null, timeoutSeconds: null,
-    sources: [], pending: [], lastEvent: null, childOpen: Object.create(null),
+    sources: [], pending: [], sourceErrors: [], sourcesOpen: false, lastEvent: null, childOpen: Object.create(null),
     sending: false, stopping: false, ending: false, fetchingUrl: false,
     uploads: Promise.resolve(), failures: 0, offline: null, mounted: false, turnFailed: null,
     // Turns, numbered by the user's messages: which ones the user expanded, and which
     // are known to be over (see chatTurnRunning).
-    turnCount: 0, turnOpen: Object.create(null), turnDone: Object.create(null)
+    turnCount: 0, turnOpen: Object.create(null), turnDone: Object.create(null),
+    // When each turn's message was recorded, the stops already drawn, the turn seen running.
+    turnStart: Object.create(null), stopsShown: Object.create(null), sawRunning: null
   };
 }
 
@@ -512,6 +579,7 @@ function openChat(chatId, known) {
   var draft = chatStore(CHAT_DRAFT_KEY + chatId);
   if (draft) el("chat-task").value = draft;
   wireChat();
+  renderMessageCount();
   renderChatInfo();
   renderChatLog();
   renderApprovals();
@@ -547,6 +615,7 @@ function unwatchChat(chat) {
 
 function chatShellHtml(chatId) {
   return (
+    '<div class="chat-page">' +
     '<div class="page-head"><h1>Chat</h1>' +
     '<span class="meta" id="chat-meta">' + esc(chatId.slice(0, 8)) + "</span>" +
     '<a class="meta" id="chat-trace" href="#/runs">trace</a>' +
@@ -556,23 +625,29 @@ function chatShellHtml(chatId) {
     "</div>" +
     '<div id="chat-others"></div>' +
     '<div class="notice err" id="chat-offline" role="status" hidden>' +
-    '<div class="notice-title">Can\'t reach the dashboard</div>' +
+    '<div class="notice-title">Can\'t read this chat</div>' +
     '<div class="notice-body" id="chat-offline-body"></div>' +
     '<div class="composer-row"><button type="button" class="btn" id="chat-retry">Retry now</button>' +
     "</div></div>" +
-    '<div id="approvals"></div>' +
     sourcesPanelHtml() +
-    '<div class="card"><div id="chat-log" class="chat-log">' +
+    '<div class="card chat-thread"><div id="chat-log" class="chat-log" role="log" aria-live="off" aria-label="Conversation">' +
     '<div class="stat-sub" id="chat-empty">Nothing yet. Add sources above if you want the answer ' +
     "grounded in a document, then send a message.</div>" +
     '<div id="chat-rows" class="chat-rows"></div><div id="chat-live" class="chat-rows"></div>' +
     "</div></div>" +
+    // An approval sits on the message box, which never leaves the screen (app.css .chat-dock):
+    // above the thread it was out of sight exactly when someone had scrolled down to type.
+    '<div class="chat-dock"><div id="approvals"></div>' +
     '<div class="card"><form id="chat-form" class="composer">' +
-    '<textarea id="chat-task" rows="3" ' +
+    '<textarea id="chat-task" rows="2" aria-label="Message to the agent" aria-describedby="chat-count" ' +
     'placeholder="Ask something. Enter sends, Shift+Enter for a new line."></textarea>' +
     '<div class="composer-row">' +
     '<button type="submit" class="btn btn-primary" id="chat-send">Send</button>' +
-    '<span class="stat-sub" id="chat-state"></span></div></form></div>'
+    '<span class="stat-sub" id="chat-state"></span>' +
+    '<span class="stat-sub" id="chat-count" role="status"></span></div></form></div></div>' +
+    // Read out, not shown: a waiting approval at once, a finished turn's reply when idle.
+    '<div class="visually-hidden" id="chat-alert" role="alert"></div>' +
+    '<div class="visually-hidden" id="chat-said" role="status"></div></div>'
   );
 }
 
@@ -612,7 +687,7 @@ function showChatStart() {
   }
   render('<div class="loading">Loading…</div>');
   return api("/api/chat")
-    .then(function (payload) { renderChatStart({ chats: payload.chats || [] }); })
+    .then(function (payload) { renderChatStart({ chats: payload.chats || [] }); view().focus({ preventScroll: true }); })
     .catch(function (err) { if (isSuperseded(err)) return; renderChatStart({ chats: [] }); });
 }
 
@@ -702,7 +777,7 @@ function renderOtherChats() {
       node._drawn = html;
       node.innerHTML = html;
       node.querySelectorAll("[data-switch]").forEach(function (button) {
-        button.addEventListener("click", function () { openChat(button.getAttribute("data-switch"), null); });
+        button.addEventListener("click", function () { openChat(button.getAttribute("data-switch"), null); focusComposer(); });
       });
     }
   }
@@ -715,19 +790,21 @@ function renderOtherChats() {
 
 function sourcesPanelHtml() {
   return (
-    '<div class="card sources">' +
-    '<div class="page-head sub-head"><h2>Sources</h2>' +
-    '<span class="meta" id="sources-meta"></span></div>' +
+    // Closed until opened, so the thread and the message box get the screen.
+    '<details class="card sources" id="sources"' + (STATE.chat && STATE.chat.sourcesOpen ? " open" : "") + ">" +
+    '<summary><h2>Sources</h2> <span class="meta" id="sources-meta"></span></summary>' +
     '<div class="stat-sub">Files land in the agent\'s workspace and the next message tells it ' +
     "to read them. It uses its own file tools, so it can re-read and quote them — nothing is " +
     "pasted into the prompt.</div>" +
     '<div class="composer-row">' +
-    '<label class="btn" for="src-file">Add files' +
-    '<input type="file" id="src-file" multiple hidden></label>' +
-    '<input type="url" id="src-url" placeholder="https://… fetch a page as a source">' +
+    '<button type="button" class="btn" id="src-add-files">Add files</button>' +
+    '<input type="file" id="src-file" multiple hidden>' +
+    '<input type="url" id="src-url" aria-label="Address of a page to add as a source" ' +
+    'placeholder="https://… fetch a page as a source">' +
     '<button type="button" class="btn" id="src-add-url">Fetch</button>' +
     "</div>" +
-    '<div id="sources-list"></div></div>'
+    '<div id="sources-errors" role="alert"></div>' +
+    '<div id="sources-list"></div></details>'
   );
 }
 
@@ -755,9 +832,10 @@ function renderSources() {
   var list = el("sources-list");
   var meta = el("sources-meta");
   if (!list || !chat) return;
+  renderSourceErrors();
   if (!chat.sources.length) {
     list.innerHTML = '<div class="stat-sub">No sources yet.</div>';
-    if (meta) meta.textContent = "";
+    if (meta) meta.textContent = "none";
     return;
   }
   var pending = {};
@@ -787,6 +865,28 @@ function renderSources() {
   }).join("");
 }
 
+/* A source that was not added stays named here until the next try: a toast is replaced by the
+ * next file's, and the user was left believing the agent had it. */
+function sourceFailed(chat, name, why) {
+  chat.sourceErrors.push(name + ": " + why);
+  if (STATE.chat === chat && chat.mounted) renderSourceErrors();
+  else toast(name + " was not added: " + why);
+}
+
+function renderSourceErrors() {
+  var chat = STATE.chat;
+  var box = el("sources-errors");
+  if (!box || !chat) return;
+  var html = chat.sourceErrors.length
+    ? '<div class="notice err"><div class="notice-title">Not added</div>' + chat.sourceErrors.map(function (text) {
+        return '<div class="notice-body">' + esc(text) + "</div>";
+      }).join("") + "</div>"
+    : "";
+  if (box._drawn === html) return;
+  box._drawn = html;
+  box.innerHTML = html;
+}
+
 function wireChat() {
   // toggle does not bubble. Capture expansion before a polling render replaces it.
   el("chat-log").addEventListener("toggle", function (event) {
@@ -799,6 +899,13 @@ function wireChat() {
       STATE.chat.turnOpen[target.dataset.turn] = target.open;
     }
   }, true);
+  el("chat-log").addEventListener("click", function (event) {
+    var button = event.target.closest("[data-show-all]");
+    if (button && STATE.chat) toggleChatRow(STATE.chat, button.closest(".chat-row"));
+  });
+  el("sources").addEventListener("toggle", function () {
+    if (STATE.chat && this.isConnected) STATE.chat.sourcesOpen = this.open;
+  });
   el("chat-form").addEventListener("submit", function (event) {
     event.preventDefault();
     sendChatTurn();
@@ -827,7 +934,9 @@ function wireChat() {
   // Kept per chat, so leaving for another page and coming back does not lose what was typed.
   box.addEventListener("input", function () {
     if (STATE.chat) chatStore(CHAT_DRAFT_KEY + STATE.chat.id, box.value || null);
+    renderMessageCount();
   });
+  el("src-add-files").addEventListener("click", function () { el("src-file").click(); });
   el("src-file").addEventListener("change", function () {
     uploadFiles(this.files);
     this.value = "";   // so choosing the same file twice fires `change` twice
@@ -847,6 +956,8 @@ function uploadFiles(files) {
   var chat = STATE.chat;
   var list = Array.prototype.slice.call(files || []);
   if (!list.length || !chat) return;
+  chat.sourceErrors = [];
+  renderSourceErrors();
   list.forEach(function (file) {
     chat.uploads = chat.uploads.then(function () { return uploadOne(chat, file); });
   });
@@ -857,8 +968,12 @@ function uploadFiles(files) {
 
 function uploadOne(chat, file) {
   if (file.size > MAX_UPLOAD_BYTES) {
-    toast(file.name + " is " + fmt.bytes(file.size) + " — over the " +
-          fmt.bytes(MAX_UPLOAD_BYTES) + " limit.");
+    sourceFailed(chat, file.name, "it is " + fmt.bytes(file.size) + ", over the " +
+                 fmt.bytes(MAX_UPLOAD_BYTES) + " limit.");
+    return Promise.resolve();
+  }
+  if (!file.size) {
+    sourceFailed(chat, file.name, "the file is empty.");
     return Promise.resolve();
   }
   toast("Uploading " + file.name + "…");
@@ -872,7 +987,7 @@ function uploadOne(chat, file) {
     .then(function (payload) {
       toast("Added " + payload.source.path);
     })
-    .catch(function (err) { if (isSuperseded(err)) return; toast(file.name + ": " + err.message); });
+    .catch(function (err) { if (isSuperseded(err)) return; sourceFailed(chat, file.name, err.message); });
 }
 
 /* FileReader, and its base64 taken off the data URL. Reading as an ArrayBuffer and encoding
@@ -898,6 +1013,8 @@ function addUrlSource() {
   var url = (box.value || "").trim();
   if (!url) return;
   chat.fetchingUrl = true;
+  chat.sourceErrors = [];
+  renderSourceErrors();
   var button = el("src-add-url");
   if (button) button.disabled = true;
   toast("Fetching " + url + "…");
@@ -910,7 +1027,7 @@ function addUrlSource() {
       toast("Saved as " + payload.source.path);
       return refreshSources();
     })
-    .catch(function (err) { if (isSuperseded(err)) return; toast(url + ": " + err.message); })
+    .catch(function (err) { if (isSuperseded(err)) return; sourceFailed(chat, url, err.message); })
     .then(function () {
       chat.fetchingUrl = false;
       var again = el("src-add-url");
@@ -920,12 +1037,33 @@ function addUrlSource() {
 
 /* --- turns ---------------------------------------------------------------- */
 
+/* Characters as the server counts them (code points, not UTF-16 units). */
+function messageLength(text) {
+  return text.length <= CHAT_MESSAGE_CHARS ? text.length : Array.from(text).length;
+}
+
+/* Quiet until the limit is near; past it, says what to do and Send does nothing. */
+function renderMessageCount() {
+  var box = el("chat-task"), node = el("chat-count");
+  if (!box || !node) return;
+  var length = messageLength((box.value || "").trim());
+  var over = length > CHAT_MESSAGE_CHARS;
+  var limit = CHAT_MESSAGE_CHARS.toLocaleString("en-US");
+  var text = over
+    ? "Too long to send: " + length.toLocaleString("en-US") + " of " + limit + " characters. Shorten the message, or add the long text as a source file."
+    : length > CHAT_MESSAGE_CHARS * 0.9 ? length.toLocaleString("en-US") + " of " + limit + " characters" : "";
+  if (node.textContent !== text) node.textContent = text;
+  node.classList.toggle("over", over);
+  box.setAttribute("aria-invalid", String(over));
+}
+
 function sendChatTurn() {
   var chat = STATE.chat;
   var box = el("chat-task");
   if (!chat || !box || chat.sending || chat.ending) return;
   var task = (box.value || "").trim();
   if (!task) return;
+  if (messageLength(task) > CHAT_MESSAGE_CHARS) { renderMessageCount(); return; }
   chat.sending = true;
   var send = el("chat-send");
   if (send) send.disabled = true;
@@ -937,6 +1075,7 @@ function sendChatTurn() {
       if (current && STATE.chat === chat && current.value.trim() === task) {
         current.value = "";
         chatStore(CHAT_DRAFT_KEY + chat.id, null);
+        renderMessageCount();
       } else if (!current) {
         if ((chatStore(CHAT_DRAFT_KEY + chat.id) || "").trim() === task) {
           chatStore(CHAT_DRAFT_KEY + chat.id, null);
@@ -1026,6 +1165,7 @@ function pollChat(chat) {
       if (tail.truncated) {
         chat.offset = 0; chat.rows = []; chat.renderedSeq = 0;
         chat.turnCount = 0; chat.turnDone = Object.create(null);
+        chat.turnStart = Object.create(null); chat.stopsShown = Object.create(null);
         chat.usedSettled = Object.create(null);
         var rows = el("chat-rows");
         if (rows) rows.innerHTML = "";
@@ -1033,6 +1173,7 @@ function pollChat(chat) {
         chat.offset = tail.offset;
         (tail.events || []).forEach(function (event) { ingestChatEvent(chat, event); });
       }
+      noteStoppedTurns(chat);
       chat.approvals = approvals.approvals || [];
       noticeNewAsks(chat);
       chatSetIntervals(chat);
@@ -1101,15 +1242,20 @@ function renderOffline() {
   var node = el("chat-offline");
   if (!node || !chat) return;
   if (!chat.offline) { node.hidden = true; return; }
-  var wait = chat.poller ? Math.round(chat.poller.interval / 100) / 10 : null;
-  var why = chat.offline.status
-    ? "It answered " + chat.offline.status + " — " + chat.offline.code + ": " + chat.offline.message
-    : "No answer: " + chat.offline.message;
-  el("chat-offline-body").textContent = why + ". What is shown below may be out of date. " +
-    (wait !== null ? "Retrying in " + wait + "s; " : "") + "this clears by itself when it answers.";
-  node.hidden = false;
+  // No answer at all is the app-wide banner's to say (core.js), with the one Retry; this card is
+  // for a dashboard that answers, but with an error for this chat.
+  node.hidden = !chat.offline.status;
+  if (chat.offline.status) {
+    var wait = chat.poller ? Math.round(chat.poller.interval / 100) / 10 : null;
+    el("chat-offline-body").textContent = "The dashboard answered " + chat.offline.status + " (" + chat.offline.code + "): " +
+      String(chat.offline.message).replace(/[.\s]+$/, "") + ". What is shown below may be out of date. " +
+      (wait !== null ? "Retrying in " + wait + "s; " : "") + "this clears by itself.";
+  }
   var state = el("chat-state");
-  if (state) state.textContent = "status unknown — the dashboard is not answering";
+  if (state) {
+    state.textContent = "status unknown — the dashboard is not answering";
+    state.classList.remove("waiting");
+  }
 }
 
 function renderChatInfo() {
@@ -1118,18 +1264,42 @@ function renderChatInfo() {
   if (!info || !info.session_id) return;
   var state = el("chat-state");
   // A failed turn is over: not "working…", and not a plain turn count either.
-  var text = info.busy
+  var waiting = chatWaiting(chat);
+  var text = waiting ? "waiting for your approval · turn " + info.turns : info.busy
     ? "working… turn " + info.turns
     : info.turns + (info.turns === 1 ? " turn" : " turns") + (chat.turnFailed ? " · the last turn failed" : "") + " · " +
       (info.runtime ? info.agent + " / " + (info.model_id || "harness default") + " · " : "") +
       info.permission_mode + " · " + info.workspace;
   // Only on change: rewriting text nodes every tick clears a selection inside them.
   if (state && state.textContent !== text) state.textContent = text;
+  if (state) state.classList.toggle("waiting", waiting);
   var stop = el("chat-stop");
   if (stop && stop.hidden !== !info.busy) stop.hidden = !info.busy;
   var trace = el("chat-trace");
   var href = "#/runs/" + info.session_id;
   if (trace && trace.getAttribute("href") !== href) trace.setAttribute("href", href);
+}
+
+/* The agent is parked on an approval: it is not working, it is waiting for the user. */
+function chatWaiting(chat) {
+  return !!(chat.info && chat.info.busy && chat.approvals.length);
+}
+
+/* A stopped turn records nothing in the log, so its last text read as a finished answer. The
+ * server keeps when each stop landed (`stopped`) and which calls were withdrawn with it; the
+ * line goes into the turn that was running then. */
+function noteStoppedTurns(chat) {
+  ((chat.info && chat.info.stopped) || []).forEach(function (stop) {
+    if (chat.stopsShown[stop.at]) return;
+    var turn = 0;
+    for (var n = 1; n <= chat.turnCount; n++) if (chat.turnStart[n] <= stop.at) turn = n;
+    if (!turn) return;
+    chat.stopsShown[stop.at] = 1;
+    var calls = stop.withdrawn || [];
+    appendChatRow(chat, "stopped", (stop.by_user ? "Stopped by you" : "Stopped") + " before the turn finished." +
+      (calls.length ? " Waiting for your approval and never run: " + calls.join(", ") + "." : ""));
+    chat.rows[chat.rows.length - 1].turn = turn;
+  });
 }
 
 function ingestChatEvent(chat, event) {
@@ -1149,10 +1319,16 @@ function ingestChatEvent(chat, event) {
   } else if (event.type === "tool_result") {
     appendChatRow(chat, "result", String(payload.content || ""), payload.is_error);
   } else if (event.type === "permission_ask" && payload.approved === false) {
-    appendChatRow(chat, "denied", (payload.name || "a tool") + " — " + denialText(chat, payload));
+    appendChatRow(chat, "denied", (payload.name || "a tool") + " — " + denialText(chat, payload, event.timestamp));
   } else if (event.type === "user_message" && payload.content) {
-    if (!payload.subagent) { chat.turnFailed = null; chat.turnCount += 1; }
-    appendChatRow(chat, payload.subagent ? "subagent" : "you", payload.content);
+    if (!payload.subagent) {
+      chat.turnFailed = null;
+      chat.turnCount += 1;
+      chat.turnStart[chat.turnCount] = event.timestamp;
+    }
+    var sent = payload.subagent ? null : splitAnnouncement(payload.content);
+    appendChatRow(chat, payload.subagent ? "subagent" : "you", sent ? sent.message : payload.content);
+    if (sent) chat.rows[chat.rows.length - 1].added = sent;
   } else if (event.type === "model_call_failed" && payload.accounting !== "auxiliary") {
     // The turn's own model call raised: without this row a failed turn showed nothing at all.
     // (An auxiliary call — a summary, a reminder — failing does not end the turn.)
@@ -1198,24 +1374,42 @@ function chatFailureText(value) {
  * words are not evidence. The broker's record of the settled ask is. */
 var USER_DENIED_PREFIX = "User denied: ";
 
-function denialText(chat, payload) {
+/* Who refused this call. The record is found by the call's own id; the command alone is used
+ * only when one side has no id, because the same command is often asked again. A record settled
+ * after this row, or withdrawn by a stop (which leaves no row), belongs to another ask. Records
+ * that disagree leave the reason unknown: a wrong one is worse than none. */
+function denialText(chat, payload, at) {
   var reason = String(payload.reason || "");
-  var action = reason.indexOf(USER_DENIED_PREFIX) === 0 ? reason.slice(USER_DENIED_PREFIX.length) : null;
-  var record = null;
-  for (var i = 0; i < chat.settled.length && !record; i++) {
-    var item = chat.settled[i];
-    if (chat.usedSettled[item.ask_id] || item.approved) continue;
-    if ((payload.id && item.tool_call_id && item.tool_call_id === payload.id) ||
-        (action !== null && item.action === action)) {
-      record = item;
-    }
+  if (reason.indexOf(USER_DENIED_PREFIX) !== 0) return reason || "denied";
+  var action = reason.slice(USER_DENIED_PREFIX.length);
+  var open = chat.settled.filter(function (item) {
+    return !item.approved && item.decided_by !== "cancelled" && !chat.usedSettled[item.ask_id] &&
+      !(at && item.settled_at && item.settled_at > at);
+  });
+  var found = open.filter(function (item) { return payload.id && item.tool_call_id === payload.id; });
+  if (!found.length) {
+    found = open.filter(function (item) { return !(payload.id && item.tool_call_id) && item.action === action; });
   }
-  if (record) {
-    chat.usedSettled[record.ask_id] = 1;
-    return record.summary;
+  if (found.length && found.every(function (item) { return item.summary === found[0].summary; })) {
+    chat.usedSettled[found[0].ask_id] = 1;
+    return found[0].summary;
   }
-  if (action !== null) return "denied (who decided is unknown: the dashboard has no record of this ask)";
-  return reason || "denied";
+  return "denied (who decided is unknown: the dashboard has no " + (found.length ? "single " : "") + "record of this ask)";
+}
+
+/* The server puts a note about newly added sources before the message (grounding.announce).
+ * The model received it; the user did not type it. {message, note, files}, or null. */
+var CHAT_ANNOUNCEMENT = new RegExp("^(I have added (?:this file|these files) to your workspace as source material\\. " +
+  "Read (?:it|them) before answering, and ground your answer in (?:its|their) contents rather than on prior knowledge:\\n" +
+  "(?:- [^\\n]+\\n)+)\\n");
+
+function splitAnnouncement(content) {
+  var match = String(content).match(CHAT_ANNOUNCEMENT);
+  if (!match) return null;
+  var files = match[1].split("\n").slice(1, -1).map(function (line) {
+    return line.slice(2).replace(/ \(\d[\d.]* [KM]?B\)(?: — .*)?$/, "");
+  });
+  return { message: String(content).slice(match[0].length), note: match[1].trim(), files: files };
 }
 
 function appendChatRow(chat, kind, text, isError, toolName) {
@@ -1227,16 +1421,157 @@ function appendChatRow(chat, kind, text, isError, toolName) {
 }
 
 function chatRowHtml(row) {
-  var text = fmt.truncate(row.text, 4000);
   return (
     '<div class="chat-row chat-' + row.kind + (row.family ? " f-" + row.family : "") +
     '" data-seq="' + row.seq + '">' +
-    '<span class="chat-who">' + esc(row.kind) + "</span>" +
-    "<pre" + (row.error ? ' class="out-err"' : "") + ">" +
-    // The agent's prose names files and symbols in backticks: escaped first, then each
-    // `span` reads as code (`codeText`). Tool output and arguments stay verbatim.
-    (row.kind === "agent" ? codeText(text) : esc(text)) + "</pre></div>"
+    '<span class="chat-who">' + esc(row.kind) + '</span><div class="chat-cell">' + chatCellHtml(row) + "</div></div>"
   );
+}
+
+/* A row's text, whole or cut behind "Show all". The agent's answer is drawn as Markdown
+ * (chatMarkdown); tool output, arguments and everything else stay verbatim. */
+function chatCellHtml(row) {
+  var limit = row.kind === "agent" ? CHAT_ANSWER_CHARS : CHAT_ROW_CHARS;
+  var long = row.text.length > limit;
+  var text = long && !row.expanded ? row.text.slice(0, limit).replace(/[\ud800-\udbff]$/, "") + "…" : row.text;
+  return (row.kind === "agent" ? '<div class="chat-md">' + chatMarkdown(text) + "</div>"
+    : "<pre" + (row.error ? ' class="out-err"' : "") + ">" + esc(text) + "</pre>") +
+    (long ? '<button type="button" class="btn btn-small" data-show-all aria-expanded="' + !!row.expanded + '">' +
+      (row.expanded ? "Show less" : "Show all " + row.text.length.toLocaleString("en-US") + " characters") + "</button>" : "") +
+    (row.added ? '<details class="chat-added"><summary>Added with this message: ' + esc(row.added.files.join(", ")) +
+      '</summary><div class="stat-sub">Garuda put this before your message, for the agent:</div><pre>' +
+      esc(row.added.note) + "</pre></details>" : "");
+}
+
+function toggleChatRow(chat, node) {
+  var row = chat.rows.filter(function (r) { return String(r.seq) === node.getAttribute("data-seq"); })[0];
+  if (!row) return;
+  row.expanded = !row.expanded;
+  var cell = node.querySelector(".chat-cell");
+  cell.innerHTML = chatCellHtml(row);
+  cell.querySelector("[data-show-all]").focus({ preventScroll: true });
+  if (!row.expanded) node.scrollIntoView({ block: "nearest" });
+}
+
+/* --- Markdown in a reply ----------------------------------------------------
+ * A reply is untrusted text. This draws the few forms models use (fenced code, lists, headings,
+ * rules, bold, inline code, http(s) links) and leaves everything else as typed. Every piece of
+ * the reply goes through esc() at the point it is emitted; the tags are only the literals
+ * below, so there is no raw HTML, no image and no other attribute to reach. */
+
+var MD_FENCE = /^([ \t]*)(`{3,}|~{3,})[ \t]*([^`]*)$/;
+var MD_ITEM = /^([ \t]*)(?:([-*+])|(\d{1,9})[.)])[ \t]+(\S.*)$/;
+var MD_HEADING = /^ {0,3}(#{1,6})[ \t]+(.+?)[ \t#]*$/;
+var MD_RULE = /^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/;
+var MD_MAX_DEPTH = 6;
+
+function chatMarkdown(text) {
+  return mdBlocks(String(text).split(/\r?\n/), 0);
+}
+
+function mdIndent(line) { return line.match(/^[ \t]*/)[0].length; }
+
+/* Index of the line after the fence opened at `start`; an unclosed one runs to the end. */
+function mdFenceEnd(lines, start, mark) {
+  for (var i = start + 1; i < lines.length; i++) {
+    var line = lines[i].trim();
+    if (line.length >= mark.length && line === mark[0].repeat(line.length)) return i + 1;
+  }
+  return lines.length + 1;
+}
+
+function mdBlocks(lines, depth) {
+  var out = "", i = 0;
+  while (i < lines.length) {
+    var line = lines[i], match;
+    if (!line.trim()) { i++; continue; }
+    if ((match = line.match(MD_FENCE))) {
+      var end = mdFenceEnd(lines, i, match[2]), lead = match[1].length, lang = match[3].trim();
+      out += '<pre class="chat-code"' + (lang ? ' data-lang="' + esc(lang) + '"' : "") + "><code>" +
+        esc(lines.slice(i + 1, end - 1).map(function (l) { return l.slice(Math.min(lead, mdIndent(l))); }).join("\n")) + "</code></pre>";
+      i = end;
+    } else if ((match = line.match(MD_HEADING))) {
+      // The page already has its h1 and h2.
+      var level = Math.min(match[1].length + 2, 6);
+      out += "<h" + level + ">" + mdInline(match[2]) + "</h" + level + ">";
+      i++;
+    } else if (MD_RULE.test(line)) {
+      out += "<hr>";
+      i++;
+    } else if (depth < MD_MAX_DEPTH && MD_ITEM.test(line)) {
+      var list = mdList(lines, i, depth);
+      out += list.html;
+      i = list.next;
+    } else {
+      var from = i++;
+      while (i < lines.length && lines[i].trim() && !mdStartsBlock(lines[i])) i++;
+      out += "<p>" + mdInline(lines.slice(from, i).join("\n")) + "</p>";
+    }
+  }
+  return out;
+}
+
+/* What ends a paragraph without a blank line. A number does only as "1.", so a sentence that
+ * wraps before "2024. " stays a sentence. */
+function mdStartsBlock(line) {
+  var item = line.match(MD_ITEM);
+  return MD_FENCE.test(line) || MD_HEADING.test(line) || MD_RULE.test(line) || !!(item && (item[2] || item[3] === "1"));
+}
+
+function mdList(lines, start, depth) {
+  var first = lines[start].match(MD_ITEM), base = first[1].length, ordered = !first[2];
+  var items = [], i = start;
+  while (i < lines.length) {
+    var match = lines[i].match(MD_ITEM);
+    if (!match || match[1].length > base + 1 || match[1].length < base || !match[2] !== ordered || MD_RULE.test(lines[i])) break;
+    var width = lines[i].length - match[4].length, body = [match[4]];
+    i++;
+    while (i < lines.length) {
+      var line = lines[i];
+      if (!line.trim()) {
+        // A blank line stays in the item only when what follows is indented under it.
+        var after = i;
+        while (after < lines.length && !lines[after].trim()) after++;
+        if (after === lines.length || mdIndent(lines[after]) <= base + 1) break;
+        body.push("");
+        i = after;
+        continue;
+      }
+      if (mdIndent(line) <= base + 1 && (mdStartsBlock(line) || MD_ITEM.test(line))) break;
+      var fence = line.match(MD_FENCE), end = fence ? mdFenceEnd(lines, i, fence[2]) : i + 1;
+      for (; i < end && i < lines.length; i++) body.push(lines[i].slice(Math.min(width, mdIndent(lines[i]))));
+    }
+    items.push("<li>" + mdBlocks(body, depth + 1) + "</li>");
+    var next = i;
+    while (next < lines.length && !lines[next].trim()) next++;
+    if (next < lines.length && MD_ITEM.test(lines[next])) i = next;
+  }
+  var tag = ordered ? "ol" : "ul";
+  return { html: "<" + tag + (ordered && first[3] !== "1" ? ' start="' + Number(first[3]) + '"' : "") + ">" + items.join("") +
+           "</" + tag + ">", next: i };
+}
+
+/* Inline code, bold and links; the lengths are bounded so hostile text cannot make it slow.
+ * A link shows where it goes, and one with a user name or a backslash in it (both hide the
+ * real host) stays text. */
+function mdInline(text, inLink) {
+  var token = /(`+)([^`](?:[\s\S]{0,1000}?[^`])??)\1(?!`)|`+|\*\*(?=\S)([\s\S]{0,1000}?\S)\*\*(?![\w*])|\[([^\[\]\n]{1,300})\]\((https?:\/\/([^\s\/?#()<>"'\\@]{1,255})(?:[\/?#][^\s()<>"'\\]{0,2000})?)\)/gi;
+  var out = "", at = 0, match;
+  while ((match = token.exec(text))) {
+    var html = null;
+    if (match[2] !== undefined) {
+      html = "<code>" + esc(match[2].replace(/^ (.*\S.*) $/, "$1")) + "</code>";
+    } else if (match[3] !== undefined) {
+      if (!/[\w*]/.test(text.charAt(match.index - 1))) html = "<strong>" + mdInline(match[3], inLink) + "</strong>";
+    } else if (match[5] !== undefined && !inLink) {
+      html = '<a href="' + esc(match[5]) + '" target="_blank" rel="noopener noreferrer">' + mdInline(match[4], true) + "</a>" +
+        (match[4] === match[5] ? "" : ' <span class="meta">(' + esc(match[6]) + ")</span>");
+    }
+    if (html === null) continue;
+    out += esc(text.slice(at, match.index)) + html;
+    at = token.lastIndex;
+  }
+  return out + esc(text.slice(at));
 }
 
 /* Rows are appended, never redrawn: a row's text does not change once it exists, and
@@ -1283,8 +1618,8 @@ function renderChatLog() {
       '<summary><span class="chat-who">↳ ' + esc(item.agent) + '</span> · depth ' +
       Number(item.depth) + ' · writing…</summary><pre>' + esc(item.text) + '</pre></details>';
   }).join("") + (preview
-    ? '<div class="chat-row chat-agent chat-preview"><span class="chat-who">writing…</span><pre>' +
-      codeText(preview.text) + '</pre></div>' : "");
+    ? '<div class="chat-row chat-agent chat-preview"><span class="chat-who">writing…</span><div class="chat-cell"><div class="chat-md">' +
+      chatMarkdown(preview.text) + '</div></div></div>' : "");
   if (liveHtml !== chat.liveHtml) {
     liveNode.innerHTML = liveHtml;
     chat.liveHtml = liveHtml;
@@ -1352,8 +1687,10 @@ function chatTurnRunning(chat, turn) {
 }
 
 /* The row a finished turn shows unfolded: its answer (the last AGENT row, when nothing but
- * notes came after it), else the error that ended it, else the last thing it did. */
+ * notes came after it) or the line saying it was stopped, else the error that ended it, else the last thing it did. */
 function chatTurnAnswer(rows) {
+  var stopped = rows.filter(function (row) { return row.kind === "stopped"; });
+  if (stopped.length) return stopped[stopped.length - 1];
   var relevant = rows.filter(function (row) { return row.kind !== "you" && row.kind !== "system"; });
   var last = relevant[relevant.length - 1];
   if (last && (last.kind === "agent" || last.kind === "error")) return last;
@@ -1368,7 +1705,7 @@ function chatPlural(count, one, many) {
   return count + " " + (count === 1 ? one : many);
 }
 
-function chatActivitySummary(rows, running) {
+function chatActivitySummary(rows, running, waiting) {
   var count = function (kind) { return rows.filter(function (row) { return row.kind === kind; }).length; };
   var parts = [];
   var thoughts = count("thinking");
@@ -1384,7 +1721,7 @@ function chatActivitySummary(rows, running) {
   if (count("subagent")) parts.push(chatPlural(count("subagent"), "subagent message", "subagent messages"));
   if (count("error")) parts.push(chatPlural(count("error"), "error", "errors"));
   if (count("system")) parts.push(chatPlural(count("system"), "note", "notes"));
-  if (running) parts.unshift("working…");
+  if (running) parts.unshift(waiting ? "waiting for your approval" : "working…");
   return parts.join(" · ");
 }
 
@@ -1422,10 +1759,19 @@ function updateChatTurns(chat, rowsNode) {
     });
     var hide = !folded.length && !running;
     if (activity.hidden !== hide) { activity.hidden = hide; changed = true; }
-    var text = chatActivitySummary(folded, running);
+    var waiting = running && chatWaiting(chat);
+    var text = chatActivitySummary(folded, running, waiting);
     var label = activity.querySelector(".chat-activity-text");
     if (label.textContent !== text) label.textContent = text;
     if (activity.classList.contains("working") !== running) activity.classList.toggle("working", running);
+    if (activity.classList.contains("waiting") !== waiting) activity.classList.toggle("waiting", waiting);
+    // Read out the reply of a turn this page watched end (not a transcript just opened).
+    if (running) chat.sawRunning = turn;
+    else if (chat.sawRunning === turn) {
+      chat.sawRunning = null;
+      var said = el("chat-said");
+      if (said && answer) said.textContent = "Turn finished. " + answer.kind + ": " + fmt.truncate(answer.text, 500);
+    }
   });
   return changed;
 }
@@ -1442,10 +1788,18 @@ function renderApprovals() {
   var node = el("approvals");
   if (!node || !chat) return;
   var byId = {};
+  var log = el("chat-log");
+  var atBottom = log && log.scrollHeight - log.scrollTop - log.clientHeight < 80;
+  var changed = false, refocus = false;
   chat.approvals.forEach(function (ask) { byId[ask.ask_id] = ask; });
   Array.prototype.slice.call(node.children).forEach(function (card) {
-    if (!byId[card.getAttribute("data-ask")]) node.removeChild(card);
+    if (byId[card.getAttribute("data-ask")]) return;
+    // Pressing a button in the card took focus there; without this it falls to <body>.
+    if (card.contains(document.activeElement) || (card._answered && document.activeElement === document.body)) refocus = true;
+    node.removeChild(card);
+    changed = true;
   });
+  if (refocus) focusComposer();
   chat.approvals.forEach(function (ask) {
     var card = null;
     for (var i = 0; i < node.children.length; i++) {
@@ -1455,11 +1809,21 @@ function renderApprovals() {
       node.insertAdjacentHTML("beforeend", approvalCardHtml(chat, ask));
       card = node.lastElementChild;
       wireApprovalCard(card, ask);
+      changed = true;
     }
     var wait = card.querySelector(".approval-wait");
     var text = " waiting " + Math.round((ask.waiting_ms || 0) / 1000) + "s";
     if (wait && wait.textContent !== text) wait.textContent = text;
   });
+  if (!changed) return;
+  // The card takes its room from the thread: keep the newest line in view.
+  if (atBottom) log.scrollTop = log.scrollHeight;
+  var alert = el("chat-alert");
+  if (alert) {
+    alert.textContent = chat.approvals.length ? "The agent is waiting for your approval: " + chat.approvals.map(function (ask) {
+      return fmt.truncate(ask.action || ask.tool_name || "a tool call", 200);
+    }).join("; ") + ". Allow and Deny are just before the message box." : "";
+  }
 }
 
 function approvalCardHtml(chat, ask) {
@@ -1477,9 +1841,10 @@ function approvalCardHtml(chat, ask) {
     '<div class="composer-row">' +
     '<button type="button" class="btn btn-primary" data-approve="' + esc(ask.ask_id) + '">Allow</button>' +
     '<button type="button" class="btn" data-deny="' + esc(ask.ask_id) + '">Deny</button>' +
-    '<span class="stat-sub approval-note">It waits up to ' + esc(timeout) + " for an answer while this tab is open, even in the " +
-    "background or on another dashboard page, and is denied after that. Closing the tab denies it after " + esc(grace) +
-    ", ending the chat denies it at once — the agent carries on as if refused, and the transcript says why.</span></div>" +
+    '<span class="stat-sub approval-note">It waits up to ' + esc(timeout) + " for an answer while this tab is open, then it is denied.</span></div>" +
+    '<details class="stat-sub"><summary>What if I leave this page?</summary>It keeps waiting while the tab is in the ' +
+    "background or on another dashboard page. Closing the tab denies it after " + esc(grace) +
+    ", ending the chat denies it at once — the agent carries on as if refused, and the transcript says why.</details>" +
     '<div class="stat-sub approval-status" role="status"></div></div>'
   );
 }
@@ -1498,6 +1863,7 @@ function answerApproval(card, ask, approved) {
   var chat = STATE.chat;
   if (!chat || chat.answering[ask.ask_id]) return;
   chat.answering[ask.ask_id] = true;
+  card._answered = true;
   var buttons = card.querySelectorAll("button");
   var setDisabled = function (value) {
     for (var i = 0; i < buttons.length; i++) buttons[i].disabled = value;

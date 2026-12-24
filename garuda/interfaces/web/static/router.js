@@ -47,10 +47,14 @@ function navigate() {
   stopHomeView();
   var hash = location.hash || "#/";
   setActiveNav(hash);
-  for (var i = 0; i < ROUTES.length; i++) {
+  // A path that does not decode (`#/runs/%zz`) names nothing: no route below may decode it.
+  var readable = true;
+  try { decodeURIComponent(hash.split("?")[0]); } catch (e) { readable = false; }
+  for (var i = 0; readable && i < ROUTES.length; i++) {
     var match = hash.match(ROUTES[i][0]);
     if (match) { ROUTES[i][1](match); return; }
   }
+  setPageTitle("No such view");
   render('<div class="empty" id="no-such-view"><p><strong>No such view.</strong></p>' +
          '<p class="stat-sub">Nothing lives at <code>' + esc(hash) + "</code>.</p>" +
          '<p class="empty-links"><a class="btn btn-primary" href="#/">Go to the overview</a> ' +
@@ -106,6 +110,8 @@ function setActiveNav(hash) {
   }
   var label = el("nav-current");
   if (label) label.textContent = current ? navLabel(current) : "Menu";
+  // The page's own heading replaces this once it renders (core.js render()).
+  setPageTitle(current ? navLabel(current) : "");
 }
 
 function navLabel(link) {
@@ -154,13 +160,20 @@ function adoptToken(token) {
  * boot is in flight a plain hash change is left to it: boot's own navigate() reads the
  * current hash, and mounting here too mounted the view twice (#840: the second mount's
  * "Loading…" wiped the first one's table). */
-function onHashChange() {
+function onHashChange(event) {
   var token = hashToken(location.hash);
   if (token !== null) { adoptToken(token); return; }
   if (REBOOT_ON_HASH) { REBOOT_ON_HASH = false; boot(); return; }
   if (navMenuOpen()) setNavMenu(false);
   if (BOOT.pending) return;
+  // Another page: focus its container, which outlives the page's own renders, so Tab goes on
+  // from the new content and not from <body>. A filter in the same page keeps what it has.
+  if (routePath(event.oldURL) !== routePath(event.newURL)) view().focus({ preventScroll: true });
   navigate();
+}
+
+function routePath(url) {
+  return (String(url).split("#")[1] || "/").split("?")[0];
 }
 
 /* A pasted dashboard link: {token, url} for this dashboard or another loopback one. */
@@ -343,8 +356,10 @@ function submittedViewInputs(root) {
 function toggleKeysHelp(show) {
   var help = el("keys-help");
   if (!help) return;
-  help.hidden = show === undefined ? !help.hidden : !show;
-  if (!help.hidden) listTabKeys();
+  var open = show === undefined ? !help.open : !!show;
+  if (open === help.open) return;
+  // Modal: the browser keeps focus inside it and gives it back on close.
+  if (open) { listTabKeys(); help.showModal(); } else help.close();
 }
 
 /* The tab keys, listed from the tabs this dashboard shows (Chat is hidden when it cannot
@@ -402,13 +417,19 @@ function onShortcut(event) {
   // 1-9 are the first nine numbered tabs and 0 the tenth, as on a keyboard's number row;
   // a tab with its own letter (Chat: c) answers to that.
   var pair = tabKeys().filter(function (p) { return p[0] === event.key; })[0];
-  if (pair) location.hash = pair[1].getAttribute("href");
+  if (pair) { toggleKeysHelp(false); location.hash = pair[1].getAttribute("href"); }
 }
 
 document.addEventListener("keydown", onShortcut);
 view().addEventListener("input", markViewInputDirty);
 view().addEventListener("change", markViewInputDirty);
 el("keys-toggle").addEventListener("click", function () { toggleKeysHelp(); });
+el("keys-close").addEventListener("click", function () { toggleKeysHelp(false); });
+// The href is for the reader; following it would replace the route in the hash.
+el("skip-link").addEventListener("click", function (event) {
+  event.preventDefault();
+  view().focus();
+});
 el("keys-help").addEventListener("click", function (event) {
   if (event.target === el("keys-help")) toggleKeysHelp(false);
 });

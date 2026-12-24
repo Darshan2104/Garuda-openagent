@@ -267,6 +267,16 @@ def missing_roles(flow: dict, resolved) -> list[str]:
     return [r for r in required_roles(flow) if r not in defined]
 
 
+def roles_fix(name: str) -> str:
+    """How to define the roles the flow ``name`` misses. `garuda init` alone proposes only
+    the four base roles, so a packaged flow's command names the flow; it writes a whole new
+    file, which a user with roles of their own must know before running it."""
+    if name not in FLOWS:
+        return "add them under `roles:` in your garuda.yaml"
+    return (f"`garuda init --flows {name}` proposes them, and on a yes replaces your garuda.yaml "
+            "(the old file is kept as a backup); or add them under `roles:` yourself")
+
+
 def recorded(name: str, flow: dict, source: str, flow_digest) -> dict:
     """The packaged definition a checked flow recorded when it started.
 

@@ -34,7 +34,10 @@ def main():
             page.goto(BASE + "#/starters/" + starter)
             field = "question" if starter == "ask-role" else "goal"
             page.locator(f'[data-field="{field}"]').fill("Finish one browser-owned role operation")
-            page.locator('[data-field="role"]').fill(role)
+            # A starter's own default role is the empty choice, labelled "<role> (default)".
+            roles = page.locator('[data-field="role"]')
+            default = roles.locator('option[value=""]').inner_text() == f"{role} (default)"
+            roles.select_option("" if default else role)
             if isolation:
                 page.locator('[data-option="isolation"]').select_option(isolation)
             if background:

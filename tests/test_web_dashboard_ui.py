@@ -24,7 +24,8 @@ function stub(id) {
   const node = {id, innerHTML: "", textContent: "", value: "", hidden: false, disabled: false,
     listeners: {}, addEventListener(ev, fn) { this.listeners[ev] = fn; },
     querySelectorAll() { return []; }, querySelector() { return null; }, reset() {},
-    setAttribute() {}, getAttribute() { return null; }, scrollIntoView() {}};
+    setAttribute() {}, getAttribute() { return null; }, scrollIntoView() {},
+    classList: {toggle() {}, remove() {}, contains() { return false; }}};
   node.parentElement = node;
   return node;
 }
@@ -300,7 +301,8 @@ routes["/api/setup"] = [200, {roles: [{role: "hk"}, {role: "hk-review"}]}];
 await context.startersView("run-with-role", "workspace=0");
 out.html = nodes.view.innerHTML;
 """)
-    roles = re.search(r'<datalist id="starter-roles">(.*?)</datalist>', out["html"]).group(1)
+    roles = re.search(r'<select data-field="role">(.*?)</select>', out["html"]).group(1)
+    assert '<option value="">coder (default, not configured)</option>' in roles
     assert '<option value="hk">' in roles and '<option value="hk-review">' in roles
 
 
@@ -322,9 +324,9 @@ routes["/api/scenarios?"] = [200, {workspace: "/w", starters: [{id: "run-with-ro
 await context.startersView("run-with-role", "workspace=0");
 out.manifest = nodes.view.innerHTML;
 """)
-    field = r'data-field="role" list="starter-roles" placeholder="([^"]*)"'
-    assert re.search(field, out["configured"]).group(1) == "hk"
-    assert re.search(field, out["manifest"]).group(1) == "coder"
+    field = r'<select data-field="role"><option value="">([^<]*)</option>'
+    assert re.search(field, out["configured"]).group(1) == "hk (default)"
+    assert re.search(field, out["manifest"]).group(1) == "coder (default)"
 
 
 def test_overview_running_steps_say_waiting_while_an_approval_waits():
@@ -378,3 +380,169 @@ out.lines = [
     assert "hunter2" not in url and "AKIA1234567890" not in url and "tok_99" not in url
     assert multi == "first line"
     assert len(long) == 120 and long.endswith("…")
+
+
+def test_a_fix_copies_its_command_and_prose_alone_has_no_copy_button():
+    out = run_node(r"""
+for (const [name, fix] of Object.entries({
+  init: "Create one with `garuda init`.", ok: "Nothing to do.", setting: "Set `version: 1` in garuda.yaml.",
+  prose: "Wait for the reset time.", two: "Merge it (`garuda sessions merge a`), or `ps -p 3`.",
+  hostile: "Run `<img src=x> y`."})) out[name] = context.fixHtml(fix);
+""")
+    copied = {name: re.findall(r'data-copy="([^"]*)"', html) for name, html in out.items()}
+    assert copied == {"init": ["garuda init"], "ok": [], "setting": [], "prose": [],
+                      "two": ["garuda sessions merge a", "ps -p 3"], "hostile": []}
+    assert out["ok"] == "" and "`" not in out["init"] and "<img" not in out["hostile"]
+
+
+def test_a_crashed_session_never_reads_as_running():
+    out = run_node(r"""
+const row = (work, crashed) => ({session_id: "s", name: "n", label: crashed ? "crashed" : work, crashed,
+  state: {work, process: "exited", outcome: null}, usage: "unknown", cost: "unknown",
+  created_at: "2026-01-01T00:00:00Z"});
+const page = r => context.sessionHeadHtml({row: r, stop: {phase: "idle"}}) + context.sessionOverviewHtml(r) +
+  context.sessionResultHtml(r);
+out.crashed = page(row("working", true)); out.working = page(row("working", false)); out.queued = page(row("queued", false));
+""")
+    assert "worker process is gone" in out["crashed"]
+    for claim in ("Still running", "· running", ">live<"):
+        assert claim not in out["crashed"] and claim in out["working"]
+    assert "Waiting in the queue" in out["queued"] and "running" not in out["queued"].replace('pill running', "")
+
+
+def test_metered_usage_is_shown_and_an_incomplete_sum_is_a_lower_bound():
+    out = run_node(r"""
+const m = (t, tu, c, cu) => context.meteredText({usage: "unknown", cost: "unknown",
+  metered: {total_tokens: t, tokens_unknown_calls: tu, cost_usd: c, cost_unknown_calls: cu}});
+out.none = context.meteredText({usage: "unknown", cost: "unknown"});
+out.full = m(2100, 0, 0.5, 0); out.part = m(2100, 1, 0.5, 1); out.blank = m(0, 0, 0, 2);
+""")
+    assert out["none"] == out["blank"] == {"usage": "unknown", "cost": "unknown"}
+    assert out["full"] == {"usage": "2.1k tokens", "cost": "$0.5000"}
+    assert out["part"] == {"usage": "≥ 2.1k tokens", "cost": "≥ $0.5000"}
+
+
+def test_get_started_ticks_what_is_done_and_goes_after_the_first_run():
+    out = run_node(r"""
+const card = (id, login, available) => ({id, available: available !== false, login: {state: login}});
+const show = (sessions, roles, harnesses, ready) => {
+  context.STATE.config = {native_models: {default: {credential: {ready, state: ready ? "ready" : "missing_key"}}, aliases: []}};
+  return context.homeStartHtml({overview: {sessions_total: sessions}, providers: {harnesses},
+    setup: {roles: roles.map(h => ({role: "r", harness: h})), diagnostics: []}});
+};
+out.fresh = show(0, [], [card("claude", "not_checked"), card("codex", "not_checked", false)], false);
+out.none = show(0, [], [card("claude", "not_checked", false)], false);
+out.ready = show(0, ["claude"], [card("claude", "authenticated")], false);
+out.other = show(0, ["codex"], [card("claude", "authenticated"), card("codex", "logged_out")], false);
+out.key = show(0, [], [], true);
+out.later = show(3, [], [], false);
+out.model = context.homeNativeModel();
+""")
+
+    def done(html):
+        return dict(re.findall(r'data-step="(\w+)" data-done="(\w+)"', html))
+
+    assert done(out["fresh"]) == {"login": "false", "init": "false", "run": "false"}
+    copied = re.findall(r'data-copy="([^"]*)"', out["fresh"])
+    assert copied[:3] == ["claude auth login", "garuda doctor --runtime claude", "garuda init"]
+    assert copied[3].startswith("garuda run -t ")
+    assert "Install Claude Code or Codex first" in out["none"] and "auth login" not in out["none"]
+    assert done(out["ready"]) == {"login": "true", "init": "true", "run": "false"}
+    # Logged in to a harness no role uses is not a login a run can use.
+    assert done(out["other"])["login"] == "false" and "codex login" in out["other"]
+    assert done(out["key"]) == {"login": "true", "init": "false", "run": "false"}
+    assert out["later"] == "" and out["model"] == "missing"
+
+
+def test_many_rows_of_one_kind_fold_after_the_newest_few():
+    out = run_node(r"""
+const rows = (n, hours) => Array.from({length: n}, (_, i) => ({row: {updated_at: new Date(Date.now() - hours * 3600e3).toISOString()},
+  item: {key: "k" + hours + i, html: "<li>" + i + "</li>"}}));
+const fold = list => { const items = []; context.homeFoldOld(items, list, "crashed");
+  const last = items[items.length - 1].html.match(/<summary>(.*?)<\/summary>/);
+  return [items.length, last && last[1]]; };
+out.few = fold(rows(4, 1)); out.many = fold(rows(15, 1)); out.old = fold(rows(2, 48)); out.both = fold(rows(5, 1).concat(rows(2, 48)));
+""")
+    assert out == {"few": [4, None], "many": [4, "12 more crashed sessions"],
+                   "old": [1, "2 crashed sessions older than a day"],
+                   "both": [4, "4 more crashed sessions, 2 older than a day"]}
+
+
+def test_a_denial_gets_the_reason_of_its_own_ask_or_none():
+    """The same command is often asked twice; the reason must be that ask's, never a neighbour's."""
+    out = run_node(r"""
+const act = "bash({'command': 'rm'})", row = (id, reason) => ({id, name: "bash", reason: reason || "User denied: " + act});
+const rec = (ask_id, tool_call_id, decided_by, summary, settled_at) =>
+  ({ask_id, tool_call_id, action: act, approved: false, decided_by, summary, settled_at});
+const label = (settled, ...rows) => { const chat = context.newChatState("c"); chat.settled = settled;
+  return rows.map(([payload, at]) => context.denialText(chat, payload, at)); };
+const stop = rec("a", "c1", "cancelled", "withdrawn", "1"), late = rec("b", "c2", "timeout", "nobody answered", "2"),
+      you = rec("d", "c3", "you", "denied by you", "3");
+out.byId = label([stop, late, you], [row("c3"), "4"], [row("c2"), "4"]);
+out.stoppedOnly = label([stop], [row("c9"), "4"]);
+out.otherId = label([late], [row("c9"), "4"]);
+out.noId = label([rec("e", null, "you", "denied by you", "1")], [row("c9"), "4"]);
+out.ambiguous = label([rec("e", null, "you", "denied by you", "1"), rec("f", null, "timeout", "nobody answered", "1")], [row("c9"), "4"]);
+out.reusedId = label([rec("g", "call_0", "timeout", "nobody answered", "1"), rec("h", "call_0", "you", "denied by you", "3")],
+                     [row("call_0"), "2"], [row("call_0"), "4"]);
+out.policy = label([late], [row("c2", "Permission denied for bash"), "4"]);
+""")
+    assert out["byId"] == ["denied by you", "nobody answered"]
+    for key in ("stoppedOnly", "otherId", "ambiguous"):
+        assert "unknown" in out[key][0], (key, out[key])
+    assert out["noId"] == ["denied by you"]
+    assert out["reusedId"] == ["nobody answered", "denied by you"]
+    assert out["policy"] == ["Permission denied for bash"]
+
+
+def test_the_source_note_is_told_apart_from_the_users_message():
+    from types import SimpleNamespace as Source
+
+    from garuda.interfaces.web import grounding
+
+    files = [Source(path="grounding/a (1).txt", bytes=5, origin=None, reader=None),
+             Source(path="grounding/p.md", bytes=4096, origin="https://x.test/a", reader="read_file")]
+    for sources in (files[:1], files):
+        prompt = grounding.announce(sources) + "- my list\n\nI have added this file"
+        out = run_node(f"out.split = context.splitAnnouncement({json.dumps(prompt)}); "
+                       "out.plain = context.splitAnnouncement('I have added this file to your workspace.');")
+        assert out["split"]["message"] == "- my list\n\nI have added this file"
+        assert out["split"]["files"] == [source.path for source in sources]
+        assert out["split"]["note"] == grounding.announce(sources).strip()
+        assert out["plain"] is None
+
+
+def test_reply_markdown_keeps_code_and_numbering():
+    out = run_node(r"""
+const md = context.chatMarkdown;
+out.plain = md("a * b ** c, __init__ and 2**3**4\n  indented");
+out.unclosed = md("```\na\n");
+out.nested = md("3. x\n   ```sh\n   rm\n   ```\n4. y\n  - z\n\nafter");
+out.year = md("shipped in\n2024. Then");
+out.ticks = md("``a`b`` and ` alone");
+const start = Date.now();
+for (const evil of ["`a``", "**a", "[a](https://", "- ", "``` ", "* * "]) md(evil.repeat(20000));
+out.ms = Date.now() - start;
+out.limit = vm.runInContext("CHAT_MESSAGE_CHARS", context);
+""")
+    from garuda.interfaces.web.live import MAX_TASK_CHARS
+
+    assert out["plain"] == "<p>a * b ** c, __init__ and 2**3**4\n  indented</p>"
+    assert out["unclosed"] == '<pre class="chat-code"><code>a\n</code></pre>'
+    assert out["nested"] == ('<ol start="3"><li><p>x</p><pre class="chat-code" data-lang="sh"><code>rm</code></pre></li>'
+                             "<li><p>y</p><ul><li><p>z</p></li></ul></li></ol><p>after</p>")
+    assert out["year"] == "<p>shipped in\n2024. Then</p>"
+    assert out["ticks"] == "<p><code>a`b</code> and ` alone</p>"
+    assert out["ms"] < 5000
+    assert out["limit"] == MAX_TASK_CHARS
+
+
+def test_an_approval_row_never_prints_a_ceiling_digest():
+    out = run_node(r"""
+const row = {session_id: "s", approval_id: "a", digest: "d", action: "rm", family: "shell", ceiling: "ab".repeat(32), task: "first"};
+out.bare = context.approvalRowHtml(row);
+out.chat = context.approvalRowHtml(Object.assign({chat: {chat_id: "c1", permission_mode: "smart", message: "now <b>"}}, row));
+""")
+    assert "abab" not in out["bare"] and "ceiling" not in out["bare"] and "first" in out["bare"]
+    assert "permission smart" in out["chat"] and "message: now &lt;b&gt;" in out["chat"]
+    assert 'data-open-chat="c1"' in out["chat"] and "first" not in out["chat"]

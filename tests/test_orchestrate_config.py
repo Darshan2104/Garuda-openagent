@@ -355,8 +355,8 @@ def test_the_dashboard_view_shows_an_orchestrate_step_and_its_roles(on):
     step = view["steps"][0]
     assert step["kind"] == "orchestrate"
     assert [m["role"] for m in step["members"]] == ["boss", "tester", "coder"]
-    assert step["orchestrate"]["agents"] == {"scout": {"role": "tester", "web": True},
-                                             "coder": {"role": "coder", "web": False}}
+    assert step["orchestrate"]["agents"] == {"scout": {"role": "tester", "web": True, "prompt": "p"},
+                                             "coder": {"role": "coder", "web": False, "prompt": "c"}}
     assert step["long_run"] is None and view["missing_roles"] == []
     # 2 x (3 + 1) lead turns with their retries + 3 x 3 tasks.
     assert scompile._limits(flow)["max_role_invocations"] == 17

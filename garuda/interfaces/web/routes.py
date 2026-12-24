@@ -499,6 +499,8 @@ def _inbox(request: Request, ctx: DashboardContext, _match) -> Response:
     # files); `live` adds what this dashboard's own broker holds for the flows it started,
     # each naming (`covers`) the step session's file request that is the same ask.
     live = mark_covered(ctx, live_approvals(ctx), rows)
+    if ctx.live is not None:
+        ctx.live.name_chats(rows)
     return ok({"approvals": rows if limit is None else rows[:limit], "total": len(rows),
                "live": live, "unreadable_sessions": unreadable_report(unreadable)})
 
@@ -759,8 +761,18 @@ def _runs(request: Request, ctx: DashboardContext, _match) -> Response:
             agent=request.first("agent"),
             model=request.first("model"),
             query=request.first("q"),
+            asked=_asked_sessions(ctx),
         )
     )
+
+
+def _asked_sessions(ctx: DashboardContext) -> frozenset[str]:
+    """Sessions an approval request held only by this dashboard waits on, as the Sessions
+    rows count them (``count_on_rows``)."""
+    from garuda.interfaces.web.operation_approvals import live_approvals, mark_covered
+
+    return frozenset(ask["session_id"] for ask in mark_covered(ctx, live_approvals(ctx))
+                     if not ask.get("covers") and isinstance(ask.get("session_id"), str))
 
 
 @route("GET", r"/api/runs/(?P<sid>[^/]+)")
@@ -768,7 +780,8 @@ def _run_detail(request: Request, ctx: DashboardContext, match) -> Response:
     session_id = _session_ref(match["sid"])
 
     def build() -> Response:
-        payload = reads.read_run(ctx.store, session_id, readers=ctx.readers)
+        payload = reads.read_run(ctx.store, session_id, readers=ctx.readers,
+                                 asked=_asked_sessions(ctx))
         return not_found(f"No session {session_id!r}.") if payload is None else ok(payload)
 
     return projected(session_id, build)
@@ -1216,6 +1229,11 @@ def _runtimes(request: Request, ctx: DashboardContext, _match) -> Response:
                                  registry))
 
 
+def _no_record(ctx: DashboardContext, session_id: str) -> bool:
+    """No such session: a typo, said so instead of the missing file's error and path."""
+    return not (ctx.store.session_dir(session_id) / "meta.json").exists()
+
+
 def _usage_range(request: Request):
     name = request.first("range", "7d")
     if name not in ("24h", "7d", "30d"):
@@ -1244,7 +1262,27 @@ def _usage(request: Request, ctx: DashboardContext, _match) -> Response:
         return invalid("Project identity recovery cannot be verified; usage grouping is unavailable.")
     records = list(Ledger().records(since=now - 31 * 86400))
     payload = usage_stats.stats(records, name, now, project_aliases=aliases)
+    _name_projects(payload["by_project"], ctx.store, aliases)
     return ok(annotate_usage_unknowns(payload, records, name, now, project_aliases=aliases))
+
+
+def _name_projects(rows: list[dict], store, aliases: dict[str, str]) -> None:
+    """Add each project's folder name (``project``), from the sessions recorded in it.
+
+    The name only, never the path; two projects of one name keep a piece of their id, and a
+    project no readable session names keeps its opaque id alone (``None``)."""
+    from collections import Counter
+
+    wanted = {row["project_id"] for row in rows}
+    names: dict[str, str] = {}
+    for meta in store.list_sessions(limit=None, unreadable=[]) if wanted - {"unknown"} else []:
+        project, path = meta.get("project_id"), meta.get("project_path")
+        if isinstance(project, str) and isinstance(path, str) and Path(path).name:
+            names.setdefault(aliases.get(project, project), Path(path).name)
+    shared = Counter(names[p] for p in wanted if p in names)
+    for row in rows:
+        name = names.get(row["project_id"])
+        row["project"] = f"{name} ({row['project_id'][:9]})" if shared[name] > 1 else name
 
 
 _TOKEN_KEYS = ("input_tokens", "output_tokens", "total_tokens")
@@ -1497,6 +1535,8 @@ def _handoff_preview(request: Request, ctx: DashboardContext, match) -> Response
     target = request.first("to")
     if not target:
         return invalid("`to` query parameter is required.")
+    if _no_record(ctx, session_id):
+        return not_found(f"No session {session_id!r}.")
     try:
         return ok(
             handoff_preview(
@@ -1506,7 +1546,9 @@ def _handoff_preview(request: Request, ctx: DashboardContext, match) -> Response
                 registry=registry_from_context(ctx.extra, str(ctx.workspace)),
             )
         )
-    except (OSError, ValueError, RegistryError) as exc:
+    except RegistryError as exc:
+        return not_found(f"Cannot hand off to {target!r}: {exc}")
+    except (OSError, ValueError) as exc:
         return not_found(f"No readable session {session_id!r}: {exc}")
 
 
@@ -1522,6 +1564,8 @@ def _handoff_prepare(request: Request, ctx: DashboardContext, match) -> Response
     target = body.get("target") if isinstance(body, dict) else None
     if not target or not isinstance(target, str):
         return invalid("JSON body `target` is required.")
+    if _no_record(ctx, session_id):
+        return not_found(f"No session {session_id!r}.")
     try:
         return ok(
             handoff_prepare(
@@ -1541,6 +1585,8 @@ def _run_diff(request: Request, ctx: DashboardContext, match) -> Response:
     from garuda.workspace.diff import DiffError
 
     session_id = _session_ref(match["sid"])
+    if _no_record(ctx, session_id):
+        return not_found(f"No session {session_id!r}.")
     try:
         return ok(diff_timeline(ctx.store, session_id))
     except (DiffError, OSError, ValueError) as exc:

@@ -485,7 +485,7 @@ runtime or host vendor credentials are substituted.
 
 | You see | What it means | What to do |
 |---|---|---|
-| `starter.missing_roles` | The starter's flow names roles you have not defined (the message lists them) | Run `garuda init` |
+| `starter.missing_roles` | The starter's flow names roles you have not defined (the message lists them) | Run `garuda init --flows FLOW` with the flow's name. It replaces your user `garuda.yaml` and keeps a backup, so copy your own roles back, or add the missing roles by hand |
 | `needs-setup` in `garuda starter list` | Something the starter needs is missing, such as a role, a harness CLI, a confinement image or an independent reviewer | Run the starter with `--preview` to see what it needs |
 | `workspace.readonly_unenforced` | A no-edits ACP step has no Docker confinement image | Configure an image; see [role confinement](teams.md#keep-a-role-from-changing-anything) |
 | `build-review` stays `needs-setup` on one harness | Coder and reviewer have the same harness and model | Use one of the three remedies under [Build and review](#build-and-review) |

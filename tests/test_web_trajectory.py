@@ -309,10 +309,22 @@ def test_an_old_log_without_a_config_reports_no_threshold(ctx, store):
     assert payload["trajectory"]["gate_stack"] is None
 
 
-# --- liveness is the log's mtime, not meta.json's status ---------------------
+# --- what a run is doing now: its recorded owner first, then its log -----------
 
 
-def _running_session(store, session_id, *, age_seconds):
+def _set_owner(store, session_id, owner):
+    """`dead` (proved gone), `unknown` (a record from before owners were kept) or `live`:
+    `begin` records this test process, which is alive."""
+    if owner == "live":
+        return
+    state = {**store.load_meta(session_id)["state"]}
+    state.pop("owner", None)
+    if owner == "dead":
+        state["owner"] = {"pid": 2 ** 22 + 1, "identity": "ps:never python", "pgid": 1, "epoch": "x"}
+    store.update_meta(session_id, {"state": state})
+
+
+def _running_session(store, session_id, *, age_seconds, owner="unknown"):
     """A session whose meta says `running` and whose log was last written `age_seconds` ago."""
     import os
     import time as _time
@@ -326,7 +338,97 @@ def _running_session(store, session_id, *, age_seconds):
     ])
     when = _time.time() - age_seconds
     os.utime(path, (when, when))
+    _set_owner(store, session_id, owner)
     return path
+
+
+def _states(ctx, query=""):
+    return {r["session_id"]: r["run_state"] for r in body(call(ctx, "/api/runs", query=query))["runs"]}
+
+
+def test_one_state_for_the_pill_the_filter_and_the_trace(ctx, store):
+    """RUNS-2, 3, 4: a killed run read `running` on its trace, `abandoned` on Runs and
+    `crashed` on Sessions, a run waiting for an answer read as killed, and the `running`
+    filter returned dead runs."""
+    import time as _time
+
+    hour = 60 * 60
+    _running_session(store, "killed", age_seconds=1, owner="dead")
+    _running_session(store, "busy", age_seconds=2 * hour, owner="live")  # one long command
+    _running_session(store, "quiet", age_seconds=10 * 60)
+    _running_session(store, "gone", age_seconds=2 * hour)
+    for sid, work in (("queued", "queued"), ("asking", "waiting")):
+        _running_session(store, sid, age_seconds=2 * hour)
+        store.update_meta(sid, {"state": {**store.load_meta(sid)["state"], "work": work}})
+    _running_session(store, "asks", age_seconds=2 * hour, owner="live")
+    from types import SimpleNamespace
+
+    from garuda.acp.approval_channel import FileApprovalChannel
+
+    FileApprovalChannel(store.session_dir("asks") / "approvals", "asks").publish(
+        SimpleNamespace(approval_id="apr-1", action="rm -rf build", family="exec",
+                        runtime_id="native"), ceiling="smart", expires_at=_time.time() + 600)
+    _run(store, "ended", _turn(1))
+
+    want = {"killed": "crashed", "busy": "running", "quiet": "unknown", "gone": "abandoned",
+            "queued": "queued", "asking": "waiting", "asks": "waiting", "ended": "completed"}
+    assert _states(ctx) == want
+    for sid, word in want.items():
+        assert body(call(ctx, f"/api/runs/{sid}"))["run"]["run_state"] == word
+        assert body(call(ctx, f"/api/runs/{sid}/tail"))["run_state"] == word
+        assert sid in _states(ctx, f"status={word}")
+    assert set(_states(ctx, "status=running")) == {"busy"}
+    assert set(_states(ctx, "status=waiting")) == {"asking", "asks"}
+    assert set(_states(ctx, "status=no_outcome")) == {"killed", "quiet", "gone"}
+    stale = {r["session_id"] for r in body(call(ctx, "/api/runs"))["runs"] if r["stale"]}
+    assert stale == {"killed", "quiet", "gone"}
+
+
+def test_a_flow_is_judged_by_its_own_record_not_by_a_log_it_never_has(ctx, store):
+    """ORCHESTRATE-OVERVIEW-2: a flow has no event log, so it read `abandoned` seconds after
+    it started while Overview and Sessions said `working`."""
+    for sid, owner in (("flow-live", "live"), ("flow-old", "unknown"), ("flow-dead", "dead")):
+        store.begin(session_id=sid, task="t", model="flow", agent="flow:pair", workspace="/tmp")
+        store.update_meta(sid, {"kind": "flow", "flow": {"name": "pair", "steps": ["code"]}})
+        _set_owner(store, sid, owner)
+    assert _states(ctx) == {"flow-live": "running", "flow-old": "running", "flow-dead": "crashed"}
+    labels = {r["session_id"]: r["label"] for r in body(call(ctx, "/api/sessions"))["sessions"]}
+    assert labels == {"flow-live": "working", "flow-old": "working", "flow-dead": "crashed"}
+
+
+def test_the_runs_search_finds_what_the_row_shows(ctx, store):
+    """RUNS-5: the name printed in every row, and the model, found nothing."""
+    store.begin(session_id="s-1", task="fix the parser", model="acme/tiny", agent="build",
+                workspace="/tmp", name="build-round-1")
+    for words in ("build-round-1", "acme/tiny", "PARSER", " s-1 "):
+        from urllib.parse import quote
+
+        assert set(_states(ctx, "q=" + quote(words))) == {"s-1"}, words
+    assert _states(ctx, "q=nothing-like-it") == {}
+
+
+def test_a_failed_run_carries_why_it_failed(ctx, store):
+    """RUNS-1: the trace had the cause and never said it. The same projection as the session
+    page's, only for a run that ended badly."""
+    _events(store, _begin_failed(store, "f-1"), [
+        {"type": "session_start", "timestamp": "2026-08-06T10:00:00+00:00", "payload": {"task": "t"}},
+        {"type": "session_end", "timestamp": "2026-08-06T10:00:09+00:00",
+         "payload": {"success": False, "reason": "max_turns"}}])
+    _run(store, "ok-1", _turn(1))
+    evidence = body(call(ctx, "/api/runs/f-1"))["failure_evidence"]
+    assert evidence["original_cause"]["value"]["code"] == "max_turns"
+    session = body(call(ctx, "/api/sessions/f-1"))["failure_evidence"]
+    assert evidence["original_cause"] == session["original_cause"]
+    assert body(call(ctx, "/api/runs/ok-1"))["failure_evidence"] is None
+
+
+def _begin_failed(store, session_id):
+    from garuda.runtime import session_state
+
+    store.begin(session_id=session_id, task="t", model="m", agent="build", workspace="/tmp")
+    store.update_meta(session_id, {"status": "failed", "final_message": "gave up",
+                                   "state": session_state.finished(success=False)})
+    return session_id
 
 
 def test_a_freshly_written_running_session_is_live(ctx, store):
@@ -354,6 +456,7 @@ def test_a_killed_run_claims_running_forever_and_is_not_live(ctx, store):
 def test_a_running_session_with_no_log_at_all_is_not_live(ctx, store):
     """There is no evidence it is doing anything, so it must not be polled."""
     store.begin(session_id="nolog1", task="t", model="m", agent="build", workspace="/tmp")
+    _set_owner(store, "nolog1", "unknown")
     row = body(call(ctx, "/api/runs"))["runs"][0]
     assert row["live"] is False
     assert row["stale"] is True

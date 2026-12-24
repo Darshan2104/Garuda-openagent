@@ -139,11 +139,11 @@ def test_the_boundary_is_inclusive_at_the_start_and_exclusive_at_the_end(tmp_pat
 GOLDEN_CSV_24H = (
     "time,kind,session_id,project_id,role,origin,call_purpose,harness,model,calls,input_tokens,"
     "output_tokens,total_tokens,cache_tokens,cost_usd,duration_ms\n"
-    "1789981200.0,native_model_call,s1,p1,coder,,collector,native,B,,50,10,60,,,500\n"
-    "1789984800.0,native_model_call,s1,p1,coder,,controller,native,A,,200,30,230,,0.2,3000\n"
-    "1789988400.0,native_model_call,s1,p1,coder,,controller,native,A,,100,20,120,,0.1,1000\n"
-    "1789990200.0,acp_usage_delta,s4,p2,reviewer,,,claude,,,400,40,,,,\n"
-    "1789991000.0,acp_usage_snapshot,s4,,,,,claude,,,9000,,,,,\n"
+    "2026-09-21 09:00:00,native_model_call,s1,p1,coder,,collector,native,B,,50,10,60,,,500\n"
+    "2026-09-21 10:00:00,native_model_call,s1,p1,coder,,controller,native,A,,200,30,230,,0.2,3000\n"
+    "2026-09-21 11:00:00,native_model_call,s1,p1,coder,,controller,native,A,,100,20,120,,0.1,1000\n"
+    "2026-09-21 11:30:00,acp_usage_delta,s4,p2,reviewer,,,claude,,,400,40,,,,\n"
+    "2026-09-21 11:43:20,acp_usage_snapshot,s4,,,,,claude,,,9000,,,,,\n"
 )
 
 
@@ -184,6 +184,21 @@ def test_routes_serve_stats_and_downloads(tmp_path, monkeypatch):
     ctx = DashboardContext(port=PORT, token=TOKEN, store=SessionStore(tmp_path / "s"))
     assert body(call(ctx, "/api/usage", query="range=24h"))["measures"]["native_calls"] == 1
     assert call(ctx, "/api/usage", query="range=1y").status == 400
+
+    def projects():
+        rows = body(call(ctx, "/api/usage", query="range=24h"))["by_project"]
+        return {row["project_id"]: row["project"] for row in rows}
+
+    # A project is named by its folder once a session says which; two of one name stay apart,
+    # and no answer holds a path.
+    assert projects() == {"p": None}
+    for name, project in (("one", "p"), ("two", "p1_abcdefgh")):
+        ctx.store.begin(name, task="t", model="m", agent="a", workspace=str(tmp_path))
+        ctx.store.update_meta(name, {"project_id": project, "project_path": f"/work/{name}/app"})
+    assert projects() == {"p": "app"}
+    ledger.append({**record, "key": "other", "project_id": "p1_abcdefgh"})
+    assert projects() == {"p": "app (p)", "p1_abcdefgh": "app (p1_abcdef)"}
+    assert "/work/" not in call(ctx, "/api/usage", query="range=24h").body.decode()
     csv_response = call(ctx, "/api/usage/export", query="range=24h&format=csv")
     assert csv_response.status == 200 and csv_response.content_type.startswith("text/csv")
     assert "attachment" in csv_response.headers["Content-Disposition"]

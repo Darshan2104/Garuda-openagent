@@ -14,11 +14,16 @@ function canWrite() {
 
 function runtimesView() {
   render('<div class="loading">Loading runtimes…</div>');
+  return loadRuntimes();
+}
+
+/* Read the board and draw it. What was typed on a board already on screen is kept. */
+function loadRuntimes() {
   // Recent sessions only feed the session-id suggestions; failing to list them must not
   // keep the board from rendering.
   var sessions = api("/api/sessions?limit=50").then(function (p) { return (p && p.sessions) || []; },
                                                    function () { return []; });
-  Promise.all([api("/api/runtimes"), sessions])
+  return Promise.all([api("/api/runtimes"), sessions])
     .then(function (both) {
       STATE.runtimes = both[0];
       STATE.rtSessions = both[1];
@@ -98,6 +103,9 @@ function renderRuntimes(runtimes, detail, detailId) {
       selectRuntime(ev.currentTarget.getAttribute("data-rt"));
     });
   }
+  document.querySelectorAll("#rt-table button[data-rt-install]").forEach(function (button) {
+    button.addEventListener("click", function () { selectRuntime(button.getAttribute("data-rt-install")); });
+  });
   wireRtOps();
   wireRtLogin();
   var refresh = el("rt-login-refresh");
@@ -105,7 +113,7 @@ function renderRuntimes(runtimes, detail, detailId) {
     refresh.disabled = true;
     el("rt-login-note").textContent = "refreshing…";
     api("/api/providers/refresh", { method: "POST", body: {} })
-      .then(function () { return runtimesView(); })
+      .then(function () { return loadRuntimes(); })
       .catch(function (err) { if (isSuperseded(err)) return; el("rt-login-note").textContent = err.message; refresh.disabled = false; });
   });
 }
@@ -141,6 +149,7 @@ function selectRuntime(runtimeId) {
     .then(function (detail) {
       STATE.rtDetail = detail;
       renderRuntimes(STATE.runtimes || [], detail, runtimeId);
+      rtReveal("rt-detail");
     })
     .catch(function (err) {
       if (isSuperseded(err)) return;
@@ -151,6 +160,12 @@ function selectRuntime(runtimeId) {
           esc(runtimeId) + '</div><div class="notice-body">' + esc(err.message) + "</div></div>";
       }
     });
+}
+
+/* The details and the login panel open below the table, off screen on a phone. */
+function rtReveal(id) {
+  var node = el(id);
+  if (node && node.scrollIntoView) node.scrollIntoView({ block: "nearest" });
 }
 
 function renderRtOps() {
@@ -306,10 +321,17 @@ function rtLoginBusy() {
 }
 
 function rtLoginCell(rt) {
+  // The missing executable is the login command's own ("not found on PATH"): there is nothing
+  // to log in with yet. With only the adapter missing the vendor's CLI may well be there.
+  var reason = String(rt.unavailable_reason || "");
+  var noCli = !rt.available && reason.indexOf("not found on PATH") === 0;
+  var install = noCli || (!rt.available && reason.indexOf("adapter not found") === 0)
+    ? '<button type="button" class="btn btn-small" data-rt-install="' + esc(rt.runtime_id) + '">How to install</button>' : "";
+  if (noCli && rt.login_command) return '<span class="rt-login-actions">' + install + "</span>";
   if (rt.login_command) {
     var off = !canWrite() || rtLoginBusy();
     var title = canWrite() ? "" : ' title="Dashboard is read-only"';
-    var html = '<span class="rt-login-actions"><button type="button" class="btn btn-small" data-rt-login="' +
+    var html = '<span class="rt-login-actions">' + install + '<button type="button" class="btn btn-small" data-rt-login="' +
       esc(rt.runtime_id) + '" data-action="login"' + (off ? " disabled" : "") + title + ">Log in</button>";
     if (rt.logout_command) {
       html += '<button type="button" class="btn btn-small" data-rt-login="' + esc(rt.runtime_id) +
@@ -318,7 +340,8 @@ function rtLoginCell(rt) {
     return html + "</span>";
   }
   var instructions = rt.login && rt.login.instructions;
-  return instructions ? '<span class="stat-sub rt-login-guidance">' + codeText(instructions) + "</span>" : "";
+  return (install ? '<span class="rt-login-actions">' + install + "</span>" : "") +
+    (instructions ? '<span class="stat-sub rt-login-guidance">' + codeText(instructions) + "</span>" : "");
 }
 
 /* `text` (already redacted by the server) with each http(s) URL as a link. */
@@ -494,6 +517,7 @@ function rtLoginStart(button) {
       if (/^#\/runtimes(?:$|\?)/.test(location.hash || "")) {
         var detail = STATE.rtDetail || null;
         renderRuntimes(STATE.runtimes || [], detail, detail ? detail.runtime_id : null);
+        rtReveal("rt-login-panel");
       }
       if (RT_LOGIN.poller) RT_LOGIN.poller.stop();
       // Keep polling in a hidden tab: the user is signing in on another one.

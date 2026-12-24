@@ -73,7 +73,8 @@ function orchTaskHtml(task, where) {
     '<td data-th="Files changed">' + orchFilesHtml(task) + "</td></tr>" +
     '<tr class="orch-more" data-key="' + esc(key) + '+"><td colspan="5">' +
     (line ? '<p class="orch-line" data-key="line">' + esc(fmt.truncate(line, ORCH_ASSIGNMENT_PREVIEW)) + "</p>" : "") +
-    (task.reason ? '<p class="orch-reason" data-key="reason" data-status="' + esc(task.status) + '">' + esc(task.reason) + "</p>" : "") +
+    (task.reason ? '<p class="orch-reason" data-key="reason" data-status="' + esc(task.status) + '">' + esc(task.reason) +
+      (task.error ? ': <span class="orch-error">' + esc(task.error) + "</span>" : "") + "</p>" : "") +
     details + (task.session_id ? '<span class="orch-session" data-key="session"><a href="#/sessions/' + encodeURIComponent(task.session_id) + '">Agent\'s session</a></span>' : "") + "</td></tr>";
 }
 
@@ -85,7 +86,16 @@ function orchTally(tasks) {
   }).filter(Boolean).join(", ");
 }
 
-function orchRoundHtml(round, where) {
+/* Links to a lead turn's sessions, where its decision can be read; "" when none is recorded. */
+function orchLeadLinksHtml(attempt, turn, words) {
+  var lead = orchList(attempt.leads).filter(function (entry) { return entry.turn === turn; })[0];
+  return orchList(lead && lead.sessions).map(function (id, i, all) {
+    return ' <a class="orch-lead" data-turn="' + esc(turn) + '" href="#/sessions/' + encodeURIComponent(id) + '">' + esc(words) +
+      (all.length > 1 ? esc(i === 0 ? " (first try)" : " (second try)") : "") + "</a>";
+  }).join(" ·");
+}
+
+function orchRoundHtml(round, where, attempt) {
   var tasks = orchList(round.tasks), combined = round.combined;
   var key = where + "/" + round.round;
   return '<tbody class="orch-round" data-key="' + esc(key) + '" data-round="' + esc(round.round) + '">' +
@@ -94,7 +104,8 @@ function orchRoundHtml(round, where) {
     (combined && combined.status === "applied" && typeof combined.paths === "number" ? " · " + esc(orchCount(combined.paths, "file")) + " combined" : "") +
     (combined && combined.status === "refused" ? " · not combined (" + esc(combined.code || "refused") + ")" : "") +
     (round.retried ? " · the lead needed a second try" : "") +
-    (typeof round.reused_from === "number" ? " · the lead's decision reused from attempt " + esc(round.reused_from) : "") + "</span></th></tr>" +
+    (typeof round.reused_from === "number" ? " · the lead's decision reused from attempt " + esc(round.reused_from) : "") + "</span>" +
+    orchLeadLinksHtml(attempt, round.round, "Lead's session") + "</th></tr>" +
     tasks.map(function (task) { return orchTaskHtml(task, key); }).join("") + "</tbody>";
 }
 
@@ -141,10 +152,14 @@ function orchStopText(stop) {
 
 /* The lead's summary, or Garuda's with the warning that says why the lead wrote none. */
 function orchSummaryHtml(attempt) {
+  // The turn that ended the step: it gave out no round, so no round heading links to it.
+  var last = orchList(attempt.leads).slice(-1)[0];
+  var ended = last && !orchList(attempt.rounds).some(function (round) { return round.round === last.turn; }) ? last : null;
   var garuda = attempt.summary_by === "garuda", warning = attempt.warning;
   return (warning ? '<div class="notice warn" data-key="warning" data-code="' + esc(warning.code) + '"><div class="notice-title">' +
       (garuda ? "Garuda wrote this summary, not the lead" : "Warning") + '</div><div class="notice-body">' + esc(warning.message || warning.code) + "</div></div>" : "") +
-    (attempt.summary ? '<section class="orch-block" data-key="summary" data-by="' + esc(attempt.summary_by) + '"><h3>' + (garuda ? "Garuda's summary" : "Lead's summary") + "</h3>" +
+    (attempt.summary ? '<section class="orch-block" data-key="summary" data-by="' + esc(attempt.summary_by) + '"><h3>' + (garuda ? "Garuda's summary" : "Lead's summary") +
+      (ended ? '<span class="stat-sub">' + orchLeadLinksHtml(attempt, ended.turn, "Lead's last session") + "</span>" : "") + "</h3>" +
       (garuda ? "" : '<p class="stat-sub">the lead\'s own words, not a Garuda fact</p>') +
       orchTextHtml(attempt.summary, garuda ? "Garuda's summary" : "The lead's summary", "summary-text") + "</section>" : "");
 }
@@ -154,10 +169,22 @@ function orchPlanHtml(attempt) {
   // Open while it is the best answer there is; a user's own choice is never changed later.
   return '<details class="orch-block orch-plan" data-key="plan"' + (attempt.summary ? "" : " open") + "><summary>Lead's plan" +
     (typeof attempt.plan_turn === "number" ? ' <span class="stat-sub">from lead turn ' + esc(attempt.plan_turn) + "</span>" : "") + "</summary>" +
-    orchTextHtml(attempt.plan, "The lead's plan", "plan-text") + "</details>";
+    orchTextHtml(attempt.plan, "The lead's plan", "plan-text") + "</details>" +
+    orchList(attempt.earlier_plans).map(function (entry) {
+      return '<details class="orch-block orch-plan-earlier" data-key="plan-' + esc(entry.turn) + '"><summary>Earlier plan <span class="stat-sub">from lead turn ' +
+        esc(entry.turn) + "</span></summary>" + orchTextHtml(entry.plan, "The lead's plan from turn " + entry.turn, "plan-text-" + entry.turn) + "</details>";
+    }).join("");
 }
 
-function orchAttemptHtml(attempt, step, newest) {
+/* What the finished attempt's silence limit was: it names a reason a task can fail for. */
+function orchSilenceText(attempt) {
+  var words = attempt.silence ? sessionQuietWords({ session_silence: attempt.silence }) : "";
+  return words ? " · " + words : "";
+}
+
+/* `told`: the page's Result already explains this stop and how to resume, so the card names
+ * it and points there instead of saying it again. */
+function orchAttemptHtml(attempt, step, newest, told) {
   var where = step + "/" + attempt.attempt;
   var rounds = orchList(attempt.rounds);
   var tasks = rounds.reduce(function (all, round) { return all.concat(orchList(round.tasks)); }, []);
@@ -178,28 +205,32 @@ function orchAttemptHtml(attempt, step, newest) {
       esc(orchCount(reused.tasks || 0, "task")) + " reused from attempt " + esc(reused.from) + "</p>" : "") +
     (stop ? '<div class="notice' + (!newest ? "" : attempt.paused ? " paused" : " err") + '" data-key="stop" data-code="' + esc(stop.code) +
       '"><div class="notice-title">' + (attempt.paused ? "Paused" : "Stopped") + ": <code>" + esc(stop.code) + '</code></div><div class="notice-body">' +
-      esc(humanStamps(orchStopText(stop))) + "</div></div>" : "") +
+      (told ? 'Why, and how to go on: see <a href="#session-cause" data-scroll-to="session-cause">Result</a>.'
+        : codeText(humanStamps(orchStopText(stop)))) + "</div></div>" : "") +
     orchSummaryHtml(attempt) + orchPlanHtml(attempt) +
     (rounds.length
       ? '<div class="table-wrap" data-key="table"><table class="table table-stack orch-table"><caption class="visually-hidden">Tasks of ' + esc(step) + ", attempt " +
         esc(attempt.attempt) + ', by round</caption><thead><tr><th scope="col">Task</th><th scope="col">Agent</th><th scope="col">Runs on</th>' +
         '<th scope="col">Status</th><th scope="col">Files changed</th></tr></thead>' +
-        rounds.map(function (round) { return orchRoundHtml(round, where); }).join("") + "</table></div>"
+        rounds.map(function (round) { return orchRoundHtml(round, where, attempt); }).join("") + "</table></div>"
       : '<p class="stat-sub orch-empty" data-key="empty">' + esc(orchEmptyText(attempt)) + "</p>") +
-    '<p class="stat-sub" data-key="who">Lead <strong>' + esc(attempt.lead || "unknown") + "</strong>" + (agents.length ? " · agents " + agents.map(function (agent) {
+    '<p class="stat-sub" data-key="who">Lead <strong>' + esc(attempt.lead || "unknown") + "</strong>" +
+      (attempt.lead_runtime ? " (" + esc(runtimeModelText(attempt.lead_runtime, attempt.lead_model)) + ")" : "") + (agents.length ? " · agents " + agents.map(function (agent) {
       return "<strong>" + esc(agent.name) + "</strong> (" + esc(agent.runtime ? runtimeModelText(agent.runtime, agent.model) : agent.role || "unknown") + (agent.web ? ", web" : "") + ")";
     }).join(", ") : "") + (typeof attempt.max_rounds === "number" ? " · at most " + esc(orchCount(attempt.max_rounds, "round")) : "") +
-    (typeof attempt.max_parallel === "number" ? " of " + esc(orchCount(attempt.max_parallel, "task")) : "") + "</p></details>";
+    (typeof attempt.max_parallel === "number" ? " of " + esc(orchCount(attempt.max_parallel, "task")) : "") +
+    esc(orchSilenceText(attempt)) + "</p></details>";
 }
 
 /* Every orchestrate step of a flow, or "" for a flow without one. */
-function orchestrateHtml(flow) {
+function orchestrateHtml(flow, told) {
   return orchList(flow && flow.orchestrate).map(function (entry) {
     var attempts = orchList(entry.attempts);
     var hidden = (entry.attempts_total || 0) - attempts.length;
     return '<section class="card orch" data-key="' + esc(entry.step) + '" data-step="' + esc(entry.step) + '"><h2>Orchestrated tasks <span class="stat-sub">step ' +
       esc(entry.step) + "</span></h2>" +
-      attempts.map(function (attempt, i) { return orchAttemptHtml(attempt, entry.step, i === 0); }).join("") +
+      attempts.map(function (attempt, i) { return orchAttemptHtml(attempt, entry.step, i === 0,
+        i === 0 && !!told && !!attempt.stop && !!flow.stop && flow.stop.code === attempt.stop.code); }).join("") +
       (hidden > 0 ? '<p class="stat-sub" data-key="older">' + esc(orchCount(hidden, "older attempt")) + " not listed.</p>" : "") + "</section>";
   }).join("");
 }
@@ -300,7 +331,7 @@ function morphInto(host, html) {
 
 /* The card's host joins the session page only for a flow with an orchestrate step. */
 function paintOrchestrate(row) {
-  var html = orchestrateHtml(row && row.flow);
+  var html = orchestrateHtml(row && row.flow, !!row && (!!row.pause || flowStopTold(row)));
   var host = el("session-orchestrate-host");
   if (!host) {
     var before = el("session-flow-host");

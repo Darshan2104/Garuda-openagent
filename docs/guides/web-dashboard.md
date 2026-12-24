@@ -318,7 +318,10 @@ raw payloads may).
 
 ## Overview
 
-`#/` answers "what is happening, and does anything need me?" in four sections:
+`#/` answers "what is happening, and does anything need me?" in four sections.
+On a fresh install a **Get started** list comes first: log in to a harness, run
+`garuda init`, start a first run, each with a command to copy and ticked once
+done. It goes away with your first session.
 
 - **Needs attention** lists only what applies, each with its age and a link to
   where you act: approvals waiting (with expired ones counted apart, since they
@@ -340,8 +343,10 @@ raw payloads may).
   it; configuration errors →
   **Setup**; a harness a role uses that is unavailable, logged out or not in
   the runtime catalog → **Providers**. With nothing to show it says
-  **Nothing needs you right now**. Crashed, waiting and paused rows older than
-  a day fold into one line per kind (**3 crashed sessions older than a day**),
+  **Nothing needs you right now**, unless it found no role and no model key,
+  so no run could start. Crashed, waiting and paused rows past the newest three
+  of a kind, or older than a day, fold into one line per kind (**12 more crashed
+  sessions**, **3 crashed sessions older than a day**),
   newest first; expanding it shows every one, nothing is hidden or deleted,
   and an expanded fold stays expanded across refreshes.
 - **Running now**: queued, working and waiting sessions with runtime, role,
@@ -350,7 +355,8 @@ raw payloads may).
   turn and last activity from the flow's live view. The step's own session is
   listed under its flow, linked by what it recorded (its `flow_step`, or the
   flow's live view naming it), not as a second unrelated row.
-- **Recent**: the last eight finished sessions with outcome and verification
+- **Recent**: the last eight finished sessions, each with its short id and the
+  start of its task, with outcome and verification
   as separate chips (a review is never shown as verification).
 - **Harness health**: one row per harness your roles or their fallbacks use,
   with availability and the last recorded login reading and its age (`login
@@ -375,8 +381,8 @@ that changes anything.
 - the packaged examples.
 
 Each card shows its steps (step → role → harness/model, with review loops and
-parallel groups), readiness, missing roles with the fix, and **Start from
-dashboard: yes** or **copy-only** with the reason. Without any flow of your own
+parallel groups), readiness, missing roles and settings with the command that
+sets them up, and **Start from dashboard: yes** or **copy-only** with the reason. Without any flow of your own
 the page explains how to define one.
 
 A flow whose roles cannot be resolved is listed with its error and its
@@ -411,7 +417,8 @@ line) and press **Preview**. The preview shows:
   ([Resume a dashboard flow](#resume-a-dashboard-flow); `garuda flow resume`
   refuses it with `flow.operation_managed`).
 
-Editing any field discards the preview.
+Editing any field discards the preview. What you typed is kept in this browser tab
+until the flow starts, so a reload does not lose it.
 
 **Start flow** appears only in write mode on Linux, for a flow the dashboard can
 run, with every step within the permission ceiling and readiness without errors.
@@ -863,8 +870,9 @@ optionally name sources, one per line: regular files in the repository
 around without starting anything, run
 `garuda web --read-only --allow-workspace .`.
 
-**Load reconnect example** fills the installed example; it does not create
-files. The build starter lets you select its flow variant and an explicit
+**Fill in an example** replaces what the form holds with a sample goal; it does not
+create files. What you typed is kept in this browser tab, so a reload does not
+lose it. The build starter lets you select its flow variant and an explicit
 validated plan reference. Select a workspace from the operator's allowlist.
 
 **Preview command** shows the effective flow source, configured runtime/model
@@ -1052,9 +1060,12 @@ The run list (`#/runs`) covers every session in the store. It loads the newest
 100 that match the search and filters and says how many there are in all
 (**100 of 1,160 runs loaded**); **Load older runs** under the table brings the
 next 100, and the tiles and charts say when they cover only the loaded runs.
-Search matches the task or session id across the whole store. The search, the
+Search matches the task, session name, id, agent and model across the whole
+store. The search, the
 status and the agent are part of the address (`#/runs?q=fib&status=failed`),
 so a filtered list survives a reload, can be shared, and Back undoes a filter.
+Back from a trace returns to the row you opened, with the older runs you had
+loaded.
 Each row shows the whole task with the session's name under it; the task links
 to the trace and the name to the session. On a phone the rows stack.
 
@@ -1066,20 +1077,27 @@ separately. Turns, tokens, cost and duration a run never recorded (an
 external harness or a flow records no turns or tokens) show as **—** or
 **unknown**, never 0; totals say how many runs they cover. A flow's duration
 runs from its start to its last step receipt. The status filter matches the
-outcome: **completed** finds native and external runs alike. A flow paused on
+outcome: **completed** finds native and external runs alike. A run without an
+outcome shows the state its session records: **queued**, **waiting** on an
+approval, **running** while its worker is live, **crashed** when the worker is
+gone, **abandoned** when nothing proves a worker and its log has been quiet
+for an hour, else **unknown**. A quiet log alone never marks a live or waiting
+run as stopped. **no outcome recorded** finds the crashed, abandoned and
+unknown ones. The list, the charts and the run's page use the same state. A flow paused on
 a resumable stop is drawn **paused** with its reason and how it resumes
 (`pause`, the same field as the Sessions rows), in the list and in its run's
-header; like the Sessions list, its filter and the outcome counts read its
-recorded outcome (`failed`), so **failed** finds it.
+header, and **paused** finds it; the outcome counts read its recorded outcome
+(`failed`), so **failed** finds it too.
 
 Under the tiles, four charts cover the same runs and follow the search and
 filters. **Tokens** (prompt and completion), **Duration** and **Cost per run**
-draw one bar per run, oldest on the left, so a run sits at the same place in
+draw one bar per run, in the list's order with the latest activity on the
+right, so a run sits at the same place in
 all three; the y axes are in tokens, time and dollars, and the duration chart
 marks the median. A run that did not record the measure is a short tick under
 the axis, counted in the legend, never a bar of zero. Hover anywhere over a
 run's column (or tab to a chart and use the arrow keys) for a tooltip with its
-values, task, agent, status and start time; the same run lights up in the
+values, task, agent, status and last activity; the same run lights up in the
 other charts, and a click or Enter opens it. **Outcomes** splits the runs by
 how they ended (completed, failed, refused or cancelled, in progress, no
 outcome); clicking a part filters the list to it. When no run can be priced,
@@ -1087,6 +1105,12 @@ the cost card says why: runs that recorded no tokens (external harnesses and
 flows report none) and models with no known price. A run is priced from what
 its provider charged, else `GARUDA_TOKEN_PRICES`, else Garuda's built-in
 pricing snapshot. Each per-run chart has a **Table view** with every value.
+
+A run that failed or stopped opens with why: the recorded reason in a
+sentence, links to the turns where something went wrong, and a link to its
+**Session page**, where it can be continued. Turns that hit a truncated
+response, a rejected completion or a tool error say so in their header and in
+the overview. Each turn has an address (`#/runs/<id>?turn=12`) that opens it.
 
 A run's page (`#/runs/<id>`) shows live turns, model thinking where available,
 tool calls, approvals, completion checks, diffs, metrics, and nested subagent
@@ -1152,11 +1176,12 @@ history. On top of that:
   selection is updated once the selection is cleared. While the run is live,
   its missing `session_end` and its unfinished last turn are shown as **in
   progress**, not as alarms; a run that is no longer live and never finished
-  keeps the **No session_end** and **TURN NEVER FINISHED** notices. If the
+  says that it **stopped without recording an outcome**, in which turn, and
+  the call that never returned. If the
   dashboard stops answering, the Live card says **can't reach the dashboard —
   retrying**, retries with a doubling wait of up to 30 seconds, and resumes
   on its own.
-- **Raw events** loads up to 500 events at a time, and its filter searches
+- **Raw events** opens and copies any event whole. It loads up to 500 at a time, and its filter searches
   that loaded window only. A filter with no match names the events it
   searched and offers **Search later events** / **Search earlier events**,
   which walk the rest of the log a window at a time until one matches.
@@ -1210,7 +1235,9 @@ A session's page leads with the work, and keeps the evidence below:
   run started from **Starters** stores no result on its own session (its
   runtime reads `flow`): its Result shows its step session's final message and
   files, with a link to that session (`result_from` in the session's JSON).
-  A multi-step flow shows its steps' results in its pipeline instead.
+  A completed multi-step flow shows what its last step wrote (for example the plan
+  or the review); each **out:** name in its pipeline opens that step's text. A flow
+  that stopped says why once, with the command that resumes it.
 - For a flow, a vertical pipeline of its steps: who ran each (role → harness
   and model), its status, attempts with their duration, workspace change and a
   link to each attempt's session, the artifacts it passed on, and the review
@@ -1229,7 +1256,8 @@ A session's page leads with the work, and keeps the evidence below:
   agent, runtime and model, status, the files it changed and, for a task that is not
   done, why. A task's notes and full assignment open with a click and stay open
   through updates. Above the table are what runs now (**Lead turn 2** or **Round 1:
-  1 of 3 tasks settled**), the lead's latest plan and its summary. When the lead
+  1 of 3 tasks settled**), the lead's latest plan, its earlier plans (closed) and its
+  summary. Each round links to the lead session that decided it. When the lead
   gave no usable summary the card says **Garuda wrote this summary, not the lead**.
   Once the flow completes, the **Result** card points to that summary.
   Every attempt is listed, newest first; tasks a resume kept say **reused from
@@ -1343,8 +1371,8 @@ nearing the limit; or past it. A step without a silence limit (no
 of "within its limit".
 
 An `orchestrate` step's limits apply to each session on its own, so its line
-shows them as `garuda flow show` does (**limit for each lead and agent session:
-600s**), without a quiet time.
+shows them in minutes (**each lead and agent session may be silent for 10 min**),
+without a quiet time.
 
 **Recent turns** lists the attempt's last turns newest first (turn, harness
 session, what happened in words, duration, files changed, context), three shown
@@ -1396,8 +1424,9 @@ A flow step's own session names its flow and step in the list (**step build
 (attempt 1) of flow …**) and on its page.
 
 A queue that can't be read shows as `unknown`, not as empty. A session row's
-own usage and cost still read `unknown`; the Usage page has the totals, and a
-session's detail adds `reported_usage`, what an external harness's adapter
+`metered` block has the tokens and cost a finished native run recorded (shown as
+**≥** when some calls reported none); without one, usage and cost read `unknown`.
+The Usage page has the totals, and a session's detail adds `reported_usage`, what an external harness's adapter
 reported (see [Sessions](../harness/sessions.md#external-harness-sessions)).
 
 ## Chat
@@ -1534,10 +1563,16 @@ dashboard.
 - A typed message is kept per chat while you visit other pages.
 - A model reply with no text, such as one that only calls tools (a local model
   often sends a blank line there), draws no **AGENT** row; its thinking and tool
-  rows stay. Backticked spans in the agent's answer, such as `` `calc.py` ``,
-  show as code; everything else in the answer is shown as plain text.
+  rows stay. The agent's answer is drawn with its code blocks, inline code,
+  lists, headings, bold and `http(s)` links (each followed by the site it goes
+  to); tables, HTML and images stay as plain text. A very long answer or tool
+  output is cut with **Show all**.
+- **Sources** opens a panel for files and web pages the agent should read. A
+  file that could not be added stays named there. The next message shows your
+  words, with the added files and the note Garuda sent about them folded below.
+- A message can be up to 20,000 characters; add longer text as a source.
 - **End chat** asks first when a turn is running or an approval is waiting.
-- If the dashboard stops answering, the page says so, retries with backoff (up
+- If the dashboard stops answering, the banner at the top says so, retries with backoff (up
   to 30 seconds between tries) and recovers by itself.
 - **Enter** sends; **Shift+Enter** starts a new line (**⌘/Ctrl+Enter** also
   sends). Enter that confirms an input-method composition (Japanese, Chinese, …)
@@ -1549,15 +1584,17 @@ dashboard.
   and press Enter or Space, to see the turn in full, in the order it ran;
   long results scroll inside their row. The page remembers which turns you
   opened while it stays open. A turn still running shows its summary with
-  **working…**; a turn that ended without a reply (an error, a stop) shows the
-  error, or the last thing it did, instead. **trace** opens the whole record.
+  **working…**, or **waiting for your approval**; a turn that ended without a
+  reply shows the error, that it was stopped (and which calls were waiting and
+  never ran), or the last thing it did, instead. **trace** opens the whole record.
 - A reply without a tool call ends the turn: the chat waits for your next
   message instead of telling the model to keep working or call `task_complete`
   (a chat used to answer "Hello! How can I help you today?" by starting to run
   tools). `garuda chat` behaves the same; `garuda run`, flows, starters and evals
   still nudge (see [the loop](../how-it-works/native-harness-loop.md)).
 
-A tool call that needs approval shows a card in the chat with **Allow** and
+A tool call that needs approval shows a card just above the message box, on
+screen wherever you are in the thread, with **Allow** and
 **Deny**, the same words as everywhere else on the dashboard. The chat's poll is
 also its heartbeat: while a turn runs or an approval waits, it keeps going when
 the tab is in the background or you are on another dashboard page (the Chat
@@ -1572,7 +1609,8 @@ five-minute timeout. 90 seconds is longer than the slowest heartbeat a
 background tab can send (browsers may wake a long-hidden tab's timers only once
 a minute). The transcript says who decided each denial: **denied by you**,
 **the dashboard stopped watching**, **nobody answered** within the timeout, or
-**the chat was closed**. A second answer to the same approval gets a 409 that
+**the chat was closed**; when the dashboard has no record that is certainly this
+approval's, it says who decided is unknown. A second answer to the same approval gets a 409 that
 names the first outcome.
 
 ## Approvals
@@ -1603,7 +1641,8 @@ decision.
   and denied. The card shows the server's message, code and status.
 - If the browser abandons an approval it was polling, Garuda denies it instead
   of leaving the run blocked.
-- How long a request waits, by kind (the page says so at the top):
+- How long a request waits, by kind (the page says so under **How long a request
+  waits**):
   - a session-file request (a chat, a background flow step) waits until its
     expiry, shown on its card: 300 s, or for a background step
     `approvals.park_timeout_sec` (300 s by default, 30 s to 24 h). After that
@@ -1622,7 +1661,8 @@ decision.
 `#/usage` summarizes the [usage ledger](../features/usage-and-limits.md#the-usage-ledger) over the
 last 24 hours, 7 days or 30 days (rolling UTC windows): totals, the share of
 work by type, a harness × model table, tokens per day, and tables by role, by
-origin (run, subagent, flow, consult) and by opaque project ID, with the median
+origin (run, subagent, flow, consult) and by project (its folder's name, or its
+opaque ID when no saved session names one), with the median
 tokens and duration per native call.
 
 - **Units stay apart.** Native calls, external-harness turns and snapshots are
@@ -1637,7 +1677,8 @@ tokens and duration per native call.
   only as adapter snapshots (running figures, never summed); the tile counts
   those reports and the sessions that sent them.
 - **Export CSV / JSON** downloads fixed schema fields: identities and counts,
-  no text, paths or account names.
+  no text, paths or account names. The CSV's `time` is a UTC date and time a
+  spreadsheet can read; the JSON's is epoch seconds.
 - These statistics are a report. They never choose a harness or model.
 - After project-key recovery, usage groups old IDs through verified aliases;
   an unfinished recovery refuses grouped reporting until
@@ -1721,7 +1762,8 @@ group (see [Chat on a runtime](#chat-on-a-runtime)); the board adds:
   Codex is an ACP adapter, while the login check runs the vendor CLI itself, so
   a harness can be logged in and still unavailable until you install its adapter;
 - **Log in** and **Log out** on a runtime's row (see
-  [Log in to a runtime](#log-in-to-a-runtime));
+  [Log in to a runtime](#log-in-to-a-runtime)), and **How to install** when its
+  executable or adapter is missing;
 - a preview and an explicit **prepare** step for a native-to-ACP handoff;
 - the session's own changes, separated from changes that were already in the
   workspace; and
@@ -1757,7 +1799,7 @@ guidance on the row instead of a button; run that yourself. **Log out**
 appears only where the vendor documents a logout command, and asks before it
 runs.
 
-A panel opens above the board with the command's output as it runs. A sign-in
+A panel opens below the runtimes table with the command's output as it runs. A sign-in
 URL is a link, a device or one-time code is shown large with a **Copy**
 button, and the input line is enabled only while the command is asking for
 something, such as pasting back the code your browser shows. Press **Send** or
@@ -1871,7 +1913,7 @@ The main routes:
 | `POST /api/scenarios/resume` | Write-mode owned resume of a dashboard-started flow: exactly `operation_id` (a new UUIDv4, reused on a retry) and `session_id` (the flow session); answers like start (`201` new, `202` admission pending, `200` an existing operation) with the operation projection plus `kind: "resume"`, `session_id` and `resumes` (the start operation ID) |
 | `GET /api/scenario-operations/<operation_id>` | Durable admission/flow projection for polling and approval-heartbeat refresh; a start a resume continued projects its own outcome with `resumed_by` |
 | `GET /api/scenario-runs/<id>` | Shared selected-session evidence; `limit` 1–200 and non-negative `offset`, optional workspace index for names |
-| `GET /api/runs`, `GET /api/runs/<id>` | Runs (`q`, `status`, `agent`, `model`; `limit` up to 500 and `offset` page the whole store; the reply carries the true `total` and every `agents` name) and one run's trace |
+| `GET /api/runs`, `GET /api/runs/<id>` | Runs (`q`, `status`, `agent`, `model`; `limit` up to 500 and `offset` page the whole store; the reply carries the true `total` and every `agents` name) and one run's trace. `status` is an outcome, `running`, `waiting`, `queued`, `paused` or `no_outcome`; each run carries `run_state`, and a failed one's trace its `failure_evidence` |
 | `GET /api/runs/<id>/tail` | Poll a run for new events |
 | `GET /api/sessions` | Newest first: `limit` an integer >= 1 (default 100, capped at 500), `offset` >= 0, `q` (search) and `state` (a state label) filter across every session. `sessions` holds each row: the four facts, the derived `crashed` label, `pause` (why a stopped flow is paused on a resumable stop, or `null`), queue position, worker, approvals waiting (`approvals_pending`, of which `approvals_live` not expired), agent digest, resume provenance; with `total`, `matched`, `counts` (per state label, after the search), `next_offset` and `unreadable_sessions` |
 | `GET /api/sessions/<id>` | One session, with pending approvals (counted as on its list row and in the inbox), `approval_summary` (every ask: `requested`, `allowed`, `denied`, `by_outcome`, and `pending` while one can still be answered), its stored `final_message`, `files_changed`, `ended_at`/`duration_ms`, `starter_origin` and, for a flow, its steps, attempts, review outcome and `flow_progress`; `flow.orchestrate` holds the task table of a flow with an `orchestrate` step and is absent otherwise |

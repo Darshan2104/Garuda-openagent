@@ -92,6 +92,10 @@ assignments (`DB_PASSWORD=...`, `OPENAI_API_KEY: ...`, `sk-ant-` tokens and
 similar) on a best-effort basis; keep secrets out of commands and output
 anyway.
 
+A native run that has ended also has `metered` in `--json`: its model calls,
+total tokens and cost, and how many calls did not report them. With any such
+calls, the totals are a lower bound. It is `null` when nothing was recorded.
+
 ### External harness sessions
 
 For a run on an external harness (Claude Code, Codex and others),

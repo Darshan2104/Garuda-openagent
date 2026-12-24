@@ -65,6 +65,10 @@ def main():
         page.screenshot(path=str(SHOTS / "starters-library.png"), full_page=True)
 
         page.goto(BASE + "#/starters/plan-change")
+        # An empty required field is named beside it; nothing is sent.
+        page.locator("#starter-preview-button").click()
+        expect(page.locator('[data-field="goal"][aria-invalid="true"]')).to_have_count(1)
+        expect(page.locator(".field-error")).to_have_count(1)
         page.locator('[data-field="sources"]').fill("Old source selection")
         page.locator("#starter-example").click()
         expect(page.locator('[data-field="goal"]')).to_have_value("Add reconnect status using the current client")
@@ -77,6 +81,10 @@ def main():
             page.goto(BASE + "#/starters/run-with-role")
             field = page.locator(selector)
             if value is True:
+                near = field.evaluate("""n => { const r = document.createRange(); r.selectNode(n.nextSibling);
+                    const a = n.getBoundingClientRect(), b = r.getBoundingClientRect();
+                    return a.width < 30 && b.left - a.right < 20 && Math.abs(a.top - b.top) < 12; }""")
+                assert near, "the checkbox does not sit beside its label"
                 field.check()
             elif "isolation" in selector:
                 field.select_option(value)
@@ -122,11 +130,11 @@ def main():
             expect(page.locator("#starter-copy")).to_have_count(0)
         page.screenshot(path=str(SHOTS / "starters-preview.png"), full_page=True)
 
-        # A fresh successful preview submits the edits, allowing reload again.
+        # A fresh successful preview allows reload again, and what was typed survives it.
         preview(page)
         with page.expect_request(lambda r: "/api/scenarios/ask-role?" in r.url):
             page.keyboard.press("r")  # Preview button, rather than a field, has focus
-        expect(page.locator('[data-field="question"]')).to_have_value("")
+        expect(page.locator('[data-field="question"]')).to_have_value("Changed goal")
 
         # Browser-selected workspace is only a server-configured index.
         page.goto(BASE + "#/starters/plan-change")
@@ -172,6 +180,18 @@ def main():
         expect(page.locator("#starter-result")).not_to_contain_text("process:")
         expect(page.locator("#starter-evidence")).to_contain_text("Recorded identities")
         expect(page.locator("#starter-evidence")).to_contain_text("not reported")
+        # The Result is the plan itself, and the task is what the user typed: the brief the
+        # agents get is one click away.
+        expect(page.locator('#session-final [data-artifact="plan"] pre')).to_have_text(
+            Path(MANIFEST["artifact"]).read_text())
+        sent = page.locator('details[data-key="task-sent"]')
+        expect(sent).to_have_count(1)
+        assert not sent.evaluate("d => d.open")
+        typed = page.evaluate("STATE.sessionPage.row.typed_task")
+        assert typed and typed != page.evaluate("STATE.sessionPage.row.task")
+        opened = page.locator('details.artifact-text[data-key^="artifact:"]').first
+        opened.locator("summary").click()
+        expect(opened.locator("pre")).to_be_visible()
         page.screenshot(path=str(SHOTS / "starters-plan-result.png"), full_page=True)
         page.locator("#starter-implement").click()
         expect(page.locator('[data-field="variant"]')).to_have_value("pair")

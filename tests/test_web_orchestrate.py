@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import shutil
 import subprocess
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -121,6 +122,12 @@ async def test_a_running_step_is_followed_from_the_first_lead_turn_to_the_end(re
     assert end["state"] == "done" and end["now"] is None and end["stop"] is None
     assert end["summary"]["text"] == "shipped" and end["summary_by"] == "lead" and end["warning"] is None
     assert end["applied"] == {"status": "applied", "paths": 2, "code": None}
+    # Every lead turn's session is there to open, and an earlier plan stays readable.
+    assert [lead["turn"] for lead in end["leads"]] == [1, 2, 3]
+    assert all(len(lead["sessions"]) == 1 for lead in end["leads"])
+    assert end["plan"]["text"] == "plan two"
+    assert [(p["turn"], p["plan"]["text"]) for p in end["earlier_plans"]] == [(1, "plan one")]
+    assert end["lead_runtime"] == "claude"
     assert _statuses(end) == {"r1-api": "done", "r1-docs": "failed", "r2-more": "done"}
 
 
@@ -184,6 +191,7 @@ async def test_a_step_that_stopped_says_why_and_lists_every_failed_task(repo):
     (stopped,) = _attempts(result.flow_session)
     assert stopped["stop"]["code"] == "flow.orchestrate_stalled" and stopped["paused"] is False
     assert [t["reason"] for r in stopped["rounds"] for t in r["tasks"]] == ["its session failed"] * 2
+    assert [t["error"] for r in stopped["rounds"] for t in r["tasks"]] == ["boom"] * 2
 
 
 async def test_garudas_own_summary_carries_its_warning(repo):
@@ -381,9 +389,10 @@ def test_a_flow_without_the_step_draws_nothing_new():
     ({"by": "garuda"}, "The final answer is Garuda's summary below."),
     ({"later": ["review"]}, "The final answer is the lead's summary below."),
     ({"later": ["plan"]}, "The answer of step solve is the lead's summary below."),
-    ({"text": {"unavailable": True}}, "No final message was stored for this session."),
-    ({"state": "stopped"}, "No final message was stored for this session."),
-    ({"plain": True}, "No final message was stored for this session."),
+    ({"text": {"unavailable": True}}, "This flow stored no final text"),
+    ({"state": "stopped"}, "This flow stored no final text"),
+    ({"plain": True}, "This flow stored no final text"),
+    ({"outcome": "failed"}, "The flow did not finish, so it has no result."),
 ])
 def test_the_result_card_points_to_the_summary_of_a_completed_flow(change, said):
     steps = [{"id": "solve", "attempts": [{"attempt": 1, "outputs": [{"type": "summary"}]}]},
@@ -396,9 +405,56 @@ def test_the_result_card_points_to_the_summary_of_a_completed_flow(change, said)
             "attempt": 1, "summary_by": change.get("by", "lead"),
             "summary": change.get("text", {"text": "done", "chars": 4, "cut": False})}]}]
     row = {"session_id": "f", "kind": "flow", "flow": flow, "state": {
-        "process": "exited", "work": "finished", "outcome": "completed"}}
+        "process": "exited", "work": "finished", "outcome": change.get("outcome", "completed")}}
+    if change.get("outcome"):
+        flow["state"] = "stopped"
     out = _node("console.log(JSON.stringify(context.sessionResultHtml(data)))", row)
     assert said in out.replace("&#39;", "'").replace("&#x27;", "'")
+
+
+def _finished(**row):
+    ref = {"type": "plan", "digest": "a" * 64}
+    return {"session_id": "f", "kind": "flow", "flow": {"name": "p", "state": "completed", "steps": [
+        {"id": "plan", "attempts": [{"attempt": 1, "status": "done", "outputs": [ref]}]}]},
+        "state": {"process": "exited", "work": "done", "outcome": "completed"}, **row}
+
+
+def test_a_finished_flow_shows_what_its_last_step_wrote_and_opens_each_output():
+    row = _finished()
+    data = {"row": row, "artifacts": [{"producer_step": "plan", "attempt": 1, "type": "plan",
+                                       "content": "# Plan <img src=x>"}]}
+    result, pipeline, unread = _node("""console.log(JSON.stringify([
+      context.sessionResultHtml(data.row, data.artifacts),
+      context.flowHtml(data.row.flow, null, {artifacts: data.artifacts}),
+      context.flowHtml(data.row.flow, null, {})]))""", data)
+    for out in (result, pipeline):
+        assert "# Plan &lt;img src=x&gt;" in out and "<img" not in out
+    assert 'data-key="artifact:plan:1:plan"' in pipeline
+    assert "<details" not in unread.split('class="attempts"')[1].split("</ul>")[0]
+
+
+def test_a_run_that_just_started_does_not_say_its_records_are_old():
+    now = datetime.now(timezone.utc)
+    rows = [_finished(created_at=(now - timedelta(seconds=age)).isoformat(),
+                      state={"process": "running", "work": work, "outcome": None},
+                      flow={"name": "p", "state": "running", "steps": []})
+            for age, work in ((1, "working"), (900, "queued"), (900, "working"))]
+    starting, queued, old = _node(
+        "console.log(JSON.stringify(data.map(row => context.flowLiveHtml(row))))", rows)
+    assert "Starting the first step" in starting and "Waiting in the queue" in queued
+    assert "No live detail recorded" in old
+
+
+def test_a_stalled_flow_is_explained_once_with_the_command_to_resume_it():
+    code = "flow.orchestrate_stalled"
+    row = _finished(state={"process": "exited", "work": "done", "outcome": "failed"})
+    row["flow"].update(state="stopped", stop={"code": code, "step": "plan", "message": "m"})
+    row["flow"]["steps"][0]["attempts"] = [{"attempt": 1, "status": "stopped", "stop": {"code": code}}]
+    result, pipeline, told = _node("""console.log(JSON.stringify([context.sessionResultHtml(data),
+      context.flowHtml(data.flow, null, {ended: true, result: "session-cause"}), context.flowStopTold(data)]))""", row)
+    assert told is True and 'data-copy="garuda flow resume f"' in result
+    assert "Every task failed in two rounds" in result and "Every task failed" not in pipeline
+    assert 'href="#session-cause"' in pipeline and "paused" not in pipeline
 
 
 def test_the_flows_page_names_the_lead_the_agents_and_the_bounds():
@@ -411,4 +467,7 @@ def test_the_flows_page_names_the_lead_the_agents_and_the_bounds():
                 pipeline)
     text = ("orchestrate: lead boss → claude/opus; agents coder → codex, scout: coder → codex (web); "
             "up to 3 rounds of 2 tasks")
-    assert all(text in html for html in out) and "orchestrate step" in out[1]
+    assert text in out[0] and "orchestrate step" in out[1]
+    # The flow's own page has a row for the lead and for each agent, under its own name.
+    assert "up to 3 rounds of 2 tasks" in out[1]
+    assert [out[1].count(f'data-agent="{name}"') for name in ("coder", "scout")] == [1, 1]

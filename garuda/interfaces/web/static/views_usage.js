@@ -60,13 +60,45 @@ function medianCallText(s) {
   return tokens + ", " + (s.median.native_call_duration_ms === null ? "—" : fmt.duration(s.median.native_call_duration_ms));
 }
 
+/* Every UTC day of the window, oldest first: a day without a record is an empty slot, so a
+ * quiet fortnight looks like one. */
+function usageDays(s) {
+  var byDate = {}, days = [];
+  s.daily.forEach(function (d) { byDate[d.date] = d; });
+  if (!s.daily.length) return days;
+  var last = new Date(s.end * 1000).toISOString().slice(0, 10);
+  for (var at = s.start * 1000; days.length < 40; at += 86400000) {
+    var date = new Date(at).toISOString().slice(0, 10);
+    days.push(byDate[date] || { date: date, total_tokens: 0, tokens_state: "none" });
+    if (date >= last) break;
+  }
+  return days;
+}
+
+function usageDailyHtml(s, width) {
+  var days = usageDays(s);
+  var name = function (date) {
+    return new Date(date + "T00:00:00Z").toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+  };
+  var unread = days.filter(function (d) { return d.tokens_state === "unknown" || d.tokens_state === "partial"; }).length;
+  return bars(days.map(function (d) {
+    return { value: d.total_tokens, tick: name(d.date), gap: d.tokens_state === "unknown",
+             label: d.date + ": " + (d.tokens_state === "none" ? "no usage" : tokensText(d) + " tokens") };
+  }), { title: "Tokens per day (UTC)", width: width,
+        emptyNote: s.measures.tokens_state === "unknown" ? "Calls in this range recorded no token counts." : "No usage in this range." }) +
+    (unread && s.measures.tokens_state !== "unknown" ? '<p class="stat-sub">' + esc(unread) + " day" + (unread === 1 ? "" : "s") +
+      " had calls that recorded no token count, so the bar is short or missing.</p>" : "");
+}
+
 function usageView(range) {
   range = USAGE_RANGES.indexOf(range) >= 0 ? range : "7d";
   render('<div class="loading">Loading usage…</div>');
   return api("/api/usage?range=" + range).then(function (s) {
     var share = s.work_type_share;
     var tableHead = "<thead><tr><th>Name</th><th class=\"num\">Native calls</th><th class=\"num\">ACP turns</th><th class=\"num\">Tokens</th><th class=\"num\">Cost</th></tr></thead>";
+    var none = '<p class="stat-sub">No usage in this range.</p>';
     function table(id, rows, nameOf) {
+      if (!rows.length) return none;
       return '<div class="table-wrap"><table class="table table-stack" id="' + id + '">' + tableHead + "<tbody>" +
         rows.map(function (r) { return measureRowHtml(esc(nameOf(r)), r); }).join("") + "</tbody></table></div>";
     }
@@ -88,21 +120,21 @@ function usageView(range) {
         return "<tr><td>" + esc(r.work_type) + '</td><td class="num">' + esc(r.native_calls) + '</td><td class="num">' +
                (r.share === null ? "—" : esc(Math.round(r.share * 1000) / 10) + "%") + "</td></tr>";
       }).join("") + "</tbody></table>" : '<p class="stat-sub">No native calls in this range.</p>') + "</div>" +
-      '<div class="card"><h2>Harness × model</h2><div class="table-wrap"><table class="table table-stack" id="harness-model-table"><thead><tr><th>Harness</th><th>Model</th><th class="num">Native calls</th><th class="num">ACP turns</th><th class="num">Tokens</th><th class="num">Cost</th></tr></thead><tbody>' +
+      '<div class="card"><h2>Harness × model</h2>' + (!s.harness_model.length ? none : '<div class="table-wrap"><table class="table table-stack" id="harness-model-table"><thead><tr><th>Harness</th><th>Model</th><th class="num">Native calls</th><th class="num">ACP turns</th><th class="num">Tokens</th><th class="num">Cost</th></tr></thead><tbody>' +
       s.harness_model.map(function (r) {
         return '<tr><td data-th="Harness">' + esc(r.harness) + '</td><td data-th="Model">' + esc(r.model) +
                '</td><td class="num" data-th="Native calls">' + esc(r.native_calls) + '</td><td class="num" data-th="ACP turns">' + esc(r.acp_turns) +
                '</td><td class="num" data-th="Tokens">' + esc(tokensText(r)) + '</td><td class="num" data-th="Cost">' + esc(costText(r.cost)) + "</td></tr>";
-      }).join("") + "</tbody></table></div></div>" +
-      '<div class="card" id="daily-card">' + bars(s.daily.map(function (d) { return { value: d.total_tokens, label: d.date + ": " + tokensText(d) + " tokens" }; }),
-        { title: "Tokens per day (UTC)", emptyNote: s.measures.tokens_state === "unknown" ? "Calls in this range recorded no token counts." : "No usage in this range." }) + "</div>" +
+      }).join("") + "</tbody></table></div>") + "</div>" +
+      '<div class="card" id="daily-card"></div>' +
       '<div class="card"><h2>By role</h2>' + table("role-table", s.by_role, function (r) { return r.role; }) + "</div>" +
       '<div class="card"><h2>By origin</h2><p class="stat-sub">Who made the calls: the run itself, a subagent, a flow step or a consulted role. These are the original events, so the rows add up to the total.</p>' + table("origin-table", s.by_origin, function (r) { return r.origin; }) + "</div>" +
-      '<div class="card"><h2>By project</h2><p class="stat-sub">Projects are opaque ids.</p>' + table("project-table", s.by_project, function (r) { return r.project_id; }) + "</div>" +
+      '<div class="card"><h2>By project</h2>' + table("project-table", s.by_project, function (r) { return r.project || r.project_id; }) + "</div>" +
       '<div class="card" id="usage-spend"><h2>Session spend limits</h2>' +
       '<p class="stat-sub">Recorded native run-tree snapshots from up to 200 recent sessions, independent of the UTC window. Resumed trees overlap; these rows are not additive. Dollar caps stop on reported spend.</p>' +
       '<div id="usage-spend-snapshots"><p class="stat-sub">Loading spend snapshots…</p></div></div>'
     );
+    drawFitted(el("daily-card"), function (width) { return usageDailyHtml(s, width); });
     el("export-csv").addEventListener("click", function () { downloadUsage(range, "csv"); });
     el("export-json").addEventListener("click", function () { downloadUsage(range, "json"); });
     var snapshots = el("usage-spend-snapshots");

@@ -364,7 +364,9 @@ def test_a_runs_row_carries_the_sessions_pause_and_filters_by_its_recorded_outco
 
 def test_the_runs_list_draws_a_paused_run_as_the_sessions_list_does():
     out = _node(r"""
-vm.runInContext(fs.readFileSync(process.argv[1] + "/views_runs.js", "utf8"), context);
+for (const name of ["runs_charts.js", "views_runs.js"]) {
+  vm.runInContext(fs.readFileSync(process.argv[1] + "/" + name, "utf8"), context);
+}
 const pause = {kind: "quota", reset_at: Math.floor(Date.now() / 1000) + 600, resume: "manual"};
 console.log(JSON.stringify({
   paused: context.runStatusPill({session_id: "f-1", status: "failed", pause: pause}),

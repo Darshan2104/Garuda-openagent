@@ -38,7 +38,7 @@ var RC_OUTCOMES = [
   { key: "failed", label: "failed", filter: "failed" },
   { key: "stopped", label: "refused or cancelled", filter: "" },
   { key: "active", label: "in progress", filter: "" },
-  { key: "none", label: "no outcome", filter: "" }
+  { key: "none", label: "no outcome", filter: "no_outcome" }
 ];
 
 function rcOutcome(r) {
@@ -46,19 +46,17 @@ function rcOutcome(r) {
   if (outcome === "completed" || outcome === "failed") return outcome;
   if (outcome === "refused" || outcome === "cancelled") return "stopped";
   if (outcome) return "none";
-  // No outcome yet: a run still being written is in progress; one that stopped talking
-  // (abandoned, crashed) never recorded how it ended.
-  if (r.live) return "active";
-  if (r.stale || r.crashed) return "none";
-  return "active";
+  // No outcome yet: a run at work, waiting or queued is in progress; one that is not known
+  // to be (crashed, abandoned, unknown) never recorded how it ended.
+  return r.stale || r.crashed ? "none" : "active";
 }
 
-/* The status word a tooltip names, as the row's pill says it. */
+/* The one word for a run's state, everywhere it is named: the row's pill, a chart's tooltip
+ * and the trace's header. The server decides it (`run_state`, reads.py); a finished run's is
+ * its outcome, so native `success` and a flow's `completed` read the same. */
 function rcStatusWord(r) {
-  if (r.live) return "running";
   if (r.pause && typeof pauseLabel === "function") return pauseLabel(r.pause);
-  if (r.stale) return "abandoned";
-  return (r.state && r.state.outcome) || r.status || "unknown";
+  return r.run_state || (r.state && r.state.outcome) || r.status || "unknown";
 }
 
 function rcWhen(iso) {
@@ -408,11 +406,16 @@ function rcGeometry(width, n) {
            height: RC_PAD_T + RC_PLOT_H + RC_AXIS_B };
 }
 
-/* The x labels: when the first and last plotted runs started (a day apart or more, the date;
+/* When a run was last active: what the list is ordered by and its When column shows, so the
+ * axis reads in the order the bars stand. A start time ran backwards when a long run
+ * overlapped short ones. */
+function rcStamp(r) { return r.updated_at || r.created_at; }
+
+/* The x labels: when the first and last plotted runs ended (a day apart or more, the date;
  * within a day, the time), plus the middle run's when there is room for three. */
 function rcXLabels(runs, g) {
   if (!runs.length) return "";
-  var stamps = runs.map(function (r) { return r.created_at ? new Date(r.created_at) : null; });
+  var stamps = runs.map(function (r) { return rcStamp(r) ? new Date(rcStamp(r)) : null; });
   var first = stamps[0], last = stamps[stamps.length - 1];
   var sameDay = first && last && first.toDateString() === last.toDateString();
   var label = function (d) {
@@ -826,7 +829,7 @@ function rcActivate(group, source, i, withTip) {
     if (chart !== source) { if (chart.tip) chart.tip.hidden = true; return; }
     if (!withTip) return;
     var spec = RC_SPECS[chart.kind];
-    var meta = [run.agent, rcStatusWord(run), rcWhen(run.created_at)].filter(Boolean).join(" · ");
+    var meta = [run.agent, rcStatusWord(run), rcWhen(rcStamp(run))].filter(Boolean).join(" · ");
     var tip = rcTipNode(spec.rows(run), fmt.truncate(run.task || run.session_id, 90), meta,
                         chart.pointer === "touch" ? "Tap again to open the run" : "Click or press Enter to open the run");
     if (chart.tip) chart.tip.remove();
