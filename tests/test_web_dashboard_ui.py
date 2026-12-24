@@ -378,3 +378,89 @@ out.lines = [
     assert "hunter2" not in url and "AKIA1234567890" not in url and "tok_99" not in url
     assert multi == "first line"
     assert len(long) == 120 and long.endswith("…")
+
+
+def test_a_fix_copies_its_command_and_prose_alone_has_no_copy_button():
+    out = run_node(r"""
+for (const [name, fix] of Object.entries({
+  init: "Create one with `garuda init`.", ok: "Nothing to do.", setting: "Set `version: 1` in garuda.yaml.",
+  prose: "Wait for the reset time.", two: "Merge it (`garuda sessions merge a`), or `ps -p 3`.",
+  hostile: "Run `<img src=x> y`."})) out[name] = context.fixHtml(fix);
+""")
+    copied = {name: re.findall(r'data-copy="([^"]*)"', html) for name, html in out.items()}
+    assert copied == {"init": ["garuda init"], "ok": [], "setting": [], "prose": [],
+                      "two": ["garuda sessions merge a", "ps -p 3"], "hostile": []}
+    assert out["ok"] == "" and "`" not in out["init"] and "<img" not in out["hostile"]
+
+
+def test_a_crashed_session_never_reads_as_running():
+    out = run_node(r"""
+const row = (work, crashed) => ({session_id: "s", name: "n", label: crashed ? "crashed" : work, crashed,
+  state: {work, process: "exited", outcome: null}, usage: "unknown", cost: "unknown",
+  created_at: "2026-01-01T00:00:00Z"});
+const page = r => context.sessionHeadHtml({row: r, stop: {phase: "idle"}}) + context.sessionOverviewHtml(r) +
+  context.sessionResultHtml(r);
+out.crashed = page(row("working", true)); out.working = page(row("working", false)); out.queued = page(row("queued", false));
+""")
+    assert "worker process is gone" in out["crashed"]
+    for claim in ("Still running", "· running", ">live<"):
+        assert claim not in out["crashed"] and claim in out["working"]
+    assert "Waiting in the queue" in out["queued"] and "running" not in out["queued"].replace('pill running', "")
+
+
+def test_metered_usage_is_shown_and_an_incomplete_sum_is_a_lower_bound():
+    out = run_node(r"""
+const m = (t, tu, c, cu) => context.meteredText({usage: "unknown", cost: "unknown",
+  metered: {total_tokens: t, tokens_unknown_calls: tu, cost_usd: c, cost_unknown_calls: cu}});
+out.none = context.meteredText({usage: "unknown", cost: "unknown"});
+out.full = m(2100, 0, 0.5, 0); out.part = m(2100, 1, 0.5, 1); out.blank = m(0, 0, 0, 2);
+""")
+    assert out["none"] == out["blank"] == {"usage": "unknown", "cost": "unknown"}
+    assert out["full"] == {"usage": "2.1k tokens", "cost": "$0.5000"}
+    assert out["part"] == {"usage": "≥ 2.1k tokens", "cost": "≥ $0.5000"}
+
+
+def test_get_started_ticks_what_is_done_and_goes_after_the_first_run():
+    out = run_node(r"""
+const card = (id, login, available) => ({id, available: available !== false, login: {state: login}});
+const show = (sessions, roles, harnesses, ready) => {
+  context.STATE.config = {native_models: {default: {credential: {ready, state: ready ? "ready" : "missing_key"}}, aliases: []}};
+  return context.homeStartHtml({overview: {sessions_total: sessions}, providers: {harnesses},
+    setup: {roles: roles.map(h => ({role: "r", harness: h})), diagnostics: []}});
+};
+out.fresh = show(0, [], [card("claude", "not_checked"), card("codex", "not_checked", false)], false);
+out.none = show(0, [], [card("claude", "not_checked", false)], false);
+out.ready = show(0, ["claude"], [card("claude", "authenticated")], false);
+out.other = show(0, ["codex"], [card("claude", "authenticated"), card("codex", "logged_out")], false);
+out.key = show(0, [], [], true);
+out.later = show(3, [], [], false);
+out.model = context.homeNativeModel();
+""")
+
+    def done(html):
+        return dict(re.findall(r'data-step="(\w+)" data-done="(\w+)"', html))
+
+    assert done(out["fresh"]) == {"login": "false", "init": "false", "run": "false"}
+    copied = re.findall(r'data-copy="([^"]*)"', out["fresh"])
+    assert copied[:3] == ["claude auth login", "garuda doctor --runtime claude", "garuda init"]
+    assert copied[3].startswith("garuda run -t ")
+    assert "Install Claude Code or Codex first" in out["none"] and "auth login" not in out["none"]
+    assert done(out["ready"]) == {"login": "true", "init": "true", "run": "false"}
+    # Logged in to a harness no role uses is not a login a run can use.
+    assert done(out["other"])["login"] == "false" and "codex login" in out["other"]
+    assert done(out["key"]) == {"login": "true", "init": "false", "run": "false"}
+    assert out["later"] == "" and out["model"] == "missing"
+
+
+def test_many_rows_of_one_kind_fold_after_the_newest_few():
+    out = run_node(r"""
+const rows = (n, hours) => Array.from({length: n}, (_, i) => ({row: {updated_at: new Date(Date.now() - hours * 3600e3).toISOString()},
+  item: {key: "k" + hours + i, html: "<li>" + i + "</li>"}}));
+const fold = list => { const items = []; context.homeFoldOld(items, list, "crashed");
+  const last = items[items.length - 1].html.match(/<summary>(.*?)<\/summary>/);
+  return [items.length, last && last[1]]; };
+out.few = fold(rows(4, 1)); out.many = fold(rows(15, 1)); out.old = fold(rows(2, 48)); out.both = fold(rows(5, 1).concat(rows(2, 48)));
+""")
+    assert out == {"few": [4, None], "many": [4, "12 more crashed sessions"],
+                   "old": [1, "2 crashed sessions older than a day"],
+                   "both": [4, "4 more crashed sessions, 2 older than a day"]}

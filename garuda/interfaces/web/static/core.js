@@ -214,7 +214,17 @@ function el(id) { return document.getElementById(id); }
 
 function view() { return el("view"); }
 
-function render(html) { view().innerHTML = html; }
+/* Draw a page, and name the browser tab after its heading ("Runs", a run's task). */
+function render(html) {
+  var node = view();
+  node.innerHTML = html;
+  var heading = node.querySelector ? node.querySelector("h1") : null;
+  if (heading) setPageTitle(heading.textContent);
+}
+
+function setPageTitle(name) {
+  document.title = (name ? fmt.truncate(name, 60) + " · " : "") + "Garuda";
+}
 
 function toast(message) {
   var node = el("toast");

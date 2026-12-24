@@ -1050,6 +1050,30 @@ def _spend(meta: dict) -> dict | None:
             "inherited": inherited}
 
 
+def _metered(meta: dict) -> dict[str, Any] | None:
+    """The tokens and cost in a native run's recorded ``metrics``, with how many calls left
+    each out (the sum is then a lower bound). ``None`` when the run recorded none."""
+    metrics = meta.get("metrics")
+    purposes = metrics.get("by_call_purpose") if isinstance(metrics, dict) else None
+    rows = [row for row in purposes.values() if isinstance(row, dict)] if isinstance(purposes, dict) else []
+
+    def number(value) -> float:
+        return value if isinstance(value, (int, float)) and not isinstance(value, bool) else 0
+
+    def missing(row) -> float:
+        counts = row.get("usage_unknown_calls")
+        return max((number(counts.get(k)) for k in ("prompt_tokens", "completion_tokens", "total_tokens")),
+                   default=0) if isinstance(counts, dict) else 0
+
+    if not rows:
+        return None
+    return {"calls": sum(number(r.get("calls")) for r in rows),
+            "total_tokens": sum(number(r.get("total_tokens")) for r in rows),
+            "tokens_unknown_calls": sum(missing(r) for r in rows),
+            "cost_usd": round(sum(number(r.get("cost_usd")) for r in rows), 8),
+            "cost_unknown_calls": sum(number(r.get("cost_unknown_calls")) for r in rows)}
+
+
 def session_row(store, meta: dict, *, queue_index: dict | None = None, liveness=None) -> dict[str, Any]:
     """The shared row for one session."""
     session_id = meta.get("session_id") or ""
@@ -1108,6 +1132,8 @@ def session_row(store, meta: dict, *, queue_index: dict | None = None, liveness=
         "quota_recovery": meta.get("quota_recovery"),
         "usage": UNKNOWN,
         "cost": UNKNOWN,
+        # A native run's own model calls, summed when it ended; ``None`` for any other session.
+        "metered": _metered(meta),
         "spend": _spend(meta),
         "created_at": meta.get("created_at"),
         "updated_at": meta.get("updated_at"),

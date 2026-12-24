@@ -36,7 +36,7 @@ function overviewView() {
   render(
     '<div id="home-root">' +
     '<div class="page-head"><h1>Overview</h1><span class="meta" id="home-updated"></span></div>' +
-    '<div id="home-unreadable"></div>' +
+    '<div id="home-unreadable"></div><div id="home-start"></div>' +
     '<section class="card home-section" id="home-attention" aria-labelledby="home-attention-h">' +
     '<h2 id="home-attention-h">Needs attention</h2><ul class="home-list" id="home-attention-list"></ul>' +
     '<div class="home-status" id="home-attention-status"></div></section>' +
@@ -53,6 +53,7 @@ function overviewView() {
     '<p class="home-foot"><a href="#/providers">Providers</a></p></section>' +
     "</div>"
   );
+  el("home-root").addEventListener("click", copyClicked);
   el("home-root").addEventListener("click", function (event) {
     var button = event.target.closest("button[data-home-retry]");
     if (!button || HOME !== state) return;
@@ -210,10 +211,20 @@ function homeChildrenHtml(children) {
   }).join("") + "</ul>";
 }
 
-/* --- needs attention: older rows fold ------------------------------------------------------
- * Rows older than a day fold into one expandable line per kind, newest first; nothing is
+/* What tells two rows of one name apart: the short id and the task's first words, as on
+ * Sessions, then who runs it. A flow says its own name, not "flow · flow". */
+function homeWhoHtml(row) {
+  var task = fmt.truncate(firstLine(row.task), 64);
+  var who = row.kind === "flow" ? (row.flow && row.flow.name ? "flow " + row.flow.name : "flow") : identityText(row);
+  return "<code>" + esc(String(row.session_id).slice(0, 8)) + "</code>" + (task ? " · " + esc(task) : "") + " · " + esc(who);
+}
+
+/* --- needs attention: older and further rows fold ------------------------------------------
+ * Rows older than a day, and those past the newest few, fold into one expandable line per
+ * kind, newest first, so one cause cannot push everything else off the screen. Nothing is
  * hidden or deleted, and a fold the user opened stays open across refreshes. */
 var HOME_FOLD_AGE_MS = 24 * 3600 * 1000;
+var HOME_ROWS_PER_KIND = 3;
 var HOME_FOLDS_OPEN = {};
 var HOME_FOLD_WORDS = { crashed: "crashed session", waiting: "waiting session", paused: "paused flow" };
 
@@ -224,12 +235,18 @@ function homeFoldOld(items, rows, kind) {
     var at = new Date(pair.row.updated_at).getTime();
     (!isNaN(at) && now - at > HOME_FOLD_AGE_MS ? old : fresh).push(pair.item);
   });
+  // One row more than the limit is shown: a line saying "1 more" would take its place.
+  var more = fresh.length > HOME_ROWS_PER_KIND + 1 ? fresh.splice(HOME_ROWS_PER_KIND) : [];
   fresh.forEach(function (item) { items.push(item); });
+  var words = HOME_FOLD_WORDS[kind] || kind;
+  var summary = !more.length ? homePlural(old.length, words) + " older than a day"
+    : more.length + old.length + " more " + words + "s" + (old.length ? ", " + old.length + " older than a day" : "");
+  old = more.concat(old);
   if (!old.length) return;
   var inner = old.map(function (item) { return item.html; }).join("");
   items.push({ key: "fold:" + kind, html: '<li class="home-row home-fold" data-key="fold:' + esc(kind) + '" data-kind="' + esc(kind) + '">' +
     '<details class="home-fold-details" data-fold="' + esc(kind) + '"><summary>' +
-    esc(homePlural(old.length, HOME_FOLD_WORDS[kind] || kind)) + " older than a day</summary>" +
+    esc(summary) + "</summary>" +
     '<ul class="home-list home-fold-list">' + inner + "</ul></details></li>" });
 }
 
@@ -426,6 +443,61 @@ function homeSlowAttention(state, harnesses) {
   return items;
 }
 
+/* --- get started: from a fresh install to a first run ---------------------------------------
+ * Shown until a first session exists. Each step is ticked from what the reads say; a login
+ * nobody checked is "not checked yet", never a guess. The commands are the quickstart's. */
+var HOME_QUICKSTART = "https://darshan2104.github.io/Garuda-openagent/overview/quickstart/";
+var HOME_LOGINS = { claude: "claude auth login", codex: "codex login" };
+var HOME_FIRST_RUN = 'garuda run -t "Summarize this repository in three short bullet points."';
+
+/* Whether a native model could run: "ready", "missing" (no credential for any), or "unknown". */
+function homeNativeModel() {
+  var native = STATE.config && STATE.config.native_models;
+  if (!native) return "unknown";
+  var states = [native.default].concat(native.aliases || []).map(function (m) { return (m && m.credential) || {}; });
+  if (states.some(function (c) { return c.ready; })) return "ready";
+  return states.every(function (c) { return c.state === "missing_key" || c.state === "subscription"; }) ? "missing" : "unknown";
+}
+
+function homeCommand(text) { return "<code>" + esc(text) + "</code> " + copyButtonHtml(text); }
+
+function homeStartHtml(state) {
+  var o = state.overview;
+  if (!o || !state.setup || !state.providers || o.sessions_total || (o.unreadable_sessions || {}).count) return "";
+  var roles = state.setup.roles || [];
+  var used = homeHarnesses(state).map(function (h) { return h.id; });
+  var cards = (state.providers.harnesses || []).filter(function (c) {
+    return c.id !== "native" && c.available && (!roles.length || used.indexOf(c.id) >= 0);
+  });
+  var loggedIn = cards.filter(function (c) { return homeLoginReading(c).state === "authenticated"; })[0];
+  var key = homeNativeModel() === "ready";
+  var quickstart = '<a href="' + HOME_QUICKSTART + '" target="_blank" rel="noopener noreferrer">quickstart</a>';
+
+  var known = cards.filter(function (c) { return HOME_LOGINS[c.id]; });
+  var logins = known.map(function (c) { return homeCommand(HOME_LOGINS[c.id]); });
+  var login = loggedIn ? esc(loggedIn.id) + " is logged in." : key ? "A model key is set for Garuda's own agent."
+    : (logins.length ? logins.join(" or ") + " Already logged in? " + homeCommand("garuda doctor --runtime " + known[0].id) + " records it."
+      : "Install Claude Code or Codex first: the " + quickstart + " has the commands.") +
+      " A model API key works too (" + quickstart + ").";
+  var broken = (state.setup.diagnostics || []).some(function (d) { return d.level === "error" && /^config\./.test(d.code || ""); });
+  var init = roles.length ? homePlural(roles.length, "role") + " configured."
+    : broken ? 'Your garuda.yaml has an error: <a href="#/setup">Setup</a> says what to fix.'
+    : homeCommand("garuda init") + " It proposes them from the harnesses it finds." +
+      (key && !loggedIn ? " Optional with a model key; flows need it." : "");
+  var flows = STATE.health && STATE.health.capabilities && STATE.health.capabilities.starter_start;
+  var run = homeCommand(HOME_FIRST_RUN) + " Run it in your project's folder" +
+    (flows ? ', or start one from <a href="#/flows">Flows</a>.' : ".");
+  function step(name, title, done, html) {
+    return '<li class="home-row" data-step="' + name + '" data-done="' + done + '"><span class="pill ' + (done ? "success" : "unknown") + '">' +
+      (done ? "done" : "to do") + '</span> <strong class="home-name">' + title + '</strong><span class="home-what">' + html + "</span></li>";
+  }
+  return '<section class="card home-section" aria-labelledby="home-start-h"><h2 id="home-start-h">Get started</h2>' +
+    '<p class="stat-sub">Three steps in a terminal, from install to your first run.</p><ol class="home-list">' +
+    step("login", "Log in to a harness", !!(loggedIn || key), login) +
+    step("init", "Set up your roles", roles.length > 0, init) +
+    step("run", "Start a first run", false, run) + "</ol></section>";
+}
+
 /* --- rendering ------------------------------------------------------------------------- */
 
 function homeRenderAll(state) {
@@ -445,8 +517,14 @@ function homeRenderAll(state) {
   if (state.setupError) status.push(homeError("configuration", state.setupError, "setup"));
   if (state.providersError) status.push(homeError("harness state", state.providersError, "providers"));
   if (slowPending) status.push(homeStatus("pending", "Checking configuration and harnesses…"));
+  var start = homeStartHtml(state);
+  homeSet(el("home-start"), start);
   if (!attention.length && o && !status.length) {
-    status.push(homeStatus("calm", "Nothing needs you right now"));
+    // Calm only when it is: with no role and no model key, nothing can run from here.
+    status.push(start ? homeStatus("more", "No run yet: the steps above get you to your first one.")
+      : !state.setup.roles.length && homeNativeModel() === "missing"
+        ? homeStatus("more", 'No session needs you, but this dashboard found no role and no model key to run with · <a href="#/setup">Setup</a>')
+        : homeStatus("calm", "Nothing needs you right now"));
   } else if (!attention.length && o && !state.overviewError) {
     status.unshift(homeStatus("calm", "No session needs you."));
   }
@@ -462,7 +540,7 @@ function homeRenderAll(state) {
       homeSessionLink(r) + (r.kind === "flow" ? ' <span class="pill unknown">flow</span>' : "") +
       ' <span class="pill ' + (r.state && r.state.work === "working" ? "running" : "unknown") + '" data-state="' + esc(listStateLabel(r)) + '">' +
       esc(label) + "</span>" +
-      '<span class="home-what stat-sub">' + esc(identityText(r)) + step + homeLiveText(r.in_flight) + "</span>" +
+      '<span class="home-what stat-sub">' + homeWhoHtml(r) + step + homeLiveText(r.in_flight) + "</span>" +
       '<span class="home-age">' + esc(homeElapsed(r.created_at)) + "</span>" + homeChildrenHtml(r.children));
   }) : [];
   homePatchList(el("home-running-list"), running);
@@ -485,7 +563,7 @@ function homeRenderAll(state) {
     return homeRow("recent:" + r.session_id, "recent",
       homeSessionLink(r) + (r.kind === "flow" ? ' <span class="pill unknown">flow</span>' : "") +
       '<span class="home-chips">' + chip("outcome", outcome, r.pause ? "chip-pause" : outcomeClass(outcome)) + " " + verificationChip(r.verification) + "</span>" +
-      '<span class="home-what stat-sub">' + esc(identityText(r)) + (r.pause ? "" : resumeLinkHtml(r)) + "</span>" +
+      '<span class="home-what stat-sub">' + homeWhoHtml(r) + (r.pause ? "" : resumeLinkHtml(r)) + "</span>" +
       '<span class="home-age">' + esc(fmt.when(r.updated_at)) + "</span>");
   }) : [];
   homePatchList(el("home-recent-list"), recent);

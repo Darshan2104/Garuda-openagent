@@ -165,12 +165,18 @@ def export_rows(records, range_name: str, now: float) -> list[dict]:
                                  key=lambda r: (r["time"], r.get("key", "")))]
 
 
+def _spreadsheet_time(epoch: float) -> str:
+    """UTC as ``2026-12-24 09:30:00``, which a spreadsheet reads as a date; JSON keeps epoch seconds."""
+    return datetime.fromtimestamp(epoch, timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+
+
 def export_csv(rows: list[dict]) -> str:
     out = io.StringIO()
     writer = csv.DictWriter(out, fieldnames=EXPORT_FIELDS, lineterminator="\n")
     writer.writeheader()
     for row in rows:
-        writer.writerow({k: ("" if v is None else v) for k, v in row.items()})
+        writer.writerow({k: ("" if v is None else v) for k, v in row.items()}
+                        | {"time": _spreadsheet_time(row["time"])})
     return out.getvalue()
 
 

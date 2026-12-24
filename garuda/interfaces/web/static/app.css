@@ -657,6 +657,7 @@ a.attempt-trace { margin-left: 4px; }
 
 /* --- .table-stack: label/value cards on a phone (cells carry data-th) --- */
 @media (max-width: 760px) {
+  #rt-table tr { padding-inline: var(--s4); }
   .table-stack thead { display: none; }
   .table-stack, .table-stack :is(tbody, tfoot) { display: block; width: 100%; }
   .table-wrap:has(> .table-stack) { overflow-x: visible; }
@@ -713,6 +714,12 @@ a.attempt-trace { margin-left: 4px; }
 .home-list:not(:empty) + .home-status:not(:empty) { margin-top: var(--s3); }
 .home-error { font-size: 13px; overflow-wrap: anywhere; }
 .home-error .btn { margin-left: 4px; }
+#home-start:empty { display: none; }
+#home-start code { color: var(--text); overflow-wrap: anywhere; }
+#home-start .home-row > .pill { min-width: 72px; }
+#home-start .home-what { flex-basis: 60%; line-height: 2; }
+.inbox-how { margin: 0 0 var(--s4); font-size: 13px; }
+.inbox-how > summary { color: var(--muted); cursor: pointer; width: max-content; }
 .home-foot { margin: var(--s3) 0 0; font-size: 13px; }
 .home-foot a { text-decoration: none; font-weight: 500; }
 .home-foot a::after { content: " →"; }

@@ -42,7 +42,7 @@ function _allZero(values) {
  * of the card it lives in. A 640x150 box in a quarter-width tile renders text slightly
  * under 10px; the same box across a full-width strip stretches it to 22px. Hence the
  * per-chart dimensions rather than one global pair. */
-function _frame(inner, title, width, height) {
+function _frame(inner, title, width, height, left) {
   width = width || CHART_W;
   height = height || CHART_H;
   return (
@@ -50,34 +50,78 @@ function _frame(inner, title, width, height) {
     '<svg viewBox="0 0 ' + width + " " + height + '" ' +
     'role="img" aria-label="' + esc(title) + '">' +
     inner +
-    '<line class="axis" x1="0" y1="' + (height - PAD_B) + '" x2="' + width +
+    '<line class="axis" x1="' + (left || 0) + '" y1="' + (height - PAD_B) + '" x2="' + width +
     '" y2="' + (height - PAD_B) + '"></line>' +
     "</svg></figure>"
   );
 }
 
-/* Vertical bars, newest last. `labelFor` may return "" to skip a label. */
+/* Draw `html(width)` into `host` at its own width, one viewBox unit per pixel, and again when
+ * that width changes: labels keep their size on a phone instead of scaling with the card. */
+function drawFitted(host, html) {
+  if (!host) return;
+  var drawn = null;
+  var draw = function () {
+    var style = window.getComputedStyle(host);
+    var width = Math.floor(host.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight));
+    if (width <= 0 || width === drawn) return;
+    drawn = width;
+    host.innerHTML = html(width);
+  };
+  if (typeof window === "undefined" || !window.getComputedStyle) { host.innerHTML = html(CHART_W); return; }
+  draw();
+  if (window.ResizeObserver) {
+    var observer = new ResizeObserver(function () {
+      if (!host.isConnected) { observer.disconnect(); return; }
+      requestAnimationFrame(draw);
+    });
+    observer.observe(host);
+  }
+}
+
+/* Vertical bars, newest last, one slot per item, over a labelled scale. `tick` names an item
+ * under the axis; as many are drawn as fit, always the first and the last. `gap: true` marks
+ * an item whose value was not recorded: a tick on the axis, never a bar of height zero. */
 function bars(series, opts) {
   opts = opts || {};
   var values = series.map(function (d) { return d.value; });
   if (!series.length || _allZero(values)) return _empty(opts.title, opts.emptyNote);
-  var max = opts.max || _scale(values);
-  var usable = CHART_H - PAD_B - 6;
-  var slot = (CHART_W - PAD_L * 2) / series.length;
+  var chartW = opts.width || CHART_W;
+  var scale = rcNiceTicks(Math.max(3, _scale(values)));  // whole-number steps
+  var base = CHART_H - PAD_B;
+  var usable = base - 12;
+  var left = RC_PAD_L;
+  var slot = (chartW - left - PAD_L) / series.length;
   var width = Math.max(1, Math.min(slot - 2, 28));
   var out = "";
+  scale.ticks.forEach(function (value) {
+    var y = base - (value / scale.top) * usable;
+    if (value) out += '<line class="axis" x1="' + left + '" y1="' + y.toFixed(1) + '" x2="' + chartW + '" y2="' + y.toFixed(1) + '"></line>';
+    out += '<text class="axis-text" x="' + (left - 6) + '" y="' + (y + 3).toFixed(1) + '" text-anchor="end">' +
+      esc(rcCompact(value, scale.top)) + "</text>";
+  });
+  // About 60px a label, counted back from the newest, which is the one people look for.
+  var every = Math.max(1, Math.ceil(60 / slot));
+  var lastIndex = series.length - 1;
   for (var i = 0; i < series.length; i++) {
     var d = series[i];
     var value = typeof d.value === "number" && isFinite(d.value) ? d.value : 0;
-    var h = Math.max(value > 0 ? 1 : 0, (value / max) * usable);
-    var x = PAD_L + slot * i + (slot - width) / 2;
-    var cls = "bar" + (d.cls ? " " + d.cls : "");
-    out +=
-      '<rect class="' + cls + '" x="' + x.toFixed(1) + '" y="' + (CHART_H - PAD_B - h).toFixed(1) +
-      '" width="' + width.toFixed(1) + '" height="' + h.toFixed(1) + '" rx="1">' +
-      "<title>" + esc(d.label || "") + "</title></rect>";
+    var h = Math.max(value > 0 ? 1 : 0, (value / scale.top) * usable);
+    var middle = left + slot * i + slot / 2;
+    var title = "<title>" + esc(d.label || "") + "</title>";
+    if (value > 0) {
+      out += '<rect class="bar' + (d.cls ? " " + d.cls : "") + '" x="' + (middle - width / 2).toFixed(1) + '" y="' + (base - h).toFixed(1) +
+        '" width="' + width.toFixed(1) + '" height="' + h.toFixed(1) + '" rx="1">' + title + "</rect>";
+    } else if (d.gap) {
+      out += '<line class="gap-tick" x1="' + middle.toFixed(1) + '" y1="' + (base - 5) + '" x2="' + middle.toFixed(1) +
+        '" y2="' + (base + 5) + '">' + title + "</line>";
+    }
+    var fromEnd = lastIndex - i;
+    if (d.tick && (i === 0 || (fromEnd % every === 0 && (i >= every || i === lastIndex)))) {
+      out += '<text class="axis-text" x="' + middle.toFixed(1) + '" y="' + (base + 15) + '" text-anchor="middle">' + esc(d.tick) + "</text>";
+    }
   }
-  return _frame(out, opts.title);
+  return _frame(out, opts.title, chartW, CHART_H, left);
 }
 
 /* Context pressure per turn: a fraction of capacity, 0..1, with compaction markers.

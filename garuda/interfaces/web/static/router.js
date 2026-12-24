@@ -47,10 +47,14 @@ function navigate() {
   stopHomeView();
   var hash = location.hash || "#/";
   setActiveNav(hash);
-  for (var i = 0; i < ROUTES.length; i++) {
+  // A path that does not decode (`#/runs/%zz`) names nothing: no route below may decode it.
+  var readable = true;
+  try { decodeURIComponent(hash.split("?")[0]); } catch (e) { readable = false; }
+  for (var i = 0; readable && i < ROUTES.length; i++) {
     var match = hash.match(ROUTES[i][0]);
     if (match) { ROUTES[i][1](match); return; }
   }
+  setPageTitle("No such view");
   render('<div class="empty" id="no-such-view"><p><strong>No such view.</strong></p>' +
          '<p class="stat-sub">Nothing lives at <code>' + esc(hash) + "</code>.</p>" +
          '<p class="empty-links"><a class="btn btn-primary" href="#/">Go to the overview</a> ' +
@@ -106,6 +110,8 @@ function setActiveNav(hash) {
   }
   var label = el("nav-current");
   if (label) label.textContent = current ? navLabel(current) : "Menu";
+  // The page's own heading replaces this once it renders (core.js render()).
+  setPageTitle(current ? navLabel(current) : "");
 }
 
 function navLabel(link) {

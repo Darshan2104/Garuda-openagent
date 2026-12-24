@@ -318,7 +318,10 @@ raw payloads may).
 
 ## Overview
 
-`#/` answers "what is happening, and does anything need me?" in four sections:
+`#/` answers "what is happening, and does anything need me?" in four sections.
+On a fresh install a **Get started** list comes first: log in to a harness, run
+`garuda init`, start a first run, each with a command to copy and ticked once
+done. It goes away with your first session.
 
 - **Needs attention** lists only what applies, each with its age and a link to
   where you act: approvals waiting (with expired ones counted apart, since they
@@ -340,8 +343,10 @@ raw payloads may).
   it; configuration errors →
   **Setup**; a harness a role uses that is unavailable, logged out or not in
   the runtime catalog → **Providers**. With nothing to show it says
-  **Nothing needs you right now**. Crashed, waiting and paused rows older than
-  a day fold into one line per kind (**3 crashed sessions older than a day**),
+  **Nothing needs you right now**, unless it found no role and no model key,
+  so no run could start. Crashed, waiting and paused rows past the newest three
+  of a kind, or older than a day, fold into one line per kind (**12 more crashed
+  sessions**, **3 crashed sessions older than a day**),
   newest first; expanding it shows every one, nothing is hidden or deleted,
   and an expanded fold stays expanded across refreshes.
 - **Running now**: queued, working and waiting sessions with runtime, role,
@@ -350,7 +355,8 @@ raw payloads may).
   turn and last activity from the flow's live view. The step's own session is
   listed under its flow, linked by what it recorded (its `flow_step`, or the
   flow's live view naming it), not as a second unrelated row.
-- **Recent**: the last eight finished sessions with outcome and verification
+- **Recent**: the last eight finished sessions, each with its short id and the
+  start of its task, with outcome and verification
   as separate chips (a review is never shown as verification).
 - **Harness health**: one row per harness your roles or their fallbacks use,
   with availability and the last recorded login reading and its age (`login
@@ -1146,8 +1152,9 @@ type, so a record with one odd value is listed rather than left out: a `state`
 that isn't the four-fact object, for example, is read from the legacy `status`
 field. A flow step's own session names its flow and step in the
 list (**step build (attempt 1) of flow …**) and on its page. A queue that can't be read shows as `unknown`, not as empty. A
-session row's own usage and cost still read `unknown`; the Usage page has the
-totals, and a session's detail adds `reported_usage`, what an external harness's
+row's `metered` block has the tokens and cost a finished native run recorded
+(shown as **≥** when some calls reported none); without one, usage and cost read
+`unknown`. The Usage page has the totals, and a session's detail adds `reported_usage`, what an external harness's
 adapter reported (see [Sessions](../harness/sessions.md#external-harness-sessions)).
 
 ## Chat
@@ -1327,7 +1334,8 @@ decision.
   and denied. The card shows the server's message, code and status.
 - If the browser abandons an approval it was polling, Garuda denies it instead
   of leaving the run blocked.
-- How long a request waits, by kind (the page says so at the top):
+- How long a request waits, by kind (the page says so under **How long a request
+  waits**):
   - a session-file request (a chat, a background flow step) waits until its
     expiry, shown on its card: 300 s, or for a background step
     `approvals.park_timeout_sec` (300 s by default, 30 s to 24 h). After that
@@ -1346,7 +1354,8 @@ decision.
 `#/usage` summarizes the [usage ledger](../features/usage-and-limits.md#the-usage-ledger) over the
 last 24 hours, 7 days or 30 days (rolling UTC windows): totals, the share of
 work by type, a harness × model table, tokens per day, and tables by role, by
-origin (run, subagent, flow, consult) and by opaque project ID, with the median
+origin (run, subagent, flow, consult) and by project (its folder's name, or its
+opaque ID when no saved session names one), with the median
 tokens and duration per native call.
 
 - **Units stay apart.** Native calls, external-harness turns and snapshots are
@@ -1361,7 +1370,8 @@ tokens and duration per native call.
   only as adapter snapshots (running figures, never summed); the tile counts
   those reports and the sessions that sent them.
 - **Export CSV / JSON** downloads fixed schema fields: identities and counts,
-  no text, paths or account names.
+  no text, paths or account names. The CSV's `time` is a UTC date and time a
+  spreadsheet can read; the JSON's is epoch seconds.
 - These statistics are a report. They never choose a harness or model.
 - After project-key recovery, usage groups old IDs through verified aliases;
   an unfinished recovery refuses grouped reporting until
@@ -1445,7 +1455,8 @@ group (see [Chat on a runtime](#chat-on-a-runtime)); the board adds:
   Codex is an ACP adapter, while the login check runs the vendor CLI itself, so
   a harness can be logged in and still unavailable until you install its adapter;
 - **Log in** and **Log out** on a runtime's row (see
-  [Log in to a runtime](#log-in-to-a-runtime));
+  [Log in to a runtime](#log-in-to-a-runtime)), and **How to install** when its
+  executable or adapter is missing;
 - a preview and an explicit **prepare** step for a native-to-ACP handoff;
 - the session's own changes, separated from changes that were already in the
   workspace; and
@@ -1481,7 +1492,7 @@ guidance on the row instead of a button; run that yourself. **Log out**
 appears only where the vendor documents a logout command, and asks before it
 runs.
 
-A panel opens above the board with the command's output as it runs. A sign-in
+A panel opens below the runtimes table with the command's output as it runs. A sign-in
 URL is a link, a device or one-time code is shown large with a **Copy**
 button, and the input line is enabled only while the command is asking for
 something, such as pasting back the code your browser shows. Press **Send** or

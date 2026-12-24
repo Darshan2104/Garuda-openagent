@@ -209,6 +209,24 @@ with sync_playwright() as p:
     expect(page.locator("#rt-diff-session")).to_have_value("newer-draft")
     page.unroute("**/api/runs/*/diff")
 
+    # --- renewing the login checks keeps what was typed -------------------------
+    page.route("**/api/providers/refresh", lambda route: route.fulfill(json={}))
+    page.evaluate("document.querySelector('#rt-table').dataset.old = '1'")
+    page.click("#rt-login-refresh")
+    page.wait_for_selector("#rt-table:not([data-old])", timeout=15000)
+    expect(page.locator("#rt-diff-session")).to_have_value("newer-draft")
+    page.unroute("**/api/providers/refresh")
+
+    # --- a runtime that is not installed offers the install steps, in view on a phone
+    page.set_viewport_size({"width": 390, "height": 844})
+    offline = page.locator("#rt-table tr").filter(has=page.locator('a[data-rt="offline"]'))
+    check("a missing runtime offers no Log in", offline.locator("[data-rt-login]").count() == 0)
+    offline.locator("[data-rt-install]").click()
+    page.wait_for_selector("#rt-detail.card h2")
+    box = page.locator("#rt-detail").bounding_box()
+    check("its details scroll into view", box is not None and 0 <= box["y"] < 844, str(box))
+    page.set_viewport_size({"width": 1500, "height": 1100})
+
     # --- read-only dashboard disables mutating controls -----------------------
     # NOTE: a different port is a different origin with its own session
     # storage, so the token bootstrap repeats here.
