@@ -135,6 +135,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from garuda.acp import login_refresh
 from garuda.flows import artifacts as art
 from garuda.flows import combine, measure, patch_change, prompting, stray_changes
 from garuda.flows.delegate import (
@@ -447,6 +448,26 @@ class _EditDelegate(_Delegate):
             return None
         return recorded
 
+    async def _call(self, launch):
+        """One launch; locked to its copy (#1183), its harness first refreshes a login
+        near expiry outside the lock (#1190), and a session its harness then refuses
+        for its login says so and what to run (``harness.login_expired``)."""
+        if not getattr(self, "confined", False):
+            return await super()._call(launch)
+        runtime_id = launch.role_plan.runtime_id
+        problem = await login_refresh.refresh(runtime_id)
+        outcome = await super()._call(launch)
+        if outcome.success or outcome.quota_wait \
+                or not login_refresh.expired(await self._cause(outcome)):
+            return outcome
+        return dataclasses.replace(outcome, error=login_refresh.message(runtime_id, problem),
+                                   error_code=login_refresh.EXPIRED)
+
+    async def _cause(self, outcome):
+        if outcome.error_code == login_refresh.EXPIRED:
+            return {"code": login_refresh.EXPIRED, "detail": outcome.error}
+        return await super()._cause(outcome)
+
     def _repository(self, holder: Path) -> Path:
         return combine.worker_repository(self.base, holder / "work")
 
@@ -624,6 +645,8 @@ class _EditDelegate(_Delegate):
         from garuda.flows.engine import _settled_sync
 
         extra = dict(extra or {})
+        if outcome is not None and outcome.error_code == login_refresh.EXPIRED:
+            reason = f"{login_refresh.EXPIRED}: {outcome.error}"
         if status == "done":
             try:
                 extra["patch"] = await _settled_sync(self._capture, label, task)
