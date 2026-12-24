@@ -178,7 +178,7 @@ with sync_playwright() as p:
 
     # A run in flight has no session_end and an unfinished last turn because it is running:
     # neither the page's own notices nor the reader's warnings may call that a stop.
-    alarms = [text for text in ("No session_end in the log", "TURN NEVER FINISHED",
+    alarms = [text for text in ("without recording an outcome", "no end record", "never finished",
                                 "no_session_end", "turn_never_finished")
               if text in page.inner_text("#view")]
     never = [f.inner_text() for f in page.query_selector_all(".turn-flags .flag-err")
@@ -338,8 +338,8 @@ with sync_playwright() as p:
         problems.append(f"expected the approved gate to appear, found {gates} gate cards")
     if final_state["filter"] != "tool_call" or final_state["rows"] != before_state["rows"]:
         problems.append(f"the final refresh reset the raw-events pane: {final_state}")
-    if "No session_end" in page.inner_text("#view"):
-        problems.append("a run that finished cleanly still shows 'No session_end'")
+    if page.query_selector("#trace-cause") or "no end record" in page.inner_text("#view"):
+        problems.append("a run that finished cleanly still shows why it stopped")
 
     tail_before = tail_requests()
     page.wait_for_timeout(4000)

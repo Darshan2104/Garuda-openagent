@@ -27,7 +27,31 @@ function runFilters() {
   return { q: params.q || "", status: params.status || "", agent: params.agent || "" };
 }
 
+/* Where the reader was in the list, kept in this history entry: Back from a run (or a
+ * reload) returns to the same rows at the same place, while a link to Runs starts fresh. A
+ * filter change makes or replaces the entry, which clears it. */
+var RUNS_MAX_PAGE = 500;  // reads.MAX_LIMIT
+
+function keepRunsPlace(state) {
+  if (STATE.runsList !== state || !el("runs-table") || el("runs-body").hasAttribute("aria-busy")) return;
+  history.replaceState({ runs: { count: state.runs.length, y: Math.round(window.scrollY) } }, "");
+}
+
+/* The kept number of rows, a server page at a time, then the kept scroll position. */
+function restoreRunsPlace(state, place) {
+  var size = Math.min(RUNS_MAX_PAGE, Math.max(RUNS_PAGE_SIZE, place.count - state.runs.length));
+  return loadRuns(state, state.runs.length > 0, { size: size, quiet: true }).then(function () {
+    if (STATE.runsList !== state || !el("runs-table")) return null;
+    if (state.runs.length < Math.min(place.count, state.total) && size === RUNS_MAX_PAGE) {
+      return restoreRunsPlace(state, place);
+    }
+    window.scrollTo(0, place.y);
+    return null;
+  });
+}
+
 function runsView() {
+  var place = (history.state && history.state.runs) || null;
   var state = { filters: runFilters(), runs: [], total: null, agents: [], seq: 0, unreadable: "" };
   STATE.runsList = state;
   render(
@@ -44,6 +68,15 @@ function runsView() {
   );
   wireFilters(state);
   el("runs-refresh").addEventListener("click", function () { loadRuns(state); });
+  var timer = null;
+  var onScroll = function () {
+    if (STATE.runsList !== state || !el("runs-body")) { window.removeEventListener("scroll", onScroll); return; }
+    clearTimeout(timer);
+    timer = setTimeout(function () { keepRunsPlace(state); }, 150);
+  };
+  window.addEventListener("scroll", onScroll, { passive: true });
+  // Opening a run right after scrolling must not lose the last position.
+  el("runs-body").addEventListener("click", function () { clearTimeout(timer); keepRunsPlace(state); }, true);
   el("runs-body").addEventListener("click", function (event) {
     // Links (the task, the session) navigate themselves; the rest of the row is a shortcut.
     if (event.target.closest("a, button")) return;
@@ -52,19 +85,21 @@ function runsView() {
       location.hash = "#/runs/" + encodeURIComponent(row.getAttribute("data-sid"));
     }
   });
-  return loadRuns(state);
+  return place ? restoreRunsPlace(state, place) : loadRuns(state);
 }
 
 /* Fetch the first page for the current filters, or with `more` the next older page. A
  * response for filters that have since changed is dropped. A failed first page is shown in
- * the body; a failed `more` rejects, so the button's guard reports it. */
-function loadRuns(state, more) {
+ * the body; a failed `more` rejects, so the button's guard reports it. `options.size` asks
+ * for that many rows, and `options.quiet` leaves the focus where it is. */
+function loadRuns(state, more, options) {
+  options = options || {};
   var seq = ++state.seq;
   var params = new URLSearchParams();
   ["q", "status", "agent"].forEach(function (key) {
     if (state.filters[key]) params.set(key, state.filters[key]);
   });
-  params.set("limit", String(RUNS_PAGE_SIZE));
+  params.set("limit", String(options.size || RUNS_PAGE_SIZE));
   if (more) params.set("offset", String(state.runs.length));
   var body = el("runs-body");
   if (body) body.setAttribute("aria-busy", "true");
@@ -83,9 +118,10 @@ function loadRuns(state, more) {
     STATE.runs = state.runs;
     var firstNew = more && payload.runs && payload.runs[0] ? payload.runs[0].session_id : null;
     renderRunsBody(state);
-    if (firstNew) {
+    if (firstNew && !options.quiet) {
       var link = document.querySelector('tr[data-sid="' + cssEscape(firstNew) + '"] .run-link');
       if (link) link.focus();
+      keepRunsPlace(state);
     }
   }, function (err) {
     if (isSuperseded(err)) return;
@@ -301,14 +337,17 @@ function tableHtml(runs) {
 function filtersHtml(state) {
   return (
     '<div class="filters" id="runs-filters">' +
-    '<input type="search" id="f-q" data-route-param aria-label="Search runs by task or id" placeholder="Search task or id…" value="' +
+    '<input type="search" id="f-q" data-route-param aria-label="Search runs by name, task, id or model" placeholder="Search name, task, id, model…" value="' +
     esc(state.filters.q) + '">' +
-    '<select id="f-status" data-route-param aria-label="Filter runs by outcome">' +
-    // Outcome labels: the server matches them against each run's recorded outcome, so
-    // "completed" finds native `success` and external/flow `completed` runs alike.
+    '<select id="f-status" data-route-param aria-label="Filter runs by status">' +
+    // How a run ended is matched against its recorded outcome, so "completed" finds native
+    // `success` and external/flow `completed` runs alike; the rest is what it is doing now,
+    // the same word its pill shows (reads._matches_status).
     statusOption("", "Any status", state) + statusOption("completed", "completed", state) +
     statusOption("failed", "failed", state) + statusOption("cancelled", "cancelled", state) +
-    statusOption("refused", "refused", state) + statusOption("running", "running", state) +
+    statusOption("refused", "refused", state) + statusOption("paused", "paused", state) +
+    statusOption("running", "running", state) + statusOption("waiting", "waiting", state) +
+    statusOption("queued", "queued", state) + statusOption("no_outcome", "no outcome recorded", state) +
     "</select>" +
     '<select id="f-agent" data-route-param aria-label="Filter runs by agent">' + agentOptions(state) + "</select>" +
     "</div>"
@@ -372,22 +411,34 @@ function wireFilters(state) {
 /* Run detail lives in views_trajectory.js — it is the inspector, not a table. */
 
 
-/* `meta.json` says `running` until a run finishes writing it, so a killed run claims to be
- * running forever. Rather than relabel it — the harness never recorded an outcome, and
- * inventing "failed" would be a lie of a different kind — say what is actually known: it
- * started, it stopped talking, nobody wrote down how it ended. */
+/* What a run with no outcome is known to be doing, in one sentence. `meta.json` says
+ * `running` until a run finishes writing it, so a killed run claims to be running forever;
+ * it is never relabelled "failed", which the harness never recorded. */
+function runStateText(run) {
+  var quiet = typeof run.written_ago_seconds === "number"
+    ? "its log was last written " + fmt.duration(run.written_ago_seconds * 1000) + " ago" : "it has no event log";
+  return {
+    crashed: "Its process is gone: it was killed or it died before it could record an outcome.",
+    abandoned: "It never recorded an outcome, and " + quiet + ". Its process cannot be checked, so it was most likely killed.",
+    unknown: "It has not recorded an outcome, and " + quiet + ". Its process cannot be checked: it may still be working.",
+    waiting: "It is waiting for an approval.",
+    queued: "It has not started: it is waiting for its turn."
+  }[run.run_state] || "";
+}
+
+/* The state words that are not a status `statusPill` colours, drawn as the Sessions list does. */
+var RUN_STATE_PILL = { waiting: "running", queued: "unknown", crashed: "failed", abandoned: "unknown", unknown: "unknown" };
+
 function runStatusPill(run) {
-  if (run.live) return '<span class="pill running">running</span>';
   // A flow paused on a resumable stop (the read model's `pause`), drawn as the Sessions list
   // draws it; its recorded outcome (failed) still answers the status filter and counts.
   if (run.pause) {
     var word = pauseLabel(run.pause);
     return '<span class="pill paused" data-state="' + word + '">' + word + "</span>" + pauseLineHtml(run.pause, run.session_id);
   }
-  if (run.stale) {
-    return '<span class="pill unknown" title="meta.json still says running, but the log ' +
-           'stopped being written ' + esc(fmt.duration((run.written_ago_seconds || 0) * 1000)) +
-           ' ago — this run was killed before it could record an outcome">abandoned</span>';
+  var state = rcStatusWord(run);
+  if (RUN_STATE_PILL[state]) {
+    return '<span class="pill ' + RUN_STATE_PILL[state] + '" data-state="' + esc(state) + '" title="' + esc(runStateText(run)) + '">' + esc(state) + "</span>";
   }
-  return statusPill(run.status);
+  return statusPill(state);
 }

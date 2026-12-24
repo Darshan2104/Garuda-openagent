@@ -839,9 +839,12 @@ The run list (`#/runs`) covers every session in the store. It loads the newest
 100 that match the search and filters and says how many there are in all
 (**100 of 1,160 runs loaded**); **Load older runs** under the table brings the
 next 100, and the tiles and charts say when they cover only the loaded runs.
-Search matches the task or session id across the whole store. The search, the
+Search matches the task, session name, id, agent and model across the whole
+store. The search, the
 status and the agent are part of the address (`#/runs?q=fib&status=failed`),
 so a filtered list survives a reload, can be shared, and Back undoes a filter.
+Back from a trace returns to the row you opened, with the older runs you had
+loaded.
 Each row shows the whole task with the session's name under it; the task links
 to the trace and the name to the session. On a phone the rows stack.
 
@@ -853,20 +856,27 @@ separately. Turns, tokens, cost and duration a run never recorded (an
 external harness or a flow records no turns or tokens) show as **—** or
 **unknown**, never 0; totals say how many runs they cover. A flow's duration
 runs from its start to its last step receipt. The status filter matches the
-outcome: **completed** finds native and external runs alike. A flow paused on
+outcome: **completed** finds native and external runs alike. A run without an
+outcome shows the state its session records: **queued**, **waiting** on an
+approval, **running** while its worker is live, **crashed** when the worker is
+gone, **abandoned** when nothing proves a worker and its log has been quiet
+for an hour, else **unknown**. A quiet log alone never marks a live or waiting
+run as stopped. **no outcome recorded** finds the crashed, abandoned and
+unknown ones. The list, the charts and the run's page use the same state. A flow paused on
 a resumable stop is drawn **paused** with its reason and how it resumes
 (`pause`, the same field as the Sessions rows), in the list and in its run's
-header; like the Sessions list, its filter and the outcome counts read its
-recorded outcome (`failed`), so **failed** finds it.
+header, and **paused** finds it; the outcome counts read its recorded outcome
+(`failed`), so **failed** finds it too.
 
 Under the tiles, four charts cover the same runs and follow the search and
 filters. **Tokens** (prompt and completion), **Duration** and **Cost per run**
-draw one bar per run, oldest on the left, so a run sits at the same place in
+draw one bar per run, in the list's order with the latest activity on the
+right, so a run sits at the same place in
 all three; the y axes are in tokens, time and dollars, and the duration chart
 marks the median. A run that did not record the measure is a short tick under
 the axis, counted in the legend, never a bar of zero. Hover anywhere over a
 run's column (or tab to a chart and use the arrow keys) for a tooltip with its
-values, task, agent, status and start time; the same run lights up in the
+values, task, agent, status and last activity; the same run lights up in the
 other charts, and a click or Enter opens it. **Outcomes** splits the runs by
 how they ended (completed, failed, refused or cancelled, in progress, no
 outcome); clicking a part filters the list to it. When no run can be priced,
@@ -874,6 +884,12 @@ the cost card says why: runs that recorded no tokens (external harnesses and
 flows report none) and models with no known price. A run is priced from what
 its provider charged, else `GARUDA_TOKEN_PRICES`, else Garuda's built-in
 pricing snapshot. Each per-run chart has a **Table view** with every value.
+
+A run that failed or stopped opens with why: the recorded reason in a
+sentence, links to the turns where something went wrong, and a link to its
+**Session page**, where it can be continued. Turns that hit a truncated
+response, a rejected completion or a tool error say so in their header and in
+the overview. Each turn has an address (`#/runs/<id>?turn=12`) that opens it.
 
 A run's page (`#/runs/<id>`) shows live turns, model thinking where available,
 tool calls, approvals, completion checks, diffs, metrics, and nested subagent
@@ -939,11 +955,12 @@ history. On top of that:
   selection is updated once the selection is cleared. While the run is live,
   its missing `session_end` and its unfinished last turn are shown as **in
   progress**, not as alarms; a run that is no longer live and never finished
-  keeps the **No session_end** and **TURN NEVER FINISHED** notices. If the
+  says that it **stopped without recording an outcome**, in which turn, and
+  the call that never returned. If the
   dashboard stops answering, the Live card says **can't reach the dashboard —
   retrying**, retries with a doubling wait of up to 30 seconds, and resumes
   on its own.
-- **Raw events** loads up to 500 events at a time, and its filter searches
+- **Raw events** opens and copies any event whole. It loads up to 500 at a time, and its filter searches
   that loaded window only. A filter with no match names the events it
   searched and offers **Search later events** / **Search earlier events**,
   which walk the rest of the log a window at a time until one matches.
@@ -1568,7 +1585,7 @@ Providers page discards it.
 | `POST /api/scenarios/resume` | Write-mode owned resume of a dashboard-started flow: exactly `operation_id` (a new UUIDv4, reused on a retry) and `session_id` (the flow session); answers like start (`201` new, `202` admission pending, `200` an existing operation) with the operation projection plus `kind: "resume"`, `session_id` and `resumes` (the start operation ID) |
 | `GET /api/scenario-operations/<operation_id>` | Durable admission/flow projection for polling and approval-heartbeat refresh; a start a resume continued projects its own outcome with `resumed_by` |
 | `GET /api/scenario-runs/<id>` | Shared selected-session evidence; `limit` 1–200 and non-negative `offset`, optional workspace index for names |
-| `GET /api/runs`, `GET /api/runs/<id>` | Runs (`q`, `status`, `agent`, `model`; `limit` up to 500 and `offset` page the whole store; the reply carries the true `total` and every `agents` name) and one run's trace |
+| `GET /api/runs`, `GET /api/runs/<id>` | Runs (`q`, `status`, `agent`, `model`; `limit` up to 500 and `offset` page the whole store; the reply carries the true `total` and every `agents` name) and one run's trace. `status` is an outcome, `running`, `waiting`, `queued`, `paused` or `no_outcome`; each run carries `run_state`, and a failed one's trace its `failure_evidence` |
 | `GET /api/runs/<id>/tail` | Poll a run for new events |
 | `GET /api/sessions` | Newest first: `limit` an integer >= 1 (default 100, capped at 500), `offset` >= 0, `q` (search) and `state` (a state label) filter across every session. `sessions` holds each row: the four facts, the derived `crashed` label, `pause` (why a stopped flow is paused on a resumable stop, or `null`), queue position, worker, approvals waiting (`approvals_pending`, of which `approvals_live` not expired), agent digest, resume provenance; with `total`, `matched`, `counts` (per state label, after the search), `next_offset` and `unreadable_sessions` |
 | `GET /api/sessions/<id>` | One session, with pending approvals (counted as on its list row and in the inbox), `approval_summary` (every ask: `requested`, `allowed`, `denied`, `by_outcome`, and `pending` while one can still be answered), its stored `final_message`, `files_changed`, `ended_at`/`duration_ms`, `starter_origin` and, for a flow, its steps, attempts, review outcome and `flow_progress`; `flow.orchestrate` holds the task table of a flow with an `orchestrate` step and is absent otherwise |

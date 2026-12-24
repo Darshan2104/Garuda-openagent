@@ -374,6 +374,11 @@ def main() -> int:
                 ".orch, #session-orchestrate-host").count() == 0)
             page.goto(f"{BASE}#/runs/{flow}", wait_until="load")
             check("the trace page sums it up too", count_is(page, ".orch-attempt-line", 1))
+            visit_trace = page.inner_text("#view")
+            check("the trace shows the task table, like the session page",
+                  page.locator("#flow-tasks tr.orch-task").count() > 0, str(page.locator("#flow-tasks").count()))
+            check("Measured says the figure is only the lead's first prompt",
+                  "lead's first prompt only" in visit_trace)
             check("nothing left this dashboard", all(url.startswith(BASE) for url in asked),
                   str([url for url in asked if not url.startswith(BASE)][:3]))
             browser.close()

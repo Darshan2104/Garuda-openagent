@@ -190,7 +190,7 @@ with sync_playwright() as p:
     settled(page)
     check("back drops the agent filter and keeps the search",
           page.input_value("#f-agent") == "" and page.input_value("#f-q") == "fibonacci"
-          and count_text(page).startswith(f"100 of {FIB}"), count_text(page))
+          and rows(page) == FIB, count_text(page))  # with the older rows it had loaded
     page.go_forward()
     settle(page, "() => document.getElementById('f-agent') && document.getElementById('f-agent').value === 'plan'")
     check("forward brings it back", page.input_value("#f-agent") == "plan")
@@ -211,6 +211,44 @@ with sync_playwright() as p:
         page.keyboard.press("Enter")
         settle(page, "s => location.hash === '#/runs/' + s", sid)
     check("Enter on the task link opens the trace", page.evaluate("location.hash") == f"#/runs/{sid}")
+
+    # --- Back from a trace returns to the row it was opened from (RUNS-11) ----------------------
+    page.goto(f"{BASE}#/runs?q=fibonacci", wait_until="load")
+    page.reload(wait_until="load")
+    page.wait_for_selector("#runs-more")
+    settled(page)
+    page.click("#runs-more")
+    settle(page, "n => document.querySelectorAll('#runs-table tbody tr').length === n", FIB)
+    settled(page)
+    deep = page.locator("#runs-table tbody tr").nth(FIB - 3)
+    deep.scroll_into_view_if_needed()
+    page.wait_for_timeout(300)
+    deep_sid, was = deep.get_attribute("data-sid"), page.evaluate("scrollY")
+    deep.locator("a.run-link").click()
+    page.wait_for_selector("#trace-status")
+    page.go_back()
+    settle(page, "n => document.querySelectorAll('#runs-table tbody tr').length === n", FIB)
+    back = settle(page, """s => { const r = document.querySelector(`tr[data-sid="${s}"]`);
+        const b = r && r.getBoundingClientRect(); return !!b && b.top >= 0 && b.bottom <= innerHeight; }""", deep_sid)
+    check("Back shows the row the trace was opened from", back,
+          f"rows={rows(page)} scroll {was} -> {page.evaluate('scrollY')}")
+
+    # --- search finds what the row shows; the status filter speaks the pills' words -------------
+    open_name = f"bulk-{MANIFEST['bulk'] - 1}"
+    page.goto(f"{BASE}#/runs?q={open_name}", wait_until="load")
+    settle(page, "() => document.querySelectorAll('#runs-table tbody tr').length === 1")
+    check("a run is found by its session name", rows(page) == 1, count_text(page))
+    options = page.eval_on_selector_all("#f-status option", "o => o.map(n => n.value)")
+    check("the status filter offers the states the pills use",
+          {"paused", "running", "waiting", "queued", "no_outcome"} <= set(options), str(options))
+    for status, words in (("waiting", {"waiting"}), ("queued", {"queued"}),
+                          ("no_outcome", {"crashed", "abandoned", "unknown"})):
+        page.goto(f"{BASE}#/runs?status={status}", wait_until="load")
+        settle(page, "s => document.getElementById('f-status').value === s", status)
+        page.wait_for_selector("#runs-table tbody tr")
+        settled(page)
+        pills = {t.strip() for t in page.locator("#runs-table tbody .pill").all_inner_texts()}
+        check(f"status={status} lists only such runs", bool(pills) and pills <= words, str(pills))
 
     # --- fit at 1440, the end of long tasks, the session name line ----------------------------
     page.goto(f"{BASE}#/runs?q=variant", wait_until="load")

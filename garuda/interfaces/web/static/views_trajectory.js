@@ -25,6 +25,8 @@
 /* Output a card shows before you ask for the buffer. Tool output is capped by the shaper at
  * run time, but a shaped 8k result still buries the page. */
 var STEP_OUTPUT_CHARS = 1800;
+var ARGUMENT_CHARS = 1200;
+var RAW_ROW_CHARS = 400;
 var DIFF_MAX_LINES = 40;
 /* Above this many turns, start collapsed. Below it, a trace you can read top to bottom
  * without clicking anything is the whole point. */
@@ -55,7 +57,10 @@ function toolFamily(name) {
   return TOOL_FAMILY[name] || "other";
 }
 
+/* `sessionId` is everything after `#/runs/`, so it still carries the route's query
+ * (`?turn=900`); a session id never contains a "?". */
 function runDetailView(sessionId) {
+  sessionId = sessionId.split("?")[0];
   var base = "/api/runs/" + encodeURIComponent(sessionId);
   return loadTrajectory(base, {
     detail: base,
@@ -152,13 +157,12 @@ function renderFlowTrace(payload, row, sources, sessionUrl) {
     '<a href="#/runs">← Runs</a>' +
     "<h1>" + esc(fmt.truncate(run.task, 90)) + "</h1>" +
     '<span class="trace-status" id="trace-status"></span>' +
-    '<span class="meta">' + esc(run.session_id) + "</span>" +
-    '<a href="#/sessions/' + encodeURIComponent(run.session_id) + '">Session page</a>' +
+    runIdHtml(run) +
     '<span class="meta" id="flow-refresh-meta"></span>' +
     "</div>" +
-    region("flow-progress") +
+    region("flow-why") + region("flow-progress") +
     '<div class="grid cols-4" id="trace-tiles"></div>' +
-    region("flow-summary") +
+    region("flow-summary") + region("flow-tasks") +
     region("flow-steps") +
     region("flow-measured") +
     '<div id="starter-result-host"></div><div id="conversation-host"></div>' +
@@ -166,6 +170,7 @@ function renderFlowTrace(payload, row, sources, sessionUrl) {
   );
   var root = el("trace-root");
   root._row = row;
+  root.addEventListener("click", onCopyClick);
   root._refresh = function () { updateFlowTrace(STATE.run, root._row); };
   updateFlowTrace(payload, row, true);
   if (typeof loadConversationPanel === "function") loadConversationPanel(run.session_id);
@@ -177,17 +182,21 @@ function updateFlowTrace(payload, row, first) {
   var root = el("trace-root");
   if (!root || !payload) return;
   root._row = row;
-  var active = isActive(row.state);
+  var active = flowActive(row);
   var ctx = { live: active };
   TRACE_DEFERRED = false;
   keepScrollPosition(function () {
-    patchRegion(el("trace-status"),
-      '<span class="pill ' + flowPillClass(row) + '">' + esc(row.pause ? pauseLabel(row.pause) : (row.label || "unknown")) + "</span>" +
-      tracePauseHtml(row.pause, row.flow && row.flow.stop, row.session_id), first);
+    patchRegion(el("trace-status"), row.pause
+      ? '<span class="pill paused">' + esc(pauseLabel(row.pause)) + "</span>" +
+        tracePauseHtml(row.pause, row.flow && row.flow.stop, row.session_id)
+      : runStatusPill(payload.run), first);
+    patchRegion(el("flow-why"), activeNoticeHtml(payload.run), first);
     patchRegion(el("flow-progress"), active ? flowProgressHtml(row) : "", first);
     patchRegion(el("trace-tiles"), flowTilesHtml(payload.run, row, ctx), first);
     patchRegion(el("flow-summary"), flowSummaryHtml(payload.run, row, ctx), first);
-    patchRegion(el("flow-steps"), flowHtml(row.flow, row.flow_progress,
+    // Patched node by node: an opened note or attempt in the task table stays open.
+    morphInto(el("flow-tasks"), orchestrateHtml(row.flow));
+    patchRegion(el("flow-steps"), flowHtml(flowAsStopped(row), row.flow_progress,
       { pause: row.pause, id: row.session_id, result: "flow-stopped", resultLabel: "How it ended" }), first);
     patchRegion(el("flow-measured"), flowMeasuredHtml(row.flow), first);
   });
@@ -201,16 +210,18 @@ function tracePauseHtml(pause, stop, id) {
     esc(pauseText(pause, stop) + " · resume: " + pauseResume(pause, id).resume) + "</span>";
 }
 
-function flowPillClass(row) {
-  if (isActive(row.state)) return "running";
-  if (row.pause) return "paused";
-  var outcome = (row.state || {}).outcome;
-  if (outcome === "completed") return "success";
-  if (outcome === "failed" || outcome === "cancelled" || outcome === "refused" || row.crashed) {
-    return "failed";
-  }
-  return "unknown";
+/* Work that is not over. A crashed flow's record still says it is working; it is not. */
+function flowActive(row) { return isActive(row.state) && !row.crashed; }
+
+/* The step list calls a stopped step paused when the live view names a stop. That is right
+ * only for a flow that is on a resumable pause; a step that failed is failed. */
+function flowAsStopped(row) {
+  var flow = row.flow;
+  if (!flow || row.pause || !flowPaused(flow)) return flow;
+  return Object.assign({}, flow, { in_flight: null });
 }
+
+function hasOrchestrate(flow) { return !!(flow && flow.orchestrate && flow.orchestrate.length); }
 
 /* A running flow: the step in flight, as the read model exposes it (`flow_progress`, from the
  * flow's journal), and nothing guessed when no step is in flight. */
@@ -255,6 +266,14 @@ function flowTilesHtml(run, row, ctx) {
   ].join("");
 }
 
+/* What the stop itself recorded ("review failed: the harness exited"), under the sentence that
+ * says what kind of stop it was. */
+function flowStopReasonHtml(stop, cause) {
+  var said = stop && stop.message ? humanStamps(orchStopText(stop)) : "";
+  if (!said || cause.indexOf(said) !== -1) return "";
+  return '<div class="notice-body" id="flow-stop-reason">Recorded reason: ' + esc(said) + "</div>";
+}
+
 /* Outcome, verification and review as three separate facts, then how it stopped (one plain
  * sentence from the recorded flow state and stop code), the task and the final message. */
 function flowSummaryHtml(run, row, ctx) {
@@ -267,7 +286,8 @@ function flowSummaryHtml(run, row, ctx) {
   return (
     '<div class="card" id="flow-summary-card"><h2>' + (ctx.live ? "So far" : "How it ended") + "</h2>" +
     (sentence ? '<div class="notice ' + (row.pause ? "paused" : "err") + '" id="flow-stopped"><div class="notice-title">' +
-      esc(sentence.cause) + '</div><div class="notice-body">' + esc(sentence.next) + "</div></div>" : "") +
+      esc(sentence.cause) + "</div>" + flowStopReasonHtml(flow.stop, sentence.cause) +
+      '<div class="notice-body">' + esc(sentence.next) + "</div></div>" : "") +
     '<dl class="trace-facts">' +
     "<dt>Outcome</dt><dd>" + chip("outcome", ctx.live ? "in progress" : (state.outcome || "unknown"),
                                   row.pause ? "chip-pause" : outcomeClass(state.outcome)) +
@@ -288,9 +308,10 @@ function flowSummaryHtml(run, row, ctx) {
     '<div class="block block-output" id="flow-final"><div class="block-label">final message</div>' +
     (row.final_message ? "<pre>" + esc(row.final_message) + "</pre>"
       : '<div class="block-note">' + (ctx.live ? "None yet — the flow is still running."
-        : "No final message was stored.") + "</div>") + "</div>" +
-    '<p class="stat-sub">A flow has no event log of its own: each step ran in its own session. ' +
-    "Open a step's trace below for its turns.</p></div>"
+        : esc(orchAnswerText(flow) || "No final message was stored.")) + "</div>") + "</div>" +
+    '<p class="stat-sub">A flow has no event log of its own. ' + (hasOrchestrate(flow)
+      ? "The lead and each agent worked in a session of their own; the task table below links the agents'."
+      : "Each step ran in its own session: open a step's trace below for its turns.") + "</p></div>"
   );
 }
 
@@ -330,10 +351,14 @@ function costCell(cost, complete) {
     known ? "$" + cost.toFixed(4) + (complete === false ? " (incomplete)" : "") : "");
 }
 
-function promptCell(prompt) {
+/* An orchestrate step runs many sessions and its receipt measures one prompt: the lead's
+ * first. Said beside the figure, which otherwise reads as the whole team's. */
+var ORCH_PROMPT_NOTE = " (lead's first prompt only)";
+
+function promptCell(prompt, note) {
   var chars = prompt && typeof prompt.chars === "number" ? prompt.chars : null;
   return measuredCell("prompt_chars", chars, chars === null ? "" :
-    "~" + groupedNumber(prompt.est_tokens) + " tok · " + groupedNumber(chars) + " chars");
+    "~" + groupedNumber(prompt.est_tokens) + " tok · " + groupedNumber(chars) + " chars" + (note || ""));
 }
 
 function flowMeasuredHtml(flow) {
@@ -348,7 +373,7 @@ function flowMeasuredHtml(flow) {
         '"' + (m ? "" : ' data-measured="no"') + '><td class="measure-name">' + esc(step.id) + " #" +
         esc(attempt.attempt) + "</td>" +
         (m
-          ? promptCell(m.prompt) + countCell("turns", m.turns) + countCell("tool_calls", m.tool_calls) +
+          ? promptCell(m.prompt, attempt.kind === "orchestrate" ? ORCH_PROMPT_NOTE : "") + countCell("turns", m.turns) + countCell("tool_calls", m.tool_calls) +
             measuredCell("duration_ms", typeof m.duration_ms === "number" ? m.duration_ms : null,
                          typeof m.duration_ms === "number" ? fmt.duration(m.duration_ms) : "") +
             peakCell(usage) +
@@ -358,6 +383,9 @@ function flowMeasuredHtml(flow) {
     });
   });
   if (!rows.length) return "";
+  var orchestrated = (flow.steps || []).some(function (s) {
+    return (s.attempts || []).some(function (a) { return a.kind === "orchestrate" && a.measure; });
+  });
   var total = flow.measure || {};
   var measured = total.measured_attempts || 0;
   var walls = [];
@@ -371,7 +399,7 @@ function flowMeasuredHtml(flow) {
     esc(total.attempts) + " attempts measured</th>" +
     (measured
       ? measuredCell("prompt_chars", total.prompt_chars, "~" + groupedNumber(total.prompt_est_tokens) +
-                     " tok · " + groupedNumber(total.prompt_chars) + " chars") +
+                     " tok · " + groupedNumber(total.prompt_chars) + " chars" + (orchestrated ? ORCH_PROMPT_NOTE : "")) +
         countCell("turns", total.turns) + countCell("tool_calls", total.tool_calls) +
         measuredCell("duration_ms", wallSum, wallSum === null ? "" : fmt.duration(wallSum)) +
         measuredCell("peak_context_used", total.peak_context_used,
@@ -389,7 +417,8 @@ function flowMeasuredHtml(flow) {
     "estimate (characters ÷ 4), not a tokenizer count. Peak context is how full the harness " +
     "reported its context window, which is occupancy, not billable tokens. Cost is what the " +
     "adapter reported; Garuda did not meter or price it. Anything a receipt did not record reads " +
-    "\"not recorded\", never 0.</p></div>"
+    "\"not recorded\", never 0." + (orchestrated ? " An orchestrate step's prompt is its lead's first one: the " +
+    "lead's later turns and every agent had prompts of their own, which are not in this figure." : "") + "</p></div>"
   );
 }
 
@@ -398,7 +427,7 @@ function flowMeasuredHtml(flow) {
  * flow is active; patched in place like the native trace, so nothing the reader is doing is
  * reset. Stops when the flow is no longer active, and by navigation (router: stopLive). */
 function syncFlowRefresh(row, urls) {
-  if (!isActive(row.state)) { stopLive(); return; }
+  if (!flowActive(row)) { stopLive(); return; }
   stopLive();
   var state = { urls: urls, failures: 0, flow: true };
   STATE.live = state;
@@ -420,10 +449,10 @@ function flowPoll(state) {
       setText("flow-refresh-meta", "");
       STATE.run = both[0];
       updateFlowTrace(both[0], both[1]);
-      if (!isActive(both[1].state)) {
+      if (!flowActive(both[1])) {
         stopLive();
         if (typeof loadConversationPanel === "function") loadConversationPanel(both[0].run.session_id);
-        toast("Flow finished — " + (both[1].label || "done"));
+        toast(both[1].crashed ? "The flow's process is gone" : "Flow finished — " + (both[1].label || "done"));
       }
     })
     .catch(function (err) {
@@ -471,24 +500,26 @@ function renderTrajectory(payload, sources) {
   };
 
   var region = function (id) { return '<div id="' + id + '"></div>'; };
-  var hosts = '<div id="starter-result-host"></div><div id="conversation-host"></div>';
+  // Which models ran is a detail of the run, so it follows the trace.
+  var starter = '<div id="starter-result-host"></div>', models = '<div id="conversation-host"></div>';
   render(
     '<div class="trace-page' + (external ? " trace-external" : "") + '" id="trace-root">' +
     '<div class="page-head">' +
     '<a href="#/runs">← Runs</a>' +
     "<h1>" + esc(fmt.truncate(run.task, 90)) + "</h1>" +
     '<span class="trace-status" id="trace-status"></span>' +
-    '<span class="meta">' + esc(run.session_id) + "</span>" +
+    runIdHtml(run) +
     "</div>" +
+    region("trace-why") +
     region("trace-live") +
     '<div class="grid cols-4" id="trace-tiles"></div>' +
     region("trace-flags") +
     // An external harness's run leads with what Garuda did record about it.
     (external
-      ? region("trace-external") + hosts
-      : hosts + region("trace-external") + region("trace-overview") +
+      ? region("trace-external") + starter + models
+      : starter + region("trace-external") + region("trace-overview") +
         region("trace-pressure") + region("trace-gates") + timelineHeadHtml() +
-        '<div class="trajectory" id="traj"></div>') +
+        '<div class="trajectory" id="traj"></div>' + models) +
     // An external run with no native log has no raw events to check anything against.
     (external && !payload.event_count ? "" : rawEventsHtml(payload)) +
     "</div>"
@@ -508,6 +539,7 @@ function renderTrajectory(payload, sources) {
   if (typeof loadConversationPanel === "function") loadConversationPanel(run.session_id);
   loadStarterResult(run.session_id);
   restoreOpenTurns(payload.trajectory.turns || []);
+  openAddressedTurn(payload.trajectory);
   syncLive(payload, sources);
 }
 
@@ -530,16 +562,19 @@ function updateTrajectory(payload, sources, first) {
 
   TRACE_DEFERRED = false;
   keepScrollPosition(function () {
-    patchRegion(el("trace-status"), (payload.run.pause ? '<span class="pill paused" data-state="paused">paused</span>' +
-        tracePauseHtml(payload.run.pause, null, payload.run.session_id) : statusPill(payload.run.status)) +
-      (ctx.live ? '<span class="pill live" id="live-badge">live</span>' : ""), first);
-    patchRegion(el("trace-live"), ctx.live && sources.tail ? liveStreamHtml() : "", first);
+    patchRegion(el("trace-status"), runStatusPill(payload.run) +
+      (isRunLive(payload) ? '<span class="pill live" id="live-badge">live</span>' : ""), first);
+    patchRegion(el("trace-why"), traceWhyHtml(payload, ctx), first);
+    patchRegion(el("trace-live"), isRunLive(payload) && sources.tail ? liveStreamHtml() : "", first);
     patchRegion(el("trace-tiles"), detailTilesHtml(payload, ctx), first);
     patchRegion(el("trace-flags"), runFlagsHtml(payload, ctx), first);
     patchRegion(el("trace-external"), root._external
       ? externalSummaryHtml(payload, ctx) : externalTrailHtml(payload.external), first);
     if (!root._external) {
-      patchRegion(el("trace-overview"), overviewHtml(traj), first);
+      // The strip scrolls inside its card; a redraw keeps the reader's place in it.
+      var strip = el("flow"), stripTop = strip ? strip.scrollTop : 0;
+      patchRegion(el("trace-overview"), overviewHtml(traj, ctx, !el("trace-problems")), first);
+      if (stripTop && el("flow")) el("flow").scrollTop = stripTop;
       patchRegion(el("trace-pressure"), '<div class="card">' + pressureChartHtml(payload) +
                   "</div>", first);
       patchRegion(el("trace-gates"), hasGates || traj.gate_stack
@@ -552,18 +587,25 @@ function updateTrajectory(payload, sources, first) {
   if (TRACE_DEFERRED) retryWhenSelectionClears(root);
 }
 
-/* `live`, not `status === "running"`: the status is a permanent lie for a killed run, and
- * trusting it started a tail poller on month-old sessions that never stopped. */
+/* Whether there is something to follow: `live`, not `status === "running"`, which is a
+ * permanent lie for a killed run; trusting it started a tail poller on month-old sessions
+ * that never stopped. */
 function isRunLive(payload) {
   return !!(payload.run && payload.run.live);
 }
 
-/* What every renderer below needs to know about the run as a whole. `lastIndex` is the turn
- * that may still be in progress while the run is live. */
+/* A run that is not over, whether or not its log is moving: one that waits for an approval or
+ * for its turn has no end record yet and nothing is wrong with it. */
+function isRunActive(run) {
+  return ["running", "waiting", "queued"].indexOf(run && run.run_state) !== -1;
+}
+
+/* What every renderer below needs to know about the run as a whole. `live` is "not over", and
+ * `lastIndex` the turn that may still be in progress then. */
 function traceContext(payload) {
   var turns = payload.trajectory.turns || [];
   return {
-    live: isRunLive(payload),
+    live: isRunActive(payload.run),
     legacy: isLegacyLog(payload.trajectory),
     lastIndex: turns.length ? turns[turns.length - 1].index : null
   };
@@ -689,6 +731,7 @@ function carryTurnState(old, fresh) {
     fresh.classList.add("open");
     var body = fresh.querySelector(".turn-body");
     if (body) body.hidden = false;
+    fresh.querySelector(".turn-head").setAttribute("aria-expanded", "true");
   }
   var loaded = old.querySelectorAll(".sub-body");
   for (var i = 0; i < loaded.length; i++) {
@@ -755,6 +798,9 @@ function retryWhenSelectionClears(root) {
  * that is redrawn keeps working without re-wiring anything. */
 function onTraceClick(event) {
   var target = event.target;
+  if (onCopyClick(event)) return;
+  var full = target.closest("#raw-body [data-raw]");
+  if (full) { toggleRawEvent(full); return; }
   if (target.closest("#expand-all")) { setAllTurns(true); return; }
   if (target.closest("#collapse-all")) { setAllTurns(false); return; }
   if (target.closest("#raw-load")) { loadRawEvents(STATE.raw ? STATE.raw.start : 0); return; }
@@ -762,14 +808,84 @@ function onTraceClick(event) {
   if (page) { loadRawEvents(Number(page.getAttribute("data-page"))); return; }
   var search = target.closest("#raw-body [data-search]");
   if (search) { searchRawEvents(search.getAttribute("data-search") === "earlier" ? -1 : 1); return; }
-  var row = target.closest("#trace-overview [data-scroll]");
-  if (row) {
+  var row = target.closest("[data-scroll]");
+  if (row && !event.metaKey && !event.ctrlKey && !event.shiftKey) {
     event.preventDefault();
-    var index = row.getAttribute("data-scroll");
-    setTurnOpen(index, true);
-    var card = document.querySelector('.turn[data-turn="' + CSS.escape(index) + '"]');
-    if (card) card.scrollIntoView({ block: "center" });
+    setRouteParams({ turn: row.getAttribute("data-address") });
+    showTurn(row.getAttribute("data-scroll"));
   }
+}
+
+/* --- a turn's address ------------------------------------------------------
+ *
+ * `#/runs/<id>?turn=900` opens that turn: the number its card shows. A log without numbers,
+ * or a second band with a number already taken, is addressed by position ("band-3"). */
+
+function turnAddresses(traj) {
+  if (traj._addresses) return traj._addresses;
+  var taken = {}, out = {};
+  (traj.turns || []).forEach(function (turn, i) {
+    var number = String(turnNumber(turn));
+    out[turn.index] = number === "?" || taken[number] ? "band-" + (i + 1) : number;
+    taken[number] = true;
+  });
+  traj._addresses = out;
+  return out;
+}
+
+function turnLinkHtml(traj, turn, attrs, html) {
+  var address = turnAddresses(traj)[turn.index];
+  return '<a href="' + esc((location.hash || "").split("?")[0] + "?turn=" + encodeURIComponent(address)) + '" data-scroll="' +
+    esc(turn.index) + '" data-address="' + esc(address) + '"' + attrs + ">" + html + "</a>";
+}
+
+function showTurn(index) {
+  setTurnOpen(index, true);
+  var card = document.querySelector('.turn[data-turn="' + CSS.escape(String(index)) + '"]');
+  if (!card) return;
+  card.scrollIntoView({ block: "start" });
+  card.querySelector(".turn-head").focus({ preventScroll: true });
+}
+
+function openAddressedTurn(traj) {
+  var wanted = routeParams().turn;
+  if (!wanted) return;
+  var addresses = turnAddresses(traj);
+  var index = Object.keys(addresses).filter(function (key) { return addresses[key] === wanted; })[0];
+  if (index === undefined) toast("This trace has no turn " + wanted + ".");
+  else showTurn(index);
+}
+
+/* --- copying ---------------------------------------------------------------- */
+
+/* The run's id with a Copy button, and the way to its session page. */
+function runIdHtml(run) {
+  return '<span class="meta">' + esc(run.session_id) + "</span>" +
+    '<button type="button" class="btn btn-small" data-copy-text="' + esc(run.session_id) + '">Copy id</button>' +
+    '<a href="#/sessions/' + encodeURIComponent(run.session_id) + '" id="trace-session">Session page</a>';
+}
+
+/* `data-copy-text` copies its own value; `data-copy-out` what the step's output shows,
+ * the folded rest included; `data-copy-raw` the raw event opened above it. */
+function onCopyClick(event) {
+  var button = event.target.closest("[data-copy-text], [data-copy-out], [data-copy-raw]");
+  if (!button) return false;
+  var text = button.getAttribute("data-copy-text");
+  if (text === null) {
+    var from = button.hasAttribute("data-copy-raw") ? button.parentNode.querySelectorAll("pre")
+      : button.closest(".step").querySelectorAll("pre.out");
+    text = Array.prototype.map.call(from, function (pre) { return pre.textContent; }).join("");
+  }
+  (navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject()).then(
+    function () { toast("Copied"); },
+    function () { toast("Copy is not available here; select the text"); });
+  return true;
+}
+
+/* The rest of a clipped text, one click away. */
+function restHtml(text, count, unit, cls) {
+  return '<details class="more"><summary>Show ' + esc(count.toLocaleString("en-US")) + " more " + unit + (count === 1 ? "" : "s") +
+    "</summary><pre" + (cls ? ' class="' + cls + '"' : "") + ">" + esc(text) + "</pre></details>";
 }
 
 /* --- the overview strip ---------------------------------------------------
@@ -778,28 +894,59 @@ function onTraceClick(event) {
  * a run — read read read, then a burst of edits, then a subagent, then the gate — without
  * reading a word of it. Clicking a row scrolls to that turn. */
 
-function overviewHtml(traj) {
+/* What went wrong in a turn, in a few words each: its header's red flags, its note in the
+ * overview, and the links to the turns worth opening. */
+function turnProblems(turn, ctx) {
+  var out = [];
+  if ((turn.model_calls || []).some(function (call) { return call.truncated; })) out.push("response cut off");
+  if ((turn.gates || []).some(function (gate) { return gate.approved === false; })) out.push("completion rejected");
+  var errors = turnErrors(turn);
+  if (errors) out.push(errors + " tool error" + (errors === 1 ? "" : "s"));
+  if (turn.environment_unavailable) out.push("env unavailable");
+  if (!turn.finished && !ctx.legacy && !turnInProgress(turn, ctx)) out.push("never finished");
+  return out;
+}
+
+/* Links to the last turns where something went wrong. "" when there is none. `except` is the
+ * index of a turn already named beside them. */
+var PROBLEM_LINKS = 5;
+
+function problemLinksHtml(traj, ctx, except) {
+  var found = (traj.turns || []).filter(function (turn) {
+    return turn.index !== except && turnProblems(turn, ctx).length;
+  });
+  if (!found.length) return "";
+  var shown = found.slice(-PROBLEM_LINKS);
+  return '<div class="notice-body" id="trace-problems">' + (found.length > shown.length
+      ? "Something went wrong in " + found.length + " turns, last in " : "Something went wrong in ") +
+    shown.map(function (turn) {
+      return turnLinkHtml(traj, turn, "", "turn " + esc(turnNumber(turn))) + " (" + esc(turnProblems(turn, ctx).join(", ")) + ")";
+    }).join(", ") + ".</div>";
+}
+
+/* `links`: name the turns worth opening here, when nothing above the strip does. */
+function overviewHtml(traj, ctx, links) {
   var turns = traj.turns || [];
   if (turns.length < 2) return "";
   var rows = turns.map(function (turn) {
     var steps = turnSteps(turn);
     var chips = steps.map(function (step) {
       return '<span class="fchip f-' + toolFamily(step.name) +
-             (step.is_error || step.status === "error" ? " fchip-err" : "") +
+             (step.is_error || step.status === "error" || step.status === "gate_rejected" ? " fchip-err" : "") +
              '" title="' + esc(step.name + " · " + step.status) + '">' +
              esc(FAMILY_ICON[toolFamily(step.name)]) + "</span>";
     }).join("");
     return (
-      '<a class="flow-row" href="#turn-' + esc(turn.index) + '" data-scroll="' + esc(turn.index) + '">' +
-      '<span class="flow-no">' + esc(turnNumber(turn)) + "</span>" +
-      '<span class="flow-chips">' + (chips || '<span class="fchip f-none">·</span>') + "</span>" +
-      '<span class="flow-note">' + esc(flowNote(turn, steps)) + "</span></a>"
+      turnLinkHtml(traj, turn, ' class="flow-row"',
+        '<span class="flow-no">' + esc(turnNumber(turn)) + "</span>" +
+        '<span class="flow-chips">' + (chips || '<span class="fchip f-none">·</span>') + "</span>" +
+        '<span class="flow-note">' + esc(flowNote(turn, steps)) + flowProblemsHtml(turnProblems(turn, ctx)) + "</span>")
     );
   }).join("");
   return (
     '<div class="card"><h2>How the run went</h2>' +
     '<div class="stat-sub">One row per turn, one mark per tool call. ' +
-    familyLegendHtml() + "</div>" +
+    familyLegendHtml() + "</div>" + (links ? problemLinksHtml(traj, ctx) : "") +
     '<div class="flow" id="flow">' + rows + "</div></div>"
   );
 }
@@ -811,6 +958,10 @@ function familyLegendHtml() {
   }).join("");
 }
 
+function flowProblemsHtml(problems) {
+  return problems.length ? ' · <span class="flow-problem">' + esc(problems.join(", ")) + "</span>" : "";
+}
+
 function flowNote(turn, steps) {
   if (!steps.length && !turn.model_calls.length) return "nothing recorded";
   var names = {};
@@ -819,8 +970,6 @@ function flowNote(turn, steps) {
     return names[name] > 1 ? name + "×" + names[name] : name;
   });
   if (!parts.length) parts.push("no tools — text only");
-  var errors = turnErrors(turn);
-  if (errors) parts.push(errors + " errored");
   if ((turn.subagents || []).length) parts.push((turn.subagents || []).length + " subagent");
   return parts.join(", ");
 }
@@ -1049,7 +1198,8 @@ function refreshStructure(state, finished) {
         if (host && !holdsSelection(host) && typeof loadConversationPanel === "function") {
           loadConversationPanel(payload.run.session_id);
         }
-        if (finished) toast("Run finished — " + (payload.run.status || "done"));
+        if (finished) toast(payload.run.stale ? "The run stopped without recording an outcome"
+          : "Run finished — " + rcStatusWord(payload.run));
       }
     });
 }
@@ -1080,7 +1230,9 @@ function setTurnOpen(index, on) {
   var body = el("turn-body-" + index);
   if (!body) return;
   body.hidden = !on;
-  body.closest(".turn").classList.toggle("open", on);
+  var card = body.closest(".turn");
+  card.classList.toggle("open", on);
+  card.querySelector(".turn-head").setAttribute("aria-expanded", String(on));
 }
 
 function setAllTurns(on) {
@@ -1119,20 +1271,32 @@ function detailTilesHtml(payload, ctx) {
   }
   var traj = payload.trajectory;
   var run = payload.run;
-  var usage = traj.usage || {};
-  var extras = (traj.turns || []).filter(function (t) { return t.is_extra; }).length;
+  var turns = traj.turns || [];
+  var extras = turns.filter(function (t) { return t.is_extra; }).length;
+  var time = runDuration(run, ctx);
+  // The log's sums read 0 when it holds no such figure: then it is the session's own record,
+  // or unknown, as the Runs list says it.
+  var logged = turns.length > 0;
+  var counted = turns.some(turnHasUsage);
+  var tokens = counted ? traj.usage : run;
+  var total = counted ? tokens.prompt_tokens + tokens.completion_tokens : run.total_tokens;
   var toolCount = (traj.turns || []).reduce(function (n, t) {
     return n + turnSteps(t).length;
   }, 0);
   var errors = (traj.turns || []).reduce(function (n, t) { return n + turnErrors(t); }, 0);
   return [
-    tile("Turns", fmt.num(traj.turn_count),
-         extras ? extras + " extra band" + (extras === 1 ? "" : "s") : "no extra bands"),
-    tile("Tokens", fmt.tokens((usage.prompt_tokens || 0) + (usage.completion_tokens || 0)),
-         fmt.tokens(usage.prompt_tokens) + " in / " + fmt.tokens(usage.completion_tokens) + " out"),
+    tile("Turns", fmt.num(logged || ctx.live ? traj.turn_count : run.turns),
+         [extras ? "and " + extras + " final" : null, time.value === "—" ? time.note : "took " + time.value,
+          !logged && !ctx.live && typeof run.turns === "number" ? "none in the log" : null].filter(Boolean).join(" · ")),
+    tile("Tokens", fmt.tokens(total), typeof total === "number"
+         ? fmt.tokens(tokens.prompt_tokens) + " in / " + fmt.tokens(tokens.completion_tokens) + " out" : "not recorded"),
     tile("Cost", fmt.cost(traj.cost_usd), traj.model || run.model || "—"),
     tile("Tool calls", fmt.num(toolCount), errors ? errors + " errored" : "none errored")
   ].join("");
+}
+
+function turnHasUsage(turn) {
+  return (turn.model_calls || []).some(function (call) { return call.prompt_tokens || call.completion_tokens; });
 }
 
 /* An external run's cost is only what its adapter reported (#691): labelled so, never a
@@ -1151,7 +1315,7 @@ function reportedCostTile(ext) {
  * disagree, and never a clock reading passed off as a duration. */
 function runDuration(run, ctx) {
   var ms = typeof run.duration_ms === "number" ? run.duration_ms : null;
-  if (ctx && ctx.live) return { value: "—", note: "still running" };
+  if (ctx && ctx.live) return { value: "—", note: run.run_state === "queued" ? "not started yet" : "still running" };
   if (ms === null) return { value: "—", note: "no end was recorded" };
   return { value: fmt.duration(ms), note: "recorded start to end" };
 }
@@ -1226,9 +1390,7 @@ function externalSummaryHtml(payload, ctx) {
   var run = payload.run;
   var ext = payload.external;
   var took = runDuration(run, ctx);
-  var outcome = ctx.live ? "in progress"
-    : run.status === "running" ? "unknown — no outcome was recorded"
-    : (run.state_label || run.status || "unknown");
+  var outcome = ctx.live ? "not over yet" : run.stale ? "no outcome was recorded" : "";
   var final = run.final_message
     ? "<pre>" + esc(run.final_message) + "</pre>"
     : '<div class="block-note">' + (ctx.live ? "None yet — the run is still going."
@@ -1236,7 +1398,7 @@ function externalSummaryHtml(payload, ctx) {
   return (
     '<div class="card" id="external-summary"><h2>What Garuda recorded</h2>' +
     '<dl class="trace-facts">' +
-    "<dt>Outcome</dt><dd>" + statusPill(run.status) + " " + esc(outcome) + "</dd>" +
+    "<dt>Outcome</dt><dd>" + runStatusPill(run) + " " + esc(outcome) + "</dd>" +
     "<dt>Duration</dt><dd>" + esc(took.value) + ' <span class="stat-sub">' + esc(took.note) +
     "</span></dd>" +
     "<dt>Prompts sent</dt><dd>" + esc(fmt.num(ext.prompts_sent)) + "</dd>" +
@@ -1269,10 +1431,10 @@ function externalOnly(payload) {
 }
 
 /* The reader's warnings that only say a run is still being written. While it is live, the log
- * has no session_end and its tail may be torn mid-write; the turn in progress has no
+ * may be empty, has no session_end and its tail may be torn mid-write; the turn in progress has no
  * turn_metrics, may not have its model call or tool results yet. The same warnings on a run
  * that is not live — or on any earlier turn — are findings, and are kept. */
-var LIVE_RUN_EXPECTED = { no_session_end: 1, torn_tail: 1 };
+var LIVE_RUN_EXPECTED = { no_session_end: 1, torn_tail: 1, empty_log: 1 };
 var LIVE_TURN_EXPECTED = {
   turn_never_finished: 1, tool_call_unanswered: 1, tool_step_unexecuted: 1, no_model_call: 1,
   missing_budget_snapshot: 1
@@ -1284,56 +1446,140 @@ function expectedWhileLive(anomaly, ctx) {
   return !!LIVE_TURN_EXPECTED[anomaly.code] && anomaly.turn_index === ctx.lastIndex;
 }
 
-/* Everything that says "look here first". A killed run, a rejected gate and an unpriceable
- * cost are all things you want to see before scrolling.
+/* The first thing on the page when a run needs a reader: why it failed or stopped, or what it
+ * waits for, with the turns to open and the way to its session page. "" for a run that is at
+ * work or completed. */
+function traceWhyHtml(payload, ctx) {
+  var run = payload.run, traj = payload.trajectory;
+  var outcome = (run.state || {}).outcome;
+  if (ctx.live) return activeNoticeHtml(run);
+  var stoppedAt = run.stale ? stoppedAtHtml(traj, ctx) : "";
+  var problems = problemLinksHtml(traj, ctx, stoppedAt ? ctx.lastIndex : undefined);
+  if (run.stale) {
+    return whyNotice(run.run_state === "unknown" ? "warn" : "err",
+      run.run_state === "unknown" ? "No outcome recorded so far" : "It stopped without recording an outcome",
+      "<div class=\"notice-body\">" + esc(runStateText(run)) + (run.run_state === "unknown" ? "" : " That is not a failure verdict.") + "</div>" +
+      stoppedAt + problems, "What is known about its process");
+  }
+  if (outcome === "failed" || outcome === "refused") {
+    var row = failureRow(payload);
+    var cause = failureSentence(row).cause;
+    var code = (((row.failure_evidence || {}).original_cause || {}).value || {}).code || traj.end_reason;
+    var error = recordedFailureText(row);
+    var body = [END_REASONS[code], error && cause.indexOf(error) === -1 ? "Recorded error: " + error : "",
+      run.final_message && cause.indexOf(firstLine(run.final_message)) === -1 && !externalOnly(payload)
+        ? "Its final message: " + fmt.truncate(run.final_message, 400) : ""].filter(Boolean);
+    return whyNotice("err", cause, body.map(function (line) {
+      return '<div class="notice-body">' + esc(line) + "</div>";
+    }).join("") + problems, "Its state, result and evidence");
+  }
+  if (outcome === "cancelled") {
+    return whyNotice("", "It was cancelled before it finished", problems, "Its state and result");
+  }
+  return "";
+}
+
+function whyNotice(cls, title, body, more) {
+  var id = STATE.run.run.session_id;
+  return '<div class="notice' + (cls ? " " + cls : "") + '" id="trace-cause"><div class="notice-title">' + esc(title) + "</div>" + body +
+    '<div class="notice-body">' + esc(more) + ': <a href="#/sessions/' + encodeURIComponent(id) + '">session page</a>.</div></div>';
+}
+
+/* A run that waits: for the reader, or for its turn. */
+function activeNoticeHtml(run) {
+  if (run.run_state === "waiting") {
+    return '<div class="notice approval" id="trace-cause"><div class="notice-title">Waiting for your approval</div>' +
+      '<div class="notice-body">It goes on when the request is answered. <a href="#/inbox">Answer in Approvals</a></div></div>';
+  }
+  if (run.run_state === "queued") {
+    return '<div class="notice" id="trace-cause"><div class="notice-title">Queued</div><div class="notice-body">' +
+      esc(runStateText(run)) + ' <a href="#/sessions/' + encodeURIComponent(run.session_id) + '">Session page</a></div></div>';
+  }
+  return "";
+}
+
+/* What a run's own end reason means, for the ones the native loop writes. */
+var END_REASONS = {
+  max_turns: "It used every turn it was allowed before the task was done.",
+  deadline: "It ran out of time before the task was done.",
+  spend_limit: "It reached its spend limit.",
+  model_error: "A call to the model failed and could not be retried.",
+  environment_unavailable: "Its workspace became unavailable.",
+  critic_rejected: "The critic did not approve the result.",
+  plan_failed: "The planning phase did not produce a plan."
+};
+
+/* The run as the session page's `failureSentence` reads one, so both pages say the same. A
+ * cause whose detail only repeats its code is said once. */
+function failureRow(payload) {
+  var run = payload.run, evidence = payload.failure_evidence || {};
+  var original = evidence.original_cause || {};
+  if (original.value && original.value.detail && original.value.detail.value === original.value.code) {
+    original = Object.assign({}, original, { value: Object.assign({}, original.value, { detail: null }) });
+  }
+  return { session_id: run.session_id, state: run.state, final_message: run.final_message,
+           failure_evidence: { original_cause: original, failure_observation: evidence.failure_observation },
+           error: original.value ? null : { code: payload.trajectory.end_reason },
+           event_log: { native: run.has_events, external: run.has_external_events } };
+}
+
+/* Where a run that recorded no end stopped: its last turn, and the calls that never returned. */
+function stoppedAtHtml(traj, ctx) {
+  var last = (traj.turns || []).slice(-1)[0];
+  if (!last || last.finished || ctx.legacy) return "";
+  var pending = turnSteps(last).filter(function (s) { return s.status === "pending"; }).map(function (s) { return s.name; });
+  return '<div class="notice-body">It stopped in ' + turnLinkHtml(traj, last, "", "turn " + esc(turnNumber(last))) + ", which never finished" +
+    (pending.length ? "; <code>" + pending.map(esc).join("</code>, <code>") + "</code> was called there and never returned" : "") + ".</div>";
+}
+
+/* The reader's warnings that `traceWhyHtml` has already said in words. */
+function saidAbove(anomaly, payload, ctx) {
+  if (!payload.run.stale) return false;
+  return anomaly.code === "no_session_end" ||
+    ((anomaly.code === "turn_never_finished" || anomaly.code === "tool_call_unanswered") && anomaly.turn_index === ctx.lastIndex);
+}
+
+/* What the log itself is missing or got wrong, one notice per fact.
  *
- * A live run has no session_end and an unfinished last turn *because it is running*: neither
- * is an alarm then. Both are kept for a run that is not live, where they mean it stopped. */
+ * A run that is not over has no session_end and an unfinished last turn *because* it is not
+ * over: neither is said then. */
 function runFlagsHtml(payload, ctx) {
   if (externalOnly(payload)) return "";
   ctx = ctx || traceContext(payload);
   var traj = payload.trajectory;
-  var legacy = ctx.legacy;
   var notes = [];
-
-  if (!legacy && !ctx.live && (traj.success === null || traj.success === undefined)) {
-    notes.push(["err", "No session_end in the log",
-                "The run stopped without recording an outcome — it was killed, or its process " +
-                "died. This is not a failure verdict: the harness never got to record one."]);
-  }
-  var unfinished = legacy ? [] : (traj.turns || []).filter(function (t) {
-    return !t.finished && !turnInProgress(t, ctx);
-  });
-  if (unfinished.length) {
-    notes.push(["err", "TURN NEVER FINISHED",
-                "Turn " + unfinished.map(turnNumber).join(", ") +
-                " has no turn_metrics. That is where it stopped."]);
-  }
   if (traj.cost_usd === null && (traj.turns || []).length) {
-    notes.push(["", "Cost unavailable",
+    notes.push(["Cost unavailable",
                 "At least one model call could not be priced, so no total is reported " +
                 "rather than an understated one."]);
   }
 
-  // The reader's own words, not a code chip: it explains what a warning means for this run,
-  // and one anomaly per code is enough to say it.
+  // The reader's own words: they explain what a warning means for this run, and one anomaly
+  // per code is enough to say it. The code stays, small, for a bug report.
   var seen = {};
   (traj.warnings || []).forEach(function (anomaly) {
-    if (expectedWhileLive(anomaly, ctx)) return;
-    if (seen[anomaly.code]) return;
+    if (expectedWhileLive(anomaly, ctx) || saidAbove(anomaly, payload, ctx) || seen[anomaly.code]) return;
+    // The model's price is a cost notice already.
+    if (anomaly.code === "cost_unavailable" && notes.length) return;
     seen[anomaly.code] = 1;
-    var where = anomaly.turn_index !== null && anomaly.turn_index !== undefined
-      ? " (turn band " + (anomaly.turn_index + 1) + ")" : "";
-    notes.push(["", "Reader note · " + anomaly.code, anomaly.message + where]);
+    var turn = (traj.turns || []).filter(function (t) { return t.index === anomaly.turn_index; })[0];
+    notes.push([LOG_NOTES[anomaly.code] || "Note about the log",
+                anomaly.message + (turn && turnNumber(turn) !== "?" ? " (turn " + turnNumber(turn) + ")" : ""), anomaly.code]);
   });
 
   // Every part is plain text, escaped exactly once here.
   return notes.map(function (note) {
-    return '<div class="notice' + (note[0] ? " " + note[0] : "") + '">' +
-           '<div class="notice-title">' + esc(note[1]) + "</div>" +
-           '<div class="notice-body">' + esc(note[2]) + "</div></div>";
+    return '<div class="notice"><div class="notice-title">' + esc(note[0]) + "</div>" +
+           '<div class="notice-body">' + esc(note[1]) + (note[2] ? ' <code class="log-code">' + esc(note[2]) + "</code>" : "") + "</div></div>";
   }).join("");
 }
+
+var LOG_NOTES = {
+  no_session_end: "The log has no end record", turn_never_finished: "A turn never finished",
+  tool_call_unanswered: "A tool call never returned", legacy_log_format: "An older log format",
+  no_session_start: "The log has no start record", empty_log: "The log is empty",
+  missing_budget_snapshot: "Context size not recorded for some turns"
+};
 
 /* --- context pressure ----------------------------------------------------- */
 
@@ -1479,17 +1725,18 @@ function turnCardHtml(turn, previous, traj, ctx) {
 
   return (
     '<div class="turn" data-turn="' + esc(turn.index) + '" id="turn-' + esc(turn.index) + '">' +
-    '<button type="button" class="turn-head" data-toggle="' + esc(turn.index) + '">' +
+    '<button type="button" class="turn-head" aria-expanded="false" aria-controls="turn-body-' + esc(turn.index) +
+    '" data-toggle="' + esc(turn.index) + '" data-address="' + esc(turnAddresses(traj)[turn.index]) + '">' +
+    '<span class="turn-caret" aria-hidden="true">▸</span>' +
     '<span class="turn-no">' + esc(turnNumber(turn)) + "</span>" +
     '<span class="turn-flags">' + turnFlagsHtml(turn, steps, ctx) + "</span>" +
     '<span class="turn-stats">' +
-    turnStat("model", fmt.duration(turn.model_ms)) +
+    turnStat("model", fmt.duration(turn.metrics || turn.model_ms ? turn.model_ms : null)) +
     turnStat("tools", String(steps.length)) +
-    turnStat("tokens", fmt.tokens(turn.prompt_tokens)) +
+    turnStat("tokens", fmt.tokens(turnHasUsage(turn) ? turn.prompt_tokens : null)) +
     turnStat("ctx", fraction) +
     turnStat("cost", fmt.cost(turn.cost_usd)) +
     "</span>" +
-    '<span class="turn-caret">▸</span>' +
     "</button>" +
     '<div class="turn-body" id="turn-body-' + esc(turn.index) + '" hidden>' +
     turnBodyHtml(turn, previous, traj, steps, ctx) +
@@ -1506,14 +1753,11 @@ function turnFlagsHtml(turn, steps, ctx) {
   var flags = [];
   var running = turnInProgress(turn, ctx);
   if (turn.label) flags.push(["accent", turn.label]);
-  if (!turn.finished && !ctx.legacy) {
-    flags.push(running ? ["accent", "in progress"] : ["err", "never finished"]);
-  }
+  if (running) flags.push(["accent", "in progress"]);
+  turnProblems(turn, ctx).forEach(function (problem) { flags.push(["err", problem]); });
   var pending = steps.filter(function (s) { return s.status === "pending"; }).length;
   // A dispatched call with no result yet is the normal state of a turn in progress.
   if (pending) flags.push(running ? ["", pending + " running"] : ["err", pending + " pending"]);
-  var errors = turnErrors(turn);
-  if (errors) flags.push(["err", errors + " tool error" + (errors === 1 ? "" : "s")]);
   if ((turn.permission_denials || []).length) {
     flags.push(["warn", turn.permission_denials.length + " denied"]);
   }
@@ -1524,7 +1768,6 @@ function turnFlagsHtml(turn, steps, ctx) {
   if (turn.failure_steer !== null && turn.failure_steer !== undefined) {
     flags.push(["warn", "failure streak " + turn.failure_steer]);
   }
-  if (turn.environment_unavailable) flags.push(["err", "env unavailable"]);
   if ((turn.compactions || []).length) flags.push(["warn", "compacted"]);
   if ((turn.budget_reviews || []).length) flags.push(["", "budget notice"]);
   return flags.map(function (f) {
@@ -1631,8 +1874,7 @@ function blockHtml(label, text, cls) {
     '<div class="block block-' + cls + '">' +
     '<div class="block-label">' + esc(label) + "</div>" +
     "<pre>" + esc(clipped ? body.slice(0, limit) : body) + "</pre>" +
-    (clipped ? '<div class="stat-sub">' + (body.length - limit) +
-               " more characters not shown</div>" : "") +
+    (clipped ? restHtml(body.slice(limit), body.length - limit, "character") : "") +
     "</div>"
   );
 }
@@ -1677,7 +1919,7 @@ function stepHtml(step, turn, ctx) {
     (step.duration_ms !== null && step.duration_ms !== undefined
       ? '<span class="meta">' + esc(fmt.duration(step.duration_ms)) + "</span>" : "") +
     (step.call_id ? '<span class="meta">' + esc(fmt.truncate(step.call_id, 18)) + "</span>" : "") +
-    "</div>" +
+    stepCopyHtml(step) + "</div>" +
     (why ? '<div class="stat-sub">' + esc(why) + "</div>" : "") +
     (step.denial_reason ? '<div class="stat-sub">' + esc(step.denial_reason) + "</div>" : "") +
     argumentsHtml(step) +
@@ -1685,6 +1927,13 @@ function stepHtml(step, turn, ctx) {
     subagentHtml(step, turn) +
     "</div>"
   );
+}
+
+function stepCopyHtml(step) {
+  var command = (step.arguments || {}).command;
+  return '<span class="step-copy">' +
+    (typeof command === "string" && command ? '<button type="button" class="btn btn-small" data-copy-text="' + esc(command) + '">Copy command</button>' : "") +
+    (step.content ? '<button type="button" class="btn btn-small" data-copy-out>Copy ' + (step.is_error ? "error" : "output") + "</button>" : "") + "</span>";
 }
 
 /* A subagent's own turns are in a *separate* log, because it ran on a separate event store —
@@ -1805,8 +2054,9 @@ function argumentsHtml(step) {
   if (diff) return rewritten + diff;
   var keys = Object.keys(args);
   if (!keys.length) return rewritten;
-  return rewritten + '<pre class="args">' +
-         esc(fmt.truncate(JSON.stringify(args, null, 1), 1200)) + "</pre>";
+  var text = JSON.stringify(args, null, 1);
+  return rewritten + '<pre class="args">' + esc(text.slice(0, ARGUMENT_CHARS)) + "</pre>" +
+    (text.length > ARGUMENT_CHARS ? restHtml(text.slice(ARGUMENT_CHARS), text.length - ARGUMENT_CHARS, "character", "args") : "");
 }
 
 /* A two-colour diff for the three tools that change files. Argument names are the real ones
@@ -1840,7 +2090,10 @@ function diffFrame(path, hunks, note) {
       return '<div class="' + hunk[0] + '">' + esc(marker + " " + l) + "</div>";
     }).join("");
     if (lines.length > shown.length) {
-      html += '<div class="diff-more">… ' + (lines.length - shown.length) + " more lines</div>";
+      // One block, not one per line: a 5,000-line file is one node until it is opened.
+      var rest = lines.slice(DIFF_MAX_LINES);
+      html += '<details class="diff-more"><summary>Show ' + rest.length.toLocaleString("en-US") + " more line" + (rest.length === 1 ? "" : "s") +
+        '</summary><div class="' + hunk[0] + '">' + esc(rest.map(function (l) { return marker + " " + l; }).join("\n")) + "</div></details>";
     }
     return html;
   }).join("");
@@ -1860,8 +2113,8 @@ function outputHtml(step) {
   return (
     '<pre class="out' + (step.is_error ? " out-err" : "") + '">' +
     esc(clipped ? text.slice(0, STEP_OUTPUT_CHARS) : text) + "</pre>" +
-    (clipped ? '<div class="stat-sub">' + (text.length - STEP_OUTPUT_CHARS) +
-               " more characters not shown</div>" : "") +
+    (clipped ? restHtml(text.slice(STEP_OUTPUT_CHARS), text.length - STEP_OUTPUT_CHARS, "character",
+                        "out" + (step.is_error ? " out-err" : "")) : "") +
     (buffered
       ? '<div class="stat-sub">Archived in buffer ' +
         (STATE.raw && STATE.raw.buffers
@@ -2029,6 +2282,10 @@ function onTurnClick(event) {
   var index = toggle.getAttribute("data-toggle");
   var body = el("turn-body-" + index);
   if (!body) return;
+  // The address names the turn opened last, so a reload or a shared link returns to it.
+  var address = toggle.getAttribute("data-address");
+  if (body.hidden) setRouteParams({ turn: address });
+  else if (routeParams().turn === address) setRouteParams({});
   setTurnOpen(index, body.hidden);
 }
 
@@ -2143,10 +2400,13 @@ function renderRawEvents() {
   for (var i = 0; i < raw.events.length; i++) {
     var event = raw.events[i];
     if (!rawMatches(event, needle)) continue;
+    var line = rawText(event);
     rows.push(
       '<div class="raw-row"><span class="raw-idx">' + esc(raw.start + i) + "</span>" +
       '<span class="raw-type">' + esc(event.type) + "</span>" +
-      '<span class="raw-payload mono">' + esc(fmt.truncate(rawText(event), 400)) + "</span></div>"
+      '<span class="raw-payload mono">' + esc(fmt.truncate(line, RAW_ROW_CHARS)) + "</span>" +
+      '<button type="button" class="btn btn-small raw-full" data-raw="' + i + '" aria-expanded="false">' +
+      (line.length > RAW_ROW_CHARS ? "Show all" : "Open") + "</button></div>"
     );
   }
   var end = raw.start + raw.count;
@@ -2181,6 +2441,21 @@ function renderRawEvents() {
     '<span class="meta">' + esc(range) + "</span></div>";
   body.innerHTML = summary + rows.join("") +
     (!rows.length && !needle ? '<div class="stat-sub">No events in this window.</div>' : "") + pager;
+}
+
+/* The whole event under its row, as the log has it; drawn only when asked for. */
+function toggleRawEvent(button) {
+  var row = button.closest(".raw-row");
+  var open = row.querySelector(".raw-event");
+  button.setAttribute("aria-expanded", String(!open));
+  if (open) { open.remove(); return; }
+  var event = STATE.raw && STATE.raw.events[Number(button.getAttribute("data-raw"))];
+  if (!event) return;
+  var node = document.createElement("div");
+  node.className = "raw-event";
+  node.innerHTML = '<button type="button" class="btn btn-small" data-copy-raw>Copy event</button><pre>' +
+    esc(JSON.stringify(event, null, 2)) + "</pre>";
+  row.appendChild(node);
 }
 
 /* Walk the log a window at a time, forwards or backwards from the loaded one, and stop at the

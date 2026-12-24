@@ -224,7 +224,7 @@ with sync_playwright() as p:
     # --- 5. accessible names, live toast, clickable rows, focus ---------------------------------
     page.goto(f"{BASE}#/runs", wait_until="load")
     page.wait_for_selector("#runs-table")
-    for role, name in (("searchbox", "Search runs by task or id"), ("combobox", "Filter runs by outcome"),
+    for role, name in (("searchbox", "Search runs by name, task, id or model"), ("combobox", "Filter runs by status"),
                        ("combobox", "Filter runs by agent")):
         check(f"{name!r} has an accessible name", page.get_by_role(role, name=name).count() == 1)
     toast = page.locator("#toast")
