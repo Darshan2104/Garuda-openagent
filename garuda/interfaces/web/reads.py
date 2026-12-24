@@ -67,6 +67,16 @@ MAX_BUFFER_BYTES = 512 * 1024
 #: seconds. The log's mtime is the only evidence that something is actually happening.
 LIVE_WINDOW_SECONDS = 90.0
 
+#: How long a run whose process cannot be checked must have been silent before it is called
+#: abandoned. Shorter silences are only "unknown": one long command writes no events either.
+ABANDONED_AFTER_SECONDS = 3600.0
+
+#: The run states that end nothing and prove nothing: the run recorded no outcome and is not
+#: known to be working. The status filter's ``no_outcome`` matches all three.
+NO_OUTCOME_STATES = ("crashed", "abandoned", "unknown")
+#: The run states of work that is not over.
+ACTIVE_RUN_STATES = ("running", "waiting", "queued")
+
 #: The raw-event escape hatch serves a window, not a log. A finished harbor trial can
 #: run to tens of thousands of events and no browser wants them in one response.
 MAX_EVENT_WINDOW = 500
@@ -156,7 +166,70 @@ def _pause(meta: dict[str, Any]) -> dict | None:
         return None
 
 
-def summarize_session(meta: dict[str, Any], store: SessionStore) -> dict[str, Any]:
+def _activity(meta: dict[str, Any], store: SessionStore, *,
+              asked: frozenset[str] = frozenset()) -> dict[str, Any]:
+    """What a run is doing now, as one word (``run_state``), and the facts it was read from.
+
+    The word is the Sessions page's for the same record (``session_state``: ``queued``,
+    ``waiting``, ``crashed``, or the outcome), so the two lists cannot disagree, with two
+    refinements: ``paused`` for a flow on a resumable stop, and, for a session that claims to
+    be working while its process cannot be checked (a record from before owners were kept),
+    what its log shows: ``running`` while it is written to, ``abandoned`` once it has been
+    silent for :data:`ABANDONED_AFTER_SECONDS`, else ``unknown``. A flow has no log of its
+    own, so silence says nothing about it and its own recorded process decides alone.
+
+    ``live`` is whether there is something to follow: the process is proved alive, the log is
+    being written, or a flow is working. ``stale`` is a run with no outcome that is not known
+    to be working. ``asked`` names sessions a request held only by this dashboard waits on.
+    """
+    from garuda.core.read_model import approvals
+    from garuda.runtime.session_state import ACTIVE_WORK
+
+    session_id = meta.get("session_id") or ""
+    fields = _state_fields(meta)
+    state = fields["state"]
+    # An external harness's session writes only its own trail; that is its log for liveness.
+    written_ago = None
+    if session_id:
+        for path in (store.events_path(session_id),
+                     store.session_dir(session_id) / ACP_EVENTS_FILE):
+            written_ago = _seconds_since_write(path)
+            if written_ago is not None:
+                break
+    writing = written_ago is not None and written_ago <= LIVE_WINDOW_SECONDS
+    pause = None
+    if state.get("work") not in ACTIVE_WORK:
+        pause = _pause(meta)
+        word = "paused" if pause else fields["state_label"]
+        live = False
+    elif fields["crashed"]:
+        word, live = "crashed", False
+    else:
+        alive = state.get("process") == "live"
+        live = alive or writing
+        if state["work"] in ("queued", "waiting"):
+            word = state["work"]
+        elif session_id in asked or (session_id and any(
+                not ask["expired"] for ask in approvals(store, session_id))):
+            word = "waiting"
+        elif live or meta.get("kind") == "flow":
+            word, live = "running", True
+        else:
+            quiet = written_ago if written_ago is not None else _seconds_since(meta.get("updated_at"))
+            word = ("abandoned" if quiet is not None and quiet >= ABANDONED_AFTER_SECONDS
+                    else "unknown")
+    return {**fields, "run_state": word, "live": live, "stale": word in NO_OUTCOME_STATES,
+            "pause": pause,
+            "written_ago_seconds": round(written_ago, 1) if written_ago is not None else None}
+
+
+def _seconds_since(value: Any) -> float | None:
+    stamp = _stamp(value)
+    return None if stamp is None else max(0.0, time.time() - stamp.timestamp())
+
+
+def summarize_session(meta: dict[str, Any], store: SessionStore, *,
+                      asked: frozenset[str] = frozenset()) -> dict[str, Any]:
     """One row for the run list.
 
     Built from the raw ``meta.json`` a session wrote, so a run still in flight — with
@@ -167,26 +240,16 @@ def summarize_session(meta: dict[str, Any], store: SessionStore) -> dict[str, An
     session_id = meta.get("session_id") or ""
     events_path = store.events_path(session_id) if session_id else None
     has_events = bool(events_path and events_path.is_file())
-    # An external harness's session writes only its own trail; that is its log for liveness.
     external_path = store.session_dir(session_id) / ACP_EVENTS_FILE if session_id else None
     has_external = bool(external_path and external_path.is_file())
-    log_path = events_path if has_events else external_path if has_external else None
-    claims_running = row.get("status") == "running"
-    written_ago = _seconds_since_write(log_path) if log_path is not None else None
-    # Live means "the log is still being written to", not "meta says running". The two only
-    # agree for a run that is genuinely in flight; for a killed one the status is a
-    # permanent lie, and believing it is what made the UI poll forever.
-    live = bool(claims_running and written_ago is not None and written_ago <= LIVE_WINDOW_SECONDS)
     return {
         **row,
         **_recorded_counts(meta),
         "duration_ms": _duration_ms(meta, store, session_id),
-        "live": live,
-        #: Claims to be running but its log went quiet. Surfaced rather than corrected: the
-        #: run really did not finish, and silently relabelling it "failed" would invent an
-        #: outcome the harness never recorded.
-        "stale": bool(claims_running and not live),
-        "written_ago_seconds": round(written_ago, 1) if written_ago is not None else None,
+        # `run_state`, `live`, `stale`, `pause` and the four independent facts (B.2). The
+        # recorded `status` is surfaced as it is: a killed run says `running` forever, and
+        # relabelling it "failed" would invent an outcome the harness never recorded.
+        **_activity(meta, store, asked=asked),
         # `row.source` is truncated to 8 chars for the terminal table; the UI needs
         # the whole id to link anywhere.
         "session_id": session_id,
@@ -202,11 +265,6 @@ def summarize_session(meta: dict[str, Any], store: SessionStore) -> dict[str, An
         "final_message": meta.get("final_message"),
         "metrics": meta.get("metrics"),
         "acceptance": meta.get("acceptance"),
-        # The four independent facts (B.2); `crashed` is derived, never stored.
-        **_state_fields(meta),
-        # A flow paused on a resumable stop: drawn paused, its recorded outcome unchanged
-        # (the status filter and outcome counts read the outcome, as the Sessions list does).
-        "pause": _pause(meta),
         "has_events": has_events,
         "events_bytes": events_path.stat().st_size if has_events else 0,
         "has_external_events": has_external,
@@ -222,6 +280,7 @@ def list_runs(
     agent: str | None = None,
     model: str | None = None,
     query: str | None = None,
+    asked: frozenset[str] = frozenset(),
 ) -> dict[str, Any]:
     """The run list, newest first, filtered, as one window of ``limit`` rows from ``offset``.
 
@@ -243,16 +302,17 @@ def list_runs(
     unreadable: list[str] = []
     metas = store.list_sessions(limit=None, unreadable=unreadable)
     matched = []
+    needle = (query or "").strip().lower()
     for meta in metas:
         if agent and meta.get("agent") != agent:
             continue
         if model and model not in _text(meta.get("model")):
             continue
-        if query:
-            haystack = f"{_text(meta.get('task'))}\n{_text(meta.get('session_id'))}".lower()
-            if query.lower() not in haystack:
-                continue
-        if status and not _matches_status(meta, status):
+        # The Sessions search's own text (name, model, runtime... too), so the same words find
+        # the same runs on both pages.
+        if needle and needle not in _session_haystack(meta):
+            continue
+        if status and not _matches_status(meta, status, store, asked):
             continue
         matched.append(meta)
     # Only the rows the response carries are summarized (each one stats its log).
@@ -260,7 +320,7 @@ def list_runs(
     rows = []
     for meta in window:
         try:
-            rows.append(summarize_session(meta, store))
+            rows.append(summarize_session(meta, store, asked=asked))
         except Exception:
             name = meta.get("session_id")
             logger.exception("Dashboard could not summarize session %r", name)
@@ -366,23 +426,33 @@ def _duration_ms(meta: dict[str, Any], store: SessionStore, session_id: str) -> 
     return int((end - start).total_seconds() * 1000)
 
 
-def _matches_status(meta: dict[str, Any], status: str) -> bool:
-    """The status filter matches the legacy ``status`` word or the session's state label.
+def _matches_status(meta: dict[str, Any], status: str, store: SessionStore,
+                    asked: frozenset[str]) -> bool:
+    """The status filter: what the run is doing now, or how it ended.
 
-    Native runs record ``success`` and external harnesses and flows ``completed`` for the
-    same outcome, so filtering on the stored word alone hid half the finished runs. Read
-    from the meta alone, so only the rows the response carries are summarized. A record
-    whose state cannot be read is kept, so the summary step reports it as unreadable.
+    An unfinished run matches the word its row shows (``run_state``) and nothing else, so
+    ``running`` never returns a killed run whose record still says so; ``no_outcome`` matches
+    every run that recorded none and is not known to be working. A finished one matches its
+    outcome: native runs record ``success`` and external harnesses and flows ``completed``
+    for the same outcome, and a paused flow answers both ``paused`` and its recorded outcome,
+    as on the Sessions list. A record whose state cannot be read is kept, so the summary step
+    reports it as unreadable.
     """
-    if meta.get("status") == status:
-        return True
+    from garuda.runtime.session_state import ACTIVE_WORK
+
     try:
         fields = _state_fields(meta)
+        if fields["state"].get("work") in ACTIVE_WORK:
+            word = _activity(meta, store, asked=asked)["run_state"]
+            return word == status or (status == "no_outcome" and word in NO_OUTCOME_STATES)
+        if status == "paused":
+            return _pause(meta) is not None
     except Exception:
         return True
-    if fields["state_label"] == status:
-        return True
-    return status == "success" and (fields["state"] or {}).get("outcome") == "completed"
+    if status in ACTIVE_RUN_STATES:
+        return False
+    return (status in (meta.get("status"), fields["state_label"])
+            or (status == "success" and fields["state"].get("outcome") == "completed"))
 
 
 def condenser_threshold(name: str | None) -> float | None:
@@ -411,7 +481,8 @@ def condenser_threshold(name: str | None) -> float | None:
 
 
 def read_run(
-    store: SessionStore, session_id: str, *, readers: ReaderCache | None = None
+    store: SessionStore, session_id: str, *, readers: ReaderCache | None = None,
+    asked: frozenset[str] = frozenset(),
 ) -> dict[str, Any] | None:
     """One run, turn-structured. ``None`` when the session has no readable log."""
     session_id = validate_session_ref(session_id)
@@ -421,14 +492,33 @@ def read_run(
     meta = _load_json(directory / "meta.json")
     meta = meta if isinstance(meta, dict) else {}
     run, event_count = _cache(readers).read(directory)
+    row = summarize_session({**meta, "session_id": session_id}, store, asked=asked)
     return {
-        "run": summarize_session({**meta, "session_id": session_id}, store),
+        "run": row,
+        "failure_evidence": _failure(store, row),
         "meta": meta,
         "trajectory": run.to_dict(include_events=False),
         "event_count": event_count,
         "condenser_threshold": condenser_threshold((run.config or {}).get("condenser")),
         "external": external_trail(directory, meta, session_id=session_id),
     }
+
+
+def _failure(store: SessionStore, row: dict[str, Any]) -> dict[str, Any] | None:
+    """Why a run that ended badly did, from the shared causal projection the session page
+    reads (bounded, credentials removed): its original cause and its terminal event's error.
+    ``None`` for every other run, and when the projection cannot be read."""
+    if (row["state"] or {}).get("outcome") not in ("failed", "refused"):
+        return None
+    from garuda.core import read_model
+
+    try:
+        evidence = read_model.failure_evidence(store, row["session_id"])
+    except Exception:  # noqa: BLE001 - the page then says no cause could be read
+        logger.warning("Dashboard could not read why session %r failed", row["session_id"],
+                       exc_info=True)
+        return None
+    return {key: evidence.get(key) for key in ("original_cause", "failure_observation")}
 
 
 #: External event kinds counted per turn, in display order.
@@ -625,24 +715,16 @@ def tail_run(
     result = tail_jsonl(events_path, offset)
     meta = _load_json(directory / "meta.json")
     meta = meta if isinstance(meta, dict) else {}
-    written_ago = _seconds_since_write(events_path)
-    claims_running = meta.get("status") == "running"
-    # Same definition as the run list uses, and for the same reason: `meta.json` says
-    # `running` forever for a killed run, so a client that trusted the status alone would
-    # poll a month-old session until the tab closed.
-    live = bool(claims_running and written_ago is not None
-                and written_ago <= LIVE_WINDOW_SECONDS)
+    activity = _activity({**meta, "session_id": session_id}, store)
     return {
         **result.as_dict(),
         "status": meta.get("status"),
-        **_state_fields(meta),
+        **activity,
         "session_id": session_id,
         # `eof and not running` is the client's stop condition, and it needs both halves
         # from the same read: a finished run whose last events have not been consumed yet
         # must keep polling.
-        "running": live,
-        "stale": bool(claims_running and not live),
-        "written_ago_seconds": round(written_ago, 1) if written_ago is not None else None,
+        "running": activity["live"],
     }
 
 

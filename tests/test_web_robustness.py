@@ -609,7 +609,7 @@ def test_runs_list_summarizes_only_the_rows_it_returns(tmp_path, monkeypatch):
         _finished(store, f"s{i}")
     real = reads.summarize_session
     seen = []
-    monkeypatch.setattr(reads, "summarize_session", lambda meta, st: seen.append(1) or real(meta, st))
+    monkeypatch.setattr(reads, "summarize_session", lambda meta, st, **kw: seen.append(1) or real(meta, st, **kw))
     payload = reads.list_runs(store, limit=2)
     assert len(payload["runs"]) == 2 and payload["total"] == 6 and len(seen) == 2
 

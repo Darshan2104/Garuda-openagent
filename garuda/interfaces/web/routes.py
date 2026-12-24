@@ -759,8 +759,18 @@ def _runs(request: Request, ctx: DashboardContext, _match) -> Response:
             agent=request.first("agent"),
             model=request.first("model"),
             query=request.first("q"),
+            asked=_asked_sessions(ctx),
         )
     )
+
+
+def _asked_sessions(ctx: DashboardContext) -> frozenset[str]:
+    """Sessions an approval request held only by this dashboard waits on, as the Sessions
+    rows count them (``count_on_rows``)."""
+    from garuda.interfaces.web.operation_approvals import live_approvals, mark_covered
+
+    return frozenset(ask["session_id"] for ask in mark_covered(ctx, live_approvals(ctx))
+                     if not ask.get("covers") and isinstance(ask.get("session_id"), str))
 
 
 @route("GET", r"/api/runs/(?P<sid>[^/]+)")
@@ -768,7 +778,8 @@ def _run_detail(request: Request, ctx: DashboardContext, match) -> Response:
     session_id = _session_ref(match["sid"])
 
     def build() -> Response:
-        payload = reads.read_run(ctx.store, session_id, readers=ctx.readers)
+        payload = reads.read_run(ctx.store, session_id, readers=ctx.readers,
+                                 asked=_asked_sessions(ctx))
         return not_found(f"No session {session_id!r}.") if payload is None else ok(payload)
 
     return projected(session_id, build)
