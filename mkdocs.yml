@@ -199,6 +199,7 @@ nav:
           - Diagnostics: features/diagnostics.md
       - Automate:
           - CI and scripts: features/ci-and-scripts.md
+          - GitHub Action: features/github-action.md
           - Scheduled recovery (cron): features/scheduled-recovery.md
           - Recipes: features/recipes.md
           - HTTP service and ACP server: features/http-and-acp-server.md

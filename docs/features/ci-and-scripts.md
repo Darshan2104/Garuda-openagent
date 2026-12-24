@@ -225,6 +225,10 @@ in, which usually means a self-hosted runner:
         if: always()
 ```
 
+To turn a labelled issue into a reviewed pull request on a GitHub-hosted
+runner, use the [GitHub Action](github-action.md) instead: it installs the
+harness, stores its credential and publishes the approved flow for you.
+
 !!! warning "What leaves the runner"
     The diff and the task reach the model provider or harness vendor. GitHub
     masks secrets in logs, and pull requests from forks do not receive them.

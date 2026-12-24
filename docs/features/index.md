@@ -94,6 +94,17 @@ it is about `garuda.yaml` flows. **Both** means it applies to either.
 
     [:octicons-arrow-right-24: Script Garuda](ci-and-scripts.md)
 
+-   :material-source-pull: **GitHub Action**
+
+    ---
+
+    <span class="gd-pill">Workflows</span>
+
+    Label an issue and Garuda opens a reviewed pull request from a
+    GitHub-hosted runner.
+
+    [:octicons-arrow-right-24: Set it up](github-action.md)
+
 -   :material-clock-check-outline: **Scheduled recovery**
 
     ---
@@ -194,6 +205,7 @@ it is about `garuda.yaml` flows. **Both** means it applies to either.
 | You want to | Go to |
 |---|---|
 | Run Garuda every night, or in a GitHub Actions job | [CI and scripts](ci-and-scripts.md) |
+| Turn a labelled issue into a reviewed pull request | [GitHub Action](github-action.md) |
 | Let a flow that hit a Claude Code or Codex limit continue on its own | [Scheduled recovery](scheduled-recovery.md) |
 | Call Garuda from another program over the network | [HTTP service and ACP server](http-and-acp-server.md) |
 | Call Garuda from Python | [Python SDK](../sdk/index.md) |
