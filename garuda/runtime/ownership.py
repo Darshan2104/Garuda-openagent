@@ -238,14 +238,22 @@ def _scan(token, identity, next_step: str | None) -> tuple[list[int] | None, str
             continue  # exited while scanning
         except OSError:
             # A non-dumpable process: its environment is private even to
-            # its own user. It is ruled out when it has exited meanwhile, or
-            # when it, or a live ancestor below init, started before the
-            # owner. Every live ancestor of an orphaned descendant below its
-            # reaper started after the owner.
-            if _older_lineage(pid, owner_start, _linux_stat) or _exited(pid, _linux_stat):
+            # its own user. It is ruled out when it, or a live ancestor below
+            # init, started before the owner (every live ancestor of an
+            # orphaned descendant below its reaper started after the owner),
+            # or when it has exited meanwhile. A process inside ``execve`` is
+            # non-dumpable for a moment, so it is read again.
+            if _older_lineage(pid, owner_start, _linux_stat):
                 continue
-            return None, (f"live process {pid} has an unreadable environment and "
-                          "cannot be ruled out as a descendant")
+            try:
+                environ = _reread_environ(pid, _linux_stat)
+            except (FileNotFoundError, ProcessLookupError):
+                continue
+            except OSError:
+                if _exited(pid, _linux_stat):
+                    continue
+                return None, (f"live process {pid} has an unreadable environment and "
+                              "cannot be ruled out as a descendant")
         for entry in environ.split(b"\0"):
             if entry.startswith(needle) and token in entry[len(needle):].decode(
                     "utf-8", "replace").split():
@@ -285,6 +293,33 @@ def _start_environ(pid: int, stat) -> bytes:
         if environ or _without_environ(pid, stat) or time.monotonic() >= deadline:
             return environ
         time.sleep(delay)
+        delay = min(delay * 2, 0.05)
+
+
+def _reread_environ(pid: int, stat) -> bytes:
+    """:func:`_start_environ` of a live process whose environment read was refused.
+
+    While ``execve`` installs a new image the process is non-dumpable, so a
+    read of its ``/proc/<pid>/environ`` fails with ``EACCES`` until the kernel
+    marks the new image dumpable again. A scan that met any same-user
+    ``execve`` (another test, a CI runner step) took that as an unreadable
+    process and was inconclusive. The read is retried until it succeeds, the
+    process exits, or :data:`_EXEC_SETTLE_SEC` passes; then the last error
+    propagates, so a process that stays non-dumpable is still reported.
+    """
+    import time
+
+    deadline = time.monotonic() + _EXEC_SETTLE_SEC
+    delay = 0.001
+    while True:
+        time.sleep(delay)
+        try:
+            return _start_environ(pid, stat)
+        except (FileNotFoundError, ProcessLookupError):
+            raise
+        except OSError:
+            if _exited(pid, stat) or time.monotonic() >= deadline:
+                raise
         delay = min(delay * 2, 0.05)
 
 
