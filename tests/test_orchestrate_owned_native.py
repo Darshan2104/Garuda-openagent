@@ -265,8 +265,10 @@ async def test_a_refused_submission_is_corrected_inside_the_worker(repo, endpoin
     flow = await _run(repo)
     assert flow.completed, flow.stopped
     assert model.sessions.count("lead-1") == 1  # its fresh retry was never needed
-    refused, accepted = model.told("lead-1")[:2]
-    assert "Not accepted" in refused and "nobody" in refused and "Accepted." in accepted
+    # The accepted one ended the turn (#1261): the model was asked only once more.
+    refused, = model.told("lead-1")
+    assert "Not accepted" in refused and "nobody" in refused
+    assert [t["id"] for t in _builds(flow.flow_session)[0]["rounds"][0]["tasks"]] == ["r1-api"]
 
 
 @linux

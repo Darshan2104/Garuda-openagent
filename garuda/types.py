@@ -38,6 +38,11 @@ class ToolResult:
     metadata: dict[str, Any] = field(default_factory=dict)
     # Image data URIs a tool wants the (vision-capable) model to actually see.
     images: list[str] = field(default_factory=list)
+    # A successful result that is the run's outcome: the native loop runs no later call,
+    # calls the model no more and ends the run as completed, without the completion gate.
+    # Only for a tool that has validated that outcome itself (an orchestrate lead's
+    # decision, #1261); ignored on an error result.
+    ends_turn: bool = False
 
 
 @dataclass

@@ -511,7 +511,9 @@ async def test_a_refused_submission_is_corrected_in_the_same_session(repo, model
     assert result.completed, result.stopped
     assert len(found.of("lead-1")) == 1
     told = [m.content for m in found.of("lead-1")[0]["messages"] if m.role.value == "tool"]
-    assert "Not accepted: task 1 names the agent" in told[0] and "Accepted." in told[1]
+    # The accepted one ended the turn (#1261): the model was asked only once more.
+    assert len(told) == 1 and "Not accepted: task 1 names the agent" in told[0]
+    assert [t["id"] for t in _receipt(result)["rounds"][0]["tasks"]] == ["r1-api"]
 
 
 async def test_an_unusable_native_reply_gets_one_fresh_retry_then_stops(repo, models):

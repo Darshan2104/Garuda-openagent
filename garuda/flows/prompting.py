@@ -964,10 +964,10 @@ def native_orchestrator_instructions(*, last: bool, max_tasks: int, max_inputs: 
     call instead of text blocks."""
     if last or max_tasks < 1:
         return ("This is your last turn: no more agents can run. Call submit_summary with your "
-                "final answer (what was done, and which tasks failed), then call task_complete. "
-                "A plain text reply is also taken as the summary.")
+                "final answer (what was done, and which tasks failed). Once it is accepted, your "
+                "turn is over. A plain text reply is also taken as the summary.")
     return "\n".join([
-        "End your turn with exactly one of these tool calls, then call task_complete:",
+        "End your turn with exactly one of these tool calls:",
         f"- submit_tasks, to run a round of agents: a list of 1 to {max_tasks} tasks, each with "
         "id (lower-case letters, digits and hyphens; Garuda prefixes the round, so `fix-auth` "
         "in round 2 becomes `r2-fix-auth`), agent (one of the agent names above), task (what "
@@ -976,6 +976,9 @@ def native_orchestrator_instructions(*, last: bool, max_tasks: int, max_inputs: 
         f"{max_inputs} ids of earlier tasks that finished, such as \"r1-scan\", whose notes the "
         "agent gets; [] for none). An optional plan is given back to you next turn.",
         "- submit_summary, to finish: your final answer.",
+        "Once the call is accepted, your turn is over and the decision is final, so do anything "
+        "else first; agents start only then. A call that is not accepted says why: correct it "
+        "and call again.",
         "Only that call is passed on; any other text is not.",
     ])
 
