@@ -49,6 +49,10 @@ garuda flow show latest
 garuda web --allow-workspace .
 ```
 
+For a bigger task you can list the agents and let a lead agent split the work
+between them. This is a [dynamic workflow](docs/use-cases/dynamic-workflow.md): off
+by default, and it costs several times one agent.
+
 No subscription? A local OpenAI-compatible model server needs no account and
 no key: see [Quick start](docs/overview/quickstart.md#2-connect-a-model).
 
@@ -66,7 +70,7 @@ not confine host file reads.
 |---|---|
 | **Get started** | [Introduction](docs/index.md) · [What Garuda offers](docs/overview/key-features.md) · [Quick start](docs/overview/quickstart.md) · [Install and first run](docs/guides/getting-started.md) · [How Garuda works](docs/guides/how-garuda-works.md) · [Harness and workflows together](docs/guides/harness-and-workflows.md) · [Tutorials](docs/use-cases/index.md) · [FAQs](docs/overview/faq.md) |
 | **Harness** | [Overview](docs/harness/index.md) · [Models](docs/harness/models.md) · [Tools](docs/harness/tools.md) · [Permissions](docs/harness/permissions.md) · [Workspaces and sandboxes](docs/harness/workspaces.md) · [Sessions](docs/harness/sessions.md) · [Agent definitions](docs/harness/agent-definitions.md) |
-| **Workflows** | [Overview](docs/workflows/index.md) · [Packaged flows, with diagrams](docs/workflows/starters.md#packaged-flows) · [Your first flow](docs/workflows/first-flow.md) · [Roles](docs/workflows/roles.md) · [Defining flows](docs/workflows/defining-flows.md) · [Checked flows](docs/workflows/checked-flows.md) · [Recovery](docs/workflows/recovery.md) · [Configuration](docs/workflows/configuration.md) |
+| **Workflows** | [Overview](docs/workflows/index.md) · [Packaged flows, with diagrams](docs/workflows/starters.md#packaged-flows) · [Your first flow](docs/workflows/first-flow.md) · [Roles](docs/workflows/roles.md) · [Defining flows](docs/workflows/defining-flows.md) · [Dynamic workflows](docs/workflows/orchestrate.md) · [Checked flows](docs/workflows/checked-flows.md) · [Recovery](docs/workflows/recovery.md) · [Configuration](docs/workflows/configuration.md) |
 | **Features** | [Overview](docs/features/index.md) · [External harnesses](docs/guides/external-harnesses.md) · [Routing and handoff](docs/features/routing-and-handoff.md) · [Usage and limits](docs/features/usage-and-limits.md) · [Web dashboard](docs/guides/web-dashboard.md) · [CI and scripts](docs/features/ci-and-scripts.md) · [GitHub Action](docs/features/github-action.md) |
 | **SDK** | [Overview](docs/sdk/index.md) · [Run the harness](docs/sdk/harness.md) · [Conversations](docs/sdk/conversations.md) · [Workflows from Python](docs/sdk/workflows.md) |
 | **Internals** | [How it works](docs/how-it-works/index.md) |

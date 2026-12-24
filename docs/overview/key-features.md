@@ -328,7 +328,8 @@ Several agents on one task. Section: [Workflows](../workflows/index.md).
     splits it, hands out the parts, calls agents back and writes the summary.
     Off unless you turn it on.
 
-    [:octicons-arrow-right-24: Orchestrate](../workflows/orchestrate.md)
+    [:octicons-arrow-right-24: Orchestrate](../workflows/orchestrate.md) ·
+    [Tutorial](../use-cases/dynamic-workflow.md)
 
 -   :material-hand-back-right: **Sign-off steps**
 

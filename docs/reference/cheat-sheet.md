@@ -148,7 +148,7 @@ Docs: [Run in the background](../harness/sessions.md#run-in-the-background), [Gi
 
 ## Run a workflow
 
-Docs: [Roles](../workflows/roles.md), [Defining flows](../workflows/defining-flows.md), [Starters](../workflows/starters.md).
+Docs: [Roles](../workflows/roles.md), [Defining flows](../workflows/defining-flows.md), [Dynamic workflows](../workflows/orchestrate.md), [Starters](../workflows/starters.md).
 
 A workflow (a flow) runs several roles in order, each on the harness its role
 names. The packaged `plan-build-review` plans, builds and reviews one change.
@@ -165,6 +165,12 @@ names. The packaged `plan-build-review` plans, builds and reviews one change.
 | `garuda flow run plan-build-review -t "Add a --version flag" --isolation worktree` | Run in the flow's own Git worktree, with checkpoints |
 | `garuda flow run plan-build-review -f task.md` | Read the task from a file |
 | `garuda flow run research -t "Compare the EU and US rules for general-purpose AI models"` | A lead delegates research to parallel workers |
+| `garuda init --flows orchestrate --model claude=sonnet --model claude=opus` | Propose the roles of the packaged dynamic workflow, after you turn on `flows.orchestrate` |
+| `garuda flow run orchestrate -t "Add a --json flag to export, with tests and docs"` | A dynamic workflow: a lead splits the task between a coder, a tester and a writer |
+
+Dynamic workflows need `flows: {orchestrate: true}` in `~/.agent/settings.yaml`;
+see [Dynamic workflows](../workflows/orchestrate.md) or follow
+[the tutorial](../use-cases/dynamic-workflow.md).
 
 A step's `limits` (`deadline_min`, `silence_min`, `tool_silence_min`) and
 `long_run` are set in `garuda.yaml`; see

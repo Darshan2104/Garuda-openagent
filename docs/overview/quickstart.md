@@ -292,6 +292,9 @@ enough.
 
 </div>
 
+Later, when a task is too big for one agent, a lead agent can split it between
+several: [Build a dynamic workflow](../use-cases/dynamic-workflow.md).
+
 More: [Tutorials](../use-cases/index.md) in seven levels,
 [Features](../features/index.md), the [FAQ](faq.md) and
 [Troubleshooting](../reference/troubleshooting.md) if something goes wrong.

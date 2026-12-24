@@ -14,6 +14,14 @@ flowchart LR
   checks -- "pass" --> done(["verified"])
 ```
 
+!!! tip "Fixed steps or a dynamic team?"
+    This page builds a flow with **fixed steps**: you decide the order. If you
+    would rather list a few agents and let a lead agent decide who does what, build
+    a **dynamic workflow** (an `orchestrate` step) instead. It suits large tasks
+    with independent parts and costs several times more.
+    [Which one fits?](../overview/choose-your-path.md#fixed-steps-or-a-dynamic-team) ·
+    [Build a dynamic workflow](../use-cases/dynamic-workflow.md)
+
 ## Before you start
 
 - Garuda installed, and one harness installed and logged in: Claude Code or
@@ -476,6 +484,14 @@ flowchart LR
     Check entries, time limits and what a checked flow guarantees.
 
     [:octicons-arrow-right-24: Add checks](checked-flows.md)
+
+-   :material-account-network: **Build a dynamic workflow**
+
+    ---
+
+    List the agents and let a lead split the work between them.
+
+    [:octicons-arrow-right-24: Tutorial](../use-cases/dynamic-workflow.md)
 
 -   :material-view-gallery: **Examples gallery**
 
