@@ -206,8 +206,9 @@ garuda doctor --runtime claude
   login's expiry it starts a refresh and exits without waiting for it.
   `claude -p /usage` waits. It also reads your recent session history, so on a
   machine with a lot of it the check can take several seconds. If it takes longer
-  than the check allows (10 seconds), Garuda leaves it running, reports the login as not checked, and
-  reads the answer at the next check. The check contacts Anthropic's usage
+  than the check allows (30 seconds in `garuda doctor`, 10 elsewhere), Garuda
+  leaves it running and reports the login as not checked; a dashboard that is
+  still open reads the answer at its next check. The check contacts Anthropic's usage
   endpoint, at most about once a minute per Garuda process while you are
   logged in.
 - A run on a harness whose check says you are logged out stops before

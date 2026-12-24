@@ -156,6 +156,11 @@ def _config_diagnostics(workspace) -> tuple[list[Diagnostic], object]:
     return out, resolved
 
 
+#: How long `garuda doctor` waits for a login check that first finishes a login refresh. It
+#: exits after one check, so it cannot read a late answer at the next one (#1257).
+REFRESH_WAIT_SEC = 30.0
+
+
 def _harness_diagnostics(catalog, targets: set[str], *, login_run=None,
                          probe_timeout: float = 10.0,
                          fallback_only: frozenset[str] = frozenset()) -> list[Diagnostic]:
@@ -168,6 +173,7 @@ def _harness_diagnostics(catalog, targets: set[str], *, login_run=None,
     """
     from garuda.acp.catalog import probe_version
     from garuda.acp.login_probe import LoginState, cached_reason, probe_login
+    from garuda.acp.login_refresh import can_refresh
     from garuda.runtime import managed_harnesses
 
     managed = managed_harnesses.enabled()
@@ -194,7 +200,9 @@ def _harness_diagnostics(catalog, targets: set[str], *, login_run=None,
                                   level=blocking, setup=manifest.setup or "see its docs"))
             continue
         caps = ", ".join(record.capabilities) or "none declared"
-        state = probe_login(manifest, timeout=probe_timeout, run=login_run)
+        refreshes = manifest.auth_probe is not None and can_refresh(manifest.auth_probe.argv)
+        wait = max(probe_timeout, REFRESH_WAIT_SEC) if refreshes else probe_timeout
+        state = probe_login(manifest, timeout=wait, run=login_run)
         argv = " ".join(manifest.auth_probe.argv) if manifest.auth_probe else ""
         head = f"{rid} {record.version} at {record.executable} (capabilities: {caps})"
         if state is LoginState.AUTHENTICATED:
@@ -204,7 +212,7 @@ def _harness_diagnostics(catalog, targets: set[str], *, login_run=None,
                                   login=manifest.login.instructions or "see its docs"))
         elif state is LoginState.TIMEOUT:
             out.append(diagnostic("harness.login_timeout", f"{head}; login check timed out",
-                                  level="warning", argv=argv, timeout=int(probe_timeout)))
+                                  level="warning", argv=argv, timeout=int(wait)))
         elif state is LoginState.FAILED:
             out.append(diagnostic("harness.login_probe_failed", f"{head}; login check failed",
                                   level="warning", argv=argv))

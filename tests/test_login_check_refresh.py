@@ -273,6 +273,19 @@ def test_doctor_says_why_it_cannot_tell(login):
     assert (reading["state"], reading["reason"]) == ("cannot_tell", "`fakecli` is older than 2.1.330")
 
 
+def test_doctor_waits_longer_for_a_check_that_may_refresh(login, monkeypatch):
+    """It exits after one check, so a late answer would never be read."""
+    from garuda.agents.setup import RuntimeCatalog
+    from garuda.interfaces.onboarding import REFRESH_WAIT_SEC, _harness_diagnostics
+
+    waits, real = [], lr.before_status
+    monkeypatch.setattr(lr, "before_status", lambda argv, *, timeout: (
+        waits.append(timeout), real(argv, timeout=timeout))[1])
+    catalog = RuntimeCatalog(RuntimeRegistry([_manifest()]))
+    (found,) = _harness_diagnostics(catalog, {"claude"})
+    assert found.code == "harness.ok" and waits[-1] == REFRESH_WAIT_SEC
+
+
 def test_the_owned_fallback_probe_runs_no_command_that_can_refresh(login):
     """Everything that probe starts is killed when it ends, detached or not."""
     from garuda.agents import fallback_probe
