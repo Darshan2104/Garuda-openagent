@@ -319,6 +319,29 @@ with sync_playwright() as p:
           len(tabs) > 2 and "Starters" in tabs[2])
     page.locator("body").press("c")
     check("'c' opens Chat", settle(page, "() => location.hash === '#/chat'"), page.evaluate("location.hash"))
+    # Keyboard: the help is modal, a page change moves the focus into the page, and the first
+    # Tab stop skips the nav.
+    page.focus("#keys-toggle")
+    page.keyboard.press("Enter")
+    inside = page.evaluate("document.getElementById('keys-help').contains(document.activeElement)")
+    page.keyboard.press("Tab")
+    check("the help takes the focus and keeps it", inside and page.evaluate(
+        "document.activeElement === document.body || document.getElementById('keys-help').contains(document.activeElement)"))
+    page.keyboard.press("Escape")
+    check("and gives it back", page.evaluate("document.activeElement.id") == "keys-toggle")
+    page.focus('.nav-link[data-nav="runs"]')
+    page.keyboard.press("Enter")
+    page.wait_for_selector("#runs-table")
+    check("a page change focuses the page", page.evaluate("document.activeElement.id") == "view")
+    page.reload(wait_until="load")
+    page.wait_for_selector("#runs-table")
+    page.keyboard.press("Tab")
+    skip = page.evaluate("document.activeElement.id")
+    page.keyboard.press("Enter")
+    check("the first Tab stop skips to the content", skip == "skip-link" and
+          page.evaluate("document.activeElement.id === 'view' && location.hash === '#/runs'"), skip)
+    page.set_viewport_size({"width": 320, "height": 700})
+    check("nothing scrolls sideways at 320 px", page.evaluate("document.documentElement.scrollWidth") <= 320)
     context.close()
 
     # --- 4. phone navigation and every page at both widths and themes ----------------------------

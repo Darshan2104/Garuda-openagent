@@ -499,6 +499,8 @@ def _inbox(request: Request, ctx: DashboardContext, _match) -> Response:
     # files); `live` adds what this dashboard's own broker holds for the flows it started,
     # each naming (`covers`) the step session's file request that is the same ask.
     live = mark_covered(ctx, live_approvals(ctx), rows)
+    if ctx.live is not None:
+        ctx.live.name_chats(rows)
     return ok({"approvals": rows if limit is None else rows[:limit], "total": len(rows),
                "live": live, "unreadable_sessions": unreadable_report(unreadable)})
 

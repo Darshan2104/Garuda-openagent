@@ -378,6 +378,7 @@ with sync_playwright() as p:
     upload = os.path.join(SHOTS, "spec.txt")
     with open(upload, "w", encoding="utf-8") as handle:
         handle.write("The retry ceiling is 120 seconds.\n")
+    page.click("#sources > summary")   # closed by default, so the thread gets the screen
     page.set_input_files("#src-file", upload)
     count_at_least(page, ".source")
     sources = page.query_selector_all(".source")
@@ -399,7 +400,7 @@ with sync_playwright() as p:
     page.click("#chat-send")
     try:
         page.wait_for_selector(".chat-preview", timeout=10_000)
-        if not page.inner_text(".chat-preview pre"):
+        if not page.inner_text(".chat-preview .chat-md"):
             problems.append("the in-flight native stream preview was empty")
     except PlaywrightTimeoutError:
         problems.append("native text did not appear before the streamed call finished")
@@ -522,24 +523,27 @@ with sync_playwright() as p:
     # The turn has finished once its answer is drawn and the poll says the chat is idle.
     settle(page, """() => !document.querySelector('.notice.approval')
                      && !document.querySelector('.chat-preview')
-                     && document.querySelectorAll('.chat-agent pre').length >= 2
+                     && document.querySelectorAll('.chat-agent .chat-md').length >= 2
                      && STATE.chat && STATE.chat.info && !STATE.chat.info.busy""")
     print("approval POSTs from one long press:", len(approval_posts))
     if len(approval_posts) != 1:
         problems.append(f"a 1.5s press on Approve sent {len(approval_posts)} answers, expected 1")
     log = page.text_content("#chat-log")
     print("\nafter approving, log rows:", len(page.query_selector_all(".chat-row")))
-    # The turn carried the grounding preamble, so the transcript's own `you` row shows it —
+    # The turn carried the grounding preamble; the log shows it apart from the user's words,
     # which is the check that the announcement reached the model rather than just the UI.
-    if "grounding/spec.txt" not in log:
+    if "grounding/spec.txt" not in log or "ground your answer in" not in log:
         problems.append("the turn did not announce the uploaded source to the agent")
+    mine = page.locator(".chat-you .chat-cell > pre").first.text_content()
+    if mine != "clean up the build directory":
+        problems.append(f"the user's message is not shown as they typed it: {mine!r}")
     if "QUEUED" in (page.inner_text(".sources") or "").upper():
         problems.append("the source stayed queued after a turn carried it")
     if page.query_selector(".notice.approval"):
         problems.append("the approval card stayed after being answered")
     if page.query_selector(".chat-preview"):
         problems.append("the transient stream preview stayed after completion")
-    if len(page.locator(".chat-agent pre").all_text_contents()) != 2:
+    if len(page.locator(".chat-agent .chat-md").all_text_contents()) != 2:
         problems.append("streaming duplicated or lost a completed assistant response")
     if "removed" not in log.lower() and "result" not in log.lower():
         problems.append("no tool result appeared after approving")
@@ -631,12 +635,14 @@ with sync_playwright() as p:
 
     page.route("**/api/**", unreachable)
     page.wait_for_timeout(5000)
-    banner = page.query_selector("#chat-offline")
+    banner = page.query_selector("#conn-banner")
     offline_text = banner.inner_text() if banner and banner.is_visible() else ""
     state_text = page.inner_text("#chat-state")
     print("\nunreachable for 5s:", len(hits), "requests; banner:", offline_text[:80].replace("\n", " "))
-    if "can't reach" not in offline_text.lower():
+    if "reach the dashboard" not in offline_text.lower():
         problems.append("an unreachable dashboard was not shown")
+    if page.is_visible("#chat-offline") or page.locator("button:visible", has_text="Retry").count() != 1:
+        problems.append("an unreachable dashboard was reported twice")
     if "working" in state_text:
         problems.append("the page kept saying 'working…' with the dashboard unreachable")
     # One backed-off probe asks for the whole app while it is unreachable (core.js api()):
@@ -655,11 +661,11 @@ with sync_playwright() as p:
                         f"in 5s ({sorted({endpoint(u) for u in others})})")
     page.screenshot(path=f"{SHOTS}/chat-offline.png", full_page=True)
     page.unroute("**/api/**")
-    if page.query_selector("#chat-retry"):
-        page.click("#chat-retry")
-    settle(page, "() => { const b = document.getElementById('chat-offline'); return b && b.hidden; }")
+    if page.is_visible("#conn-retry"):
+        page.click("#conn-retry")
+    settle(page, "() => { const b = document.getElementById('conn-banner'); return b && b.hidden; }")
     expected_http_errors["on"] = False
-    banner = page.query_selector("#chat-offline")
+    banner = page.query_selector("#conn-banner")
     if banner is None or banner.is_visible():
         problems.append("the unreachable banner did not clear once the dashboard answered")
 
@@ -786,9 +792,9 @@ with sync_playwright() as p:
     blank_previews = page.evaluate("""async () => {
         let blank = 0;
         for (let i = 0; i < 40; i++) {
-            const pre = document.querySelector('.chat-preview pre');
+            const pre = document.querySelector('.chat-preview .chat-md');
             if (pre && !pre.textContent.trim()) blank++;
-            if (Array.from(document.querySelectorAll('#chat-rows .chat-agent pre'))
+            if (Array.from(document.querySelectorAll('#chat-rows .chat-agent .chat-md'))
                     .some(p => p.textContent.includes('defines'))) break;
             await new Promise(r => setTimeout(r, 150));
         }
@@ -799,9 +805,9 @@ with sync_playwright() as p:
     rows = page.evaluate("""() => {
         const all = Array.from(document.querySelectorAll('#chat-rows .chat-row')).map(row => ({
             kind: row.querySelector('.chat-who').textContent,
-            text: row.querySelector('pre').textContent,
-            code: Array.from(row.querySelectorAll('pre code')).map(c => c.textContent),
-            bold: !!row.querySelector('pre b'),
+            text: row.querySelector('.chat-cell > :first-child').textContent,
+            code: Array.from(row.querySelectorAll('code')).map(c => c.textContent),
+            bold: !!row.querySelector('b'),
         }));
         const start = all.map(r => r.kind === 'you' && r.text.includes('markup-check')).lastIndexOf(true);
         return all.slice(start + 1);

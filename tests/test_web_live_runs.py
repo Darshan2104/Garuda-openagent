@@ -529,7 +529,15 @@ async def test_stopping_a_turn_keeps_the_conversation_open(chatting):
 
     await asyncio.sleep(0.05)
     assert session.closed is False
-    assert (await call(ctx, f"/api/chat/{chat_id}")).status == 200
+    info = await call(ctx, f"/api/chat/{chat_id}")
+    assert info.status == 200
+    # The event log has no trace of a stop, so the chat keeps it for the transcript.
+    (stop,) = payload_of(info)["stopped"]
+    assert stop["by_user"] is True and stop["withdrawn"] == [] and stop["at"]
+    rows = [{"session_id": payload_of(info)["session_id"]}, {"session_id": "another"}]
+    live.name_chats(rows)
+    assert rows[0]["chat"] == {"chat_id": chat_id, "permission_mode": "smart", "message": "long"}
+    assert "chat" not in rows[1]
     # And the chat takes a new turn afterwards.
     session.release.set()
     again = await call(ctx, f"/api/chat/{chat_id}/turn", method="POST", body={"task": "next"})

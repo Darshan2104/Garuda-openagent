@@ -12,7 +12,14 @@ What only a live browser can check here:
   closes with the mouse and with Enter/Space, shows the turn in order when open, and stays
   open across polls and a trip to another page;
 * a running turn shows its activity folded but says it is working;
-* a turn that fails shows its error, not an empty fold.
+* a turn that fails shows its error, not an empty fold;
+* a waiting approval is on screen at desktop and phone size however long the thread is, is
+  announced, is called waiting (not working) and does not take focus from someone typing;
+* a stopped turn says so, and a later denial of the same command keeps its own reason;
+* a hostile reply draws no element, handler or link it should not, and a long one opens whole;
+* sources can be added from the keyboard, and one that failed stays named;
+* the New chat form refuses a blank model name and offers a free workspace first; the
+  Approvals page shows a chat's permission, current message and a link to it.
 
 Served by `serve_chat.py` (a `ScriptModel`, no provider is called).
 """
@@ -68,11 +75,11 @@ def last_turn(page):
         return {
             rows: Array.from(section.querySelectorAll('.chat-row')).map(row => ({
                 kind: row.querySelector('.chat-who').textContent,
-                text: row.querySelector('pre').textContent,
+                text: row.querySelector('.chat-cell > :first-child').textContent,
                 visible: shown(row),
             })),
             final: final.map(row => ({kind: row.querySelector('.chat-who').textContent,
-                                      text: row.querySelector('pre').textContent,
+                                      text: row.querySelector('.chat-cell > :first-child').textContent,
                                       visible: shown(row)})),
             activity: activity ? {visible: shown(activity), open: activity.open,
                                   working: activity.classList.contains('working'),
@@ -193,7 +200,7 @@ with sync_playwright() as p:
     # --- a turn with thinking and tools: the reply shown, the rest folded ----------
     send(page, "markup-check")
     wait_until_idle(page, 2)
-    settle(page, """() => Array.from(document.querySelectorAll('.chat-turn-final .chat-agent pre'))
+    settle(page, """() => Array.from(document.querySelectorAll('.chat-turn-final .chat-agent .chat-md'))
                      .some(p => p.textContent.includes('defines'))""")
     turn = last_turn(page) or {"rows": [], "final": [], "activity": None}
     print("markup turn:", [(r["kind"], r["visible"]) for r in turn["rows"]])
@@ -279,6 +286,9 @@ with sync_playwright() as p:
 
     # --- a running turn: folded, but it says it is working -------------------------
     send(page, "clean up the build directory")
+    if not settle(page, """() => { const a = document.querySelector('#chat-rows .chat-turn:last-child .chat-activity.working');
+                               return !!a && !a.hidden && a.textContent.includes('working…'); }"""):
+        problems.append("a running turn does not show that it is working")
     try:
         page.wait_for_selector(".notice.approval [data-deny]", timeout=10_000)
     except PlaywrightTimeoutError:
@@ -287,8 +297,9 @@ with sync_playwright() as p:
     turn = last_turn(page)
     activity = turn and turn["activity"] or {}
     print("running turn:", activity)
-    if not activity.get("summaryVisible") or not activity.get("working") or "working…" not in activity.get("summary", ""):
-        problems.append(f"a running turn does not show that it is working: {activity}")
+    if not activity.get("summaryVisible") or "waiting for your approval" not in activity.get("summary", "") \
+            or "working" in activity.get("summary", ""):
+        problems.append(f"a turn parked on an approval does not say it waits for the user: {activity}")
     if activity.get("open"):
         problems.append("a running turn's activity was expanded by default")
     page.screenshot(path=f"{SHOTS}/chat-turns-running.png", full_page=True)
@@ -297,7 +308,7 @@ with sync_playwright() as p:
     wait_until_idle(page, 3)
     settle(page, "() => !document.querySelector('#chat-rows .chat-turn:last-child .chat-activity.working')")
     turn = last_turn(page)
-    if turn["activity"]["working"] or "working" in turn["activity"]["summary"]:
+    if turn["activity"]["working"] or "wait" in turn["activity"]["summary"]:
         problems.append("a finished turn still says it is working")
     if not turn["final"] or turn["final"][0]["kind"] != "agent":
         problems.append(f"the finished turn does not show its reply: {turn['final']}")
@@ -313,6 +324,170 @@ with sync_playwright() as p:
     if not turn["final"] or turn["final"][0]["kind"] != "error" or not turn["final"][0]["visible"]:
         problems.append(f"a failed turn does not show its error: {turn['final']}")
     page.screenshot(path=f"{SHOTS}/chat-turns-failed.png", full_page=True)
+
+    # --- an approval is seen wherever the user is ----------------------------------------
+    def ask(text):
+        send(page, text)
+        page.wait_for_selector(".notice.approval [data-deny]", timeout=15_000)
+
+    def on_screen(selector):
+        return page.evaluate("""selector => {
+            const box = document.querySelector(selector).getBoundingClientRect();
+            const top = document.querySelector('.topbar').getBoundingClientRect().bottom;
+            return box.top >= top && box.bottom <= innerHeight;
+        }""", selector)
+
+    page.click("#sources > summary")   # opened above for the upload; the default is closed
+    for width, height in ((1440, 900), (390, 844)):
+        page.set_viewport_size({"width": width, "height": height})
+        page.evaluate("document.getElementById('chat-log').scrollTop = 0")
+        send(page, "clean up again")
+        page.keyboard.type("next thought")
+        page.wait_for_selector(".notice.approval [data-deny]", timeout=15_000)
+        settle(page, "() => document.getElementById('chat-state').textContent.startsWith('waiting for your approval')")
+        for selector in (".notice.approval [data-approve]", ".notice.approval [data-deny]", ".notice.approval .args", "#chat-task"):
+            if not on_screen(selector):
+                problems.append(f"{selector} is off screen while an approval waits at {width}x{height}")
+        if not page.inner_text("#chat-state").startswith("waiting for your approval"):
+            problems.append(f"the status does not say the agent waits: {page.inner_text('#chat-state')!r}")
+        alert = page.locator("#chat-alert[role=alert]").text_content()
+        if "waiting for your approval" not in alert or "rm -rf build/" not in alert:
+            problems.append(f"the approval was not announced: {alert!r}")
+        if page.evaluate("document.activeElement.id") != "chat-task" or "next thought" not in page.input_value("#chat-task"):
+            problems.append("the approval took focus or text from the message box")
+        page.fill("#chat-task", "")
+        page.screenshot(path=f"{SHOTS}/chat-turns-ask-{width}.png")
+        # From the keyboard: answering brings the focus back to the message box.
+        page.focus(".notice.approval [data-deny]")
+        page.keyboard.press("Enter")
+        settle(page, "() => !document.querySelector('.notice.approval')")
+        if page.evaluate("document.activeElement.id") != "chat-task":
+            problems.append("answering an approval dropped the keyboard focus")
+        wait_until_idle(page)
+        if page.locator("#chat-alert").text_content():
+            problems.append("an answered approval stayed in the live region")
+    page.set_viewport_size({"width": 1400, "height": 1000})
+
+    # --- stopped is said, and does not lend its reason to the next denial -------------------
+    ask("clean up, then stop")
+    page.click("#chat-stop")
+    wait_until_idle(page)
+    settle(page, "() => !!document.querySelector('#chat-rows .chat-turn:last-child .chat-stopped')")
+    turn = last_turn(page)
+    print("stopped turn:", turn["final"])
+    if not turn["final"] or "Stopped by you" not in turn["final"][0]["text"] or "never run: bash" not in turn["final"][0]["text"]:
+        problems.append(f"a stopped turn does not say so: {turn['final']}")
+    ask("clean up, then deny")
+    page.click(".notice.approval [data-deny]")
+    wait_until_idle(page)
+    for when in ("live", "after a reload"):
+        settle(page, "() => document.querySelectorAll('#chat-rows .chat-denied').length >= 4 && !!document.querySelector('.chat-stopped')")
+        reasons = page.locator("#chat-rows .chat-denied pre").all_text_contents()
+        if len(reasons) != 4 or any(text != "bash — denied by you" for text in reasons):
+            problems.append(f"a denial got another ask's reason ({when}): {reasons}")
+        if page.locator(".chat-stopped").count() != 1:
+            problems.append(f"the stopped turn is not marked once ({when})")
+        page.reload(wait_until="networkidle")
+        page.wait_for_selector("#chat-form", timeout=15_000)
+
+    # --- a hostile reply, a code block, a long reply ----------------------------------------
+    hostile = "\n".join([
+        "# Title <img src=x onerror=window.__pwned=1>", "<script>window.__pwned=1</script>", "",
+        "[js](javascript:window.__pwned=1) [data](data:text/html,x) [q](https://a.test/\"onmouseover=\"window.__pwned=1)",
+        "[bank](https://bank.test@evil.test/) ![pic](https://evil.test/p.png) [ok **b**](https://ok.test/a?b=1&c=2)",
+        "**bold <b>x</b>** and `<i>code</i>`", "", "- one", "  1. nested", "", "```py\" onmouseover=\"window.__pwned=1",
+        "if a < b:", "    print(`x`, '**no**')", "```"])
+    drawn = page.evaluate("""text => {
+        const holder = document.createElement('div');
+        holder.innerHTML = chatRowHtml({kind: 'agent', seq: 1, text});
+        document.getElementById('chat-live').appendChild(holder);
+        const all = Array.from(holder.querySelectorAll('*'));
+        const out = {
+            tags: Array.from(new Set(all.map(n => n.tagName.toLowerCase()))).sort(),
+            attrs: Array.from(new Set(all.flatMap(n => n.getAttributeNames()))).sort(),
+            links: Array.from(holder.querySelectorAll('a')).map(a => [a.href, a.rel, a.textContent]),
+            code: holder.querySelector('pre.chat-code code').textContent,
+            text: holder.textContent, pwned: window.__pwned || null,
+        };
+        holder.remove();
+        return out;
+    }""", hostile)
+    print("hostile reply:", drawn["tags"], drawn["attrs"], drawn["links"])
+    if drawn["pwned"] or set(drawn["tags"]) - {"a", "code", "div", "h3", "li", "ol", "p", "pre", "span", "strong", "ul"}:
+        problems.append(f"a hostile reply drew elements of its own: {drawn['tags']}")
+    if set(drawn["attrs"]) - {"class", "data-lang", "data-seq", "href", "rel", "target"}:
+        problems.append(f"a hostile reply set attributes of its own: {drawn['attrs']}")
+    if [link[:2] for link in drawn["links"]] != [["https://evil.test/p.png", "noopener noreferrer"],
+                                                 ["https://ok.test/a?b=1&c=2", "noopener noreferrer"]]:
+        problems.append(f"the wrong links were made from a hostile reply: {drawn['links']}")
+    if drawn["code"] != "if a < b:\n    print(`x`, '**no**')":
+        problems.append(f"a fenced code block was not kept verbatim: {drawn['code']!r}")
+    for literal in ("<script>window.__pwned=1</script>", "[js](javascript:", "[bank](https://bank.test@evil.test/)", "<i>code</i>"):
+        if literal not in drawn["text"]:
+            problems.append(f"{literal!r} was not shown as text")
+    page.evaluate("""() => {
+        ingestChatEvent(STATE.chat, {type: 'model_response', timestamp: '9', payload: {content: 'word '.repeat(4000) + 'THE END'}});
+        renderChatLog();
+    }""")
+    button = page.locator("[data-show-all]").last
+    if "THE END" in page.text_content("#chat-rows"):
+        problems.append("a very long reply was not collapsed")
+    button.click()
+    if "THE END" not in page.text_content("#chat-rows") or button.get_attribute("aria-expanded") != "true":
+        problems.append("Show all did not show the end of a long reply")
+
+    # --- sources from the keyboard; a failure stays named; a message over the limit -------------
+    page.click("#sources > summary")
+    page.focus("#src-add-files")
+    with page.expect_file_chooser() as chooser:
+        page.keyboard.press("Enter")
+    chooser.value.set_files([{"name": "empty.txt", "mimeType": "text/plain", "buffer": b""},
+                             {"name": "full.txt", "mimeType": "text/plain", "buffer": b"x"}])
+    settle(page, "() => document.getElementById('sources-list').textContent.includes('grounding/full')")
+    if "empty.txt: the file is empty" not in page.inner_text("#sources-errors"):
+        problems.append(f"a source that failed is not named: {page.inner_text('#sources-errors')!r}")
+    posts = len(turn_posts)
+    page.fill("#chat-task", "y" * 20_001)
+    page.press("#chat-task", "Enter")
+    if "20,001 of 20,000" not in page.inner_text("#chat-count") or len(turn_posts) != posts:
+        problems.append("a message over the limit was sent, or not refused with its length")
+    page.fill("#chat-task", "")
+
+    # --- the Approvals page names the chat's permission and message, and links to it -------------
+    ask("clean up from the inbox")
+    page.click("a[data-nav='inbox']")
+    page.wait_for_selector(".approval-item [data-open-chat]", timeout=10_000)
+    row = page.inner_text(".approval-item")
+    print("approval row:", row.replace("\n", " | "))
+    if "permission smart" not in row or "clean up from the inbox" not in row or "ceiling" in row:
+        problems.append(f"a chat's approval row does not say its permission and message: {row!r}")
+    page.click(".approval-item [data-open-chat]")
+    page.wait_for_selector(".notice.approval [data-deny]", timeout=10_000)
+    page.click(".notice.approval [data-deny]")
+    wait_until_idle(page)
+
+    # --- New chat: a free workspace first, a held one explained, no silent default model ---------
+    page.click("#chat-new")
+    page.wait_for_selector("#chat-new-form", timeout=10_000)
+    if page.input_value("#chat-new-workspace") != "1" or \
+            "open in chat" not in page.locator("#chat-new-workspace option").first.text_content():
+        problems.append("the New chat form chose a workspace another chat holds, or did not mark it")
+    page.select_option("#chat-new-model-choice", "other")
+    page.click("#chat-new-start")
+    if "Enter a model name" not in page.inner_text("#chat-new-error"):
+        problems.append("a blank model name was not refused")
+    page.select_option("#chat-new-model-choice", "0")
+    page.select_option("#chat-new-workspace", "0")
+    expected_http_errors["on"] = True
+    page.click("#chat-new-start")
+    try:
+        page.click("[data-workspace-busy] [data-resume]", timeout=15_000)
+        page.wait_for_selector("#chat-form", timeout=10_000)
+    except PlaywrightTimeoutError:
+        problems.append("a held workspace did not offer the chat that holds it")
+    expected_http_errors["on"] = False
+    if page.evaluate("document.activeElement.id") != "chat-task":
+        problems.append("resuming a chat did not put the focus in the message box")
 
     browser.close()
 
