@@ -124,6 +124,14 @@ time { white-space: nowrap; }
 /* Keyboard focus is always visible (fields add a halo). */
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: var(--radius-sm); }
 
+/* A focused or linked element scrolls clear of the sticky header. */
+html { scroll-padding-top: calc(var(--topbar) + var(--s3)); }
+/* The page container takes focus on a route change (router.js); it is not a control. */
+.view:focus { outline: none; }
+.skip-link { position: fixed; top: -60px; left: var(--s3); z-index: 100; padding: 8px 14px; background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--radius); }
+.skip-link:focus { top: var(--s2); }
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
 /* ===== layout */
 
 .topbar {
@@ -533,10 +541,14 @@ svg { display: block; width: 100%; height: auto; overflow: visible; }
 
 /* --- keyboard help (modal) --- */
 .keys-help {
-  position: fixed; inset: 0; z-index: 90; display: flex; align-items: center; justify-content: center;
-  padding: var(--s4); background: color-mix(in srgb, var(--bg) 60%, rgba(0, 0, 0, 0.35)); animation: fade var(--fast) var(--ease);
+  position: fixed; inset: 0; width: 100%; height: 100%; max-width: none; max-height: none; border: 0; color: inherit;
+  align-items: center; justify-content: center; padding: var(--s4); background: color-mix(in srgb, var(--bg) 60%, rgba(0, 0, 0, 0.35)); animation: fade var(--fast) var(--ease);
 }
-.keys-help .card { min-width: min(360px, 100%); max-width: 520px; box-shadow: var(--shadow-2); }
+.keys-help[open] { display: flex; }
+.keys-help::backdrop { background: none; }
+.keys-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: var(--s3); }
+.keys-head h2 { margin: 0; }
+.keys-help .card { max-height: 100%; overflow-y: auto; min-width: min(360px, 100%); max-width: 520px; box-shadow: var(--shadow-2); }
 .keys-help td { white-space: normal; border-bottom: 0; padding: 6px 8px; vertical-align: top; }
 .keys-help td:first-child { white-space: nowrap; }
 .keys-help tbody tr:hover td { background: none; }
@@ -629,6 +641,7 @@ a.attempt-trace { margin-left: 4px; }
 }
 .approval-item > div:first-child > .stat-sub { margin-left: 6px; }
 .approval-item > div:first-child a { font-size: 15px; }
+.approval-item > div:first-child .approval-chat { margin-left: var(--s2); font-size: 13px; font-weight: 500; color: var(--accent); text-decoration: underline 1px; }
 .approval-item pre {
   margin: var(--s3) 0; padding: 12px 14px; word-break: break-word; font-size: 14px; line-height: 1.5;
 }
@@ -1020,7 +1033,19 @@ tr.session-row[data-pause] { --row-c: var(--st-pause-dot); }
 /* --- Chat --- */
 .composer { display: flex; flex-direction: column; gap: var(--s3); }
 .composer-row { display: flex; gap: var(--s2) var(--s3); flex-wrap: wrap; align-items: center; }
-.chat-log { max-height: 62vh; overflow-y: auto; display: flex; flex-direction: column; gap: var(--s3); padding: 2px; }
+/* The chat fills the window: the thread takes what is left and scrolls inside, and the dock
+ * (a waiting approval, the message box) is always on screen, also when the page must scroll. */
+.view:has(> .chat-page) { padding-bottom: var(--s4); }
+.chat-page { position: relative; display: flex; flex-direction: column; min-height: calc(100vh - var(--topbar) - var(--s6) - var(--s4)); min-height: calc(100dvh - var(--topbar) - var(--s6) - var(--s4)); }
+.chat-page > * { flex: none; }
+.view .chat-page > .chat-thread { position: relative; flex: 1 0 180px; margin: 0; padding: 0; }
+.chat-log { position: absolute; inset: 0; overflow-y: auto; display: flex; flex-direction: column; gap: var(--s3); padding: var(--s4) var(--s5); }
+.chat-dock { position: sticky; bottom: 0; z-index: 5; max-height: calc(100vh - var(--topbar)); overflow-y: auto; margin: 0 -4px calc(var(--s4) * -1); padding: var(--s3) 4px var(--s4); background: var(--bg); }
+.chat-dock .notice { margin-bottom: var(--s3); }
+.chat-dock .card { margin: 0; padding: var(--s3) var(--s4); }
+#chat-state.waiting { color: var(--st-wait); font-weight: 600; }
+#chat-count.over { color: var(--st-fail); font-weight: 600; }
+#chat-count:empty { display: none; }
 .chat-rows { display: flex; flex-direction: column; gap: var(--s3); }
 .chat-rows:empty { display: none; }
 .chat-new-fields label { display: inline-flex; gap: 6px; align-items: center; max-width: 100%; min-width: 0; margin: 0; }
@@ -1032,9 +1057,26 @@ tr.session-row[data-pause] { --row-c: var(--st-pause-dot); }
   font: 600 11px/1.6 var(--sans); text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted);
   text-align: right; padding-top: 8px; overflow-wrap: anywhere;
 }
+.chat-cell { min-width: 0; }
+.chat-cell > .btn { margin-top: var(--s2); }
 .chat-row pre { font: 14px/1.55 var(--sans); border-radius: var(--radius-lg); padding: 10px 14px; }
 .chat-agent .chat-who { color: var(--accent); }
-.chat-agent pre { background: var(--surface); box-shadow: var(--shadow-1); }
+.chat-md { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg); box-shadow: var(--shadow-1); padding: 10px 14px; font-size: 14px; line-height: 1.55; overflow-wrap: anywhere; }
+.chat-md > :first-child, .chat-md li > :first-child { margin-top: 0; }
+.chat-md > :last-child, .chat-md li > :last-child { margin-bottom: 0; }
+.chat-md p { margin: 0 0 var(--s3); white-space: pre-wrap; }
+.chat-md :is(ul, ol) { margin: 0 0 var(--s3); padding-left: 24px; }
+.chat-md li p { margin-bottom: var(--s1); }
+.chat-md :is(h3, h4, h5, h6) { margin: var(--s4) 0 var(--s2); font-size: 15px; font-weight: 650; }
+.chat-md h3 { font-size: 16px; }
+.chat-md hr { border: 0; border-top: 1px solid var(--border); margin: var(--s4) 0; }
+.chat-md .chat-code { font: 12.5px/1.55 var(--mono); margin: 0 0 var(--s3); border-radius: var(--radius); background: var(--surface-2); white-space: pre; overflow: auto; overflow-wrap: normal; }
+.chat-code code { font: inherit; background: none; border: 0; padding: 0; overflow-wrap: normal; }
+.chat-code[data-lang]::before { content: attr(data-lang); display: block; margin-bottom: var(--s1); font: 500 11px/1.4 var(--sans); color: var(--muted); }
+.chat-stopped .chat-who { color: var(--st-wait); }
+.chat-stopped pre { box-shadow: inset 3px 0 0 var(--st-wait-dot); }
+.chat-added { margin-top: var(--s1); font-size: 12.5px; color: var(--muted); }
+.chat-added pre { margin-top: var(--s1); font-size: 12.5px; background: transparent; border-style: dashed; }
 .chat-you .chat-who { color: var(--text); }
 .chat-you pre { background: var(--accent-tint); border-color: transparent; }
 .chat-thinking .chat-who, .chat-subagent .chat-who { color: var(--fam-subagent); }
@@ -1052,7 +1094,7 @@ tr.session-row[data-pause] { --row-c: var(--st-pause-dot); }
 .chat-child-preview :is(summary, pre) { grid-column: 1 / -1; }
 .chat-child-preview summary { color: var(--muted); }
 .chat-child-preview pre { max-height: none; }
-.chat-preview pre { border-style: dashed; }
+.chat-preview .chat-md { border-style: dashed; }
 .chat-turn { display: flex; flex-direction: column; gap: var(--s3); }
 /* a turn's work folded behind one line; the reply stays below it */
 .chat-activity > summary {
@@ -1080,9 +1122,16 @@ tr.session-row[data-pause] { --row-c: var(--st-pause-dot); }
   content: ""; display: inline-block; width: 7px; height: 7px; margin-left: 8px; border-radius: 50%;
   background: var(--st-run-dot); vertical-align: 1px; animation: pulse 1.2s ease-in-out infinite;
 }
-#chat-form textarea { min-height: 88px; }
+.chat-activity.waiting .chat-activity-text { color: var(--st-wait); }
+.chat-activity.waiting .chat-activity-text::after { background: var(--st-wait-dot); animation: none; }
+#chat-form textarea { min-height: 62px; }
+.chat-dock .args { max-height: 22vh; }
 .notice.approval .args { margin-top: var(--s2); background: var(--surface); font-size: 13px; color: var(--text); }
-.sources { margin-bottom: var(--s4); }
+.sources { margin-bottom: var(--s4); padding-block: var(--s3); }
+.sources > summary h2 { display: inline; }
+.sources[open] > summary { margin-bottom: var(--s2); }
+.sources .composer-row { margin: var(--s2) 0; }
+#sources-errors .notice { margin: var(--s2) 0; }
 .source { display: flex; gap: var(--s3); align-items: center; flex-wrap: wrap; padding: 8px 0; border-top: 1px solid var(--border); font-size: 12.5px; }
 .source-origin { overflow-wrap: anywhere; }
 
@@ -1103,6 +1152,11 @@ tr.session-row[data-pause] { --row-c: var(--st-pause-dot); }
 .starter-options label input { margin-right: var(--s2); vertical-align: -2px; }
 :is(.starter-form, .starter-result, .starter-grid) details { margin: var(--s3) 0; }
 .starter-bindings :is(th, td) { padding: 7px 10px; overflow-wrap: anywhere; white-space: normal; }
+/* as a table, only the model id may break inside a word; stacked on a phone, anything may */
+@media (min-width: 761px) {
+  .starter-bindings :is(th, td):not(:nth-child(2)) { overflow-wrap: break-word; }
+  .starter-bindings td:nth-child(2) { min-width: 130px; }
+}
 .starter-build-check { margin: var(--s5) 0; border-top: 1px solid var(--border); padding-top: var(--s2); }
 .starter-result .btn { margin: 4px 8px 4px 0; }
 .starter-status .chip + .chip { margin-left: var(--s2); }
@@ -1236,7 +1290,6 @@ tr.session-row[data-pause] { --row-c: var(--st-pause-dot); }
 .home-fold-list { margin: var(--s2) calc(var(--s5) * -1) 0; }
 
 /* --- an orchestrate step's task table (session page: views_orchestrate.js) --- */
-.orch .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .orch-attempt + .orch-attempt { margin-top: var(--s2); padding-top: var(--s2); border-top: 1px solid var(--border); }
 .orch-attempt > summary { overflow-wrap: anywhere; }
 .orch-attempt > summary .pill { margin: 0 var(--s1); }
@@ -1400,3 +1453,5 @@ tr.session-row[data-pause] { --row-c: var(--st-pause-dot); }
   .pipe-detail { grid-template-columns: minmax(0, 1fr); }
   .live-fact { grid-template-columns: minmax(0, 1fr); gap: 0; }
 }
+/* 320 px, or 400% zoom: the mode is on the pages that depend on it. */
+@media (max-width: 360px) { #mode-badge { display: none; } }

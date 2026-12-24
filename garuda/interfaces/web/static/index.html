@@ -7,6 +7,7 @@
   <link rel="stylesheet" href="/static/app.css">
 </head>
 <body>
+  <a class="skip-link" id="skip-link" href="#view">Skip to content</a>
   <header class="topbar">
     <div class="brand">
       <span class="brand-mark">◆</span>
@@ -41,13 +42,14 @@
     <button type="button" class="btn btn-small" id="conn-retry">Retry now</button>
   </div>
 
-  <main id="view" class="view"></main>
+  <main id="view" class="view" tabindex="-1"></main>
 
   <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 
-  <div id="keys-help" class="keys-help" hidden>
-    <div class="card" role="dialog" aria-label="Keyboard shortcuts">
-      <h2>Keyboard shortcuts</h2>
+  <dialog id="keys-help" class="keys-help" aria-labelledby="keys-help-title">
+    <div class="card">
+      <div class="keys-head"><h2 id="keys-help-title">Keyboard shortcuts</h2>
+        <button type="button" class="btn btn-small" id="keys-close">Close</button></div>
       <table><tbody>
         <tr><td><kbd>1</kbd> – <kbd>9</kbd>, <kbd>0</kbd>, <kbd>c</kbd></td><td>Switch tab:<ul class="keys-tabs" id="keys-tabs"></ul></td></tr>
         <tr><td><kbd>/</kbd></td><td>Focus this page's search</td></tr>
@@ -57,7 +59,7 @@
         <tr><td><kbd>Esc</kbd></td><td>Close help, leave a search field</td></tr>
       </tbody></table>
     </div>
-  </div>
+  </dialog>
 
   <script src="/static/core.js"></script>
   <script src="/static/charts.js"></script>
