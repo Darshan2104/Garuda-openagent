@@ -37,6 +37,7 @@ import logging
 import time
 import uuid
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -45,7 +46,7 @@ from garuda.core.sessions import SessionStore
 from garuda.interfaces.jobs import Job, JobManager
 from garuda.interfaces.session_service import ConversationRecord
 from garuda.interfaces.web import grounding
-from garuda.interfaces.web.approvals import ApprovalBroker
+from garuda.interfaces.web.approvals import DECIDED_BY_CANCEL, ApprovalBroker
 from garuda.model.config import ConfigError
 from garuda.model.streaming import CHILD_CALL_END, PARENT_CLEARS_CHILDREN
 from garuda.runtime.strict_store import StorageError
@@ -71,6 +72,10 @@ WORKSPACE_CONFINEMENT = {"local": 0, "tmux": 0, "sandbox": 1, "docker": 2}
 LOOP_CALL_TIMEOUT = 30.0
 
 MAX_TASK_CHARS = 20_000
+TASK_TOO_LONG = (f"The message (`task`) must be at most {MAX_TASK_CHARS:,} characters. "
+                 "Add long text as a source file instead.")
+#: How much of a chat's newest message its approval row repeats.
+MAX_LISTED_MESSAGE_CHARS = 200
 MAX_PREVIEW_CHARS = 4_000
 MAX_CHILD_PREVIEW_CHARS = 1_000
 MAX_CHILD_PREVIEWS = 4
@@ -484,7 +489,7 @@ class LiveRuns:
         if not task:
             raise SpecError("`task` is required and must be a non-empty string.")
         if len(task) > MAX_TASK_CHARS:
-            raise SpecError(f"`task` must be at most {MAX_TASK_CHARS} characters.")
+            raise SpecError(TASK_TOO_LONG)
         chat.busy = True  # held while the gates run, so a second message is a 409
         if chat.run is None:
             # A new harness session: every gate of the start runs again, on the server —
@@ -513,6 +518,7 @@ class LiveRuns:
         prompt = grounding.announce(chat.new_sources) + task
         chat.new_sources.clear()
         chat.turn_index += 1
+        chat.last_message = task[:MAX_LISTED_MESSAGE_CHARS]
         chat.add_event("user_message", {"content": task})
         if chat.run is None:
             if chat.runs:
@@ -604,7 +610,7 @@ class LiveRuns:
         if not task:
             raise SpecError("`task` is required and must be a non-empty string.")
         if len(task) > MAX_TASK_CHARS:
-            raise SpecError(f"`task` must be at most {MAX_TASK_CHARS} characters.")
+            raise SpecError(TASK_TOO_LONG)
 
         # Sources added since the last turn are announced with this one, then cleared. On
         # *this* turn rather than at upload time, because an upload is not a turn: injecting
@@ -618,6 +624,9 @@ class LiveRuns:
         chat.new_sources.clear()
         chat.reset_preview()
         chat.turn_index += 1
+        chat.last_message = task[:MAX_LISTED_MESSAGE_CHARS]
+        chat.stop_requested = False
+        started = datetime.now(timezone.utc).isoformat()
         if chat.turn_index == 1:
             # A chat opens before there is anything to call it, so `store.begin` writes a
             # placeholder. Naming it after the first message is what makes the run list
@@ -656,7 +665,8 @@ class LiveRuns:
         chat.job_id = job.id
         chat.busy = True
         if job._task is not None:
-            job._task.add_done_callback(lambda task: chat.finish_turn(job.id, cancelled=task.cancelled()))
+            job._task.add_done_callback(
+                lambda task: self._turn_settled(chat, job.id, started, cancelled=task.cancelled()))
         return {
             "chat_id": chat_id,
             "job_id": job.id,
@@ -664,6 +674,32 @@ class LiveRuns:
             "turn_index": chat.turn_index,
             "state": job.state.value,
         }
+
+    def _turn_settled(self, chat: "LiveChat", job_id: str, started: str, *, cancelled: bool) -> None:
+        """End a turn; for a stopped one, keep when it stopped and which asks it withdrew.
+
+        Nothing in the event log says a turn was stopped, so without this the transcript showed
+        its last words as if they were the answer."""
+        if cancelled and chat.job_id == job_id:
+            chat.stopped.append({
+                "at": datetime.now(timezone.utc).isoformat(),
+                "by_user": chat.stop_requested,
+                "withdrawn": [item["tool_name"] or "a tool call"
+                              for item in self.approvals.settled(chat.chat_id)
+                              if item["decided_by"] == DECIDED_BY_CANCEL and item["settled_at"] >= started],
+            })
+        chat.finish_turn(job_id, cancelled=cancelled)
+
+    def name_chats(self, rows: list[dict[str, Any]]) -> None:
+        """Say which open chat an approval row belongs to: its permission and the message it is
+        working on. The row itself holds only a digest of the ceiling and the chat's first
+        message. Reads only; called from HTTP threads."""
+        chats = {chat.session_id: chat for chat in tuple(self.chats.values())}
+        for row in rows:
+            chat = chats.get(row.get("session_id"))
+            if chat is not None:
+                row["chat"] = {"chat_id": chat.chat_id, "permission_mode": chat.permission_mode,
+                               "message": chat.last_message}
 
     async def stop_turn(self, chat_id: str) -> dict[str, Any] | None:
         """Interrupt the turn in flight, keeping the conversation open.
@@ -694,6 +730,7 @@ class LiveRuns:
             return {**chat.as_dict(), "stopped": False, "reason": "nothing in flight"}
         cancelling = self.jobs.cancel(chat.job_id)
         if cancelling:
+            chat.stop_requested = True
             chat.reset_preview()
         # `busy` is cleared by the job's done-callback, not here: clearing it now would let a
         # new turn start while the cancelled one is still unwinding its tool calls.
@@ -903,6 +940,10 @@ class LiveChat:
     #: The shared session lifecycle that opened this chat (B.6).
     live: Any = None
     record: Any = None
+    #: The newest message (cut), and the turns stopped before they finished.
+    last_message: str | None = None
+    stop_requested: bool = False
+    stopped: list[dict[str, Any]] = field(default_factory=list)
     _preview_text: str = ""
     _preview_cursor: int = -1
     # Delta consumers, event observers and HTTP snapshots (via call_on_loop)
@@ -1005,6 +1046,7 @@ class LiveChat:
             "busy": self.busy,
             "preview": self.preview(),
             "child_previews": self.child_previews(),
+            "stopped": list(self.stopped),
             "turns": self.turn_index,
             "task": self.session_task,
             "sources": len(self.sources),
@@ -1063,6 +1105,7 @@ class RuntimeChat:
     job_id: str | None = None
     session_id: str = field(default_factory=lambda: str(uuid.uuid4()))
     session_task: str | None = None
+    last_message: str | None = None
     sources: list[Any] = field(default_factory=list)
     new_sources: list[Any] = field(default_factory=list)
     run: Any = None
@@ -1078,8 +1121,6 @@ class RuntimeChat:
         """Nothing streams from a harness turn into the transcript."""
 
     def add_event(self, kind: str, payload: dict) -> None:
-        from datetime import datetime, timezone
-
         self.events.append({"type": kind, "payload": payload,
                             "timestamp": datetime.now(timezone.utc).isoformat()})
         if len(self.events) > MAX_TRANSCRIPT_EVENTS:

@@ -2162,13 +2162,20 @@ function approvalRowHtml(a) {
     ? '<button type="button" class="btn btn-primary" data-act="allow">Allow</button> ' +
       '<button type="button" class="btn" data-act="deny">Deny</button>'
     : '<span class="stat-sub">' + (a.expired ? "expired — it will be denied" : "read-only dashboard") + "</span>";
+  // An open chat says its own permission and current message. A bare digest of the ceiling (what
+  // the broker binds the answer to) tells a person nothing, so it is left out.
+  var chat = a.chat;
+  var ceiling = chat ? " · permission " + esc(chat.permission_mode)
+    : a.ceiling && !/^[0-9a-f]{64}$/.test(a.ceiling) ? " · ceiling " + esc(a.ceiling) : "";
+  var task = chat && chat.message ? "message: " + chat.message : a.task;
   return (
     '<li class="approval-item" data-session="' + esc(a.session_id) + '" data-approval="' + esc(a.approval_id) +
     '" data-digest="' + esc(a.digest) + '">' +
     '<div><strong><a href="#/sessions/' + encodeURIComponent(a.session_id) + '">' + esc(a.name || String(a.session_id).slice(0, 8)) + "</a></strong> " +
-    '<span class="stat-sub">' + esc(a.family) + " · ceiling " + esc(a.ceiling) +
-    (typeof a.expires_at === "number" ? " · " + esc(expiryText(a.expires_at)) : "") + "</span></div>" +
-    (a.task ? '<div class="stat-sub approval-task">' + esc(fmt.truncate(firstLine(a.task), 140)) + "</div>" : "") +
+    '<span class="stat-sub">' + esc(a.family) + ceiling +
+    (typeof a.expires_at === "number" ? " · " + esc(expiryText(a.expires_at)) : "") + "</span>" +
+    (chat ? ' <a class="approval-chat" href="#/chat" data-open-chat="' + esc(chat.chat_id) + '">Open chat</a>' : "") + "</div>" +
+    (task ? '<div class="stat-sub approval-task">' + esc(fmt.truncate(firstLine(task), 140)) + "</div>" : "") +
     "<pre>" + esc(a.action) + "</pre>" +
     '<div class="approval-actions">' + buttons + ' <span class="stat-sub approval-result" aria-live="polite"></span></div></li>'
   );
@@ -2196,6 +2203,8 @@ function inboxView() {
   );
   el("inbox-refresh").addEventListener("click", function () { refreshInbox(inbox); });
   el("inbox-root").addEventListener("click", function (event) {
+    var link = event.target.closest("[data-open-chat]");
+    if (link) { event.preventDefault(); goToChat(link.getAttribute("data-open-chat")); return; }
     var button = event.target.closest("button[data-act]");
     if (!button || STATE.inbox !== inbox) return;
     answerInboxApproval(button.closest(".approval-item"), button.getAttribute("data-act") === "allow");

@@ -1258,10 +1258,16 @@ in the worst case), for at most 8 harness chats per dashboard.
 - A typed message is kept per chat while you visit other pages.
 - A model reply with no text, such as one that only calls tools (a local model
   often sends a blank line there), draws no **AGENT** row; its thinking and tool
-  rows stay. Backticked spans in the agent's answer, such as `` `calc.py` ``,
-  show as code; everything else in the answer is shown as plain text.
+  rows stay. The agent's answer is drawn with its code blocks, inline code,
+  lists, headings, bold and `http(s)` links (each followed by the site it goes
+  to); tables, HTML and images stay as plain text. A very long answer or tool
+  output is cut with **Show all**.
+- **Sources** opens a panel for files and web pages the agent should read. A
+  file that could not be added stays named there. The next message shows your
+  words, with the added files and the note Garuda sent about them folded below.
+- A message can be up to 20,000 characters; add longer text as a source.
 - **End chat** asks first when a turn is running or an approval is waiting.
-- If the dashboard stops answering, the page says so, retries with backoff (up
+- If the dashboard stops answering, the banner at the top says so, retries with backoff (up
   to 30 seconds between tries) and recovers by itself.
 - **Enter** sends; **Shift+Enter** starts a new line (**⌘/Ctrl+Enter** also
   sends). Enter that confirms an input-method composition (Japanese, Chinese, …)
@@ -1273,15 +1279,17 @@ in the worst case), for at most 8 harness chats per dashboard.
   and press Enter or Space, to see the turn in full, in the order it ran;
   long results scroll inside their row. The page remembers which turns you
   opened while it stays open. A turn still running shows its summary with
-  **working…**; a turn that ended without a reply (an error, a stop) shows the
-  error, or the last thing it did, instead. **trace** opens the whole record.
+  **working…**, or **waiting for your approval**; a turn that ended without a
+  reply shows the error, that it was stopped (and which calls were waiting and
+  never ran), or the last thing it did, instead. **trace** opens the whole record.
 - A reply without a tool call ends the turn: the chat waits for your next
   message instead of telling the model to keep working or call `task_complete`
   (a chat used to answer "Hello! How can I help you today?" by starting to run
   tools). `garuda chat` behaves the same; `garuda run`, flows, starters and evals
   still nudge (see [the loop](../how-it-works/native-harness-loop.md)).
 
-A tool call that needs approval shows a card in the chat with **Allow** and
+A tool call that needs approval shows a card just above the message box, on
+screen wherever you are in the thread, with **Allow** and
 **Deny**, the same words as everywhere else on the dashboard. The chat's poll is
 also its heartbeat: while a turn runs or an approval waits, it keeps going when
 the tab is in the background or you are on another dashboard page (the Chat
@@ -1296,7 +1304,8 @@ five-minute timeout. 90 seconds is longer than the slowest heartbeat a
 background tab can send (browsers may wake a long-hidden tab's timers only once
 a minute). The transcript says who decided each denial: **denied by you**,
 **the dashboard stopped watching**, **nobody answered** within the timeout, or
-**the chat was closed**. A second answer to the same approval gets a 409 that
+**the chat was closed**; when the dashboard has no record that is certainly this
+approval's, it says who decided is unknown. A second answer to the same approval gets a 409 that
 names the first outcome.
 
 ## Approvals
