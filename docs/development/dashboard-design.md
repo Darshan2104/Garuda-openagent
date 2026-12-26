@@ -215,7 +215,9 @@ strip). #1270 owns `static/flow_picture.js` and gives both to the other pages:
 
 - `flowline(steps, width, opts)` returns the strip as a string. `steps` is a list of groups;
   a group is the steps that run at the same time: `[{name, state, tasks: [state, …]}]`.
-  `opts.bare` draws only the shape (Start's cards), `opts.label` is its accessible name.
+  `opts.bare` draws only the shape (Start's cards), `opts.label` is its accessible name (without
+  it, one is made: "Step 3 of 5, Build, working, 7 of 12 tasks done"). The same input gives the
+  same string: replace a strip only when its string changed, so its motion does not restart.
 - `wing(flow, width)` returns the full picture; `wingUpdate(svg, flow)` changes it in place.
 
 A page that lands before that file calls it only when `typeof flowline === "function"`, and
