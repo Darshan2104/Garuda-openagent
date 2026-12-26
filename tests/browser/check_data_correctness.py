@@ -85,7 +85,7 @@ def mounts_once(browser):
     an empty sessions list. Health is held here until the navigation has happened."""
     page = browser.new_page()
     held, listed = [], []
-    page.on("request", lambda r: listed.append(r.url) if r.url.split("?")[0].endswith("/api/sessions") else None)
+    page.on("request", lambda r: listed.append(r.url) if r.url.split("?")[0].endswith("/api/activity") else None)
     page.route("**/api/health", lambda route: held.append(route))
     page.goto(f"{BASE}#t={TOKEN}", wait_until="load")
     page.goto(f"{BASE}#/sessions", wait_until="load")
@@ -94,9 +94,9 @@ def mounts_once(browser):
     for route in held:
         route.continue_()
     page.unroute("**/api/health")
-    page.wait_for_selector("#sessions-table tr.session-row")
+    page.wait_for_selector("#activity-list li.act-row")
     page.wait_for_timeout(800)  # observation window: a second mount would request now
-    rows = page.locator("#sessions-table tr.session-row").count()
+    rows = page.locator("#activity-list li.act-row").count()
     check("a view opened before health answered mounts once",
           early == 0 and len(listed) == 1 and rows == 4, f"early={early} requests={len(listed)} rows={rows}")
     page.close()

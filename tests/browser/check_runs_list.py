@@ -76,7 +76,7 @@ with sync_playwright() as p:
 
     # --- a slow read never renders over the view that replaced it ------------------------------
     for slow, path, away, intact in (
-            ("/api/runs?", "#/runs", "#/sessions", "tr.session-row"),
+            ("/api/runs?", "#/runs", "#/activity", "li.act-row"),
             ("/api/runtimes", "#/runtimes", "#/usage", "#usage-tiles")):
         held = []
 
@@ -270,21 +270,17 @@ with sync_playwright() as p:
           newest.locator(".run-sub").inner_text())
     page.screenshot(path=str(SHOTS / "runs-list-1440.png"))
 
-    # --- Runs and Sessions say what each is for, and link to each other ------------------------
-    lede = page.locator("#runs-lede")
-    check("Runs says what it is for and links to Sessions",
-          lede.count() == 1 and "Traces and metrics" in lede.inner_text()
-          and lede.locator('a[href="#/sessions"]').count() == 1)
-    page.goto(f"{BASE}#/sessions", wait_until="load")
-    page.wait_for_selector("tr.session-row")
-    lede = page.locator("#sessions-lede")
-    check("Sessions says what it is for and links to Runs",
-          lede.count() == 1 and "State, queue, approvals and control" in lede.inner_text()
-          and lede.locator('a[href="#/runs"]').count() == 1)
-    session_row = page.locator("tr.session-row").first
-    row_sid = session_row.get_attribute("data-session")
-    check("a session row links to its trace",
-          session_row.locator(f'a[href="#/runs/{row_sid}"]').count() == 1)
+    # --- Numbers and the list are two halves of Activity, and lead to each other --------------
+    page.goto(f"{BASE}#/runs?q=fibonacci&status=no_outcome", wait_until="load")
+    page.wait_for_selector("#runs-table tbody tr")
+    check("Numbers is marked, and links to the list with the same search",
+          page.locator('#activity-switch [data-half="numbers"][aria-current="page"]').count() == 1
+          and page.locator('#activity-switch [data-half="list"]').get_attribute("href")
+          == "#/activity?q=fibonacci&status=no_outcome", page.locator("#activity-switch").inner_html())
+    page.click('#activity-switch [data-half="list"]')
+    page.wait_for_selector("li.act-row")
+    check("the list keeps the search and the status", page.input_value("#activity-search") == "fibonacci"
+          and page.input_value("#activity-status") == "no_outcome")
 
     # --- phone width: stacked, labelled, no sideways scroll -------------------------------------
     for theme in ("light", "dark"):

@@ -21,7 +21,9 @@ var ROUTES = [
   [/^#\/sessions\/([^/?]+)(?:\?.*)?$/, function (m) { return sessionDetailView(decodeURIComponent(m[1])); }],
   [/^#\/flows(?:\?.*)?$/, function () { return flowsView(); }],
   [/^#\/flows\/([^/?]+)(?:\?.*)?$/, function (m) { return flowDetailView(decodeURIComponent(m[1])); }],
-  [/^#\/sessions(?:\?.*)?$/, function () { return sessionsView(); }],
+  [/^#\/activity(?:\?.*)?$/, function () { return activityView(); }],
+  // The old Sessions list: the same list, with its filters carried over.
+  [/^#\/sessions(?:\?.*)?$/, function () { return sessionsLink(); }],
   [/^#\/inbox$/, function () { return inboxView(); }],
   [/^#\/providers$/, function () { return providersView(); }],
   [/^#\/setup$/, function () { return setupView(); }],
@@ -29,8 +31,8 @@ var ROUTES = [
   [/^#\/runtimes$/, function () { return runtimesView(); }],
   [/^#\/chat$/, function () { return chatView(); }],
   // The places without a page of their own yet lead to the first page inside them. The issue
-  // that builds the page replaces its line here (#1273 Activity, #1274 Start and Connections).
-  [/^#\/(?:start|activity|connections)(?:\?.*)?$/, function () { return openPlace(); }]
+  // that builds the page replaces its line here (#1274 Start and Connections).
+  [/^#\/(?:start|connections)(?:\?.*)?$/, function () { return openPlace(); }]
 ];
 
 /* `#/start` and the like: go to the page the place's link names, without a history entry. */

@@ -273,47 +273,6 @@ function firstLine(text) {
   return String(text || "").split("\n").map(function (l) { return l.trim(); }).filter(Boolean)[0] || "";
 }
 
-/* --- the Sessions list (#/sessions?q=…&state=…) ------------------------------------------
- * A page of rows from the server, which searches and filters across every session; "Load
- * older" asks for the next page. The filter lives in the hash, so a reload or a shared link
- * keeps it and back/forward walks through filter changes. */
-
-var SESSIONS_PAGE = 50;
-var SESSIONS_POLL_MS = 15000;
-
-/* The filter from the route's query (router.js routeParams): q, and the state chip as `state`. */
-function parseSessionQuery() {
-  var params = routeParams();
-  return { q: params.q || "", label: params.state || "" };
-}
-
-function sessionRouteParams(filter) {
-  return { q: (filter && filter.q) || "", state: (filter && filter.label) || "" };
-}
-
-function sessionsHash(filter) {
-  var params = new URLSearchParams();
-  if (filter && filter.q) params.set("q", filter.q);
-  if (filter && filter.label) params.set("state", filter.label);
-  var query = params.toString();
-  return "#/sessions" + (query ? "?" + query : "");
-}
-
-function sessionsUrl(filter, offset, limit) {
-  var params = new URLSearchParams({ limit: String(limit), offset: String(offset) });
-  if (filter.q.trim()) params.set("q", filter.q.trim());
-  if (filter.label) params.set("state", filter.label);
-  return "/api/sessions?" + params.toString();
-}
-
-function approvalsCellHtml(row) {
-  var pending = row.approvals_pending || 0;
-  var live = typeof row.approvals_live === "number" ? row.approvals_live : pending;
-  if (!pending) return "—";
-  return (live ? '<span class="pill running">' + esc(live) + " waiting</span>" : "") +
-    (pending > live ? '<div class="s-sub">' + esc(pending - live) + " expired</div>" : "");
-}
-
 /* A flow step's own session names the flow, step and attempt it ran for (`flow_step`, as
  * recorded at creation); the list and the Overview link it back to its flow. */
 function flowStepLinkHtml(link) {
@@ -321,262 +280,6 @@ function flowStepLinkHtml(link) {
   return '<div class="s-sub flow-step-link">step ' + esc(link.step || "unknown") +
     (link.attempt ? " (attempt " + esc(link.attempt) + ")" : "") + ' of flow <a href="#/sessions/' +
     encodeURIComponent(link.flow_session) + '"><code>' + esc(String(link.flow_session).slice(0, 8)) + "</code></a></div>";
-}
-
-function sessionRowHtml(row) {
-  var state = row.state || {};
-  var id = String(row.session_id || "");
-  var task = fmt.truncate(firstLine(row.typed_task || row.task), 64);
-  var where = row.workspace ? fmt.tail(row.workspace, 30) : "—";
-  var summary = spendSummaryText(row.spend);
-  var metered = meteredText(row);
-  // A flow whose dashboard died mid-step: the read model's fact, said as such.
-  var died = typeof dashboardCrashPill === "function" ? dashboardCrashPill(row) : null;
-  return (
-    '<tr class="session-row" data-session="' + esc(id) + '" data-label="' + esc(row.label) + '"' +
-    (row.pause ? ' data-pause="' + esc(row.pause.kind) + '"' : "") + ">" +
-    '<td class="s-name" data-th="Session"><a href="#/sessions/' + encodeURIComponent(id) + '">' +
-    esc(row.name || id.slice(0, 8)) + "</a>" +
-    (row.kind === "flow" ? ' <span class="pill unknown">flow</span>' : "") +
-    (row.origin === "consult" ? ' <span class="pill unknown">consult</span>' : "") +
-    ' <a class="session-trace stat-sub" href="#/runs/' + encodeURIComponent(id) + '" title="Trace and metrics on Runs">trace</a>' +
-    // Two runs of one task have the same name; the id and the task's first words tell them apart.
-    '<div class="s-sub"><code>' + esc(id.slice(0, 8)) + "</code>" + (task ? " · " + esc(task) : "") + "</div>" +
-    flowStepLinkHtml(row.flow_step) + "</td>" +
-    '<td data-th="State"><span class="pill ' + (died ? died.cls : row.pause ? "paused" : (row.crashed ? "failed" : (state.work === "working" ? "running" : "unknown"))) +
-    '" data-state="' + esc(died ? died.label : row.pause ? pauseLabel(row.pause) : listStateLabel(row)) + '">' +
-    esc(died ? died.label : row.pause ? pauseLabel(row.pause) : listStateLabel(row)) + "</span>" + (row.queue ? '<div class="s-sub">' + esc(queueText(row.queue)) + "</div>" : "") +
-    pauseLineHtml(row.pause, id) + (typeof resumeLinkHtml === "function" ? resumeLinkHtml(row) : "") + "</td>" +
-    '<td class="s-clip" data-th="Runtime · role · model" title="' + esc(identityText(row)) + '">' + esc(identityText(row)) + "</td>" +
-    '<td class="s-facts" data-th="Outcome / verification">' + chip("outcome", state.outcome || "—", row.pause ? "chip-pause" : outcomeClass(state.outcome)) + " " +
-    verificationChip(row.verification) + selfCheckChip(row.self_check) + "</td>" +
-    '<td class="s-clip" data-th="Workspace" title="' + esc((row.workspace || "") + (row.branch ? " @ " + row.branch : "")) + '">' +
-    esc(where) + (row.branch ? '<div class="s-sub">@ ' + esc(row.branch) + "</div>" : "") + "</td>" +
-    '<td class="s-usage" data-th="Usage / cost"><span class="mono">' + esc(metered.usage) + " / " + esc(metered.cost) + "</span>" +
-    (summary ? '<div class="s-sub s-spend" title="' + esc(summary) + '">' + esc(summary) + "</div>" : "") + "</td>" +
-    '<td class="num s-approvals" data-th="Approvals"' + (row.approvals_pending ? " data-waiting" : "") + ">" +
-      approvalsCellHtml(row) + "</td>" +
-    '<td class="s-when" data-th="Updated">' + relativeTimeHtml(row.updated_at) + "</td>" +
-    '<td class="s-when" data-th="Started">' + relativeTimeHtml(row.created_at) + "</td>" +
-    sessionRowMoreHtml(row, where, summary) +
-    "</tr>"
-  );
-}
-
-/* The phone card's "details": what the desktop table shows as columns (workspace, started,
- * usage / cost and the spend line), one tap away. Hidden at desktop width (app.css), where
- * those columns are shown; usage / cost is left out when neither is known. */
-function sessionRowMoreHtml(row, where, summary) {
-  var metered = meteredText(row);
-  var usage = metered.usage === "unknown" && metered.cost === "unknown" ? "" : metered.usage + " / " + metered.cost;
-  return '<td class="s-more"><details class="s-details" data-key="s-more:' + esc(row.session_id) + '">' +
-    "<summary>details</summary><dl>" +
-    "<dt>Workspace</dt><dd>" + esc(where) + (row.branch ? " @ " + esc(row.branch) : "") + "</dd>" +
-    "<dt>Started</dt><dd>" + relativeTimeHtml(row.created_at) + "</dd>" +
-    (usage ? '<dt>Usage / cost</dt><dd class="mono">' + esc(usage) + "</dd>" : "") +
-    (summary ? "<dt>Spend</dt><dd>" + esc(summary) + "</dd>" : "") + "</dl></details></td>";
-}
-
-function sessionsView() {
-  stopSessionPages();
-  reconnectInPlace();
-  // The hash is the filter: plain #/sessions is unfiltered, so Back to it shows everything.
-  // A session page's "All sessions" link returns to the last filter (STATE.filters.sessions).
-  var filter = parseSessionQuery();
-  STATE.filters.sessions = filter;
-  var list = STATE.sessionList = { filter: filter, rows: [], counts: {}, total: null, matched: null,
-                                   nextOffset: null, seq: 0, inflight: 0, loadingOlder: false,
-                                   painted: false, error: null };
-  render(
-    '<div class="page-head"><h1>Sessions</h1><span class="meta" id="sessions-count">loading…</span>' +
-    '<button type="button" class="btn" id="sessions-refresh">Refresh</button></div>' +
-    '<p class="page-lede" id="sessions-lede">State, queue, approvals and control for each session. ' +
-    'Traces and metrics of what each agent did are on <a href="#/runs">Runs</a>.</p>' +
-    '<div class="filters"><input type="search" id="sessions-search" data-route-param aria-label="Search sessions" placeholder="Search name, id, task, model, workspace…  ( / )" value="' + esc(filter.q) + '">' +
-    '<div class="state-chips" id="sessions-states"></div></div>' +
-    '<div class="notice err" id="sessions-error" hidden></div><div id="sessions-unreadable"></div>' +
-    '<div class="table-wrap sessions-wrap"><table class="table sessions-table" id="sessions-table"><thead><tr>' +
-    "<th>Session</th><th>State</th><th>Runtime · role · model</th><th>Outcome / verification</th>" +
-    "<th>Workspace</th><th>Usage / cost</th><th class=\"num\">Approvals</th><th>Updated</th><th>Started</th>" +
-    '</tr></thead><tbody id="sessions-tbody"></tbody></table>' +
-    '<div class="filter-empty" id="sessions-none" hidden></div>' +
-    '<div class="sessions-more"><button type="button" class="btn" id="sessions-more" hidden>Load older</button></div></div>'
-  );
-  el("sessions-refresh").addEventListener("click", function () { reloadSessionList(list); });
-  var typing = null;
-  el("sessions-search").addEventListener("input", function (event) {
-    clearTimeout(typing);
-    var value = event.target.value;
-    typing = setTimeout(function () {
-      if (STATE.sessionList !== list) return;
-      filter.q = value;
-      // Typing replaces the history entry (no hashchange, so the field keeps focus).
-      setRouteParams(sessionRouteParams(filter));
-      reloadSessionList(list);
-    }, 250);
-  });
-  el("sessions-states").addEventListener("click", function (event) {
-    var button = event.target.closest(".state-chip");
-    if (!button) return;
-    var next = { q: el("sessions-search").value, label: button.getAttribute("data-label") };
-    // A state chip is a new history entry, so Back returns to the previous filter; the list
-    // reloads in place (Back and Forward re-mount it from the URL).
-    filter.q = next.q;
-    filter.label = next.label;
-    setRouteParams(sessionRouteParams(filter), { push: true });
-    reloadSessionList(list);
-  });
-  el("sessions-more").addEventListener("click", function () { loadOlderSessions(list); });
-  list.poller = new Poller(function () { return refreshSessionList(list); }, SESSIONS_POLL_MS).start();
-  return Promise.resolve();
-}
-
-/* One request at a time per list. `seq` names the newest; a newer request (another filter,
- * "Load older") supersedes one in flight, whose answer is then dropped. */
-function sessionListRequest(list, url, older) {
-  var seq = ++list.seq;
-  list.inflight = seq;
-  list.loadingOlder = older;
-  paintSessionMore(list);
-  function settled() {
-    if (list.inflight === seq) { list.inflight = 0; list.loadingOlder = false; }
-    return STATE.sessionList === list && seq === list.seq;
-  }
-  return api(url).then(function (payload) {
-    if (!settled()) return null;
-    return payload;
-  }, function (err) {
-    if (isSuperseded(err)) { settled(); return null; }
-    if (settled()) sessionListFailed(list, err);
-    return null;
-  });
-}
-
-/* The loaded window again from the top: new sessions appear, changed rows are replaced and
- * the rows loaded through "Load older" stay. */
-function refreshSessionList(list) {
-  // While unreachable the app's one probe asks (core.js); onReconnect polls again.
-  if (STATE.sessionList !== list || list.inflight || CONNECTION.down) return;
-  var limit = Math.min(500, Math.max(SESSIONS_PAGE, list.rows.length));
-  return sessionListRequest(list, sessionsUrl(list.filter, 0, limit), false).then(function (payload) {
-    if (!payload) return;
-    var fresh = payload.sessions || [];
-    var seen = {};
-    fresh.forEach(function (r) { seen[r.session_id] = true; });
-    var older = list.rows.slice(fresh.length).filter(function (r) { return !seen[r.session_id]; });
-    list.rows = fresh.concat(older);
-    list.nextOffset = older.length ? list.nextOffset : payload.next_offset;
-    acceptSessionPage(list, payload);
-  });
-}
-
-function reloadSessionList(list) {
-  if (STATE.sessionList !== list) return;
-  list.rows = [];
-  list.inflight = 0;  // supersede whatever is in flight: its answer is for the old filter
-  return refreshSessionList(list);
-}
-
-function loadOlderSessions(list) {
-  if (STATE.sessionList !== list || list.loadingOlder || list.nextOffset === null) return;
-  var offset = list.nextOffset;
-  return sessionListRequest(list, sessionsUrl(list.filter, offset, SESSIONS_PAGE), true).then(function (payload) {
-    if (!payload) return;
-    var seen = {};
-    list.rows.forEach(function (r) { seen[r.session_id] = true; });
-    list.rows = list.rows.concat((payload.sessions || []).filter(function (r) { return !seen[r.session_id]; }));
-    list.nextOffset = payload.next_offset;
-    acceptSessionPage(list, payload);
-  });
-}
-
-function acceptSessionPage(list, payload) {
-  list.total = payload.total;
-  list.matched = payload.matched;
-  list.counts = payload.counts || {};
-  list.error = null;
-  // Sessions whose record could not be read are left out and counted (the server says which).
-  paintHost("sessions-unreadable", unreadableNote(payload));
-  list.painted = true;
-  paintSessionList(list);
-}
-
-function sessionListFailed(list, err) {
-  if (err.status === 401) { stopSessionPages(); render(tokenRequiredPanel()); return; }
-  list.error = err;
-  var box = el("sessions-error");
-  if (!box) return;
-  box.hidden = false;
-  box.innerHTML = '<div class="notice-title">' + (list.painted ? "Could not refresh sessions" : "Could not load sessions") +
-    '</div><div class="notice-body">' + esc(err.message) + (err.code ? " (" + esc(err.code) + ")" : "") +
-    (list.painted ? " — showing what was loaded; it retries on its own." : "") + "</div>";
-  paintSessionMore(list);
-}
-
-/* Rows keyed by session id: a row is replaced only when its HTML changed, and moved only
- * when the order did, so a poll never rebuilds the table under the pointer. */
-function paintSessionList(list) {
-  var tbody = el("sessions-tbody");
-  if (!tbody) return;
-  var existing = {};
-  Array.prototype.forEach.call(tbody.children, function (tr) { existing[tr.getAttribute("data-session")] = tr; });
-  var previous = null;
-  list.rows.forEach(function (row) {
-    var html = sessionRowHtml(row);
-    var node = existing[row.session_id];
-    if (!node || node.__html !== html) {
-      var holder = document.createElement("tbody");
-      holder.innerHTML = html;
-      var fresh = holder.firstElementChild;
-      fresh.__html = html;
-      if (node) tbody.replaceChild(fresh, node);
-      node = fresh;
-    }
-    delete existing[row.session_id];
-    var slot = previous ? previous.nextElementSibling : tbody.firstElementChild;
-    if (slot !== node) tbody.insertBefore(node, slot);
-    previous = node;
-  });
-  Object.keys(existing).forEach(function (key) { existing[key].remove(); });
-
-  var filter = list.filter;
-  var all = Object.keys(list.counts).reduce(function (sum, k) { return sum + list.counts[k]; }, 0);
-  var labels = Object.keys(list.counts).sort();
-  if (filter.label && labels.indexOf(filter.label) < 0) labels.push(filter.label);
-  var states = el("sessions-states");
-  var chipsHtml = '<button type="button" class="state-chip' + (filter.label ? "" : " active") + '" data-label="">all ' + esc(all) + "</button>" +
-    labels.map(function (label) {
-      return '<button type="button" class="state-chip' + (label === filter.label ? " active" : "") + '" data-label="' + esc(label) + '">' +
-        esc(label) + " " + esc(list.counts[label] || 0) + "</button>";
-    }).join("");
-  if (states && states.__html !== chipsHtml) { states.innerHTML = chipsHtml; states.__html = chipsHtml; }
-
-  var filtered = !!(filter.q.trim() || filter.label);
-  var shown = list.rows.length;
-  var count = el("sessions-count");
-  if (count) {
-    count.textContent = (shown === list.matched ? String(shown) : shown + " of " + list.matched) +
-      (filtered ? " matching · " + list.total + " in total" : (shown === list.matched ? "" : " sessions"));
-  }
-  var none = el("sessions-none");
-  if (none) {
-    none.hidden = shown !== 0;
-    none.innerHTML = list.total === 0
-      ? "<p><strong>No sessions yet.</strong></p><p>Start one with <code>garuda run --bg -t &quot;your task&quot;</code>.</p>"
-      : "No session matches this filter.";
-  }
-  var box = el("sessions-error");
-  if (box && !list.error) box.hidden = true;
-  paintSessionMore(list);
-}
-
-function paintSessionMore(list) {
-  var more = el("sessions-more");
-  if (!more) return;
-  var remaining = list.matched === null ? 0 : list.matched - list.rows.length;
-  more.hidden = list.nextOffset === null || list.nextOffset === undefined;
-  more.disabled = !!list.loadingOlder;
-  more.textContent = list.loadingOlder ? "Loading…" : "Load older (" + remaining + " more)";
 }
 
 /* --- one session (#/sessions/<id>) ---------------------------------------------------------
@@ -1680,7 +1383,7 @@ function sessionHeadHtml(page) {
     (row.pause ? '<span class="stat-sub" id="session-pause">' + esc(pauseText(row.pause, row.flow && row.flow.stop)) + "</span>" : "") +
     (row.kind === "flow" ? '<span class="pill unknown">flow</span>' : "") +
     '<a class="btn" href="#/runs/' + encodeURIComponent(row.session_id) + '">Trace</a>' +
-    '<a class="btn" href="' + esc(sessionsHash(STATE.filters.sessions)) + '">All sessions</a>' +
+    '<a class="btn" href="' + esc(activityHash(STATE.filters.sessions)) + '">All sessions</a>' +
     // Stop comes last: its confirmation changes width, and nothing after it may move under
     // the pointer (a second click once landed on the link that slid into its place).
     (stopHtml ? '<span class="session-stop-area">' + stopHtml + "</span>" : "") +
@@ -2189,10 +1892,10 @@ function sessionTail(id, options) {
   return handle;
 }
 
-/* Every poller the three pages here own; the router calls this on each navigation. */
+/* Every poller Activity (views_activity.js) and the pages here own; the router calls this on each navigation. */
 function stopSessionPages() {
-  if (STATE.sessionList && STATE.sessionList.poller) STATE.sessionList.poller.stop();
-  STATE.sessionList = null;
+  if (STATE.activity && STATE.activity.poller) STATE.activity.poller.stop();
+  STATE.activity = null;
   var page = STATE.sessionPage;
   if (page) {
     if (page.tail) page.tail.stop();
@@ -2209,8 +1912,6 @@ function stopSessionStream() { stopSessionPages(); }
 // Back from an outage: these pages poll now, in place (their rows are patched, never rebuilt),
 // so the router leaves them mounted (reconnectInPlace above).
 onReconnect(function () {
-  var list = STATE.sessionList;
-  if (list && list.poller) list.poller.now();
   var page = STATE.sessionPage;
   if (page && page.rowPoller) page.rowPoller.now();
   if (page && page.tail) page.tail.retry();

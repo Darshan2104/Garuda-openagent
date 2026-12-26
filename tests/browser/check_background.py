@@ -105,24 +105,24 @@ with sync_playwright() as p:
 
     page.goto(f"{BASE}#t={TOKEN}", wait_until="load")
     page.goto(f"{BASE}#/sessions", wait_until="load")
-    page.wait_for_selector("#sessions-table")
-    count_is(page, "tr.session-row", 9)
+    page.wait_for_selector("#activity-list")
+    count_is(page, "li.act-row", 9)
 
     # --- states, and outcome vs verification as separate facts -------------------------------
     def row(name):
-        return page.locator(f'tr.session-row[data-session="{IDS[name]}"]')
+        return page.locator(f'li.act-row[data-session="{IDS[name]}"]')
 
-    check("queued", row("queued").get_attribute("data-label") == "queued")
-    check("working", row("running").get_attribute("data-label") == "working")
-    check("waiting", row("waiting").get_attribute("data-label") == "waiting")
-    check("crashed is derived", row("crashed").get_attribute("data-label") == "crashed")
-    check("stopped", row("stopped").get_attribute("data-label") == "cancelled")
+    check("queued", row("queued").get_attribute("data-status") == "queued")
+    check("working", row("running").get_attribute("data-status") == "working")
+    check("waiting", row("waiting").get_attribute("data-status") == "waiting")
+    check("crashed is derived", row("crashed").get_attribute("data-status") == "crashed")
+    check("stopped", row("stopped").get_attribute("data-status") == "cancelled")
     check("a failed outcome keeps its own verification",
-          "outcome: failed" in row("failed").inner_text()
-          and "verification: unavailable" in row("failed").inner_text())
+          row("failed").get_attribute("data-status") == "failed"
+          and row("failed").locator(".act-check").get_attribute("data-check") == "unavailable")
     check("a completed outcome is not verification",
-          "outcome: completed" in row("done").inner_text()
-          and "verification: passed" not in row("done").inner_text())
+          row("done").locator(".state").inner_text() == "Done"
+          and row("done").locator(".act-check").inner_text() == "Not verified", row("done").inner_text())
 
     # --- CLI JSON equals the web API ----------------------------------------------------------
     web = page.evaluate("""async (token) => {
@@ -163,7 +163,7 @@ with sync_playwright() as p:
     started = time.monotonic()
     seventh.goto(f"{BASE}#t={TOKEN}", wait_until="load", timeout=30_000)
     seventh.goto(f"{BASE}#/sessions", wait_until="load", timeout=30_000)
-    listed = count_is(seventh, "tr.session-row", 10, timeout=8_000)
+    listed = count_is(seventh, "li.act-row", 10, timeout=8_000)
     check("a seventh tab still loads the list promptly", listed,
           f"{time.monotonic() - started:.1f}s")
     seventh.close()

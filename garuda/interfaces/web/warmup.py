@@ -29,7 +29,7 @@ JOIN_SECONDS = 2.0
 
 def warm(ctx, stop: threading.Event) -> dict[str, float]:
     """Run each cache-filling read once, in order; returns seconds per completed step."""
-    from garuda.interfaces.web import reads
+    from garuda.interfaces.web import activity, reads
     from garuda.interfaces.web.runtimes import list_runtimes, registry_from_context
 
     workspace = str(ctx.workspace)
@@ -41,6 +41,7 @@ def warm(ctx, stop: threading.Event) -> dict[str, float]:
                                             memo=ctx.discovery)),
         # The Sessions page's memoized per-record summaries (search text, state).
         ("summaries", lambda: reads.session_page(ctx.store, limit=reads.DEFAULT_LIMIT)),
+        ("activity", lambda: activity.page(ctx.store, limit=1)),
         ("setup", lambda: _setup(workspace)),
     ]
     timings: dict[str, float] = {}

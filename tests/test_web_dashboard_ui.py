@@ -43,7 +43,7 @@ const context = vm.createContext({
   fetch: path => { requests.push(path); const hit = Object.keys(routes).find(p => path.startsWith(p));
     if (!hit) return Promise.reject(new Error("unexpected request " + path));
     const [status, payload] = routes[hit]; return Promise.resolve(response(status, payload)); }});
-for (const name of ["core.js", "views_sessions.js", "views_usage.js", "views_chat.js",
+for (const name of ["core.js", "views_sessions.js", "views_activity.js", "views_usage.js", "views_chat.js",
                     "views_runtimes.js", "views_scenarios.js", "views_flows.js", "views_home.js"]) {
   vm.runInContext(fs.readFileSync(process.argv[1] + "/" + name, "utf8"), context);
 }
@@ -210,13 +210,11 @@ out.readOnly = context.ownedOperationToWatch(row);
 const listed = {session_id: "s", label: "working", state: {work: "working"}, approvals_live: 1, approvals_pending: 1,
                 usage: "unknown", cost: "unknown"};
 out.waiting = context.listStateLabel(listed);
-out.rowHtml = context.sessionRowHtml(listed);
 out.working = context.listStateLabel(Object.assign({}, listed, {approvals_live: 0}));
 """)
     assert (out["start"], out["resume"]) == ("a", "b")
     assert out["finished"] is None and out["other"] is None and out["readOnly"] is None
     assert out["waiting"] == "waiting" and out["working"] == "working"
-    assert 'data-state="waiting">waiting</span>' in out["rowHtml"]
 
 
 def test_a_short_session_id_opens_its_session():

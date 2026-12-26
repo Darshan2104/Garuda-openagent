@@ -585,8 +585,8 @@ def main() -> int:
 
         # --- the Sessions list links a step session to its flow ------------------------------
         page.goto(f"{BASE}#/sessions", wait_until="load")
-        page.wait_for_selector(f'tr.session-row[data-session="{FLOW_LIMIT}"]')
-        bad = failure_styled(page, f'tr.session-row[data-session="{FLOW_LIMIT}"], tr.session-row[data-session="{FLOW_LIMIT_PASSED}"]')
+        page.wait_for_selector(f'li.act-row[data-session="{FLOW_LIMIT}"]')
+        bad = failure_styled(page, f'li.act-row[data-session="{FLOW_LIMIT}"], li.act-row[data-session="{FLOW_LIMIT_PASSED}"]')
         check("the Sessions list's paused rows have nothing failure-styled", not bad, str(bad))
 
         # --- the Runs list and a run's header say the same pause -----------------------------
@@ -612,10 +612,10 @@ def main() -> int:
               page.locator("#trace-status .pill.paused").count() == 1
               and "resume: manual" in page.locator("#trace-pause").inner_text(),
               page.locator("#trace-status").inner_text())
-        page.goto(f"{BASE}#/sessions", wait_until="load")
-        page.wait_for_selector(f'tr.session-row[data-session="{CHILD}"]')
-        child_row = page.locator(f'tr.session-row[data-session="{CHILD}"]')
-        check("a step session names its flow and step", count_is(page, f'tr.session-row[data-session="{CHILD}"]', 1)
+        page.goto(f"{BASE}#/activity?steps=1", wait_until="load")
+        page.wait_for_selector(f'li.act-row[data-session="{CHILD}"]')
+        child_row = page.locator(f'li.act-row[data-session="{CHILD}"]')
+        check("a step session names its flow and step", count_is(page, f'li.act-row[data-session="{CHILD}"]', 1)
               and "step build (attempt 1) of flow" in child_row.inner_text()
               and child_row.locator(f'a[href="#/sessions/{FLOW_LIVE}"]').count() == 1, child_row.inner_text()[:160])
 
@@ -634,7 +634,7 @@ def main() -> int:
                     page.goto(f"{BASE}{hash_}", wait_until="load")
                     ready = {"live-step": "#flow-live", "live-trace": "#flow-live", "live-paused": "#session-pause-block",
                              "live-measured": "#flow-measure", "live-overview": "#home-running-list li",
-                             "live-sessions": "tr.session-row", "live-limit": "#session-pause-block",
+                             "live-sessions": "li.act-row", "live-limit": "#session-pause-block",
                              "live-interrupted": ".turn-loop"}[name]
                     page.wait_for_selector(ready)
                     check(f"no horizontal scroll: {name} at {width} ({scheme})",

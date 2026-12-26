@@ -11,7 +11,7 @@ import os
 import tempfile
 from pathlib import Path
 
-from browser_support import count_is, launch, settle, text_contains
+from browser_support import count_is, launch, text_contains
 from playwright.sync_api import sync_playwright
 
 BASE = os.environ.get("GARUDA_CHECK_BASE", "http://127.0.0.1:8897/")
@@ -37,99 +37,26 @@ with sync_playwright() as p:
     page.on("pageerror", lambda e: problems.append(f"pageerror: {e}"))
 
     page.goto(f"{BASE}#t={TOKEN}", wait_until="load")
-    page.goto(f"{BASE}#/sessions", wait_until="load")
-    page.wait_for_selector("#sessions-table")
-    rows = page.locator("tr.session-row")
-    check("every seeded session is listed", count_is(page, "tr.session-row", 9), str(rows.count()))
-    labels = sorted(page.locator("tr.session-row").evaluate_all("r => r.map(x => x.dataset.label)"))
-    check("states are all present", {"cancelled", "completed", "crashed", "failed", "queued",
-                                      "waiting", "working"} <= set(labels), str(labels))
-    table = page.locator("#sessions-table").inner_text()
-    check("the queued session shows its position", "queued #1" in table)
-    check("usage and cost stay unknown", "unknown / unknown" in table)
-    check("a self-check is not verification", "verification: unavailable" in table
-          and "verification: passed" not in table)
-    check("evidence-free completion is labelled", "self-check: no_evidence" in table)
-    waiting_row = page.locator(f'tr.session-row[data-session="{WAITING}"]').inner_text()
-    check("the waiting session counts its live approval apart from the expired one",
-          "1 waiting" in waiting_row and "1 expired" in waiting_row, waiting_row)
-    page.screenshot(path=str(SHOTS / "sessions-list.png"))
-
-    # --- the list fits the screen: one spend line per row, chips only on the session page ----
+    # --- Activity lists every seeded state (folding, filters and refresh: check_activity.py) --
     done = "00000000-0000-0000-0000-000000000001"
+    page.goto(f"{BASE}#/sessions", wait_until="load")
+    page.wait_for_selector("li.act-row")
+    rows = page.locator("li.act-row")
+    check("every seeded session is listed", count_is(page, "li.act-row", 9), str(rows.count()))
+    states = sorted(rows.evaluate_all("r => r.map(x => x.dataset.status)"))
+    check("states are all present", {"cancelled", "completed", "crashed", "failed", "queued",
+                                      "waiting", "working"} <= set(states), str(states))
+    listed = page.locator("#activity-list").inner_text()
+    check("the queued session shows its position", "queued #1" in listed)
+    done_row = page.locator(f'li.act-row[data-session="{done}"]')
+    check("a self-check is not verification: the finished row says not verified",
+          done_row.locator(".act-check").inner_text() == "Not verified", done_row.inner_text())
+    check("a cost nobody recorded is left out, never $0", "$0" not in listed, listed)
+    waiting_row = page.locator(f'li.act-row[data-session="{WAITING}"]').inner_text()
+    check("the waiting session counts its live approval apart from the expired one",
+          "1 approval waiting" in waiting_row and "1 expired" in waiting_row, waiting_row)
+    page.screenshot(path=str(SHOTS / "sessions-list.png"))
     page.set_viewport_size({"width": 1440, "height": 1000})
-    done_row = page.locator(f'tr.session-row[data-session="{done}"]')
-    check("the list shows the spend gate as one line, not a wall of chips",
-          "400.0k tokens" in done_row.inner_text()
-          and done_row.locator('.chip[data-chip="token cap"], .chip[data-chip="scope"]').count() == 0,
-          done_row.inner_text())
-    check("the list fits 1440 px without a horizontal scroll", page.evaluate(
-        "(() => { const w = document.querySelector('.sessions-wrap');"
-        " return w.scrollWidth <= w.clientWidth && document.documentElement.scrollWidth <= innerWidth; })()"),
-          str(page.evaluate("[document.querySelector('#sessions-table').scrollWidth, innerWidth]")))
-    headers = page.locator("#sessions-table thead th").all_inner_texts()
-    check("updated and started are columns of their own",
-          [h.strip().lower() for h in headers[-2:]] == ["updated", "started"], str(headers))
-    check("each name carries its short id and the task's first words", "00000000 · task done" in done_row.inner_text())
-    for scheme in ("light", "dark"):
-        page.emulate_media(color_scheme=scheme)
-        page.set_viewport_size({"width": 390, "height": 900})
-        check(f"at 390 px the rows stack as cards without a horizontal scroll ({scheme})", page.evaluate(
-            "document.documentElement.scrollWidth <= innerWidth && "
-            # ...and nothing scrolls sideways inside the list either: not its wrapper, not a row.
-            "[...document.querySelectorAll('.sessions-wrap, #sessions-table, tr.session-row')]"
-            ".every(e => e.scrollWidth <= e.clientWidth + 1) && "
-            "getComputedStyle(document.querySelector('tr.session-row')).display !== 'table-row'"))
-        page.screenshot(path=str(SHOTS / f"sessions-list-390-{scheme}.png"), full_page=True)
-        page.set_viewport_size({"width": 1440, "height": 1000})
-        page.screenshot(path=str(SHOTS / f"sessions-list-1440-{scheme}.png"))
-    page.emulate_media(color_scheme="light")
-
-    # --- paging: the true total, "Load older", and a search over every session ---------------
-    page.evaluate("SESSIONS_PAGE = 4")
-    page.goto(f"{BASE}#/overview", wait_until="load")
-    page.goto(f"{BASE}#/sessions", wait_until="load")
-    check("the first page says how many exist", count_is(page, "tr.session-row", 4)
-          and text_contains(page, "#sessions-count", "4 of 9"), page.locator("#sessions-count").inner_text())
-    page.click("#sessions-more")
-    check("Load older appends the next page", count_is(page, "tr.session-row", 8))
-    page.click("#sessions-more")
-    check("the last page hides Load older", count_is(page, "tr.session-row", 9)
-          and settle(page, "() => document.querySelector('#sessions-more').hidden"))
-    page.goto(f"{BASE}#/overview", wait_until="load")
-    page.goto(f"{BASE}#/sessions", wait_until="load")
-    count_is(page, "tr.session-row", 4)
-    oldest = page.evaluate("""async (token) => {
-      const r = await fetch('/api/sessions?limit=50', {headers: {'X-Garuda-Token': token}});
-      const rows = (await r.json()).sessions; return rows[rows.length - 1];
-    }""", TOKEN)
-    page.fill("#sessions-search", oldest["task"])
-    check("search finds a session beyond the loaded page",
-          settle(page, "(id) => [...document.querySelectorAll('tr.session-row')].map(r => r.dataset.session).join() === id",
-                 oldest["session_id"]), oldest["task"])
-    check("the search is in the hash",
-          settle(page, "(q) => new URLSearchParams(location.hash.split('?')[1] || '').get('q') === q", oldest["task"]),
-          page.evaluate("location.hash"))
-    page.reload(wait_until="load")
-    check("a reload keeps the search", settle(page, "(id) => document.querySelectorAll('tr.session-row').length === 1"
-                                                    " && document.querySelector('tr.session-row').dataset.session === id",
-                                                    oldest["session_id"])
-          and page.input_value("#sessions-search") == oldest["task"])
-    page.fill("#sessions-search", "")
-    settle(page, "() => !location.hash.includes('q=')")
-    page.locator('#sessions-states .state-chip[data-label="crashed"]').click()
-    check("a state chip filters on the server and lands in the hash",
-          settle(page, "() => location.hash.includes('state=crashed') && document.querySelectorAll('tr.session-row').length === 2"
-                       " && [...document.querySelectorAll('tr.session-row')].every(r => r.dataset.label === 'crashed')"))
-    page.go_back()
-    check("back returns to the unfiltered list",
-          # The reload above reset SESSIONS_PAGE to its default, so every row is on one page.
-          settle(page, "() => !location.hash.includes('state=') && document.querySelectorAll('tr.session-row').length === 9"),
-          page.evaluate("location.hash"))
-    page.go_forward()
-    check("forward re-applies the state filter",
-          settle(page, "() => location.hash.includes('state=crashed') && document.querySelectorAll('tr.session-row').length === 2"))
-    page.evaluate("SESSIONS_PAGE = 50")
 
     page.goto(f"{BASE}#/sessions/{done}", wait_until="load")
     page.wait_for_selector("#session-spend")

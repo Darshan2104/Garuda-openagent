@@ -169,7 +169,7 @@ with sync_playwright() as p:
 
     page.route("**/api/setup", with_error)
     page.evaluate("location.hash = '#/sessions'")
-    page.wait_for_selector("#sessions-table")
+    page.wait_for_selector("#activity-list")
     page.evaluate("location.hash = '#/'")
     page.wait_for_selector('#home-attention-list li[data-kind="config"]', timeout=30000)
     config = page.locator('#home-attention-list li[data-kind="config"]')
@@ -183,7 +183,7 @@ with sync_playwright() as p:
     page.route("**/api/providers", lambda route: route.fulfill(
         status=500, json={"error": {"code": "unavailable", "message": "providers exploded"}}))
     page.evaluate("location.hash = '#/sessions'")
-    page.wait_for_selector("#sessions-table")
+    page.wait_for_selector("#activity-list")
     page.evaluate("location.hash = '#/'")
     page.wait_for_selector('#home-harness-status [data-home-error="providers"]', timeout=30000)
     page.wait_for_selector("#home-recent-list li")
@@ -207,7 +207,7 @@ with sync_playwright() as p:
     # --- polling updates in place, and no poller survives navigation -----------------------
     page.evaluate("HOME_FAST_MS = 300; HOME_SLOW_MS = 600000")
     page.evaluate("location.hash = '#/sessions'")
-    page.wait_for_selector("#sessions-table")
+    page.wait_for_selector("#activity-list")
     page.evaluate("location.hash = '#/'")
     page.wait_for_selector("#home-running-list li")
     page.evaluate("window.__row = document.querySelector('#home-running-list li'); window.scrollTo(0, 200)")
@@ -222,7 +222,7 @@ with sync_playwright() as p:
     check("a poll leaves unchanged rows and scroll in place",
           page.evaluate("window.__row.isConnected") and page.evaluate("window.scrollY") == 200)
     page.evaluate("location.hash = '#/sessions'")
-    page.wait_for_selector("#sessions-table")
+    page.wait_for_selector("#activity-list")
     page.wait_for_timeout(300)
     before = len([u for u in requests if re.search(r"/api/(overview|setup|providers)", u)])
     page.wait_for_timeout(1500)
@@ -254,7 +254,7 @@ with sync_playwright() as p:
     page.evaluate("HOME_FAST_MS = 10000")
     page.set_viewport_size({"width": 390, "height": 900})
     page.evaluate("location.hash = '#/sessions'")
-    page.wait_for_selector("#sessions-table")
+    page.wait_for_selector("#activity-list")
     page.evaluate("location.hash = '#/'")
     wait_ready(page)
     for scheme in ("light", "dark"):
