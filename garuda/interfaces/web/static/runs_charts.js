@@ -328,7 +328,7 @@ function runsChartsHtml(runs) {
     if (!any) {
       body = kind === "cost" ? rcCostNoteHtml(series) :
         '<div class="rc-empty"><p>' + (kind === "tokens"
-          ? "No run here recorded token counts. Usage has what other harnesses reported."
+          ? "No run recorded token counts. Usage has what other harnesses reported."
           : "No run recorded a start and an end time.") + "</p></div>";
     } else {
       body = rcPlotHtml(kind, spec.label + ", one bar per run, oldest first. Arrow keys step through the runs; Enter opens one.") +
