@@ -619,7 +619,8 @@ def test_a_queued_event_does_not_start_under_a_changed_on(host, monkeypatch):
 # -- history and event data --------------------------------------------------------------------
 
 
-def test_history_is_bounded_and_forgotten_events_still_do_not_run_again(host):
+def test_history_is_bounded_and_forgotten_events_still_do_not_run_again(host, monkeypatch):
+    monkeypatch.setattr(store, "KEEP", 5)
     trigger = make(FeedSource(), daily_limit=1000)
     here = host(trigger)
     trigger.source.events = [Event("n0", "n")]
