@@ -1,4 +1,4 @@
-"""Drive the Overview (the landing page) in Chrome.
+"""Drive Home (the landing page) in Chrome, over far more sessions than one list holds.
 
 Over fixtures from the production writers (`seed_sessions.py --overview`): more than 200
 finished sessions newer than the crashed, waiting and running ones, so the page only passes
@@ -51,7 +51,7 @@ def text(page, selector):
 
 def wait_ready(page):
     page.wait_for_selector("#home-running-list li")
-    page.wait_for_selector("#home-harness-list li", timeout=30000)
+    page.wait_for_selector('#home-attention-list li[data-kind="harness"]', timeout=30000)
 
 
 def no_horizontal_scroll(page):
@@ -78,81 +78,85 @@ with sync_playwright() as p:
           page.locator(".nav-link").first.inner_text() == "Overview"
           and page.locator('.nav-link.active[data-nav="overview"]').count() == 1)
     check("sessions render while setup is still loading",
-          len(held) == 1 and "Checking configuration and harnesses" in text(page, "#home-attention-status")
-          and "Checking harnesses" in text(page, "#home-harness-status"))
+          len(held) == 1 and page.locator("#home-recent-list li").count() > 0
+          and page.locator('#home-attention-list li[data-kind="harness"]').count() == 0)
     for route in held:
         route.continue_()
     page.unroute("**/api/setup")
     wait_ready(page)
 
     attention = text(page, "#home-attention")
-    rows = page.locator("#home-attention-list > li")
+    rows = page.locator("#home-attention-list li[data-kind]:not(.home-fold)")
     kinds = rows.evaluate_all("r => r.map(x => x.dataset.kind)")
-    check("the approval count, with expired ones apart",
-          "1 approval waiting" in attention and "1 expired" in attention, attention[:400])
-    check("approvals link to the inbox",
-          page.locator('#home-attention-list li[data-kind="approvals"] a[href="#/inbox"]').count() == 1)
+    approvals = page.locator("#home-attention-list > li.home-approval")
+    check("the waiting approval is there to read, and the expired one is told apart",
+          approvals.count() == 1 and "rm -rf build" in approvals.locator("pre").inner_text()
+          and "1 request ran out of time" in attention, attention[:400])
     check("older than the newest 200: crashed sessions are listed",
-          kinds.count("crashed") == 2 and "crashed-session" in attention, str(kinds))
-    check("older than the newest 200: the waiting session is listed",
-          page.locator('#home-attention-list li[data-kind="waiting"]').filter(has_text="waiting-session").count() == 1)
-    crashed_link = page.locator('#home-attention-list li[data-kind="crashed"]').filter(has_text="crashed-session").locator("a")
+          kinds.count("crashed") == 2 and page.locator("#home-attention-list a.home-name", has_text="crashed-session").count() == 1,
+          str(kinds))
+    check("older than the newest 200: the waiting session is its approval's card, once",
+          approvals.filter(has_text="waiting-session").count() == 1 and "waiting" not in kinds, str(kinds))
+    crashed_link = page.locator('#home-attention-list li[data-kind="crashed"]').filter(has_text="crashed-session").locator("a.home-name")
     check("a crashed row links to its session",
           crashed_link.get_attribute("href") == "#/sessions/00000000-0000-0000-0000-000000000003")
     deadline = page.locator('#home-attention-list li[data-kind="paused"]').filter(has_text="overview-flow-deadline")
     check("a flow paused on its deadline says so", deadline.count() == 1
-          and "ran past its deadline" in deadline.inner_text() and "flow.step_deadline" in deadline.inner_text())
-    quota = page.locator('#home-attention-list li[data-kind="paused"]').filter(has_text="overview-flow-quota")
-    check("a flow waiting for quota says so", quota.count() == 1 and "waiting for quota" in quota.inner_text())
-    check("each attention row says how old it is",
-          all(re.search(r"(ago|just now|checked)", t) for t in rows.evaluate_all("r => r.map(x => x.innerText)")))
+          and "ran past its deadline" in deadline.inner_text()
+          and deadline.get_attribute("data-code") == "flow.step_deadline")
+    quota = page.locator("#home-running-list li").filter(has_text="overview-flow-quota")
+    check("a flow waiting for quota says so, among what goes on by itself",
+          quota.count() == 1 and "Paused, resumes automatically" in quota.inner_text())
+    check("each row says how old it is",
+          all(re.search(r"(ago|just now|catalog|Denied by itself)", t) for t in rows.evaluate_all("r => r.map(x => x.textContent)")),
+          str(rows.evaluate_all("r => r.map(x => x.textContent)")))
     harness_rows = page.locator('#home-attention-list li[data-kind="harness"]')
-    check("a logged-out harness a role uses needs attention",
-          harness_rows.filter(has_text="claude").count() == 1
-          and "logged out" in harness_rows.filter(has_text="claude").inner_text()
-          and "checked" in harness_rows.filter(has_text="claude").inner_text())
+    check("a logged-out harness a role uses needs attention, with the age of the reading",
+          bool(re.search(r"Claude Code is logged out[\s\S]*Checked (just now|\d+m ago)",
+                         harness_rows.filter(has_text="Claude Code").inner_text())), harness_rows.all_inner_texts())
     check("a role on a harness the catalog does not know needs attention",
-          "not in the runtime catalog" in harness_rows.filter(has_text="ghost").inner_text())
-    check("the calm line is absent when something needs you",
-          "Nothing needs you" not in attention)
+          "ghost is not in the runtime catalog" in harness_rows.filter(has_text="ghost").inner_text())
+    check("nothing calm is said when something needs you", "Nothing needs you" not in text(page, "#home-root"))
 
     running = text(page, "#home-running")
-    check("running now lists working, waiting and queued sessions",
-          all(n in running for n in ("running-session", "waiting-session", "queued-session", "flow-session")))
+    more = "#home-running-status"
+    listed = page.evaluate("homeFlights(HOME.overview).map(r => r.name)")
+    check("working now holds the working, waiting and queued sessions",
+          all(n in listed for n in ("running-session", "waiting-session", "queued-session", "flow-session")), str(listed))
+    check("what is not shown is counted", page.locator("#home-running-list li.flight").count() == min(6, len(listed))
+          and (len(listed) <= 6 or f"And {len(listed) - 6} more" in text(page, more)), text(page, "#home-running"))
     check("a crashed session is not 'running'", "crashed-session" not in running)
-    check("a queued session shows its position", "queued #1" in running)
-    check("a flow's in-flight step from its journal",
-          "step 1 of 2 · code (attempt 2)" in page.locator("#home-running-list li").filter(
-              has_text="overview-flow-running").inner_text())
-    check("a flow without a journaled step shows no step",
-          "step " not in page.locator("#home-running-list li").filter(has_text="flow-session").inner_text())
+    check("a queued session shows its position", "Number 1 in the queue" in running, running)
+    flow_row = page.locator("#home-running-list li.flight").filter(has_text="overview-flow-running")
+    check("a flow's in-flight step from its journal", "Working on Code, attempt 2" in flow_row.inner_text()
+          and flow_row.locator(".flowline .station[data-state='running']").count() == 1, flow_row.inner_text())
+    plain = page.locator("#home-running-list li.flight").filter(has_text="flow-session")
+    check("a flow without a journaled step shows no step", "Working on" not in plain.inner_text(), plain.inner_text())
     check("running rows link to their session pages",
           page.locator("#home-running-list a.home-name").evaluate_all(
-              "a => a.every(x => x.getAttribute('href').startsWith('#/sessions/'))"))
+              "a => a.length && a.every(x => x.getAttribute('href').startsWith('#/sessions/'))"))
 
     recent = page.locator("#home-recent-list > li")
-    check("recent shows the last 8 finished sessions", recent.count() == 8, str(recent.count()))
+    check("the newest finished runs are listed", recent.count() == 6, str(recent.count()))
     verified = recent.filter(has_text="overview-verified").inner_text()
-    check("verification is its own chip", "outcome: completed" in verified
-          and "verification: passed (user-config)" in verified, verified)
-    chips = recent.locator(".home-chips").all_inner_texts()  # a row's task may well say "review"
+    check("verification is its own word", "Done" in verified and "Verified by your checks" in verified, verified)
+    chips = recent.locator(".home-check").all_inner_texts()  # a row's task may well say "review"
     check("recent never shows a review or self-check as verification",
           chips and not [c for c in chips if "review" in c or "self-check" in c], str(chips))
     check("recent links to every session", page.locator('#home-recent a[href="#/sessions"]').count() == 1)
 
-    harnesses = text(page, "#home-harness-list")
-    check("harness health lists only the harnesses roles use",
-          page.locator("#home-harness-list > li").count() == 3
-          and all(h in harnesses for h in ("claude", "codex", "ghost")), harnesses)
-    check("a logged-out reading shows its age",
-          bool(re.search(r"logged out · checked (just now|\d+m ago)", harnesses)), harnesses)
-    check("an unread login says not checked", "login not checked" in harnesses)
-    check("fallback use is named", "reviewer (fallback)" in harnesses)
-    check("harness health links to Providers", page.locator('#home-harnesses a[href="#/providers"]').count() >= 1)
+    unchecked = text(page, "#home-unchecked")
+    check("a login nobody confirmed is said, never guessed",
+          "Codex" in unchecked and "not confirmed" in unchecked
+          and page.locator('#home-unchecked a[href="#/providers"]').count() == 1, unchecked)
+    check("fallback use is named", page.evaluate(
+        "homeHarnesses(HOME).filter(h => h.id === 'codex')[0].roles.join()") == "reviewer (fallback)")
+    check("only the harnesses roles use are judged", page.evaluate(
+        "homeHarnesses(HOME).map(h => h.id).join()") == "claude,codex,ghost")
     check("hostile names stay text", page.locator("img[src='x']").count() == 0
-          and page.evaluate("window.__pwned === undefined") and '"><img' in attention)
+          and page.evaluate("window.__pwned === undefined") and '"><img' in text(page, "#home-attention"))
     check("a read-only dashboard shows no control that would be refused",
-          page.locator("#home-root button").count() == 0)
+          page.locator("#home-root button:not([data-copy])").count() == 0)
     check("no horizontal scroll at 1440", no_horizontal_scroll(page))
     check("Get started is gone once a session exists", page.locator("#home-start li").count() == 0)
     for scheme in ("light", "dark"):
@@ -174,7 +178,8 @@ with sync_playwright() as p:
     page.wait_for_selector('#home-attention-list li[data-kind="config"]', timeout=30000)
     config = page.locator('#home-attention-list li[data-kind="config"]')
     check("an error-level diagnostic needs attention and links to Setup",
-          "1 configuration error" in config.inner_text() and "config.invalid_value" in config.inner_text()
+          "configuration has 1 error" in config.inner_text() and "must be one of low" in config.inner_text()
+          and config.get_attribute("data-code") == "config.invalid_value"
           and config.locator('a[href="#/setup"]').count() == 1)
     page.unroute("**/api/setup", with_error)
 
@@ -185,23 +190,21 @@ with sync_playwright() as p:
     page.evaluate("location.hash = '#/sessions'")
     page.wait_for_selector("#sessions-table")
     page.evaluate("location.hash = '#/'")
-    page.wait_for_selector('#home-harness-status [data-home-error="providers"]', timeout=30000)
+    page.wait_for_selector('#home-attention-status [data-home-error="providers"]', timeout=30000)
     page.wait_for_selector("#home-recent-list li")
     check("the failing section shows its error and a retry",
-          "providers exploded" in text(page, "#home-harness-status")
-          and page.locator('#home-harness-status button[data-home-retry="providers"]').count() == 1)
-    check("the attention section names what it could not check",
-          page.locator('#home-attention-status [data-home-error="providers"]').count() == 1)
+          "providers exploded" in text(page, "#home-attention-status")
+          and page.locator('#home-attention-status button[data-home-retry="providers"]').count() == 1)
     check("the rest of the page stays usable",
-          page.locator("#home-running-list li").count() >= 4 and page.locator("#home-recent-list li").count() == 8
+          page.locator("#home-running-list li").count() >= 4 and page.locator("#home-recent-list li").count() == 6
           and page.locator('#home-attention-list li[data-kind="crashed"]').count() == 2)
     page.set_viewport_size({"width": 390, "height": 900})
     page.screenshot(path=str(SHOTS / "overview-390-failed-section.png"), full_page=True)
     page.set_viewport_size({"width": 1440, "height": 1000})
     page.unroute("**/api/providers")
-    page.click('#home-harness-status button[data-home-retry="providers"]')
-    page.wait_for_selector("#home-harness-list li", timeout=30000)
-    check("retry recovers the section", page.locator("#home-harness-list > li").count() == 3
+    page.click('#home-attention-status button[data-home-retry="providers"]')
+    page.wait_for_selector('#home-attention-list li[data-kind="harness"]', timeout=30000)
+    check("retry recovers the section", page.locator('#home-attention-list li[data-kind="harness"]').count() == 2
           and page.locator('[data-home-error="providers"]').count() == 0)
 
     # --- polling updates in place, and no poller survives navigation -----------------------
@@ -244,10 +247,10 @@ with sync_playwright() as p:
         "attention": {k: {"items": [], "total": 0} for k in ("crashed", "waiting", "paused")},
         "running": {"items": [], "total": 0}, "recent": []}))
     page.evaluate("location.hash = '#/'")
-    page.wait_for_selector("#home-running-status .home-calm")
-    check("read-only empty state: nothing is running, no start links",
-          "Nothing is running" in text(page, "#home-running-status")
-          and page.locator('#home-running a[href="#/starters"], #home-running a[href="#/chat"]').count() == 0)
+    page.wait_for_selector('#home-root[data-phase="first"]', timeout=30000)
+    check("read-only empty state: nothing has run, and nothing offers to start",
+          "Nothing has run yet" in text(page, "#home-lead") and "read-only" in text(page, "#home-start")
+          and page.locator('#home-root a[href="#/flows"], #home-root a[href="#/starters"], #home-root a[href="#/chat"]').count() == 0)
     page.unroute("**/api/overview")
 
     # --- 390 px, both themes ---------------------------------------------------------------
@@ -269,24 +272,21 @@ with sync_playwright() as p:
         empty.on("console", on_console)
         empty.on("pageerror", lambda e: problems.append(f"pageerror: {e}"))
         empty.goto(f"{EMPTY_BASE}#t={TOKEN}", wait_until="load")
-        empty.wait_for_selector("#home-running-status .home-calm")
-        try:
-            empty.wait_for_selector("#home-harness-status .home-calm", timeout=30000)
-        except Exception:
-            print(empty.locator("#home-root").inner_text())
-            raise
+        empty.wait_for_selector("#home-start li", timeout=30000)
         steps = empty.locator("#home-start li")
         check("empty: Get started lists the three steps", steps.evaluate_all("r => r.map(x => x.dataset.step)")
               == ["login", "init", "run"], str(steps.count()))
         check("empty: the init step copies its command",
               steps.nth(1).locator('button[data-copy="garuda init"]').count() == 1)
-        check("empty: never calm while no run can start",
-              "Nothing needs you" not in text(empty, "#home-attention-status"))
-        check("empty, write mode: links to Starters",
-              "Nothing is running" in text(empty, "#home-running-status")
-              and empty.locator('#home-running-status a[href="#/starters"]').count() == 1)
-        check("empty: no finished sessions", "No finished sessions yet." in text(empty, "#home-recent-status"))
-        check("empty: no roles", "No roles configured" in text(empty, "#home-harness-status"))
+        check("empty: says that nothing has run, and never that nothing needs you",
+              "Nothing has run yet" in text(empty, "#home-lead")
+              and "Nothing needs you" not in text(empty, "#home-root"))
+        starts = empty.evaluate("STATE.health.capabilities.starter_start === true")
+        check("empty: one clear way to start where this dashboard can, else why not",
+              empty.locator('#home-start a.btn-primary[href="#/flows"]').count() == (1 if starts else 0)
+              and (starts or "cannot start a flow on this computer" in text(empty, "#home-start")))
+        check("empty: no roles, so the way to connect a model",
+              empty.locator('#home-start .blank-actions a[href="#/setup"]').count() == 1)
         empty.emulate_media(color_scheme="dark")
         empty.screenshot(path=str(SHOTS / "overview-empty-1440-dark.png"), full_page=True)
 

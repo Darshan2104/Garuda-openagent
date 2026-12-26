@@ -520,6 +520,7 @@ function homePausedItem(r) {
     ? (typeof r.pause.reset_at === "number" ? "It reached a usage limit, which " + pauseResetText(r.pause.reset_at).replace(/^reset passed/, "was reset") + "."
       : "It waits for a usage limit" + (q.reason ? ": " + q.reason : "") + ".")
     : (stop.step ? homeWords(stop.step) + " " : "A step ") + (PAUSE_KINDS[r.pause.kind] || "paused") + ".";
+  why += " Stopped " + fmt.when(r.updated_at) + ".";
   var action = "", more = "";
   if (r.dashboard_operation) {
     var resume = homeResume(r, r.resume_check);
