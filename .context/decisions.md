@@ -1,5 +1,18 @@
 # Durable decisions
 
+## 2026-12-26 — Home: actions in place, today in the reader's time zone, nothing moves under the hand (#1269)
+
+Home answers approvals, resumes flows and starts logins with the functions of the
+pages they come from; it sends no request of its own. Resume shows only when the
+engine's `resume_check` says yes and this dashboard can start flows. A usage limit
+that ends by itself is under Working now, since the user has nothing to do. Items
+older than a day fold and are not counted, or the sentence would never be calm.
+**Today** begins at the browser's midnight, sent as `since` to `GET /api/today`,
+because the server may be in another time zone. A partial figure names what it
+lacks; a harness's own cost estimate is never added to the metered cost. While
+something is hovered or focused no item changes place. Harness health left Home:
+problems are items there, the rest is on Providers.
+
 ## 2026-12-26 — Harness-reported cost is counted by what each report adds; Claude 0.110.1 turns are metered (#1271)
 
 A captured Claude Code session (adapter 0.110.1, Haiku, two turns, then

@@ -213,6 +213,18 @@ def updates_hold_still(browser):
     poll_now(page)
     expect(page.locator('[data-key^="paused:00000000-0000-0000-9999"]')).to_have_count(0)
 
+    # Answers that arrive in the wrong order.
+    late = page.evaluate("""async () => {
+        const real = window.api, waiting = [];
+        window.api = () => new Promise(done => waiting.push(done));
+        homeLoad(HOME, '/api/overview', 'overview'); homeLoad(HOME, '/api/overview', 'overview');
+        window.api = real;
+        const base = HOME.overview;
+        waiting[1]({...base, mark: 'new'}); waiting[0]({...base, mark: 'old'});
+        await new Promise(r => setTimeout(r, 50));
+        return HOME.overview.mark; }""")
+    check("a late answer never undoes a newer one", late == "new", str(late))
+
     # A need that ends while the pointer is on it.
     page.evaluate("window.scrollTo(0, 0)")
     button.hover()

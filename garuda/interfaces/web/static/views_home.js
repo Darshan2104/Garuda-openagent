@@ -6,7 +6,7 @@
  *
  *   /api/overview   (fast) sessions: what stopped, what is working, what finished
  *   /api/inbox      (fast) the approvals, with the digest each answer is bound to
- *   /api/today      (fast) what finished and was recorded since the reader's day began
+ *   /api/today      (30 s)  what finished and was recorded since the reader's day began
  *   /api/setup      (slow) configuration errors, and which harnesses the roles use
  *   /api/providers  (slow) each harness's availability, login command and recorded login
  *
@@ -26,6 +26,7 @@ var HOME = null;
 // Globals rather than constants so the browser check can shorten them.
 var HOME_FAST_MS = 10000;
 var HOME_INBOX_MS = 5000;
+var HOME_TODAY_MS = 30000;   // it reads the whole usage ledger of the month
 var HOME_SLOW_MS = 60000;
 var HOME_SETTLED_MS = 4000;  // how long an answered approval is shown at least
 var HOME_APPROVALS = 2;      // approval cards shown in full; more are one line to Approvals
@@ -43,7 +44,7 @@ function stopHomeView() {
 function overviewView() {
   stopHomeView();
   reconnectInPlace();
-  var state = { pollers: [], settled: {}, answered: {}, deferred: false, needs: null, skew: 0 };
+  var state = { pollers: [], settled: {}, answered: {}, asked: {}, deferred: false, needs: null, skew: 0 };
   ["overview", "inbox", "today", "setup", "providers"].forEach(function (key) {
     state[key] = null; state[key + "Error"] = null; state[key + "At"] = null;
   });
@@ -80,7 +81,8 @@ function overviewView() {
   RT_LOGIN.painted = "";
   rtLoginPaint();
   function every(ms, fn) { state.pollers.push(new Poller(fn, ms).start()); }
-  every(HOME_FAST_MS, function () { return Promise.all([homeLoad(state, "/api/overview", "overview"), homeLoadToday(state)]); });
+  every(HOME_FAST_MS, function () { return homeLoad(state, "/api/overview", "overview"); });
+  every(HOME_TODAY_MS, function () { return homeLoadToday(state); });
   every(HOME_INBOX_MS, function () { return homeLoad(state, "/api/inbox", "inbox"); });
   every(HOME_SLOW_MS, function () { return homeLoadSlow(state); });
   every(1000, function () { homeTick(state); });
@@ -95,17 +97,22 @@ onReconnect(function () { if (HOME) HOME.pollers.forEach(function (p) { p.now();
  * would move everything under the user's hand. */
 
 function homeLoad(state, path, key) {
+  var turn = state.asked[key] = (state.asked[key] || 0) + 1;  // a late answer never undoes a newer one
   return api(path).then(function (payload) {
-    if (HOME !== state) return;
+    if (HOME !== state || state.asked[key] !== turn) return;
     state[key] = payload;
     state[key + "Error"] = null;
     state[key + "At"] = Date.now();
     // Listing an ask here opens its run in this tab: the app-level watcher keeps it alive.
-    if (key === "inbox") openApprovals(payload).forEach(function (a) { if (a.source === "dashboard-operation") watchOperation(a.owner); });
+    if (key === "inbox") {
+      var asked = openApprovals(payload);
+      asked.forEach(function (a) { if (a.source === "dashboard-operation") watchOperation(a.owner); });
+      paintApprovalsButton(asked.length);  // the top bar never says less than the page below it
+    }
     if (key === "overview" && payload.generated_at) state.skew = payload.generated_at * 1000 - Date.now();
     homeRenderAll(state);
   }, function (err) {
-    if (isSuperseded(err) || HOME !== state) return;
+    if (isSuperseded(err) || HOME !== state || state.asked[key] !== turn) return;
     if (err.status === 401) { stopHomeView(); render(tokenRequiredPanel()); return; }
     state[key + "Error"] = err;
     homeRenderAll(state);

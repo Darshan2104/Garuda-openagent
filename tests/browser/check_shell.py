@@ -373,7 +373,9 @@ with sync_playwright() as p:
                 if width == 390:
                     check(f"390 {theme} {route}: no sideways scroll", over <= 0, f"{over}px")
                 check(f"{width} {theme} {route}: the approvals count is on screen",
-                      page.locator("#nav-inbox-count").is_visible() and page.inner_text("#nav-inbox-count") == "1")
+                      # A page's own reads can come first over 1,300 sessions: wait for the count.
+                      settle(page, "() => document.querySelector('#nav-inbox-count').textContent === '1'", timeout=8000)
+                      and page.locator("#nav-inbox-count").is_visible())
                 page.screenshot(path=str(SHOTS / f"shell-{name}-{width}-{theme}.png"))
             context.close()
 
