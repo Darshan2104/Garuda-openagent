@@ -1,5 +1,17 @@
 # Durable decisions
 
+## 2026-12-26 — Dashboard redesign: the flow drawn as a wing (#1267, proposed)
+
+The redesign (epic #1266) uses one drawing, a line that fans out into agents and
+folds back, for the live picture, the Home strip, flow cards and empty pages.
+Interaction moved from indigo to a dark petrol ink because every bright hue
+already means a state; a solid colour block now only means "working". Models in
+charts have their own `--series-*` colours, separate from states. The shared
+rules and tokens are in `app.css`, the page blocks are divided by issue
+(`docs/development/dashboard-design.md`, "Who owns what"), and existing pages
+keep their components on the new tokens. The maintainer's approval of the mockup
+is still open.
+
 ## 2026-12-06 — Owned parent-side refusals settle; a failed turn with a failed close quarantines
 
 Extends the #963 entry below. **Owned flows** (`--check`, dashboard): a
