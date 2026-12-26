@@ -7707,3 +7707,22 @@ for a person or a limit does not; three in a row pause the trigger. On macOS the
 default timer is a LaunchAgent, since cron cannot use the login keychain the
 harnesses' logins live in. The timer code is shared with quota recovery
 (`garuda/runtime/user_timer.py`), whose files, messages and behavior did not change.
+
+## 2026-12-26: webhooks are received on a local address, and proved before they are read (#1281)
+
+`garuda triggers serve` binds a loopback address only; a tunnel is the user's choice.
+So the peer address and `Host` prove nothing (every request comes through the tunnel)
+and are not checked: the trigger's secret is the whole gate, and `Origin` is refused.
+A secret is random, made by `garuda triggers webhook NAME`, shown once, and kept in one
+owner-only file for all triggers, outside settings and trigger records. One file, so that
+looking a name up takes as long whether or not it exists. `--new-secret` replaces it at
+once, with no time in which both work: a leaked secret must stop now, and a sender that
+is refused meanwhile can send again. Without proof every request gets one answer after
+the same work, and shares one count for all names; a proved sender has 60 requests a
+minute for each trigger, refused ones included. The limits are kept in memory, the
+repeats on disk. A delivery id is part of the event's key, so it is scoped to its
+trigger; a body without one is keyed by its hash and the time it first came, written
+before the event, not by a clock window that a repeat could straddle. A request that
+does not match `when`, and GitHub's `ping`, are answered and not recorded. Known limit
+of GitHub's format: the signature covers the body, not the delivery id or a time, so
+someone who can read a signed request could send it again under a new id. Hence HTTPS.

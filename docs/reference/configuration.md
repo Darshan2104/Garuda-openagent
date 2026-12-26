@@ -816,6 +816,7 @@ triggers:
 | `on.schedule.days` | With `at`: a list from `mon`, `tue`, `wed`, `thu`, `fri`, `sat`, `sun` (default: all). |
 | `on.schedule.every` | `5m` to `7d`, in `m`, `h` or `d`. |
 | `on.schedule.missed` | `skip` (default) or `run_once`: one run for all that were missed. |
+| `on.webhook.when` | Optional: 1 to 20 top-level fields of the JSON body with the exact value each must have (text, number, `true`, `false` or `null`). `on: {webhook: {}}` takes every request. A secret is refused here. |
 | `flow`, `task`, `workspace` | Required. `workspace` is a full path or starts with `~/`. |
 | `isolation` | `shared` or `worktree` (default: the flow's own). |
 | `overlap` | `skip` (default) or `queue_one`. |
