@@ -461,6 +461,24 @@ def _session(request: Request, ctx: DashboardContext, match) -> Response:
         read_model.session(ctx.store, session_id, queue=_queue_or_none())])[0])))
 
 
+@route("GET", r"/api/sessions/(?P<sid>[^/]+)/picture")
+def _flow_picture(request: Request, ctx: DashboardContext, match) -> Response:
+    """A flow as its picture draws it (#1270): steps, tasks, roles, harnesses, usage."""
+    from garuda.interfaces.web import flow_picture
+    from garuda.interfaces.web.operation_approvals import live_approvals
+
+    session_id = _session_ref(match["sid"])
+    refusal = meta_refusal(ctx.store, session_id)
+    if refusal is not None:
+        return refusal
+    asked = any(row.get("session_id") == session_id for row in live_approvals(ctx))
+    try:
+        return projected(session_id, lambda: ok(
+            flow_picture.picture(ctx.store, session_id, asked=asked)))
+    except flow_picture.NotAFlow:
+        return not_found(f"Session {session_id!r} is not a flow.")
+
+
 def _diagnostic_categories(request: Request) -> list[str] | None:
     raw = request.first("select")
     return [item.strip() for item in raw.split(",") if item.strip()] if raw else None

@@ -1560,6 +1560,7 @@ function paintSessionPage(page) {
     ? '<div class="card">' + failureEvidenceHtml(row.failure_evidence) + "</div>" : "");
   paintHost("session-live-step-host", sessionLiveStepHtml(row), { keepSelection: true });
   if (typeof paintOrchestrate === "function") paintOrchestrate(row);
+  if (typeof watchFlowPicture === "function") watchFlowPicture(page);
   paintHost("session-flow-host", flowHtml(row.flow, row.flow_progress, { pause: row.pause, id: row.session_id, result: "session-cause",
     artifacts: artifacts, ended: flowStopTold(row),
     resumed: !!(row.dashboard_operation && row.dashboard_operation.resume_operation_id) }));
@@ -1597,6 +1598,7 @@ function loadSessionDetail(page, id, prefixChecked) {
       '<div class="page-head" id="session-head"></div>' +
       '<div id="session-operation-host"></div>' +
       '<div id="session-approvals-host"></div>' +
+      (row.kind === "flow" ? '<div id="flow-picture-host"></div>' : "") +
       '<div id="session-overview-host"></div>' +
       '<div class="session-grid"><div id="session-result-host"></div><div id="session-failure-host"></div>' +
       '<div id="session-live-step-host"></div>' +
@@ -1900,6 +1902,7 @@ function stopSessionPages() {
   if (page) {
     if (page.tail) page.tail.stop();
     if (page.rowPoller) page.rowPoller.stop();
+    if (page.picture) page.picture.stop();
     stopSessionOperation(page);
   }
   STATE.sessionPage = null;

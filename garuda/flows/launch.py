@@ -71,13 +71,15 @@ def _link(launch: StepLaunch, store, session_id: str) -> dict | None:
 
     Writes the attempt's launch record (:mod:`garuda.flows.launches`) and
     returns the ``flow_step`` record the step session carries from its
-    creation. A parallel member (``step:role``) is linked by its receipt only.
+    creation. A session of a parallel group, delegate or orchestrate step
+    (``step:label``) gets its launch record only, so the dashboard's flow picture
+    can look its role and usage up while it runs; its receipt links it afterwards.
     """
     import datetime as _dt
 
     from garuda.flows import launches
 
-    if ":" in launch.step_id or not launch.flow_session:
+    if not launch.flow_session:
         return None
     try:
         flow_dir = store.session_dir(launch.flow_session) / "flow"
@@ -86,6 +88,8 @@ def _link(launch: StepLaunch, store, session_id: str) -> dict | None:
     launches.write(flow_dir, launch.step_id, launch.attempt, {
         "session_id": session_id,
         "started_at": _dt.datetime.now(_dt.timezone.utc).isoformat(timespec="seconds")})
+    if ":" in launch.step_id:
+        return None
     return {"flow_step": {"flow_session": launch.flow_session, "step": launch.step_id,
                           "attempt": launch.attempt}}
 

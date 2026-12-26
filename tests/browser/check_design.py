@@ -141,7 +141,11 @@ FOCUSED = """() => {
   const cs = getComputedStyle(el);
   const ring = cs.outlineStyle !== 'none' && parseFloat(cs.outlineWidth) >= 1;
   const halo = cs.boxShadow && cs.boxShadow !== 'none';
-  return { ok: ring || halo, what: el.tagName.toLowerCase() + (el.id ? '#' + el.id : '') +
+  // A node of the flow picture is an SVG group: its ring is a drawn outline (.w-ring).
+  const line = el.querySelector(':scope > .w-ring'), drawn = line && getComputedStyle(line);
+  const ringed = drawn && drawn.stroke !== 'none' && parseFloat(drawn.strokeWidth) >= 2;
+  return { ok: ring || halo || !!ringed, what: el.tagName.toLowerCase() + (el.id ? '#' + el.id : '') +
+           (el.dataset.id ? '[' + el.dataset.id + ']' : '') +
            (el.getAttribute('href') ? '[href=' + el.getAttribute('href') + ']' : '') };
 }"""
 
