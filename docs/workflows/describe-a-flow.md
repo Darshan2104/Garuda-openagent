@@ -46,7 +46,11 @@ For a longer description use a file:
 garuda flow new -f description.md --name weekly-report
 ```
 
-A flow cannot phone, send email, pay, log in to a website or start by itself. If you ask for that, you get a plain no and the reason, not a flow that pretends.
+A flow cannot phone, send email, pay or log in to a website. If you ask for that, you get a plain no and the reason, not a flow that pretends.
+
+### "Every night" and "when a pull request opens"
+
+You can ask for this. You get the flow for one run, and a note that you still have to set up its start. A flow never starts by itself, and `garuda flow new` writes only the flow. Once the flow works by hand, add a [trigger](../features/triggers.md): it can start the flow on a schedule, for a GitHub pull request or issue, or from a webhook.
 
 ## What it will never do
 
@@ -79,9 +83,10 @@ The first command prints it; the second installs it for Claude Code (`codex` and
 
 ## How well it works
 
-Garuda measures this with seven tasks. Each answer is run with a fake agent to see whether the flow really does what was asked. See [Flow authoring results](../evaluation/flow-authoring.md).
+Garuda measures this with eight tasks. Each answer is run with a fake agent to see whether the flow really does what was asked. See [Flow authoring results](../evaluation/flow-authoring.md).
 
 ## Next steps
 
 - [Defining a flow](defining-flows.md): every key, to change the result by hand.
 - [Run, watch and resume](run-watch-resume.md): what to do once it runs.
+- [Triggers](../features/triggers.md): start it on a schedule or when something happens.

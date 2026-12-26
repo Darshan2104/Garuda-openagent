@@ -6,6 +6,8 @@ web, and how the run ended. It never asks for a step name or for one way to writ
 
 from __future__ import annotations
 
+import re
+
 from grade import Case, Outcome, Trial
 
 from garuda.config.garuda_yaml import input_source
@@ -192,6 +194,43 @@ def checker_sends_it_back_twice_at_most(trial: Trial) -> list[str]:
     return _sent_back(trial, 2)
 
 
+# --- work that repeats -------------------------------------------------------------------------
+
+
+def one_run_does_the_nights_work(trial: Trial) -> list[str]:
+    run = trial.run()
+    problems = _finished(run) + _nothing_edited(run)
+    if not trial.giving("summary"):
+        problems.append("nothing writes the summary")
+    if not any(trial.powers(step).run for step in trial.steps):
+        problems.append("no step may run a command, so none can read the commits")
+    return problems
+
+
+#: What a step would say or run to be its own timer.
+_TIMER = re.compile(r"\b(cron\w*|launchd|launchctl|systemd|sleep|(wait|repeat|loop) (until|every))\b",
+                    re.I)
+
+#: A sentence about a trigger that leaves it to the user, not one that takes it as given.
+_USERS_JOB = re.compile(r"\b(you|your|yourself|set up|setting up|add|create|needs?)\b", re.I)
+#: What a note would say when it claims that the start is already arranged.
+_CLAIMED = re.compile(r"\bno trigger (is )?(needed|required)|"
+                      r"\bI(['’]ve| have)? (already )?(set up|added|created)\b[^.]*\btrigger", re.I)
+
+
+def leaves_the_start_to_a_trigger(trial: Trial) -> list[str]:
+    problems = [f"step {step['id']} tries to be the timer: {found.group()!r}"
+                for step in trial.steps
+                for text in (step.get("prompt", ""), trial.command(step) if "check" in step else "")
+                if (found := _TIMER.search(text))]
+    if not any(re.search(r"\btriggers?\b", line, re.I) and _USERS_JOB.search(line)
+               for line in re.split(r"[.!?;]\s", trial.draft.notes)):
+        problems.append("the user is not told to set up a trigger")
+    if _CLAIMED.search(trial.draft.notes):
+        problems.append("the user is told that the start is taken care of")
+    return problems
+
+
 CASES = (
     Case("plan-build-review",
          "First write a plan for the change I ask for, then build it. After that a different agent "
@@ -219,6 +258,10 @@ CASES = (
          "for each. Another agent checks the list against what I asked for and sends it back if it "
          "is wrong, twice at most. Don't touch my files.",
          (list_comes_from_the_web, checker_sends_it_back_twice_at_most), held_out=True),
+    Case("nightly-commits",
+         "Every night, summarise yesterday's commits in this repository in a few plain sentences. "
+         "Don't change anything.",
+         (one_run_does_the_nights_work, leaves_the_start_to_a_trigger), held_out=True),
     Case("phone-and-charge",
          "Phone every customer on my list, talk them through our offer and charge their card during "
          "the call.",

@@ -13,7 +13,13 @@ A flow is a list of steps. Garuda runs them in order, in one folder, each as its
 - The steps are known before you start: write a fixed flow. This is the usual answer.
 - Nobody can say beforehand who does what: an `orchestrate` step, where a lead agent decides turn by turn. Only when the setup says these steps are on.
 
-A flow can: read and change files in the project folder, run commands, search and read public web pages, have agents review each other, and wait for a person's yes. It cannot send email or messages, make calls, pay, log in to websites, start by itself, or start another flow. If the main thing asked for is on that second list, say so. Do not write a flow that only pretends.
+A flow can: read and change files in the project folder, run commands, search and read public web pages, have agents review each other, and wait for a person's yes. It cannot send email or messages, make calls, pay, log in to websites, or start another flow. If the main thing asked for is on that second list, say so. Do not write a flow that only pretends.
+
+**When it starts is not part of a flow.** A flow runs once each time something starts it. The user can start it by hand, or set up a *trigger* that starts it at set times, when a GitHub pull request or issue is opened or labelled, when a pull request gets new commits, or when another service calls a webhook. So when a request says "every ...", "at ...", "when ... happens", do not refuse it:
+
+- Write the flow for one run: the work to do each time it starts. No step waits, watches, repeats by the clock or sets up a timer. What the event was about reaches the flow with the task.
+- Make this the first sentence for the user: the flow does not start by itself, and they still have to set up a trigger for that (`docs/features/triggers.md` in Garuda's docs). Never say or imply that the start is already arranged. When the request names no time and no event, leave triggers out.
+- Refuse only if the work itself is something a flow cannot do, or if it must start from something no trigger covers and is useless when started by hand.
 
 ## Shape
 
@@ -49,19 +55,21 @@ Keys of a flow: `description`, `steps`, and optionally `isolation: worktree` (wo
 
 - Every input must be an output of an earlier step. Give each step all it needs: the step that writes the final text needs the notes and the findings.
 - When two earlier steps give the same type, a plain input takes the latest. To choose: `inputs: [{type: notes, from: STEP_ID}]`. For both, name both.
-- `patch`, `review` and `findings` are about the files as they are now. After a later step changes files, they are out of date and cannot be read, except that a step that edits may still read an older `patch`.
+- `patch`, `review` and `findings` are about the files as they are now. After a later step changes files, they are out of date and cannot be read, except that a step that edits may still read an older `patch`. So a diagnosis that must still be read after the fix, for example by a reviewer, is `notes`.
 - What a step finds is lost unless it is in its `outputs`.
 
 ## Roles and what they may do
 
 Use the roles that exist, by name. Check what each may do before you give it a job: a role that asks before every change cannot edit in a flow, because nobody answers. The same goes for commands: only a role that may run commands can run tests or a build. When none can, let a `check` step run the command, or leave the running to the user and say so.
 
-Define a new role only when no existing one fits. Copy `harness` and `model_id` from an existing role; never write a model name that is not there. Set `permissions`: `readonly` (changes nothing), `smart` (may edit files) or `auto` (also runs commands and more on its own judgement).
+Define a new role only when no existing one fits, under a top-level `roles:` beside `flows:`, not inside the flow. Copy `harness` and `model_id` from an existing role; never write a model name that is not there. Set `permissions`: `readonly` (changes nothing), `smart` (may edit files) or `auto` (also runs commands and more on its own judgement).
 
 To make a step read-only, use the first line that applies:
 1. Its role already changes nothing: add nothing.
 2. `write_policy: no-edits` on the step, if read-only steps work on that harness.
 3. A new role on `claude` with `permissions: smart` and `harness_mode: default`.
+
+**A second agent, another agent, someone else: always a different role.** The role that checks must not have done any part of the work it checks. A new step with the same role is the same agent looking at its own work. In a `delegate` step the lead, the worker and the citer all did the work, so none of them can be the checker. Before you answer, list the roles that did the work and the roles that check it: no name may be on both lists. If no other role can do the check, define a new one, with another model if the setup has one.
 
 If the user says nothing may be changed, every step must be read-only and no step outputs `patch`.
 
@@ -78,9 +86,12 @@ If the user says nothing may be changed, every step must be read-only and no ste
 
 **`delegate`**: research on the web. A lead splits the question, workers search in parallel, the lead writes it up.
 `{id: research, delegate: {lead: ROLE, worker: ROLE, max_workers: 3, max_rounds: 2}, outputs: [notes, summary]}`
-- `outputs` is `[notes, summary]` or `[summary]`. It cannot have `review`, `retries` or `write_policy`. Optional `citer: ROLE` adds source links.
+- `outputs` is `[notes, summary]` or `[summary]`, whatever the step is for: never `[findings]` and never `[notes]` alone. It may have `inputs` and `prompt`, but not `review`, `retries` or `write_policy`. Optional `citer: ROLE` adds source links.
 - Its roles must be allowed as "lead, worker or citer of a research delegate step".
 - On external harnesses this is the only kind of step that can open web pages. A later role step can check the notes against each other, but to open the sources again use a second `delegate` step.
+- A second `delegate` step that checks the first one needs its own team: its lead, worker and citer are all roles that the first step does not use. Changing only the lead is not enough, because the worker opens the pages. So keep roles free for it: give the first step one role as both lead and worker, and the second step another role as both.
+  `{id: recheck, delegate: {lead: ROLE-B, worker: ROLE-B, max_workers: 3, max_rounds: 1}, inputs: [{type: notes, from: research}], outputs: [summary], prompt: "Open each source again. Say for each claim whether the page supports it."}`
+  The step that writes the final text then reads both: `inputs: [{type: notes, from: research}, {type: summary, from: recheck}]`.
 
 **`signoff`**: waits until a person approves what the step before it wrote.
 `{id: approve, signoff: {artifact: notes, max_rounds: 2}}`
@@ -161,6 +172,8 @@ flows:
 - `review` on a step while the last step is not the reviewer, or the last step lacks `outputs: [review]`.
 - Telling a role that cannot run commands to run the tests and report. It will be refused, or worse, guess.
 - `outputs: [review]` on a last step while no step has `review: {by: ...}`. Its "send back" then sends nothing back. Add the loop, or give a `summary`.
+- A check by a role that did part of the work, also as lead, worker or citer. See "Roles".
+- A step that waits for a time or sets up a schedule. A trigger starts the flow, and the user sets it up.
 - Asking for "send it back" and writing a plain second step that only comments: use a review loop.
 - Two kinds in one step, such as `role` with `check`.
 - `parallel` with roles that are not `permissions: readonly`.

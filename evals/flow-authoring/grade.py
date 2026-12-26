@@ -27,6 +27,7 @@ if str(REPO) not in sys.path:
     sys.path.insert(0, str(REPO))
 
 from garuda.flow_authoring import draft as drafts  # noqa: E402
+from garuda.flow_authoring import preview  # noqa: E402
 from garuda.flow_authoring import setup as setups  # noqa: E402
 
 #: The fake harnesses: command, version and the options each offers.
@@ -168,6 +169,11 @@ class Trial:
     def command(self, step: dict) -> str:
         run = step["check"]["run"]
         return run if isinstance(run, str) else shlex.join(run)
+
+    def powers(self, step: dict) -> setups.Powers:
+        """What Garuda's role rules let ``step`` do, as ``garuda flow new`` shows it."""
+        with self.home.active():
+            return preview.step_facts(self.draft, setups.load(self.home.workspace), step)[1]
 
     def run(self, *, reviews: str = "approve", checks: tuple[int, ...] = (0,),
             signoffs: tuple[str, ...] = ()) -> Outcome:

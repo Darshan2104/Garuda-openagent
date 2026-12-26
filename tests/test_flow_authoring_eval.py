@@ -21,7 +21,7 @@ def _case(path: Path):
 
 def test_every_case_has_a_good_and_a_bad_answer():
     assert {_case(p).id for p in GOOD} == {_case(p).id for p in BAD} == set(cases.BY_ID)
-    assert len(cases.CASES) == 7
+    assert len(cases.CASES) == 8
 
 
 @pytest.mark.parametrize("path", GOOD, ids=lambda p: p.stem)
