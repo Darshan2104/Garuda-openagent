@@ -1190,6 +1190,7 @@ These refusals come before a flow's first step. The CLI prints `Error: CODE: mes
 | Code | Meaning | What to do |
 |---|---|---|
 | `flow.unknown` | No flow with that name is available here (packaged, user or project `garuda.yaml`). The dashboard reports it when a starter's flow is gone. | Run `garuda flow list` for the names, or define the flow under `flows:` in `garuda.yaml`. |
+| `flow.docker_required` | A [trigger](../features/triggers.md#pull-requests-from-forks) started the flow for a pull request from a fork, and something in the flow would run on your computer. The message names it. Nothing started. | Give the flow only read-only roles on a harness with `confinement.image`, or set `forks: false`. |
 | `flow.missing_roles` | The flow names roles that your `garuda.yaml` does not define. The message lists them. | Define the missing roles in `garuda.yaml`; `garuda init` proposes them. |
 | `flow.limits_invalid` | A step's `limits.deadline_min`, `silence_min` or `tool_silence_min` is not a positive number. Loading `garuda.yaml` normally refuses this first as `config.invalid`. | Fix the named `limits` key in `garuda.yaml`, then run the flow again. |
 | `flow.long_run_invalid` | A step's `long_run` has a key that is not a positive number, or `session_hours` longer than `max_hours`. Loading `garuda.yaml` normally refuses this first as `config.invalid`. | Fix the named `long_run` key in `garuda.yaml`, then run the flow again. |

@@ -174,7 +174,7 @@ def _git(repo, *args: str, check: bool = True) -> str:
     return result.stdout.strip()
 
 
-def _gh_run(args: list[str], *, cwd) -> subprocess.CompletedProcess:
+def _gh_run(args: list[str], *, cwd, timeout: float = GH_TIMEOUT) -> subprocess.CompletedProcess:
     """Run ``gh`` (argv, no shell) in ``cwd``. Garuda never reads its token."""
     executable = shutil.which("gh")
     if executable is None:
@@ -182,7 +182,7 @@ def _gh_run(args: list[str], *, cwd) -> subprocess.CompletedProcess:
                            "it and run `gh auth login`")
     try:
         return subprocess.run([executable, *args], cwd=str(cwd), capture_output=True,
-                              text=True, stdin=subprocess.DEVNULL, timeout=GH_TIMEOUT)
+                              text=True, stdin=subprocess.DEVNULL, timeout=timeout)
     except subprocess.TimeoutExpired:
         raise PublishError("publish.gh_failed", f"gh {' '.join(args[:2])} timed out") from None
 

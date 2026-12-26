@@ -29,7 +29,9 @@ flowchart LR
   look, with a plan, a review verdict and a trajectory attached.
 
 It is not a code reviewer for incoming pull requests. For that, see the
-review job in [CI and scripts](ci-and-scripts.md#github-actions).
+review job in [CI and scripts](ci-and-scripts.md#github-actions). To start any flow
+from pull requests or issues on your own computer, with your own subscriptions, see
+[Trigger or GitHub Action?](triggers.md#trigger-or-github-action).
 
 ## Quick setup
 

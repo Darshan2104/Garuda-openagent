@@ -88,6 +88,11 @@ class Source:
         before it starts. An exception is a run that could not start."""
         return workspace
 
+    def docker_only(self, spec, event: Event) -> bool:
+        """Whether this event's flow may run only in Docker. ``garuda flow run`` then
+        checks every step before the first one starts, and refuses the flow otherwise."""
+        return False
+
     def add_commands(self, subparsers) -> None:
         """Add ``garuda triggers`` subcommands. Each sets ``source_command`` to a
         function that takes the parsed arguments and returns the exit code."""

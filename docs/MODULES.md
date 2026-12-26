@@ -1305,6 +1305,7 @@ finds events and never starts, limits or records anything.
 | `poll(spec, state, now)` | Optional. Return `Poll(events, state, note)`. Called without a lock; must bound its own time to 30 seconds. An exception keeps the old state |
 | `next_run(spec, state, now)` | Optional. When the next event is due |
 | `workspace(spec, event, workspace)` | Optional. The folder the flow runs in, asked in the flow's process just before it starts. An exception is a run that could not start |
+| `docker_only(spec, event)` | Optional, default false. True: `garuda flow run` refuses the flow (`flow.docker_required`) unless every step and check of it runs in Docker, now and on a resume |
 | `add_commands(subparsers)` | Optional. More `garuda triggers` subcommands; each sets `source_command`, a function of the parsed arguments that returns the exit code |
 
 An `Event` has a stable `key` (the same thing always gives the same one), a
@@ -1319,6 +1320,19 @@ which returns once the event is on disk and says whether it was new, then
 in between. It must read the settings again for every event (`settings.load()`): after
 an edit of `on`, waiting events of the old one are skipped as `changed`. Ids of the last 4,096 started and 4,096 other events are remembered
 after they leave the history.
+
+### The GitHub source
+
+`sources/github.py` reads pages of pull requests or issues, newest first, from GitHub's
+GraphQL API with `gh api graphql` (an argument list, fixed host). Its state is a position
+in GitHub's own time, plus the last commit of each open pull request for `updated`. What
+does not fit in one poll is read by the next ones from a saved page cursor, and the
+position moves only when a look is complete. `workspace/pull_requests.py` fetches an
+event's commit by its id and adds a detached worktree with hooks and filters off; its
+docstring has the cleanup rule. `flows/docker_only.py` is the check behind
+`docker_only`: `FlowExecutionService` calls it on the very configuration the flow then
+runs with, and the session's `trigger.docker_only` makes a resume call it again. A linked
+worktree reads the main checkout's `garuda.yaml`, so a pull request cannot change its flow.
 
 ## `scenarios/` — packaged starters, compilation and owned flow admission
 
