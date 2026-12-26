@@ -56,6 +56,7 @@ from garuda.acp.protocol import (
     AcpSilenceError,
     AcpTimeoutError,
     AcpUsageLimitError,
+    turn_usage_fields,
 )
 from garuda.acp.repeat_watch import RepeatWatch
 from garuda.runtime.events import RuntimeEvent, RuntimeEventKind
@@ -1095,7 +1096,8 @@ class AcpRuntime:
                     "detail": "plan returned as the result; leaving plan mode refused"})
                 stop = "end_turn"
             closing = self._normalizer.finish(stop, raw_stop_reason=raw_stop,
-                                              approval_denied=denied_any)
+                                              approval_denied=denied_any,
+                                              turn_usage=turn_usage_fields(result.get("usage")))
             self._last_turn["stop_reason"] = raw_stop
         except AcpProtocolError as exc:
             # An unknown stop reason or an orphaned tool_call_update means the

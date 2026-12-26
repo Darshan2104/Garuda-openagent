@@ -54,8 +54,27 @@ prompts, outputs, tool arguments, account names or paths.
 | Source | How it is counted |
 |---|---|
 | Native calls | Each model call once, as it happens, including summarizer, verifier and other auxiliary calls. Ledger totals equal the session's own metrics |
-| External harness turns | The harness's own usage reports, kept as **snapshots** (latest wins, never summed) until a policy for that adapter version is proven. Recorded after the harness closes, on every outcome, so a failed or cancelled turn keeps the cost its adapter reported |
+| External harness turns | The harness's own usage reports, kept as **snapshots** (latest wins, never summed). For an adapter version proven to report each turn (Claude Code 0.110.1), each turn's token counts are also recorded, once. Recorded after the harness closes, on every outcome, so a failed or cancelled turn keeps the cost its adapter reported |
 | Unknown cost | Stays unknown (`null`), never zero |
+
+### Cost reported by the harness
+
+Claude Code sends its own estimate of what a session has cost so far. Garuda
+shows it as **reported by the harness**. It is not a bill, and it is never added
+to the metered cost.
+
+- The figure is a running total, also after the session is resumed. Garuda
+  counts only what each report adds, so a resumed session, or one harness
+  session shared by two Garuda sessions, is counted once.
+- A session with several harness sessions (after a rotation, for example) adds
+  them up.
+- A session whose harness gave no cost reads **unknown**. A run that stopped
+  before its last cost report reads **at least** the last one.
+- Codex reports no cost.
+
+A Claude Code turn's token counts cover its main agent. The work of its own
+subagents is in the reported cost, but not in the token counts. A cancelled turn
+has no token count, so it reads unknown.
 
 For an external harness session, the model shown is the one the harness
 reported running, which can differ from the one the role asked for (Claude
@@ -65,7 +84,8 @@ reports no model shows the requested one.
 ### Read it
 
 - Dashboard **Usage** page: totals for the last 24 hours, 7 days or 30 days, by
-  work type, harness and model, role, origin and project. Native calls,
+  work type, harness and model, role, origin and project, and the cost the
+  harnesses reported. Native calls,
   harness turns and snapshots are different units and are never added
   together. **Export CSV / JSON** downloads the fixed fields.
 - Dashboard HTTP API: `GET /api/usage?range=7d` and
