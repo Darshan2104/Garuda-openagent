@@ -399,7 +399,10 @@ function activityRowHtml(row) {
   var checked = verdict === "passed" ? "Verified" : verdict === "failed" ? "Check failed"
     : facts.status === "completed" ? "Not verified" : "";
   var figures = [];
-  if (typeof row.run.duration_ms === "number") figures.push(durationText(row.run.duration_ms));
+  // The recorded time stops at the record's last write: work going on is timed to now.
+  var going = facts.status === "working" || facts.status === "waiting";
+  var took = going ? Date.now() - Date.parse(row.created_at) : row.run.duration_ms;
+  if (typeof took === "number" && took >= 0) figures.push(durationText(took));
   if (typeof row.run.cost_usd === "number") figures.push(moneyText(row.run.cost_usd));
   return '<li class="act-row" data-key="' + esc("run:" + id) + '" data-session="' + esc(id) + '" data-status="' + esc(facts.status) + '"' +
     (row.pause ? ' data-pause="' + esc(row.pause.kind) + '"' : "") + ">" +
