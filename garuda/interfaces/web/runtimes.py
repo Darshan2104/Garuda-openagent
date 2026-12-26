@@ -153,10 +153,13 @@ def with_login_actions(entries: list[dict], registry: RuntimeRegistry) -> list[d
         manifest = manifests.get(entry["runtime_id"])
         if entry["runtime_id"] in disabled:
             entry["login_command"] = entry["logout_command"] = None  # no buttons
+            entry["device_login_command"] = None
             entry["unavailable_reason"] = unavailable_reason(entry, manifest)
             continue
         entry["login_command"] = command_text(command_for(manifest, "login")) if manifest else None
         entry["logout_command"] = command_text(command_for(manifest, "logout")) if manifest else None
+        entry["device_login_command"] = (command_text(command_for(manifest, "device-login"))
+                                         if manifest else None)
         entry["unavailable_reason"] = unavailable_reason(entry, manifest)
     return entries
 

@@ -312,21 +312,46 @@ that belong to it, and in `data-words` other words search finds it by. A `.subna
 
 #### Putting one page in for a place
 
-Until #1273 and #1274 land, Activity, Start and Connections lead to today's pages with a
-`.subnav` between them. To swap in the one page, for example Activity:
+Start (`views_start.js`) and Connections (`views_connections.js`) are pages of their own. Until
+#1273 lands, Activity leads to today's pages with a `.subnav` between them. To swap in the page:
 
 1. In `router.js`, take `activity` out of the `openPlace()` route and add your own:
    `[/^#\/activity(?:\?.*)?$/, function () { return activityView(); }]`.
-2. In `index.html`, set the place's `href` to `#/activity` and delete its `<nav class="subnav">`.
-   Leave `data-owns` as it is, so old links still mark the place.
+2. In `index.html`, set the place's `href` to `#/activity`. Leave `data-owns` as it is, so old
+   links still mark the place. Keep the `<nav class="subnav">` while its pages exist: the router
+   hides it on the place's own page (which links to them itself) and shows it on the pages inside,
+   and search finds pages only by these links. Delete it once no other page is left.
 3. Keep the routes of the old pages. `#/sessions` and `#/runs` may call the new view;
    `#/sessions/<id>` and `#/runs/<id>` must still open that run.
 4. Update `ROUTES` and `click_checks` in `tests/browser/check_navigation.py`.
 
 Do 1 and 2 together: an `href` of `#/activity` while the route is still `openPlace()` leads
-nowhere. `#nav-chat` must exist for as long as `views_chat.js` marks waiting chats on it. A page
+nowhere. While a page loads, its skeleton holds an element with the class `loading` (it may be
+visually hidden): the browser checks wait for it to go. `#nav-chat` must exist for as long as `views_chat.js` marks waiting chats on it. A page
 opened from a place links to its list with the place's address (`#/activity`), which works before
 and after the swap.
+
+### Logging in and out from any page
+
+`openLogin(runtimeId, {action, onDone, name})` in `static/login_dialog.js` is the one way to
+offer a login. It opens a modal window over the current page, runs the harness's own documented
+command and ends in plain words. Any page that reports a logged-out harness calls it:
+
+```js
+openLogin("codex", { action: "login", onDone: function () { reloadMyRows(); } });
+```
+
+- `action`: `"login"` (default), `"logout"` (asks first) or `"switch"` (out, then in).
+- `onDone(session)` runs when a command ended and the login was checked again. Read your data
+  again there; do not infer the state from the session.
+- It needs no element on the page, and handles read-only mode, a missing program and a harness
+  without a command itself, so the caller shows one **Log in** button and nothing else.
+- `loginBusy()` says whether a command is running. Leaving the page stops it.
+- `commandLine(text)` and `copyButton(text, label)` in the same file draw a command with **Copy**;
+  one listener serves every `[data-copy-value]` button.
+
+A state on Connections is what the last check said. A harness without a check reads "Unknown",
+never logged in or out, and a logout counts only when the check agrees.
 
 ### A page that updates under the user's hand
 
@@ -340,7 +365,7 @@ Home (`views_home.js`) is the example; use the same rules on any page that polls
 - After an action, its card stays in its place for a few seconds and says how it ended; the
   focus is on the card.
 - An action on Home runs the code of the page it comes from: `answerInboxApproval`,
-  `requestFlowResume`, `rtLoginStart`. Do not add a second request for the same thing.
+  `requestFlowResume`, `openLogin`. Do not add a second request for the same thing.
 - Buttons for an approval say **Allow** and **Deny** everywhere.
 - After a good read, a failed one keeps the page and says from when it is.
 

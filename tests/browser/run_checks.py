@@ -326,6 +326,27 @@ def suite(workdir: Path, shots: Path, *, owned_starts: bool) -> list[str]:
             check_env["GARUDA_CHECK_RO_BASE"] = bases["read-only"]
         return run_check("check_runtime_login.py", port, shots, check_env)
 
+    # --- Connections: stand-in vendor CLIs only, one flow at work, write and read-only ------
+    def connections(check="check_connections.py", *flags):
+        root = workdir / check.removesuffix(".py")
+        sessions = root / "sessions"
+        sessions.mkdir(parents=True)
+        env = {"GARUDA_GLOBAL_SETTINGS": str(root / "global" / "settings.yaml"),
+               "GARUDA_SESSIONS_DIR": str(sessions), "GARUDA_LEASES_DIR": str(root / "leases")}
+        seed(str(HERE / "seed_connections.py"), str(root), *flags, env=env)
+        cli_path = os.pathsep.join([str(root / "bin"), "/usr/bin", "/bin"])
+        log = "web-" + check.removesuffix(".py")
+        served = {**env, "HOME": str(root / "home"), "PATH": cli_path}
+        port = dashboard(sessions, f"{log}.log", read_only=False, extra_env=served)
+        ro_port = dashboard(sessions, f"{log}-ro.log", extra_env=served)
+        return run_check(check, port, shots, {
+            **env, "GARUDA_CHECK_RO_BASE": f"http://127.0.0.1:{ro_port}/",
+            "GARUDA_CHECK_CLI_HOME": str(root / "home"), "GARUDA_CHECK_CLI_PATH": cli_path})
+
+    # --- Start: the same stand-ins, and no garuda.yaml yet ----------------------------------
+    def start():
+        return connections("check_start.py", "--fresh")
+
     # --- fixtures from the production session, queue, flow and approval writers --
     def seeded(prefix: str, check: str, *flags: str, read_only: bool = True,
                allow_workspace: bool = False, sessions_env: bool = False):
@@ -553,6 +574,8 @@ def suite(workdir: Path, shots: Path, *, owned_starts: bool) -> list[str]:
         ("check_live.py", live),
         ("check_runtimes.py", runtimes),
         ("check_runtime_login.py", runtime_login),
+        ("check_connections.py", connections),
+        ("check_start.py", start),
         # sessions, queue and flows: the shared read model, rendered
         ("check_sessions.py", lambda: seeded("sess", "check_sessions.py")),
         # background control: a write-mode dashboard over the same kind of fixtures

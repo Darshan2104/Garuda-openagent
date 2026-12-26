@@ -148,7 +148,7 @@ with sync_playwright() as p:
     unchecked = text(page, "#home-unchecked")
     check("a login nobody confirmed is said, never guessed",
           "Codex" in unchecked and "not confirmed" in unchecked
-          and page.locator('#home-unchecked a[href="#/providers"]').count() == 1, unchecked)
+          and page.locator('#home-unchecked a[href="#/connections"]').count() == 1, unchecked)
     check("fallback use is named", page.evaluate(
         "homeHarnesses(HOME).filter(h => h.id === 'codex')[0].roles.join()") == "reviewer (fallback)")
     check("only the harnesses roles use are judged", page.evaluate(
@@ -237,7 +237,7 @@ with sync_playwright() as p:
     page.keyboard.press("1")
     page.wait_for_function("location.hash === '#/'")
     page.keyboard.press("2")
-    page.wait_for_function("location.hash === '#/flows'")
+    page.wait_for_function("location.hash === '#/start'")
     check("number keys follow the places", True)
 
     # --- an empty answer in read-only mode offers no start links ------------------------------
@@ -283,10 +283,10 @@ with sync_playwright() as p:
               and "Nothing needs you" not in text(empty, "#home-root"))
         starts = empty.evaluate("STATE.health.capabilities.starter_start === true")
         check("empty: one clear way to start where this dashboard can, else why not",
-              empty.locator('#home-start a.btn-primary[href="#/start"]').count() == (1 if starts else 0)
+              empty.locator('#home-start a.btn-primary[href="#/start"]').count() == 1
               and (starts or "cannot start a flow on this computer" in text(empty, "#home-start")))
         check("empty: no roles, so the way to connect a model",
-              empty.locator('#home-start .blank-actions a[href="#/setup"]').count() == 1)
+              empty.locator('#home-start .blank-actions a[href="#/connections"]').count() == 1)
         empty.emulate_media(color_scheme="dark")
         empty.screenshot(path=str(SHOTS / "overview-empty-1440-dark.png"), full_page=True)
 

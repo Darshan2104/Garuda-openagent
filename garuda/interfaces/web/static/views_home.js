@@ -13,7 +13,7 @@
  * Nothing is computed here that the read model does not say: unknown stays "unknown", and a
  * review is never shown as verification. Every action runs the code of the page it comes from,
  * with its checks: answerInboxApproval (Approvals), requestFlowResume (a session's Resume) and
- * rtLoginStart (Runtimes).
+ * openLogin (Connections).
  *
  * A refresh changes nodes in place (homeMorph) and never moves what the user is on: while
  * something is hovered or has the keyboard's focus, a row that is over stays where it is and
@@ -55,7 +55,7 @@ function overviewView() {
     '<div id="home-sub"></div></header><div id="home-facts"></div></div>' +
     '<section class="home-needs" id="home-attention" aria-labelledby="home-attention-h">' +
     '<h2 class="visually-hidden" id="home-attention-h">Needs you</h2><ul class="needs" id="home-attention-list"></ul>' +
-    '<div id="rt-login-panel"></div><div class="home-status" id="home-attention-status"></div></section>' +
+    '<div class="home-status" id="home-attention-status"></div></section>' +
     '<div id="home-unreadable"></div><div id="home-start"></div>' +
     '<section class="home-block" id="home-running" aria-labelledby="home-running-h" hidden>' +
     '<div class="section-head"><h2 id="home-running-h">Working now</h2></div>' +
@@ -78,8 +78,6 @@ function overviewView() {
   };
   if (window.addEventListener) window.addEventListener("resize", state.onResize);
   homeRenderAll(state);
-  RT_LOGIN.painted = "";
-  rtLoginPaint();
   function every(ms, fn) { state.pollers.push(new Poller(fn, ms).start()); }
   every(HOME_FAST_MS, function () { return homeLoad(state, "/api/overview", "overview"); });
   every(HOME_TODAY_MS, function () { return homeLoadToday(state); });
@@ -148,7 +146,7 @@ function homeNode(html) {
 /* What makes a control the one it is: two controls that differ here are never turned into each
  * other, the new one replaces the old. */
 function homeIdentity(node) {
-  return ["data-key", "id", "href", "data-act", "data-resume-flow", "data-rt-login", "data-copy", "data-home-retry"]
+  return ["data-key", "id", "href", "data-act", "data-resume-flow", "data-home-login", "data-copy", "data-home-retry"]
     .map(function (name) { return node.getAttribute(name) || ""; }).join("|");
 }
 
@@ -426,7 +424,8 @@ function homeHarnesses(state) {
     var reading = homeLoginReading(card);
     return { id: id, roles: used[id], card: card, reading: reading,
              unavailable: card ? card.available === false : true,
-             loggedOut: reading.state === "logged_out" };
+             // A tool that also works without an account needs nobody (OpenCode).
+             loggedOut: reading.state === "logged_out" && !(card && card.login && card.login.blocks_runs === false) };
   });
 }
 
@@ -612,17 +611,16 @@ function homeHarnessItem(h) {
     var reason = h.card ? h.card.unavailable_reason : null;
     return homeNeed("harness:" + h.id, "harness", '<a class="home-name" href="#/providers">' + esc(name) + "</a> " +
       (h.card ? "is not available" : "is not in the runtime catalog"), esc(homeCap(roles)) + (reason ? " " + esc(homeCap(reason)) + "." : ""),
-      '<a class="btn" href="#/runtimes">' + (h.card ? "Set it up" : "See runtimes") + "</a>");
+      h.card ? '<a class="btn" href="#/connections">Set it up</a>' : '<a class="btn" href="#/runtimes">See runtimes</a>');
   }
   var from = esc(homeCap(roles)) + ' <span data-login="logged_out">' + esc(homeCap(h.reading.checkedAt ? "checked " + homeEpochWhen(h.reading.checkedAt) : "check time unknown")) + ".</span>";
-  var busy = rtLoginBusy(), mine = busy && RT_LOGIN.session.runtime_id === h.id, action = "";
+  var action = "";
   if (command && canWrite()) {
-    action = '<button type="button" class="btn" data-rt-login="' + esc(h.id) + '" data-action="login"' + (busy ? " disabled" : "") + ">" +
-      (mine ? "Logging in…" : "Log in") + '<span class="visually-hidden"> to ' + esc(name) + "</span></button>";
+    action = '<button type="button" class="btn" data-home-login="' + esc(h.id) + '">Log in<span class="visually-hidden"> to ' + esc(name) + "</span></button>";
   } else if (command) {
     from += " Log in from a terminal: " + homeCommand(command);
   } else {
-    action = '<a class="btn" href="#/runtimes">How to log in</a>';
+    action = '<a class="btn" href="#/connections">How to log in</a>';
   }
   return homeNeed("harness:" + h.id, "harness", '<a class="home-name" href="#/providers">' + esc(name) + "</a> is logged out", from, action);
 }
@@ -904,10 +902,10 @@ function homeStartHtml(state) {
   var ready = !!(loggedIn || key) && (roles.length > 0 || key);
   return '<div class="blank">' + '<div class="home-shape" data-keep></div>' +
     "<p>" + (flows ? "Pick a flow, say what you want done, and watch the agents work here."
-      : canWrite() ? "This dashboard cannot start a flow on this computer. Start one in a terminal and watch it work here."
+      : canWrite() ? "This dashboard cannot start a flow on this computer. Start gives you the command for a terminal, and you watch it work here."
       : "This dashboard is read-only. Start a run in a terminal and watch it work here.") + "</p>" +
-    '<div class="blank-actions">' + (flows ? '<a class="btn btn-primary btn-large" href="#/start">Start your first flow</a>' : "") +
-    (ready ? "" : '<a class="btn btn-large' + (flows ? " btn-quiet" : "") + '" href="#/setup">Connect a model first</a>') + "</div></div>" +
+    '<div class="blank-actions">' + (canWrite() ? '<a class="btn btn-primary btn-large" href="#/start">Start your first flow</a>' : "") +
+    (ready ? "" : '<a class="btn btn-large btn-quiet" href="#/connections">Connect a model first</a>') + "</div></div>" +
     '<details class="home-steps"' + (ready && flows ? "" : " open") + "><summary>From a terminal, in three steps</summary><ol>" +
     step("login", "Log in to a harness", !!(loggedIn || key), login) +
     step("init", "Set up your roles", roles.length > 0, init) +
@@ -959,11 +957,11 @@ function homeSubHtml(state, harnesses, checked) {
       ' <button type="button" class="btn btn-small" data-home-retry="all">Try again</button></p>';
   }
   if (checked === "all" && !state.setup.roles.length && homeNativeModel() === "missing" && state.overview.sessions_total) {
-    return '<p class="lead-sub">There is no role and no model key, so nothing can run from here. <a href="#/setup">Open Setup</a></p>';
+    return '<p class="lead-sub">There is no role and no model key, so nothing can run from here. <a href="#/start">Set it up</a></p>';
   }
   var unread = (harnesses || []).filter(function (h) { return !h.unavailable && h.reading.state !== "authenticated" && h.reading.state !== "logged_out"; });
   return unread.length ? '<p class="lead-sub" id="home-unchecked">The login of ' + esc(homeList(unread.map(function (h) { return homeHarnessName(h.id); }))) +
-    (unread.length === 1 ? " was" : " were") + ' not confirmed. <a href="#/providers">Check</a></p>' : "";
+    (unread.length === 1 ? " was" : " were") + ' not confirmed. <a href="#/connections">Check</a></p>' : "";
 }
 
 function homeSkeletonHtml() {
@@ -1007,7 +1005,7 @@ function homePaint(state, root) {
     status += '<p class="home-note">' + esc(homePlural(o.approvals.expired, "request")) + " ran out of time and will be denied.</p>";
   }
   homeSet(el("home-attention-status"), status);
-  el("home-attention").hidden = !list.children.length && !status && !RT_LOGIN.session;
+  el("home-attention").hidden = !list.children.length && !status;
 
   // The sentence, or the shape of it, or that there is none.
   var lead = el("home-lead");
@@ -1059,15 +1057,8 @@ function homeClicked(state, event) {
   if (chat) { event.preventDefault(); goToChat(chat.getAttribute("data-open-chat")); return; }
   var act = event.target.closest(".home-approval button[data-act]");
   if (act) { homeAnswer(state, act); return; }
-  var login = event.target.closest("#home-attention-list button[data-rt-login]");
-  if (login) {
-    Promise.resolve(rtLoginStart(login)).then(function () {
-      if (HOME !== state) return;
-      homeRenderAll(state);
-      rtReveal("rt-login-panel");
-    });
-    return;
-  }
+  var login = event.target.closest("#home-attention-list button[data-home-login]");
+  if (login) { openLogin(login.getAttribute("data-home-login"), { onDone: homeLoginFinished }); return; }
   var retry = event.target.closest("button[data-home-retry]");
   if (!retry) return;
   // The message is drawn again even if the next try fails the same way.
@@ -1076,7 +1067,7 @@ function homeClicked(state, event) {
   homeRetry(state);
 }
 
-/* The login ended (views_runtimes.js): read the harness state again; the row goes if it worked. */
+/* The login window's command ended (login_dialog.js): read the harness state again; the row goes if it worked. */
 function homeLoginFinished() { if (HOME) homeLoadSlow(HOME); }
 
 /* A resume was admitted (views_flows.js): the flow moves to Working now on the next read. */

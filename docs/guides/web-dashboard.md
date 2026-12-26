@@ -125,10 +125,10 @@ More: [Setup](#setup) shows where each configuration value came from,
     calls, diffs, tokens, cost and the models used. Every run row links to
     its session, and every session row to its trace.
 
-4.  **Check your setup**
+4.  **Check your logins**
 
-    **Providers** shows whether each harness and API provider is installed and
-    logged in. **Setup** shows your roles, flows and agents.
+    **Connections** shows which subscriptions are logged in, and logs you in
+    or out of each one (in write mode).
 
 5.  **Restart in write mode to act**
 
@@ -140,8 +140,8 @@ More: [Setup](#setup) shows where each configuration value came from,
     ```
 
     Now **Approvals** has Allow and Deny, **Chat** is available, and
-    **Flows** → pick a flow → **Preview** → **Start flow** starts a flow on
-    Linux (elsewhere, **Copy** the `garuda flow run` command).
+    **Start** takes a task and starts a flow on Linux (elsewhere it copies the
+    `garuda flow run` command). See [Start](#start).
 
 </div>
 
@@ -218,7 +218,9 @@ the page you were on.
 
 | To | Go to | Needs |
 |---|---|---|
-| Start a configured flow | **Flows**, pick the flow, fill **Task**, **Preview**, then **Start flow** | Write mode on Linux; elsewhere **Copy** the `garuda flow run` command |
+| Start something, step by step | **Start**: describe the task, pick who does it, fix what is missing, press **Start** | Write mode on Linux; elsewhere **Copy command** |
+| Log in to or out of a subscription | **Connections** | Write mode |
+| Start a flow with checks and sources | **Flows**, pick the flow, fill **Task**, **Preview**, then **Start flow** | Write mode on Linux; elsewhere **Copy** the `garuda flow run` command |
 | Run a task as a role, or ask a role a question | **Starters** → **Run a task as a chosen role** (**Start run**) or **Ask a configured role a question** (**Ask role**) | Write mode on Linux; elsewhere copy the command |
 | Answer an approval | **Approvals** (the count in the top bar), or the operation panel on the session page | Write mode |
 | Resume a stopped dashboard flow | The flow's session page → **Resume** | Write mode, the dashboard that started it ([Resume a dashboard flow](#resume-a-dashboard-flow)) |
@@ -229,30 +231,33 @@ the page you were on.
 
 A flow started here runs its steps on the harnesses its roles name (Claude
 Code, Codex, OpenCode and so on), so install and log in to them first
-([Vendor setup](external-harnesses.md#vendor-setup)); **Providers** shows
+([Vendor setup](external-harnesses.md#vendor-setup)); **Connections** shows
 whether each is logged in.
 
 ## Pages
 
-The top bar has five places. A place with more than one page shows them in a
-small switch at the top of the page. On a phone the places are a bar at the
+The top bar has five places. Start and Connections each have one page that
+covers the usual case and links to detailed pages; on those, and in Activity, a
+small switch at the top moves between the pages of the place. On a phone the places are a bar at the
 bottom of the screen.
 
 | Place | Page | Route | What it's for |
 |---|---|---|---|
 | Home | Home | `#/` (also `#/overview`) | The landing page: what needs you with its button, what is running, today's figures and what finished last |
+| Start | Start | `#/start`, `#/start?flow=<name>&workspace=N` | Describe a task, pick who does it, see what is missing, start it or copy the command ([Start](#start)) |
 | Start | Flows | `#/flows`, `#/flows/<name>?workspace=N` | Every flow you can run (yours, the project's, the packaged examples): its pipeline, readiness, a preview, and an owned Linux start in write mode |
 | Start | Starters | `#/starters`, `#/starters/<id>` | Five packaged journeys, configured readiness, preview/copy, and owned Linux flow starts in write mode |
 | Start | Chat | `#/chat` | A conversation with the native agent or a logged-in external harness (not in `--read-only`) |
 | Activity | Sessions | `#/sessions` | State, queue, approvals and control for each session (flow, Stop) |
 | Activity | Runs | `#/runs` | Traces and metrics of what each agent did: turns, tool calls, diffs, tokens, cost, models used, consults |
 | Usage | Usage | `#/usage` | What you used, what it cost and how close a limit is; every table and the CSV or JSON export under Details |
+| Connections | Connections | `#/connections` | Every subscription: logged in or not, log in, log out, limits, install steps ([Connections](#connections)) |
 | Connections | Setup | `#/setup` | Roles, flows, agents, where each value came from, diagnostics |
 | Connections | Providers | `#/providers` | Each harness and API provider: install, login, limits |
 | Connections | Runtimes | `#/runtimes` | Runtime health, handoffs and recovery |
 | (top bar) | Approvals | `#/inbox` | Every waiting approval; Allow or Deny |
 
-`#/start`, `#/activity` and `#/connections` open the first page of that place.
+`#/activity` opens the first page of that place.
 
 ## Finding your way
 
@@ -341,8 +346,8 @@ raw payloads may).
 
 `#/` answers "what is happening, and does anything need me?" It opens with one
 sentence, for example **1 flow is working. 3 things need you.** On a fresh
-install it says **Nothing has run yet.** instead, with one button to start your
-first flow (where this dashboard can start one) and the three steps from a
+install it says **Nothing has run yet.** instead, with a button to [Start](#start)
+(in write mode) and the three steps from a
 terminal: log in, `garuda init`, a first run. They go away with your first
 session.
 
@@ -355,7 +360,7 @@ Each item says what happened and has its action on it:
 | A run waits for an approval | Read the exact action, then **Allow** or **Deny**. It is the same answer the [Approvals](#approvals) page sends, bound to the request you read. Two are shown in full; more lead to Approvals |
 | A flow is **paused** on a limit of its own (deadline, silence, turns, no progress) or on a usage limit you must resume after | **Resume**, when Garuda's own check says it can continue. A flow started in a terminal shows its `garuda flow resume <id>` command to copy |
 | A flow **stopped (dashboard died)** | **Resume** once its processes were proved gone, else **What to do** |
-| A harness your roles use is logged out | **Log in**: the login runs on this page, as on **Runtimes**. A harness that is not available leads to its setup |
+| A harness your roles use is logged out | **Log in**: the sign-in opens over this page, as on [Connections](#connections). A harness that is not available leads to its setup |
 | Your configuration has an error | **Open Setup** |
 | A step is quiet near its silence limit, or past it | **Open** |
 | A session crashed, or waits with no approval | **Open** |
@@ -403,6 +408,36 @@ figures every 30 and harnesses every minute. While your pointer or the keyboard 
 changes place: a new item goes last, and one that is over stays and says so. An
 answered approval stays a moment, so no other button slides under your pointer. If
 the server stops answering, the page keeps what it had and says from when it is.
+
+## Start
+
+The shortest way from a task to agents at work. Open `#/start`.
+
+1. **Say what should get done** in the big field. What you type is kept in this
+   tab until it starts.
+2. **Pick who does it.** Each card is one of your flows, a packaged example,
+   **One agent** (a role does the task, nobody reviews it), **Ask a question** (a
+   role reads and answers) or **Just chat**. Its drawing is the shape of the flow:
+   a dot is a step, dots side by side work at the same time. What needs setup
+   first is under **more, after some setup**.
+3. **Read the panel.** It names the workspace, each role with its tool and model,
+   and whether that tool is ready. **Log in** opens the vendor's sign-in right
+   there ([how it works](#log-in-to-a-runtime)); **Install** leads to Connections.
+   Anything else that is missing is under **Before it can start** with the command
+   or the setting that fixes it. A login that was never checked does not stop you;
+   it is tried when the work starts, and **Check now** asks the tools.
+4. **Press the button.** On Linux in write mode it says **Start**: the page asks the
+   server for a fresh preview, starts exactly that one, and opens its session.
+   Everywhere else it says **Copy command**, and the command is shown: paste it in
+   a terminal.
+
+On a fresh install, with no roles yet, the page shows the setup instead: connect a
+tool, run `garuda init --flows pair` in a terminal, come back. A `garuda.yaml` that
+cannot be read is reported as that, with its message, and nothing is offered.
+
+**Steps, checks and more options** opens the flow's own page with your task filled
+in, for sources, checks and the full preview. The page writes no settings: which
+model a role uses is changed in `garuda.yaml`.
 
 ## Flows
 
@@ -1811,6 +1846,25 @@ command. A limit reading shows its age the same way (**observed 3d ago**).
 - **Refresh** (not in `--read-only`) re-runs the documented status reads and
   never sends a prompt.
 
+## Connections
+
+One page for every subscription Garuda can work with: Claude Code, Codex, Cursor, OpenCode,
+Goose, Pi and oh-my-pi. Open `#/connections`.
+
+- The first line says how many are logged in and which one needs you.
+- Each card says **Logged in**, **Logged out** or **Unknown**, when that was last checked, which
+  roles use it, whether work is running on it, and how much of its limit is left when the vendor
+  tells.
+- **Log in** opens a window that walks you through the vendor's own sign-in. **Log out** and
+  **Switch account** are next to it on every card that is logged in.
+  [What the window does](#log-in-to-a-runtime).
+- **Check now** asks each tool again. Opening the page never does.
+- Tools that are missing are listed under **Not on this computer** with the vendor's install
+  command and a **Copy** button.
+- **API keys** says whether the key of each model you set up for Garuda's own agent is set, and
+  the line that sets it. Keys are never typed into the page.
+- **Which model each role uses** lists your roles. Change them in `garuda.yaml`.
+
 ## Setup
 
 `#/setup` is a read-only view of what is configured and what is wrong:
@@ -1873,40 +1927,44 @@ Prepare and recovery controls are disabled in `--read-only`. See
 handoff failure semantics.
 
 ### Log in to a runtime
-
-**Log in** runs the harness's own documented login command, the one its
+The **Log in** and **Log out** buttons on a runtime's row open the same window as the
+[Connections](#connections) page. It runs the harness's own documented command, the one its
 manifest names, on the machine the dashboard runs on:
 
 | Runtime | Log in | Log out |
 |---|---|---|
 | `claude` | `claude auth login` | `claude auth logout` |
-| `codex` | `codex login` | `codex logout` |
-| `omp` | `omp login` | none documented |
+| `codex` | `codex login`, or `codex login --device-auth` with a code | `codex logout` |
 | `cursor` | `agent login` | `agent logout` |
+| `opencode` | `opencode auth login` | `opencode auth logout` |
+| `omp` | `omp login` | `omp auth-broker logout` |
 
-The logout commands and Cursor's commands are the ones each vendor CLI's own
-`--help` documents; Cursor has no login check, so its login is judged by the
-command's exit code.
+These are the commands each vendor's own `--help` documents. Goose and Pi have none that a page
+can run: Goose signs in through its setup screen (`goose configure`) and Pi inside its own app
+(`/login`, `/logout`). Their cards show those steps with a **Copy** button. The same goes for a
+runtime of your own whose manifest names no `login.argv` or `login.logout_argv`.
 
-A harness whose manifest names no login command (Goose, OpenCode, Pi, and
-any custom runtime without `login.argv`) shows its login
-guidance on the row instead of a button; run that yourself. **Log out**
-appears only where the vendor documents a logout command, and asks before it
-runs.
+What to expect from the window:
 
-A panel opens below the runtimes table with the command's output as it runs. A sign-in
-URL is a link, a device or one-time code is shown large with a **Copy**
-button, and the input line is enabled only while the command is asking for
-something, such as pasting back the code your browser shows. Press **Send** or
-Enter to answer it. When the command exits, the dashboard runs the runtime's
-login check again and updates the row: `login: authenticated` on success, or
-the command's error. A harness with no login check (omp, Cursor) is reported
-by its exit code alone.
+- A button opens the vendor's sign-in page, and **Copy link** copies its address. A device code is
+  shown large with **Copy code**.
+- When the command shows a menu, its options are buttons. When it waits for a code from the
+  sign-in page, a field appears for it.
+- Garuda never takes an API key or a password. When the command asks for one, the window says to
+  answer it in a terminal.
+- **Log out** asks first. It says which roles use the tool, that your terminal is signed out too
+  (both share one login), and which flows are using it right now. **Switch account** logs out and
+  then starts the login.
+- When the command ends, Garuda runs the login check again and shows what the check says. A logout
+  that changed nothing reads "Still logged in". Goose, Pi and omp have no check, so they read
+  "Unknown".
+- Claude Code and Codex are also checked before a run. The check of Cursor and OpenCode runs only
+  when you press **Check now** and after a login or logout; it never stops a run.
 
-The login stops when you press **Cancel**, leave the Runtimes page or close the
-tab, after 10 minutes, or when the dashboard stops; its whole process group is
-killed. Only one login per runtime runs at a time. Logging in is a write
-action: a `--read-only` dashboard disables the buttons and refuses the routes.
+The command stops when you press **Cancel**, leave the page or close the tab, after 10 minutes, or
+when the dashboard stops; its whole process group is killed. One login per runtime runs at a time.
+Logging in and out are write actions: a `--read-only` dashboard refuses them and says how to
+start it without that flag.
 
 ## Grounding files and URLs
 
@@ -2023,13 +2081,14 @@ The main routes:
 | `GET /api/usage?range=24h\|7d\|30d` | Usage statistics. `measures` and every table row carry `cache_read_tokens` (`null` when no call reported it), `cache_read_unknown` (calls that did not) and `cache_hit_rate`. `reported_cost` holds the external harnesses' own cost figures: `state` (`none`, `unknown`, `partial`, `known`), `known_usd`, `sessions` and `sessions_unknown`, in total and per `harness_model`, `daily`, `by_project` and `by_session`. For the page's first screen: `overview` (`lead`, and `tokens`, `metered` and `reported` with their state, in total, per model and per day or hour; `speed`), `active_sessions`, `limits` (the last recorded readings) and `ledger_empty` |
 | `GET /api/usage/history` | All-time figures over what the ledger still keeps: `since`, `tokens`, `busiest_day`, `top_model`, `days_with_work` |
 | `GET /api/usage/export?range=…&format=csv\|json` | Usage export |
+| `GET /api/connections` | One card per harness: `state` (`ready`, `signed_out`, `unknown`, `not_installed`, `off`), `commands`, `manual` and `install` steps, limits, roles and the unfinished work that uses it; plus `keys` (names and whether they are set, never a value) and `roles`. Runs no login check |
 | `GET /api/providers`, `POST /api/providers/refresh` | Provider cards and `native_models` (credential state per configured model); refresh (write) |
 | `GET /api/setup` | The Setup view |
 | `GET /api/memory/proposals` | Pending memory note proposals (read-only) |
 | `GET /api/runtimes`, `GET /api/runtimes/<id>` | Runtime list and detail; each record also carries `login_command` and `logout_command` (the manifest's documented commands, or `null`) and `unavailable_reason` (`null` when available) |
-| `POST /api/runtimes/<id>/login` | Run the runtime's documented login command (`{"action": "login"}`, the default) or logout command (`{"action": "logout"}`) under a dashboard terminal (write); `201` with the login's state, `400 no_login_command` when the manifest documents none, `409 login_in_progress` while one runs for that runtime |
-| `GET /api/runtimes/<id>/login?login_id=…` | The login's `state` (`running`, `checking`, `succeeded`, `failed`, `cancelled`, `timed_out`), redacted `output`, `links`, `codes`, `awaiting_input`, `exit_code`, `error` and the re-run `login_check` (write); polling it is the login's heartbeat |
-| `POST /api/runtimes/<id>/login/input`, `POST /api/runtimes/<id>/login/cancel` | Send one line (`login_id`, `text`) to the command's terminal, or kill its process group (`login_id`) (write) |
+| `POST /api/runtimes/<id>/login` | Run the runtime's documented command under a dashboard terminal (write). `action` is `login` (default), `logout` or `device-login`. `201` with its state, `400 no_login_command` when the manifest documents none, `409 login_in_progress` while one runs for that runtime, `409 runtime_in_use` for a logout while unfinished work uses it, unless the body has `"while_running": true` |
+| `GET /api/runtimes/<id>/login?login_id=…` | The login's `state` (`running`, `checking`, `succeeded`, `failed`, `cancelled`, `timed_out`), redacted `output`, `links`, `sign_in_link`, `codes`, `prompt` (the question on its screen and its options), `awaiting_input`, `exit_code`, `error` and the re-run `login_check` (write); polling it is the login's heartbeat |
+| `POST /api/runtimes/<id>/login/input`, `POST /api/runtimes/<id>/login/cancel` | Answer the command with `login_id` and exactly one of `text` (a line), `choose` (an option on its menu) or `search` (that menu's filter), or kill its process group (`login_id`) (write). A question for a key or password is refused with `409 secret_input` |
 | `GET`, `POST /api/runs/<id>/handoff` | Preview and prepare a handoff |
 | `GET /api/runs/<id>/diff` | Session workspace delta |
 | `GET`, `POST /api/runs/<id>/recover` | Classify and run recovery |

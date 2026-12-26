@@ -16,6 +16,7 @@
   "login": {
     "flow": "user-cli",
     "instructions": "Run `omp login` for your model provider, then select this runtime.",
-    "argv": ["omp", "login"]
+    "argv": ["omp", "login"],
+    "logout_argv": ["omp", "auth-broker", "logout"]
   }
 }

@@ -254,12 +254,20 @@ def login_and_resume(browser):
     posts = []
     login = {"login_id": "l-1", "runtime_id": "codex", "action": "login", "command": "codex login", "version": 1,
              "state": "running", "done": False, "awaiting_input": False, "output": "Open the page", "codes": ["AB-12"],
-             "links": ["https://example.com/sign-in"], "error": None, "login_check": None}
+             "links": ["https://example.com/sign-in"], "error": None, "login_check": None, "finished_at": None}
 
     def answer_login(route):
         if route.request.method == "POST":
             posts.append((route.request.url, route.request.post_data_json))
         route.fulfill(json=login)
+
+    def connections(route):  # as if the vendor's program were on this machine
+        response = route.fetch()
+        body = response.json()
+        for card in body["connections"]:
+            if card["id"] == "codex":
+                card["can_log_in"] = True
+        route.fulfill(response=response, json=body)
 
     def answer_resume(route):
         posts.append((route.request.url, route.request.post_data_json))
@@ -279,6 +287,7 @@ def login_and_resume(browser):
 
     def before(page):
         page.route(re.compile(r".*/api/runtimes/codex/login.*"), answer_login)
+        page.route("**/api/connections", connections)
         page.route("**/api/scenarios/resume", answer_resume)
         page.route(re.compile(r".*/api/health$"), starter)
         patched(page, owned)
@@ -287,14 +296,14 @@ def login_and_resume(browser):
     row = page.locator('[data-key="harness:codex"]')
     check("a logged-out harness names the roles that use it",
           "Codex is logged out" in row.inner_text() and "Reviewer and tester use it." in row.inner_text(), row.inner_text())
-    row.locator("button[data-rt-login]").click()
-    expect(page.locator("#home-root #rt-login-panel")).to_contain_text("AB-12", timeout=10_000)
-    check("Log in runs the Runtimes page's login", posts[0][0].endswith("/api/runtimes/codex/login")
+    row.locator("button[data-home-login]").click()
+    expect(page.locator("#login-dialog")).to_contain_text("AB-12", timeout=10_000)
+    check("Log in opens the shared login over Home", posts[0][0].endswith("/api/runtimes/codex/login")
           and posts[0][1] == {"action": "login"}, str(posts[:1]))
-    expect(row.locator("button[data-rt-login]")).to_be_disabled()
-    login.update(done=True, state="succeeded", version=2)
-    expect(page.locator("#rt-login-result")).to_contain_text("finished", timeout=10_000)
-    expect(row.locator("button[data-rt-login]")).to_be_enabled(timeout=20_000)
+    login.update(done=True, state="succeeded", version=2, finished_at=1.0, login_check={"state": "authenticated"})
+    expect(page.locator("#login-dialog")).to_have_attribute("data-phase", "done", timeout=10_000)
+    page.click('[data-login-act="done"]')
+    expect(row.locator("button[data-home-login]")).to_be_focused()
 
     resume = page.locator(f'button[data-resume-flow="{DEADLINE}"]')
     resume.click()

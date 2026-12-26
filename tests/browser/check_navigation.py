@@ -3,8 +3,8 @@
 Against the write-mode dashboard of ``run_checks.py``'s ``shell`` section (seed_shell_runs.py:
 1,159 sessions, one waiting approval, a session whose name is markup). Asserts:
 
-* every route opens the page it always did, with its place and its page marked; the short
-  links ``#/start``, ``#/activity`` and ``#/connections`` lead to a page, and Back leaves them;
+* every route opens the page it always did, with its place and its page marked; Start and
+  Connections are pages of their own, ``#/activity`` leads to one, and Back leaves all three;
 * every page is reached by clicking from Home, on a laptop and on a phone;
 * search works by keyboard alone: Cmd+K and Ctrl+K open it, also from a field; typing finds a
   page, a flow and a run far outside the recent ones; arrows move, Enter opens, Escape closes
@@ -36,6 +36,8 @@ DONE = MANIFEST["ids"]["done"]
 #: route -> (place, page inside it or None, text only that page shows)
 ROUTES = {
     "#/": ("home", None, None), "#/overview": ("home", None, None),
+    "#/start": ("start", None, "What should get done?"), "#/start?workspace=0": ("start", None, "What should get done?"),
+    "#/connections": ("connections", None, "logged in"),
     "#/flows": ("start", "flows", "Flows"), "#/flows?workspace=0": ("start", "flows", "Flows"),
     "#/flows/plan-only?workspace=0": ("start", "flows", "plan-only"),
     "#/starters": ("start", "starters", "Starters"), "#/chat": ("start", "chat", "Chat"),
@@ -104,16 +106,22 @@ def places_checks(page):
 
 
 def click_checks(page, width):
-    """Every page, from Home, with clicks only."""
+    """Every page, from Home, with clicks only: by the sub-navigation, or by the links of a
+    place that has a page of its own (which shows no sub-navigation until one is followed)."""
     for place, pages in (("home", []), ("start", ["flows", "starters", "chat"]), ("activity", ["sessions", "runs"]),
                          ("usage", []), ("connections", ["setup", "providers", "runtimes"])):
         page.click('.place[data-place="home"]')
         page.click(f'.place[data-place="{place}"]')
         check(f"{width}: {place} is one click away", settle(page, f"p => ({MARKED})().includes(p)", place) and settle(page, LOADED))
         shown = page.eval_on_selector_all(".nav-link", "els => els.filter(e => e.getClientRects().length).map(e => e.dataset.nav)")
-        check(f"{width}: {place} shows its pages", shown == pages, str(shown))
+        own_page = place in ("start", "connections")
+        check(f"{width}: {place} shows its pages", shown == ([] if own_page else pages), str(shown))
         for name in pages:
-            page.click(f'.nav-link[data-nav="{name}"]')
+            if own_page:
+                page.click(f'.place[data-place="{place}"]')
+                page.click(f'#view a[href^="#/{name}"]')
+            else:
+                page.click(f'.nav-link[data-nav="{name}"]')
             check(f"{width}: {place} leads to {name}", settle(page, f"() => location.hash.startsWith('#/{name}')")
                   and settle(page, f"p => ({MARKED})().includes(p)", name) and settle(page, LOADED))
 
