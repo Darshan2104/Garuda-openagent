@@ -313,13 +313,13 @@ function usageLimitRowHtml(row) {
     : '<div class="usage-window"><span data-limit="unknown">Unknown <small>' + esc(row.reason || "no reading") + "</small></span></div>";
   return '<li class="usage-limit" data-harness="' + esc(row.harness) + '"><div><b>' + esc(row.name) + "</b>" +
     (row.observed_at ? "<small>read " + esc(ageText(row.age_seconds)) + "</small>" : "") + "</div><div>" + body +
-    (row.logged_out ? '<a href="#/providers">Logged out: see how to log in</a>' : "") + "</div></li>";
+    (row.logged_out ? '<a href="#/connections">Logged out: log in on Connections</a>' : "") + "</div></li>";
 }
 
 function usageLimitsHtml(s) {
   var rows = s.limits || [];
   return '<section class="panel" id="usage-limits"><div class="section-head"><h2>Limits</h2><span class="meta">last recorded readings</span>' +
-    '<a href="#/providers">Refresh on Providers</a></div>' +
+    '<a href="#/connections">Check again on Connections</a></div>' +
     (rows.length ? "<ul>" + rows.map(usageLimitRowHtml).join("") + "</ul>" : '<p class="meta">No harness has run or reported a limit in the last 30 days.</p>') + "</section>";
 }
 
@@ -532,7 +532,7 @@ function usageBlankHtml() {
     { name: "Review", state: "queued" }], Math.min(640, view().clientWidth - 32), { label: "A flow waiting to start" }) : "";
   return '<div class="usage-head"><h1>Usage</h1></div><section class="blank" id="usage-blank">' + shape + "<h2>No usage recorded yet</h2>" +
     "<p>Tokens, cost and limits appear here after the first run. The record is kept for 13 months.</p>" +
-    '<div class="blank-actions"><a class="btn btn-primary btn-large" href="#/starters">Start something</a></div></section>';
+    '<div class="blank-actions"><a class="btn btn-primary btn-large" href="#/start">Start something</a></div></section>';
 }
 
 /* Details stays open while the period changes. */
