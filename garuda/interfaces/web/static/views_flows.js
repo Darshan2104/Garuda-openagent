@@ -1175,10 +1175,16 @@ function resumeLinkHtml(row) {
     '?focus=resume">Resume</a>';
 }
 
+/* Where a resume says how it went: beside its button on Home, else the session page's block. */
+function resumeResultHost(button) {
+  var need = button.closest ? button.closest(".need") : null;
+  return (need && need.querySelector(".resume-result")) || el("session-resume-result");
+}
+
 function requestFlowResume(button) {
   var sessionId = button.getAttribute("data-resume-flow");
   var page = STATE.sessionPage;
-  var target = el("session-resume-result");
+  var target = resumeResultHost(button);
   var id = resumeOperationId(sessionId);
   return guardAction(button, function () {
     if (target) target.innerHTML = '<p class="loading">Durably admitting the resume…</p>';
@@ -1187,6 +1193,7 @@ function requestFlowResume(button) {
         watchOperation(row.operation_id);
         if (OPERATION_SETTLED.indexOf(row.status) !== -1) storeResumeId(sessionId, null);
         if (target) target.innerHTML = "";
+        if (typeof homeResumed === "function") homeResumed();
         if (page && STATE.sessionPage === page) {
           setRouteParams({ operation: row.operation_id });
           stopSessionOperation(page);
@@ -1198,7 +1205,7 @@ function requestFlowResume(button) {
         var known = RESUME_REFUSALS[err.code];
         var transient = !err.status || err.status >= 500 || (known && known.transient);
         if (!transient) storeResumeId(sessionId, null);  // a refusal: a later attempt is a new request
-        var host = el("session-resume-result");
+        var host = resumeResultHost(button);
         if (host) host.innerHTML = resumeRefusalHtml(err.code || "network", err.message, sessionId) +
           (transient ? '<p class="stat-sub">Retrying reuses the same operation, so nothing runs twice.</p>' : "");
       });

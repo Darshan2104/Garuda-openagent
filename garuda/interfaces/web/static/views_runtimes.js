@@ -483,6 +483,8 @@ function rtLoginUpdate(s) {
 /* The command exited and the server re-ran the login check: re-read the rows. */
 function rtLoginFinished() {
   if (RT_LOGIN.poller) { RT_LOGIN.poller.stop(); RT_LOGIN.poller = null; }
+  // Started from Home: its own rows are read again, the Runtimes page is not on screen.
+  if (!/^#\/runtimes(?:$|\?)/.test(location.hash || "")) { homeLoginFinished(); return; }
   api("/api/runtimes").then(function (rows) {
     STATE.runtimes = rows;
     var detail = STATE.rtDetail || null;
@@ -509,7 +511,7 @@ function rtLoginStart(button) {
   var row = (STATE.runtimes || []).filter(function (rt) { return rt.runtime_id === runtimeId; })[0] || {};
   var confirmText = action === "logout"
     ? "Log out of " + runtimeId + "? This runs `" + row.logout_command + "`, which signs this machine out." : null;
-  guardAction(button, function () {
+  return guardAction(button, function () {
     return api(rtLoginPath(runtimeId), { method: "POST", body: { action: action } }).then(function (s) {
       RT_LOGIN.session = s;
       RT_LOGIN.painted = "";
