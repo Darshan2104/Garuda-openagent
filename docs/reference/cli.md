@@ -903,6 +903,7 @@ garuda triggers enable --backend cron
 | Flag | Use |
 |---|---|
 | `--backend NAME` | `cron` or `launchd` (default: `launchd` on macOS, else `cron`) |
+| `--root PATH` | Private trigger store for this command |
 
 ### `garuda triggers disable`
 
@@ -911,6 +912,10 @@ Turn all triggers off and remove the timer. A run that already started goes on.
 ```bash
 garuda triggers disable
 ```
+
+| Flag | Use |
+|---|---|
+| `--root PATH` | Private trigger store for this command |
 
 ### `garuda triggers list`
 
@@ -923,6 +928,7 @@ garuda triggers list --json
 | Flag | Use |
 |---|---|
 | `--json` | The same as JSON |
+| `--root PATH` | Private trigger store for this command |
 
 ### `garuda triggers test`
 
@@ -933,6 +939,10 @@ roles exist. Starts nothing and writes nothing. Exit: `2` when it would not star
 garuda triggers test nightly-audit
 ```
 
+| Flag | Use |
+|---|---|
+| `--root PATH` | Private trigger store for this command |
+
 ### `garuda triggers run`
 
 Start a trigger's flow now, under the same limits. Refused while triggers are
@@ -942,6 +952,10 @@ when it did not start.
 ```bash
 garuda triggers run nightly-audit
 ```
+
+| Flag | Use |
+|---|---|
+| `--root PATH` | Private trigger store for this command |
 
 ### `garuda triggers history`
 
@@ -956,6 +970,7 @@ garuda triggers history nightly-audit --limit 5
 |---|---|
 | `--limit N` | Most events to list (default 20) |
 | `--json` | The same as JSON |
+| `--root PATH` | Private trigger store for this command |
 
 ### `garuda triggers pause`
 
@@ -965,6 +980,10 @@ Stop one trigger from starting runs. A run that already started goes on.
 garuda triggers pause nightly-audit
 ```
 
+| Flag | Use |
+|---|---|
+| `--root PATH` | Private trigger store for this command |
+
 ### `garuda triggers resume`
 
 Let a paused trigger start runs again, from now on.
@@ -972,6 +991,10 @@ Let a paused trigger start runs again, from now on.
 ```bash
 garuda triggers resume nightly-audit
 ```
+
+| Flag | Use |
+|---|---|
+| `--root PATH` | Private trigger store for this command |
 
 ### `garuda triggers tick`
 
@@ -981,6 +1004,10 @@ something needs you; the output names it.
 ```bash
 garuda triggers tick
 ```
+
+| Flag | Use |
+|---|---|
+| `--root PATH` | Private trigger store for this command |
 
 ## Configuration and setup
 

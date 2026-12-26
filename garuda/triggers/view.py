@@ -10,7 +10,7 @@ from garuda.runtime import strict_store as ss
 from garuda.runtime.user_timer import SETTINGS
 from garuda.triggers import dispatch, tick, timer
 from garuda.triggers.settings import Trigger, TriggerSettingsError, load, project_block
-from garuda.triggers.store import ENDED, TriggerStore, active
+from garuda.triggers.store import ACTIVE, ENDED, TriggerStore, active
 
 #: No tick for this long, while the computer is awake, means the timer is not running.
 STALE_SEC = 600
@@ -46,13 +46,15 @@ def _trigger_row(store: TriggerStore, name: str, trigger: Trigger | None, now: f
     except ss.StorageError as exc:
         return {**row, "error": str(exc), "paused": None, "failures": None, "note": None,
                 "next_run": None, "active": [], "last": None}
-    ended = [r for r in document["events"] if r["state"] in ENDED]
+    # The last run that ended, else the last event skipped.
+    over = [r for r in document["events"] if r["state"] not in ACTIVE]
+    last = ([r for r in over if r["state"] in ENDED] or over)[-1:]
     due = (trigger.source.next_run(trigger.spec, document["source_state"], now)
            if trigger and on and document["paused"] is None else None)
     return {**row, "error": None, "paused": document["paused"], "failures": document["failures"],
             "note": document["note"], "next_run": due,
             "active": [event(r) for r in active(document)],
-            "last": event((ended or document["events"])[-1]) if document["events"] else None}
+            "last": event(last[0]) if last else None}
 
 
 def timer_view(root: Path, now: float) -> dict:
