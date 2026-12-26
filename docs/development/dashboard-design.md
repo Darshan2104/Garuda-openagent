@@ -282,6 +282,28 @@ a role or harness in use is only tinted. A line has the state of the work it lea
   bar keeps the mark, approvals, search and theme. A parent with `backdrop-filter` traps a
   fixed child, so the top bar has none on a phone. The mode badge stays reachable.
 
+### Logging in and out from any page
+
+`openLogin(runtimeId, {action, onDone, name})` in `static/login_dialog.js` is the one way to
+offer a login. It opens a modal window over the current page, runs the harness's own documented
+command and ends in plain words. Any page that reports a logged-out harness calls it:
+
+```js
+openLogin("codex", { action: "login", onDone: function () { reloadMyRows(); } });
+```
+
+- `action`: `"login"` (default), `"logout"` (asks first) or `"switch"` (out, then in).
+- `onDone(session)` runs when a command ended and the login was checked again. Read your data
+  again there; do not infer the state from the session.
+- It needs no element on the page, and handles read-only mode, a missing program and a harness
+  without a command itself, so the caller shows one **Log in** button and nothing else.
+- `loginBusy()` says whether a command is running. Leaving the page stops it.
+- `commandLine(text)` and `copyButton(text, label)` in the same file draw a command with **Copy**;
+  one listener serves every `[data-copy-value]` button.
+
+A state on Connections is what the last check said. A harness without a check reads "Unknown",
+never logged in or out, and a logout counts only when the check agrees.
+
 ### Page layouts
 
 Page width up to 1440 with a 32 gutter. Below 900 px every layout is one column.

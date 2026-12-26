@@ -16,6 +16,7 @@
     "flow": "user-cli",
     "instructions": "Log in to the Cursor Agent CLI, then select this runtime.",
     "argv": ["agent", "login"],
-    "logout_argv": ["agent", "logout"]
+    "logout_argv": ["agent", "logout"],
+    "status": {"argv": ["agent", "status"], "authenticated_pattern": "(?m)^\\W*Logged in( as |\\s*\\()", "unauthenticated_pattern": "(?m)^\\W*Not logged in\\s*$"}
   }
 }

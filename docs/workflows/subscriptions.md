@@ -190,8 +190,8 @@ parts: install, log in, check, define a role, choose a model.
     opencode auth list
     ```
 
-    **3. Check that Garuda sees it.** OpenCode has no login check Garuda can
-    run, so the login shows as unknown. `opencode auth list` is your check.
+    **3. Check that Garuda sees it.** The login shows as unknown here; the
+    dashboard's **Connections** page can check it.
 
     ```bash
     garuda runtime inspect opencode
@@ -229,8 +229,8 @@ parts: install, log in, check, define a role, choose a model.
     agent login
     ```
 
-    **3. Check that Garuda sees it.** The login shows as unknown: Cursor has
-    no login check Garuda can run.
+    **3. Check that Garuda sees it.** The login shows as unknown here; the
+    dashboard's **Connections** page can check it.
 
     ```bash
     garuda runtime inspect cursor

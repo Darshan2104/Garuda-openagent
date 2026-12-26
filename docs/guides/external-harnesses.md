@@ -125,9 +125,9 @@ Codex and OpenCode install with npm, so first install
 
     - Runtime id `opencode`. Garuda launches `opencode acp`, OpenCode's own
       ACP subcommand; there is no separate adapter package.
-    - OpenCode has no documented login check, so Garuda shows its login as
-      `unknown` and never refuses a run for it. Check it yourself with
-      `opencode auth list`.
+    - OpenCode also works without an account, so Garuda never refuses a run
+      for its login. The dashboard's **Check now** reads `opencode auth list`;
+      everywhere else its login shows as `unknown`.
     - Authentication and the model stay in OpenCode's own configuration.
       OpenCode names models `provider/model`; Garuda can't select one (see
       [Name the harness and model in garuda.yaml](#name-the-harness-and-model-in-garudayaml)).
@@ -201,7 +201,9 @@ garuda doctor --runtime claude
   shows no subscription login) and Codex (`codex login status`) have a login
   check. Garuda runs it with a minimal
   environment, keeps only the conclusion (for 60 seconds), and never reads a
-  credential file. Every other shipped harness shows `unknown`.
+  credential file. Every other shipped harness shows `unknown`. The dashboard
+  can also read `opencode auth list` and Cursor's `agent status` when you press
+  **Check now** (`login.status` in a manifest); that answer never stops a run.
 - `claude auth status` alone could log you out: within five minutes of the
   login's expiry it starts a refresh and exits without waiting for it.
   `claude -p /usage` waits. It also reads your recent session history, so on a
@@ -217,11 +219,11 @@ garuda doctor --runtime claude
 - The dashboard's **Providers** and **Runtimes** pages show the last recorded
   check and its age; **Refresh** runs it again
   ([Web dashboard](web-dashboard.md#providers)).
-- On the dashboard's **Runtimes** page, **Log in** runs the harness's documented
-  login command for you and re-runs the check when it finishes
-  ([Log in to a runtime](web-dashboard.md#log-in-to-a-runtime)). A manifest
-  declares those commands as `login.argv` and `login.logout_argv`; one without
-  them shows only its `login.instructions`.
+- On the dashboard's **Connections** page, **Log in** and **Log out** run the
+  harness's documented command for you and re-run the check when it finishes
+  ([Connections](web-dashboard.md#connections)). A manifest declares those
+  commands as `login.argv` and `login.logout_argv` (and `login.device_argv` for
+  a sign-in with a code); one without them shows only its `login.instructions`.
 
 ### Name the harness and model in garuda.yaml
 

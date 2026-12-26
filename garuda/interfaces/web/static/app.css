@@ -1454,14 +1454,6 @@ tr.session-row[data-pause] { --row-c: var(--st-pause-dot); }
 /* Runtime login: row actions and the streamed login panel. */
 #rt-table .rt-login-actions { display: inline-flex; flex-wrap: wrap; gap: var(--s1); margin-left: var(--s1); vertical-align: middle; }
 #rt-table .rt-login-guidance, #rt-table .rt-unavailable-reason { display: block; margin-top: 2px; font-size: 12px; }
-#rt-login-panel .card { margin: var(--s4) 0; }
-#rt-login-panel .rt-login-links { margin: var(--s2) 0; display: grid; gap: var(--s1); }
-#rt-login-panel .rt-login-links a { font-weight: 600; overflow-wrap: anywhere; }
-#rt-login-panel .rt-login-code { display: flex; align-items: center; gap: var(--s2); margin: var(--s2) 0; }
-#rt-login-panel .rt-login-code code { font-size: 22px; letter-spacing: 0.08em; padding: 4px 10px; }
-#rt-login-panel pre.rt-login-output { max-height: 280px; margin-top: var(--s2); }
-#rt-login-panel .rt-login-input { display: flex; flex-wrap: wrap; gap: var(--s2); align-items: center; margin-top: var(--s2); }
-#rt-login-panel .rt-login-input input { flex: 1 1 260px; }
 #daily-card svg { max-height: 220px; }
 /* Usage's range links: a segmented control. */
 .page-head > a.btn[data-range] { border-radius: 0; margin-left: calc(-1px - var(--s3)); min-width: 44px; }
@@ -1585,7 +1577,63 @@ tr.session-row[data-pause] { --row-c: var(--st-pause-dot); }
 /* --- #1273: end --- */
 
 /* --- #1274 Start and Connections: begin --- */
-/* views_start.js and views_connections.js (new), views_flows.js, views_scenarios.js, views_runtimes.js */
+.conn-lead { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: var(--s3) var(--s6); }
+.conn-check { display: flex; align-items: center; gap: var(--s3); }
+.conns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: var(--s3); }
+.conn { display: grid; align-content: start; gap: var(--s2); min-width: 0; padding: var(--s5) var(--s6); border-radius: var(--radius-xl); background: var(--surface); }
+.conn p { margin: 0; }
+.conn-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s2) var(--s3); min-height: 36px; }
+.conn-head h2 { margin: 0; font-size: var(--fs-section); font-weight: 600; letter-spacing: -0.012em; }
+.conn-actions { display: flex; flex-wrap: wrap; gap: var(--s2); }
+.conn-limit { display: grid; gap: 6px; }
+.conn-limit:is(p) { display: block; }
+.conn-section { margin-top: var(--s10); }
+.conn-how > summary { width: fit-content; min-height: 24px; cursor: pointer; font-weight: 550; }
+.conn-how > :not(summary) { margin: var(--s2) 0; max-width: 72ch; }
+.conn-away { margin: 0; padding: 0; list-style: none; }
+.conn-away > li { margin: 0; padding: var(--s3) 0; border-top: 1px solid var(--border); }
+.conn-away > li:last-child { border-bottom: 1px solid var(--border); }
+.conn-cmd { display: flex; align-items: center; gap: var(--s2); min-width: 0; max-width: 100%; margin: var(--s2) 0; }
+.conn-cmd > code { min-width: 0; overflow-x: auto; padding: 9px 12px; border-radius: var(--radius); white-space: nowrap; }
+.conn-cmd > .btn { flex: none; }
+.conn-more { display: flex; flex-wrap: wrap; gap: var(--s2) var(--s5); margin: var(--s8) 0; }
+.login-dialog {
+  width: min(560px, calc(100vw - 32px)); max-height: calc(100dvh - 48px); margin: auto; padding: var(--s6); overflow-y: auto;
+  border: 0; border-radius: var(--radius-xl); color: var(--text); background: var(--surface); box-shadow: var(--shadow-2);
+}
+.login-dialog::backdrop { background: color-mix(in srgb, var(--bg) 72%, transparent); }
+.login-dialog h2 { margin: 0 0 var(--s2); font-size: 26px; line-height: 1.15; font-weight: 560; letter-spacing: -0.025em; }
+.login-dialog h2:focus { outline: none; }
+.login-dialog p { margin: var(--s2) 0; font-size: 15px; }
+.login-dialog p.meta { font-size: 13px; }
+#login-status { display: flex; align-items: center; gap: var(--s2); color: var(--muted); }
+#login-status:empty { display: none; }
+.login-wait { flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--st-run-dot); animation: pulse 2s var(--ease) infinite; }
+.login-steps { display: grid; gap: var(--s5); margin: var(--s4) 0; padding: 0 0 0 22px; }
+.login-steps > li::marker { font-weight: 600; color: var(--muted); }
+.login-steps > li > p:first-child { margin-top: 0; }
+.login-steps a.btn { margin-right: var(--s2); }
+.login-code { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s3); }
+.login-code code { padding: 8px 16px; border-radius: 10px; font-size: 30px; letter-spacing: 0.08em; }
+.login-field { display: flex; flex-wrap: wrap; gap: var(--s2); margin: var(--s3) 0; }
+.login-field label { flex: 1 0 100%; font-size: 15px; font-weight: 600; }
+.login-field input { flex: 1 1 220px; min-height: 44px; font-size: 16px; }
+.login-field .btn { min-height: 44px; }
+.login-options { display: grid; gap: 6px; margin: var(--s2) 0; }
+.login-options .btn { justify-content: flex-start; min-height: 44px; text-align: left; white-space: normal; }
+.login-details { margin-top: var(--s4); }
+.login-details > summary { width: fit-content; min-height: 24px; cursor: pointer; color: var(--muted); }
+.login-details pre { max-height: 200px; margin-top: var(--s2); }
+.login-foot { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--s2); margin-top: var(--s5); }
+.login-foot .btn { min-height: 40px; }
+@media (prefers-reduced-motion: reduce) { .login-wait { animation: none; } }
+@media (max-width: 900px) {
+  .conns { grid-template-columns: minmax(0, 1fr); }
+  .conn { padding: var(--s4); }
+  .conn .btn, .login-foot .btn { min-height: 44px; }
+  .login-dialog { width: 100vw; max-width: none; max-height: 92dvh; margin: auto 0 0; padding: var(--s5) var(--s4); border-radius: var(--radius-xl) var(--radius-xl) 0 0; }
+  .login-foot .btn { flex: 1 1 auto; }
+}
 /* --- #1274: end --- */
 
 /* ===== media queries */

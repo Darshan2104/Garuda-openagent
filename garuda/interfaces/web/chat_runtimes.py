@@ -225,7 +225,7 @@ def runtime_options(ctx) -> dict[str, Any]:
                        reason="disabled in your settings.yaml (disabled_runtimes)")
         elif not row["installed"]:
             row.update(ready=False, code="harness.cli_missing", reason=_missing(entry))
-        elif login_state == "logged_out":
+        elif login_state == "logged_out" and (checks.get(rid) or {}).get("blocks_runs", True):
             row.update(ready=False, code="harness.logged_out",
                        reason="logged out: " + (entry.login_instructions or
                                                 "log in with the harness's own CLI"))

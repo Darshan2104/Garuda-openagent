@@ -1721,6 +1721,25 @@ command. A limit reading shows its age the same way (**observed 3d ago**).
 - **Refresh** (not in `--read-only`) re-runs the documented status reads and
   never sends a prompt.
 
+## Connections
+
+One page for every subscription Garuda can work with: Claude Code, Codex, Cursor, OpenCode,
+Goose, Pi and oh-my-pi. Open `#/connections`.
+
+- The first line says how many are logged in and which one needs you.
+- Each card says **Logged in**, **Logged out** or **Unknown**, when that was last checked, which
+  roles use it, whether work is running on it, and how much of its limit is left when the vendor
+  tells.
+- **Log in** opens a window that walks you through the vendor's own sign-in. **Log out** and
+  **Switch account** are next to it on every card that is logged in.
+  [What the window does](#log-in-to-a-runtime).
+- **Check now** asks each tool again. Opening the page never does.
+- Tools that are missing are listed under **Not on this computer** with the vendor's install
+  command and a **Copy** button.
+- **API keys** says whether the key of each model you set up for Garuda's own agent is set, and
+  the line that sets it. Keys are never typed into the page.
+- **Which model each role uses** lists your roles. Change them in `garuda.yaml`.
+
 ## Setup
 
 `#/setup` is a read-only view of what is configured and what is wrong:
@@ -1783,40 +1802,44 @@ Prepare and recovery controls are disabled in `--read-only`. See
 handoff failure semantics.
 
 ### Log in to a runtime
-
-**Log in** runs the harness's own documented login command, the one its
+The **Log in** and **Log out** buttons on a runtime's row open the same window as the
+[Connections](#connections) page. It runs the harness's own documented command, the one its
 manifest names, on the machine the dashboard runs on:
 
 | Runtime | Log in | Log out |
 |---|---|---|
 | `claude` | `claude auth login` | `claude auth logout` |
-| `codex` | `codex login` | `codex logout` |
-| `omp` | `omp login` | none documented |
+| `codex` | `codex login`, or `codex login --device-auth` with a code | `codex logout` |
 | `cursor` | `agent login` | `agent logout` |
+| `opencode` | `opencode auth login` | `opencode auth logout` |
+| `omp` | `omp login` | `omp auth-broker logout` |
 
-The logout commands and Cursor's commands are the ones each vendor CLI's own
-`--help` documents; Cursor has no login check, so its login is judged by the
-command's exit code.
+These are the commands each vendor's own `--help` documents. Goose and Pi have none that a page
+can run: Goose signs in through its setup screen (`goose configure`) and Pi inside its own app
+(`/login`, `/logout`). Their cards show those steps with a **Copy** button. The same goes for a
+runtime of your own whose manifest names no `login.argv` or `login.logout_argv`.
 
-A harness whose manifest names no login command (Goose, OpenCode, Pi, and
-any custom runtime without `login.argv`) shows its login
-guidance on the row instead of a button; run that yourself. **Log out**
-appears only where the vendor documents a logout command, and asks before it
-runs.
+What to expect from the window:
 
-A panel opens below the runtimes table with the command's output as it runs. A sign-in
-URL is a link, a device or one-time code is shown large with a **Copy**
-button, and the input line is enabled only while the command is asking for
-something, such as pasting back the code your browser shows. Press **Send** or
-Enter to answer it. When the command exits, the dashboard runs the runtime's
-login check again and updates the row: `login: authenticated` on success, or
-the command's error. A harness with no login check (omp, Cursor) is reported
-by its exit code alone.
+- A button opens the vendor's sign-in page, and **Copy link** copies its address. A device code is
+  shown large with **Copy code**.
+- When the command shows a menu, its options are buttons. When it waits for a code from the
+  sign-in page, a field appears for it.
+- Garuda never takes an API key or a password. When the command asks for one, the window says to
+  answer it in a terminal.
+- **Log out** asks first. It says which roles use the tool, that your terminal is signed out too
+  (both share one login), and which flows are using it right now. **Switch account** logs out and
+  then starts the login.
+- When the command ends, Garuda runs the login check again and shows what the check says. A logout
+  that changed nothing reads "Still logged in". Goose, Pi and omp have no check, so they read
+  "Unknown".
+- Claude Code and Codex are also checked before a run. The check of Cursor and OpenCode runs only
+  when you press **Check now** and after a login or logout; it never stops a run.
 
-The login stops when you press **Cancel**, leave the Runtimes page or close the
-tab, after 10 minutes, or when the dashboard stops; its whole process group is
-killed. Only one login per runtime runs at a time. Logging in is a write
-action: a `--read-only` dashboard disables the buttons and refuses the routes.
+The command stops when you press **Cancel**, leave the page or close the tab, after 10 minutes, or
+when the dashboard stops; its whole process group is killed. One login per runtime runs at a time.
+Logging in and out are write actions: a `--read-only` dashboard refuses them and says how to
+start it without that flag.
 
 ## Grounding files and URLs
 
@@ -1930,13 +1953,14 @@ The main routes:
 | `POST /api/sessions/<id>/approvals/<approval>` | Answer one: `{"allow": true, "digest": "…"}` (write) |
 | `GET /api/usage?range=24h\|7d\|30d` | Usage statistics. `measures` and every table row carry `cache_read_tokens` (`null` when no call reported it), `cache_read_unknown` (calls that did not) and `cache_hit_rate`. `reported_cost` holds the external harnesses' own cost figures: `state` (`none`, `unknown`, `partial`, `known`), `known_usd`, `sessions` and `sessions_unknown`, in total and per `harness_model`, `daily`, `by_project` and `by_session` |
 | `GET /api/usage/export?range=…&format=csv\|json` | Usage export |
+| `GET /api/connections` | One card per harness: `state` (`ready`, `signed_out`, `unknown`, `not_installed`, `off`), `commands`, `manual` and `install` steps, limits, roles and the unfinished work that uses it; plus `keys` (names and whether they are set, never a value) and `roles`. Runs no login check |
 | `GET /api/providers`, `POST /api/providers/refresh` | Provider cards and `native_models` (credential state per configured model); refresh (write) |
 | `GET /api/setup` | The Setup view |
 | `GET /api/memory/proposals` | Pending memory note proposals (read-only) |
 | `GET /api/runtimes`, `GET /api/runtimes/<id>` | Runtime list and detail; each record also carries `login_command` and `logout_command` (the manifest's documented commands, or `null`) and `unavailable_reason` (`null` when available) |
-| `POST /api/runtimes/<id>/login` | Run the runtime's documented login command (`{"action": "login"}`, the default) or logout command (`{"action": "logout"}`) under a dashboard terminal (write); `201` with the login's state, `400 no_login_command` when the manifest documents none, `409 login_in_progress` while one runs for that runtime |
-| `GET /api/runtimes/<id>/login?login_id=…` | The login's `state` (`running`, `checking`, `succeeded`, `failed`, `cancelled`, `timed_out`), redacted `output`, `links`, `codes`, `awaiting_input`, `exit_code`, `error` and the re-run `login_check` (write); polling it is the login's heartbeat |
-| `POST /api/runtimes/<id>/login/input`, `POST /api/runtimes/<id>/login/cancel` | Send one line (`login_id`, `text`) to the command's terminal, or kill its process group (`login_id`) (write) |
+| `POST /api/runtimes/<id>/login` | Run the runtime's documented command under a dashboard terminal (write). `action` is `login` (default), `logout` or `device-login`. `201` with its state, `400 no_login_command` when the manifest documents none, `409 login_in_progress` while one runs for that runtime, `409 runtime_in_use` for a logout while unfinished work uses it, unless the body has `"while_running": true` |
+| `GET /api/runtimes/<id>/login?login_id=…` | The login's `state` (`running`, `checking`, `succeeded`, `failed`, `cancelled`, `timed_out`), redacted `output`, `links`, `sign_in_link`, `codes`, `prompt` (the question on its screen and its options), `awaiting_input`, `exit_code`, `error` and the re-run `login_check` (write); polling it is the login's heartbeat |
+| `POST /api/runtimes/<id>/login/input`, `POST /api/runtimes/<id>/login/cancel` | Answer the command with `login_id` and exactly one of `text` (a line), `choose` (an option on its menu) or `search` (that menu's filter), or kill its process group (`login_id`) (write). A question for a key or password is refused with `409 secret_input` |
 | `GET`, `POST /api/runs/<id>/handoff` | Preview and prepare a handoff |
 | `GET /api/runs/<id>/diff` | Session workspace delta |
 | `GET`, `POST /api/runs/<id>/recover` | Classify and run recovery |

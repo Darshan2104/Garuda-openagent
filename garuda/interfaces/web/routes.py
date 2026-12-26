@@ -1392,6 +1392,15 @@ def _providers(request: Request, ctx: DashboardContext, _match) -> Response:
     return ok(payload)
 
 
+@route("GET", r"/api/connections")
+def _connections(request: Request, ctx: DashboardContext, _match) -> Response:
+    """One card per subscription or harness: signed in or not, limits, how to log in and out,
+    how to install it, who uses it. Reads records; runs no login check."""
+    from garuda.interfaces.web.connections import connections
+
+    return ok(connections(ctx))
+
+
 @route("POST", r"/api/providers/refresh")
 def _providers_refresh(request: Request, ctx: DashboardContext, _match) -> Response:
     """Re-run the documented status reads (login check, proved limit read). No prompt."""
@@ -1427,7 +1436,7 @@ def _runtime_detail(request: Request, ctx: DashboardContext, match) -> Response:
 # Write mode plus the request gate every route already passed (loopback Host, same-origin
 # Origin, the capability token): the same authority as every other mutating dashboard
 # action. The browser names a runtime id and nothing else; the command is the trusted
-# manifest's `login.argv` / `login.logout_argv` (runtime_login.py).
+# manifest's `login.argv` / `login.logout_argv` / `login.device_argv` (runtime_login.py).
 
 _LOGIN_ID = re.compile(r"[0-9a-f]{32}\Z")
 
@@ -1457,7 +1466,10 @@ def _login_body(request: Request) -> tuple[dict, Response | None]:
 
 @route("POST", r"/api/runtimes/(?P<rid>[A-Za-z0-9._-]+)/login")
 def _runtime_login_start(request: Request, ctx: DashboardContext, match) -> Response:
-    """Run the runtime's documented login (or logout) command under a dashboard terminal."""
+    """Run the runtime's documented login (or logout) command under a dashboard terminal.
+
+    A logout while unfinished work uses the harness is refused with that work named, until
+    the body says ``while_running: true``: the page asks again, with the names in the question."""
     from garuda.interfaces.web.runtime_login import LoginRefused
     from garuda.interfaces.web.runtimes import registry_from_context
 
@@ -1465,8 +1477,10 @@ def _runtime_login_start(request: Request, ctx: DashboardContext, match) -> Resp
     if refusal is not None:
         return refusal
     body = request.json_body()
-    if not isinstance(body, dict) or set(body) - {"action"}:
-        return invalid("The body may carry only `action` (login or logout).")
+    if not isinstance(body, dict) or set(body) - {"action", "while_running"} \
+            or not isinstance(body.get("while_running", False), bool):
+        return invalid("The body may carry only `action` (login, logout or device-login) and "
+                       "`while_running` (true or false).")
     action = body.get("action", "login")
     registry = registry_from_context(ctx.extra, str(ctx.workspace))
     manifest = next((m for m in registry.manifests if m.runtime_id == match["rid"]), None)
@@ -1476,6 +1490,15 @@ def _runtime_login_start(request: Request, ctx: DashboardContext, match) -> Resp
         return error("runtime_disabled",
                      f"{manifest.runtime_id} is disabled in your global settings "
                      "(disabled_runtimes); enable it there to log in or out from here.", status=409)
+    if action == "logout" and not body.get("while_running", False):
+        from garuda.interfaces.web.connections import in_use
+
+        busy = in_use(ctx, manifest.runtime_id)
+        if busy:
+            names = ", ".join(sorted({run["name"] for run in busy})[:5])
+            return error("runtime_in_use",
+                         f"{manifest.runtime_id} is in use by {names}. Logging out can make that "
+                         "work fail.", status=409)
     try:
         return ok(_logins(ctx).start(manifest, action), status=201)
     except LoginRefused as exc:
@@ -1501,7 +1524,8 @@ def _runtime_login_status(request: Request, ctx: DashboardContext, match) -> Res
 
 @route("POST", r"/api/runtimes/(?P<rid>[A-Za-z0-9._-]+)/login/input")
 def _runtime_login_input(request: Request, ctx: DashboardContext, match) -> Response:
-    """One line typed by the user, written to the login command's terminal as input."""
+    """The user's answer to the login command: exactly one of `text` (a typed line),
+    `choose` (an option of the menu on its screen) or `search` (that menu's filter)."""
     from garuda.interfaces.web.runtime_login import LoginRefused
 
     refusal = requires_write(ctx, "logging in to a runtime")
@@ -1511,7 +1535,13 @@ def _runtime_login_input(request: Request, ctx: DashboardContext, match) -> Resp
     if bad is not None:
         return bad
     try:
-        return ok(_logins(ctx).send_input(match["rid"], body["login_id"], body.get("text")))
+        logins = _logins(ctx)
+        send = {"text": logins.send_input, "choose": logins.choose, "search": logins.search}
+        given = set(body) - {"login_id"}
+        if len(given) != 1 or not given <= set(send):
+            return invalid("Send exactly one of `text`, `choose` or `search`.")
+        answer = given.pop()
+        return ok(send[answer](match["rid"], body["login_id"], body[answer]))
     except LoginRefused as exc:
         return _login_refusal(exc)
 

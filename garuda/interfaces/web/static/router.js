@@ -26,6 +26,7 @@ var ROUTES = [
   [/^#\/providers$/, function () { return providersView(); }],
   [/^#\/setup$/, function () { return setupView(); }],
   [/^#\/usage(?:\?range=([0-9a-z]+))?$/, function (m) { return usageView(m[1]); }],
+  [/^#\/connections(?:\?.*)?$/, function () { return connectionsView(); }],
   [/^#\/runtimes$/, function () { return runtimesView(); }],
   [/^#\/chat$/, function () { return chatView(); }]
 ];

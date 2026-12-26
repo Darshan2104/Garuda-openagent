@@ -237,14 +237,15 @@ def test_login_start_is_refused_without_the_dashboards_authority(ctx, scratch, h
 
 
 def test_a_harness_with_no_documented_login_command_gets_its_guidance(ctx):
-    response = call(ctx, "/api/runtimes/opencode/login", method="POST", body={})
+    response = call(ctx, "/api/runtimes/goose/login", method="POST", body={})
     assert response.status == 400
     error = payload(response)["error"]
     assert error["code"] == "no_login_command"
-    assert "Log in to OpenCode" in error["message"]
-    # omp documents a login command but no logout command.
-    response = call(ctx, "/api/runtimes/omp/login", method="POST", body={"action": "logout"})
-    assert payload(response)["error"]["code"] == "no_login_command"
+    assert "Log in to Goose" in error["message"]
+    # Pi signs in and out inside its own app; Claude Code documents no login by device code.
+    for rid, action in (("pi", "logout"), ("claude", "device-login")):
+        response = call(ctx, f"/api/runtimes/{rid}/login", method="POST", body={"action": action})
+        assert payload(response)["error"]["code"] == "no_login_command"
     assert call(ctx, "/api/runtimes/nope/login", method="POST", body={}).status == 404
 
 
@@ -383,10 +384,14 @@ def test_rows_carry_login_commands_guidance_and_why_unavailable(ctx):
     assert rows["claude"]["logout_command"] == "claude auth logout"
     assert rows["codex"]["login_command"] == "codex login"
     assert rows["codex"]["logout_command"] == "codex logout"
-    assert rows["omp"]["login_command"] == "omp login" and rows["omp"]["logout_command"] is None
+    assert rows["codex"]["device_login_command"] == "codex login --device-auth"
+    assert rows["omp"]["login_command"] == "omp login"
+    assert rows["omp"]["logout_command"] == "omp auth-broker logout"
+    assert rows["opencode"]["login_command"] == "opencode auth login"
+    assert rows["opencode"]["logout_command"] == "opencode auth logout"
     assert rows["cursor"]["login_command"] == "agent login"
     assert rows["cursor"]["logout_command"] == "agent logout"
-    for rid in ("opencode", "goose", "pi"):
+    for rid in ("goose", "pi"):
         assert rows[rid]["login_command"] is None and rows[rid]["login"]["instructions"]
     # Logged-in-but-unavailable: the launched adapter is missing, not the login.
     assert rows["claude"]["available"] is False
@@ -414,7 +419,7 @@ def test_builtin_login_commands_are_the_documented_ones():
     commands = {}
     for data in builtin_manifest_dicts():
         login = data.get("login") or {}
-        for key in ("argv", "logout_argv"):
+        for key in ("argv", "logout_argv", "device_argv"):
             if login.get(key):
                 text = f"`{' '.join(login[key])}`"
                 assert text in login["instructions"] or text in table.get(data["runtime_id"], ""), \
@@ -425,7 +430,11 @@ def test_builtin_login_commands_are_the_documented_ones():
         ("claude", "logout_argv"): ["claude", "auth", "logout"],
         ("codex", "argv"): ["codex", "login"],
         ("codex", "logout_argv"): ["codex", "logout"],
+        ("codex", "device_argv"): ["codex", "login", "--device-auth"],
         ("omp", "argv"): ["omp", "login"],
+        ("omp", "logout_argv"): ["omp", "auth-broker", "logout"],
+        ("opencode", "argv"): ["opencode", "auth", "login"],
+        ("opencode", "logout_argv"): ["opencode", "auth", "logout"],
         ("cursor", "argv"): ["agent", "login"],
         ("cursor", "logout_argv"): ["agent", "logout"],
     }

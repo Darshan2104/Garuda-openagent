@@ -104,14 +104,17 @@ def _limits_block(entry: dict, limits: LimitStore, ledger_events: list[dict], no
 
 
 def _login_block(manifest, now: float) -> dict:
-    from garuda.acp.login_probe import cached_login, cached_reason
+    from garuda.acp.login_probe import cached_login, cached_reason, for_dashboard
 
+    # `blocks_runs: false`: no launch refuses on this reading (see `for_dashboard`).
+    advice = {} if manifest.auth_probe is not None else {"blocks_runs": False}
+    manifest = for_dashboard(manifest)
     cached = cached_login(manifest)
     if cached is None:
-        return {"state": "not_checked", "checked_at": None, "age_seconds": None}
+        return {"state": "not_checked", "checked_at": None, "age_seconds": None, **advice}
     state, at = cached
     return {"state": state.value, "checked_at": at or None,
-            "age_seconds": round(max(0.0, now - at), 1) if at else None,
+            "age_seconds": round(max(0.0, now - at), 1) if at else None, **advice,
             **({"reason": reason} if (reason := cached_reason(manifest)) else {})}
 
 
@@ -241,14 +244,14 @@ def refresh(workspace: str, *, extra: dict | None = None, login_run=None,
     """Re-run the documented status reads (no prompt). Returns what was refreshed."""
     from garuda.acp import login_refresh
     from garuda.acp.limit_probe import refresh_codex
-    from garuda.acp.login_probe import probe_login
+    from garuda.acp.login_probe import for_dashboard, probe_login
     from garuda.interfaces.web.runtimes import registry_from_context
 
     # The dashboard's own registry: the cards it refreshes are the cards it shows.
     registry = registry_from_context(extra or {}, workspace)
     store = LimitStore()
     done = {"login": [], "limits": []}
-    for manifest in registry.manifests:
+    for manifest in map(for_dashboard, registry.manifests):
         if manifest.auth_probe is not None:
             login_refresh.forget(manifest.auth_probe.argv)
         probe_login(manifest, cache_ttl=0, run=login_run)

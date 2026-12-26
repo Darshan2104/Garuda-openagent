@@ -1,5 +1,24 @@
 # Durable decisions
 
+## 2026-12-26 — Log in and log out of every harness from the dashboard (#1274)
+
+The dashboard runs only commands a vendor documents and only from the manifest.
+New: `codex login --device-auth` (Codex 0.171.0 `--help`), `opencode auth
+login|logout` (OpenCode 2.3.2 `--help`), `omp auth-broker logout` (omp 19.8.14).
+Goose (`goose configure`) and Pi (`/login`, `/logout` inside its app) document no
+command a page can run, so their cards show the vendor's steps; Garuda never
+deletes a credential file to sign someone out. A menu is answered by the name of
+an option, checked on the screen before Enter; the browser never sends keys. A
+question for an API key or a password is refused, whatever the page sends.
+`login.status` is a second kind of login check, for OpenCode and Cursor: it runs
+only on **Check now** and after a login or logout, and never stops a run, because
+OpenCode works without an account and Cursor's check has not been tried on every
+launch path. The check decides what an action did: a logout that exits 0 while
+the check still says logged in is a failure. A logout while unfinished work uses
+the harness is refused by the server until the request says `while_running`.
+A vendor's search field in a menu can only be typed into, not erased: under
+`TERM=dumb` Node ignores backspace.
+
 ## 2026-12-26 — Dashboard redesign: the flow drawn as a wing (#1267, proposed)
 
 The redesign (epic #1266) uses one drawing, a line that fans out into agents and

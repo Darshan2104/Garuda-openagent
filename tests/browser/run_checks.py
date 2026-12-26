@@ -326,6 +326,20 @@ def suite(workdir: Path, shots: Path, *, owned_starts: bool) -> list[str]:
             check_env["GARUDA_CHECK_RO_BASE"] = bases["read-only"]
         return run_check("check_runtime_login.py", port, shots, check_env)
 
+    # --- Connections: stand-in vendor CLIs only, one flow at work, write and read-only ------
+    def connections():
+        root = workdir / "connections"
+        sessions = root / "sessions"
+        sessions.mkdir(parents=True)
+        env = {"GARUDA_GLOBAL_SETTINGS": str(root / "global" / "settings.yaml"),
+               "GARUDA_SESSIONS_DIR": str(sessions), "GARUDA_LEASES_DIR": str(root / "leases")}
+        seed(str(HERE / "seed_connections.py"), str(root), env=env)
+        env.update(HOME=str(root / "home"), PATH=os.pathsep.join([str(root / "bin"), "/usr/bin", "/bin"]))
+        port = dashboard(sessions, "web-connections.log", read_only=False, extra_env=env)
+        ro_port = dashboard(sessions, "web-connections-ro.log", extra_env=env)
+        return run_check("check_connections.py", port, shots, {
+            "GARUDA_CHECK_RO_BASE": f"http://127.0.0.1:{ro_port}/", "GARUDA_CHECK_CLI_HOME": str(root / "home")})
+
     # --- fixtures from the production session, queue, flow and approval writers --
     def seeded(prefix: str, check: str, *flags: str, read_only: bool = True,
                allow_workspace: bool = False, sessions_env: bool = False):
@@ -518,6 +532,7 @@ def suite(workdir: Path, shots: Path, *, owned_starts: bool) -> list[str]:
         ("check_live.py", live),
         ("check_runtimes.py", runtimes),
         ("check_runtime_login.py", runtime_login),
+        ("check_connections.py", connections),
         # sessions, queue and flows: the shared read model, rendered
         ("check_sessions.py", lambda: seeded("sess", "check_sessions.py")),
         # background control: a write-mode dashboard over the same kind of fixtures
