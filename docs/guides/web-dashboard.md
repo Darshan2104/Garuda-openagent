@@ -500,7 +500,7 @@ Each waits up to 5 minutes and is then denied. Keep a dashboard tab open: about
 sees the denial, and the flow keeps running. If the dashboard stops, a waiting
 approval is denied at once.
 
-A finished run's starter card offers **Run again**, back to the flow with the
+The page of a finished run offers **Run again**, back to the flow with the
 workspace selected and the recorded task filled in to edit.
 
 <details class="note" markdown>

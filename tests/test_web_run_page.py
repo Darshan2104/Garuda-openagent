@@ -192,3 +192,25 @@ def test_a_flow_whose_step_asks_says_that_it_waits(tmp_path):
         "the page looks at the flow's own requests only",
         _plant("""runStatus = (was => row => was(Object.assign({}, row, {steps_asking: []})))(runStatus);"""),
         "reads as working"), tmp_path)
+
+
+# --- run it again -----------------------------------------------------------------------------
+
+
+def _run_again_scenario(_root) -> None:
+    out = _page(r"""
+context.STATE.config = {workspaces: [{index: 0, path: "/w"}]};
+const flow = row("completed", {kind: "flow", runtime: "flow", workspace: "/w", flow: {name: "ship", steps: []}});
+const page = more => Object.assign({id: "s-1", row: flow, stop: {}}, more);
+const starter = Object.assign({}, flow, {starter_id: "run-flow"});
+console.log(JSON.stringify({started: context.runActionsHtml(page({starter: starter})), other: context.runActionsHtml(page())}));""")
+    assert 'id="flow-run-again"' in out["started"], "no way to run it again"
+    assert 'id="flow-run-again"' not in out["other"]
+
+
+def test_a_flow_the_dashboard_started_can_be_run_again_from_its_first_screen(tmp_path):
+    """Which starter began a run is not on the session's row; it comes with the starter's record."""
+    assert_catches(_run_again_scenario, Fault(
+        "the actions look at the session's row only",
+        _plant("""runActionsHtml = (was => page => was(Object.assign({}, page, {starter: null})))(runActionsHtml);"""),
+        "no way to run it again"), tmp_path)

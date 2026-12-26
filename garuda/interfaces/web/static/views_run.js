@@ -518,7 +518,7 @@ function runActionsHtml(page) {
   var command = runStatus(row) === "failed" ? "" : runContinueCommand(row);
   if (files) out.push('<button type="button" class="btn btn-large' + (runStatus(row) === "completed" ? " btn-primary" : "") + '" data-key="files" data-tab="files">See the ' +
     (files === 1 ? "changed file" : files + " changed files") + "</button>");
-  out.push(flowRunAgainHtml(row));
+  out.push(flowRunAgainHtml(page.starter || row));
   if (command) out.push('<button type="button" class="btn btn-large btn-quiet" data-key="continue" id="run-continue" data-copy-text="' + esc(command) + '" title="' + esc(command) + '">Copy the command to continue it</button>');
   return out.join("") + runStopHtml(page);
 }
