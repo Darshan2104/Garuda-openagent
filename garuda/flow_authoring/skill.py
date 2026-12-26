@@ -28,7 +28,8 @@ def install_dir(target: str) -> Path:
         from garuda.skills.sources import user_skills_dir
 
         return user_skills_dir()
-    return Path.home() / {"claude": ".claude", "codex": ".codex"}[target] / "skills"
+    # Codex reads a user's own skills from ~/.agents/skills, not from its state folder.
+    return Path.home() / {"claude": ".claude", "codex": ".agents"}[target] / "skills"
 
 
 def install(folder: Path) -> tuple[Path, bool]:

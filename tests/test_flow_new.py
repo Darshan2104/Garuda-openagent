@@ -409,7 +409,7 @@ def test_the_skill_command(tmp_path, monkeypatch, capsys):
     assert flow_new_cli.run(Namespace(flow_command="skill", install=None), **call) == 0
     assert capsys.readouterr().out == skill.text()
     assert flow_new_cli.run(Namespace(flow_command="skill", install="codex"), **call) == 0
-    path = tmp_path / ".codex" / "skills" / "garuda-flows" / "SKILL.md"
+    path = tmp_path / ".agents" / "skills" / "garuda-flows" / "SKILL.md"
     path.write_text("mine", encoding="utf-8")
     assert flow_new_cli.run(Namespace(flow_command="skill", install="codex"), **call) == 2
     assert path.read_text(encoding="utf-8") == "mine"
