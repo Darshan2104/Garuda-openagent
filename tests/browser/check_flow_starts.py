@@ -201,6 +201,7 @@ def retry_leg(context) -> None:
     assert [(a["attempt"], a["status"], (a["stop"] or {}).get("code"), a["ran_as"]) for a in attempts] == [
         (1, "stopped", "flow.output_missing", None), (2, "done", None, "retry")], attempts
     page.goto(BASE + f"#/sessions/{session}?operation={operation}")
+    open_all_events(page)
     step = page.locator('#flow-detail [data-step="draft"]')
     expect(step.locator('[data-attempt="2"][data-ran-as="retry"] .retry-attempt')).to_be_visible(timeout=20_000)
     expect(step.locator('[data-attempt="1"][data-replaced="2"]')).to_contain_text(
@@ -210,6 +211,12 @@ def retry_leg(context) -> None:
     page.screenshot(path=str(SHOTS / "owned-retry-session.png"), full_page=True)
     assert not errors, errors
     page.close()
+
+
+def open_all_events(page) -> None:
+    """Open the run page's Timeline with everything shown: a step's attempts are listed there."""
+    page.locator("#run-tab-timeline").click(timeout=20_000)
+    page.locator('#run-timeline [data-view="all"]').click()
 
 
 def start_from_flows(page, task: str) -> str:
@@ -368,6 +375,7 @@ def resume_leg(browser) -> None:
         assert start.get("resumed_by") == resume_id, start
         page.goto(dashboard.base + f"#/sessions/{session}?operation={start_id}")
         expect(page.locator("#operation-resumed-by")).to_contain_text(resume_id, timeout=20_000)
+        open_all_events(page)
         expect(page.locator('#flow-detail .resume-attempt').first).to_be_visible(timeout=20_000)
         # The read model tells the resumed attempt from a retry by its run's lease epoch.
         detail = context.request.get(dashboard.base + f"api/sessions/{session}",
