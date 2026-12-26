@@ -1136,6 +1136,9 @@ class FlowRunner:
         #: None for every other flow: nothing changes.
         self.flow_follow = None
         self.follow_feedback = None
+        #: The trigger and event that started this flow (#1279), recorded as ``trigger``
+        #: in its session from the start; None for a flow a person started.
+        self.trigger_record: dict | None = None
         #: An unchecked flow resumed from a review step's ``flow.infra_wait``: the
         #: review round it stopped in (#1051).
         self._infra_continuation = None
@@ -2426,6 +2429,7 @@ class FlowRunner:
                                  "policy": "required" if s["review"].get("independent", True) else "waived"}
                                 for s in self.steps if "review" in s],
             **({"starter": self.starter_record} if self.starter_record is not None else {}),
+            **({"trigger": self.trigger_record} if self.trigger_record is not None else {}),
             **({"flow_operation": self.operation_binding}
                if self.operation_binding is not None else {}),
             **({"launch_kind": "run"} if self.launch_kind == "run" else {}),

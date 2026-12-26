@@ -74,6 +74,7 @@ def _isolate_garuda_home(tmp_path_factory, monkeypatch):
     )
     monkeypatch.setenv("GARUDA_LEASES_DIR", str(tmp_path_factory.mktemp("garuda-leases")))
     monkeypatch.delenv("GARUDA_RECOVERY_ROOT", raising=False)
+    monkeypatch.delenv("GARUDA_TRIGGERS_ROOT", raising=False)
 
 
 @pytest.fixture(autouse=True)
