@@ -66,6 +66,12 @@ Deferred: planted-bug runs for the older guarantee tests beyond these five; a CI
 check that enforces the rule (it is a review rule for now); fault profiles in
 the fake ACP agent; a pytest marker or plugin form of the helper.
 
+## Real harness sessions
+
+`tests/test_acp_session_replay.py` replays short, real Claude Code and Codex turns
+through the adapter code. [Session recordings](session-recordings.md) says how to
+record a new adapter version and what to do when a replay fails.
+
 ## Owned ACP Docker lifecycle checks
 
 On Linux with a reachable Docker daemon, build the stdlib-only protocol fixture

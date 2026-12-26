@@ -7684,3 +7684,24 @@ and a completed flow's journal is never reopened. CI logs and comments are
 untrusted: filtered by author, bounded, redacted and fenced to the reviewed
 step's first attempt only; the reviewer never sees them. Rounds are capped and
 each must change the pushed tree. This is a guardrail, not a sandbox.
+
+## 2026-12-26: real ACP turns are recorded once and replayed in CI (#1277)
+
+`scripts/record_acp_session.py` (opt-in, a real login, never CI) saves both sides of
+one small turn; `garuda/acp/replay_agent.py` plays the harness's side back and
+`garuda/acp/session_replay.py` compares what `AcpRuntime` made of it with a stored
+result. Both live in the package, like `fake_agent.py` and `conformance.py`, because
+the recorder and the tests share them. The replay is strict about what Garuda sends:
+a different message stops it, and only a listed difference with a reason passes; an
+unused entry fails. Order is replayed, time is not, and two frames whose order was
+chance (an answer to an approval, anything after a turn's end or a cancel) are put in
+one fixed order. The prompt is taken from the recording, so rewording a scenario never
+spoils an old one.
+
+Privacy: a real `session/new` is followed by the account's e-mail address,
+organization and plan (`auth/status_update`), the user's own commands and skills, and
+models only some accounts see. These are blanked by field, not by pattern, before the
+pattern rules of `capture_acp_capabilities.py` run; the file is then refused if any
+secret pattern, home path, user name or computer name is left, and a person reads it
+before it is committed. Unredacted messages exist only in a temporary directory that
+is removed at the end, also after a refusal.
