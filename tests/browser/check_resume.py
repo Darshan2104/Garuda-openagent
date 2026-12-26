@@ -252,7 +252,7 @@ def main() -> None:
         page.route("**/api/health", health)
         page.route("**/api/scenarios/resume", resume)
         page.goto(BASE + "#t=" + TOKEN)
-        settle(page, "() => !document.getElementById('token-panel') && document.querySelector('.nav-link.active')")
+        settle(page, "() => !document.getElementById('token-panel') && document.querySelector('.place[aria-current]')")
 
         # --- available: the block, its confirmation and what it sends ---------------------
         open_session(page, row())

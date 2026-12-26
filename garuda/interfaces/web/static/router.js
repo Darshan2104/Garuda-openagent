@@ -27,8 +27,17 @@ var ROUTES = [
   [/^#\/setup$/, function () { return setupView(); }],
   [/^#\/usage(?:\?range=([0-9a-z]+))?$/, function (m) { return usageView(m[1]); }],
   [/^#\/runtimes$/, function () { return runtimesView(); }],
-  [/^#\/chat$/, function () { return chatView(); }]
+  [/^#\/chat$/, function () { return chatView(); }],
+  // The places without a page of their own yet lead to the first page inside them. The issue
+  // that builds the page replaces its line here (#1273 Activity, #1274 Start and Connections).
+  [/^#\/(?:start|activity|connections)(?:\?.*)?$/, function () { return openPlace(); }]
 ];
+
+/* `#/start` and the like: go to the page the place's link names, without a history entry. */
+function openPlace() {
+  var link = placeOf(routeSection(location.hash));
+  location.replace(link.getAttribute("href"));
+}
 
 function navigate() {
   // stopLive() clears STATE.live as well as the poller: an in-flight poll checks that
@@ -57,8 +66,8 @@ function navigate() {
   setPageTitle("No such view");
   render('<div class="empty" id="no-such-view"><p><strong>No such view.</strong></p>' +
          '<p class="stat-sub">Nothing lives at <code>' + esc(hash) + "</code>.</p>" +
-         '<p class="empty-links"><a class="btn btn-primary" href="#/">Go to the overview</a> ' +
-         '<a class="btn" href="#/runs">Runs</a> <a class="btn" href="#/sessions">Sessions</a></p></div>');
+         '<p class="empty-links"><a class="btn btn-primary" href="#/">Go to Home</a> ' +
+         '<a class="btn" href="#/activity">Activity</a></p></div>');
 }
 
 /* --- route query -------------------------------------------------------------
@@ -93,54 +102,50 @@ function setRouteParams(params, options) {
   else history.replaceState(null, "", url);
 }
 
-/* --- nav --------------------------------------------------------------------
- * Wide windows show every tab. Narrow ones show one menu button naming the current page
- * (with the approvals count), which opens the full list; Escape or choosing a page closes
- * it. Same links either way, so the number keys and Tab order do not change. */
+/* --- places and pages ---------------------------------------------------------
+ * index.html is the one table: a `.place` link per place, naming in `data-owns` the route
+ * sections that belong to it, and a `.subnav` with a `.nav-link` per page inside it. Every
+ * page of a place keeps the place marked, so a run still says you are in Activity. */
+
+function routeSection(hash) {
+  return (hash || "").slice(2).split("?")[0].split("/")[0] || "overview";
+}
+
+function placeOf(section) {
+  return Array.prototype.filter.call(document.querySelectorAll(".place"), function (link) {
+    return link.getAttribute("data-owns").split(" ").indexOf(section) !== -1;
+  })[0] || null;
+}
+
+function markCurrent(node, on) {
+  if (on) node.setAttribute("aria-current", "page"); else node.removeAttribute("aria-current");
+}
 
 function setActiveNav(hash) {
-  var section = hash.slice(2).split("?")[0].split("/")[0] || "overview";
-  var links = document.querySelectorAll(".nav-link");
-  var current = null;
-  for (var i = 0; i < links.length; i++) {
-    var on = links[i].getAttribute("data-nav") === section;
-    links[i].classList.toggle("active", on);
-    if (on) { links[i].setAttribute("aria-current", "page"); current = links[i]; }
-    else links[i].removeAttribute("aria-current");
-  }
-  var label = el("nav-current");
-  if (label) label.textContent = current ? navLabel(current) : "Menu";
+  var section = routeSection(hash);
+  var place = placeOf(section);
+  var page = null;
+  document.querySelectorAll(".place").forEach(function (link) { markCurrent(link, link === place); });
+  document.querySelectorAll(".nav-link").forEach(function (link) {
+    var on = link.getAttribute("data-nav") === section;
+    markCurrent(link, on);
+    if (on) page = link;
+  });
+  document.querySelectorAll(".subnav").forEach(function (nav) {
+    nav.hidden = !place || nav.getAttribute("data-place") !== place.getAttribute("data-place");
+  });
+  var inbox = section === "inbox";
+  markCurrent(el("approvals-button"), inbox);
   // The page's own heading replaces this once it renders (core.js render()).
-  setPageTitle(current ? navLabel(current) : "");
+  setPageTitle(page || place ? navLabel(page || place) : inbox ? "Approvals" : "");
 }
 
+/* A link's own words: Chat also carries a count of waiting chats. */
 function navLabel(link) {
-  return (link.childNodes[0] && link.childNodes[0].textContent || link.textContent).trim();
+  var copy = link.cloneNode(true);
+  copy.querySelectorAll(".nav-count").forEach(function (count) { count.remove(); });
+  return copy.textContent.trim();
 }
-
-function navMenuOpen() {
-  return document.querySelector(".topbar").classList.contains("nav-open");
-}
-
-function setNavMenu(open, focusTarget) {
-  var button = el("nav-menu");
-  document.querySelector(".topbar").classList.toggle("nav-open", open);
-  button.setAttribute("aria-expanded", String(open));
-  if (open) {
-    var first = document.querySelector('.nav-link[aria-current="page"]:not([hidden])') || visibleNavLinks()[0];
-    if (first) first.focus();
-  } else if (focusTarget) {
-    focusTarget.focus();
-  }
-}
-
-el("nav-menu").addEventListener("click", function () { setNavMenu(!navMenuOpen()); });
-el("nav").addEventListener("click", function (event) {
-  if (event.target.closest(".nav-link") && navMenuOpen()) setNavMenu(false);
-});
-document.addEventListener("click", function (event) {
-  if (navMenuOpen() && !event.target.closest(".topbar")) setNavMenu(false);
-});
 
 /* --- token arriving in an open tab -------------------------------------------- */
 
@@ -164,7 +169,6 @@ function onHashChange(event) {
   var token = hashToken(location.hash);
   if (token !== null) { adoptToken(token); return; }
   if (REBOOT_ON_HASH) { REBOOT_ON_HASH = false; boot(); return; }
-  if (navMenuOpen()) setNavMenu(false);
   if (BOOT.pending) return;
   // Another page: focus its container, which outlives the page's own renders, so Tab goes on
   // from the new content and not from <body>. A filter in the same page keeps what it has.
@@ -231,12 +235,15 @@ function boot() {
       var badge = el("mode-badge");
       badge.textContent = health.mode;
       badge.classList.toggle("rw", health.mode === "read-write");
-      el("version-label").textContent = "v" + health.version + " · :" + health.port;
+      el("version-label").textContent = "Garuda " + health.version + ", port " + health.port;
+      el("help-mode").textContent = health.mode === "read-write"
+        ? "This dashboard can start work and answer approvals." : "This dashboard is read-only: it shows work and changes nothing.";
       // Chat needs an agent loop and a dashboard not started read-only, so the nav entry is
       // hidden rather than leading to a page that explains it cannot work.
       if (!health.capabilities.chat) {
         var chatLink = el("nav-chat");
         if (chatLink) chatLink.hidden = true;
+        el("keys-chat").hidden = true;
       }
       navigate();
       if (INBOX_BADGE) refreshInboxBadge(); else startInboxBadge();
@@ -277,13 +284,14 @@ onReconnect(function () {
   refreshInboxBadge();
 });
 
-/* --- approvals count in the nav --------------------------------------------
+/* --- approvals count in the top bar -------------------------------------------
  * A slow read-only poll of the same /api/inbox the Approvals view renders, so a parked
  * request is visible from any page. It answers nothing and refreshes no heartbeat, and the
  * Poller pauses it while the tab is hidden. While the dashboard is unreachable it sends
  * nothing (the connection probe is the one request then), a failure doubles its interval up
- * to BADGE_MAX_MS, and a success or a reconnect resets it. The count is mirrored on the
- * narrow-window menu button so it is visible on every page at every width. */
+ * to BADGE_MAX_MS, and a success or a reconnect resets it. The button is drawn by
+ * paintApprovalsButton() (approvals_sheet.js): a count, "No approvals", or, when the last
+ * check failed, just "Approvals". */
 
 var INBOX_BADGE = null;
 var BADGE_BASE_MS = 20000;
@@ -295,25 +303,13 @@ function startInboxBadge() {
 }
 
 function refreshInboxBadge() {
-  if (CONNECTION.down) return Promise.resolve();
+  if (CONNECTION.down) { paintApprovalsButton(null); return Promise.resolve(); }
   return api("/api/inbox", { keep: true }).then(function (payload) {
     if (INBOX_BADGE) INBOX_BADGE.interval = BADGE_BASE_MS;
-    // Session-file requests, and the asks this dashboard's broker holds for flows it
-    // started; a step's file request for a live ask is the same approval, counted once.
-    var live = payload && payload.live ? payload.live : [];
-    var covered = coveredApprovalKeys(live);
-    var count = (payload && payload.approvals ? payload.approvals : []).filter(function (a) {
-      return !a.expired && !covered[a.session_id + "\u0000" + a.approval_id];
-    }).length + live.length;
-    ["nav-inbox-count", "nav-menu-count"].forEach(function (id) {
-      var badge = el(id);
-      if (!badge) return;
-      badge.textContent = count > 99 ? "99+" : String(count);
-      badge.hidden = count === 0;
-      badge.title = count + " approval" + (count === 1 ? "" : "s") + " waiting";
-    });
+    paintApprovalsButton(openApprovals(payload).length);
   }).catch(function () {
-    // The badge is a convenience; the Approvals view reports errors.
+    // The sheet and the Approvals page report errors; the button only stops claiming a count.
+    paintApprovalsButton(null);
     if (INBOX_BADGE) INBOX_BADGE.interval = Math.min(INBOX_BADGE.interval * 2, BADGE_MAX_MS);
   });
 }
@@ -362,43 +358,34 @@ function toggleKeysHelp(show) {
   if (open) { listTabKeys(); help.showModal(); } else help.close();
 }
 
-/* The tab keys, listed from the tabs this dashboard shows (Chat is hidden when it cannot
- * work), so the help cannot drift from what the keys do. The first ten tabs take 1-9 and 0
- * in order; a tab with its own `data-key` (Chat: c) keeps that letter instead. */
+/* The place keys, listed from the bar itself, so the help cannot drift from what they do. */
 function listTabKeys() {
   var list = el("keys-tabs");
   if (!list) return;
   list.textContent = "";
-  tabKeys().forEach(function (pair) {
+  document.querySelectorAll(".place").forEach(function (link, index) {
     var item = document.createElement("li");
     var key = document.createElement("kbd");
-    key.textContent = pair[0];
+    key.textContent = String(index + 1);
     item.appendChild(key);
-    item.appendChild(document.createTextNode(" " + navLabel(pair[1])));
+    item.appendChild(document.createTextNode(" " + navLabel(link)));
     list.appendChild(item);
   });
 }
 
-/* [[key, link], ...] for every visible tab that has a key. */
-function tabKeys() {
-  var numbered = 0, pairs = [];
-  visibleNavLinks().forEach(function (link) {
-    var own = link.getAttribute("data-key");
-    if (own) { pairs.push([own, link]); return; }
-    if (numbered < 10) { pairs.push([numbered === 9 ? "0" : String(numbered + 1), link]); numbered++; }
-  });
-  return pairs;
-}
-
-function visibleNavLinks() {
-  return Array.prototype.filter.call(document.querySelectorAll(".nav-link"), function (link) { return !link.hidden; });
-}
-
 function onShortcut(event) {
+  // The one shortcut with a modifier, so it also works while typing in a field.
+  if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "k") {
+    event.preventDefault();
+    if (!event.repeat) toggleFinder();
+    return;
+  }
   if (event.metaKey || event.ctrlKey || event.altKey) return;
+  // Search and the approvals sheet are modal: the browser closes them on Escape, and no
+  // single key may act on the page behind them.
+  if (el("finder").open || el("approvals-sheet").open) return;
   if (event.key === "Escape") {
     toggleKeysHelp(false);
-    if (navMenuOpen()) { setNavMenu(false, el("nav-menu")); return; }
     if (isTypingTarget(document.activeElement)) document.activeElement.blur();
     return;
   }
@@ -406,7 +393,8 @@ function onShortcut(event) {
   if (event.key === "?") { toggleKeysHelp(); event.preventDefault(); return; }
   if (event.key === "/") {
     var search = view().querySelector('input[type="search"]');
-    if (search) { search.focus(); search.select(); event.preventDefault(); }
+    event.preventDefault();
+    if (search) { search.focus(); search.select(); } else { toggleKeysHelp(false); openFinder(); }
     return;
   }
   if (event.key === "r") {
@@ -414,10 +402,10 @@ function onShortcut(event) {
     return;
   }
   if (event.key === "t") { toggleTheme(); return; }
-  // 1-9 are the first nine numbered tabs and 0 the tenth, as on a keyboard's number row;
-  // a tab with its own letter (Chat: c) answers to that.
-  var pair = tabKeys().filter(function (p) { return p[0] === event.key; })[0];
-  if (pair) { toggleKeysHelp(false); location.hash = pair[1].getAttribute("href"); }
+  if (event.key === "a") { event.preventDefault(); toggleKeysHelp(false); openApprovalsSheet(); return; }
+  if (event.key === "c" && !el("nav-chat").hidden) { toggleKeysHelp(false); location.hash = "#/chat"; return; }
+  var place = /^[1-5]$/.test(event.key) && document.querySelectorAll(".place")[Number(event.key) - 1];
+  if (place) { toggleKeysHelp(false); location.hash = place.getAttribute("href"); }
 }
 
 document.addEventListener("keydown", onShortcut);

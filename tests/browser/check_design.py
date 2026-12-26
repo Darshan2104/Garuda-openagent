@@ -10,9 +10,8 @@ fixtures (``GARUDA_CHECK_BASE``) and, for the run traces, the inspector's dashbo
   its own (a pill whose state rule went missing renders as plain body text);
 * **chips stay on one line**: every ``.chip[data-chip]`` reads ``key: value`` in ``innerText``
   without a line break (a flex chip once split ``verification: unavailable``);
-* **every tab in the top bar**: from 1221 px (the narrowest width with every tab in the bar)
-  up, no tab runs under the version text or the buttons right of it, read-only and
-  read-write (where Chat shows);
+* **the five places in the top bar**: above phone width no place runs under the controls right
+  of it, read-only and read-write;
 * **a visible focus ring**: every element Tab reaches shows an outline (or, for a field, its
   focus halo).
 
@@ -27,7 +26,7 @@ session names are 600 weight.
 
 With ``GARUDA_CHECK_SNAPSHOTS=1`` it also screenshots every route and fixture state (the
 paused/replaced flows, the step in flight, approvals, chat, Flows, traces with every turn open,
-the phone menu, the keyboard help, the connection banners, the token page, an empty store) at
+the approvals sheet, the keyboard help, the connection banners, the token page, an empty store) at
 1440x900 and 390x844 in light and dark, animations off, into ``<shots>/snap/``. Under
 ``GARUDA_CHECK_CSS_AUDIT`` (``css_audit.py``) each of those is also compared pixel for pixel
 against a baseline stylesheet; that is how a CSS-only refactor proves it changed nothing.
@@ -45,7 +44,7 @@ TOKEN = os.environ.get("GARUDA_CHECK_TOKEN", "check-token")
 SHOTS = Path(os.environ.get("GARUDA_CHECK_SHOTS", tempfile.mkdtemp(prefix="garuda-check-")))
 
 SID = "#/sessions/00000000-0000-0000-0000-0000000000"
-ROUTES = ["#/", "#/flows", "#/flows/plan-only", "#/starters", "#/runs", "#/sessions",
+ROUTES = ["#/", "#/start", "#/activity", "#/connections", "#/flows", "#/flows/plan-only", "#/starters", "#/runs", "#/sessions",
           SID + "03", SID + "05", SID + "08",
           SID + "04", SID + "b5", SID + "e2", SID + "e3", "#/inbox", "#/usage", "#/setup",
           "#/providers", "#/runtimes", "#/chat", "#/nope"]
@@ -147,37 +146,37 @@ FOCUSED = """() => {
 }"""
 
 
-#: The top bar with every tab in it: the last visible tab ends left of the version text and
-#: the buttons right of it, and the tabs fit their box. In read-write mode, where Chat shows,
-#: Chat once ran into the version text at 1280 px ("Chatv1.2.0").
+#: The top bar with the five places in it: the last one ends left of the controls right of it,
+#: nothing in the bar sticks out, and the places fit their box. (Eleven tabs once ran into the
+#: version text at 1280 px.)
 TOPBAR_FITS = """() => {
-  const links = Array.from(document.querySelectorAll('#nav .nav-link')).filter(a => a.offsetParent !== null);
-  const last = links[links.length - 1], nav = document.getElementById('nav');
-  const right = Array.from(document.querySelectorAll('.topbar-right > *')).filter(e => e.offsetParent !== null)
+  const links = Array.from(document.querySelectorAll('.place')).filter(a => a.offsetParent !== null);
+  const last = links[links.length - 1], nav = document.getElementById('places');
+  const right = Array.from(document.querySelectorAll('.bar-end > *')).filter(e => e.offsetParent !== null)
     .map(e => e.getBoundingClientRect().left);
   return { mode: document.getElementById('mode-badge').textContent, last: last ? last.textContent : null,
            lastRight: last ? Math.ceil(last.getBoundingClientRect().right) : null,
            rightLeft: right.length ? Math.floor(Math.min(...right)) : null,
            navFits: nav.scrollWidth <= nav.clientWidth + 1,
-           menu: document.getElementById('nav-menu').offsetParent !== null };
+           places: links.length, page: document.documentElement.scrollWidth, window: innerWidth };
 }"""
 
 
 def topbar_checks(browser, check) -> None:
-    """The full tab bar from 1221 px up, read-only and (with the empty store) read-write."""
+    """The five places in the bar above phone width, read-only and (with the empty store) read-write."""
     from browser_support import settle
 
     bases = [("read-only", BASE)] + [("read-write", EMPTY_BASE)] * bool(EMPTY_BASE)
     for name, base in bases:
-        for width in (1221, 1280, 1366):
+        for width in (761, 900, 961, 1241, 1366):
             context = browser.new_context(viewport={"width": width, "height": 800})
             page = context.new_page()
             page.goto(f"{base}#t={TOKEN}", wait_until="load")
             settle(page, LOADED)
             page.wait_for_function("() => document.getElementById('mode-badge').textContent !== '…'")
             found = page.evaluate(TOPBAR_FITS)
-            check(f"top bar, {name}, at {width}px: every tab in the bar, none under the version text",
-                  not found["menu"] and found["navFits"] and found["lastRight"] is not None
+            check(f"top bar, {name}, at {width}px: five places in the bar, none under the controls",
+                  found["places"] == 5 and found["page"] <= found["window"] and found["navFits"] and found["lastRight"] is not None
                   and found["rightLeft"] is not None and found["lastRight"] <= found["rightLeft"],
                   str(found))
             page.screenshot(path=str(SHOTS / f"design-topbar-{name}-{width}.png"),
@@ -314,7 +313,7 @@ def snapshot_walk(browser, check) -> None:
                     page.locator("#flow-preview-button").click()
                     settle(page, "() => !!document.querySelector('#flow-command')", timeout=20_000)
                     shot(tag, route, "preview")
-            # The app's own states: keyboard help, the phone menu, banners, the token page.
+            # The app's own states: keyboard help, the approvals sheet, banners, the token page.
             page.goto(f"{BASE}#/runs", wait_until="load")
             settle(page, "() => !!document.querySelector('#runs-table')")
             page.locator("body").press("?")
@@ -322,8 +321,9 @@ def snapshot_walk(browser, check) -> None:
             shot("keys-help")
             page.keyboard.press("Escape")
             if width == 390:
-                page.click("#nav-menu")
-                shot("phone-menu")
+                page.click("#approvals-button")
+                settle(page, "() => !document.getElementById('sheet-note').textContent.startsWith('Loading')")
+                shot("approvals-sheet")
                 page.keyboard.press("Escape")
             for reason, refuse in (("down", lambda route: route.abort("connectionrefused")),
                                    ("busy", lambda route: route.fulfill(status=503, body=""))):
@@ -399,10 +399,11 @@ def main() -> int:
             if width == 390:
                 page.goto(f"{BASE}#/sessions", wait_until="load")
                 settle(page, LOADED)
-                page.click("#nav-menu")
+                page.click("#find-button")
+                settle(page, "() => document.querySelectorAll('#finder-hits [role=option]').length > 5")
                 found = page.evaluate(INSPECT)
-                check("the phone menu, open, adds no sideways scroll", found["width"] <= found["window"])
-                page.screenshot(path=str(SHOTS / "design-phone-menu.png"))
+                check("search, open on a phone, adds no sideways scroll", found["width"] <= found["window"])
+                page.screenshot(path=str(SHOTS / "design-phone-search.png"))
                 page.keyboard.press("Escape")
 
                 # --- the Sessions list on a phone: a page of 50 compact cards ----------------

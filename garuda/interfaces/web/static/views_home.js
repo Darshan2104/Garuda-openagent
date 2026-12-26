@@ -60,7 +60,7 @@ function overviewView() {
     '<div class="section-head"><h2 id="home-running-h">Working now</h2></div>' +
     '<ul class="flights" id="home-running-list"></ul><div class="home-status" id="home-running-status"></div></section>' +
     '<section class="home-block" id="home-recent" aria-labelledby="home-recent-h" hidden>' +
-    '<div class="section-head"><h2 id="home-recent-h">Finished</h2><a href="#/sessions">All sessions</a></div>' +
+    '<div class="section-head"><h2 id="home-recent-h">Finished</h2><a href="#/activity">All activity</a></div>' +
     '<ul class="row-list" id="home-recent-list"></ul></section>' +
     "</div>"
   );
@@ -100,6 +100,8 @@ function homeLoad(state, path, key) {
     state[key] = payload;
     state[key + "Error"] = null;
     state[key + "At"] = Date.now();
+    // Listing an ask here opens its run in this tab: the app-level watcher keeps it alive.
+    if (key === "inbox") openApprovals(payload).forEach(function (a) { if (a.source === "dashboard-operation") watchOperation(a.owner); });
     if (key === "overview" && payload.generated_at) state.skew = payload.generated_at * 1000 - Date.now();
     homeRenderAll(state);
   }, function (err) {
@@ -425,7 +427,7 @@ function homeHarnesses(state) {
 
 function homeApprovals(state) {
   if (!state.inbox) return null;
-  return openApprovals(state.inbox).filter(function (a) { return !a.expired; });
+  return openApprovals(state.inbox);
 }
 
 function homeApprovalKey(a) { return "approval:" + approvalKey(a).replace(/\u0000/g, ":"); }
@@ -582,7 +584,7 @@ function homeSessionNeeds(state, o) {
     var list = o.attention[kind];
     if (list && list.total > list.items.length) {
       out.folds.push(homeNeed("more:" + kind, "more", esc(homePlural(list.total - list.items.length, "more " + (HOME_FOLD_WORDS[kind] || kind))),
-        "They are in the list of sessions.", '<a class="btn" href="#/sessions">Open the list</a>'));
+        "They are in Activity.", '<a class="btn" href="#/activity">Open the list</a>'));
     }
   }
   add(o.attention.paused.items.filter(function (r) { return r.pause.resume !== "automatic"; }), "paused", homePausedItem);
@@ -886,7 +888,7 @@ function homeStartHtml(state) {
       (key && !loggedIn ? " Optional with a model key; flows need it." : "");
   var flows = STATE.health && STATE.health.capabilities && STATE.health.capabilities.starter_start;
   var run = homeCommand(HOME_FIRST_RUN) + " Run it in your project's folder" +
-    (flows ? ', or start one from <a href="#/flows">Flows</a>.' : ".");
+    (flows ? ', or start one from <a href="#/start">Start</a>.' : ".");
   function step(name, title, done, html) {
     return '<li data-step="' + name + '" data-done="' + done + '">' + homeState(done ? "completed" : "queued", done ? "Done" : "To do") +
       "<div><strong>" + title + "</strong><p>" + html + "</p></div></li>";
@@ -897,7 +899,7 @@ function homeStartHtml(state) {
     "<p>" + (flows ? "Pick a flow, say what you want done, and watch the agents work here."
       : canWrite() ? "This dashboard cannot start a flow on this computer. Start one in a terminal and watch it work here."
       : "This dashboard is read-only. Start a run in a terminal and watch it work here.") + "</p>" +
-    '<div class="blank-actions">' + (flows ? '<a class="btn btn-primary btn-large" href="#/flows">Start your first flow</a>' : "") +
+    '<div class="blank-actions">' + (flows ? '<a class="btn btn-primary btn-large" href="#/start">Start your first flow</a>' : "") +
     (ready ? "" : '<a class="btn btn-large' + (flows ? " btn-quiet" : "") + '" href="#/setup">Connect a model first</a>') + "</div></div>" +
     '<details class="home-steps"' + (ready && flows ? "" : " open") + "><summary>From a terminal, in three steps</summary><ol>" +
     step("login", "Log in to a harness", !!(loggedIn || key), login) +
@@ -1029,7 +1031,7 @@ function homePaint(state, root) {
   }), busy, homeFlightGone) || left;
   el("home-running").hidden = !el("home-running-list").children.length;
   var hidden = phase === "ready" ? Math.max(0, o.running.total - o.running.items.length) + Math.max(0, flights.length - HOME_FLIGHTS) : 0;
-  homeSet(el("home-running-status"), hidden ? '<p class="home-note">And ' + hidden + ' more. <a href="#/sessions">All sessions</a></p>' : "");
+  homeSet(el("home-running-status"), hidden ? '<p class="home-note">And ' + hidden + ' more. <a href="#/activity">All activity</a></p>' : "");
 
   // Finished. New rows go on top, so the list waits while the user is in it.
   var recent = el("home-recent-list"), done = phase === "ready" ? (o.finished || o.recent) : [];

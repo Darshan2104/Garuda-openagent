@@ -239,3 +239,22 @@ for (const name of ["core.js", "charts.js", "views_sessions.js", "views_usage.js
     assert "<img" not in snapshot_html
     assert rendered["nodes"]["export-csv"]["click"] is True
     assert rendered["nodes"]["export-json"]["click"] is True
+
+
+def test_every_page_belongs_to_exactly_one_place():
+    """index.html is the table of the five places (#1268). A page whose section no place owns
+    would open with nothing marked and, once out of the sub-navigation, be unreachable."""
+    html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
+    router = (STATIC_DIR / "router.js").read_text(encoding="utf-8")
+    places = re.findall(r'<a class="place" href="#/([a-z]*)" data-place="([a-z]+)" data-owns="([a-z ]+)"', html)
+    assert [name for _, name, _ in places] == ["home", "start", "activity", "usage", "connections"]
+    owned = [section for _, _, owns in places for section in owns.split()]
+    assert len(owned) == len(set(owned)), owned
+    routed = set(re.findall(r"\[/\^#\\/([a-z]+)", router)) | {"start", "activity", "connections", "overview"}
+    assert routed - {"inbox"} == set(owned)  # Approvals is the button in the top bar
+    for href, name, owns in places:
+        assert (href or "overview") in owns.split(), name
+    for place, block in re.findall(r'<nav class="subnav" data-place="([a-z]+)".*?>(.*?)</nav>', html, re.S):
+        owns = next(owns for _, name, owns in places if name == place).split()
+        for href, section in re.findall(r'<a href="#/([a-z]+)" class="nav-link" data-nav="([a-z]+)"', block):
+            assert href == section and section in owns, section

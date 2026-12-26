@@ -2276,17 +2276,6 @@ function coveredApprovalKeys(live) {
   return keys;
 }
 
-/* Every request of a GET /api/inbox answer, each once, as the Approvals page and Home show them. */
-function openApprovals(payload) {
-  // This dashboard's own asks first (they expire with the heartbeat), then the session files'.
-  var live = (payload.live || []).map(function (a) { return Object.assign({ source: "dashboard-operation" }, a); });
-  // Listing an ask opens its run in this tab: the app-level watcher keeps it alive.
-  live.forEach(function (a) { if (typeof watchOperation === "function") watchOperation(a.owner); });
-  // A step's own file request for an ask listed live is the same approval: shown once.
-  var covered = coveredApprovalKeys(live);
-  return live.concat((payload.approvals || []).filter(function (a) { return !covered[a.session_id + "\u0000" + a.approval_id]; }));
-}
-
 function approvalRowHtml(a) {
   if (a.source === "dashboard-operation") return liveApprovalRowHtml(a);
   var buttons = canAnswer() && !a.expired
@@ -2347,8 +2336,9 @@ function inboxView() {
   return Promise.resolve();
 }
 
-/* Make `list` hold exactly `items`, in order, reusing the card already there for each one. */
-function syncApprovalCards(list, items) {
+/* Make `list` hold exactly `items`, in order, reusing the card already there for each one.
+ * `rowHtml` draws a new one (default: this page's card; the approvals sheet has its own). */
+function syncApprovalCards(list, items, rowHtml) {
   var existing = {};
   Array.prototype.forEach.call(list.children, function (li) { existing[li.__key] = li; });
   var previous = null;
@@ -2357,7 +2347,7 @@ function syncApprovalCards(list, items) {
     var node = existing[key];
     if (!node) {
       var holder = document.createElement("ul");
-      holder.innerHTML = approvalRowHtml(a);
+      holder.innerHTML = (rowHtml || approvalRowHtml)(a);
       node = holder.firstElementChild;
       node.__key = key;
     }
@@ -2378,7 +2368,14 @@ function refreshInbox(inbox) {
   return api("/api/inbox").then(function (payload) {
     inbox.busy = false;
     if (STATE.inbox !== inbox) return;
-    var all = openApprovals(payload).filter(function (a) { return !inbox.answered[approvalKey(a)]; });
+    // This dashboard's own asks first (they expire with the heartbeat), then the session files'.
+    var live = (payload.live || []).map(function (a) { return Object.assign({ source: "dashboard-operation" }, a); });
+    // Listing an ask here opens its run in this tab: the app-level watcher keeps it alive.
+    live.forEach(function (a) { if (typeof watchOperation === "function") watchOperation(a.owner); });
+    // A step's own file request for an ask listed live is the same approval: shown once.
+    var covered = coveredApprovalKeys(live);
+    var files = (payload.approvals || []).filter(function (a) { return !covered[a.session_id + "\u0000" + a.approval_id]; });
+    var all = live.concat(files).filter(function (a) { return !inbox.answered[approvalKey(a)]; });
     inbox.items = all;
     inbox.loaded = true;
     paintHost("inbox-unreadable", unreadableNote(payload));

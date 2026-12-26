@@ -754,6 +754,8 @@ function setChatNavCount() {
     badge.id = "nav-chat-count";
     link.appendChild(badge);
   }
+  // Chat's link shows only inside Start; the approvals button carries the count everywhere.
+  if (badge.textContent !== String(count)) refreshInboxBadge();
   badge.textContent = String(count);
   badge.hidden = count === 0;
   badge.title = count + " chat approval" + (count === 1 ? "" : "s") + " waiting";

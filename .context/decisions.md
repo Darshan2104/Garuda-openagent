@@ -25,6 +25,17 @@ the main agent only; the harness's subagents are in its cost. Codex stays
 unproved: only single turns are recorded. No user-set price per model: it would
 need its own settings, rate rules and labels, so it is left for a later issue.
 
+## 2026-12-26 — Dashboard navigation: five places, one table in index.html (#1268)
+
+The 11 tabs became five places (Home, Start, Activity, Usage, Connections), with
+Approvals and search in the top bar. Every `#/...` route kept its page;
+`#/start`, `#/activity` and `#/connections` are new and lead to the place's first
+page until #1273 and #1274 build one page each. The markup in `index.html` is the
+only list of places and pages. The number keys are now 1 to 5. Quick search reads
+existing routes only (`/api/flows`, `/api/sessions?q=`) and builds rows with
+`textContent`. The approvals sheet answers through the same code as the Approvals
+page, and the button shows no number when it could not check.
+
 ## 2026-12-26 — Dashboard redesign: the flow drawn as a wing (#1267, proposed)
 
 The redesign (epic #1266) uses one drawing, a line that fans out into agents and

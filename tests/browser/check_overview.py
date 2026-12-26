@@ -74,9 +74,9 @@ with sync_playwright() as p:
     page.wait_for_selector("#home-running-list li")
     check("the token URL lands on the overview", page.evaluate("location.hash") == "#/",
           page.evaluate("location.hash"))
-    check("Overview is the first tab and active",
-          page.locator(".nav-link").first.inner_text() == "Overview"
-          and page.locator('.nav-link.active[data-nav="overview"]').count() == 1)
+    check("Home is the first place and marked",
+          page.locator(".place").first.inner_text() == "Home"
+          and page.locator('.place[data-place="home"][aria-current="page"]').count() == 1)
     check("sessions render while setup is still loading",
           len(held) == 1 and page.locator("#home-recent-list li").count() > 0
           and page.locator('#home-attention-list li[data-kind="harness"]').count() == 0)
@@ -143,7 +143,7 @@ with sync_playwright() as p:
     chips = recent.locator(".home-check").all_inner_texts()  # a row's task may well say "review"
     check("recent never shows a review or self-check as verification",
           chips and not [c for c in chips if "review" in c or "self-check" in c], str(chips))
-    check("recent links to every session", page.locator('#home-recent a[href="#/sessions"]').count() == 1)
+    check("recent links to every session", page.locator('#home-recent a[href="#/activity"]').count() == 1)
 
     unchecked = text(page, "#home-unchecked")
     check("a login nobody confirmed is said, never guessed",
@@ -232,13 +232,13 @@ with sync_playwright() as p:
     after = len([u for u in requests if re.search(r"/api/(overview|setup|providers)", u)])
     check("no overview poller survives navigating away", after == before, f"{after - before} requests")
 
-    # --- shortcuts: 1 is the overview, 2 the next tab -----------------------------------------
+    # --- shortcuts: 1 is Home, 2 the next place -----------------------------------------------
     page.locator("body").click(position={"x": 5, "y": 300})
     page.keyboard.press("1")
     page.wait_for_function("location.hash === '#/'")
     page.keyboard.press("2")
     page.wait_for_function("location.hash === '#/flows'")
-    check("number keys follow the new tab order", True)
+    check("number keys follow the places", True)
 
     # --- an empty answer in read-only mode offers no start links ------------------------------
     page.route("**/api/overview", lambda route: route.fulfill(json={
@@ -250,7 +250,7 @@ with sync_playwright() as p:
     page.wait_for_selector('#home-root[data-phase="first"]', timeout=30000)
     check("read-only empty state: nothing has run, and nothing offers to start",
           "Nothing has run yet" in text(page, "#home-lead") and "read-only" in text(page, "#home-start")
-          and page.locator('#home-root a[href="#/flows"], #home-root a[href="#/starters"], #home-root a[href="#/chat"]').count() == 0)
+          and page.locator('#home-root a[href="#/start"], #home-root a[href="#/flows"], #home-root a[href="#/chat"]').count() == 0)
     page.unroute("**/api/overview")
 
     # --- 390 px, both themes ---------------------------------------------------------------
@@ -283,7 +283,7 @@ with sync_playwright() as p:
               and "Nothing needs you" not in text(empty, "#home-root"))
         starts = empty.evaluate("STATE.health.capabilities.starter_start === true")
         check("empty: one clear way to start where this dashboard can, else why not",
-              empty.locator('#home-start a.btn-primary[href="#/flows"]').count() == (1 if starts else 0)
+              empty.locator('#home-start a.btn-primary[href="#/start"]').count() == (1 if starts else 0)
               and (starts or "cannot start a flow on this computer" in text(empty, "#home-start")))
         check("empty: no roles, so the way to connect a model",
               empty.locator('#home-start .blank-actions a[href="#/setup"]').count() == 1)
