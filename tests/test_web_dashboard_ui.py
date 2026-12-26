@@ -44,7 +44,8 @@ const context = vm.createContext({
     if (!hit) return Promise.reject(new Error("unexpected request " + path));
     const [status, payload] = routes[hit]; return Promise.resolve(response(status, payload)); }});
 for (const name of ["core.js", "views_sessions.js", "views_activity.js", "views_usage.js", "views_chat.js",
-                    "views_runtimes.js", "views_scenarios.js", "views_flows.js", "views_home.js"]) {
+                    "views_runtimes.js", "views_scenarios.js", "views_flows.js", "views_home.js",
+                    "views_orchestrate.js", "views_trajectory.js", "views_run.js"]) {
   vm.runInContext(fs.readFileSync(process.argv[1] + "/" + name, "utf8"), context);
 }
 // router.js boots the app when loaded; only its route-parameter reader is needed here.
@@ -141,7 +142,7 @@ out.ended = context.failureSentence(row).cause;
         "It failed: Model call failed: AuthenticationError: OpenrouterException - "
         "Failed to authenticate request with Clerk"
     )
-    assert "no cause was recorded" not in out["html"]
+    assert "no reason was recorded" not in out["html"] and "Failed to authenticate request" in out["html"]
     assert out["plain"] == "It failed; no cause was recorded beyond its final message."
     assert out["none"] == "It failed; no cause was recorded."
     assert out["ended"] == "It failed: APIError: boom"
@@ -402,10 +403,11 @@ const page = r => context.sessionHeadHtml({row: r, stop: {phase: "idle"}}) + con
   context.sessionResultHtml(r);
 out.crashed = page(row("working", true)); out.working = page(row("working", false)); out.queued = page(row("queued", false));
 """)
-    assert "worker process is gone" in out["crashed"]
-    for claim in ("Still running", "· running", ">live<"):
+    assert "worker process is gone" in out["crashed"] and "It stopped without an outcome." in out["crashed"]
+    for claim in ("Working for", "appears here when it finishes", ">updates by itself<"):
         assert claim not in out["crashed"] and claim in out["working"]
-    assert "Waiting in the queue" in out["queued"] and "running" not in out["queued"].replace('pill running', "")
+    assert "Waiting its turn" in out["queued"] and "It has not started" in out["queued"]
+    assert "Working" not in out["queued"]
 
 
 def test_metered_usage_is_shown_and_an_incomplete_sum_is_a_lower_bound():

@@ -105,8 +105,8 @@ console.log(JSON.stringify({
   deadline: r({kind: "deadline"}),
   resetText: context.pauseResetText(now + 12 * 60), passedText: context.pauseResetText(now - 20 * 60),
   isoFallback: r(Object.assign({}, manual, {reset_at: null, action: "run it after " + new Date((now + 600) * 1000).toISOString()})),
-  block: context.pauseBlockHtml(Object.assign({}, manual, {reset_at: null, action: '<img src=x onerror="1">'}), null, "f-1", "b"),
-  autoBlock: context.pauseBlockHtml({kind: "quota", reset_at: now + 600, resume: "automatic"}, null, "f-1")}));
+  block: context.pauseBlockHtml(Object.assign({}, manual, {reset_at: null, action: '<img src=x onerror="1">'}), "f-1", "b"),
+  autoBlock: context.pauseBlockHtml({kind: "quota", reset_at: now + 600, resume: "automatic"}, "f-1")}));
 """)
     # The reset is known, so the structured fields say it; the recorded sentence is not repeated.
     assert out["manual"] == {"resume": "manual", "text": "run the command after the reset",
@@ -147,9 +147,9 @@ console.log(JSON.stringify({result: context.sessionResultHtml(row), evidence: co
     result = out["result"]
     assert 'id="session-pause-block"' in result and 'data-resume="manual"' in result
     assert "garuda flow resume f-1" in result and "err-text" not in result
-    assert "recorded stop: usage limit reached" in result
-    assert 'id="failure-evidence"' in out["evidence"]  # inside the collapsed Details and evidence
-    assert 'id="failure-evidence"' not in out["failedEvidence"]  # a failure leads with its own card
+    assert "Recorded: usage limit reached" in result
+    assert 'id="failure-evidence"' in out["evidence"]  # under Details, for a failure too: what to do leads
+    assert 'id="failure-evidence"' in out["failedEvidence"] and "failure-evidence" not in result
     assert out["sentence"]["next"] == "Next (resume: manual): run the command after the reset: garuda flow resume f-1."
     assert "recorded next step" not in result  # the reset is known: no second wording of it
     assert 'class="s-sub s-pause" data-resume="manual"' in out["listRow"] and "resume: manual" in out["listRow"]
@@ -246,7 +246,7 @@ const parts = [];
 [manual, unknown, Object.assign({}, manual, {reset_at: now - 600}),
  {kind: "quota", reset_at: now + 600, resume: "automatic", action: "resumes after " + iso(600)}].forEach(p => {
   const r = row(p);
-  parts.push(context.pauseBlockHtml(p, stop, "f-1"), context.sessionResultHtml(r), context.activityRowHtml(listed(r)),
+  parts.push(context.pauseBlockHtml(p, "f-1"), context.sessionResultHtml(r), context.activityRowHtml(listed(r)),
     JSON.stringify(context.failureSentence(r)), context.flowHtml(r.flow, null, {pause: p, id: "f-1"}));
 });
 parts.push(context.flowLiveHtml({session_id: "f-1", state: {work: "done"}, flow: {in_flight: {step: "build",
@@ -281,7 +281,7 @@ console.log(JSON.stringify({settled: context.failureSentence(settled), open: con
     assert "step build (attempt 2) was running" in out["open"]["cause"]
     assert "does not run it again" in out["open"]["next"]
     assert out["bare"]["cause"].startswith("Interrupted:")
-    assert "no cause was recorded" not in out["result"] and "Interrupted:" in out["result"]
+    assert "no reason was recorded" not in out["result"] and "Interrupted:" in out["result"]
 
 
 def test_an_interrupted_attempts_counts_are_labelled_as_last_known():

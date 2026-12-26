@@ -347,7 +347,8 @@ def _node(script: str, data) -> dict:
 const fs = require("fs"), vm = require("vm");
 const context = vm.createContext({sessionStorage: {getItem: () => ""}, location: {hash: ""},
   document: {addEventListener: () => {}}, window: {addEventListener: () => {}}});
-for (const name of ["core.js", "views_sessions.js", "views_orchestrate.js", "views_flows.js"]) {
+for (const name of ["core.js", "views_sessions.js", "views_activity.js", "views_orchestrate.js", "views_flows.js",
+                    "views_trajectory.js", "views_chat.js", "views_run.js"]) {
   vm.runInContext(fs.readFileSync(process.argv[1] + "/" + name, "utf8"), context);
 }
 const data = JSON.parse(fs.readFileSync(0, "utf8"));
@@ -392,7 +393,7 @@ def test_a_flow_without_the_step_draws_nothing_new():
     ({"text": {"unavailable": True}}, "This flow stored no final text"),
     ({"state": "stopped"}, "This flow stored no final text"),
     ({"plain": True}, "This flow stored no final text"),
-    ({"outcome": "failed"}, "The flow did not finish, so it has no result."),
+    ({"outcome": "failed"}, None),  # it did not finish, so no result is claimed
 ])
 def test_the_result_card_points_to_the_summary_of_a_completed_flow(change, said):
     steps = [{"id": "solve", "attempts": [{"attempt": 1, "outputs": [{"type": "summary"}]}]},
@@ -409,7 +410,11 @@ def test_the_result_card_points_to_the_summary_of_a_completed_flow(change, said)
     if change.get("outcome"):
         flow["state"] = "stopped"
     out = _node("console.log(JSON.stringify(context.sessionResultHtml(data)))", row)
-    assert said in out.replace("&#39;", "'").replace("&#x27;", "'")
+    text = out.replace("&#39;", "'").replace("&#x27;", "'")
+    if said is None:
+        assert "What to do" in text and "answer" not in text and 'id="session-final"' not in text
+    else:
+        assert said in text
 
 
 def _finished(**row):
@@ -452,7 +457,7 @@ def test_a_stalled_flow_is_explained_once_with_the_command_to_resume_it():
     row["flow"]["steps"][0]["attempts"] = [{"attempt": 1, "status": "stopped", "stop": {"code": code}}]
     result, pipeline, told = _node("""console.log(JSON.stringify([context.sessionResultHtml(data),
       context.flowHtml(data.flow, null, {ended: true, result: "session-cause"}), context.flowStopTold(data)]))""", row)
-    assert told is True and 'data-copy="garuda flow resume f"' in result
+    assert told is True and 'data-copy-text="garuda flow resume f"' in result
     assert "Every task failed in two rounds" in result and "Every task failed" not in pipeline
     assert 'href="#session-cause"' in pipeline and "paused" not in pipeline
 

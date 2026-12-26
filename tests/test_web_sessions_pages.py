@@ -340,7 +340,8 @@ def test_stop_codes_are_worded_with_the_next_action():
     script = r"""
 const fs = require("fs"), vm = require("vm");
 const context = vm.createContext({sessionStorage: {getItem: () => ""}, location: {hash: ""}, document: {addEventListener() {}}});
-for (const name of ["core.js", "views_sessions.js", "views_activity.js", "views_flows.js"]) {
+for (const name of ["core.js", "views_sessions.js", "views_activity.js", "views_flows.js", "views_orchestrate.js",
+                    "views_trajectory.js", "views_chat.js", "views_run.js"]) {
   vm.runInContext(fs.readFileSync(process.argv[1] + "/" + name, "utf8"), context);
 }
 const out = {};
@@ -422,7 +423,8 @@ def test_a_usage_limit_pause_is_worded_with_its_reset():
     script = r"""
 const fs = require("fs"), vm = require("vm");
 const context = vm.createContext({sessionStorage: {getItem: () => ""}, location: {hash: ""}, document: {addEventListener() {}}});
-for (const name of ["core.js", "views_sessions.js", "views_activity.js", "views_flows.js"]) {
+for (const name of ["core.js", "views_sessions.js", "views_activity.js", "views_flows.js", "views_orchestrate.js",
+                    "views_trajectory.js", "views_chat.js", "views_run.js"]) {
   vm.runInContext(fs.readFileSync(process.argv[1] + "/" + name, "utf8"), context);
 }
 const reset = Math.floor(Date.now() / 1000) + 3 * 3600 + 120;
@@ -454,7 +456,8 @@ def test_the_session_header_says_waiting_while_an_approval_waits():
     script = r"""
 const fs = require("fs"), vm = require("vm");
 const context = vm.createContext({sessionStorage: {getItem: () => ""}, location: {hash: ""}, URLSearchParams, document: {addEventListener() {}}});
-for (const name of ["core.js", "views_sessions.js", "views_activity.js", "views_flows.js"]) {
+for (const name of ["core.js", "views_sessions.js", "views_activity.js", "views_flows.js", "views_orchestrate.js",
+                    "views_trajectory.js", "views_chat.js", "views_run.js"]) {
   vm.runInContext(fs.readFileSync(process.argv[1] + "/" + name, "utf8"), context);
 }
 const row = {session_id: "s", label: "working", state: {work: "working"}, approvals_live: 1, approvals_pending: 1};
@@ -466,9 +469,9 @@ console.log(JSON.stringify({
     result = subprocess.run([node, "-e", script, str(STATIC_DIR)], capture_output=True, text=True, timeout=20)
     assert result.returncode == 0, result.stderr
     out = json.loads(result.stdout)
-    assert 'id="session-label" data-state="waiting">waiting</span>' in out["waiting"]
-    assert 'id="session-label" data-state="working">working</span>' in out["working"]
-    assert 'data-state="crashed">crashed</span>' in out["crashed"]
+    assert 'data-state="waiting" data-label="Needs you">' in out["waiting"] and "It is waiting for you." in out["waiting"]
+    assert 'data-state="running" data-label="Working">' in out["working"] and ">Working" in out["working"]
+    assert 'data-state="crashed" data-label="Crashed">' in out["crashed"] and "waiting" not in out["crashed"]
 
 
 @pytest.mark.parametrize("recovery,automatic", [
@@ -486,7 +489,8 @@ def test_a_quota_stop_says_it_resumes_by_itself_only_while_quota_recovery_waits(
     script = r"""
 const fs = require("fs"), vm = require("vm");
 const context = vm.createContext({sessionStorage: {getItem: () => ""}, location: {hash: ""}, document: {addEventListener() {}}});
-for (const name of ["core.js", "views_sessions.js", "views_activity.js", "views_flows.js"]) {
+for (const name of ["core.js", "views_sessions.js", "views_activity.js", "views_flows.js", "views_orchestrate.js",
+                    "views_trajectory.js", "views_chat.js", "views_run.js"]) {
   vm.runInContext(fs.readFileSync(process.argv[1] + "/" + name, "utf8"), context);
 }
 const recovery = JSON.parse(process.argv[2]);
@@ -536,7 +540,8 @@ def test_the_repeated_failure_stop_is_worded_with_the_next_action():
     script = r"""
 const fs = require("fs"), vm = require("vm");
 const context = vm.createContext({sessionStorage: {getItem: () => ""}, location: {hash: ""}, document: {addEventListener() {}}});
-for (const name of ["core.js", "views_sessions.js", "views_activity.js", "views_flows.js"]) {
+for (const name of ["core.js", "views_sessions.js", "views_activity.js", "views_flows.js", "views_orchestrate.js",
+                    "views_trajectory.js", "views_chat.js", "views_run.js"]) {
   vm.runInContext(fs.readFileSync(process.argv[1] + "/" + name, "utf8"), context);
 }
 console.log(JSON.stringify(context.failureSentence({kind: "flow", session_id: "f1",

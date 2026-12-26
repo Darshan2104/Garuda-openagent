@@ -59,25 +59,35 @@ with sync_playwright() as p:
     page.set_viewport_size({"width": 1440, "height": 1000})
 
     page.goto(f"{BASE}#/sessions/{done}", wait_until="load")
+    page.wait_for_selector("#session-final")
+    check("the page leads with what came out of it, and the task",
+          "Done" in page.locator("#run-headline").inner_text() and "task done" in page.locator("#session-head h1").inner_text(),
+          page.locator("#session-head").inner_text())
+    check("the result shows the stored final message", "ok" in page.locator("#session-final").inner_text())
+    check("forensic records sit in the Details tab, closed at first",
+          page.locator("#run-details #session-ownership").count() == 1
+          and page.locator("#run-details #failure-evidence").count() == 1
+          and not page.locator("#failure-evidence").is_visible())
+    facts = page.locator("#session-facts")
+    check("outcome and verification are two facts, and a self-check is neither",
+          "Completed" in facts.locator('[data-fact="outcome"]').inner_text()
+          and "Not verified" in facts.locator('[data-fact="verification"]').inner_text()
+          and "no evidence" in facts.locator('[data-fact="self-check"]').inner_text()
+          and "not verification" in facts.locator('[data-fact="self-check"]').inner_text(), facts.inner_text())
+    page.click("#run-tab-details")
     page.wait_for_selector("#session-spend")
-    check("the header leads with the task, identity and times",
+    check("Details has the leads with the task, identity and times",
           "task done" in page.locator("#session-task").inner_text()
           and "native" in page.locator("#session-identity").inner_text()
-          and "Ended" in page.locator("#session-times").inner_text()
+          and "ended" in page.locator("#session-times").inner_text()
           and "took" in page.locator("#session-times").inner_text(), page.locator("#session-overview").inner_text())
-    check("the result shows the stored final message", "ok" in page.locator("#session-final").inner_text())
-    check("forensic records sit under one collapsed section",
-          page.locator("#session-evidence").get_attribute("open") is None
-          and page.locator("#session-evidence #session-ownership").count() == 1
-          and page.locator("#session-evidence #failure-evidence").count() == 1
-          and not page.locator("#failure-evidence").is_visible())
-    order = page.evaluate("""() => ['session-overview', 'session-result', 'session-evidence'].map(id =>
+    order = page.evaluate("""() => ['session-result', 'session-overview', 'session-evidence-body'].map(id =>
         document.getElementById(id).getBoundingClientRect().top)""")
-    check("the task and result come before the evidence", order == sorted(order), str(order))
+    check("the result and the task come before the evidence", order == sorted(order), str(order))
     check("a plain run gets no starter evidence card", page.locator("#starter-result").count() == 0
           and "Recorded run evidence" not in page.locator("#view").inner_text())
     check("detail preserves evidence-free self-check",
-          "self-check: no_evidence" in page.locator("#session-facts").inner_text())
+          "self-check: no_evidence" in page.locator("#session-state-facts").inner_text())
     spend = page.locator("#session-spend").inner_text()
     check("spend detail preserves unknown cost and inheritance",
           "cost: unknown" in spend and "known settled USD (lower bound)" in spend
@@ -99,7 +109,7 @@ with sync_playwright() as p:
           and page.evaluate("window.__pwned === undefined"))
     page.unroute(f"**/api/sessions/{done}", hostile_spend)
 
-    page.goto(f"{BASE}#/sessions/{FLOW}", wait_until="load")
+    page.goto(f"{BASE}#/sessions/{FLOW}?view=all", wait_until="load")
     page.wait_for_selector("#flow-detail")
     flow = page.locator("#flow-detail").inner_text()
     check("flow steps and attempts", "code" in flow and "review" in flow and "attempt 1" in flow)
@@ -109,8 +119,9 @@ with sync_playwright() as p:
     check("workspace delta per attempt", "workspace: changed" in flow and "workspace: unchanged" in flow)
     check("the review is its own badge", "review: approved" in page.locator("#flow-review").inner_text()
           and "not verification" in page.locator("#flow-review").inner_text())
-    facts = page.locator("#session-facts").inner_text()
-    check("verification does not borrow the review", "verification: unavailable" in facts, facts)
+    facts = page.locator("#session-facts")
+    check("verification does not borrow the review", "Not yet" in facts.locator('[data-fact="verification"]').inner_text()
+          and "approved" in facts.locator('[data-fact="review"]').inner_text(), facts.inner_text())
     steps = page.locator("#flow-detail .pipe-step")
     check("the flow is a pipeline of its steps in order", steps.count() == 2
           and steps.nth(0).get_attribute("data-step") == "code" and "done" in steps.nth(0).inner_text()
@@ -129,13 +140,16 @@ with sync_playwright() as p:
     page.screenshot(path=str(SHOTS / "sessions-flow.png"), full_page=True)
 
     page.goto(f"{BASE}#/sessions/00000000-0000-0000-0000-000000000008", wait_until="load")
+    page.wait_for_selector("#session-cause")
+    cause = page.locator("#session-cause").inner_text()
+    check("a failure leads with what to do, then why in one sentence, its code and the recorded words",
+          cause.index("What to do") < cause.index("What happened")
+          and "A call to the model failed" in page.locator("#run-happened").inner_text()
+          and page.locator("#session-next").inner_text().strip() != ""
+          and "model_error" in cause and "synthetic failure" in page.locator("#run-recorded").inner_text(), cause)
+    check("the recorded words are redacted there too", "seed-failure-secret" not in page.locator("#view").inner_text())
+    page.click("#run-tab-details")
     page.wait_for_selector("#failure-evidence")
-    check("a failure says why in one sentence, with what to do next",
-          "It failed with model_error" in page.locator("#session-cause").inner_text()
-          and "Next:" in page.locator("#session-next").inner_text(), page.locator("#session-result").inner_text())
-    check("failure evidence leads (outside the collapsed details) when the session failed",
-          page.locator("#session-evidence #failure-evidence").count() == 0 and page.locator("#failure-evidence").is_visible())
-    page.click("#session-evidence > summary")
     evidence = page.locator("#failure-evidence")
     check("original failure remains separate from later recovery refusal",
           "model_error" in evidence.inner_text() and "flow.quota_wait" in evidence.inner_text())
@@ -157,7 +171,7 @@ with sync_playwright() as p:
     check("pending approval is listed", "rm -rf build" in page.locator("#session-approvals").inner_text())
     # --- the conversation panel (F.1): models used, links, escaped ---------------------------
     convo = "00000000-0000-0000-0000-000000000009"
-    page.goto(f"{BASE}#/runs/{convo}", wait_until="load")
+    page.goto(f"{BASE}#/runs/{convo}?tab=details", wait_until="load")
     page.wait_for_selector("#models-table")
     models = page.locator("#models-table").inner_text()
     check("one row per work type", all(w in models for w in ("controller", "collector", "summarizer")))
@@ -167,7 +181,7 @@ with sync_playwright() as p:
           and page.locator("#link-resumed-from a").count() == 1)
     check("hostile names stay text", page.locator("img[src='x']").count() == 0
           and page.evaluate("window.__pwned === undefined"))
-    page.goto(f"{BASE}#/runs/00000000-0000-0000-0000-000000000001", wait_until="load")
+    page.goto(f"{BASE}#/runs/00000000-0000-0000-0000-000000000001?tab=details", wait_until="load")
     page.wait_for_selector("#link-tagged-by")
     check("the other side shows 'tagged by'", page.locator("#link-tagged-by a").count() == 1)
     page.screenshot(path=str(SHOTS / "conversation-panel.png"))

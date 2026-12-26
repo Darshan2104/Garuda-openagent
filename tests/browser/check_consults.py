@@ -37,7 +37,7 @@ with sync_playwright() as p:
     page.goto(f"{BASE}#t={TOKEN}", wait_until="load")
 
     # --- the asking session: nested lanes, rolled-up usage once ---------------------------------
-    page.goto(f"{BASE}#/runs/{ASKER}", wait_until="load")
+    page.goto(f"{BASE}#/runs/{ASKER}?tab=details", wait_until="load")
     page.wait_for_selector("#consults-panel")
     lanes = {li.get_attribute("data-request"): li for li in page.locator("li.consult-lane").all()}
     status = {k: v.get_attribute("data-status") for k, v in lanes.items()}
@@ -72,7 +72,7 @@ with sync_playwright() as p:
     page.screenshot(path=str(SHOTS / "consult-lanes.png"))
 
     # --- a consult that could not be reaped: quarantined, no receipt, changes unknown ---------------
-    page.goto(f"{BASE}#/runs/{STUCK}", wait_until="load")
+    page.goto(f"{BASE}#/runs/{STUCK}?tab=details", wait_until="load")
     page.wait_for_selector("#consults-panel")
     stuck = page.locator("li.consult-lane").first
     text = stuck.inner_text()

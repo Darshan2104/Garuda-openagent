@@ -234,22 +234,24 @@ with sync_playwright() as p:
     injected_failures[0] = False
 
     # The run ends while the page is open: it updates in place, keeping what was opened.
-    page.click("#session-evidence > summary")
-    page.evaluate("window.__evidence = document.getElementById('session-evidence')")
-    check("the task's first lines lead the page, the rest behind a toggle",
-          "watch the quiet session" in page.locator("#session-task .task-preview").inner_text()
-          and page.locator("#session-task details").count() == 1)
-    page.click("#session-task summary")
+    check("the task's first line leads the page",
+          "watch the quiet session" in page.locator("#session-head h1").inner_text()
+          and "detail line 5" not in page.locator("#session-head").inner_text())
+    page.click("#run-tab-details")
+    check("the whole task is under Details", "detail line 5" in page.locator("#session-task").inner_text())
+    page.fill("#raw-filter", "kept")
+    page.evaluate("window.__filter = document.getElementById('raw-filter')")
     store.finish(QUIET, AgentResult(success=True, final_message="all done here", messages=[],
                                     turns=1, metadata={}))
     check("the label leaves 'working' when the run finishes, without a reload",
-          text_contains(page, "#session-label", "completed", timeout=20_000),
+          text_contains(page, "#session-label", "Done", timeout=20_000),
           page.locator("#session-label").inner_text())
     check("the result appears", text_contains(page, "#session-final", "all done here"))
-    check("what the user opened stays open", page.evaluate(
-        "window.__evidence === document.getElementById('session-evidence') && window.__evidence.open"
-        " && document.querySelector('#session-task details').open"))
-    check("the live panel says the log finished", text_contains(page, "#live-events", "finished"))
+    check("the open tab, the focus and what was typed stay", page.evaluate(
+        "window.__filter === document.activeElement && window.__filter.value === 'kept'"
+        " && !document.getElementById('run-details').hidden"))
+    check("nothing says the log is still followed", settle(
+        page, "() => !/connected|waiting|streamed/.test(document.getElementById('live-events').textContent)"), live_text(page))
     page.screenshot(path=str(SHOTS / "background-live-finished.png"), full_page=True)
 
     # --- approvals: counts, polling, answer, expired, stale page --------------------------------
@@ -339,7 +341,7 @@ with sync_playwright() as p:
     check("Cancel leaves it running", page.locator("#session-stop").count() == 1 and not cancels)
     page.click("#session-stop")
     page.dblclick("#session-stop-confirm")
-    page.wait_for_selector('#session-label:text-is("cancelled")')
+    page.wait_for_selector('#session-label:text-is("Stopped")')
     check("a queued session stops before it starts", True)
     check("the stop was sent once", len(cancels) == 1, str(cancels))
     check("the server's answer is shown", page.locator("#session-stop-result").inner_text().strip() != "")

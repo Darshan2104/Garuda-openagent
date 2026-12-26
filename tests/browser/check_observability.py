@@ -48,7 +48,7 @@ with sync_playwright() as p:
     page.goto(f"{BASE}#t={TOKEN}", wait_until="load")
 
     # --- native: one row per work type -----------------------------------------------------
-    page.goto(f"{BASE}#/runs/{N['native']}", wait_until="load")
+    page.goto(f"{BASE}#/runs/{N['native']}?tab=details", wait_until="load")
     page.wait_for_selector("#models-table")
     native = rows(page)
     check("a row per work type", set(native) == {"controller", "collector", "classifier", "summarizer"},
@@ -72,7 +72,7 @@ with sync_playwright() as p:
           all("runtime tenure unknown" in text for text in executions.all_inner_texts()), agent_line)
 
     # --- ACP, cumulative reports with a replay: two deltas, models not reported ---------------
-    page.goto(f"{BASE}#/runs/{N['acp']}", wait_until="load")
+    page.goto(f"{BASE}#/runs/{N['acp']}?tab=details", wait_until="load")
     page.wait_for_selector("#models-table")
     acp = rows(page)
     (row,) = acp.values()
@@ -101,7 +101,7 @@ with sync_playwright() as p:
           tenure_rows.count() == 1 and "2 recorded executions" in tenure_text
           and all("runtime tenure 1" in text for text in acp_executions.all_inner_texts()), tenure_text)
     page.screenshot(path=str(SHOTS / "obs-acp-prompts.png"))
-    page.goto(f"{BASE}#/runs/{N['acp_turns']}", wait_until="load")
+    page.goto(f"{BASE}#/runs/{N['acp_turns']}?tab=details", wait_until="load")
     page.wait_for_selector("#models-table")
     (turns,) = rows(page).values()
     check("a duplicated per-turn report counts once", turns[4] == "2", str(turns))
@@ -112,33 +112,33 @@ with sync_playwright() as p:
           and "prompt unknown" in unknown_text, unknown_text)
 
     # --- fallback: one story ----------------------------------------------------------------------
-    page.goto(f"{BASE}#/runs/{N['fallback']}", wait_until="load")
+    page.goto(f"{BASE}#/runs/{N['fallback']}?tab=details", wait_until="load")
     page.wait_for_selector("#conversation-panel")
     check("the fallback is told", "Started on codex after claude (harness.logged_out)"
           in page.locator("#fallback-note").inner_text())
     check("it links back to what it continued", page.locator("#link-resumed-from a").count() == 1)
 
     # --- a multi-round flow: step roles are its work types -----------------------------------------
-    page.goto(f"{BASE}#/runs/{N['flow']}", wait_until="load")
+    page.goto(f"{BASE}#/runs/{N['flow']}?tab=details", wait_until="load")
     page.wait_for_selector("#models-table")
     flow_rows = rows(page)
     check("flow steps are work types", {"flow step: coder", "flow step: reviewer"} <= set(flow_rows),
           str(sorted(flow_rows)))
     check("two rounds of each step", flow_rows["flow step: coder"][3] == "2"
           and flow_rows["flow step: reviewer"][3] == "2", str(flow_rows))
-    page.goto(f"{BASE}#/sessions/{N['flow']}", wait_until="load")
+    page.goto(f"{BASE}#/sessions/{N['flow']}?view=all", wait_until="load")
     page.wait_for_selector("#flow-detail")
     check("both attempts of each step are listed", page.locator("li.attempt").count() == 4,
           str(page.locator("li.attempt").count()))
 
     # --- tags across harnesses and projects, with the sharing receipt ---------------------------------
-    page.goto(f"{BASE}#/runs/{N['tagger']}", wait_until="load")
+    page.goto(f"{BASE}#/runs/{N['tagger']}?tab=details", wait_until="load")
     page.wait_for_selector("#link-tagged")
     check("it tagged an ACP session and another project's", page.locator("#link-tagged a").count() == 2)
     check("the cross-project share shows its receipt", page.locator("#link-tagged .receipt").count() == 1
           and "other project" in page.locator("#link-tagged").inner_text())
     page.screenshot(path=str(SHOTS / "obs-tags.png"))
-    page.goto(f"{BASE}#/runs/{N['acp']}", wait_until="load")
+    page.goto(f"{BASE}#/runs/{N['acp']}?tab=details", wait_until="load")
     page.wait_for_selector("#link-tagged-by")
     check("the ACP session shows who tagged it", page.locator("#link-tagged-by a").count() == 1)
 

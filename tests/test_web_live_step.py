@@ -201,7 +201,8 @@ def _node(script: str) -> dict:
     prelude = r"""
 const fs = require("fs"), vm = require("vm");
 const context = vm.createContext({sessionStorage: {getItem: () => ""}, location: {hash: ""}, document: {addEventListener() {}}});
-for (const name of ["core.js", "views_sessions.js", "views_activity.js", "views_flows.js"]) {
+for (const name of ["core.js", "views_sessions.js", "views_activity.js", "views_flows.js", "views_orchestrate.js",
+                    "views_trajectory.js", "views_chat.js", "views_run.js"]) {
   vm.runInContext(fs.readFileSync(process.argv[1] + "/" + name, "utf8"), context);
 }
 """

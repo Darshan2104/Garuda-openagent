@@ -272,7 +272,7 @@ def main() -> int:
         page.evaluate("SESSION_ROW_MS = 400")
 
         # --- the session page of a flow with a step in flight ----------------------------------
-        page.goto(f"{BASE}#/sessions/{FLOW_LIVE}", wait_until="load")
+        page.goto(f"{BASE}#/sessions/{FLOW_LIVE}?view=all", wait_until="load")
         check("the live block renders", count_is(page, '#flow-live[data-state="running"]', 1))
         live = page.evaluate("""async ([id, token]) => {
           const r = await fetch('/api/sessions/' + id, {headers: {'X-Garuda-Token': token}});
@@ -357,21 +357,22 @@ def main() -> int:
         # --- the flow trace page renders the same block --------------------------------------
         page.goto(f"{BASE}#/runs/{FLOW_LIVE}", wait_until="load")
         check("the trace page shows the same live block",
-              text_contains(page, '#flow-in-progress #flow-live [data-live="turns"] dd', "5 turns"))
+              text_contains(page, '#run-timeline #flow-live [data-live="turns"] dd', "5 turns"))
 
         # --- a paused flow -------------------------------------------------------------------
-        page.goto(f"{BASE}#/sessions/{FLOW_PAUSED}", wait_until="load")
+        page.goto(f"{BASE}#/sessions/{FLOW_PAUSED}?view=all", wait_until="load")
         check("a paused flow says its pause in the Result",
-              text_contains(page, '#session-pause-block[data-resume="automatic"]', "usage limit"))
-        paused = page.locator("#session-pause-block").inner_text()
+              count_is(page, '#session-pause-block[data-resume="automatic"]', 1)
+              and "usage limit" in page.locator("#run-happened").inner_text())
+        paused = page.locator("#session-cause").inner_text()
         check("and when it resets, and that it resumes by itself (resume: automatic)",
-              "in 3h" in paused and "resumes automatically after the reset" in paused, paused)
+              "in 3h" in paused and "Resumes automatically after the reset" in paused, paused)
         check("and only there: no live card repeats it (it is not running)",
               page.locator("#session-live-step").count() == 0 and page.locator("#flow-live").count() == 0)
         page.screenshot(path=str(SHOTS / "live-paused-1440-light.png"), full_page=True)
 
         # --- a checked flow paused on a usage limit: resume by hand, after the reset ---------
-        page.goto(f"{BASE}#/sessions/{FLOW_LIMIT}", wait_until="load")
+        page.goto(f"{BASE}#/sessions/{FLOW_LIMIT}?view=all", wait_until="load")
         row = page.evaluate("""async ([id, token]) => {
           const r = await fetch('/api/sessions/' + id, {headers: {'X-Garuda-Token': token}});
           return await r.json();
@@ -381,7 +382,8 @@ def main() -> int:
               and row["pause"]["kind"] == "quota", str(row.get("pause")))
         check("the pause leads the Result, with the reset and the command to run",
               count_is(page, '#session-pause-block[data-resume="manual"]', 1)
-              and "usage limit, resets" in block.inner_text() and "(in 1" in block.inner_text()
+              and "usage limit, resets" in page.locator("#run-happened").inner_text()
+              and "(in 1" in page.locator("#run-happened").inner_text()
               and f"garuda flow resume {FLOW_LIMIT}" in block.inner_text()
               and block.locator("button.copy-fix").count() == 1, block.inner_text() if block.count() else "")
         check("its reset is said from the structured fields, never as a raw timestamp",
@@ -389,54 +391,55 @@ def main() -> int:
               and not re.search(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}", page.locator("#view").inner_text()),
               block.inner_text())
         check("the pause is said once: no Step paused card", page.locator("#session-live-step").count() == 0)
-        check("the header says paused", page.locator("#session-label").inner_text() == "paused")
-        check("a pause is not a failure to investigate: its evidence stays collapsed",
-              page.locator("#session-failure-host #failure-evidence").count() == 0
-              and page.locator("#session-evidence #failure-evidence").count() == 1)
+        check("the header says paused", page.locator("#session-label").inner_text() == "Paused"
+              and "It is paused." in page.locator("#run-headline").inner_text())
+        check("a pause is not a failure to investigate: its evidence stays under Details",
+              page.locator("#run-details #failure-evidence").count() == 1
+              and not page.locator("#failure-evidence").is_visible())
         marker = page.locator('#flow-detail .pipe-pause[data-resume="manual"]')
         check("the pipeline's paused step is a short marker pointing to the Result, without the command",
-              marker.count() == 1 and "paused — usage limit, see Result" in marker.inner_text()
+              marker.count() == 1 and "paused — usage limit, see What to do" in marker.inner_text()
               and "garuda flow resume" not in page.locator("#flow-detail").inner_text(),
               marker.inner_text() if marker.count() else "")
         stop_line = page.locator('#flow-detail .attempt[data-pause="quota"] .attempt-stop[data-state="paused"]')
         check("the paused attempt's stop reads as a pause, its code in the tooltip",
-              stop_line.count() == 1 and "stopped on a usage limit — see Result" in stop_line.inner_text()
+              stop_line.count() == 1 and "stopped on a usage limit — see What to do" in stop_line.inner_text()
               and "flow.step_failed" in (stop_line.get_attribute("title") or ""),
               stop_line.inner_text() if stop_line.count() else "")
         bad = failure_styled(page, "#session-result, #flow-detail")
         check("nothing failure-styled in the Result or the pipeline of a paused flow", not bad, str(bad))
         page.click('#flow-detail .pipe-pause a[data-scroll-to="session-cause"]')
-        check("'see Result' scrolls to it and keeps the route",
-              page.evaluate("location.hash") == f"#/sessions/{FLOW_LIMIT}"
+        check("'see What to do' scrolls to it and keeps the route",
+              page.evaluate("location.hash") == f"#/sessions/{FLOW_LIMIT}?view=all"
               and page.locator("#session-cause").is_visible() and page.locator("#no-such-view").count() == 0,
               page.evaluate("location.hash"))
-        page.goto(f"{BASE}#/sessions/{FLOW_LIMIT_PASSED}", wait_until="load")
+        page.goto(f"{BASE}#/sessions/{FLOW_LIMIT_PASSED}?view=all", wait_until="load")
         page.wait_for_selector("#session-pause-block")
         bad = failure_styled(page, "#session-result, #flow-detail")
         check("after the reset too, nothing failure-styled", not bad
               and count_is(page, '#flow-detail .attempt-stop[data-state="paused"]', 1), str(bad))
         check("after the reset it says so, never a negative countdown",
-              text_contains(page, "#session-pause-block", "reset passed")
+              text_contains(page, "#session-pause-block", "Reset passed")
               and "run the command to continue" in page.locator("#session-pause-block").inner_text()
-              and " ago)" not in page.locator("#session-pause-block").inner_text(),
+              and " ago)" not in page.locator("#session-cause").inner_text(),
               page.locator("#session-pause-block").inner_text())
         page.goto(f"{BASE}#/runs/{FLOW_LIMIT}", wait_until="load")
-        check("the flow trace says the same", text_contains(page, "#flow-stopped", "resume: manual")
-              and f"garuda flow resume {FLOW_LIMIT}" in page.locator("#flow-stopped").inner_text(),
-              page.locator("#flow-stopped").inner_text() if page.locator("#flow-stopped").count() else "")
-        page.wait_for_selector('#flow-steps .attempt-stop[data-state="paused"]')
-        bad = failure_styled(page, "#flow-summary, #flow-steps, #trace-status")
+        check("the run link says the same", count_is(page, '#session-pause-block[data-resume="manual"]', 1)
+              and f"garuda flow resume {FLOW_LIMIT}" in page.locator("#session-cause").inner_text(),
+              page.locator("#session-cause").inner_text() if page.locator("#session-cause").count() else "")
+        page.wait_for_selector('#session-flow-host .attempt-stop[data-state="paused"]')
+        bad = failure_styled(page, ".run-top, #session-flow-host")
         check("the trace's summary and pipeline show the pause, nothing failure-styled", not bad
-              and "see How it ended" in page.locator('#flow-steps .attempt-stop[data-state="paused"]').inner_text(),
+              and "see What to do" in page.locator('#session-flow-host .attempt-stop[data-state="paused"]').inner_text(),
               str(bad))
 
         # --- an interrupted attempt: last known counts, from the progress file --------------
-        page.goto(f"{BASE}#/sessions/{FLOW_INTERRUPTED}", wait_until="load")
+        page.goto(f"{BASE}#/sessions/{FLOW_INTERRUPTED}?view=all", wait_until="load")
         page.wait_for_selector("#session-cause")
         cause = page.locator("#session-cause").inner_text()
         check("an interrupted flow says what is recorded, not 'no cause was recorded'",
               "Interrupted: the flow's process stopped before step build finished" in cause
-              and f"garuda flow resume {FLOW_INTERRUPTED} runs it again" in cause
+              and "it runs the step again" in cause and f"garuda flow resume {FLOW_INTERRUPTED}" in cause
               and "no cause was recorded" not in cause, cause)
         loop = page.locator('#flow-detail .turn-loop[data-source="progress"]')
         check("an interrupted attempt shows its last known counts, labelled",
@@ -446,7 +449,7 @@ def main() -> int:
               and "continued with another turn" in loop.inner_text(), loop.inner_text() if loop.count() else "")
 
         # --- a completed flow's replaced attempts: history, not failures ----------------------
-        page.goto(f"{BASE}#/sessions/{FLOW_REPLACED}", wait_until="load")
+        page.goto(f"{BASE}#/sessions/{FLOW_REPLACED}?view=all", wait_until="load")
         page.wait_for_selector('#flow-detail .attempt[data-replaced]')
         first = page.locator('#flow-detail li.pipe-step[data-step="build"] .attempt[data-attempt="1"]')
         check("an interrupted attempt a later one replaced says so, keeping its sentence",
@@ -459,10 +462,10 @@ def main() -> int:
         bad = failure_styled(page, "#session-result, #flow-detail")
         check("a completed flow with replaced attempts shows nothing failure-styled", not bad, str(bad))
         page.goto(f"{BASE}#/runs/{FLOW_REPLACED}", wait_until="load")
-        page.wait_for_selector('#flow-steps .attempt[data-replaced="2"]')
-        bad = failure_styled(page, "#flow-steps")
+        page.wait_for_selector('#session-flow-host .attempt[data-replaced="2"]')
+        bad = failure_styled(page, "#session-flow-host")
         check("nor does its trace's pipeline", not bad, str(bad))
-        page.goto(f"{BASE}#/sessions/{FLOW_INTERRUPTED}", wait_until="load")
+        page.goto(f"{BASE}#/sessions/{FLOW_INTERRUPTED}?view=all", wait_until="load")
         page.wait_for_selector("#flow-detail .attempt-stop")
         # A SIGTERM or Ctrl-C stop is resumable (`flow.interrupted`), so it reads as a
         # pause, as `garuda flow show` says, not as a failure.
@@ -474,7 +477,7 @@ def main() -> int:
               page.locator("#flow-detail .attempt").first.inner_text())
 
         # --- a flow whose step is not running: no stale live card ----------------------------
-        page.goto(f"{BASE}#/sessions/{FLOW_DEAD}", wait_until="load")
+        page.goto(f"{BASE}#/sessions/{FLOW_DEAD}?view=all", wait_until="load")
         page.wait_for_selector("#session-result")
         live_dead = page.evaluate("""async ([id, token]) => {
           const r = await fetch('/api/sessions/' + id, {headers: {'X-Garuda-Token': token}});
@@ -493,7 +496,7 @@ def main() -> int:
               dead_step.inner_text()[:200])
 
         # --- a step without a silence limit: the quiet line names no limit -------------------
-        page.goto(f"{BASE}#/sessions/{FLOW_NO_SILENCE}", wait_until="load")
+        page.goto(f"{BASE}#/sessions/{FLOW_NO_SILENCE}?view=all", wait_until="load")
         page.wait_for_selector('#session-live-step [data-live="quiet"]')
         nolimit = page.evaluate("""async ([id, token]) => {
           const r = await fetch('/api/sessions/' + id, {headers: {'X-Garuda-Token': token}});
@@ -531,7 +534,7 @@ def main() -> int:
               "no silence limit is set" in quiet_text and "within its limit" not in quiet_text, quiet_text)
 
         # --- a finished flow's measures on its session page ----------------------------------
-        page.goto(f"{BASE}#/sessions/{FLOW_DONE}", wait_until="load")
+        page.goto(f"{BASE}#/sessions/{FLOW_DONE}?view=all", wait_until="load")
         check("the session page shows the Measured table", count_is(page, "#session-measure-host #flow-measure tr.measure-row", 2)
               and "flow total" in page.locator("#flow-measure").inner_text().lower())
         check("no live block once the flow finished", page.locator("#flow-live").count() == 0)
@@ -607,11 +610,12 @@ def main() -> int:
         check("the failed filter keeps a paused flow, as its recorded outcome and the Sessions list do",
               page.locator(f'tr.run-row[data-sid="{FLOW_LIMIT}"]').count() == 1)
         page.goto(f"{BASE}#/runs/{FLOW_LIMIT}", wait_until="load")
-        page.wait_for_selector("#trace-pause")
+        page.wait_for_selector("#session-pause-block")
         check("the run's header says paused, why and how it resumes",
-              page.locator("#trace-status .pill.paused").count() == 1
-              and "resume: manual" in page.locator("#trace-pause").inner_text(),
-              page.locator("#trace-status").inner_text())
+              page.locator('#session-label[data-state="paused"]').count() == 1
+              and page.locator('#session-pause-block[data-resume="manual"]').count() == 1
+              and "Usage limit" in page.locator("#run-headline").inner_text(),
+              page.locator("#session-head").inner_text())
         page.goto(f"{BASE}#/activity?steps=1", wait_until="load")
         page.wait_for_selector(f'li.act-row[data-session="{CHILD}"]')
         child_row = page.locator(f'li.act-row[data-session="{CHILD}"]')
@@ -624,12 +628,12 @@ def main() -> int:
             page.set_viewport_size({"width": width, "height": 1000})
             for scheme in ("light", "dark"):
                 page.emulate_media(color_scheme=scheme)
-                for name, hash_ in (("live-limit", f"#/sessions/{FLOW_LIMIT}"),
-                                    ("live-interrupted", f"#/sessions/{FLOW_INTERRUPTED}"),
-                                    ("live-step", f"#/sessions/{FLOW_LIVE}"),
+                for name, hash_ in (("live-limit", f"#/sessions/{FLOW_LIMIT}?view=all"),
+                                    ("live-interrupted", f"#/sessions/{FLOW_INTERRUPTED}?view=all"),
+                                    ("live-step", f"#/sessions/{FLOW_LIVE}?view=all"),
                                     ("live-trace", f"#/runs/{FLOW_LIVE}"),
-                                    ("live-paused", f"#/sessions/{FLOW_PAUSED}"),
-                                    ("live-measured", f"#/sessions/{FLOW_DONE}"),
+                                    ("live-paused", f"#/sessions/{FLOW_PAUSED}?view=all"),
+                                    ("live-measured", f"#/sessions/{FLOW_DONE}?view=all"),
                                     ("live-overview", "#/"), ("live-sessions", "#/sessions")):
                     page.goto(f"{BASE}{hash_}", wait_until="load")
                     ready = {"live-step": "#flow-live", "live-trace": "#flow-live", "live-paused": "#session-pause-block",

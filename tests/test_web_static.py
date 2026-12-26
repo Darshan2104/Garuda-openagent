@@ -142,7 +142,8 @@ def test_session_row_renders_spend_chips_as_escaped_text():
     script = r"""
 const fs = require("fs"), vm = require("vm");
 const context = vm.createContext({sessionStorage: {getItem: () => ""}, location: {hash: ""}, document: {addEventListener() {}}});
-for (const name of ["core.js", "views_sessions.js", "views_activity.js", "views_flows.js"]) {
+for (const name of ["core.js", "views_sessions.js", "views_activity.js", "views_flows.js", "views_orchestrate.js",
+                    "views_trajectory.js", "views_chat.js", "views_run.js"]) {
   vm.runInContext(fs.readFileSync(process.argv[1] + "/" + name, "utf8"), context);
 }
 const hostile = '<img src=x onerror="window.__pwned=1">';
@@ -155,7 +156,8 @@ const row = {session_id: "s", label: "completed", state: {}, workspace: null,
   usage: "unknown", cost: "unknown", spend: spend, self_check: {status: "no_evidence"},
   run: {}, activity: {status: "completed", flow: null, models: [], stop: null}};
 const html = context.activityRowHtml(row);
-const detailHtml = context.sessionResultHtml(row) + context.sessionUsageHtml(row, true);
+const detailHtml = context.sessionResultHtml(row) + context.runFactsHtml(row) + context.sessionEvidenceHtml(row) +
+  context.sessionUsageHtml(row, true);
 // Every projected value goes through the same escaping boundary, including counters/caps.
 for (const key of Object.keys(spend)) {
   if (!["state", "cost_status", "inherited"].includes(key)) spend[key] = hostile;
@@ -175,6 +177,7 @@ console.log(JSON.stringify({html, hostileHtml, detailHtml, hostileDetail}));
     html, detail = rendered["html"], rendered["detailHtml"]
     # A finished run nothing verified says so; its self-check and spend are on its own page.
     assert ">Done</span>" in html and ">Not verified</span>" in html
+    assert 'data-fact="self-check"><dt>Self-check</dt><dd><b>no evidence</b>' in detail
     assert 'data-chip="self-check"><span class="chip-k">self-check:</span> no_evidence' in detail
     assert "data-chip" not in html
     assert 'data-chip="token cap"><span class="chip-k">token cap:</span> 400000' in detail

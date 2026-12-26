@@ -515,7 +515,7 @@ function wireOperationApprovals(host, after) {
 /* The starter card. With `split` (the session page) it returns the result and next action
  * apart from the coverage, integrity, identities and receipts, which that page keeps under
  * "Details and evidence"; the session page already shows the state chips, so only the review
- * chip stays. Without it (the Trace page) it is one card, as before. */
+ * chip stays. Without it it is one card. */
 function starterResultHtml(row, split) {
   var state = row.state || {}, coverage = row.coverage || {}, action = row.next_action || {};
   var legacy = row.starter_metadata === "legacy";

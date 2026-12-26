@@ -138,7 +138,8 @@ def _render(script):
     """The shipped renderers, with the Flows and Overview scripts beside the session page's."""
     return _node(r"""
 context.document = {addEventListener: () => {}};
-for (const name of ["views_scenarios.js", "views_flows.js", "views_home.js"]) {
+for (const name of ["views_scenarios.js", "views_flows.js", "views_home.js", "views_orchestrate.js", "views_trajectory.js",
+                    "views_chat.js", "views_run.js"]) {
   vm.runInContext(fs.readFileSync(process.argv[1] + "/" + name, "utf8"), context);
 }
 """ + script)
