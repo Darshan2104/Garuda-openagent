@@ -77,7 +77,7 @@ function connLimits(card) {
   var active = (limits.events || []).filter(function (e) { return e.state === "active"; })[0];
   if (active) return '<p class="conn-limit"><span class="state" data-state="paused">Limit reached</span> ' + (active.reset_at ? "Resets " + esc(untilEpochText(active.reset_at)) : "") + "</p>";
   if (!windows.length) {
-    return '<p class="conn-limit meta">Limits unknown' + (/no documented/.test(limits.reason || "") ? ": " + esc(card.name) + " does not publish them." : ": not read yet.") + "</p>";
+    return '<p class="conn-limit meta">Limits unknown' + (/no documented/.test(limits.reason || "") ? ": " + esc(card.name) + ' has no command for them. <a href="#/usage">Usage</a> shows what its runs last reported.' : ": not read yet.") + "</p>";
   }
   return windows.map(function (w) {
     var left = Math.max(0, Math.round((1 - w.used_fraction) * 100));
