@@ -724,7 +724,7 @@ and worked; **declared** means it is advertised but not proven here;
 | Stdio MCP servers in `session/new` | Supported (an `mcpServers` list is accepted) | Supported | No MCP tools for that session |
 | HTTP MCP servers | Declared | Declared | Not used |
 | Permission mode selection | Supported: id `mode`; every value (`default`, `acceptEdits`, `plan`, `auto`, `bypassPermissions`) selected and reported back | Supported: id `mode`; every value (`read-only`, `workspace-write`, `agent`, `agent-full-access`) selected and reported back | Named modes and mapped readonly modes require a proven adapter version |
-| `usage_update` accounting | Context snapshot each turn on 0.85.0: `used`, `size`, an estimated `cost` in USD and the model that ran (`_meta`), observed with a prompt. Unknown on 0.110.1. | Context snapshot each turn on 2.1.1: `used`, `size`. Unknown on 2.9.0. | Recorded as snapshots, never summed or counted as turns |
+| `usage_update` accounting | Context snapshot each turn on both versions: `used`, `size`, an estimated `cost` in USD and the model that ran (`_meta`), observed with a prompt ([recordings](../development/session-recordings.md)). | Context snapshot each turn on both versions: `used`, `size`, observed with a prompt. | Recorded as snapshots, never summed or counted as turns |
 
 Both adapters also advertise permission modes that bypass approval (Claude
 `bypassPermissions`, Codex `agent-full-access`). Garuda never selects these

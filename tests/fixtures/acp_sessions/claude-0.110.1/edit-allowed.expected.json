@@ -1,0 +1,279 @@
+{
+ "approvals": [
+  {
+   "action": "Edit notes.txt [acp perm-int-0; kind=edit; call=toolu-2; request=6c50607e8469740e]",
+   "answer": "allow"
+  }
+ ],
+ "artifacts": {},
+ "events": [
+  {
+   "kind": "lifecycle",
+   "payload": {
+    "state": "started",
+    "task": "edit-allowed"
+   },
+   "turn": 0
+  },
+  {
+   "kind": "outbound_prompt",
+   "payload": {
+    "agent_segment": {
+     "digest": null,
+     "id": "<random>",
+     "kind": "acp_execution",
+     "name": "claude",
+     "native_session_id": "id-1",
+     "reported_agent": "@agentclientprotocol/claude-agent-acp",
+     "reported_version": "0.110.1",
+     "runtime": "claude"
+    },
+    "chars": 100,
+    "digest": "4d22cd1d9a388322baabe147fb6794403cf2779af172b985e5a9f9b714a3f0d7",
+    "kind": "request_text",
+    "status": "attempted"
+   },
+   "turn": 1
+  },
+  {
+   "kind": "message",
+   "payload": {
+    "acp_update": "available_commands_update",
+    "text": ""
+   },
+   "turn": 1
+  },
+  {
+   "kind": "message",
+   "payload": {
+    "acp_update": "current_mode_update",
+    "text": ""
+   },
+   "turn": 1
+  },
+  {
+   "kind": "message",
+   "payload": {
+    "acp_update": "available_commands_update",
+    "text": ""
+   },
+   "turn": 1
+  },
+  {
+   "kind": "message",
+   "payload": {
+    "acp_update": "session_info_update",
+    "text": ""
+   },
+   "turn": 1
+  },
+  {
+   "kind": "message",
+   "payload": {
+    "acp_update": "usage_update",
+    "text": "",
+    "usage": {
+     "context_size": 1000000,
+     "context_used": 23383,
+     "model": "claude-haiku-5-5",
+     "rate_limit": {
+      "rate_limit_type": "five_hour",
+      "resets_at": 1795705200,
+      "status": "allowed"
+     }
+    }
+   },
+   "turn": 1
+  },
+  {
+   "kind": "tool_call",
+   "payload": {
+    "kind": "edit",
+    "status": "pending",
+    "title": "Edit",
+    "tool_call_id": "toolu-2"
+   },
+   "turn": 1
+  },
+  {
+   "kind": "tool_result",
+   "payload": {
+    "content": "",
+    "locations": [
+     "/workspace/notes.txt"
+    ],
+    "status": "",
+    "title": "Edit notes.txt",
+    "tool_call_id": "toolu-2"
+   },
+   "turn": 1
+  },
+  {
+   "kind": "tool_result",
+   "payload": {
+    "content": "",
+    "status": "",
+    "tool_call_id": "toolu-2"
+   },
+   "turn": 1
+  },
+  {
+   "kind": "tool_result",
+   "payload": {
+    "content": "",
+    "status": "",
+    "tool_call_id": "toolu-2"
+   },
+   "turn": 1
+  },
+  {
+   "kind": "tool_result",
+   "payload": {
+    "new_text": "two",
+    "old_text": "one",
+    "path": "/workspace/notes.txt",
+    "status": "diff",
+    "tool_call_id": "toolu-2"
+   },
+   "turn": 1
+  },
+  {
+   "kind": "message",
+   "payload": {
+    "acp_update": "usage_update",
+    "text": "",
+    "usage": {
+     "context_size": 1000000,
+     "context_used": 23521,
+     "model": "claude-haiku-5-5"
+    }
+   },
+   "turn": 1
+  },
+  {
+   "kind": "approval_request",
+   "payload": {
+    "action": "Edit notes.txt [acp perm-int-0; kind=edit; call=toolu-2; request=6c50607e8469740e]",
+    "approval_id": "perm-int-0",
+    "options": [
+     {
+      "kind": "allow_once",
+      "name": "Yes",
+      "option_id": "allow-once"
+     },
+     {
+      "kind": "allow_always",
+      "name": "Yes, allow all edits during this session",
+      "option_id": "allow-with-updates"
+     },
+     {
+      "kind": "reject_once",
+      "name": "No",
+      "option_id": "reject"
+     }
+    ],
+    "tool_call_id": "toolu-2"
+   },
+   "turn": 1
+  },
+  {
+   "kind": "tool_result",
+   "payload": {
+    "content": "",
+    "locations": [
+     "/workspace/notes.txt"
+    ],
+    "status": "",
+    "tool_call_id": "toolu-2"
+   },
+   "turn": 1
+  },
+  {
+   "kind": "tool_result",
+   "payload": {
+    "content": "",
+    "status": "completed",
+    "tool_call_id": "toolu-2"
+   },
+   "turn": 1
+  },
+  {
+   "kind": "message",
+   "payload": {
+    "acp_update": "usage_update",
+    "text": "",
+    "usage": {
+     "context_size": 1000000,
+     "context_used": 24401,
+     "model": "claude-haiku-5-5"
+    }
+   },
+   "turn": 1
+  },
+  {
+   "kind": "message",
+   "payload": {
+    "chunk": "done"
+   },
+   "turn": 1
+  },
+  {
+   "kind": "message",
+   "payload": {
+    "acp_update": "usage_update",
+    "text": "",
+    "usage": {
+     "context_size": 1000000,
+     "context_used": 24403,
+     "model": "claude-haiku-5-5"
+    }
+   },
+   "turn": 1
+  },
+  {
+   "kind": "message",
+   "payload": {
+    "acp_update": "usage_update",
+    "text": "",
+    "usage": {
+     "context_size": 1000000,
+     "context_used": 24403,
+     "cost_usd": 0.00299973,
+     "model": "claude-haiku-5-5"
+    }
+   },
+   "turn": 1
+  },
+  {
+   "kind": "lifecycle",
+   "payload": {
+    "approval_denied": false,
+    "raw_stop_reason": "end_turn",
+    "state": "completed",
+    "stop_reason": "end_turn"
+   },
+   "turn": 1
+  },
+  {
+   "kind": "lifecycle",
+   "payload": {
+    "state": "closed"
+   },
+   "turn": 1
+  }
+ ],
+ "reply": "done",
+ "stop": {
+  "approval_denied": false,
+  "error": null,
+  "message": null,
+  "state": "idle",
+  "stop_reason": "end_turn"
+ },
+ "usage": {
+  "context_size": 1000000,
+  "context_used": 24403,
+  "cost_usd": 0.00299973,
+  "model": "claude-haiku-5-5"
+ }
+}

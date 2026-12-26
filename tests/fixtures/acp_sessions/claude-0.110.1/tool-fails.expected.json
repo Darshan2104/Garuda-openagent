@@ -1,0 +1,240 @@
+{
+ "approvals": [],
+ "artifacts": {},
+ "events": [
+  {
+   "kind": "lifecycle",
+   "payload": {
+    "state": "started",
+    "task": "tool-fails"
+   },
+   "turn": 0
+  },
+  {
+   "kind": "outbound_prompt",
+   "payload": {
+    "agent_segment": {
+     "digest": null,
+     "id": "<random>",
+     "kind": "acp_execution",
+     "name": "claude",
+     "native_session_id": "id-1",
+     "reported_agent": "@agentclientprotocol/claude-agent-acp",
+     "reported_version": "0.110.1",
+     "runtime": "claude"
+    },
+    "chars": 103,
+    "digest": "08e31872a8c7a9716994d2de5cea68ccb9dec289a061c5e91b58492305252c7a",
+    "kind": "request_text",
+    "status": "attempted"
+   },
+   "turn": 1
+  },
+  {
+   "kind": "message",
+   "payload": {
+    "acp_update": "available_commands_update",
+    "text": ""
+   },
+   "turn": 1
+  },
+  {
+   "kind": "message",
+   "payload": {
+    "acp_update": "current_mode_update",
+    "text": ""
+   },
+   "turn": 1
+  },
+  {
+   "kind": "message",
+   "payload": {
+    "acp_update": "available_commands_update",
+    "text": ""
+   },
+   "turn": 1
+  },
+  {
+   "kind": "message",
+   "payload": {
+    "acp_update": "session_info_update",
+    "text": ""
+   },
+   "turn": 1
+  },
+  {
+   "kind": "message",
+   "payload": {
+    "acp_update": "usage_update",
+    "text": "",
+    "usage": {
+     "context_size": 1000000,
+     "context_used": 22899,
+     "model": "claude-haiku-5-5",
+     "rate_limit": {
+      "rate_limit_type": "five_hour",
+      "resets_at": 1795705200,
+      "status": "allowed"
+     }
+    }
+   },
+   "turn": 1
+  },
+  {
+   "kind": "tool_call",
+   "payload": {
+    "kind": "execute",
+    "status": "pending",
+    "title": "Terminal",
+    "tool_call_id": "toolu-2"
+   },
+   "turn": 1
+  },
+  {
+   "kind": "tool_result",
+   "payload": {
+    "command": "cat missing.txt",
+    "content": "",
+    "status": "",
+    "title": "cat missing.txt",
+    "tool_call_id": "toolu-2"
+   },
+   "turn": 1
+  },
+  {
+   "kind": "tool_result",
+   "payload": {
+    "command": "cat missing.txt",
+    "content": "Attempt to print missing.txt (expected to fail)",
+    "status": "",
+    "tool_call_id": "toolu-2"
+   },
+   "turn": 1
+  },
+  {
+   "kind": "message",
+   "payload": {
+    "acp_update": "usage_update",
+    "text": "",
+    "usage": {
+     "context_size": 1000000,
+     "context_used": 22973,
+     "model": "claude-haiku-5-5"
+    }
+   },
+   "turn": 1
+  },
+  {
+   "kind": "tool_result",
+   "payload": {
+    "content": "```\nExit code 1\ncat: missing.txt: No such file or directory\n```",
+    "status": "failed",
+    "tool_call_id": "toolu-2"
+   },
+   "turn": 1
+  },
+  {
+   "kind": "message",
+   "payload": {
+    "acp_update": "usage_update",
+    "text": "",
+    "usage": {
+     "context_size": 1000000,
+     "context_used": 26774,
+     "model": "claude-haiku-5-5"
+    }
+   },
+   "turn": 1
+  },
+  {
+   "kind": "message",
+   "payload": {
+    "chunk": "fail"
+   },
+   "turn": 1
+  },
+  {
+   "kind": "message",
+   "payload": {
+    "chunk": "ed"
+   },
+   "turn": 1
+  },
+  {
+   "kind": "message",
+   "payload": {
+    "acp_update": "usage_update",
+    "text": "",
+    "usage": {
+     "context_size": 1000000,
+     "context_used": 26837,
+     "model": "claude-haiku-5-5"
+    }
+   },
+   "turn": 1
+  },
+  {
+   "kind": "message",
+   "payload": {
+    "acp_update": "usage_update",
+    "text": "",
+    "usage": {
+     "context_size": 1000000,
+     "context_used": 26837,
+     "model": "claude-haiku-5-5",
+     "rate_limit": {
+      "rate_limit_type": "five_hour",
+      "resets_at": 1795705200,
+      "status": "allowed"
+     }
+    }
+   },
+   "turn": 1
+  },
+  {
+   "kind": "message",
+   "payload": {
+    "acp_update": "usage_update",
+    "text": "",
+    "usage": {
+     "context_size": 1000000,
+     "context_used": 26837,
+     "cost_usd": 0.0034707900000000005,
+     "model": "claude-haiku-5-5"
+    }
+   },
+   "turn": 1
+  },
+  {
+   "kind": "lifecycle",
+   "payload": {
+    "approval_denied": false,
+    "raw_stop_reason": "end_turn",
+    "state": "completed",
+    "stop_reason": "end_turn"
+   },
+   "turn": 1
+  },
+  {
+   "kind": "lifecycle",
+   "payload": {
+    "state": "closed"
+   },
+   "turn": 1
+  }
+ ],
+ "reply": "failed",
+ "stop": {
+  "approval_denied": false,
+  "error": null,
+  "message": null,
+  "state": "idle",
+  "stop_reason": "end_turn"
+ },
+ "usage": {
+  "context_size": 1000000,
+  "context_used": 26837,
+  "cost_usd": 0.0034707900000000005,
+  "model": "claude-haiku-5-5"
+ }
+}
