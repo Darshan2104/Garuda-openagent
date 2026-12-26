@@ -18,6 +18,7 @@ are in the [Configuration reference](configuration.md).
 | [Approvals](#garuda-approvals-list) | [`approvals list`](#garuda-approvals-list), [`answer`](#garuda-approvals-answer) | Answer a permission request that is waiting: a `garuda chat`, an ACP server session, or a run queued from the dashboard |
 | [Flows](#flows) | [`flow list`](#garuda-flow-list), [`run`](#garuda-flow-run), [`show`](#garuda-flow-show), [`export`](#garuda-flow-export), [`resume`](#garuda-flow-resume), [`signoff`](#garuda-flow-signoff), [`rollback`](#garuda-flow-rollback), [`publish`](#garuda-flow-publish), [`follow`](#garuda-flow-follow), [`notify test`](#garuda-notify-test) | Run a workflow of several roles, watch it, resume it, publish it |
 | [Quota recovery](#quota-recovery) | [`recovery enable`](#garuda-recovery-enable), [`disable`](#garuda-recovery-disable), [`status`](#garuda-recovery-status), [`tick`](#garuda-recovery-tick), [`cancel`](#garuda-recovery-cancel) | Continue a flow after a usage limit resets |
+| [Triggers](#triggers) | [`triggers enable`](#garuda-triggers-enable), [`disable`](#garuda-triggers-disable), [`list`](#garuda-triggers-list), [`test`](#garuda-triggers-test), [`run`](#garuda-triggers-run), [`history`](#garuda-triggers-history), [`pause`](#garuda-triggers-pause), [`resume`](#garuda-triggers-resume), [`tick`](#garuda-triggers-tick) | Start a flow by itself on a schedule |
 | [Configuration and setup](#configuration-and-setup) | [`init`](#garuda-init), [`doctor`](#garuda-doctor), [`config show`](#garuda-config-show), [`check`](#garuda-config-check), [`trust`](#garuda-config-trust), [`migrate`](#garuda-config-migrate), [`mcp list`](#garuda-mcp-list), [`mcp trust`](#garuda-mcp-trust), [`lsp list`](#garuda-lsp-list) | Create, check and trust your configuration |
 | [Agents and memory](#agents-and-memory) | [`agent list`](#garuda-agent-list), [`show`](#garuda-agent-show), [`prompt`](#garuda-agent-prompt), [`check`](#garuda-agent-check), [`new`](#garuda-agent-new), [`migrate`](#garuda-agent-migrate), [`memory list`](#garuda-memory-list), [`review`](#garuda-memory-review), [`search`](#garuda-memory-search) | Define native agents and review remembered notes |
 | [Interfaces](#interfaces) | [`web`](#garuda-web), [`serve`](#garuda-serve) | Open the dashboard or the JSON-RPC job service |
@@ -581,6 +582,40 @@ garuda flow list --json
 | `--workspace DIR` | Project (default `.`) |
 | `--json` | One object per flow: `name`, `source`, `description`, `steps`, `roles`, `missing_roles` |
 
+### `garuda flow new`
+
+Describe a workflow in plain words; one of your roles drafts it, read-only,
+Garuda checks it, and it is added to your user `garuda.yaml` only after a yes in
+a terminal. [Create a flow from a description](../workflows/describe-a-flow.md)
+explains the preview and the errors.
+
+```bash
+garuda flow new "Plan the change, build it, then have another agent review it"
+garuda flow new -f description.md --role planner --name weekly-report
+```
+
+| Flag | Use |
+|---|---|
+| `DESCRIPTION` | What the flow should do; asked for in a terminal when left out |
+| `-f FILE`, `--file FILE` | Read the description from a file |
+| `--role ROLE` | Your role that writes the draft (default: `defaults.role`, else `planner`, `lead`, `coder`, then any other that can) |
+| `--name NAME` | The new flow's name (default: the draft names it) |
+| `--workspace DIR` | Project whose flow names count as taken too (default `.`) |
+
+Exit `0` when the flow was added or you said no, `1` when the agent says a flow
+cannot do it, `2` for any refusal (`Error: CODE: message`). Only the first
+changes a file. There is no `--yes`.
+
+### `garuda flow skill`
+
+Print the guide an agent needs to write flows, or install it as a skill for
+Garuda, Claude Code or Codex. A copy that differs is never overwritten
+(`flow.skill_not_installed`).
+
+```bash
+garuda flow skill --install claude
+```
+
 ### `garuda flow run`
 
 Run a flow by name. Each step runs as its role; step `limits`
@@ -880,6 +915,167 @@ garuda recovery cancel 7c41d0aa-…
 |---|---|
 | `FLOW_SESSION` | The flow session id |
 | `--root PATH` | Private recovery store for this command |
+
+## Triggers
+
+`garuda triggers` starts flows by themselves, from the
+[`triggers`](configuration.md#triggers-in-settingsyaml) block of your own global
+settings file. How to use it: [Triggers](../features/triggers.md). Every subcommand
+accepts `--root PATH`, another private folder for that one command. Exit codes:
+`0` on success, `2` when it was refused or the timer failed.
+
+### `garuda triggers enable`
+
+Turn triggers on and install a timer that looks every minute. Times that have
+already passed do not run. Run it again to repair the timer.
+
+```bash
+garuda triggers enable
+garuda triggers enable --backend cron
+```
+
+| Flag | Use |
+|---|---|
+| `--backend NAME` | `cron` or `launchd` (default: `launchd` on macOS, else `cron`) |
+| `--root PATH` | Private trigger store for this command |
+
+### `garuda triggers disable`
+
+Turn all triggers off and remove the timer. A run that already started goes on.
+
+```bash
+garuda triggers disable
+```
+
+| Flag | Use |
+|---|---|
+| `--root PATH` | Private trigger store for this command |
+
+### `garuda triggers list`
+
+Each trigger, its next run, what runs now and the last result.
+
+```bash
+garuda triggers list --json
+```
+
+| Flag | Use |
+|---|---|
+| `--json` | The same as JSON |
+| `--root PATH` | Private trigger store for this command |
+
+### `garuda triggers test`
+
+Show the exact command a trigger would run and check that its folder, flow and
+roles exist. Starts nothing and writes nothing. Exit: `2` when it would not start.
+
+```bash
+garuda triggers test nightly-audit
+```
+
+| Flag | Use |
+|---|---|
+| `--root PATH` | Private trigger store for this command |
+
+### `garuda triggers run`
+
+Start a trigger's flow now, under the same limits. Refused while triggers are
+off, while the trigger is paused, and while a run of it has not ended. Exit: `3`
+when it did not start.
+
+```bash
+garuda triggers run nightly-audit
+```
+
+| Flag | Use |
+|---|---|
+| `--root PATH` | Private trigger store for this command |
+
+### `garuda triggers history`
+
+A trigger's events, newest first, with each run's flow id and the reason for
+each skipped one.
+
+```bash
+garuda triggers history nightly-audit --limit 5
+```
+
+| Flag | Use |
+|---|---|
+| `--limit N` | Most events to list (default 20) |
+| `--json` | The same as JSON |
+| `--root PATH` | Private trigger store for this command |
+
+### `garuda triggers pause`
+
+Stop one trigger from starting runs. A run that already started goes on.
+
+```bash
+garuda triggers pause nightly-audit
+```
+
+| Flag | Use |
+|---|---|
+| `--root PATH` | Private trigger store for this command |
+
+### `garuda triggers resume`
+
+Let a paused trigger start runs again, from now on.
+
+```bash
+garuda triggers resume nightly-audit
+```
+
+| Flag | Use |
+|---|---|
+| `--root PATH` | Private trigger store for this command |
+
+### `garuda triggers tick`
+
+Look for due triggers once and start them. The timer runs this. Exit: `3` when
+something needs you; the output names it.
+
+```bash
+garuda triggers tick
+```
+
+| Flag | Use |
+|---|---|
+| `--root PATH` | Private trigger store for this command |
+
+### `garuda triggers serve`
+
+Receive webhooks for the triggers with `on: {webhook: ...}`, until you stop it. It
+listens on this computer only: another address is refused with `triggers.not_local`.
+See [Start a flow from a webhook](../features/triggers.md#start-a-flow-from-a-webhook).
+
+```bash
+garuda triggers serve
+garuda triggers serve --port 9000
+```
+
+| Flag | Use |
+|---|---|
+| `--host ADDRESS` | Local address (default `127.0.0.1`) |
+| `--port N` | Port (default `8775`) |
+| `--root PATH` | Private trigger store for this command |
+
+### `garuda triggers webhook`
+
+Print a webhook trigger's address. The first time it also makes the secret and
+shows it, once.
+
+```bash
+garuda triggers webhook ci-failed
+garuda triggers webhook ci-failed --new-secret
+```
+
+| Flag | Use |
+|---|---|
+| `NAME` | The trigger's name |
+| `--new-secret` | Replace the secret; the old one stops working at once |
+| `--port N` | The listener's port, for the printed address (default `8775`) |
+| `--root PATH` | Private trigger store for this command |
 
 ## Configuration and setup
 

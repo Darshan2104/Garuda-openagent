@@ -11,7 +11,8 @@ in one workspace that nothing else can edit while the flow runs.
 Write your own flow when the [packaged flows](starters.md#packaged-flows) do not fit: you want a different sequence, extra
 reviewers, a step's own instructions, retries, limits or a worktree. New to
 flows? [Build your own workflow](build-your-own.md) builds one step by step;
-this page is the complete reference.
+this page is the complete reference. To get a first version from a plain
+description, see [Create a flow from a description](describe-a-flow.md).
 
 ## At a glance
 

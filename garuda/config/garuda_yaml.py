@@ -159,7 +159,7 @@ ORCHESTRATE_OUTPUTS = ("summary",)
 LEGACY_KEYS = ("runtimes", "disabled_runtimes", "runtime_refs", "routing", "models",
                "model_bindings", "model_bindings_default", "model_binding", "collection",
                "capacity", "agents", "hooks", "load_project_tools", "trust_project_hooks",
-               "mcp_merge", "browser", "notify", "publish", "follow")
+               "mcp_merge", "browser", "notify", "publish", "follow", "triggers")
 
 USER, PROJECT, CLI, PACKAGE = "user-config", "trusted-project", "user-request", "package-default"
 

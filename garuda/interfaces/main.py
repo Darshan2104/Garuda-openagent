@@ -802,6 +802,9 @@ def build_parser():
 
     flow_parser = subparsers.add_parser("flow", help="Run a garuda.yaml flow of role steps")
     flow_sub = flow_parser.add_subparsers(dest="flow_command")
+    from garuda.interfaces import flow_new_cli
+
+    flow_new_cli.add_parsers(flow_sub)
     flow_list = flow_sub.add_parser(
         "list", help="Flows available here: packaged, user and project, with steps and roles")
     flow_list.add_argument("--workspace", default=".")
@@ -908,6 +911,10 @@ def build_parser():
                 help="Scheduler backend (launchd is opt-in and requires macOS)")
         if command == "cancel":
             command_parser.add_argument("flow_session")
+
+    from garuda.interfaces import triggers_cli
+
+    triggers_cli.add_parser(subparsers)
 
     notify_parser = subparsers.add_parser(
         "notify", help="Flow notifications set by `notify` in your settings.yaml")
@@ -2495,9 +2502,13 @@ def _rollback_flow(store, flow_session: str, meta: dict, n: int) -> int:
 
 
 def run_flow(args) -> int:
-    """`garuda flow list|run|show|resume|export|rollback|publish|follow` (C.6a)."""
+    """`garuda flow new|skill|list|run|show|resume|export|rollback|publish|follow` (C.6a)."""
     if args.flow_command == "list":
         return _list_flows(args)
+    if args.flow_command in ("new", "skill"):
+        from garuda.interfaces import flow_new_cli
+
+        return flow_new_cli.run(args, confirmed=_confirmed, interactive=_interactive)
     if args.flow_command in ("publish", "follow"):
         from garuda.interfaces.publish_cli import run_publish_command
 
@@ -2554,6 +2565,9 @@ def run_flow(args) -> int:
         flow_meta = meta.get("flow")
         name = flow_meta.get("name") if isinstance(flow_meta, dict) else None
         print(f"flow {name}: {meta.get('flow_state')}")
+        if isinstance(started_by := meta.get("trigger"), dict):
+            print(_visible(f"  started by trigger {started_by.get('name')}: "
+                           f"{started_by.get('summary')} (event {started_by.get('event')})"))
         stop_line = _flow_stop_line(meta.get("flow_stop"))
         if stop_line:
             print(stop_line)
@@ -2705,12 +2719,15 @@ def run_flow(args) -> int:
         except (OSError, ValueError):
             earlier = set()
     announced: list[str] = []
+    trigger = getattr(args, "trigger_link", None)  # garuda.triggers.runner's (#1279)
 
     def flow_started(flow_session: str) -> None:
         # The id as soon as the flow is admitted, before its first step, so it can be
         # watched while it runs (#981). stderr: stdout's last line stays the JSON.
         if flow_session not in announced:  # once, not again after a quota wait
             announced.append(flow_session)
+            if trigger is not None:
+                trigger.started(flow_session)
             print(f"[garuda] flow {flow_session} started (watch: garuda flow show "
                   f"{flow_session})", file=sys.stderr, flush=True)
 
@@ -2725,6 +2742,7 @@ def run_flow(args) -> int:
                 args.name, args.task, args.workspace, checks=tuple(args.checks),
                 # Only when asked: without the flag the call is the one it always was.
                 **({"isolation": args.isolation} if getattr(args, "isolation", None) else {}),
+                **({"trigger": trigger.record} if trigger is not None else {}),
                 # Checks from garuda.yaml `checks:` make the flow checked as `--check`
                 # does, so it waits out a usage limit the same way; a flow without
                 # checks never has a stop to wait out (checked_quota.pending).
@@ -2766,6 +2784,8 @@ def run_flow(args) -> int:
     from garuda.consult import view as consult_view
 
     result = outcome.flow
+    if trigger is not None:
+        trigger.settled(result)
     from garuda.flows.check_step import status_text
 
     for receipt in result.receipts:
@@ -4320,6 +4340,10 @@ def main() -> None:
         from garuda.interfaces.recovery_cli import run_recovery
 
         raise SystemExit(run_recovery(args))
+    if args.command == "triggers":
+        from garuda.interfaces.triggers_cli import run_triggers
+
+        raise SystemExit(run_triggers(args))
     if args.command == "approvals":
         raise SystemExit(run_approvals(args))
     if args.command == "notify" and args.notify_command == "test":

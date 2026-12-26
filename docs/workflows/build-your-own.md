@@ -22,6 +22,10 @@ flowchart LR
     [Which one fits?](../overview/choose-your-path.md#fixed-steps-or-a-dynamic-team) ·
     [Build a dynamic workflow](../use-cases/dynamic-workflow.md)
 
+!!! tip "Rather describe it than write it?"
+    `garuda flow new "what you want"` drafts a flow for you and shows it before
+    anything is written. [Create a flow from a description](describe-a-flow.md).
+
 ## Before you start
 
 - Garuda installed, and one harness installed and logged in: Claude Code or

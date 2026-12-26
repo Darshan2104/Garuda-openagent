@@ -105,6 +105,17 @@ it is about `garuda.yaml` flows. **Both** means it applies to either.
 
     [:octicons-arrow-right-24: Set it up](github-action.md)
 
+-   :material-calendar-clock: **Triggers**
+
+    ---
+
+    <span class="gd-pill">Workflows</span>
+
+    Run a flow on a schedule, for a GitHub pull request or issue, or from a
+    webhook: once each time, with a history and a message when it could not start.
+
+    [:octicons-arrow-right-24: Set one up](triggers.md)
+
 -   :material-clock-check-outline: **Scheduled recovery**
 
     ---
@@ -204,7 +215,9 @@ it is about `garuda.yaml` flows. **Both** means it applies to either.
 
 | You want to | Go to |
 |---|---|
-| Run Garuda every night, or in a GitHub Actions job | [CI and scripts](ci-and-scripts.md) |
+| Run a flow every night on your own computer | [Triggers](triggers.md) |
+| Review your team's pull requests on your own computer | [Triggers from GitHub](triggers.md#github-pull-requests-and-issues) |
+| Run Garuda in a GitHub Actions job or a script | [CI and scripts](ci-and-scripts.md) |
 | Turn a labelled issue into a reviewed pull request | [GitHub Action](github-action.md) |
 | Let a flow that hit a Claude Code or Codex limit continue on its own | [Scheduled recovery](scheduled-recovery.md) |
 | Call Garuda from another program over the network | [HTTP service and ACP server](http-and-acp-server.md) |

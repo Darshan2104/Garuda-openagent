@@ -1136,6 +1136,9 @@ class FlowRunner:
         #: None for every other flow: nothing changes.
         self.flow_follow = None
         self.follow_feedback = None
+        #: The trigger and event that started this flow (#1279), recorded as ``trigger``
+        #: in its session from the start; None for a flow a person started.
+        self.trigger_record: dict | None = None
         #: An unchecked flow resumed from a review step's ``flow.infra_wait``: the
         #: review round it stopped in (#1051).
         self._infra_continuation = None
@@ -1391,6 +1394,19 @@ class FlowRunner:
                 no_edits = self._no_edits(step, role)
                 plan = self._role_plan(role, step=step["id"], acp_only=True)
                 self._check_confinement_image(step, plan, no_edits=no_edits)
+
+    def check_roles(self) -> None:
+        """Every refusal a start gives because of the flow's roles, launching nothing: for a
+        caller that asks whether a flow could start here (``garuda flow new``, #1278)."""
+        self._check_confinement_images()
+        self._check_review_independence()
+        self._check_delegate_roles()
+        self._check_orchestrate_roles()
+        for step in self.steps:
+            for role in step.get("parallel", ()):
+                plan = self._role_plan(role, step=step["id"])
+                _check_parallel_member(step, role, plan)
+                self._check_confinement_image(step, plan, no_edits=True)
 
     def _check_delegate_roles(self) -> None:
         """Refuse a delegate step's lead, worker or citer role before anything launches."""
@@ -2426,6 +2442,7 @@ class FlowRunner:
                                  "policy": "required" if s["review"].get("independent", True) else "waived"}
                                 for s in self.steps if "review" in s],
             **({"starter": self.starter_record} if self.starter_record is not None else {}),
+            **({"trigger": self.trigger_record} if self.trigger_record is not None else {}),
             **({"flow_operation": self.operation_binding}
                if self.operation_binding is not None else {}),
             **({"launch_kind": "run"} if self.launch_kind == "run" else {}),
@@ -3406,10 +3423,7 @@ class FlowRunner:
         members = step["parallel"]
         plans = {role: self._role_plan(role, step=step["id"]) for role in members}
         for role, plan in plans.items():
-            if plan is not None and plan.kind == "acp" and plan.permissions != "readonly":
-                raise FlowStopped("flow.parallel_reviewer_not_readonly",
-                                  f"{role} is an external role without permissions: readonly; "
-                                  "a parallel reviewer must be confined", step=step["id"])
+            _check_parallel_member(step, role, plan)
         inputs = await self._inputs(step, done)
         attached = await self._attachments(inputs, done)
         version = await self._version_for_flow()
@@ -5064,6 +5078,13 @@ class FlowRunner:
         if stop is not None:
             raise stop
         return receipt
+
+
+def _check_parallel_member(step: dict, role: str, plan) -> None:
+    if plan is not None and plan.kind == "acp" and plan.permissions != "readonly":
+        raise FlowStopped("flow.parallel_reviewer_not_readonly",
+                          f"{role} is an external role without permissions: readonly; "
+                          "a parallel reviewer must be confined", step=step["id"])
 
 
 def _remove_copy(path) -> bool:

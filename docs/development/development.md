@@ -17,7 +17,7 @@ Live integrations are intentionally opt-in: Harbor needs `.[eval]`, tmux needs t
 
 The autouse test isolation gives settings, sessions, leases, and the derived
 recovery store a fresh owner for every test. It removes an inherited
-`GARUDA_RECOVERY_ROOT`, so ordinary pytest cannot write fixture recovery records
+`GARUDA_RECOVERY_ROOT` and `GARUDA_TRIGGERS_ROOT`, so ordinary pytest cannot write fixture recovery records
 or settings into an operator-selected store. The regression creates its own
 owner-private canary and runs the complete recovery owner suite against the
 inherited override:
@@ -65,6 +65,12 @@ instead of a new `flow.signoff_wait`).
 Deferred: planted-bug runs for the older guarantee tests beyond these five; a CI
 check that enforces the rule (it is a review rule for now); fault profiles in
 the fake ACP agent; a pytest marker or plugin form of the helper.
+
+## Real harness sessions
+
+`tests/test_acp_session_replay.py` replays short, real Claude Code and Codex turns
+through the adapter code. [Session recordings](session-recordings.md) says how to
+record a new adapter version and what to do when a replay fails.
 
 ## Owned ACP Docker lifecycle checks
 

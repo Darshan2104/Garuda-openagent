@@ -1,0 +1,177 @@
+{
+ "approvals": [],
+ "artifacts": {
+  "notes": "hello"
+ },
+ "events": [
+  {
+   "kind": "lifecycle",
+   "payload": {
+    "state": "started",
+    "task": "artifact-reply"
+   },
+   "turn": 0
+  },
+  {
+   "kind": "outbound_prompt",
+   "payload": {
+    "agent_segment": {
+     "digest": null,
+     "id": "<random>",
+     "kind": "acp_execution",
+     "name": "claude",
+     "native_session_id": "id-1",
+     "reported_agent": "@agentclientprotocol/claude-agent-acp",
+     "reported_version": "0.110.1",
+     "runtime": "claude"
+    },
+    "chars": 110,
+    "digest": "9fdcd971de682c5301a05fa1918a6338d7ad253f3fe73a905c0271f8c13d21eb",
+    "kind": "request_text",
+    "status": "attempted"
+   },
+   "turn": 1
+  },
+  {
+   "kind": "message",
+   "payload": {
+    "acp_update": "available_commands_update",
+    "text": ""
+   },
+   "turn": 1
+  },
+  {
+   "kind": "message",
+   "payload": {
+    "acp_update": "current_mode_update",
+    "text": ""
+   },
+   "turn": 1
+  },
+  {
+   "kind": "message",
+   "payload": {
+    "acp_update": "available_commands_update",
+    "text": ""
+   },
+   "turn": 1
+  },
+  {
+   "kind": "message",
+   "payload": {
+    "acp_update": "usage_update",
+    "text": "",
+    "usage": {
+     "context_size": 1000000,
+     "context_used": 23646,
+     "model": "claude-haiku-5-5"
+    }
+   },
+   "turn": 1
+  },
+  {
+   "kind": "message",
+   "payload": {
+    "chunk": "<garuda-artifact"
+   },
+   "turn": 1
+  },
+  {
+   "kind": "message",
+   "payload": {
+    "chunk": " type=\"notes\">\nhello"
+   },
+   "turn": 1
+  },
+  {
+   "kind": "message",
+   "payload": {
+    "chunk": "\n</garuda-artif"
+   },
+   "turn": 1
+  },
+  {
+   "kind": "message",
+   "payload": {
+    "chunk": "act>"
+   },
+   "turn": 1
+  },
+  {
+   "kind": "message",
+   "payload": {
+    "acp_update": "usage_update",
+    "text": "",
+    "usage": {
+     "context_size": 1000000,
+     "context_used": 23666,
+     "model": "claude-haiku-5-5"
+    }
+   },
+   "turn": 1
+  },
+  {
+   "kind": "message",
+   "payload": {
+    "acp_update": "usage_update",
+    "text": "",
+    "usage": {
+     "context_size": 1000000,
+     "context_used": 23666,
+     "model": "claude-haiku-5-5",
+     "rate_limit": {
+      "rate_limit_type": "five_hour",
+      "resets_at": 1795705200,
+      "status": "allowed"
+     }
+    }
+   },
+   "turn": 1
+  },
+  {
+   "kind": "message",
+   "payload": {
+    "acp_update": "usage_update",
+    "text": "",
+    "usage": {
+     "context_size": 1000000,
+     "context_used": 23666,
+     "cost_usd": 0.0024197900000000002,
+     "model": "claude-haiku-5-5"
+    }
+   },
+   "turn": 1
+  },
+  {
+   "kind": "lifecycle",
+   "payload": {
+    "approval_denied": false,
+    "raw_stop_reason": "end_turn",
+    "state": "completed",
+    "stop_reason": "end_turn"
+   },
+   "turn": 1
+  },
+  {
+   "kind": "lifecycle",
+   "payload": {
+    "state": "closed"
+   },
+   "turn": 1
+  }
+ ],
+ "reply": "<garuda-artifact type=\"notes\">\nhello\n</garuda-artifact>",
+ "stop": {
+  "approval_denied": false,
+  "error": null,
+  "message": null,
+  "state": "idle",
+  "stop_reason": "end_turn"
+ },
+ "usage": {
+  "context_size": 1000000,
+  "context_used": 23666,
+  "cost_usd": 0.0024197900000000002,
+  "model": "claude-haiku-5-5"
+ }
+}

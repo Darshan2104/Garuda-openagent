@@ -166,6 +166,7 @@ nav:
       - Start here:
           - Your first flow: workflows/first-flow.md
           - Use your subscriptions: workflows/subscriptions.md
+          - Create a flow from a description: workflows/describe-a-flow.md
           - Build your own workflow: workflows/build-your-own.md
       - Define:
           - Roles: workflows/roles.md
@@ -209,6 +210,7 @@ nav:
       - Automate:
           - CI and scripts: features/ci-and-scripts.md
           - GitHub Action: features/github-action.md
+          - Triggers: features/triggers.md
           - Scheduled recovery (cron): features/scheduled-recovery.md
           - Recipes: features/recipes.md
           - HTTP service and ACP server: features/http-and-acp-server.md
@@ -219,6 +221,7 @@ nav:
           - SpreadsheetBench: evaluation/spreadsheet-bench.md
           - PDF and OfficeQA: evaluation/pdf-officeqa.md
           - Dual-model routing: evaluation/dual-model-routing.md
+          - Flow authoring: evaluation/flow-authoring.md
   - SDK:
       - sdk/index.md
       - Run the harness: sdk/harness.md
@@ -257,6 +260,7 @@ nav:
           - Development guide: development/development.md
           - Writing these docs: development/docs-style.md
           - Browser checks: development/browser-checks.md
+          - Session recordings: development/session-recordings.md
           - Dashboard design: development/dashboard-design.md
           - omp ACP conformance: development/omp-acp-conformance.md
           - Major changes: major-changes.md

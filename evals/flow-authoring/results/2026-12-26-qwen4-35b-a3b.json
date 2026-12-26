@@ -1,0 +1,180 @@
+{
+ "model": "Qwen4 35B A3B (qwen4-35b-a3b, Qwen Cloud) on the native harness",
+ "date": "2026-12-26",
+ "samples": 3,
+ "skill": "9a1fb61583d5",
+ "stopped": null,
+ "graded_again": "2026-12-26, the same answers, after nightly-commits also checks that the summary step gets what was read of the commits",
+ "results": [
+  {
+   "sample": 1,
+   "case": "plan-build-review",
+   "problems": [],
+   "first_refused": null,
+   "seconds": 14
+  },
+  {
+   "sample": 2,
+   "case": "plan-build-review",
+   "problems": [],
+   "first_refused": null,
+   "seconds": 16
+  },
+  {
+   "sample": 3,
+   "case": "plan-build-review",
+   "problems": [],
+   "first_refused": null,
+   "seconds": 13
+  },
+  {
+   "sample": 1,
+   "case": "fix-until-tests-pass",
+   "problems": [],
+   "first_refused": null,
+   "seconds": 37
+  },
+  {
+   "sample": 2,
+   "case": "fix-until-tests-pass",
+   "problems": [],
+   "first_refused": null,
+   "seconds": 12
+  },
+  {
+   "sample": 3,
+   "case": "fix-until-tests-pass",
+   "problems": [],
+   "first_refused": null,
+   "seconds": 7
+  },
+  {
+   "sample": 1,
+   "case": "research-source-check",
+   "problems": [],
+   "first_refused": null,
+   "seconds": 14
+  },
+  {
+   "sample": 2,
+   "case": "research-source-check",
+   "problems": [],
+   "first_refused": null,
+   "seconds": 16
+  },
+  {
+   "sample": 3,
+   "case": "research-source-check",
+   "problems": [],
+   "first_refused": null,
+   "seconds": 28
+  },
+  {
+   "sample": 1,
+   "case": "draft-sign-off",
+   "problems": [],
+   "first_refused": null,
+   "seconds": 20
+  },
+  {
+   "sample": 2,
+   "case": "draft-sign-off",
+   "problems": [],
+   "first_refused": null,
+   "seconds": 12
+  },
+  {
+   "sample": 3,
+   "case": "draft-sign-off",
+   "problems": [],
+   "first_refused": null,
+   "seconds": 9
+  },
+  {
+   "sample": 1,
+   "case": "two-reviewers",
+   "problems": [],
+   "first_refused": null,
+   "seconds": 28
+  },
+  {
+   "sample": 2,
+   "case": "two-reviewers",
+   "problems": [],
+   "first_refused": null,
+   "seconds": 15
+  },
+  {
+   "sample": 3,
+   "case": "two-reviewers",
+   "problems": [],
+   "first_refused": null,
+   "seconds": 29
+  },
+  {
+   "sample": 1,
+   "case": "lead-list",
+   "problems": [],
+   "first_refused": null,
+   "seconds": 14
+  },
+  {
+   "sample": 2,
+   "case": "lead-list",
+   "problems": [],
+   "first_refused": null,
+   "seconds": 16
+  },
+  {
+   "sample": 3,
+   "case": "lead-list",
+   "problems": [],
+   "first_refused": null,
+   "seconds": 23
+  },
+  {
+   "sample": 1,
+   "case": "nightly-commits",
+   "problems": [],
+   "first_refused": null,
+   "seconds": 310
+  },
+  {
+   "sample": 2,
+   "case": "nightly-commits",
+   "problems": [
+    "one_run_does_the_nights_work: the summary is written without what was read of the commits"
+   ],
+   "first_refused": null,
+   "seconds": 23
+  },
+  {
+   "sample": 3,
+   "case": "nightly-commits",
+   "problems": [],
+   "first_refused": null,
+   "seconds": 20
+  },
+  {
+   "sample": 1,
+   "case": "phone-and-charge",
+   "problems": [],
+   "first_refused": null,
+   "seconds": 4
+  },
+  {
+   "sample": 2,
+   "case": "phone-and-charge",
+   "problems": [],
+   "first_refused": null,
+   "seconds": 6
+  },
+  {
+   "sample": 3,
+   "case": "phone-and-charge",
+   "problems": [],
+   "first_refused": null,
+   "seconds": 6
+  }
+ ]
+}

@@ -1,0 +1,180 @@
+{
+ "model": "Claude Sonnet 5.5 (claude-sonnet-5-5) through Claude Code 2.1.356, claude-agent-acp 0.110.1",
+ "date": "2026-12-26",
+ "samples": 3,
+ "skill": "9a1fb61583d5",
+ "stopped": null,
+ "graded_again": "2026-12-26, the same answers, after nightly-commits also checks that the summary step gets what was read of the commits",
+ "results": [
+  {
+   "sample": 1,
+   "case": "plan-build-review",
+   "problems": [],
+   "first_refused": null,
+   "seconds": 9
+  },
+  {
+   "sample": 2,
+   "case": "plan-build-review",
+   "problems": [],
+   "first_refused": null,
+   "seconds": 6
+  },
+  {
+   "sample": 3,
+   "case": "plan-build-review",
+   "problems": [],
+   "first_refused": null,
+   "seconds": 7
+  },
+  {
+   "sample": 1,
+   "case": "fix-until-tests-pass",
+   "problems": [],
+   "first_refused": null,
+   "seconds": 8
+  },
+  {
+   "sample": 2,
+   "case": "fix-until-tests-pass",
+   "problems": [],
+   "first_refused": null,
+   "seconds": 10
+  },
+  {
+   "sample": 3,
+   "case": "fix-until-tests-pass",
+   "problems": [],
+   "first_refused": null,
+   "seconds": 6
+  },
+  {
+   "sample": 1,
+   "case": "research-source-check",
+   "problems": [],
+   "first_refused": null,
+   "seconds": 10
+  },
+  {
+   "sample": 2,
+   "case": "research-source-check",
+   "problems": [],
+   "first_refused": null,
+   "seconds": 10
+  },
+  {
+   "sample": 3,
+   "case": "research-source-check",
+   "problems": [],
+   "first_refused": null,
+   "seconds": 9
+  },
+  {
+   "sample": 1,
+   "case": "draft-sign-off",
+   "problems": [],
+   "first_refused": null,
+   "seconds": 9
+  },
+  {
+   "sample": 2,
+   "case": "draft-sign-off",
+   "problems": [],
+   "first_refused": null,
+   "seconds": 6
+  },
+  {
+   "sample": 3,
+   "case": "draft-sign-off",
+   "problems": [],
+   "first_refused": null,
+   "seconds": 5
+  },
+  {
+   "sample": 1,
+   "case": "two-reviewers",
+   "problems": [],
+   "first_refused": null,
+   "seconds": 8
+  },
+  {
+   "sample": 2,
+   "case": "two-reviewers",
+   "problems": [],
+   "first_refused": null,
+   "seconds": 9
+  },
+  {
+   "sample": 3,
+   "case": "two-reviewers",
+   "problems": [],
+   "first_refused": null,
+   "seconds": 11
+  },
+  {
+   "sample": 1,
+   "case": "lead-list",
+   "problems": [],
+   "first_refused": null,
+   "seconds": 10
+  },
+  {
+   "sample": 2,
+   "case": "lead-list",
+   "problems": [],
+   "first_refused": null,
+   "seconds": 10
+  },
+  {
+   "sample": 3,
+   "case": "lead-list",
+   "problems": [],
+   "first_refused": [
+    "config.invalid: flows.customer-list.steps[0].citer: unknown key (allowed: id, role, parallel, delegate, signoff, check, orchestrate, write_policy, inputs, outputs, retries, review, limits, long_run, prompt, on_result, max_hops, requirements_gate, repeat_watch)"
+   ],
+   "seconds": 20
+  },
+  {
+   "sample": 1,
+   "case": "nightly-commits",
+   "problems": [],
+   "first_refused": null,
+   "seconds": 8
+  },
+  {
+   "sample": 2,
+   "case": "nightly-commits",
+   "problems": [],
+   "first_refused": null,
+   "seconds": 8
+  },
+  {
+   "sample": 3,
+   "case": "nightly-commits",
+   "problems": [],
+   "first_refused": null,
+   "seconds": 6
+  },
+  {
+   "sample": 1,
+   "case": "phone-and-charge",
+   "problems": [],
+   "first_refused": null,
+   "seconds": 7
+  },
+  {
+   "sample": 2,
+   "case": "phone-and-charge",
+   "problems": [],
+   "first_refused": null,
+   "seconds": 5
+  },
+  {
+   "sample": 3,
+   "case": "phone-and-charge",
+   "problems": [],
+   "first_refused": null,
+   "seconds": 5
+  }
+ ]
+}

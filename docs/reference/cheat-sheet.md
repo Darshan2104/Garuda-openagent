@@ -157,6 +157,8 @@ names. The packaged `plan-build-review` plans, builds and reviews one change.
 |---|---|
 | `garuda flow list` | The flows you can run here, with their roles |
 | `garuda flow list --json` | The same as JSON |
+| `garuda flow new "Plan it, build it, then have another agent review it"` | Describe a workflow; it is drafted, checked, shown, and added after your yes |
+| `garuda flow skill --install claude` | Teach Claude Code (or `codex`, `garuda`) to write flows |
 | `garuda config show --flow plan-build-review` | Print one flow, to copy into your `garuda.yaml` |
 | `garuda config show --flow pair --json` | The same as JSON |
 | `garuda flow run plan-only -t "Plan how to add pagination"` | Plan only; nothing is edited |
@@ -244,6 +246,22 @@ Docs: [Sessions](../harness/sessions.md), [Run, watch and resume](../workflows/r
 | `garuda flow publish FLOW_ID` | Push an approved worktree flow and open a pull request (needs `publish.enabled`) |
 | `garuda flow follow FLOW_ID --once` | Poll the pull request once and run at most one round |
 | `garuda notify test` | Send a test event to your `notify` sinks |
+
+### Triggers
+
+Docs: [Triggers](../features/triggers.md).
+
+| Command | What it does |
+|---|---|
+| `garuda triggers test nightly-audit` | Show what a trigger would run, and start nothing |
+| `garuda triggers enable` | Turn on the triggers in your `settings.yaml` |
+| `garuda triggers list` | Each trigger, its next run and its last result |
+| `garuda triggers run nightly-audit` | Start one now |
+| `garuda triggers history nightly-audit` | Its runs and skipped events, newest first |
+| `garuda triggers pause nightly-audit` | Stop one; `garuda triggers resume nightly-audit` turns it on again |
+| `garuda triggers disable` | Turn all of them off |
+| `garuda triggers serve` | Receive webhooks on this computer, for triggers with `on: {webhook: {}}` |
+| `garuda triggers webhook ci-failed` | Print a webhook trigger's address; the first time, make its secret |
 
 ### Approvals
 

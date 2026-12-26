@@ -1183,6 +1183,24 @@ a flow's design, never errors, and never change the exit code. See
 | `dashboard.read_only` | The dashboard was started with `--read-only`, so it lists a flow's start as unavailable and shows the command to copy instead. | Start `garuda web` without `--read-only` to start flows from the dashboard. |
 | `chat.too_many` | The dashboard already has 8 conversations open on external harnesses and refused to open another (HTTP 429). | Close a conversation you no longer need, then start the new one. |
 
+### Creating a flow from a description
+
+`garuda flow new` and `garuda flow skill` print `Error: CODE: message` and exit 2. None of these changed a file.
+
+| Code | Meaning | What to do |
+|---|---|---|
+| `flow.description_missing` | There is no description, or an empty one. | Give it in quotes, or with `-f FILE`. |
+| `flow.description_unreadable` | The file given with `-f` cannot be read as text. | Check the path and that it is a UTF-8 text file. |
+| `flow.no_roles` | Your user `garuda.yaml` has no roles, and a flow is made of roles. | Run `garuda init`. |
+| `flow.name_taken` | A user, project or packaged flow already has the name given with `--name`. | Pick another name; `garuda flow list` shows the taken ones. |
+| `flow.author_unavailable` | None of your roles can write the draft read-only. The message gives the reason for each. | Name a native, Claude Code or Codex role with `--role`, or give the harness a Docker image. |
+| `flow.draft_failed` | The role gave no answer, for example at a login or usage limit. | Run `garuda doctor`, or use another `--role`. |
+| `flow.draft_invalid` | The draft was still refused after one correction. The lines above the error say why. | Say more about who does what, or use a stronger role. |
+| `flow.new_requires_confirmation` | The draft is fine, but there is no terminal to say yes in. | Run it in a terminal, or copy the YAML yourself. |
+| `flow.config_changed` | `garuda.yaml` changed while the question was open. | Run the command again. |
+| `flow.config_not_written` | The file could not be written. | Check its permissions. |
+| `flow.skill_not_installed` | A different copy of the skill is already there, or the folder cannot be written. | Move your copy away, then install again. |
+
 ### Flow start and configuration
 
 These refusals come before a flow's first step. The CLI prints `Error: CODE: message` and exits 2.
@@ -1190,6 +1208,7 @@ These refusals come before a flow's first step. The CLI prints `Error: CODE: mes
 | Code | Meaning | What to do |
 |---|---|---|
 | `flow.unknown` | No flow with that name is available here (packaged, user or project `garuda.yaml`). The dashboard reports it when a starter's flow is gone. | Run `garuda flow list` for the names, or define the flow under `flows:` in `garuda.yaml`. |
+| `flow.docker_required` | A [trigger](../features/triggers.md#pull-requests-from-forks) started the flow for a pull request from a fork, and something in the flow would run on your computer. The message names it. Nothing started. | Give the flow only read-only roles on a harness with `confinement.image`, or set `forks: false`. |
 | `flow.missing_roles` | The flow names roles that your `garuda.yaml` does not define. The message lists them. | Define the missing roles in `garuda.yaml`; `garuda init` proposes them. |
 | `flow.limits_invalid` | A step's `limits.deadline_min`, `silence_min` or `tool_silence_min` is not a positive number. Loading `garuda.yaml` normally refuses this first as `config.invalid`. | Fix the named `limits` key in `garuda.yaml`, then run the flow again. |
 | `flow.long_run_invalid` | A step's `long_run` has a key that is not a positive number, or `session_hours` longer than `max_hours`. Loading `garuda.yaml` normally refuses this first as `config.invalid`. | Fix the named `long_run` key in `garuda.yaml`, then run the flow again. |
@@ -1701,6 +1720,26 @@ Editing workers and `fan_out_editing_workers` exist only in the Python API (`Loc
 | `flow.approval_parked` | A flow notification event: a flow step parked an approval and waits for an answer. | Answer it: `garuda approvals list`, then `garuda approvals answer`, or the dashboard. |
 | `notify.configured` | `garuda doctor`: flow notifications are on; the line names the sinks (never the URL). | Nothing to do; `garuda notify test` sends a test event. |
 | `notify.off` | `garuda doctor`: no `notify` entry in the global settings file, so flows notify nobody. Informational. | Add [`notify`](configuration.md#notify-in-settingsyaml) if you want to be told when a flow stops or waits. |
+| `trigger.start_failed` | A [trigger](../features/triggers.md#when-something-goes-wrong) notification event: its flow could not start. Also `trigger.uncertain`, `trigger.paused`, `trigger.held` and `trigger.settings_invalid`. | `garuda triggers history NAME` gives the reason. |
+| `triggers.disabled` | Triggers are off, so nothing was started. | Run `garuda triggers enable`. |
+| `triggers.paused` | The trigger is paused, by you or after three failures in a row. | Fix the cause, then `garuda triggers resume NAME`. |
+| `triggers.busy` | A run of this trigger has not ended; only one runs at a time. | Wait for it, or stop its flow. |
+| `triggers.needs_event` | `garuda triggers run` was used on a GitHub trigger, which needs a real pull request or issue. Nothing was started or counted as a failure. | Open or update a pull request; `garuda triggers test NAME` shows what would run. |
+| `triggers.unknown` | No trigger has that name. | `garuda triggers list` shows the names. |
+| `triggers.project_file` | A project's `settings.yaml` has a `triggers` block. A project file cannot create a trigger. | Remove it there; write the triggers you want in your own global `settings.yaml`. |
+| `triggers.not_webhook` | `garuda triggers webhook` was given a trigger that does not start on a webhook. | Name one with `on: {webhook: ...}`. |
+| `triggers.not_local` | `garuda triggers serve` was given a `--host` that others can reach. | Leave `--host` out and [use a tunnel](../features/triggers.md#reach-it-from-the-internet). |
+| `webhook.unauthorized` | The listener refused a request: no such webhook trigger, or the secret or signature is missing or wrong. The answer never says which. | Check the name in the address and the secret; `garuda triggers webhook NAME --new-secret` makes a new one. |
+| `webhook.too_many` | More than 60 requests in a minute for one trigger, or that many without a valid secret. | Send fewer; `Retry-After` says when to try again. |
+| `webhook.unavailable` | The listener cannot read the file with the secrets, or others can read it too. | Its output names the problem. If others could read it, `chmod 600` it and make new secrets with `--new-secret`. |
+| `triggers.not_started` | The process for a run could not be started, or did not begin in time. No flow ran. | Read the run's log beside the trigger's record; `garuda triggers run NAME` tries again. |
+| `triggers.no_identity` | The process for a run could not read its own start time, so it ran nothing. | Check that `ps` (macOS) or `/proc` (Linux) works, then try again. |
+| `triggers.flow_refused` | `garuda flow run` refused the run; the reason follows it. | Fix the reason, then `garuda triggers test NAME`. |
+| `triggers.uncertain` | The run's process ended and nothing says how the flow went. It is not started again. | Look at the flow (`garuda flow show FLOW`) and the folder; then `garuda triggers run NAME` if you want another run. |
+| `triggers.record_unusable` | A trigger's record cannot be read or written, so it starts nothing. | Free disk space, or look at the file `garuda triggers list` names and move it away. |
+| `triggers.timer_broken` | `garuda doctor`: triggers are on, but the timer is not installed as it should be. | Run `garuda triggers enable` again. |
+| `triggers.tick_stale` | `garuda doctor`: the timer is installed but has not run for ten minutes. | Wait a minute after the computer wakes; else run `garuda triggers enable` again. |
+| `triggers.tick_problem` | `garuda doctor`: the timer's last look had a problem, which the line names. | Fix what it names. |
 | `cleanup.uncertain` | Closing an external harness process or its consult host failed, so Garuda cannot prove it exited. Recorded in the session's failure evidence (`garuda runtime support`, the dashboard's session details). | Run `garuda runtime recover --session S`; if it names a surviving process, stop it and run the command again. |
 
 ## Still stuck?

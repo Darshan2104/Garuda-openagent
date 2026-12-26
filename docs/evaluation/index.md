@@ -8,6 +8,7 @@ Measure Garuda on benchmarks, record what a run did as a trajectory, and compare
 | Run a public benchmark | [Benchmarks](#benchmarks) |
 | Replay recorded failures without a model | [Offline incident evidence](#offline-incident-evidence) |
 | Compare one model against two | [Dual-model evaluation](#dual-model-evaluation) |
+| See how well models write flows from a description | [Flow authoring](flow-authoring.md) |
 | Check that an installed harness still answers | [Live harness smoke tests](#live-harness-smoke-tests) |
 
 Evaluation stays outside the core product loop. Harbor runs pin `--mode eval`

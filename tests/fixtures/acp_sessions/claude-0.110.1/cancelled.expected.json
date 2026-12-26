@@ -1,0 +1,106 @@
+{
+ "approvals": [],
+ "artifacts": {},
+ "events": [
+  {
+   "kind": "lifecycle",
+   "payload": {
+    "state": "started",
+    "task": "cancelled"
+   },
+   "turn": 0
+  },
+  {
+   "kind": "outbound_prompt",
+   "payload": {
+    "agent_segment": {
+     "digest": null,
+     "id": "<random>",
+     "kind": "acp_execution",
+     "name": "claude",
+     "native_session_id": "id-1",
+     "reported_agent": "@agentclientprotocol/claude-agent-acp",
+     "reported_version": "0.110.1",
+     "runtime": "claude"
+    },
+    "chars": 67,
+    "digest": "c16fcf31734ca3e104618b3ae0589191dcc67dbfeafc15276a0f6666224971e6",
+    "kind": "request_text",
+    "status": "attempted"
+   },
+   "turn": 1
+  },
+  {
+   "kind": "message",
+   "payload": {
+    "acp_update": "available_commands_update",
+    "text": ""
+   },
+   "turn": 1
+  },
+  {
+   "kind": "message",
+   "payload": {
+    "acp_update": "current_mode_update",
+    "text": ""
+   },
+   "turn": 1
+  },
+  {
+   "kind": "message",
+   "payload": {
+    "acp_update": "available_commands_update",
+    "text": ""
+   },
+   "turn": 1
+  },
+  {
+   "kind": "message",
+   "payload": {
+    "acp_update": "usage_update",
+    "text": "",
+    "usage": {
+     "context_size": 1000000,
+     "context_used": 23621,
+     "model": "claude-haiku-5-5"
+    }
+   },
+   "turn": 1
+  },
+  {
+   "kind": "message",
+   "payload": {
+    "chunk": "1"
+   },
+   "turn": 1
+  },
+  {
+   "kind": "lifecycle",
+   "payload": {
+    "state": "cancelled",
+    "stop_reason": "cancelled"
+   },
+   "turn": 1
+  },
+  {
+   "kind": "lifecycle",
+   "payload": {
+    "state": "cancelled"
+   },
+   "turn": 1
+  }
+ ],
+ "reply": "1",
+ "stop": {
+  "approval_denied": false,
+  "error": "AcpCancelledError",
+  "message": "cancelled by caller",
+  "state": "closed",
+  "stop_reason": null
+ },
+ "usage": {
+  "context_size": 1000000,
+  "context_used": 23621,
+  "model": "claude-haiku-5-5"
+ }
+}
