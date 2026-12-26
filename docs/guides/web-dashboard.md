@@ -246,7 +246,7 @@ bottom of the screen.
 | Start | Chat | `#/chat` | A conversation with the native agent or a logged-in external harness (not in `--read-only`) |
 | Activity | Sessions | `#/sessions` | State, queue, approvals and control for each session (flow, Stop) |
 | Activity | Runs | `#/runs` | Traces and metrics of what each agent did: turns, tool calls, diffs, tokens, cost, models used, consults |
-| Usage | Usage | `#/usage` | Totals and breakdowns from the usage ledger; CSV or JSON export |
+| Usage | Usage | `#/usage` | What you used, what it cost and how close a limit is; every table and the CSV or JSON export under Details |
 | Connections | Setup | `#/setup` | Roles, flows, agents, where each value came from, diagnostics |
 | Connections | Providers | `#/providers` | Each harness and API provider: install, login, limits |
 | Connections | Runtimes | `#/runtimes` | Runtime health, handoffs and recovery |
@@ -1679,12 +1679,37 @@ decision.
 
 ## Usage
 
-`#/usage` summarizes the [usage ledger](../features/usage-and-limits.md#the-usage-ledger) over the
-last 24 hours, 7 days or 30 days (rolling UTC windows): totals, the share of
-work by type, a harness × model table, tokens per day, and tables by role, by
-origin (run, subagent, flow, consult) and by project (its folder's name, or its
-opaque ID when no saved session names one), with the median
-tokens and duration per native call.
+`#/usage` answers three questions on one screen: how much you used, what it cost and how
+close you are to a limit. It reads the
+[usage ledger](../features/usage-and-limits.md#the-usage-ledger) for the last 24 hours, 7 days
+or 30 days (rolling UTC windows). Opening it starts no harness and calls no model.
+
+From top to bottom:
+
+- **One large figure.** Normally the tokens recorded. When less than half of your sessions' token
+  use is known (a Codex session, or an older Claude Code version), a token total would look far too small. Then
+  the page leads with the cost that covers more sessions, or, when there is no cost either, with
+  the number of sessions. A line under the figure says what is missing, for example *Not
+  complete: 4 of 35 sessions reported no tokens*.
+- **Beside it:** the **metered cost** of native calls and the **reported cost**, which is the harness's
+  own estimate (the two are never added together), the share of input tokens **read from cache**,
+  the **speed** of the latest 50 native calls (output tokens per second, waiting time included) and
+  the sessions **active now**. A flow and its running step count as one.
+- **The split by model.** The five largest have their own colour and the rest are together. A model
+  whose harness reported nothing is a dashed box with a "?", never drawn to scale.
+- **Limits**, one row per harness that ran in the last 31 days or has a recorded reading: what is left, when it
+  resets and when that was read. Claude Code gives no percentage, so its row shows its status
+  (*Available*, *Close to the limit*, *Limit reached*) and reset time. After a reset the old figure
+  is dropped until there is a new reading. **Refresh on Providers** opens the page that can ask again.
+- **The chart**, per day, or per hour for 24 hours, in UTC. Point at a bar, tap it, or use the arrow
+  keys to read it. A dashed box or cap means that some or all of it was not reported.
+- **Since** the first date on record: the busiest day, the most used model, the days with work and
+  all recorded tokens. The ledger keeps 13 months, so this is not your whole history.
+- **Details and export** holds every table: work type, model, harness × model, day or hour, role,
+  origin (run, subagent, flow, consult) and project (its folder's name, or its opaque ID when no
+  saved session names one), with the median tokens and duration per native call.
+
+How to read the figures:
 
 - **Units stay apart.** Native calls, external-harness turns and snapshots are
   different measures. Percentages compare native calls only, and the page
@@ -1694,7 +1719,7 @@ tokens and duration per native call.
 - **Unknown tokens are never zero either.** Calls that recorded no token count
   read *unknown*, and a mixed row shows the known sum beside how many calls
   recorded none.
-- **The harness's own cost has its own line** in the Cost tile, for example
+- **The harness's own cost has its own line** in the Cost tile under Details, for example
   *Reported by the harness: $0.0200 from 1 session*. It is the harness's
   estimate, counted once per harness session even after a resume, and never added
   to the metered cost. See
@@ -1949,7 +1974,8 @@ The main routes:
 | `GET /api/overview` | The Overview's session sections, selected from every session: crashed, waiting and paused sessions (each list `items`, at most 50, and `total`), running sessions with a flow's in-flight step, the last 8 finished, and approval counts (`waiting` includes `live`, the asks this dashboard holds for flows it started) |
 | `GET /api/inbox` | Every pending approval across every session, with the digest an answer must bind (`approvals`, from the session files, as the CLI reads them), and `live`: the asks this dashboard holds for flows and runs it started, each with its `owner`, `digest`, operation, session and the broker's timeout and grace; listing them refreshes no heartbeat |
 | `POST /api/sessions/<id>/approvals/<approval>` | Answer one: `{"allow": true, "digest": "…"}` (write) |
-| `GET /api/usage?range=24h\|7d\|30d` | Usage statistics. `measures` and every table row carry `cache_read_tokens` (`null` when no call reported it), `cache_read_unknown` (calls that did not) and `cache_hit_rate`. `reported_cost` holds the external harnesses' own cost figures: `state` (`none`, `unknown`, `partial`, `known`), `known_usd`, `sessions` and `sessions_unknown`, in total and per `harness_model`, `daily`, `by_project` and `by_session` |
+| `GET /api/usage?range=24h\|7d\|30d` | Usage statistics. `measures` and every table row carry `cache_read_tokens` (`null` when no call reported it), `cache_read_unknown` (calls that did not) and `cache_hit_rate`. `reported_cost` holds the external harnesses' own cost figures: `state` (`none`, `unknown`, `partial`, `known`), `known_usd`, `sessions` and `sessions_unknown`, in total and per `harness_model`, `daily`, `by_project` and `by_session`. For the page's first screen: `overview` (`lead`, and `tokens`, `metered` and `reported` with their state, in total, per model and per day or hour; `speed`), `active_sessions`, `limits` (the last recorded readings) and `ledger_empty` |
+| `GET /api/usage/history` | All-time figures over what the ledger still keeps: `since`, `tokens`, `busiest_day`, `top_model`, `days_with_work` |
 | `GET /api/usage/export?range=…&format=csv\|json` | Usage export |
 | `GET /api/providers`, `POST /api/providers/refresh` | Provider cards and `native_models` (credential state per configured model); refresh (write) |
 | `GET /api/setup` | The Setup view |

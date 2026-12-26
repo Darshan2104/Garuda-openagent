@@ -53,6 +53,13 @@ def settle(page, expression: str, arg=None, timeout: float = DEFAULT_TIMEOUT_MS)
     return True
 
 
+def open_usage_details(page) -> None:
+    """The Usage page's tables and exports are folded under Details: open them."""
+    page.wait_for_selector("#usage-root:not([aria-busy])")
+    if page.locator("#usage-details[open]").count() == 0:
+        page.click("#usage-details > summary")
+
+
 def count_at_least(page, selector: str, n: int = 1, timeout: float = DEFAULT_TIMEOUT_MS) -> bool:
     return settle(page, "([s, n]) => document.querySelectorAll(s).length >= n", [selector, n],
                   timeout)

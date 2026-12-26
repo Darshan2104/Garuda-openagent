@@ -380,6 +380,17 @@ def suite(workdir: Path, shots: Path, *, owned_starts: bool) -> list[str]:
         port = dashboard(sessions, "web-dc.log", extra_env=env)
         return run_check("check_data_correctness.py", port, shots, env)
 
+    # --- the Usage page: native, Claude, mixed, Codex-only, quiet and empty ledgers ----
+    def usage():
+        root = workdir / "usage"
+        targets = {}
+        for name in ("native", "claude", "unmetered", "mixed", "codex", "quiet", "empty"):
+            env = {"GARUDA_GLOBAL_SETTINGS": str(root / name / "settings.yaml")}
+            seed(str(HERE / "seed_usage.py"), str(root / name), name, env=env)
+            port = dashboard(root / name / "sessions", f"web-usage-{name}.log", extra_env=env)
+            targets[name] = f"http://127.0.0.1:{port}/"
+        return run_check("check_usage.py", port, shots, {"GARUDA_CHECK_USAGE": json.dumps(targets)})
+
     # --- the Runs page's charts: hover, keyboard, click, filters, resize --------
     def runs_charts():
         root = workdir / "charts"
@@ -531,6 +542,7 @@ def suite(workdir: Path, shots: Path, *, owned_starts: bool) -> list[str]:
         ("check_consults.py", lambda: seeded("con", "check_consults.py", "--consults")),
         ("check_overview.py", overview),
         ("check_data_correctness.py", data_correctness),
+        ("check_usage.py", usage),
         ("check_runs_list.py + check_navigation.py + check_shell.py", shell),
         ("check_runs_charts.py", runs_charts),
         ("check_scenarios.py", starters),

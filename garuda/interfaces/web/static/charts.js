@@ -64,7 +64,8 @@ function drawFitted(host, html) {
   var draw = function () {
     var style = window.getComputedStyle(host);
     var width = Math.floor(host.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight));
-    if (width <= 0 || width === drawn) return;
+    // Not a number: the host left the page after its last resize.
+    if (!(width > 0) || width === drawn) return;
     drawn = width;
     host.innerHTML = html(width);
   };

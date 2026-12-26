@@ -77,7 +77,7 @@ with sync_playwright() as p:
     # --- a slow read never renders over the view that replaced it ------------------------------
     for slow, path, away, intact in (
             ("/api/runs?", "#/runs", "#/sessions", "tr.session-row"),
-            ("/api/runtimes", "#/runtimes", "#/usage", "#usage-tiles")):
+            ("/api/runtimes", "#/runtimes", "#/usage", "#usage-root")):
         held = []
 
         def matcher(url, needle=slow):

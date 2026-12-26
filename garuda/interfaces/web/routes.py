@@ -1247,7 +1247,9 @@ def _usage(request: Request, ctx: DashboardContext, _match) -> Response:
     import time as _time
 
     from garuda.core import usage_stats
-    from garuda.observability import reported_cost
+    from garuda.interfaces.web import usage_limits
+    from garuda.interfaces.web.overview import active_sessions
+    from garuda.observability import reported_baseline, reported_cost, usage_overview
     from garuda.observability.ledger import Ledger
 
     name = _usage_range(request)
@@ -1261,16 +1263,45 @@ def _usage(request: Request, ctx: DashboardContext, _match) -> Response:
         aliases = verified_aliases(ctx.store.root)
     except ProjectIdentityError:
         return invalid("Project identity recovery cannot be verified; usage grouping is unavailable.")
-    records = list(Ledger().records(since=now - 31 * 86400))
+    ledger = Ledger()
+    records, earlier = reported_baseline.read(ledger, now - 31 * 86400)
+    metas = ctx.store.list_sessions(limit=None, unreadable=[])
+    lost = reported_baseline.lost_starts(metas, ledger)
     payload = usage_stats.stats(records, name, now, project_aliases=aliases)
     # The harnesses' own cost figures, beside the metered cost and never in it (#1271).
     reported = payload["reported_cost"] = reported_cost.report(
-        records, *usage_stats.window(name, now), project_aliases=aliases)
-    _name_projects(payload["by_project"] + reported["by_project"], ctx.store, aliases)
+        earlier + records, *usage_stats.window(name, now), project_aliases=aliases, lost=lost)
+    _name_projects(payload["by_project"] + reported["by_project"], metas, aliases)
+    # What the page shows at a glance (#1272).
+    payload["overview"] = usage_overview.overview(
+        earlier + records, *usage_stats.window(name, now), lost=lost)
+    payload["active_sessions"] = active_sessions(metas)
+    payload["limits"] = usage_limits.limits(records, _recorded_logins(ctx), now=now)
+    payload["ledger_empty"] = not ledger.has_records()
     return ok(annotate_usage_unknowns(payload, records, name, now, project_aliases=aliases))
 
 
-def _name_projects(rows: list[dict], store, aliases: dict[str, str]) -> None:
+def _recorded_logins(ctx: DashboardContext) -> dict[str, dict]:
+    """The recorded login checks; none when the runtime settings cannot be read, which the
+    Setup page reports and which must not hide the ledger."""
+    from garuda.interfaces.web.runtimes import login_checks
+
+    try:
+        return login_checks(ctx.extra, str(ctx.workspace))
+    except Exception:
+        logger.warning("login checks unavailable for the usage page", exc_info=True)
+        return {}
+
+
+@route("GET", r"/api/usage/history")
+def _usage_history(request: Request, ctx: DashboardContext, _match) -> Response:
+    """All-time figures over what the ledger keeps, with the date it begins (#1272)."""
+    from garuda.observability.usage_history import history
+
+    return ok(history().figures())
+
+
+def _name_projects(rows: list[dict], metas: list[dict], aliases: dict[str, str]) -> None:
     """Add each project's folder name (``project``), from the sessions recorded in it.
 
     The name only, never the path; two projects of one name keep a piece of their id, and a
@@ -1279,7 +1310,7 @@ def _name_projects(rows: list[dict], store, aliases: dict[str, str]) -> None:
 
     wanted = {row["project_id"] for row in rows}
     names: dict[str, str] = {}
-    for meta in store.list_sessions(limit=None, unreadable=[]) if wanted - {"unknown"} else []:
+    for meta in metas if wanted - {"unknown"} else []:
         project, path = meta.get("project_id"), meta.get("project_path")
         if isinstance(project, str) and isinstance(path, str) and Path(path).name:
             names.setdefault(aliases.get(project, project), Path(path).name)

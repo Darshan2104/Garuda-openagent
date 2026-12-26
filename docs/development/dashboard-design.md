@@ -156,6 +156,10 @@ supporting words, never for something that needs the user.
   <p class="lead-unit">tokens recorded in the last 7 days</p></header>
 ```
 
+The lead figure must be true of most of what it counts. When a measure is unknown for most
+sessions, another one leads (`observability/usage_overview.py`), and a figure that leaves
+something out says so in a `.lead-sub` under it.
+
 A page with a figure still has an `h1` with the page's name, at `--fs-section` size.
 
 **Facts.** Two to four figures in a row, without boxes. The note is where partial or reported

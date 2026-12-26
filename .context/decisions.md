@@ -11,6 +11,29 @@ existing routes only (`/api/flows`, `/api/sessions?q=`) and builds rows with
 `textContent`. The approvals sheet answers through the same code as the Approvals
 page, and the button shows no number when it could not check.
 
+## 2026-12-26 — Usage page: the lead figure is one that most sessions reported (#1272)
+
+A token total is misleading when most sessions reported no tokens, so
+`observability/usage_overview.py` scores tokens, metered cost and reported cost
+by the share of sessions each is known for (partly known counts half). Tokens
+lead from one half; below that, the cost that covers more sessions; with neither,
+the number of sessions. Metered and reported cost stay two figures and are never
+summed, although the mockup showed one sum. **Limits** on this page come only from recorded readings
+(`interfaces/web/usage_limits.py`): the limit store, the status Claude Code sends
+with its usage reports, limit stops and the last login check. Opening the page
+runs no process, not even a version check; Refresh stays on Providers. A window
+past its reset time loses its old percentage. **All-time figures** have their own
+route, name the ledger's first date, and are summed once per process and
+append-only file, then only from what was added. `Ledger.records` skips month
+files outside the asked range. The API only gained fields.
+**Cost before the range**: a harness cost is a running total, so a session resumed
+after more than 31 days was counted in full. `observability/reported_baseline.py`
+now finds each session's highest earlier figure in every month kept, parsing only
+the costed snapshot lines and keeping each month's result in memory. If the month
+a session began in has no ledger file, its first figure left adds nothing and the
+sum is marked incomplete. This errs low on purpose: a session begun in a month
+without any usage record, and first used in the next, reads the same way.
+
 ## 2026-12-26 — Dashboard redesign: the flow drawn as a wing (#1267, proposed)
 
 The redesign (epic #1266) uses one drawing, a line that fans out into agents and
