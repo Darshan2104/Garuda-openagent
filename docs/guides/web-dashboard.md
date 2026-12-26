@@ -1779,7 +1779,7 @@ From top to bottom:
 - **Limits**, one row per harness that ran in the last 31 days or has a recorded reading: what is left, when it
   resets and when that was read. Claude Code gives no percentage, so its row shows its status
   (*Available*, *Close to the limit*, *Limit reached*) and reset time. After a reset the old figure
-  is dropped until there is a new reading. **Refresh on Providers** opens the page that can ask again.
+  is dropped until there is a new reading. **Check again on Connections** opens the page that can ask again.
 - **The chart**, per day, or per hour for 24 hours, in UTC. Point at a bar, tap it, or use the arrow
   keys to read it. A dashed box or cap means that some or all of it was not reported.
 - **Since** the first date on record: the busiest day, the most used model, the days with work and
