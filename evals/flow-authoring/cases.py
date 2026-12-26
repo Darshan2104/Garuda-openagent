@@ -201,10 +201,28 @@ def one_run_does_the_nights_work(trial: Trial) -> list[str]:
     run = trial.run()
     problems = _finished(run) + _nothing_edited(run)
     if not trial.giving("summary"):
-        problems.append("nothing writes the summary")
+        return [*problems, "nothing writes the summary"]
     if not any(trial.powers(step).run for step in trial.steps):
         problems.append("no step may run a command, so none can read the commits")
+    elif not any(trial.powers(step).run for step in _behind(trial, trial.giving("summary")[-1])):
+        problems.append("the summary is written without what was read of the commits")
     return problems
+
+
+def _behind(trial: Trial, last: str) -> list[dict]:
+    """The step ``last`` and every step whose work reaches it through ``inputs``."""
+    ids = [step["id"] for step in trial.steps]
+    found, todo = [], [last]
+    while todo:
+        at = ids.index(todo.pop())
+        step = trial.steps[at]
+        if step in found:
+            continue
+        found.append(step)
+        for kind, source, _member in map(input_source, step.get("inputs", ())):
+            givers = [s["id"] for s in trial.steps[:at] if kind in s.get("outputs", ())]
+            todo += [source] if source else givers[-1:]
+    return found
 
 
 #: What a step would say or run to be its own timer.

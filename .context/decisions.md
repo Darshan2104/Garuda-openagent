@@ -7788,3 +7788,14 @@ read a workspace; a native role gets no tools. The skill is package data of
 The eval (`evals/flow-authoring`) judges a flow by running it with the fake
 agent, never by a model or by reading the YAML's style, and never runs a command
 an answer names. Models are measured by hand; CI grades stored answers.
+
+## 2026-12-26: `garuda flow new` writes the flow, the user sets up its start (#1278, #1279)
+
+A request such as "every night, ..." gets a flow for one run and a sentence that
+the user still has to set up a trigger. It is not refused, and the command never
+writes a `triggers` block: that block is in `settings.yaml`, which it never
+writes, and starting work with nobody watching is a separate choice. The guide
+also says that a second agent is a role that did no part of the work, counting
+the lead, worker and citer of a `delegate` step. The eval's `nightly-commits`
+case follows `inputs` back from the summary to a step that may run commands,
+because a flow that reads the commits and does not hand them on also completes.
