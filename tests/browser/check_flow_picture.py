@@ -99,6 +99,11 @@ class Flow:
         self.use(sid, runtime, own, tokens=tokens, metered=metered, reported=reported)
         return sid
 
+    def end(self, sid, ago, *, success=True):
+        from garuda.runtime import session_state
+
+        self.store.update_meta(sid, {"state": session_state.finished(success=success), "updated_at": _at(ago)})
+
     def use(self, sid, runtime, model, *, tokens=None, metered=None, reported=None):
         from garuda.observability.ledger import DELTA, NATIVE, SNAPSHOT, Ledger
 
@@ -180,6 +185,8 @@ def ship(sid=IDS["ship"], name="ship-a-feature"):
     members = [{"role": role, "session_id": flow.session(f"explore:{role}", 1, role, 1310, **use), "success": True,
                 "outputs": [], "role_plan": flow.plan_of(role)}
                for role, use in (("coder", {"tokens": 480_000}), ("designer", {"reported": 0.44}))]
+    for member, ago in zip(members, (930, 900), strict=True):
+        flow.end(member["session_id"], ago)
     flow.done("explore", 1, 900, 410, members=members)
     _begin_crew(flow, "build", 612)
     lead = flow.session("build:lead-1", 1, "lead", 610, reported=1.3)
@@ -324,7 +331,219 @@ def ask(store) -> None:
         ceiling="smart", expires_at=time.time() + 3600)
 
 
+GEOMETRY = """() => {
+  const svg = document.querySelector('svg.wing'), out = {over: [], spill: [], outside: []};
+  const nodes = [...svg.querySelectorAll('.wing-node')].map(n => {
+    const b = n.querySelector('.w-box').getBBox();
+    n.querySelectorAll('text').forEach(t => {
+      const r = t.getBBox();
+      if (r.x + r.width > b.x + b.width + 0.5 || r.x < b.x) out.spill.push(n.dataset.id + ': ' + t.textContent);
+    });
+    const v = svg.viewBox.baseVal;
+    if (b.x < 0 || b.y < 0 || b.x + b.width > v.width || b.y + b.height > v.height) out.outside.push(n.dataset.id);
+    return {id: n.dataset.id, x: b.x, y: b.y, r: b.x + b.width, b: b.y + b.height};
+  });
+  nodes.forEach((a, i) => nodes.slice(i + 1).forEach(c => {
+    if (a.x < c.r && c.x < a.r && a.y < c.b && c.y < a.b) out.over.push(a.id + ' / ' + c.id);
+  }));
+  out.count = nodes.length;
+  return out;
+}"""
+#: What must survive an update: marked once, looked for after it.
+MARK = """() => { document.querySelector('svg.wing').__mark = 1;
+  document.querySelectorAll('.wing-node').forEach(n => { n.__mark = 1; }); }"""
+
+
+def main() -> int:
+    from browser_support import count_is, text_contains, throttle
+    from browser_support import launch as launch_browser
+    from playwright.sync_api import sync_playwright
+
+    from garuda.core.sessions import SessionStore
+
+    problems: list[str] = []
+    asked: list[str] = []
+
+    def check(label, cond, detail=""):
+        print(f"{label}: {'ok' if cond else 'FAIL'} {detail if not cond else ''}")
+        if not cond:
+            problems.append(label)
+
+    def node(ident):
+        return f'.wing-node[data-id="{ident}"]'
+
+    ask(SessionStore())
+    with sync_playwright() as p:
+        browser = launch_browser(p)
+        page = throttle(browser.new_page(viewport={"width": 1440, "height": 900}))
+        page.on("console", lambda m: problems.append(f"console.{m.type}: {m.text}")
+                if m.type in ("error", "warning") else None)
+        page.on("pageerror", lambda e: problems.append(f"pageerror: {e}"))
+        page.on("request", lambda r: asked.append(r.url))
+        page.goto(f"{BASE}#t={TOKEN}", wait_until="load")
+
+        def visit(name, width=1440):
+            page.set_viewport_size({"width": width, "height": 900})
+            page.goto(f"{BASE}#/sessions/{IDS[name]}", wait_until="load")
+            check(f"{name}: the picture is there at {width}", count_is(page, "svg.wing" if width >= 860 else ".flow-list", 1))
+
+        def words(selector):
+            told = page.locator(selector).first.evaluate(
+                "n => n.innerText ?? ([...n.querySelectorAll('text')].map(t => t.textContent).join(' ') || n.textContent)")
+            return " ".join(told.split())
+
+        # --- every flow, every width, both themes ----------------------------------------
+        for name in IDS:
+            for width in (1440, 1100, 870, 390):
+                visit(name, width)
+                for scheme in ("light", "dark"):
+                    page.emulate_media(color_scheme=scheme)
+                    check(f"{name}: no sideways scroll at {width} ({scheme})",
+                          page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
+                    if width in (1440, 390):
+                        page.locator("#flow-page").screenshot(path=str(SHOTS / f"flow-{name}-{width}-{scheme}.png"))
+                page.emulate_media(color_scheme="light")
+                if width < 860:
+                    continue
+                shape = page.evaluate(GEOMETRY)
+                check(f"{name}: nodes apart, text inside, all in view at {width}",
+                      not shape["over"] and not shape["spill"] and not shape["outside"], str(shape)[:600])
+        check("no text from an agent became an element", page.evaluate("window.pwned === undefined")
+              and page.locator("#flow-page img, #flow-page b b").count() == 0)
+
+        # --- each state says itself, in words ------------------------------------------------
+        for name, title in (("linear", "Done"), ("paused", "Paused"), ("failed", "Failed"), ("crashed", "Crashed"),
+                            ("stopped", "Stopped"), ("waiting", "1 agent needs you"), ("retry", "1 agent working")):
+            visit(name)
+            check(f"{name}: the details panel says {title}", text_contains(page, "#flow-aside h2", title), words("#flow-aside"))
+        visit("failed")
+        check("a failed flow says why", "The harness exited before it answered." in words("#flow-aside"))
+        visit("crashed")
+        check("a crashed flow says what is known", "process stopped before this step recorded an outcome" in words("#flow-aside"))
+        visit("retry")
+        page.locator(node("step|fix")).click()
+        check("the tries are listed", page.locator(".flow-tries li").count() == 3
+              and "Two tests still fail." in words(".flow-tries"))
+        check("what earlier tries used counts for the harness", "210k tokens" in words(node("harness|codex/gpt-codex")))
+        visit("old")
+        check("an unrecorded role, harness and usage are unknown, never zero",
+              "unknown" in words(node("role|")) and "model unknown" in words(node("harness|"))
+              and page.locator("#flow-figures dd[data-unknown]").all_inner_texts() == ["unknown", "unknown"])
+
+        # --- forty tasks: the finished ones are one node that lists them ----------------------
+        visit("forty")
+        check("few enough nodes to read", page.evaluate(GEOMETRY)["count"] < 30)
+        page.locator(node("fold|build|completed")).click()
+        check("the fold lists its tasks", page.locator("#flow-aside .flow-now li").count() == 32)
+        page.locator('#flow-aside [data-pick="task|build:r1-report-3"]').click()
+        check("one of them can be picked", text_contains(page, "#flow-aside h2", "report-3"))
+        check("a failed task is not folded away", page.locator(node("task|build:r2-report-16")).count() == 1)
+
+        # --- the keyboard and a screen reader -------------------------------------------------
+        visit("ship")
+        total = page.locator(".wing-node").count()
+        page.locator(".wing-node").first.focus()
+        seen = set()
+        for _ in range(total):
+            seen.add(page.evaluate("document.activeElement.dataset.id || null"))
+            page.keyboard.press("Tab")
+        check("Tab reaches every node", None not in seen and len(seen) == total, f"{len(seen)} of {total}")
+        names = page.locator(".wing-node").evaluate_all("ns => ns.map(n => [n.getAttribute('role'), n.getAttribute('aria-label')])")
+        check("every node is a button with its own full name",
+              all(r == "button" and label and "undefined" not in label and "null" not in label for r, label in names)
+              and len({label for _r, label in names}) == total, str(names)[:500])
+        label = page.locator(node("task|build:r1-large-file-test")).get_attribute("aria-label")
+        check("a task's name says state, role, harness and model", label.startswith("Task large-file-test, Working, started ")
+              and label.endswith("tester on Garuda native, qwen3-coder"), label)
+        page.locator(node("step|plan")).focus()
+        page.keyboard.press("ArrowDown")
+        check("Down goes to the next step", page.evaluate("document.activeElement.dataset.id") == "step|explore:coder")
+        page.locator(node("step|build")).focus()
+        page.keyboard.press("ArrowRight")
+        check("Right goes into the tasks", page.evaluate("document.activeElement.dataset.id").split("|")[0] in ("task", "lead"))
+        page.locator(node("role|coder")).focus()
+        page.keyboard.press("Enter")
+        check("Enter picks a node", text_contains(page, "#flow-aside h2", "coder")
+              and page.locator(node("role|coder")).get_attribute("aria-pressed") == "true")
+        check("the rest steps back", page.locator(".wing-node:not([data-on])").count() > 5
+              and page.locator(node("harness|codex/gpt-codex")).get_attribute("data-on") is not None)
+        page.keyboard.press("Escape")
+        check("Escape lets go and keeps the focus", page.locator("svg.wing[data-following]").count() == 0
+              and page.evaluate("document.activeElement.dataset.id") == "role|coder")
+
+        # --- live: the same picture, changed in place --------------------------------------------
+        page.evaluate("FLOW_POLL_MS = 300")
+        page.goto(f"{BASE}#/sessions", wait_until="load")
+        visit("ship")
+        task = "task|build:r1-progress-bar"
+        page.locator(node(task)).click()
+        page.locator(node(task)).focus()
+        page.evaluate("scrollTo(0, 120)")
+        page.evaluate(MARK)
+        at = page.evaluate("scrollY")
+        first = words(f"{node('task|build:r1-large-file-test')} [data-tick]")
+        page.wait_for_function(f"t => document.querySelector('{node('task|build:r1-large-file-test')} [data-tick]').textContent !== t", arg=first)
+        check("a running node's clock ticks", True)
+        flow = Flow.__new__(Flow)  # the running flow's own records, continued
+        from garuda.flows import engine, launches
+        flow.store, flow.engine, flow.sid, flow.count = SessionStore(), engine, IDS["ship"], 0x900
+        flow.index = {step[0]: i for i, step in enumerate(SHIP)}
+        flow.dir = engine.flow_dir(flow.store, flow.sid)
+        own = launches.read(flow.dir, "build:r1-progress-bar", 1)["session_id"]
+        _task(flow, "build", 1, "progress-bar", "designer", 0, 90, session=own)
+        check("a task that ends turns done in place", count_is(page, f'{node(task)}[data-state="completed"]', 1))
+        check("its focus, the pick and the scroll position stay", page.evaluate("document.activeElement.dataset.id") == task
+              and text_contains(page, "#flow-aside h2", "progress-bar") and page.evaluate("scrollY") == at)
+        flow.session("build:r1-error-messages", 1, "writer", 0)
+        check("a queued task starts", count_is(page, f'{node("task|build:r1-error-messages")}[data-state="running"]', 1))
+        for name, role in (("large-file-test", "tester"), ("cancel-export", "coder"), ("error-messages", "writer"), ("audit-log-entry", "coder")):
+            known = launches.read(flow.dir, f"build:r1-{name}", 1)
+            _task(flow, "build", 1, name, role, 0, 50, session=(known or {}).get("session_id"))
+        flow.progress("build", 1, {"event": "round", "round": 1, "status": "settled"})
+        _round(flow, "build", 2, [("last-polish", "coder")], 0)
+        check("a new round's task is added", count_is(page, node("task|build:r2-last-polish"), 1))
+        check("no node or drawing was replaced", page.evaluate(
+            "() => document.querySelector('svg.wing').__mark === 1 && [...document.querySelectorAll('.wing-node')].filter(n => !n.__mark).map(n => n.dataset.id).join() === 'task|build:r2-last-polish'"))
+        _task(flow, "build", 2, "last-polish", "coder", 0, 5)
+        flow.done("build", 1, 0, 700, kind="orchestrate", orchestrate={"lead": "lead", "agents": {}}, role_plan=flow.plan_of("lead"))
+        check("the step ends", count_is(page, f'{node("step|build")}[data-state="completed"]', 1))
+        check("the end of a step is said to a screen reader", "build is working" not in words("#flow-said"), words("#flow-said"))
+        flow.finish()
+        check("the flow ends in place", page.wait_for_selector('.wing[aria-label*="Done"]', timeout=20000) is not None
+              and page.evaluate("document.querySelector('svg.wing').__mark === 1"))
+        check("the picture says what did not run", "not run" in words(node("step|release-note")))
+        check("nothing ticks when it is over", page.locator("[data-tick]").count() == 0)
+        page.wait_for_timeout(700)
+        asked.clear()
+        page.wait_for_timeout(1500)
+        check("nothing is polled when it is over", not [u for u in asked if "/picture" in u])
+
+        # --- the list on a phone --------------------------------------------------------------------
+        visit("crewdone", 390)
+        page.evaluate("FLOW_POLL_MS = 300")
+        listed = words(".flow-list")
+        check("the list has the picture's facts", all(w in listed for w in ("build", "7 of 8 tasks done", "quote-and-escape", "coder on Codex, gpt-codex", "changed files outside its paths")), listed[:400])
+        page.locator(".flow-folded summary").first.click()
+        check("finished tasks unfold", "guide" in words(".flow-folded[open]"))
+        check("harness and model are listed", "Claude Code, sonnet" in words(".flow-harnesses"))
+        page.set_viewport_size({"width": 1440, "height": 900})
+        check("a wider window gets the drawing", count_is(page, "svg.wing", 1) and page.locator(".flow-list").count() == 0)
+
+        # --- less motion ----------------------------------------------------------------------------
+        page.emulate_media(reduced_motion="reduce")
+        visit("forty")
+        moving = page.evaluate("() => document.querySelector('svg.wing').getAnimations({subtree: true}).filter(a => a.playState === 'running').length")
+        check("reduced motion: nothing moves", moving == 0, str(moving))
+        page.emulate_media(reduced_motion="no-preference")
+        browser.close()
+
+    check("no request left the dashboard", all(u.startswith((BASE, "data:", "blob:")) for u in asked), str(asked[:3]))
+    print(f"\n{'FAILED: ' + '; '.join(problems) if problems else 'all flow picture checks passed'}")
+    return 1 if problems else 0
+
+
 if __name__ == "__main__":
     if sys.argv[1:2] == ["--seed"]:
         seed(Path(sys.argv[2]))
         sys.exit(0)
+    sys.exit(main())

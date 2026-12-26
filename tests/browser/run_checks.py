@@ -510,11 +510,22 @@ def suite(workdir: Path, shots: Path, *, owned_starts: bool) -> list[str]:
         port = dashboard(root / "sessions", "web-orchestrate.log", extra_env=env)
         return run_check("check_orchestrate.py", port, shots, env)
 
+    # --- the flow picture: flows in every state, one of them changed while it is watched ----
+    def flow_picture():
+        root = workdir / "flow-picture"
+        (root / "sessions").mkdir(parents=True)
+        env = {"GARUDA_GLOBAL_SETTINGS": str(root / "settings.yaml"), "GARUDA_SESSIONS_DIR": str(root / "sessions"),
+               "GARUDA_LEASES_DIR": str(root / "leases")}
+        seed(str(HERE / "check_flow_picture.py"), "--seed", str(root), env=env)
+        port = dashboard(root / "sessions", "web-flow-picture.log", extra_env=env)
+        return run_check("check_flow_picture.py", port, shots, env)
+
     sections = [
         ("check_inspector.py", inspector),
         ("check_unreadable.py", unreadable),
         ("check_live_step.py", live_step),
         ("check_orchestrate.py", orchestrate),
+        ("check_flow_picture.py", flow_picture),
         ("check_live.py", live),
         ("check_runtimes.py", runtimes),
         ("check_runtime_login.py", runtime_login),

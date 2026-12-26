@@ -218,7 +218,15 @@ strip). #1270 owns `static/flow_picture.js` and gives both to the other pages:
   `opts.bare` draws only the shape (Start's cards), `opts.label` is its accessible name (without
   it, one is made: "Step 3 of 5, Build, working, 7 of 12 tasks done"). The same input gives the
   same string: replace a strip only when its string changed, so its motion does not restart.
-- `wing(flow, width)` returns the full picture; `wingUpdate(svg, flow)` changes it in place.
+- `wing(flow, width, opts)` returns the full picture; `wingUpdate(svg, flow, opts)` changes it in
+  place. `flow` is the answer of `GET /api/sessions/<id>/picture`
+  (`garuda/interfaces/web/flow_picture.py` describes it). `opts.picked` is the followed node,
+  `opts.since` the seconds since the answer came, for the clocks.
+- `flowSteps(flow)` makes the strip's `steps` from the same answer, so both drawings agree.
+
+`static/views_flow.js` is the flow page around it: figures, details panel, phone list, polling.
+What nobody recorded is `null` in the answer and "unknown" on the page. A sum with a gap has a
+`+` in a node and "at least" in words. Metered and reported cost stay two numbers in the details.
 
 A page that lands before that file calls it only when `typeof flowline === "function"`, and
 shows "step 3 of 5, Build" as text otherwise.
@@ -234,8 +242,10 @@ station. Each role and each harness-and-model pair is drawn once, however many s
 - A line from a step without tasks runs level past the Tasks column and bends after it, so it
   never crosses the task block.
 - An orchestrate step puts its tasks in one `.wing-group` titled "7 of 12 done", with one line
-  per role, not per task. Above 24 tasks, show the working, waiting and failed ones and a node
-  "18 done".
+  per role, not per task. Up to 4 tasks take one column, so their names fit. Above
+  24 tasks, the finished ones become one node, "18 done", and so do three or more that wait
+  their turn; picking it lists them. A failed task always keeps its own node.
+- The order of roles and harnesses is the one whose lines cross least.
 - Every node shows a marker, a name, and its time; harness nodes also show tokens or cost, or
   "not reported". When there is no room, leave out the time of a finished task (it stays in the
   details and the accessible name).
@@ -308,7 +318,7 @@ Four pages can be built at the same time if each stays in its own files and in i
 |---|---|---|
 | #1268 | `#1268` | `index.html`, `router.js`, `core.js` |
 | #1269 | `#1269` | `views_home.js` |
-| #1270 | `#1270` | `flow_picture.js` (new), `views_orchestrate.js` |
+| #1270 | `#1270` | `flow_picture.js`, `views_flow.js` (new), `views_orchestrate.js` |
 | #1272 | `#1272` | `views_usage.js` |
 | #1273 | `#1273` | `views_activity.js` (new), `views_runs.js`, `views_sessions.js`, `views_trajectory.js` |
 | #1274 | `#1274` | `views_start.js`, `views_connections.js` (new), `views_flows.js`, `views_scenarios.js`, `views_runtimes.js` |

@@ -108,13 +108,17 @@ class _Sessions:
 
     def _read(self, session_id: str) -> dict:
         from garuda.core.read_model import reported_model
+        from garuda.runtime.session_state import ACTIVE_WORK
 
         try:
             meta = self._store.load_meta(session_id)
-            role = _dict(meta.get("role"))
+            role, state = _dict(meta.get("role")), _dict(meta.get("state"))
+            over = state.get("work") is not None and state["work"] not in ACTIVE_WORK
             return {"role": role.get("name"), "runtime": role.get("runtime_id"),
                     "model": role.get("model_id") or reported_model(meta),
-                    "started_at": _epoch(meta.get("created_at"))}
+                    "started_at": _epoch(meta.get("created_at")),
+                    "ended_at": _epoch(meta.get("updated_at")) if over else None,
+                    "outcome": state.get("outcome") if over else None}
         except Exception:  # noqa: BLE001 - a session that cannot be read says nothing
             return {}
 
@@ -232,6 +236,8 @@ class _Picture:
             state, word = ("queued", None) if flow["continues"] else ("queued", "Not run")
             started = finished = None
             sessions, current = [], {}
+        if kind is None and type(number) is int:
+            kind = self._crew_kind(name, number)
         members = _list(planned.get("members"))
         base = {"step": _cell(name), "kind": kind, "attempt": number,
                 "attempts": history[-ATTEMPTS_MAX:], "lead": None, "tasks": None,
@@ -243,9 +249,23 @@ class _Picture:
                 "role": None, "harness": None}]
         timing = {"started": started, "finished": finished}
         took = history[-1]["sec"] if history and not in_flight else None
-        return [{**node, "sec": took} for node in self._nodes(
-            name, kind, base, current, attempts, last, members, state, word, reason, number, timing,
-            sessions, in_flight)]
+        nodes = self._nodes(name, kind, base, current, attempts, last, members, state, word,
+                            reason, number, timing, sessions, in_flight)
+        return nodes if kind == "parallel" else [{**node, "sec": took} for node in nodes]
+
+    def _crew_kind(self, name, number) -> str | None:
+        """What a step without a plan record is, when its progress records show a lead."""
+        rows = self._progress(name, number)
+        return ("orchestrate" if any(row.get("orchestrate") for row in rows)
+                else "delegate") if rows else None
+
+    def _progress(self, name, number) -> list[dict]:
+        from garuda.flows.delegate import progress_path, read_progress
+
+        try:
+            return read_progress(progress_path(self.flow_dir, name, number))
+        except OSError:
+            return []
 
     def _nodes(self, name, kind, base, current, attempts, last, members, state, word, reason,
                number, timing, sessions, in_flight) -> list[dict]:
@@ -323,8 +343,17 @@ class _Picture:
                 own, own_word, own_reason = "completed", None, None  # another member stopped it
             sessions = [s for s in ((member or {}).get("session_id"),
                                     launched.get("session_id")) if s]
+            # A receipt times the whole group. A member's own time is its session's.
+            ran = self.sessions(sessions[0]) if sessions else {}
+            ended = ran.get("ended_at")
+            if in_flight and state == "running" and ran.get("outcome") in ("completed", "failed"):
+                own = ran["outcome"]
+            if ended is not None and timing["finished"] is not None:
+                ended = min(ended, timing["finished"])
             row = self.work(own, record=member, sessions=sessions[:1], planned=planned.get(role),
-                            word=own_word, reason=own_reason, **timing)
+                            word=own_word, reason=own_reason,
+                            started=ran.get("started_at") or _epoch(launched.get("started_at")),
+                            finished=ended)
             row["role"] = row["role"] or _cell(role)
             out.append({**base, **row, "id": _cell(f"{name}:{role}" if role else name)})
         return out
@@ -333,14 +362,9 @@ class _Picture:
 
     def _crew(self, name, number, current, members, state, in_flight, kind):
         """``(lead, tasks)`` of a delegate or orchestrate attempt; ``(None, [])`` before one."""
-        from garuda.flows.delegate import progress_path, read_progress
-
         if type(number) is not int:
             return None, []
-        try:
-            rows = read_progress(progress_path(self.flow_dir, name, number))
-        except OSError:
-            rows = []
+        rows = self._progress(name, number)
         turns = _turns(rows)
         if not turns:  # its progress records are gone: the receipt's own rounds
             told = _dict(current.get("orchestrate")) if kind == "orchestrate" else current
