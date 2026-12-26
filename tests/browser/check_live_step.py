@@ -544,14 +544,14 @@ def main() -> int:
               count_is(page, f'#home-running-list li[data-key="run:{FLOW_LIVE}"] .home-child[data-session="{CHILD}"]', 1)
               and page.locator(f'#home-running-list li[data-key="run:{CHILD}"]').count() == 0)
         check("the flow row shows its turn and last activity",
-              "turn 5" in flow_row.inner_text() and "last activity" in flow_row.inner_text(), flow_row.inner_text())
+              "Turn 5, last activity" in flow_row.inner_text(), flow_row.inner_text())
         warn = page.locator(f'#home-attention-list li[data-key="quiet:{FLOW_WARN}"]')
         over = page.locator(f'#home-attention-list li[data-key="quiet:{FLOW_OVER}"]')
         check("a step near its silence limit needs attention",
               count_is(page, f'#home-attention-list li[data-key="quiet:{FLOW_WARN}"]', 1)
-              and "quiet for 17 min, limit 20" in warn.inner_text() and "watchdog will stop the step" in warn.inner_text(),
+              and "quiet for 17 min" in warn.inner_text() and "stops the step after 20 min of silence" in warn.inner_text(),
               warn.inner_text() if warn.count() else "")
-        check("a step past it says so", over.count() == 1 and "past its silence limit" in over.inner_text(),
+        check("a step past it says so", over.count() == 1 and "past its silence limit of 20 min" in over.inner_text(),
               over.inner_text() if over.count() else "")
         check("a step within its limit does not", page.locator(f'#home-attention-list li[data-key="quiet:{FLOW_LIVE}"]').count() == 0)
         limit_row = page.locator(f'#home-attention-list li[data-key="paused:{FLOW_LIMIT}"]')
@@ -560,8 +560,9 @@ def main() -> int:
               and f"garuda flow resume {FLOW_LIMIT}" in limit_row.inner_text(), limit_row.inner_text() if limit_row.count() else "")
         bad = failure_styled(page, f'#home-attention-list li[data-key="paused:{FLOW_LIMIT}"]')
         check("the Overview's paused row has nothing failure-styled", not bad, str(bad))
-        auto_row = page.locator(f'#home-attention-list li[data-key="paused:{FLOW_PAUSED}"]')
-        check("an automatic one says it resumes by itself", auto_row.count() == 1
+        auto_row = page.locator(f'#home-running-list li[data-key="paused:{FLOW_PAUSED}"]')
+        check("an automatic one says it resumes by itself, and is not among what needs you",
+              page.locator(f'#home-attention-list li[data-key="paused:{FLOW_PAUSED}"]').count() == 0 and auto_row.count() == 1
               and "resumes automatically after the reset" in auto_row.inner_text())
         fold = page.locator('#home-attention-list li[data-key="fold:crashed"]')
         check("crashes older than a day fold into one line",

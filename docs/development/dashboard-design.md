@@ -219,7 +219,9 @@ strip). #1270 owns `static/flow_picture.js` and gives both to the other pages:
 
 - `flowline(steps, width, opts)` returns the strip as a string. `steps` is a list of groups;
   a group is the steps that run at the same time: `[{name, state, tasks: [state, …]}]`.
-  `opts.bare` draws only the shape (Start's cards), `opts.label` is its accessible name.
+  `opts.bare` draws only the shape (Start's cards), `opts.label` is its accessible name (without
+  it, one is made: "Step 3 of 5, Build, working, 7 of 12 tasks done"). The same input gives the
+  same string: replace a strip only when its string changed, so its motion does not restart.
 - `wing(flow, width)` returns the full picture; `wingUpdate(svg, flow)` changes it in place.
 
 A page that lands before that file calls it only when `typeof flowline === "function"`, and
@@ -312,6 +314,22 @@ Do 1 and 2 together: an `href` of `#/activity` while the route is still `openPla
 nowhere. `#nav-chat` must exist for as long as `views_chat.js` marks waiting chats on it. A page
 opened from a place links to its list with the place's address (`#/activity`), which works before
 and after the swap.
+
+### A page that updates under the user's hand
+
+Home (`views_home.js`) is the example; use the same rules on any page that polls.
+
+- Change nodes in place and keep the element for what is still the same thing (`homeMorph`).
+  Two controls that do different things are never turned into each other.
+- While a control is hovered or has the keyboard's focus, nothing changes place. New items go
+  last, and one that is over stays, with its buttons off and a sentence that says so.
+- When nothing is held but the page is scrolled, scroll by what was added above.
+- After an action, its card stays in its place for a few seconds and says how it ended; the
+  focus is on the card.
+- An action on Home runs the code of the page it comes from: `answerInboxApproval`,
+  `requestFlowResume`, `rtLoginStart`. Do not add a second request for the same thing.
+- Buttons for an approval say **Allow** and **Deny** everywhere.
+- After a good read, a failed one keeps the page and says from when it is.
 
 ### Page layouts
 

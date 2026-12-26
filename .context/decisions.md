@@ -46,6 +46,19 @@ rules and tokens are in `app.css`, the page blocks are divided by issue
 keep their components on the new tokens. The maintainer's approval of the mockup
 is still open.
 
+## 2026-12-26 — Home: actions in place, today in the reader's time zone, nothing moves under the hand (#1269)
+
+Home answers approvals, resumes flows and starts logins with the functions of the
+pages they come from; it sends no request of its own. Resume shows only when the
+engine's `resume_check` says yes and this dashboard can start flows. A usage limit
+that ends by itself is under Working now, since the user has nothing to do. Items
+older than a day fold and are not counted, or the sentence would never be calm.
+**Today** begins at the browser's midnight, sent as `since` to `GET /api/today`,
+because the server may be in another time zone. A partial figure names what it
+lacks; a harness's own cost estimate is never added to the metered cost. While
+something is hovered or focused no item changes place. Harness health left Home:
+problems are items there, the rest is on Providers.
+
 ## 2026-12-26 — Harness-reported cost is counted by what each report adds; Claude 0.110.1 turns are metered (#1271)
 
 A captured Claude Code session (adapter 0.110.1, Haiku, two turns, then
@@ -70,6 +83,31 @@ counts (a cancelled turn) and counts that do not add up are unknown. Counts cove
 the main agent only; the harness's subagents are in its cost. Codex stays
 unproved: only single turns are recorded. No user-set price per model: it would
 need its own settings, rate rules and labels, so it is left for a later issue.
+
+
+
+## 2026-12-26 — Dashboard navigation: five places, one table in index.html (#1268)
+
+The 11 tabs became five places (Home, Start, Activity, Usage, Connections), with
+Approvals and search in the top bar. Every `#/...` route kept its page;
+`#/start`, `#/activity` and `#/connections` are new and lead to the place's first
+page until #1273 and #1274 build one page each. The markup in `index.html` is the
+only list of places and pages. The number keys are now 1 to 5. Quick search reads
+existing routes only (`/api/flows`, `/api/sessions?q=`) and builds rows with
+`textContent`. The approvals sheet answers through the same code as the Approvals
+page, and the button shows no number when it could not check.
+
+## 2026-12-26 — Dashboard redesign: the flow drawn as a wing (#1267, proposed)
+
+The redesign (epic #1266) uses one drawing, a line that fans out into agents and
+folds back, for the live picture, the Home strip, flow cards and empty pages.
+Interaction moved from indigo to a dark petrol ink because every bright hue
+already means a state; a solid colour block now only means "working". Models in
+charts have their own `--series-*` colours, separate from states. The shared
+rules and tokens are in `app.css`, the page blocks are divided by issue
+(`docs/development/dashboard-design.md`, "Who owns what"), and existing pages
+keep their components on the new tokens. The maintainer's approval of the mockup
+is still open.
 
 ## 2026-12-06 — Owned parent-side refusals settle; a failed turn with a failed close quarantines
 

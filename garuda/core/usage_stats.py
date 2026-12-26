@@ -99,6 +99,11 @@ def _measure(records: list[dict]) -> dict:
     }
 
 
+def measure(records: list[dict]) -> dict:
+    """The measures of any records a caller selected itself (Home's "today", #1269)."""
+    return _measure(records)
+
+
 def _group(records: list[dict], key) -> dict:
     out: dict = {}
     for record in records:

@@ -1301,6 +1301,29 @@ def _usage_history(request: Request, ctx: DashboardContext, _match) -> Response:
     return ok(history().figures())
 
 
+@route("GET", r"/api/today")
+def _today(request: Request, ctx: DashboardContext, _match) -> Response:
+    """What finished, and the tokens and cost recorded, since the reader's day began (#1269)."""
+    import time as _time
+
+    from garuda.interfaces.web.today import today, valid_since
+    from garuda.observability import reported_baseline
+    from garuda.observability.ledger import Ledger
+
+    now = _time.time()
+    since = valid_since(request.first("since"), now)
+    if since is None:
+        return invalid("`since` must be when your day began, in epoch seconds, at most 27 hours ago.")
+    unreadable: list[str] = []
+    metas = ctx.store.list_sessions(limit=None, unreadable=unreadable)
+    ledger = Ledger()
+    records, earlier = reported_baseline.read(ledger, now - 31 * 86400)
+    lost = reported_baseline.lost_starts(metas, ledger)
+    payload = projecting_all(
+        lambda chunk: today(chunk, records, since, now, earlier=earlier, lost=lost), metas, unreadable)
+    return ok({**payload, "unreadable_sessions": unreadable_report(unreadable)})
+
+
 def _name_projects(rows: list[dict], metas: list[dict], aliases: dict[str, str]) -> None:
     """Add each project's folder name (``project``), from the sessions recorded in it.
 
