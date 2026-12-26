@@ -71,7 +71,9 @@ MORE_TRACES = ["#/runs/a1-approved-gate", "#/runs/c3-context-pressure", "#/runs/
 LOADED = """() => {
   const view = document.querySelector('#view');
   return !!view && view.children.length > 0 && !view.querySelector('.loading')
-    && !document.querySelector('#view [aria-busy="true"]:not(.btn)');
+    && !document.querySelector('#view [aria-busy="true"]:not(.btn)')
+    // Activity draws its frame first and its rows when they arrive.
+    && (document.querySelector('#activity-count') || {}).textContent !== 'Loading';
 }"""
 
 #: What may scroll sideways inside its card on a phone: code, diffs, raw payloads, charts.
@@ -144,7 +146,10 @@ FOCUSED = """() => {
   // A node of the flow picture is an SVG group: its ring is a drawn outline (.w-ring).
   const line = el.querySelector(':scope > .w-ring'), drawn = line && getComputedStyle(line);
   const ringed = drawn && drawn.stroke !== 'none' && parseFloat(drawn.strokeWidth) >= 2;
-  return { ok: ring || halo || !!ringed, what: el.tagName.toLowerCase() + (el.id ? '#' + el.id : '') +
+  // An Activity row's link covers its row with ::after, and the ring is drawn around that.
+  const cover = getComputedStyle(el, '::after');
+  const covered = cover.content !== 'none' && cover.outlineStyle !== 'none' && parseFloat(cover.outlineWidth) >= 1;
+  return { ok: ring || halo || !!ringed || covered, what: el.tagName.toLowerCase() + (el.id ? '#' + el.id : '') +
            (el.dataset.id ? '[' + el.dataset.id + ']' : '') +
            (el.getAttribute('href') ? '[href=' + el.getAttribute('href') + ']' : '') };
 }"""
