@@ -802,6 +802,9 @@ def build_parser():
 
     flow_parser = subparsers.add_parser("flow", help="Run a garuda.yaml flow of role steps")
     flow_sub = flow_parser.add_subparsers(dest="flow_command")
+    from garuda.interfaces import flow_new_cli
+
+    flow_new_cli.add_parsers(flow_sub)
     flow_list = flow_sub.add_parser(
         "list", help="Flows available here: packaged, user and project, with steps and roles")
     flow_list.add_argument("--workspace", default=".")
@@ -2495,9 +2498,13 @@ def _rollback_flow(store, flow_session: str, meta: dict, n: int) -> int:
 
 
 def run_flow(args) -> int:
-    """`garuda flow list|run|show|resume|export|rollback|publish|follow` (C.6a)."""
+    """`garuda flow new|skill|list|run|show|resume|export|rollback|publish|follow` (C.6a)."""
     if args.flow_command == "list":
         return _list_flows(args)
+    if args.flow_command in ("new", "skill"):
+        from garuda.interfaces import flow_new_cli
+
+        return flow_new_cli.run(args, confirmed=_confirmed, interactive=_interactive)
     if args.flow_command in ("publish", "follow"):
         from garuda.interfaces.publish_cli import run_publish_command
 

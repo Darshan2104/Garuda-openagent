@@ -1392,6 +1392,19 @@ class FlowRunner:
                 plan = self._role_plan(role, step=step["id"], acp_only=True)
                 self._check_confinement_image(step, plan, no_edits=no_edits)
 
+    def check_roles(self) -> None:
+        """Every refusal a start gives because of the flow's roles, launching nothing: for a
+        caller that asks whether a flow could start here (``garuda flow new``, #1278)."""
+        self._check_confinement_images()
+        self._check_review_independence()
+        self._check_delegate_roles()
+        self._check_orchestrate_roles()
+        for step in self.steps:
+            for role in step.get("parallel", ()):
+                plan = self._role_plan(role, step=step["id"])
+                _check_parallel_member(step, role, plan)
+                self._check_confinement_image(step, plan, no_edits=True)
+
     def _check_delegate_roles(self) -> None:
         """Refuse a delegate step's lead, worker or citer role before anything launches."""
         from garuda.config.garuda_yaml import is_edit_delegate
@@ -3406,10 +3419,7 @@ class FlowRunner:
         members = step["parallel"]
         plans = {role: self._role_plan(role, step=step["id"]) for role in members}
         for role, plan in plans.items():
-            if plan is not None and plan.kind == "acp" and plan.permissions != "readonly":
-                raise FlowStopped("flow.parallel_reviewer_not_readonly",
-                                  f"{role} is an external role without permissions: readonly; "
-                                  "a parallel reviewer must be confined", step=step["id"])
+            _check_parallel_member(step, role, plan)
         inputs = await self._inputs(step, done)
         attached = await self._attachments(inputs, done)
         version = await self._version_for_flow()
@@ -5064,6 +5074,13 @@ class FlowRunner:
         if stop is not None:
             raise stop
         return receipt
+
+
+def _check_parallel_member(step: dict, role: str, plan) -> None:
+    if plan is not None and plan.kind == "acp" and plan.permissions != "readonly":
+        raise FlowStopped("flow.parallel_reviewer_not_readonly",
+                          f"{role} is an external role without permissions: readonly; "
+                          "a parallel reviewer must be confined", step=step["id"])
 
 
 def _remove_copy(path) -> bool:

@@ -1,0 +1,12 @@
+# The user's garuda.yaml in the flow-authoring eval: what plain `garuda init` proposes on a
+# machine with Claude Code and Codex, with two models named and read-only steps set up.
+version: 1
+defaults: {role: planner}
+harnesses:
+  claude: {readonly_without_docker: copy}
+  codex: {readonly_without_docker: copy}
+roles:
+  scout: {harness: claude, model_id: sonnet, permissions: smart, harness_mode: default}
+  planner: {harness: claude, model_id: opus, permissions: smart, harness_mode: default}
+  coder: {harness: claude, model_id: sonnet, permissions: smart}
+  reviewer: {harness: codex, permissions: readonly, write_policy: no-edits}

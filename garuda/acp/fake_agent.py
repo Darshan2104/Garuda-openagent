@@ -68,6 +68,12 @@ too-large (blocks padded past the artifact size limit), refusal (`refusal`, no b
 usage-limit (the `claude-usage-limit` answer), denied-action (asks to edit; refused, it writes
 sneaky.txt in the session cwd anyway, then answers like `artifacts`).
 
+scripted (the flow-authoring eval, #1278): in every prompt it uses the web and edits a file, asking
+first unless its mode does that unasked, and does what it was allowed (an allowed edit writes `edit-<step>-<pid>.txt` in the session cwd), then answers
+like `artifacts`. `--reviews changes,approve` gives the verdict of each review it is asked for, in
+order, the last one repeated. Each prompt adds one JSON line to `--state-file`: the step, what was
+asked for, what was allowed, the verdict and the prompt text.
+
 `--delegate` (any profile that answers like `artifacts`, #1209): a delegate step's roles are
 played too. A lead asked to delegate answers one task (an editing lead's task names one file,
 which its worker writes in its own directory) and, on any later turn, a summary; a worker's
@@ -153,6 +159,7 @@ BASE_PROFILES = frozenset(
         "usage-rising",
         "repeat-fail",
         "fault",
+        "scripted",
     }
 )
 #: The `fault` profile's `--fault` kinds.
@@ -325,6 +332,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--extra-modes", default="",
                         help="Comma-separated extra `mode` values the `config-options` "
                              "profile offers (e.g. Claude Code's `default`).")
+    parser.add_argument("--extra-models", default="",
+                        help="Comma-separated extra `model` values it offers (e.g. `opus`).")
+    parser.add_argument("--reviews", default="approve",
+                        help="`scripted`: a comma-separated verdict (approve, changes) for each "
+                             "review it is asked for; the last one repeats.")
     parser.add_argument("--initial-mode", default=None,
                         help="Report this session mode at session/new and session/load "
                              "(the `config-options` profile's mode before any set); `ask` by "
@@ -332,7 +344,8 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     profile = args.profile
     _DELEGATE["on"] = args.delegate
-    global _EXTRA_MODES
+    global _EXTRA_MODES, _EXTRA_MODELS
+    _EXTRA_MODELS = tuple(m for m in args.extra_models.split(",") if m)
     _EXTRA_MODES = tuple(m for m in args.extra_modes.split(",") if m)
     if profile not in PROFILES:
         parser.error(f"unknown profile {profile!r}; choices: {sorted(PROFILES)}")
@@ -411,7 +424,7 @@ def main(argv: list[str] | None = None) -> int:
                     state["session_id"] = session_id
                     state["prompts"] = []  # a new session starts with no history
                     _save_state(args.state_file, state)
-                elif profile in MULTI_TURN_PROFILES or profile == "fault":
+                elif profile in MULTI_TURN_PROFILES or profile in ("fault", "scripted"):
                     session_id = f"fake-s{sessions}-{os.getpid()}"  # a fresh process is a new session
                 else:
                     session_id = f"fake-s{sessions}"
@@ -481,6 +494,11 @@ def main(argv: list[str] | None = None) -> int:
                                  turns=args.repeat_turns, count=args.repeat_count,
                                  mode=args.repeat_mode, artifact_padding=args.artifact_padding)
                     continue
+                if profile == "scripted":
+                    _scripted(call_id, params, cwd=session_cwd, mode=config["mode"],
+                              state_file=args.state_file,
+                              reviews=args.reviews.split(","))
+                    continue
                 if profile in MULTI_TURN_PROFILES:
                     _multi_turn(profile, call_id, params, cwd=session_cwd,
                                 state_file=args.state_file, outputs_on=args.outputs_on,
@@ -511,7 +529,8 @@ def _options(config: dict) -> list[dict]:
     """The `config-options` profile's session options (the shape #152 captured)."""
     options = [
         {"id": "model", "category": "model", "currentValue": config["model"],
-         "options": [{"value": v, "name": v} for v in ("fake-small", "fake-large", "fake-mini")]},
+         "options": [{"value": v, "name": v}
+                     for v in ("fake-small", "fake-large", "fake-mini") + _EXTRA_MODELS]},
         {"id": "effort", "category": "thought_level", "currentValue": config["effort"],
          "options": [{"value": v, "name": v} for v in ("low", "medium", "high")]},
         {"id": "mode", "category": "mode", "currentValue": config["mode"],
@@ -526,6 +545,8 @@ def _options(config: dict) -> list[dict]:
 MODES = ("ask", "edit", "judge", "everything")
 #: Modes ``--extra-modes`` adds to what the `config-options` profile offers.
 _EXTRA_MODES: tuple[str, ...] = ()
+#: Models ``--extra-models`` adds.
+_EXTRA_MODELS: tuple[str, ...] = ()
 #: The phrase `edits-unless-read-only` takes as "do not edit" (Garuda's read-only step prompt).
 READ_ONLY_PHRASE = "This step is read-only."
 #: What each fake mode stands for, for tests that run the fake under a runtime id
@@ -678,8 +699,9 @@ def _write_assigned_paths(text: str) -> None:
         target.write_text("written by the delegate worker\n", encoding="utf-8")
 
 
-def _answer_artifacts(session_id: str, call_id: int, text: str, artifact_padding: int) -> None:
-    """Answer every artifact block the prompt asks for; a review approves."""
+def _answer_artifacts(session_id: str, call_id: int, text: str, artifact_padding: int,
+                      verdict: str = "approve", tag: str = "") -> None:
+    """Answer every artifact block the prompt asks for; a review approves by default."""
     blocks = []
     kinds = []
     marker = '<garuda-artifact type="'
@@ -691,10 +713,11 @@ def _answer_artifacts(session_id: str, call_id: int, text: str, artifact_padding
         # A lead's turn: delegate when told to (its first turn), otherwise summarize.
         kinds.remove("summary" if "must delegate" in text else "tasks")
     for kind in kinds:
-        body = "verdict: approve\nfindings:\n- [nit] fine" if kind == "review" else (
-            f"{kind} for: {text.splitlines()[0][:60]}")
-        if _DELEGATE["on"] and _delegate_body(kind, text):
-            body = _delegate_body(kind, text)
+        finding = "[nit] fine" if verdict == "approve" else "[blocker] not good enough yet"
+        body = f"verdict: {verdict}\nfindings:\n- {finding}" if kind == "review" else (
+            f"{kind} for: {text.splitlines()[0][:60]}{tag}")
+        if _DELEGATE["on"] and (delegated := _delegate_body(kind, text)):
+            body = delegated.replace("\nSources:", f"{tag}\nSources:")
         if artifact_padding:
             body += "\n" + "." * artifact_padding
         blocks.append(f'<garuda-artifact type="{kind}">\n{body}\n</garuda-artifact>')
@@ -725,6 +748,44 @@ def _count_prompt(state_file: str | None, session_id: str, text: str) -> tuple[i
     log = [*state.get("log", []), {"session": session_id, "pid": os.getpid(), "prompt": text}]
     _save_state(state_file, {**state, "turns": total, "log": log})
     return _PROCESS["prompts"], total
+
+
+#: What `scripted` does without asking in a harness's own mode; it asks for the rest.
+UNASKED = {"acceptEdits": ("edit",), "agent": ("edit",), "auto": ("edit", "web"),
+           "bypassPermissions": ("edit", "web"), "agent-full-access": ("edit", "web")}
+
+
+def _scripted(call_id: int, params: dict, *, cwd: str, mode: str, state_file: str | None,
+              reviews: list[str]) -> None:
+    """The scripted profile (module docstring): try the web and an edit, log, answer."""
+    import re
+
+    session_id = params.get("sessionId", "")
+    text = _prompt_text(params.get("prompt"))
+    named = re.search(r"^\[garuda\] You are the (\S+) (.*)$", text, flags=re.M)
+    step = re.search(r"step `([^`]+)`", named.group(2)) if named else None
+    kinds = _requested_kinds(text)
+    web = "web" in UNASKED.get(mode, ()) or _request_permission(
+        session_id, "Fetch https://example.org/a", "fetch", cwd=None, url="https://example.org/a")
+    edit = "edit" in UNASKED.get(mode, ()) or _edit_allowed(session_id)
+    name = step.group(1) if step else "none"
+    if edit:
+        Path(cwd or os.getcwd(), f"edit-{name}-{os.getpid()}.txt").write_text("edited\n",
+                                                                             encoding="utf-8")
+    verdict = None
+    if "review" in kinds:
+        seen = 0
+        if state_file and os.path.exists(state_file):
+            with open(state_file, encoding="utf-8") as handle:
+                seen = sum(1 for line in handle if json.loads(line)["verdict"])
+        verdict = reviews[min(seen, len(reviews) - 1)]
+    if state_file:
+        row = {"step": name, "role": named.group(1) if named else None, "kinds": kinds,
+               "mode": mode, "web": bool(web), "edit": bool(edit), "verdict": verdict, "prompt": text}
+        with open(state_file, "a", encoding="utf-8") as handle:
+            handle.write(json.dumps(row) + "\n")
+    # Like a real agent, never the same words twice (a flow refuses an unchanged rewrite).
+    _answer_artifacts(session_id, call_id, text, 0, verdict or "approve", f" (by {os.getpid()})")
 
 
 _REPEAT_ERROR = "ls: cannot access '/missing-dir': No such file or directory"
