@@ -18,9 +18,9 @@ scripts, your own cron jobs and CI.
 - A CI job that reviews a pull request or runs a flow and fails on a bad result.
 - A shell script that starts work and decides what to do from the result.
 
-Garuda has no scheduler of its own (the hourly
-[quota-recovery check](scheduled-recovery.md) is the only one). Use cron, CI or
-your job runner to decide when Garuda runs.
+To run a flow on a schedule on your own computer, use
+[triggers](triggers.md). For anything else, use cron, CI or your job runner to
+decide when Garuda runs.
 
 ## Before you start
 

@@ -209,7 +209,7 @@ trust, such as `--check "python -m pytest -q"` (on a flow, checks need Linux).
 | [Native harness](harness/index.md) | Running one agent: models, modes, permissions, tools, workspaces, `AGENTS.md`, agent definitions, skills, MCP, hooks, memory, sessions |
 | [Workflows](workflows/index.md) | Roles, connecting harnesses over ACP, defining flows, dynamic workflows, prompting, checked flows, long-running steps, recovery, starters |
 | [Tutorials](use-cases/index.md) | "I want to… → run this" recipes from easy to advanced |
-| [Features](features/index.md) | Web dashboard, scheduled recovery (cron), CI and scripts, recipes, HTTP and ACP servers, routing, usage, benchmarks |
+| [Features](features/index.md) | Web dashboard, triggers (schedules), scheduled recovery (cron), CI and scripts, recipes, HTTP and ACP servers, routing, usage, benchmarks |
 | [SDK](sdk/index.md) | Using the harness and workflows from Python code |
 | [Reference](reference/cli.md) | Every command, every `garuda.yaml` key, a cheat sheet and troubleshooting |
 | [Internals](how-it-works/index.md) | Short explainers on how each part works inside |

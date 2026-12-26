@@ -7684,3 +7684,26 @@ and a completed flow's journal is never reopened. CI logs and comments are
 untrusted: filtered by author, bounded, redacted and fenced to the reviewed
 step's first attempt only; the reviewer never sees them. Rounds are capped and
 each must change the pushed tree. This is a guardrail, not a sandbox.
+
+## 2026-12-26: a trigger starts work with nobody watching, at most once per event (#1279)
+
+`triggers:` is read from the user's global `settings.yaml` only and does nothing
+until `garuda triggers enable`; until then `garuda triggers run` refuses too. One bad
+entry refuses the whole block. **At most once, not at least once:** an event is
+claimed on disk before anything starts, a launched process must take it over under
+the trigger's lock before it touches the flow, and nothing moves an event back. So a
+crash before the launch loses nothing, an event nobody took over is a proved
+`start_failed`, and a dead process whose flow session does not say how it ended is
+`uncertain`; neither is started again by itself. All of a trigger's state is one
+document, so claim and cursor cannot disagree; a document that cannot be read holds
+its trigger, because it may hold a claim, and no other trigger. The flow runs through
+`garuda flow run`'s own parser and `run_flow`, so it has the same checks and
+permissions, and a trigger approves nothing. Event data from outside is redacted and
+cut before it is stored and fenced after the user's task. Sources are one file each
+behind `garuda/triggers/sources/__init__.py` and only find events. `missed` belongs to
+the schedule source, because no other source can miss a time. A completed run resets
+the failure count; `stopped`, `start_failed` and `uncertain` count, a flow that waits
+for a person or a limit does not; three in a row pause the trigger. On macOS the
+default timer is a LaunchAgent, since cron cannot use the login keychain the
+harnesses' logins live in. The timer code is shared with quota recovery
+(`garuda/runtime/user_timer.py`), whose files, messages and behavior did not change.

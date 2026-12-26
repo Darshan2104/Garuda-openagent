@@ -1275,6 +1275,7 @@ cross-session/store confirmation when redaction makes two previews identical.
 | Support a new environment | implement `workspace/protocol.py`, register in `factory.py` |
 | Change eval behavior | `eval/harbor_adapter.py` — note it pins `mode="eval"` on purpose |
 | Wire something for every entry point | `agents/setup.py` |
+| Start flows on a new kind of event | one file in `triggers/sources/` ([the interface](MODULES.md#adding-a-source)) |
 
 Setup resolves unsupported definitions for structural field names/provenance
 only. It serves fixed diagnostic codes/messages and omits values and prompt

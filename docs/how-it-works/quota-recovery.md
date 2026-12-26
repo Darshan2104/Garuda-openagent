@@ -25,7 +25,7 @@ A usage limit is not a failure of the work, so Garuda treats it as a pause. It r
 
 - The harness's usage-limit error is typed when it arrives (`harness.limit_reached`), with the reset time if the harness reported one.
 - A Claude step that hits its limit stops the flow with `flow.quota_wait`. A Codex step stops with `flow.step_failed`, and Garuda then proves the exhaustion with Codex's own account read.
-- `garuda recovery enable` installs one hourly entry (user crontab, or a macOS LaunchAgent) that runs `garuda recovery tick`. This is the only thing it schedules; Garuda has no general scheduler.
+- `garuda recovery enable` installs one hourly entry (user crontab, or a macOS LaunchAgent) that runs `garuda recovery tick`. This is the only thing recovery schedules; Garuda has no general scheduler.
 - Each tick continues at most one waiting flow, through the normal flow resume path. Completed steps are not run again.
 - If anything changed while the flow waited (configuration, account, workspace, receipts), the continuation is blocked rather than run.
 
@@ -94,7 +94,7 @@ garuda recovery enable
 garuda recovery status
 ```
 
-`install` in `garuda/runtime/recovery_schedule.py` writes three things into the recovery store: `settings.json`, an owner-only wrapper script `quota-recovery.sh`, and a log `quota-recovery.log`. The wrapper sets `umask 077`, keeps only `PATH`, `HOME`, `USER`, `LANG` and the `GARUDA_*` path overrides, and runs `python -m garuda.interfaces.main recovery tick --root <store>` with the absolute path of the current interpreter (a virtualenv's path is kept, not resolved away). Then it adds one block to your crontab, leaving the rest alone:
+`install` in `garuda/runtime/recovery_schedule.py` (the timer itself is the shared `garuda/runtime/user_timer.py`) writes three things into the recovery store: `settings.json`, an owner-only wrapper script `quota-recovery.sh`, and a log `quota-recovery.log`. The wrapper sets `umask 077`, keeps only `PATH`, `HOME`, `USER`, `LANG` and the `GARUDA_*` path overrides, and runs `python -m garuda.interfaces.main recovery tick --root <store>` with the absolute path of the current interpreter (a virtualenv's path is kept, not resolved away). Then it adds one block to your crontab, leaving the rest alone:
 
 ```text
 # BEGIN garuda-quota-recovery

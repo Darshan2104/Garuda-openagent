@@ -17,7 +17,7 @@ Live integrations are intentionally opt-in: Harbor needs `.[eval]`, tmux needs t
 
 The autouse test isolation gives settings, sessions, leases, and the derived
 recovery store a fresh owner for every test. It removes an inherited
-`GARUDA_RECOVERY_ROOT`, so ordinary pytest cannot write fixture recovery records
+`GARUDA_RECOVERY_ROOT` and `GARUDA_TRIGGERS_ROOT`, so ordinary pytest cannot write fixture recovery records
 or settings into an operator-selected store. The regression creates its own
 owner-private canary and runs the complete recovery owner suite against the
 inherited override:
