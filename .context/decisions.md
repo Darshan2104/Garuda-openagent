@@ -23,6 +23,31 @@ rules and tokens are in `app.css`, the page blocks are divided by issue
 keep their components on the new tokens. The maintainer's approval of the mockup
 is still open.
 
+## 2026-12-26 — Harness-reported cost is counted by what each report adds; Claude 0.110.1 turns are metered (#1271)
+
+A captured Claude Code session (adapter 0.110.1, Haiku, two turns, then
+`session/load` in a new process and two more;
+`tests/fixtures/usage/claude-0.110.1-turns.json`) shows that `usage_update.cost`
+is a running total of the harness session, also after the load, and that
+`usage` in the `session/prompt` response is that turn's own: each rise in cost
+equals the turn's tokens at one set of rates. The SDK documents the same.
+**Cost**: `observability/reported_cost.py` counts, per harness session (adapter
+and native id, any adapter version), only what a snapshot adds to the highest
+earlier figure, credited to the Garuda session and time that reported it. Parts
+therefore never add up to more than the harness reported. A figure that falls
+adds nothing and marks the sum partial: it can be too low, never too high. A
+zero from Claude is unknown (a crashed turn reports zero). `/api/usage` returns
+it as `reported_cost`, never inside `measures.cost`; flow totals use the same
+rule. A run whose last report has no cost keeps its last cost with
+`cost_partial` (new optional snapshot field). **Tokens**: `PROVED` holds
+`("claude", "0.110.1"): "per_turn"`. One `acp_usage_delta` per prompt, keyed by
+the runtime's random segment id and turn number, since turn numbers restart after
+a load. Input includes cache reads and writes, as native input does. All-zero
+counts (a cancelled turn) and counts that do not add up are unknown. Counts cover
+the main agent only; the harness's subagents are in its cost. Codex stays
+unproved: only single turns are recorded. No user-set price per model: it would
+need its own settings, rate rules and labels, so it is left for a later issue.
+
 ## 2026-12-06 — Owned parent-side refusals settle; a failed turn with a failed close quarantines
 
 Extends the #963 entry below. **Owned flows** (`--check`, dashboard): a

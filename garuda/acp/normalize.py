@@ -223,6 +223,12 @@ def _evidence(event: RuntimeEvent) -> dict[str, Any]:
                 if (value := _evidence_scalar(tenure.get(key), statuses,
                                               "agent_segment.runtime_tenure." + key)) is not None
             }
+    counts = event.payload.get("turn_usage")
+    if event.kind is RuntimeEventKind.LIFECYCLE and isinstance(counts, dict):
+        selected["turn_usage"] = {
+            key: counts[key] for key in ("input_tokens", "output_tokens", "cache_read_tokens",
+                                         "cache_write_tokens", "total_tokens")
+            if type(counts.get(key)) is int and counts[key] >= 0}
     if statuses:
         selected["evidence_status"] = statuses
     return selected
@@ -294,14 +300,16 @@ class AcpNormalizer:
 
     def finish(self, stop_reason: str, *, detail: str = "", code: str = "",
                raw_stop_reason: str | None = None,
-               approval_denied: bool | None = None) -> list[RuntimeEvent]:
+               approval_denied: bool | None = None,
+               turn_usage: dict[str, int] | None = None) -> list[RuntimeEvent]:
         """Close the turn with a terminal event. No duplicate final message.
 
         `completed` ends the turn (a later `new_turn` reopens feeding);
         `cancelled`/`failed` end the session — anything after is rejected.
         ``raw_stop_reason`` (the harness's own v1 ``stopReason``) and
         ``approval_denied`` (Garuda denied an action this turn) are recorded on
-        the terminal event when given (#824); they never change its state.
+        the terminal event when given (#824); they never change its state. So is
+        ``turn_usage``, the turn's token counts (``protocol.turn_usage_fields``).
         """
         self._ensure_open()
         if self._pending_updates:
@@ -321,6 +329,8 @@ class AcpNormalizer:
             payload["raw_stop_reason"] = raw_stop_reason
         if approval_denied is not None:
             payload["approval_denied"] = bool(approval_denied)
+        if turn_usage:
+            payload["turn_usage"] = dict(turn_usage)
         if detail:
             payload["detail"] = detail
         if state == "completed":
