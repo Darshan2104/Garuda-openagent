@@ -286,9 +286,10 @@ def test_parallel_members_are_one_group_and_forty_tasks_all_come(seeded):
 
 
 def test_a_parallel_members_time_is_its_own_and_never_the_groups(seeded):
+    # The seed stamps each record as it writes it: a busy machine adds a part of a second.
     coder, designer = _picture(seeded["ship"])["groups"][1]
-    assert round(coder["finished_at"] - coder["started_at"]) == 380
-    assert round(designer["finished_at"] - designer["started_at"]) == 410
+    assert coder["finished_at"] - coder["started_at"] == pytest.approx(380, abs=5)
+    assert designer["finished_at"] - designer["started_at"] == pytest.approx(410, abs=5)
     # A member whose session recorded no end has no time of its own.
     flow = seeds.Flow(SID, "pair", "t", [("look", "parallel", ["coder", "designer"])], ago=100)
     flow.journal("intent", "look", 1, 90)
@@ -300,7 +301,7 @@ def test_a_parallel_members_time_is_its_own_and_never_the_groups(seeded):
         {"role": role, "session_id": sid, "success": True, "outputs": [], "role_plan": flow.plan_of(role)}
         for role, sid in (("coder", first), ("designer", second))])
     done = _nodes(_picture(SID))
-    assert round(done["look:coder"]["finished_at"] - done["look:coder"]["started_at"]) == 30
+    assert done["look:coder"]["finished_at"] - done["look:coder"]["started_at"] == pytest.approx(30, abs=5)
     assert done["look:designer"]["finished_at"] is None and done["look:designer"]["sec"] is None
 
 

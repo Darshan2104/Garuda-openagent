@@ -142,7 +142,7 @@ def test_a_flows_own_page_names_the_step_that_asks(tmp_path):
         run(store, sid, state={**working, **state}, flow_step={"flow_session": flow, "step": sid, "attempt": 1})
 
     def asking(flow="flow"):
-        return add_step_questions(ctx, {"session_id": flow, "kind": "flow", "state": working})["steps_asking"]
+        return add_step_questions(ctx, {"session_id": flow, "kind": "flow", "state": working}).get("steps_asking")
 
     def ask(sid, expires_in):
         FileApprovalChannel(store.session_dir(sid) / "approvals", sid).publish(
@@ -153,7 +153,7 @@ def test_a_flows_own_page_names_the_step_that_asks(tmp_path):
     step("build", "flow")
     step("elsewhere", "other-flow")
     ask("elsewhere", 600)
-    assert asking() == []
+    assert asking() is None  # the row is then exactly the command line's
     ask("build", 600)
     step("parked", "flow", work="waiting")
     assert sorted(asking(), key=lambda s: s["step"]) == [

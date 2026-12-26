@@ -160,7 +160,8 @@ def count_on_rows(ctx, rows: list[dict]) -> list[dict]:
 
 def add_step_questions(ctx, row: dict) -> dict:
     """Name on a working flow's row the steps that wait for an answer (``steps_asking``:
-    ``{"session_id", "step", "live"}``, ``live`` counting the requests that can be answered).
+    ``{"session_id", "step", "live"}``, ``live`` counting the requests that can be answered;
+    absent when none waits, so the row is then the command line's).
 
     A step's request is in the step session's own files, so the flow's row counts none of
     its own (:func:`count_on_rows`), yet the flow stands still until it is answered. The
@@ -179,4 +180,4 @@ def add_step_questions(ctx, row: dict) -> dict:
         live = sum(1 for ask in approvals(ctx.store, name) if not ask.get("expired"))
         if live or activity._status_now(ctx.store, meta, frozenset()) == "waiting":
             asking.append({"session_id": name, "step": meta["flow_step"].get("step"), "live": live})
-    return {**row, "steps_asking": asking}
+    return {**row, "steps_asking": asking} if asking else row
