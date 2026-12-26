@@ -85,7 +85,7 @@ def mounts_once(browser):
     an empty sessions list. Health is held here until the navigation has happened."""
     page = browser.new_page()
     held, listed = [], []
-    page.on("request", lambda r: listed.append(r.url) if r.url.split("?")[0].endswith("/api/sessions") else None)
+    page.on("request", lambda r: listed.append(r.url) if r.url.split("?")[0].endswith("/api/activity") else None)
     page.route("**/api/health", lambda route: held.append(route))
     page.goto(f"{BASE}#t={TOKEN}", wait_until="load")
     page.goto(f"{BASE}#/sessions", wait_until="load")
@@ -94,9 +94,9 @@ def mounts_once(browser):
     for route in held:
         route.continue_()
     page.unroute("**/api/health")
-    page.wait_for_selector("#sessions-table tr.session-row")
+    page.wait_for_selector("#activity-list li.act-row")
     page.wait_for_timeout(800)  # observation window: a second mount would request now
-    rows = page.locator("#sessions-table tr.session-row").count()
+    rows = page.locator("#activity-list li.act-row").count()
     check("a view opened before health answered mounts once",
           early == 0 and len(listed) == 1 and rows == 4, f"early={early} requests={len(listed)} rows={rows}")
     page.close()
@@ -190,23 +190,23 @@ with sync_playwright() as p:
           f"{runtimes} {providers} {setup}")
 
     # --- a finished flow's session detail -----------------------------------------------------
-    page.goto(f"{BASE}#/sessions/{FLOW}", wait_until="load")
+    page.goto(f"{BASE}#/sessions/{FLOW}?tab=details", wait_until="load")
     page.wait_for_selector("#session-facts")
     quiet = page.locator("#session-quiet")
     check("empty panels fold into one quiet line", quiet.count() == 1
           and "no event log of its own" in quiet.inner_text() and "no spend snapshot" in quiet.inner_text())
-    check("no empty live-events or spend panel", page.locator("#live-events").count() == 0
+    check("no live-events line or empty spend panel", text(page, "#live-events").strip() == ""
           and page.locator("#session-spend").count() == 0)
     check("honest unknowns stay", "usage: unknown" in text(page, "#session-usage"))
     check("the step sessions' reported usage is shown", "Step sessions' reported usage" in
           text(page, "#session-reported-usage"))
     page.screenshot(path=str(SHOTS / "data-flow-session.png"))
-    page.goto(f"{BASE}#/sessions/{ACP}", wait_until="load")
+    page.goto(f"{BASE}#/sessions/{ACP}?tab=details", wait_until="load")
     page.wait_for_selector("#session-facts")
     check("an external session shows its harness-reported usage",
           "Harness-reported usage: $0.0200" in text(page, "#session-reported-usage"))
     check("an external session points at its trail instead of 0 events",
-          "Trace page" in text(page, "#session-quiet"))
+          "the Timeline has what the harness reported" in text(page, "#session-quiet"))
     browser.close()
 
 if problems:

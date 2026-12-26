@@ -384,7 +384,7 @@ def main() -> int:
 
         def visit(name, width=1440):
             page.set_viewport_size({"width": width, "height": 900})
-            page.goto(f"{BASE}#/sessions/{IDS[name]}", wait_until="load")
+            page.goto(f"{BASE}#/sessions/{IDS[name]}?tab=picture", wait_until="load")
             check(f"{name}: the picture is there at {width}", count_is(page, "svg.wing" if width >= 860 else ".flow-list", 1))
 
         def words(selector):

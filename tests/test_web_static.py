@@ -141,8 +141,9 @@ def test_session_row_renders_spend_chips_as_escaped_text():
         pytest.skip("Node is required to execute the shipped session row renderer")
     script = r"""
 const fs = require("fs"), vm = require("vm");
-const context = vm.createContext({sessionStorage: {getItem: () => ""}, location: {hash: ""}});
-for (const name of ["core.js", "views_sessions.js"]) {
+const context = vm.createContext({sessionStorage: {getItem: () => ""}, location: {hash: ""}, document: {addEventListener() {}}});
+for (const name of ["core.js", "views_sessions.js", "views_activity.js", "views_flows.js", "views_orchestrate.js",
+                    "views_trajectory.js", "views_chat.js", "views_run.js"]) {
   vm.runInContext(fs.readFileSync(process.argv[1] + "/" + name, "utf8"), context);
 }
 const hostile = '<img src=x onerror="window.__pwned=1">';
@@ -152,9 +153,11 @@ const spend = {state: "recorded", scope: hostile, max_tokens: 400000, max_cost_u
   unreported_failed_attempts: 0, estimated_token_calls: 0, refused: 0,
   inherited: {source: hostile, inherited_tokens: null}};
 const row = {session_id: "s", label: "completed", state: {}, workspace: null,
-  usage: "unknown", cost: "unknown", spend: spend, self_check: {status: "no_evidence"}};
-const html = context.sessionRowHtml(row);
-const detailHtml = context.sessionResultHtml(row) + context.sessionUsageHtml(row, true);
+  usage: "unknown", cost: "unknown", spend: spend, self_check: {status: "no_evidence"},
+  run: {}, activity: {status: "completed", flow: null, models: [], stop: null}};
+const html = context.activityRowHtml(row);
+const detailHtml = context.sessionResultHtml(row) + context.runFactsHtml(row) + context.sessionEvidenceHtml(row) +
+  context.sessionUsageHtml(row, true);
 // Every projected value goes through the same escaping boundary, including counters/caps.
 for (const key of Object.keys(spend)) {
   if (!["state", "cost_status", "inherited"].includes(key)) spend[key] = hostile;
@@ -162,7 +165,9 @@ for (const key of Object.keys(spend)) {
 spend.inherited.inherited_tokens = hostile;
 row.task = hostile;
 row.name = hostile;
-const hostileHtml = context.sessionRowHtml(row);
+row.activity.flow = hostile;
+row.activity.models = [hostile];
+const hostileHtml = context.activityRowHtml(row);
 const hostileDetail = context.sessionUsageHtml(row, true) + context.sessionOverviewHtml(row);
 console.log(JSON.stringify({html, hostileHtml, detailHtml, hostileDetail}));
 """
@@ -170,11 +175,11 @@ console.log(JSON.stringify({html, hostileHtml, detailHtml, hostileDetail}));
     assert result.returncode == 0, result.stderr
     rendered = json.loads(result.stdout)
     html, detail = rendered["html"], rendered["detailHtml"]
-    assert 'data-chip="self-check"><span class="chip-k">self-check:</span> no_evidence' in html
+    # A finished run nothing verified says so; its self-check and spend are on its own page.
+    assert ">Done</span>" in html and ">Not verified</span>" in html
+    assert 'data-fact="self-check"><dt>Self-check</dt><dd><b>no evidence</b>' in detail
     assert 'data-chip="self-check"><span class="chip-k">self-check:</span> no_evidence' in detail
-    # The list carries the spend gate as one line; every chip stays on the session page.
-    assert "spend 80 / 400.0k tokens · ≥ $0.0300 (lower bound) of $2.0000 cap" in html
-    assert "data-chip=\"token cap\"" not in html
+    assert "data-chip" not in html
     assert 'data-chip="token cap"><span class="chip-k">token cap:</span> 400000' in detail
     assert 'data-chip="scope"><span class="chip-k">scope:</span> &lt;img' in detail
     assert 'data-chip="cost"><span class="chip-k">cost:</span> unknown' in detail

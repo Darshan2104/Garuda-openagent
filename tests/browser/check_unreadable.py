@@ -81,7 +81,7 @@ def main() -> int:
               and page.locator('#home-unreadable a[href="#/sessions/zz-damaged"]').count() == 1)
 
         page.goto(f"{BASE}#/sessions", wait_until="load")
-        check("sessions still list the readable one", count_is(page, "tr.session-row", 1))
+        check("sessions still list the readable one", count_is(page, "li.act-row", 1))
         check("sessions say one could not be read", text_contains(page, ".unreadable-note", NOTE))
 
         page.goto(f"{BASE}#/inbox", wait_until="load")

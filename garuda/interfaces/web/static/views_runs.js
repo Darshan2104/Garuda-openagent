@@ -1,4 +1,4 @@
-/* The runs list: every past run, with the stats over them.
+/* Numbers (#/runs): the other half of Activity, every past run with the stats over them.
  *
  * The browser replacement for `python -m garuda.eval.dashboard`, plus four charts over the
  * same rows (runs_charts.js: tokens, duration and cost per run, and how the runs ended; each
@@ -55,14 +55,10 @@ function runsView() {
   var state = { filters: runFilters(), runs: [], total: null, agents: [], seq: 0, unreadable: "" };
   STATE.runsList = state;
   render(
-    '<div class="page-head"><h1>Runs</h1>' +
-    '<span class="meta" id="runs-count" aria-live="polite"></span>' +
+    activityHeadHtml("numbers", state.filters) +
+    '<div class="runs-bar" id="runs-lede"><span class="meta" id="runs-count" aria-live="polite"></span>' +
     '<span class="meta" id="runs-live-note"></span>' +
-    '<button type="button" class="btn" id="runs-refresh">Refresh</button>' +
-    (canRun() ? '<a class="btn btn-primary" href="#/chat">Talk to an agent</a>' : "") +
-    "</div>" +
-    '<p class="page-lede" id="runs-lede">Traces and metrics of what each agent did: turns, tokens, cost and time. ' +
-    'State, queue, approvals and control are on <a href="#/sessions">Sessions</a>.</p>' +
+    '<button type="button" class="btn btn-small" id="runs-refresh">Refresh</button></div>' +
     filtersHtml(state) +
     '<div id="runs-body"><div class="loading">Loading runs…</div></div>'
   );
@@ -156,6 +152,7 @@ function renderRunsBody(state) {
   body.removeAttribute("aria-busy");
   var runs = state.runs;
   updateAgentOptions(state);
+  paintHost("activity-switch", activitySwitchHtml("numbers", state.filters));
   el("runs-count").textContent = countText(state);
   var filters = el("runs-filters");
   if (!runs.length && !filtersActive(state.filters)) {

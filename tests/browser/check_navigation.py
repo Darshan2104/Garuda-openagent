@@ -41,13 +41,16 @@ ROUTES = {
     "#/flows": ("start", "flows", "Flows"), "#/flows?workspace=0": ("start", "flows", "Flows"),
     "#/flows/plan-only?workspace=0": ("start", "flows", "plan-only"),
     "#/starters": ("start", "starters", "Starters"), "#/chat": ("start", "chat", "Chat"),
-    "#/sessions": ("activity", "sessions", "Sessions"), "#/sessions?q=fibonacci": ("activity", "sessions", "Sessions"),
-    f"#/sessions/{DONE}": ("activity", "sessions", "done-session"),
-    "#/runs": ("activity", "runs", "Runs"), f"#/runs/{DONE}": ("activity", "runs", None),
+    "#/activity": ("activity", None, "Activity"), "#/activity?status=crashed": ("activity", None, "Activity"),
+    f"#/sessions/{DONE}": ("activity", None, "done-session"),
+    "#/runs": ("activity", None, "Activity"), f"#/runs/{DONE}": ("activity", None, None),
     "#/usage": ("usage", None, None), "#/usage?range=30d": ("usage", None, None),
     "#/setup": ("connections", "setup", "Setup"), "#/providers": ("connections", "providers", "Providers"),
     "#/runtimes": ("connections", "runtimes", "Runtimes"), "#/inbox": (None, None, "Approvals"),
 }
+#: An old list link opens the same list, under the address the page has now.
+MOVED = {"#/sessions": "#/activity", "#/sessions?q=fibonacci": "#/activity?q=fibonacci",
+         "#/sessions?q=fib&state=crashed": "#/activity?q=fib&status=crashed"}
 LOADED = "() => { const v = document.getElementById('view'); return v.children.length > 0 && !v.querySelector('.loading'); }"
 MARKED = """() => [...document.querySelectorAll('.place[aria-current], .nav-link[aria-current]')]
   .filter(a => a.getClientRects().length).map(a => a.dataset.place || a.dataset.nav)"""
@@ -95,7 +98,14 @@ def places_checks(page):
         check(f"{route}: opens, marked {want}", loaded and marked == want and page.locator("#no-such-view").count() == 0
               and (text is None or text in page.inner_text("#view")), f"{marked} {page.inner_text('#view')[:80]!r}")
         check(f"{route}: the address is kept", page.evaluate("location.hash") == route, page.evaluate("location.hash"))
-    for short, lands in (("#/start", "start"), ("#/activity", "activity"), ("#/connections", "connections")):
+    for old, now in MOVED.items():
+        page.goto(BASE + "#/usage", wait_until="load")
+        page.evaluate("h => { location.hash = h; }", old)
+        check(f"{old} opens {now}", settle(page, "h => location.hash === h", now) and settle(page, LOADED)
+              and page.evaluate(MARKED) == ["activity"], page.evaluate("location.hash"))
+        page.go_back()
+        check(f"Back from {old} leaves it", settle(page, "() => location.hash === '#/usage'"), page.evaluate("location.hash"))
+    for short, lands in (("#/start", "start"), ("#/connections", "connections")):
         page.goto(BASE + "#/usage", wait_until="load")
         page.evaluate("h => { location.hash = h; }", short)
         check(f"{short} opens a page of its place",
@@ -108,7 +118,7 @@ def places_checks(page):
 def click_checks(page, width):
     """Every page, from Home, with clicks only: by the sub-navigation, or by the links of a
     place that has a page of its own (which shows no sub-navigation until one is followed)."""
-    for place, pages in (("home", []), ("start", ["flows", "starters", "chat"]), ("activity", ["sessions", "runs"]),
+    for place, pages in (("home", []), ("start", ["flows", "starters", "chat"]), ("activity", []),
                          ("usage", []), ("connections", ["setup", "providers", "runtimes"])):
         page.click('.place[data-place="home"]')
         page.click(f'.place[data-place="{place}"]')
@@ -173,7 +183,7 @@ def search_checks(page):
               and not page.evaluate(OPEN), f"{names(page)[:4]} {page.evaluate('location.hash')}")
         check("and the focus is in the page", settle(page, "() => document.activeElement.id === 'view'"))
 
-    go("run", "Runs", "#/runs")
+    go("act", "Activity", "#/activity")
     go("tokens", "Usage", "#/usage")  # a word it is known by
     go("allow", "Approvals", "#/inbox")
     go("plan-only", "plan-only", "#/flows/plan-only?workspace=0")

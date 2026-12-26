@@ -16,7 +16,7 @@
     <nav class="places" id="places" aria-label="Places">
       <a class="place" href="#/" data-place="home" data-owns="overview" data-words="overview"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11l8-7 8 7v9h-5v-6H9v6H4z"/></svg><span>Home</span></a>
       <a class="place" href="#/start" data-place="start" data-owns="start flows starters chat" data-words="new run task"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>Start</span></a>
-      <a class="place" href="#/sessions" data-place="activity" data-owns="activity sessions runs" data-words="history work"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h10"/></svg><span>Activity</span></a>
+      <a class="place" href="#/activity" data-place="activity" data-owns="activity sessions runs" data-words="history work runs sessions traces"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h10"/></svg><span>Activity</span></a>
       <a class="place" href="#/usage" data-place="usage" data-owns="usage" data-words="tokens cost spend limits"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20V11M12 20V4M19 20v-6"/></svg><span>Usage</span></a>
       <a class="place" href="#/connections" data-place="connections" data-owns="connections setup providers runtimes" data-words="login models harness"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 7H7a5 5 0 000 10h2M15 7h2a5 5 0 010 10h-2M8 12h8"/></svg><span>Connections</span></a>
     </nav>
@@ -40,10 +40,6 @@
     <a href="#/flows" class="nav-link" data-nav="flows">Flows</a>
     <a href="#/starters" class="nav-link" data-nav="starters">Starters</a>
     <a href="#/chat" class="nav-link" data-nav="chat" id="nav-chat">Chat</a>
-  </div></nav>
-  <nav class="subnav" data-place="activity" aria-label="Pages in Activity" hidden><div class="segments">
-    <a href="#/sessions" class="nav-link" data-nav="sessions" data-words="state control queue">Sessions</a>
-    <a href="#/runs" class="nav-link" data-nav="runs" data-words="traces metrics">Runs</a>
   </div></nav>
   <nav class="subnav" data-place="connections" aria-label="Pages in Connections" hidden><div class="segments">
     <a href="#/setup" class="nav-link" data-nav="setup" data-words="roles agents configuration">Setup</a>
@@ -95,6 +91,7 @@
   <script src="/static/core.js"></script>
   <script src="/static/charts.js"></script>
   <script src="/static/runs_charts.js"></script>
+  <script src="/static/views_activity.js"></script>
   <script src="/static/views_runs.js"></script>
   <script src="/static/login_dialog.js"></script>
   <script src="/static/views_connections.js"></script>
@@ -105,6 +102,7 @@
   <script src="/static/views_flow.js"></script>
   <script src="/static/views_usage.js"></script>
   <script src="/static/views_trajectory.js"></script>
+  <script src="/static/views_run.js"></script>
   <script src="/static/views_chat.js"></script>
   <script src="/static/views_scenarios.js"></script>
   <script src="/static/views_flows.js"></script>

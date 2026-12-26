@@ -21,7 +21,9 @@ var ROUTES = [
   [/^#\/sessions\/([^/?]+)(?:\?.*)?$/, function (m) { return sessionDetailView(decodeURIComponent(m[1])); }],
   [/^#\/flows(?:\?.*)?$/, function () { return flowsView(); }],
   [/^#\/flows\/([^/?]+)(?:\?.*)?$/, function (m) { return flowDetailView(decodeURIComponent(m[1])); }],
-  [/^#\/sessions(?:\?.*)?$/, function () { return sessionsView(); }],
+  [/^#\/activity(?:\?.*)?$/, function () { return activityView(); }],
+  // The old Sessions list: the same list, with its filters carried over.
+  [/^#\/sessions(?:\?.*)?$/, function () { return sessionsLink(); }],
   [/^#\/inbox$/, function () { return inboxView(); }],
   [/^#\/providers$/, function () { return providersView(); }],
   [/^#\/setup$/, function () { return setupView(); }],
@@ -30,15 +32,7 @@ var ROUTES = [
   [/^#\/connections(?:\?.*)?$/, function () { return connectionsView(); }],
   [/^#\/runtimes$/, function () { return runtimesView(); }],
   [/^#\/chat$/, function () { return chatView(); }],
-  // A place without a page of its own yet leads to the first page inside it (#1273 Activity).
-  [/^#\/activity(?:\?.*)?$/, function () { return openPlace(); }]
 ];
-
-/* `#/activity`: go to the page the place's link names, without a history entry. */
-function openPlace() {
-  var link = placeOf(routeSection(location.hash));
-  location.replace(link.getAttribute("href"));
-}
 
 function navigate() {
   // stopLive() clears STATE.live as well as the poller: an in-flight poll checks that

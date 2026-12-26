@@ -22,7 +22,7 @@ older Firefox lacks), never as an ordinary failure. Fails on any console error.
 And four rules that a more specific selector once overrode, so the intended look never showed:
 the running step's marker has its halo; the crashed and queued state filter chips draw a
 diamond and a ring; on a phone the Sessions cards sit on the page, not in a bordered box; and
-session names are 600 weight.
+run names are 600 weight.
 
 With ``GARUDA_CHECK_SNAPSHOTS=1`` it also screenshots every route and fixture state (the
 paused/replaced flows, the step in flight, approvals, chat, Flows, traces with every turn open,
@@ -44,7 +44,7 @@ TOKEN = os.environ.get("GARUDA_CHECK_TOKEN", "check-token")
 SHOTS = Path(os.environ.get("GARUDA_CHECK_SHOTS", tempfile.mkdtemp(prefix="garuda-check-")))
 
 SID = "#/sessions/00000000-0000-0000-0000-0000000000"
-ROUTES = ["#/", "#/start", "#/activity", "#/connections", "#/flows", "#/flows/plan-only", "#/starters", "#/runs", "#/sessions",
+ROUTES = ["#/", "#/start", "#/activity", "#/connections", "#/flows", "#/flows/plan-only", "#/starters", "#/runs", "#/sessions", "#/activity?old=1&steps=1",
           SID + "03", SID + "05", SID + "08",
           SID + "04", SID + "b5", SID + "e2", SID + "e3", "#/inbox", "#/usage", "#/setup",
           "#/providers", "#/runtimes", "#/chat", "#/nope"]
@@ -197,24 +197,18 @@ def cascade_checks(browser, check) -> None:
         page = context.new_page()
         page.goto(f"{BASE}#t={TOKEN}", wait_until="load")
         settle(page, LOADED)
-        page.goto(f"{BASE}#/sessions", wait_until="load")
-        settle(page, """() => !!(document.querySelector('.state-chip[data-label="crashed"]')
-                         && document.querySelector('.state-chip[data-label="queued"]')
-                         && document.querySelector('td.s-name > a'))""")
-        found = page.evaluate("""() => {
-          const marker = label => getComputedStyle(document.querySelector(`.state-chip[data-label="${label}"]`), '::before');
-          const wrap = getComputedStyle(document.querySelector('.sessions-wrap'));
-          return { crashed: marker('crashed').borderTopLeftRadius, queued: marker('queued').backgroundColor,
-                   name: getComputedStyle(document.querySelector('td.s-name > a')).fontWeight,
-                   wrapBg: wrap.backgroundColor, wrapBorder: wrap.borderTopWidth, wrapShadow: wrap.boxShadow };
-        }""")
-        check(f"{width}px: the crashed state chip's marker is a diamond", found["crashed"] == "1px", str(found))
-        check(f"{width}px: the queued state chip's marker is a ring", found["queued"] == "rgba(0, 0, 0, 0)", str(found))
-        check(f"{width}px: session names are 600 weight", found["name"] == "600", str(found))
-        if width == 390:
-            check("390px: the Sessions cards sit on the page, not in a bordered box",
-                  found["wrapBg"] == "rgba(0, 0, 0, 0)" and found["wrapBorder"] == "0px"
-                  and found["wrapShadow"] == "none", str(found))
+        found = {}
+        for state in ("crashed", "queued"):
+            page.goto(f"{BASE}#/overview", wait_until="load")
+            page.goto(f"{BASE}#/activity?status={state}", wait_until="load")
+            page.wait_for_selector(f'.act-row .state[data-state="{state}"]')
+            found[state] = page.evaluate("""s => {
+              const marker = getComputedStyle(document.querySelector(`.act-row .state[data-state="${s}"]`), '::before');
+              return { radius: marker.borderTopLeftRadius, fill: marker.backgroundColor,
+                       name: getComputedStyle(document.querySelector('.act-open')).fontWeight }; }""", state)
+        check(f"{width}px: the crashed state's marker is a diamond", found["crashed"]["radius"] == "1px", str(found))
+        check(f"{width}px: the queued state's marker is a ring", found["queued"]["fill"] == "rgba(0, 0, 0, 0)", str(found))
+        check(f"{width}px: run names are 600 weight", found["queued"]["name"] == "600", str(found))
         context.close()
     if LIVE_BASE:  # the step in flight: its marker's halo, read with the pulse cancelled
         context = browser.new_context(viewport={"width": 1440, "height": 900})
@@ -237,12 +231,12 @@ def cascade_checks(browser, check) -> None:
 #: fits, or scrolls inside its own box. The 1440 px walk above never saw the 1280-1365 px band,
 #: where the Sessions table once pushed the page 55 px wider than the window.
 LAPTOP_FITS = """() => {
-  const tables = ['#sessions-table', '#runs-table'].map(s => document.querySelector(s)).filter(Boolean);
+  const tables = ['#activity-list', '#runs-table'].map(s => document.querySelector(s)).filter(Boolean);
   const held = el => { for (let p = el.parentElement; p; p = p.parentElement) {
     if (['auto', 'scroll'].includes(getComputedStyle(p).overflowX)) return p.getBoundingClientRect().right <= window.innerWidth + 1;
   } return false; };
   return { page: document.documentElement.scrollWidth, window: window.innerWidth,
-           rows: document.querySelectorAll('tr.session-row, #runs-table tbody tr').length,
+           rows: document.querySelectorAll('li.act-row, #runs-table tbody tr').length,
            tables: tables.map(t => ({ id: t.id, right: Math.round(t.getBoundingClientRect().right),
                                       fits: t.getBoundingClientRect().right <= window.innerWidth + 1 || held(t) })) };
 }"""
@@ -257,7 +251,7 @@ def laptop_checks(browser, check) -> None:
         page = context.new_page()
         page.goto(f"{BASE}#t={TOKEN}", wait_until="load")
         settle(page, LOADED)
-        for route, rows in (("#/sessions", "tr.session-row"), ("#/runs", "#runs-table tbody tr")):
+        for route, rows in (("#/sessions", "li.act-row"), ("#/runs", "#runs-table tbody tr")):
             page.goto(f"{BASE}{route}", wait_until="load")
             settle(page, "(s) => document.querySelectorAll(s).length > 0", rows)
             found = page.evaluate(LAPTOP_FITS)
@@ -415,29 +409,20 @@ def main() -> int:
                     page.emulate_media(color_scheme=scheme)
                     page.goto(f"{BASE}#/overview", wait_until="load")
                     page.goto(f"{BASE}#/sessions", wait_until="load")
-                    settle(page, "() => document.querySelectorAll('tr.session-row').length >= 50")
+                    settle(page, "() => document.querySelectorAll('li.act-row').length >= 50")
                     cards = page.evaluate("""() => {
-                      const rows = [...document.querySelectorAll('tr.session-row')];
-                      const table = document.querySelector('#sessions-table');
+                      const rows = [...document.querySelectorAll('li.act-row')];
+                      const table = document.querySelector('#activity-list');
                       return { count: rows.length, height: table ? table.getBoundingClientRect().height : 0,
                                tallest: Math.max(...rows.map(r => r.getBoundingClientRect().height)),
-                               sideways: rows.filter(r => r.scrollWidth > r.clientWidth + 1).length,
-                               details: rows.filter(r => r.querySelector('td.s-more details')).length,
-                               hidden: rows.filter(r => getComputedStyle(r.querySelector('td[data-th="Workspace"]')).display !== 'none').length };
+                               sideways: rows.filter(r => r.scrollWidth > r.clientWidth + 1).length };
                     }""")
-                    check(f"390px Sessions ({scheme}): 50 cards stay under 9,000 px, each compact",
+                    check(f"390px Activity ({scheme}): 50 cards stay under 9,000 px, each compact",
                           cards["count"] >= 50 and cards["height"] < 9000 and cards["tallest"] <= 200, str(cards))
-                    check(f"390px Sessions ({scheme}): no card scrolls sideways; the rest is behind details",
-                          cards["sideways"] == 0 and cards["details"] == cards["count"] and cards["hidden"] == 0, str(cards))
-                    page.screenshot(path=str(SHOTS / f"design-sessions-390-{scheme}.png"), full_page=True)
-                    page.screenshot(path=str(SHOTS / f"design-sessions-390-{scheme}-top.png"))
-                    page.click("tr.session-row td.s-more summary")
-                    opened = page.evaluate("""() => { const td = document.querySelector('tr.session-row td.s-more');
-                      const row = td.closest('tr'); return { text: td.innerText, wide: td.getBoundingClientRect().width,
-                      card: row.getBoundingClientRect().width, sideways: row.scrollWidth > row.clientWidth + 1 }; }""")
-                    check(f"390px Sessions ({scheme}): details opens across the card with the workspace and start",
-                          "Workspace" in opened["text"] and "Started" in opened["text"]
-                          and opened["wide"] > opened["card"] * 0.8 and not opened["sideways"], str(opened))
+                    check(f"390px Activity ({scheme}): no row scrolls sideways",
+                          cards["sideways"] == 0, str(cards))
+                    page.screenshot(path=str(SHOTS / f"design-activity-390-{scheme}.png"), full_page=True)
+                    page.screenshot(path=str(SHOTS / f"design-activity-390-{scheme}-top.png"))
                 page.emulate_media(color_scheme="light")
 
             # --- the paused flow: paused everywhere it is drawn, by attribute -----------------

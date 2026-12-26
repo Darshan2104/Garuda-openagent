@@ -23,7 +23,8 @@ from garuda.flows import engine
 from garuda.interfaces.web.http import STATIC_DIR
 from garuda.interfaces.web.routes import DashboardContext
 from garuda.runtime import session_state
-from tests.test_web_live_step import DEAD_OWNER, _node, _running_flow
+from tests.test_web_live_step import DEAD_OWNER, _running_flow
+from tests.test_web_live_step import _node as _live_node
 from tests.test_web_routes import PORT, TOKEN, body, call
 
 
@@ -35,6 +36,14 @@ def store(tmp_path):
 @pytest.fixture
 def ctx(store):
     return DashboardContext(port=PORT, token=TOKEN, store=store)
+
+
+def _node(body):
+    """The shipped renderers, with ``listed(row)``: the row as /api/activity lists it."""
+    return _live_node("""
+const listed = row => Object.assign({run: {}, activity: {status: row.pause ? "paused" : "failed",
+  flow: "pair", models: [], stop: null}}, row);
+""" + body)
 
 
 def _limit_flow(store, flow_id="flow-limit", minutes=12):
@@ -96,8 +105,8 @@ console.log(JSON.stringify({
   deadline: r({kind: "deadline"}),
   resetText: context.pauseResetText(now + 12 * 60), passedText: context.pauseResetText(now - 20 * 60),
   isoFallback: r(Object.assign({}, manual, {reset_at: null, action: "run it after " + new Date((now + 600) * 1000).toISOString()})),
-  block: context.pauseBlockHtml(Object.assign({}, manual, {reset_at: null, action: '<img src=x onerror="1">'}), null, "f-1", "b"),
-  autoBlock: context.pauseBlockHtml({kind: "quota", reset_at: now + 600, resume: "automatic"}, null, "f-1")}));
+  block: context.pauseBlockHtml(Object.assign({}, manual, {reset_at: null, action: '<img src=x onerror="1">'}), "f-1", "b"),
+  autoBlock: context.pauseBlockHtml({kind: "quota", reset_at: now + 600, resume: "automatic"}, "f-1")}));
 """)
     # The reset is known, so the structured fields say it; the recorded sentence is not repeated.
     assert out["manual"] == {"resume": "manual", "text": "run the command after the reset",
@@ -133,14 +142,14 @@ const row = {session_id: "f-1", kind: "flow", state: {process: "exited", work: "
 const failed = Object.assign({}, row, {pause: null});
 console.log(JSON.stringify({result: context.sessionResultHtml(row), evidence: context.sessionEvidenceHtml(row),
   failedEvidence: context.sessionEvidenceHtml(failed), sentence: context.failureSentence(row),
-  listRow: context.sessionRowHtml(Object.assign({label: "failed", usage: "-", cost: "-"}, row))}));
+  listRow: context.activityRowHtml(listed(row))}));
 """)
     result = out["result"]
     assert 'id="session-pause-block"' in result and 'data-resume="manual"' in result
     assert "garuda flow resume f-1" in result and "err-text" not in result
-    assert "recorded stop: usage limit reached" in result
-    assert 'id="failure-evidence"' in out["evidence"]  # inside the collapsed Details and evidence
-    assert 'id="failure-evidence"' not in out["failedEvidence"]  # a failure leads with its own card
+    assert "Recorded: usage limit reached" in result
+    assert 'id="failure-evidence"' in out["evidence"]  # under Details, for a failure too: what to do leads
+    assert 'id="failure-evidence"' in out["failedEvidence"] and "failure-evidence" not in result
     assert out["sentence"]["next"] == "Next (resume: manual): run the command after the reset: garuda flow resume f-1."
     assert "recorded next step" not in result  # the reset is known: no second wording of it
     assert 'class="s-sub s-pause" data-resume="manual"' in out["listRow"] and "resume: manual" in out["listRow"]
@@ -237,7 +246,7 @@ const parts = [];
 [manual, unknown, Object.assign({}, manual, {reset_at: now - 600}),
  {kind: "quota", reset_at: now + 600, resume: "automatic", action: "resumes after " + iso(600)}].forEach(p => {
   const r = row(p);
-  parts.push(context.pauseBlockHtml(p, stop, "f-1"), context.sessionResultHtml(r), context.sessionRowHtml(r),
+  parts.push(context.pauseBlockHtml(p, "f-1"), context.sessionResultHtml(r), context.activityRowHtml(listed(r)),
     JSON.stringify(context.failureSentence(r)), context.flowHtml(r.flow, null, {pause: p, id: "f-1"}));
 });
 parts.push(context.flowLiveHtml({session_id: "f-1", state: {work: "done"}, flow: {in_flight: {step: "build",
@@ -272,7 +281,7 @@ console.log(JSON.stringify({settled: context.failureSentence(settled), open: con
     assert "step build (attempt 2) was running" in out["open"]["cause"]
     assert "does not run it again" in out["open"]["next"]
     assert out["bare"]["cause"].startswith("Interrupted:")
-    assert "no cause was recorded" not in out["result"] and "Interrupted:" in out["result"]
+    assert "no reason was recorded" not in out["result"] and "Interrupted:" in out["result"]
 
 
 def test_an_interrupted_attempts_counts_are_labelled_as_last_known():
@@ -413,13 +422,13 @@ const row = {session_id: "f-5", kind: "flow", label: "failed", usage: "-", cost:
   flow: {name: "soak", state: "stopped", stop: {code: "flow.interrupted", step: "build"},
          steps: [{id: "build", attempts: [{attempt: 1, status: "stopped", pause: "interrupted",
                                            stop: {code: "flow.interrupted"}}]}]}};
-console.log(JSON.stringify({list: context.sessionRowHtml(row), sentence: context.failureSentence(row),
+console.log(JSON.stringify({list: context.activityRowHtml(listed(row)), sentence: context.failureSentence(row),
   label: context.pauseLabel(row.pause), quota: context.pauseLabel({kind: "quota"}),
   flow: context.flowHtml(row.flow, null, {pause: row.pause, id: "f-5"})}));
 """)
     assert out["label"] == "interrupted" and out["quota"] == "paused"
-    assert 'data-state="interrupted">interrupted</span>' in out["list"]
-    assert ">failed</span>" not in out["list"]
+    assert 'data-state="paused">Interrupted</span>' in out["list"]
+    assert ">Failed</span>" not in out["list"]
     assert out["sentence"]["cause"] == "Interrupted: step build was interrupted (SIGTERM or Ctrl-C)."
     assert "garuda flow resume f-5" in out["sentence"]["next"]
     assert "stopped: was interrupted (SIGTERM or Ctrl-C)" in out["flow"]

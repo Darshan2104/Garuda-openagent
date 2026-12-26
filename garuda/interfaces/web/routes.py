@@ -417,6 +417,32 @@ def _sessions(request: Request, ctx: DashboardContext, _match) -> Response:
     return ok(page)
 
 
+@route("GET", r"/api/activity")
+def _activity_list(request: Request, ctx: DashboardContext, _match) -> Response:
+    """Every session once, for the Activity page (#1273): search, status, flow, model, agent."""
+    from garuda.interfaces.web import activity
+    from garuda.interfaces.web.operation_approvals import count_on_rows
+
+    limit, refusal = _list_limit(request, reads.DEFAULT_LIMIT)
+    if refusal is not None:
+        return refusal
+    offset = request.int_param("offset", 0)
+    if offset is None or offset < 0:
+        return invalid("`offset` must be a non-negative integer.")
+    status = request.first("status")
+    if status and status not in activity.STATUSES:
+        return invalid(f"`status` must be one of {', '.join(activity.STATUSES)}.")
+    queue = _queue_or_none()
+    page = activity.page(
+        ctx.store, limit=min(limit, reads.MAX_LIMIT), offset=offset, query=request.first("q"),
+        status=status, flow=request.first("flow"), model=request.first("model"),
+        agent=request.first("agent"), fold=request.first("fold") != "0",
+        steps=request.first("steps") == "1", asked=_asked_sessions(ctx),
+        queue=QueueOnce(queue) if queue is not None else None)
+    count_on_rows(ctx, page["rows"])
+    return ok(page)
+
+
 @route("GET", r"/api/sessions/(?P<sid>[^/]+)")
 def _session(request: Request, ctx: DashboardContext, match) -> Response:
     try:

@@ -149,8 +149,8 @@ class CachedSessionStore(SessionStore):
         self._entries: dict[str, _Entry] = {}
         #: ``(root key, trusted, names)``; see :meth:`_listing`.
         self._names: tuple[tuple[int, int], bool, list[str]] | None = None
-        #: ``{session_id: (entry token, summarize, value)}`` for :meth:`summaries`.
-        self._summaries: dict[str, tuple] = {}
+        #: ``{summarize: {session_id: (entry token, value)}}`` for :meth:`summaries`.
+        self._summaries: dict[object, dict[str, tuple]] = {}
         #: How many records were parsed off disk; tests assert the cache is used.
         self.reads = 0
 
@@ -176,7 +176,7 @@ class CachedSessionStore(SessionStore):
         """Every listable session, newest first, as ``(session_id, summarize(meta))``.
 
         For a list that filters and counts over every session but shows one page of it
-        (the Sessions page): ``summarize`` runs only for a record whose cache key changed
+        (Activity, ``/api/sessions``): ``summarize`` runs only for a record whose cache key changed
         since it last ran for that record, so a warm request parses no record at all.
         ``summarize`` must be a pure function of the record; it is memoized by identity,
         so pass the same (module-level) function each time. Use :meth:`listed` for the
@@ -187,7 +187,7 @@ class CachedSessionStore(SessionStore):
             return []
         listable, current, bad = scanned
         with self._lock:
-            memo = dict(self._summaries)
+            memo = self._summaries.get(summarize, {})  # replaced, never changed in place
         fresh: dict[str, tuple] = {}
         out: list[tuple[str, object]] = []
         for name in listable:
@@ -195,18 +195,18 @@ class CachedSessionStore(SessionStore):
             # is a new parse, and a confirmed one keeps its token.
             key = current[name].token
             hit = memo.get(name)
-            if hit is not None and hit[0] is key and hit[1] is summarize:
+            if hit is not None and hit[0] is key:
                 fresh[name] = hit
-                out.append((name, hit[2]))
+                out.append((name, hit[1]))
                 continue
             metas = self._materialize([name], current, bad)
             if not metas:
                 continue
             value = summarize(metas[0])
-            fresh[name] = (key, summarize, value)
+            fresh[name] = (key, value)
             out.append((name, value))
         with self._lock:
-            self._summaries = fresh
+            self._summaries[summarize] = fresh
             self._apply_budget(listable, current)
         unreadable.extend(bad)
         return out

@@ -1,6 +1,6 @@
 /* The flow page's picture (#1270): figures, the drawing, the details beside it, the phone list.
  *
- * It lives at the top of a flow's session page, in #flow-picture-host, and reads
+ * It is the Picture tab of a flow's page (views_run.js), in #flow-picture-host, and reads
  * GET /api/sessions/<id>/picture by itself: every few seconds while the flow works, once when it
  * is over. Every update is patched in place (wingUpdate, morphInto), so the focus, the picked
  * node, an opened list and the scroll position stay. Names, reasons and assignments come from
@@ -87,6 +87,7 @@ FlowPicture.prototype.tick = function () {
 
 FlowPicture.prototype.paint = function () {
   var flow = this.flow, stage = el("flow-stage"), aside = el("flow-aside");
+  if (!this.host.offsetWidth) return;   // its tab is closed: there is no width to draw for
   this.width = window.innerWidth;
   if (this.error && !flow) {
     aside.hidden = true;
