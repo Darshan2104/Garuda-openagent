@@ -57,6 +57,9 @@ class Source:
     """The interface. Only ``name``, :meth:`parse` and :meth:`describe` are required."""
 
     name: str
+    #: Why ``garuda triggers run`` cannot start this source's triggers, for a flow that is
+    #: useless without a real event; None when it can.
+    not_by_hand: str | None = None
 
     def parse(self, raw):
         """The validated settings under ``on.<name>``; ``ValueError`` refuses them."""

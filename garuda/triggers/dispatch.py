@@ -204,6 +204,8 @@ def record_poll(store: TriggerStore, trigger: Trigger, polled_from: dict | None,
 def claim_manual(store: TriggerStore, trigger: Trigger, *, now: float | None = None) -> Claim:
     """``garuda triggers run``: a person's own event, refused rather than skipped."""
     now = time.time() if now is None else now
+    if trigger.source.not_by_hand:
+        raise Refused("triggers.needs_event", trigger.source.not_by_hand)
     _require_enabled(store.root)
     with store.edit(trigger.name) as document:
         settle(document, now)

@@ -643,10 +643,12 @@ def test_a_fork_that_reaches_the_flow_process_is_refused_without_forks(repositor
 
 
 def test_a_run_by_hand_has_no_pull_request_and_is_refused(user):
-    trigger = settings.load()["review"]
-    dispatch.claim_manual(TriggerStore(), trigger)
-    dispatch.start_next(TriggerStore(), trigger)
-    assert "cannot be started by hand" in ended("start_failed")["reason"] and ran() == []
+    trigger, before = settings.load()["review"], TriggerStore().read("review")
+    for _ in range(dispatch.MAX_FAILURES + 1):
+        with pytest.raises(dispatch.Refused, match="triggers.needs_event.*by hand"):
+            dispatch.claim_manual(TriggerStore(), trigger)
+    # No event and no failure is recorded, so trying it never pauses the trigger.
+    assert TriggerStore().read("review") == before and ran() == []
 
 
 def test_no_answer_reaches_a_command_line(user, hub):

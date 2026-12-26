@@ -1706,6 +1706,7 @@ Editing workers and `fan_out_editing_workers` exist only in the Python API (`Loc
 | `triggers.disabled` | Triggers are off, so nothing was started. | Run `garuda triggers enable`. |
 | `triggers.paused` | The trigger is paused, by you or after three failures in a row. | Fix the cause, then `garuda triggers resume NAME`. |
 | `triggers.busy` | A run of this trigger has not ended; only one runs at a time. | Wait for it, or stop its flow. |
+| `triggers.needs_event` | `garuda triggers run` was used on a GitHub trigger, which needs a real pull request or issue. Nothing was started or counted as a failure. | Open or update a pull request; `garuda triggers test NAME` shows what would run. |
 | `triggers.unknown` | No trigger has that name. | `garuda triggers list` shows the names. |
 | `triggers.project_file` | A project's `settings.yaml` has a `triggers` block. A project file cannot create a trigger. | Remove it there; write the triggers you want in your own global `settings.yaml`. |
 | `triggers.not_started` | The process for a run could not be started, or did not begin in time. No flow ran. | Read the run's log beside the trigger's record; `garuda triggers run NAME` tries again. |

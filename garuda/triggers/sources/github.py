@@ -82,6 +82,8 @@ class _Limited(Exception):
 
 class GitHubSource(Source):
     name = "github"
+    not_by_hand = ("a GitHub trigger runs for one pull request or issue, so it cannot be started by "
+                   "hand; it starts when GitHub has a new event")
 
     def parse(self, raw) -> Spec:
         if not isinstance(raw, dict):
@@ -150,8 +152,7 @@ class GitHubSource(Source):
     def workspace(self, spec: Spec, event: Event, workspace: str) -> str:
         facts = event.facts
         if not facts:
-            raise ValueError(f"a GitHub trigger runs for {_noun(spec, one=True)}, so it cannot be "
-                             "started by hand; it starts when GitHub has a new event")
+            raise ValueError(self.not_by_hand)
         if spec.kind == "issue":
             return workspace
         if self.docker_only(spec, event) and not spec.forks:
@@ -161,9 +162,8 @@ class GitHubSource(Source):
         return checkout(workspace, spec.repo, facts["number"], facts["commit"], facts["base"])
 
 
-def _noun(spec: Spec, *, one: bool = False) -> str:
-    noun = spec.kind.replace("_", " ")
-    return (f"{'an' if noun == 'issue' else 'a'} {noun}") if one else noun
+def _noun(spec: Spec) -> str:
+    return spec.kind.replace("_", " ")
 
 
 def _waiting(until: float) -> str:
