@@ -185,6 +185,11 @@ def page(store, *, limit: int, offset: int = 0, query: str | None = None,
                 unreadable.append(name if isinstance(name, str) else "?")
             continue
         rows[name] = {**facts, "status": word}
+    # A question asked by a step stops its flow: the flow is what the list shows, so it says so.
+    for facts in list(rows.values()):
+        flow_row = rows.get(facts["parent"])
+        if facts["status"] == "waiting" and flow_row and flow_row["status"] == "working":
+            flow_row["status"] = "waiting"
     # A flow used the models of its steps: its own record names none.
     models: dict[str, set[str]] = {
         name: {facts["model"]} if facts["model"] else set() for name, facts in rows.items()}

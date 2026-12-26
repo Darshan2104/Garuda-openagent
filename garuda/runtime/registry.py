@@ -86,19 +86,30 @@ class LoginFlow:
     buttons (a click by the dashboard user, write mode only) can run that command and
     nothing else; Garuda never reads, writes or parses what the command stores. A
     manifest without them offers only `instructions`.
+
+    `device_argv` is the vendor's documented sign-in for a computer whose browser cannot
+    be reached (a link and a short code). `status` is a documented status command the
+    dashboard runs only when its user asks or after a login or logout; unlike
+    `auth_probe` it never decides whether a run may start, for a harness that also works
+    without an account.
     """
 
     flow: str = "user-cli"
     instructions: str = ""
     argv: tuple[str, ...] | None = None
     logout_argv: tuple[str, ...] | None = None
+    device_argv: tuple[str, ...] | None = None
+    status: "AuthProbe | None" = None
 
     def __post_init__(self) -> None:
         # A frozen manifest round-trips through JSON (role_request), which yields lists.
-        for name in ("argv", "logout_argv"):
+        for name in ("argv", "logout_argv", "device_argv"):
             value = getattr(self, name)
             if isinstance(value, list):
                 object.__setattr__(self, name, tuple(value))
+        if isinstance(self.status, dict):
+            object.__setattr__(self, "status", AuthProbe(
+                **{**self.status, "argv": tuple(self.status["argv"])}))
 
     @classmethod
     def parse(cls, value: object, *, where: str = "login") -> "LoginFlow":
@@ -106,7 +117,8 @@ class LoginFlow:
             return cls()
         if not isinstance(value, dict):
             raise RegistryError(f"{where}: login must be a mapping")
-        unknown = set(value) - {"flow", "instructions", "argv", "logout_argv"}
+        unknown = set(value) - {"flow", "instructions", "argv", "logout_argv", "device_argv",
+                                "status"}
         if unknown:
             raise RegistryError(f"{where}: unknown login fields {sorted(unknown)}")
         flow = value.get("flow", "user-cli")
@@ -118,10 +130,12 @@ class LoginFlow:
         if not isinstance(instructions, str):
             raise RegistryError(f"{where}.instructions: must be a string")
         commands = {}
-        for name in ("argv", "logout_argv"):
+        for name in ("argv", "logout_argv", "device_argv"):
             if value.get(name) is not None:
                 commands[name] = _parse_command(value[name], where=f"{where}.{name}")
-        return cls(flow=flow, instructions=instructions, **commands)
+        return cls(flow=flow, instructions=instructions,
+                   status=_parse_auth_probe(value.get("status"), where=f"{where}.status"),
+                   **commands)
 
 
 @dataclass(frozen=True)

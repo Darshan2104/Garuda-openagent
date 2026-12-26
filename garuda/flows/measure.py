@@ -203,7 +203,8 @@ def flow_total(attempts: list[dict]) -> dict:
         "prompt_est_tokens": sum((m.get("prompt") or {}).get("est_tokens") or 0
                                  for m in measured),
         "peak_context_used": max(peaks) if peaks else None,
-        # The harnesses' own cumulative figures per session, summed; complete only
+        # The harnesses' own cumulative figures per session, summed: right while every step
+        # attempt starts a harness session of its own, as all do. Complete only
         # when every measured attempt reported its whole cost.
         "reported_cost_usd": round(sum(costs), 8) if costs else None,
         "cost_complete": bool(measured) and len(measured) == len(attempts) and all(

@@ -28,18 +28,11 @@ var ROUTES = [
   [/^#\/providers$/, function () { return providersView(); }],
   [/^#\/setup$/, function () { return setupView(); }],
   [/^#\/usage(?:\?range=([0-9a-z]+))?$/, function (m) { return usageView(m[1]); }],
+  [/^#\/start(?:\?.*)?$/, function () { return startView(); }],
+  [/^#\/connections(?:\?.*)?$/, function () { return connectionsView(); }],
   [/^#\/runtimes$/, function () { return runtimesView(); }],
   [/^#\/chat$/, function () { return chatView(); }],
-  // The places without a page of their own yet lead to the first page inside them. The issue
-  // that builds the page replaces its line here (#1274 Start and Connections).
-  [/^#\/(?:start|connections)(?:\?.*)?$/, function () { return openPlace(); }]
 ];
-
-/* `#/start` and the like: go to the page the place's link names, without a history entry. */
-function openPlace() {
-  var link = placeOf(routeSection(location.hash));
-  location.replace(link.getAttribute("href"));
-}
 
 function navigate() {
   // stopLive() clears STATE.live as well as the poller: an in-flight poll checks that
@@ -134,7 +127,9 @@ function setActiveNav(hash) {
     if (on) page = link;
   });
   document.querySelectorAll(".subnav").forEach(function (nav) {
-    nav.hidden = !place || nav.getAttribute("data-place") !== place.getAttribute("data-place");
+    var id = nav.getAttribute("data-place");
+    // Not on the place's own page: that page leads to them itself.
+    nav.hidden = !place || id !== place.getAttribute("data-place") || id === section;
   });
   var inbox = section === "inbox";
   markCurrent(el("approvals-button"), inbox);

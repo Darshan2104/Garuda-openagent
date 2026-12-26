@@ -170,6 +170,9 @@ def test_the_route_serves_cards_and_refresh_is_write_mode_only(world, tmp_path, 
     response = call(ctx, "/api/providers")
     assert response.status == 200 and {"harnesses", "providers"} <= set(body(response))
     json.dumps(body(response))
+    # Home offers Log in only where the card carries the documented command.
+    cards = {c["id"]: c for c in body(response)["harnesses"]}
+    assert cards["codex"]["login_command"] == "codex login" and cards["goose"]["login_command"] is None
     refused = call(ctx, "/api/providers/refresh", method="POST")
     assert refused.status in (403, 503)
 

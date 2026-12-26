@@ -25,6 +25,7 @@ import json
 import re
 import subprocess
 import time
+from dataclasses import replace
 from enum import Enum
 from pathlib import Path
 
@@ -40,6 +41,18 @@ class LoginState(str, Enum):
     UNRECOGNIZED = "unrecognized"
     CANNOT_TELL = "cannot_tell"
     NO_PROBE = "no_probe"
+
+
+def for_dashboard(manifest):
+    """``manifest`` with the status command the dashboard may run for it.
+
+    A harness that also works without an account (OpenCode) or whose status command is not
+    proved safe on every launch (Cursor) documents one as ``login.status``: the dashboard
+    runs it when its user asks, and after a login or logout. No launch check reads it."""
+    status = getattr(getattr(manifest, "login", None), "status", None)
+    if getattr(manifest, "auth_probe", None) is not None or status is None:
+        return manifest
+    return replace(manifest, auth_probe=status)
 
 
 def _cache_path() -> Path:

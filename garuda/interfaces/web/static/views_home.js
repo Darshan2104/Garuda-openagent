@@ -1,134 +1,258 @@
-/* Overview: the landing page. What is happening, and does anything need me?
+/* Home: the landing page (#1269). What is happening, what needs you, and how today went.
  *
- * Four sections, each fed and refreshed on its own so a slow or failing read never blanks
- * the page:
+ * In reading order: one sentence, the things only the user can do with the action on each,
+ * what is working as strips, today's figures, and what finished last. Five reads feed it, each
+ * on its own, so a slow or failing one never blanks the page:
  *
- *   /api/overview   (fast) needs attention (sessions), running now, recent
+ *   /api/overview   (fast) sessions: what stopped, what is working, what finished
+ *   /api/inbox      (fast) the approvals, with the digest each answer is bound to
+ *   /api/today      (30 s)  what finished and was recorded since the reader's day began
  *   /api/setup      (slow) configuration errors, and which harnesses the roles use
- *   /api/providers  (slow) each harness's availability and recorded login reading
+ *   /api/providers  (slow) each harness's availability, login command and recorded login
  *
- * The session rows are the shared read model's, selected on the server from every session
- * (not the newest page /api/sessions returns), so an old crashed or waiting session is never missed. Nothing is
- * computed here that the read model does not say: unknown stays "unknown", a login reading
- * shows its age, and a review is never shown as verification.
+ * Nothing is computed here that the read model does not say: unknown stays "unknown", and a
+ * review is never shown as verification. Every action runs the code of the page it comes from,
+ * with its checks: answerInboxApproval (Approvals), requestFlowResume (a session's Resume) and
+ * openLogin (Connections).
  *
- * Re-rendering patches each list by row key, so a poll leaves scroll and focus alone and an
- * unchanged row is never touched. Both pollers live on HOME and stop on navigation. */
+ * A refresh changes nodes in place (homeMorph) and never moves what the user is on: while
+ * something is hovered or has the keyboard's focus, a row that is over stays where it is and
+ * says so, and new rows go last (homeBusy). What is added above is made up for by scrolling
+ * (homeAnchored). All pollers live on HOME and stop on navigation. */
 
 "use strict";
 
 var HOME = null;
 // Globals rather than constants so the browser check can shorten them.
 var HOME_FAST_MS = 10000;
+var HOME_INBOX_MS = 5000;
+var HOME_TODAY_MS = 30000;   // it reads the whole usage ledger of the month
 var HOME_SLOW_MS = 60000;
+var HOME_SETTLED_MS = 4000;  // how long an answered approval is shown at least
+var HOME_APPROVALS = 2;      // approval cards shown in full; more are one line to Approvals
+var HOME_NEEDS = 5;          // other needs shown before the rest fold
+var HOME_FLIGHTS = 6;
+var HOME_FINISHED = 6;
 
 function stopHomeView() {
   if (!HOME) return;
-  HOME.fast.stop();
-  HOME.slow.stop();
+  HOME.pollers.forEach(function (p) { p.stop(); });
+  if (window.removeEventListener) window.removeEventListener("resize", HOME.onResize);
   HOME = null;
 }
 
 function overviewView() {
   stopHomeView();
-  var state = { overview: null, overviewError: null, setup: null, setupError: null,
-                setupAt: null, providers: null, providersError: null, providersAt: null };
+  reconnectInPlace();
+  var state = { pollers: [], settled: {}, answered: {}, asked: {}, deferred: false, needs: null, skew: 0 };
+  ["overview", "inbox", "today", "setup", "providers"].forEach(function (key) {
+    state[key] = null; state[key + "Error"] = null; state[key + "At"] = null;
+  });
   render(
-    '<div id="home-root">' +
-    '<div class="page-head"><h1>Overview</h1><span class="meta" id="home-updated"></span></div>' +
-    '<div id="home-unreadable"></div><div id="home-start"></div>' +
-    '<section class="card home-section" id="home-attention" aria-labelledby="home-attention-h">' +
-    '<h2 id="home-attention-h">Needs attention</h2><ul class="home-list" id="home-attention-list"></ul>' +
+    '<div id="home-root" data-phase="loading">' +
+    '<p class="visually-hidden" role="status" id="home-said"></p>' +
+    '<div class="home-now"><header class="lead"><h1 class="lead-line" id="home-lead" tabindex="-1"></h1>' +
+    '<div id="home-sub"></div></header><div id="home-facts"></div></div>' +
+    '<section class="home-needs" id="home-attention" aria-labelledby="home-attention-h">' +
+    '<h2 class="visually-hidden" id="home-attention-h">Needs you</h2><ul class="needs" id="home-attention-list"></ul>' +
     '<div class="home-status" id="home-attention-status"></div></section>' +
-    '<section class="card home-section" id="home-running" aria-labelledby="home-running-h">' +
-    '<h2 id="home-running-h">Running now <span class="meta" id="home-running-count"></span></h2>' +
-    '<ul class="home-list" id="home-running-list"></ul><div class="home-status" id="home-running-status"></div></section>' +
-    '<section class="card home-section" id="home-recent" aria-labelledby="home-recent-h">' +
-    '<h2 id="home-recent-h">Recent</h2><ul class="home-list" id="home-recent-list"></ul>' +
-    '<div class="home-status" id="home-recent-status"></div>' +
-    '<p class="home-foot"><a href="#/sessions">All sessions</a></p></section>' +
-    '<section class="card home-section" id="home-harnesses" aria-labelledby="home-harnesses-h">' +
-    '<h2 id="home-harnesses-h">Harness health</h2><ul class="home-list" id="home-harness-list"></ul>' +
-    '<div class="home-status" id="home-harness-status"></div>' +
-    '<p class="home-foot"><a href="#/providers">Providers</a></p></section>' +
+    '<div id="home-unreadable"></div><div id="home-start"></div>' +
+    '<section class="home-block" id="home-running" aria-labelledby="home-running-h" hidden>' +
+    '<div class="section-head"><h2 id="home-running-h">Working now</h2></div>' +
+    '<ul class="flights" id="home-running-list"></ul><div class="home-status" id="home-running-status"></div></section>' +
+    '<section class="home-block" id="home-recent" aria-labelledby="home-recent-h" hidden>' +
+    '<div class="section-head"><h2 id="home-recent-h">Finished</h2><a href="#/activity">All activity</a></div>' +
+    '<ul class="row-list" id="home-recent-list"></ul></section>' +
     "</div>"
   );
-  el("home-root").addEventListener("click", copyClicked);
-  el("home-root").addEventListener("click", function (event) {
-    var button = event.target.closest("button[data-home-retry]");
-    if (!button || HOME !== state) return;
-    var which = button.getAttribute("data-home-retry");
-    button.disabled = true;
-    // Let the next render redraw this status even if the retry fails the same way.
-    var holder = button.closest(".home-status");
-    if (holder) holder.homeHtml = null;
-    if (which === "overview") homeLoadOverview(state);
-    if (which === "setup" || which === "slow") homeLoadSetup(state);
-    if (which === "providers" || which === "slow") homeLoadProviders(state);
-  });
+  setPageTitle("Home");
   HOME = state;
+  var root = el("home-root");
+  root.addEventListener("click", copyClicked);
+  root.addEventListener("click", function (event) {
+    if (HOME === state) homeClicked(state, event);
+  });
+  state.onResize = function () {
+    clearTimeout(state.resizing);
+    state.resizing = setTimeout(function () { if (HOME === state) homeDrawStrips(state); }, 120);
+  };
+  if (window.addEventListener) window.addEventListener("resize", state.onResize);
   homeRenderAll(state);
-  state.fast = new Poller(function () { return homeLoadOverview(state); }, HOME_FAST_MS).start();
-  state.slow = new Poller(function () {
-    return Promise.all([homeLoadSetup(state), homeLoadProviders(state)]);
-  }, HOME_SLOW_MS).start();
+  function every(ms, fn) { state.pollers.push(new Poller(fn, ms).start()); }
+  every(HOME_FAST_MS, function () { return homeLoad(state, "/api/overview", "overview"); });
+  every(HOME_TODAY_MS, function () { return homeLoadToday(state); });
+  every(HOME_INBOX_MS, function () { return homeLoad(state, "/api/inbox", "inbox"); });
+  every(HOME_SLOW_MS, function () { return homeLoadSlow(state); });
+  every(1000, function () { homeTick(state); });
 }
 
-/* --- loading: each read settles into its own slot, then the page re-renders ----------- */
+// Back from an outage: read now, in place; the router leaves this page mounted.
+onReconnect(function () { if (HOME) HOME.pollers.forEach(function (p) { p.now(); }); });
+
+/* --- loading: each read settles into its own slot, then the page re-renders -----------
+ * The first failure of a read is shown as an error. After a good answer the page keeps it and
+ * says since when it is old (homeSubHtml): a page that empties itself on one lost request
+ * would move everything under the user's hand. */
 
 function homeLoad(state, path, key) {
+  var turn = state.asked[key] = (state.asked[key] || 0) + 1;  // a late answer never undoes a newer one
   return api(path).then(function (payload) {
-    if (HOME !== state) return;
+    if (HOME !== state || state.asked[key] !== turn) return;
     state[key] = payload;
     state[key + "Error"] = null;
     state[key + "At"] = Date.now();
+    // Listing an ask here opens its run in this tab: the app-level watcher keeps it alive.
+    if (key === "inbox") {
+      var asked = openApprovals(payload);
+      asked.forEach(function (a) { if (a.source === "dashboard-operation") watchOperation(a.owner); });
+      paintApprovalsButton(asked.length);  // the top bar never says less than the page below it
+    }
+    if (key === "overview" && payload.generated_at) state.skew = payload.generated_at * 1000 - Date.now();
     homeRenderAll(state);
   }, function (err) {
-    if (isSuperseded(err)) return;
-    if (HOME !== state) return;
+    if (isSuperseded(err) || HOME !== state || state.asked[key] !== turn) return;
     if (err.status === 401) { stopHomeView(); render(tokenRequiredPanel()); return; }
-    // A failed read clears its slot: showing the last answer under an error would let a
-    // stale "nothing is running" pass for the current one.
-    state[key] = null;
     state[key + "Error"] = err;
     homeRenderAll(state);
   });
 }
 
-function homeLoadOverview(state) { return homeLoad(state, "/api/overview", "overview"); }
-function homeLoadSetup(state) { return homeLoad(state, "/api/setup", "setup"); }
-function homeLoadProviders(state) { return homeLoad(state, "/api/providers", "providers"); }
+function homeLoadSlow(state) {
+  return Promise.all([homeLoad(state, "/api/setup", "setup"), homeLoad(state, "/api/providers", "providers")]);
+}
+
+/* The reader's own day: the dashboard may run on a machine in another time zone. */
+function homeDayStart() { var d = new Date(); d.setHours(0, 0, 0, 0); return d; }
+
+function homeLoadToday(state) {
+  return homeLoad(state, "/api/today?since=" + homeDayStart().getTime() / 1000, "today");
+}
+
+function homeRetry(state) {
+  homeLoad(state, "/api/overview", "overview");
+  homeLoad(state, "/api/inbox", "inbox");
+  homeLoadToday(state);
+  homeLoadSlow(state);
+}
 
 /* --- in-place updates -------------------------------------------------------------------- */
 
-/* Make `list` hold exactly `items` ({key, html}) in order, touching only rows whose HTML
- * changed: an unchanged row keeps its node, so focus and hover survive a poll. */
-function homePatchList(list, items) {
-  if (!list) return;
-  var existing = {};
-  Array.prototype.forEach.call(list.children, function (node) {
-    existing[node.getAttribute("data-key")] = node;
+function homeNode(html) {
+  var template = document.createElement("template");
+  template.innerHTML = html;
+  return template.content.firstElementChild;
+}
+
+/* What makes a control the one it is: two controls that differ here are never turned into each
+ * other, the new one replaces the old. */
+function homeIdentity(node) {
+  return ["data-key", "id", "href", "data-act", "data-resume-flow", "data-home-login", "data-copy", "data-home-retry"]
+    .map(function (name) { return node.getAttribute(name) || ""; }).join("|");
+}
+
+/* Make `node` look like `fresh` while keeping every element that is still the same one, so
+ * focus, hover and running animations survive. `data-keep`: another function owns what is
+ * inside. An open fold stays open. */
+function homeMorph(node, fresh) {
+  if (node.isEqualNode(fresh)) return;
+  if (node.getAttribute("aria-busy") === "true") return;  // its request is out (guardAction)
+  Array.prototype.slice.call(node.attributes).forEach(function (a) {
+    if (!fresh.hasAttribute(a.name) && a.name !== "open" && a.name !== "tabindex") node.removeAttribute(a.name);
   });
-  var previous = null;
+  Array.prototype.slice.call(fresh.attributes).forEach(function (a) {
+    if (node.getAttribute(a.name) !== a.value) node.setAttribute(a.name, a.value);
+  });
+  if (!fresh.hasAttribute("data-keep")) homeMorphChildren(node, fresh);
+}
+
+function homeMorphChildren(node, fresh) {
+  var want = Array.prototype.slice.call(fresh.childNodes);
+  want.forEach(function (child, i) {
+    var have = node.childNodes[i];
+    if (!have) { node.appendChild(child); return; }
+    if (have.nodeType !== child.nodeType || have.nodeName !== child.nodeName ||
+        (child.nodeType === 1 && homeIdentity(have) !== homeIdentity(child))) { node.replaceChild(child, have); return; }
+    if (child.nodeType === 1) homeMorph(have, child);
+    else if (have.nodeValue !== child.nodeValue) have.nodeValue = child.nodeValue;
+  });
+  while (node.childNodes.length > want.length) node.lastChild.remove();
+}
+
+/* Whether the user is on something: hovering a control, or on it with the keyboard. */
+function homeBusy(root) {
+  var hover = typeof window.matchMedia !== "function" || window.matchMedia("(hover: hover)").matches;
+  return !!root.querySelector((hover ? "a:hover, button:hover, summary:hover, " : "") + ":focus-visible");
+}
+
+/* Make `list` hold `items` ({key, html}) in order, touching only what changed. An approval that
+ * is being answered or was answered is never redrawn. While the user is on something (`busy`) nothing changes place: what
+ * is gone stays, told so by `gone(node)`, and new rows go last. Returns whether work is left. */
+function homePatchList(list, items, busy, gone) {
+  if (!list) return false;
+  var existing = {}, left = false, previous = null;
+  Array.prototype.slice.call(list.children).forEach(function (node) { existing[node.getAttribute("data-key")] = node; });
   items.forEach(function (item) {
     var node = existing[item.key];
     delete existing[item.key];
-    if (!node || node.homeHtml !== item.html) {
-      var template = document.createElement("template");
-      template.innerHTML = item.html;
-      var fresh = template.content.firstElementChild;
-      fresh.homeHtml = item.html;
-      if (node) list.replaceChild(fresh, node);
-      node = fresh;
+    if (node && node.hasAttribute("data-gone")) { node.remove(); node = null; }  // it came back
+    if (!node) {
+      node = homeNode(item.html);
+      node.homeHtml = item.html;
+      if (busy) { list.appendChild(node); left = true; return; }
+    } else if (!node.hasAttribute("data-busy") && !node.hasAttribute("data-state") && node.homeHtml !== item.html) {
+      if (busy && node.classList.contains("home-fold") && homeBusy(node)) left = true;
+      else { homeMorph(node, homeNode(item.html)); node.homeHtml = item.html; }
     }
+    if (busy) return;
     var wanted = previous ? previous.nextSibling : list.firstChild;
     if (node !== wanted) list.insertBefore(node, wanted);
     previous = node;
   });
-  Object.keys(existing).forEach(function (key) { existing[key].remove(); });
+  Object.keys(existing).forEach(function (key) {
+    var node = existing[key];
+    if (!busy) { node.remove(); return; }
+    left = true;
+    if (node.hasAttribute("data-gone")) return;
+    node.setAttribute("data-gone", "");
+    if (gone) gone(node);
+  });
+  return left;
 }
 
-/* A fold row rebuilt by a refresh (its rows changed) reopens if the user had it open. */
+/* A need that no longer waits, while the user is on the page: the same row without its buttons. */
+function homeNeedGone(node) {
+  if (node.hasAttribute("data-state")) return;  // an answered approval already says how it ended
+  node.querySelectorAll("button").forEach(function (b) { b.disabled = true; });
+  var told = node.querySelector(".need-from");
+  if (told) told.textContent = "This is no longer waiting for you.";
+}
+
+function homeFlightGone(node) {
+  var word = node.querySelector(".flight-state");
+  if (word) word.innerHTML = homeState("unknown", "No longer working");
+  var clock = node.querySelector("[data-clock]");
+  if (clock) clock.removeAttribute("data-clock");
+}
+
+/* Run `change`, then scroll by as much as the element the user is on (or, further down the
+ * page, the first one in view) was moved. Browsers do this only in part, and some not at all. */
+function homeAnchored(root, change) {
+  var hover = root.querySelectorAll("a:hover, button:hover, summary:hover");
+  var anchor = hover[hover.length - 1] || root.querySelector(":focus-visible");
+  if (!anchor && window.scrollY > 0) {
+    anchor = Array.prototype.filter.call(root.querySelectorAll("li[data-key], h2"), function (node) {
+      var box = node.getBoundingClientRect();
+      return box.height > 0 && box.top >= 0;
+    })[0];
+  }
+  var before = anchor ? anchor.getBoundingClientRect().top : 0;
+  change();
+  if (!anchor || !anchor.isConnected) return;
+  var moved = anchor.getBoundingClientRect().top - before;
+  if (Math.abs(moved) >= 1) window.scrollBy(0, moved);
+}
+
+/* A fold redrawn by a refresh reopens if the user had it open. */
 function homeApplyFolds(list) {
   if (!list) return;
   if (!list.homeFoldWatch) {
@@ -145,78 +269,83 @@ function homeApplyFolds(list) {
   });
 }
 
+/* Set `node`'s content, keeping the elements that did not change. */
 function homeSet(node, html) {
-  if (node && node.homeHtml !== html) { node.innerHTML = html; node.homeHtml = html; }
+  if (!node || node.homeHtml === html) return;
+  var fresh = node.cloneNode(false);
+  fresh.innerHTML = html;
+  homeMorphChildren(node, fresh);
+  node.homeHtml = html;
 }
 
-/* --- formatting ---------------------------------------------------------------------------- */
+/* --- words ---------------------------------------------------------------------------------- */
 
 function homePlural(count, word) { return count + " " + word + (count === 1 ? "" : "s"); }
 
-/* Whole minutes, so a running row's text changes at most once a minute rather than on every
- * poll. Unknown when no start time was recorded. */
-function homeElapsed(iso) {
-  var then = iso ? new Date(iso).getTime() : NaN;
-  if (isNaN(then)) return "elapsed unknown";
-  var minutes = Math.max(0, Math.floor((Date.now() - then) / 60000));
-  if (minutes < 1) return "for under a minute";
-  if (minutes < 60) return "for " + minutes + "m";
-  var hours = Math.floor(minutes / 60);
-  if (hours < 24) return "for " + hours + "h " + (minutes % 60) + "m";
-  return "for " + Math.floor(hours / 24) + "d " + (hours % 24) + "h";
+function homeState(state, word, attrs) {
+  return '<span class="state" data-state="' + esc(state) + '"' + (attrs || "") + ">" + esc(word) + "</span>";
 }
 
-function homeEpochWhen(epoch) {
-  return epoch ? fmt.when(new Date(epoch * 1000).toISOString()) : "—";
+/* A step's or a role's id as words: "check-links" is "Check links". */
+function homeWords(id) { return homeCap(String(id || "").replace(/[-_]+/g, " ").trim()); }
+
+function homeCap(text) { text = String(text || ""); return text.charAt(0).toUpperCase() + text.slice(1); }
+
+var HOME_HARNESSES = { claude: "Claude Code", codex: "Codex", opencode: "OpenCode", cursor: "Cursor",
+                       pi: "Pi", goose: "Goose", omp: "oh-my-pi", native: "Garuda's own agent" };
+
+function homeHarnessName(id) {
+  return Object.prototype.hasOwnProperty.call(HOME_HARNESSES, id) ? HOME_HARNESSES[id] : String(id);
 }
 
-function homeSessionLink(row) {
-  return '<a class="home-name" href="#/sessions/' + encodeURIComponent(row.session_id) + '">' +
-    esc(row.name || String(row.session_id).slice(0, 8)) + "</a>";
+function homeList(words) {
+  return words.length < 2 ? words.join("") : words.slice(0, -1).join(", ") + " and " + words[words.length - 1];
 }
 
-function homeStatus(kind, html) {
-  return '<div class="home-' + kind + '">' + html + "</div>";
+function homeName(row) {
+  return row.name || (row.flow && row.flow.name) || firstLine(row.task) || String(row.session_id).slice(0, 8);
 }
 
-function homeError(what, err, retry) {
-  return '<div class="home-error" role="alert" data-home-error="' + esc(retry) + '">' +
-    '<span class="pill failed">error</span> Could not load ' + esc(what) + ": " +
-    esc(err && err.message ? err.message : "unavailable") +
-    ' <button type="button" class="btn btn-small" data-home-retry="' + esc(retry) + '">Retry</button></div>';
+function homeSessionLink(row, focus) {
+  return '<a class="home-name" href="#/sessions/' + encodeURIComponent(row.session_id) + (focus || "") +
+    '" title="' + esc(row.session_id) + '">' + esc(homeName(row)) + "</a>";
 }
 
-/* A running flow's step in flight, from the shared live view (`in_flight`): its turn count
- * and last activity, as recorded; nothing when the reader has neither. */
-function homeLiveText(live) {
-  if (!live || live.paused || live.running === false) return "";
-  var parts = [];
-  if (typeof live.turns === "number") parts.push("turn " + live.turns);
-  if (live.last_activity_at) parts.push("last activity " + fmt.when(live.last_activity_at));
-  return parts.length ? ' · <span class="home-live" data-live="flow">' + esc(parts.join(" · ")) + "</span>" : "";
+/* Which harness and model a session runs, and as which role: "Coder on Claude Code, sonnet". */
+function homeWho(row) {
+  var model = row.reported_model || (/^acp:/.test(row.model || "") ? "" : row.model);
+  var runtime = homeHarnessName(row.runtime || "native");
+  return (row.role && row.role.name ? homeWords(row.role.name) + " on " + runtime : runtime) +
+    (model && model !== "flow" ? ", " + model : "");
 }
 
-/* The step sessions a running flow launched, nested under it (linked by their recorded
- * `flow_step`, or the flow's live view naming them), instead of rows of their own. A step
- * with an approval waiting on you says "waiting", as Needs attention and Sessions do. */
-function homeChildrenHtml(children) {
-  if (!children || !children.length) return "";
-  return '<ul class="home-children">' + children.map(function (c) {
-    var link = c.flow_step || {};
-    var label = listStateLabel(c);
-    return '<li class="home-child" data-session="' + esc(c.session_id) + '">↳ ' + homeSessionLink(c) +
-      ' <span class="pill ' + (c.state && c.state.work === "working" ? "running" : "unknown") + '" data-state="' + esc(label) + '">' + esc(label) + "</span>" +
-      ' <span class="stat-sub">' + (link.step ? "step " + esc(link.step) + (link.attempt ? " (attempt " + esc(link.attempt) + ")" : "") + " · " : "") +
-      esc(identityText(c)) + "</span></li>";
-  }).join("") + "</ul>";
+/* A running time for the large clock: 0:48, 24:18, 3:02:10, then days. */
+function homeClock(ms) {
+  if (isNaN(ms)) return "unknown";
+  var s = Math.max(0, Math.floor(ms / 1000)), pad = function (n) { return (n < 10 ? "0" : "") + n; };
+  if (s >= 86400) return Math.floor(s / 86400) + "d " + Math.floor(s % 86400 / 3600) + "h";
+  return (s >= 3600 ? Math.floor(s / 3600) + ":" + pad(Math.floor(s / 60) % 60) : String(Math.floor(s / 60))) + ":" + pad(s % 60);
 }
 
-/* What tells two rows of one name apart: the short id and the task's first words, as on
- * Sessions, then who runs it. A flow says its own name, not "flow · flow". */
-function homeWhoHtml(row) {
-  var task = fmt.truncate(firstLine(row.task), 64);
-  var who = row.kind === "flow" ? (row.flow && row.flow.name ? "flow " + row.flow.name : "flow") : identityText(row);
-  return "<code>" + esc(String(row.session_id).slice(0, 8)) + "</code>" + (task ? " · " + esc(task) : "") + " · " + esc(who);
+function homeEpochWhen(epoch) { return fmt.when(new Date(epoch * 1000).toISOString()); }
+
+function homeUntil(ms) {
+  var s = Math.round(ms / 1000);
+  if (s <= 0) return "Its time is over, it will be denied";
+  return "Denied by itself in " + (s < 60 ? s + " s" : s < 3600 ? Math.ceil(s / 60) + " min" : Math.ceil(s / 3600) + " h");
+}
+
+/* Once a second, only the text of each clock; and what waited for the user's hand to leave. */
+function homeTick(state) {
+  var root = el("home-root");
+  if (!root || HOME !== state) return;
+  var now = Date.now() + state.skew;
+  root.querySelectorAll("[data-clock]").forEach(function (node) {
+    var at = Number(node.getAttribute("data-at"));
+    var text = node.getAttribute("data-clock") === "until" ? homeUntil(at - now) : homeClock(now - at);
+    if (node.textContent !== text) node.textContent = text;
+  });
+  if (state.deferred && !homeBusy(root) && !homeSettling(state)) homeRenderAll(state);
 }
 
 /* --- needs attention: older and further rows fold ------------------------------------------
@@ -244,15 +373,24 @@ function homeFoldOld(items, rows, kind) {
   old = more.concat(old);
   if (!old.length) return;
   var inner = old.map(function (item) { return item.html; }).join("");
-  items.push({ key: "fold:" + kind, html: '<li class="home-row home-fold" data-key="fold:' + esc(kind) + '" data-kind="' + esc(kind) + '">' +
+  items.push({ key: "fold:" + kind, html: '<li class="need home-row home-fold" data-key="fold:' + esc(kind) + '" data-kind="' + esc(kind) + '">' +
     '<details class="home-fold-details" data-fold="' + esc(kind) + '"><summary>' +
     esc(summary) + "</summary>" +
-    '<ul class="home-list home-fold-list">' + inner + "</ul></details></li>" });
+    '<ul class="needs home-fold-list">' + inner + "</ul></details></li>" });
 }
 
-function homeRow(key, kind, html) {
-  return { key: key, html: '<li class="home-row" data-key="' + esc(key) + '" data-kind="' + esc(kind) + '">' + html + "</li>" };
+/* One need: a title, one line about it, and what to do. */
+function homeNeed(key, kind, title, from, action, attrs) {
+  return { key: key, html: '<li class="need home-row" data-size="row" data-key="' + esc(key) + '" data-kind="' + esc(kind) + '"' + (attrs || "") + ">" +
+    '<div class="need-text"><p class="need-title">' + title + '</p><p class="need-from">' + from + "</p></div>" + (action || "") + "</li>" };
 }
+
+function homeOpen(row, word, focus) {
+  return '<a class="btn" href="#/sessions/' + encodeURIComponent(row.session_id) + (focus || "") + '">' + esc(word) +
+    '<span class="visually-hidden"> ' + esc(homeName(row)) + "</span></a>";
+}
+
+function homeCommand(text) { return "<code>" + esc(text) + "</code> " + copyButtonHtml(text); }
 
 /* --- harness health: which harnesses the roles use, joined with the providers source ------ */
 
@@ -262,12 +400,6 @@ function homeRow(key, kind, html) {
 function homeLoginReading(card) {
   var login = (card && card.login) || {};
   return { state: login.state || "unknown", checkedAt: login.checked_at || null };
-}
-
-function homeLoginText(reading) {
-  if (reading.state === "not_checked") return "login not checked";
-  var label = reading.state === "authenticated" ? "logged in" : String(reading.state).replace(/_/g, " ");
-  return label + " · " + (reading.checkedAt ? "checked " + homeEpochWhen(reading.checkedAt) : "check time unknown");
 }
 
 /* `null` until both slow reads answered. Harnesses come from the role table: each role's
@@ -292,155 +424,431 @@ function homeHarnesses(state) {
     var reading = homeLoginReading(card);
     return { id: id, roles: used[id], card: card, reading: reading,
              unavailable: card ? card.available === false : true,
-             loggedOut: reading.state === "logged_out" };
+             // A tool that also works without an account needs nobody (OpenCode).
+             loggedOut: reading.state === "logged_out" && !(card && card.login && card.login.blocks_runs === false) };
   });
 }
 
-function homeAvailabilityPill(h) {
-  if (!h.card) return '<span class="pill failed">not in catalog</span>';
-  if (h.card.available === true) return '<span class="pill success">available</span>';
-  if (h.card.available === false) return '<span class="pill failed">unavailable</span>';
-  return '<span class="pill unknown">availability unknown</span>';
+/* --- approvals: the Approvals page's requests, answered by its own code ---------------------- */
+
+function homeApprovals(state) {
+  if (!state.inbox) return null;
+  return openApprovals(state.inbox);
 }
 
-function homeHarnessItems(harnesses) {
-  return harnesses.map(function (h) {
-    var login = h.card ? homeLoginText(h.reading) : "login unknown";
-    return homeRow("harness:" + h.id, "harness",
-      '<a class="home-name" href="#/providers">' + esc(h.id) + "</a> " + homeAvailabilityPill(h) +
-      ' <span class="pill ' + (h.reading.state === "authenticated" ? "success" : (h.loggedOut ? "failed" : "unknown")) +
-      '" data-login="' + esc(h.reading.state) + '">' + esc(login) + "</span>" +
-      '<span class="home-what stat-sub">used by ' + esc(h.roles.join(", ")) + "</span>");
+function homeApprovalKey(a) { return "approval:" + approvalKey(a).replace(/\u0000/g, ":"); }
+
+/* The flow whose step a session works on, when Working now lists it. */
+function homeParent(state, sessionId) {
+  return ((state.overview && state.overview.running.items) || []).filter(function (r) {
+    return (r.children || []).some(function (c) { return c.session_id === sessionId; });
+  })[0];
+}
+
+/* The key holds the digest that binds the answer to the request the user read: a changed
+ * request is another card, never this one with other words. */
+function homeApprovalItem(state, a) {
+  var live = a.source === "dashboard-operation", chat = a.chat, key = homeApprovalKey(a);
+  var ends = live ? (typeof a.timeout_seconds === "number" ? state.inboxAt + state.skew + a.timeout_seconds * 1000 - (a.waiting_ms || 0) : null)
+    : typeof a.expires_at === "number" ? a.expires_at * 1000 : null;
+  var what = /^(terminal|bash|shell|execute|command)$/.test(a.family || "") ? "Allow this command?" : "Allow this action?";
+  var task = firstLine(chat && chat.message ? chat.message : a.task);
+  var href = "#/sessions/" + encodeURIComponent(a.session_id || "") + (live ? "?operation=" + encodeURIComponent(a.operation_id) : "");
+  var ids = live ? ' data-live="1" data-ask="' + esc(a.ask_id) + '" data-owner="' + esc(a.owner) + '"'
+    : ' data-session="' + esc(a.session_id) + '" data-approval="' + esc(a.approval_id) + '"';
+  var actions = canAnswer()
+    ? '<button type="button" class="btn" data-act="allow">Allow</button><button type="button" class="btn" data-act="deny">Deny</button>'
+    : '<span class="need-note" data-read-only>This dashboard is read-only. Start it without <code>--read-only</code> to answer.</span>';
+  var parent = homeParent(state, a.session_id), from = parent ? homeName(parent) : a.name;
+  if (parent) task = parent.progress ? "step " + homeWords(parent.progress.step) : "";
+  return { key: key, html: '<li class="need home-approval" data-kind="approval" data-key="' + esc(key) + '"' + ids +
+    ' data-digest="' + esc(a.digest) + '"><p class="need-title">' + what + "</p>" +
+    '<p class="need-from">' + (a.session_id ? '<a class="home-name" href="' + href + '">' + esc(from || (task && fmt.truncate(task, 60)) || String(a.session_id).slice(0, 8)) + "</a>"
+      : esc(a.name || "A run of this dashboard")) + (from && task ? (parent ? ", " : ": ") + esc(fmt.truncate(task, 100)) : "") +
+    (chat ? ' <a href="#/chat" data-open-chat="' + esc(chat.chat_id) + '">Open chat</a>' : "") + "</p>" +
+    '<pre tabindex="0" aria-label="What it asks to do">' + esc(a.action) + "</pre>" +
+    '<div class="need-actions">' + actions + '<span class="need-note approval-result" data-keep aria-live="polite"></span>' +
+    (ends === null ? "" : '<span class="need-note" data-clock="until" data-at="' + Math.round(ends) + '">' + esc(homeUntil(ends - Date.now() - state.skew)) + "</span>") +
+    "</div></li>" };
+}
+
+/* Answering is the Approvals page's answerInboxApproval: same request, same digest, same
+ * refusals. This adds only what Home shows: the card stays in its place and says how it ended,
+ * so no other button can come under the pointer, and the focus stays on it. */
+function homeAnswer(state, button) {
+  var item = button.closest(".home-approval"), allow = button.getAttribute("data-act") === "allow";
+  if (!item || item.hasAttribute("data-busy") || item.hasAttribute("data-state") || item.hasAttribute("data-gone")) return;
+  item.tabIndex = -1;
+  item.focus({ preventScroll: true });
+  var sent = answerInboxApproval(item, allow);
+  if (!sent) return;
+  sent.then(function () {
+    if (HOME !== state) return;
+    if (!item.hasAttribute("data-state")) { button.focus({ preventScroll: true }); return; }  // not sent: try again
+    var ok = item.getAttribute("data-state") === "recorded";
+    item.querySelectorAll("button, [data-clock]").forEach(function (node) { node.remove(); });
+    item.querySelector(".need-actions").insertAdjacentHTML("afterbegin",
+      homeState(ok ? (allow ? "completed" : "cancelled") : "unknown", ok ? (allow ? "You allowed it" : "You denied it") : "Not answered here"));
+    state.settled[item.getAttribute("data-key")] = Date.now();
+    state.answered[item.getAttribute("data-key")] = true;
+    state.deferred = true;
+    homeLoad(state, "/api/inbox", "inbox");
+    homeLoad(state, "/api/overview", "overview");
   });
 }
 
-/* --- needs attention --------------------------------------------------------------------- */
+function homeSettling(state) {
+  return Object.keys(state.settled).some(function (key) { return Date.now() - state.settled[key] < HOME_SETTLED_MS; });
+}
 
-function homeSessionAttention(o) {
-  var items = [];
-  var a = o.approvals;
-  if (a.waiting) {
-    var waitingRows = o.attention.waiting.items.filter(function (r) { return r.approvals_live; });
-    var oldest = waitingRows.map(function (r) { return r.updated_at; }).sort()[0];
-    items.push(homeRow("approvals", "approvals",
-      '<span class="pill running">approvals</span> <a class="home-name" href="#/inbox">' +
-      esc(homePlural(a.waiting, "approval")) + " waiting</a>" +
-      '<span class="home-what">in ' + esc(homePlural(a.sessions, "session")) +
-      (a.expired ? " · " + esc(a.expired) + " expired (they will be denied)" : "") + "</span>" +
-      '<span class="home-age">' + (oldest ? "session updated " + esc(fmt.when(oldest)) : "") + "</span>"));
+/* --- the other needs ------------------------------------------------------------------------ */
+
+var HOME_RESULT = '<div class="resume-result" data-keep aria-live="polite"></div>';
+
+/* The button that resumes a dashboard-started flow, or what to do instead of it. `check` is the
+ * engine's own state check; the gateway checks again when asked. */
+function homeResume(row, check) {
+  var health = STATE.health || {}, can = !!(health.capabilities && health.capabilities.starter_start);
+  var open = homeOpen(row, "Open", "?focus=resume");
+  if (check && check.available === true && can) {
+    return { action: '<button type="button" class="btn" data-resume-flow="' + esc(row.session_id) + '" data-step="' + esc(resumeStepText(row)) +
+      '" data-flow="' + esc((row.flow && row.flow.name) || "this flow") + '">Resume<span class="visually-hidden"> ' + esc(homeName(row)) + "</span></button>", why: "" };
   }
-  var crashedRows = [], waitingRows2 = [], pausedRows = [];
-  o.attention.crashed.items.forEach(function (r) {
-    // A dashboard flow whose dashboard died mid-step: what the crash proof found, and Resume
-    // when it holds (the read model's facts; nothing judged here).
-    var died = dashboardCrashPill(r);
-    if (died) {
-      var crash = dashboardCrash(r);
-      var check = crash.resume || {};
-      crashedRows.push({ row: r, item: homeRow("crashed:" + r.session_id, "crashed",
-        '<span class="pill ' + died.cls + '" data-state="dashboard-died">' + esc(died.label) + "</span> " + homeSessionLink(r) +
-        '<span class="home-what">' + (crash.step ? "step " + esc(crash.step) + " never settled · " : "") +
-        (check.available === true ? "its processes were proved gone ·" + resumeLinkHtml(r)
-          : check.available === false ? "cannot resume yet: <code>" + esc(check.code) + '</code> · <a href="#/sessions/' +
-            encodeURIComponent(r.session_id) + '?focus=resume">what to do</a>'
-          : "checking: the dashboard that ran it may still be running") + "</span>" +
-        '<span class="home-age">updated ' + esc(fmt.when(r.updated_at)) + "</span>") });
-      return;
-    }
-    crashedRows.push({ row: r, item: homeRow("crashed:" + r.session_id, "crashed",
-      '<span class="pill failed">crashed</span> ' + homeSessionLink(r) +
-      '<span class="home-what">its worker is gone and the work never finished · ' + esc(identityText(r)) + "</span>" +
-      '<span class="home-age">updated ' + esc(fmt.when(r.updated_at)) + "</span>") });
-  });
-  homeFoldOld(items, crashedRows, "crashed");
-  o.attention.waiting.items.forEach(function (r) {
-    waitingRows2.push({ row: r, item: homeRow("waiting:" + r.session_id, "waiting",
-      '<span class="pill running">waiting</span> ' + homeSessionLink(r) +
-      '<span class="home-what">' + (r.approvals_live
-        ? 'waiting on ' + esc(homePlural(r.approvals_live, "approval")) + ' · <a href="#/inbox">answer in Approvals</a>'
-        : "waiting; no approval is pending for it") + "</span>" +
-      '<span class="home-age">updated ' + esc(fmt.when(r.updated_at)) + "</span>") });
-  });
-  homeFoldOld(items, waitingRows2, "waiting");
-  o.attention.paused.items.forEach(function (r) {
-    var stop = (r.flow && r.flow.stop) || {};
-    var q = r.quota_recovery || {};
-    var what = r.pause.kind === "quota"
-      ? (typeof r.pause.reset_at === "number"
-          // A usage-limit pause whose reset was recorded: when it resets, or that it passed.
-          ? "paused: usage limit, " + esc(pauseResetText(r.pause.reset_at))
-          : "waiting for quota" + (q.reason ? ": " + esc(q.reason) : "")) +
-        (q.next_check ? " · next check " + esc(new Date(q.next_check * 1000).toLocaleString()) : "")
-      : (stop.step ? "step " + esc(stop.step) + " " : "a step ") +
-        (PAUSE_KINDS[r.pause.kind] || "paused") +
-        (stop.code ? " (<code>" + esc(stop.code) + "</code>)" : "");
-    // How it ends: automatically (quota recovery) or by the command, after the reset.
-    var how = pauseResume(r.pause, r.session_id);
-    // A dashboard-started flow resumes from its session page, never by the CLI command.
-    what += r.dashboard_operation ? " ·" + resumeLinkHtml(r)
-      : ' · <span class="home-resume" data-resume="' + esc(how.resume) + '">' + esc(how.text) +
-        (how.command ? ': <code>' + esc(how.command) + "</code>" : "") + "</span>";
-    pausedRows.push({ row: r, item: homeRow("paused:" + r.session_id, "paused",
-      '<span class="pill paused">' + esc(pauseLabel(r.pause)) + "</span> " + homeSessionLink(r) +
-      '<span class="home-what">' + what + "</span>" +
-      '<span class="home-age">updated ' + esc(fmt.when(r.updated_at)) + "</span>") });
-  });
-  homeFoldOld(items, pausedRows, "paused");
-  // A running flow step the live view judges near or past its silence limit (#867): the
-  // reader's own silence_state, never a judgement made here.
-  o.running.items.forEach(function (r) {
-    var live = r.in_flight;
-    if (!live || (live.silence_state !== "warn" && live.silence_state !== "over")) return;
-    var over = live.silence_state === "over";
-    var limit = live.tool_in_flight ? live.tool_silence_limit_sec : live.silence_limit_sec;
-    var quiet = typeof live.idle_sec === "number" ? Math.floor(live.idle_sec / 60) : null;
-    var limitMin = typeof limit === "number" ? Math.round(limit / 60) : null;
-    var what = (live.step ? "step " + esc(live.step) + " · " : "") + (over
-      ? "past its silence limit" + (quiet !== null ? " (quiet for " + esc(quiet) + " min" + (limitMin !== null ? ", limit " + esc(limitMin) + " min" : "") + ")" : "")
-      : "quiet for " + (quiet !== null ? esc(quiet) : "?") + " min" + (limitMin !== null ? ", limit " + esc(limitMin) : "") +
-        " — the watchdog will stop the step");
-    items.push(homeRow("quiet:" + r.session_id, over ? "quiet-over" : "quiet",
-      '<span class="pill' + (over ? " failed" : "") + '" data-state="' + (over ? "failed" : "waiting") + '">' +
-      (over ? "silent" : "quiet") + "</span> " + homeSessionLink(r) +
-      '<span class="home-what">' + what + "</span>" +
-      '<span class="home-age">' + (live.last_activity_at ? "last activity " + esc(fmt.when(live.last_activity_at)) : "") + "</span>"));
-  });
-  [["crashed", "crashed"], ["waiting", "waiting"], ["paused", "paused"]].forEach(function (pair) {
-    var list = o.attention[pair[0]];
-    if (list.total > list.items.length) {
-      items.push(homeRow("more:" + pair[0], "more", '<span class="stat-sub">and ' +
-        esc(list.total - list.items.length) + " more " + esc(pair[1]) + ' · <a href="#/sessions">Sessions</a></span>'));
-    }
-  });
-  return items;
+  if (check && check.available === true) {
+    return { action: open, why: health.mode === "read-only" ? "This dashboard is read-only. Start it without <code>--read-only</code> to resume."
+      : "Resuming needs a dashboard on Linux." };
+  }
+  var known = check && RESUME_REFUSALS[check.code];
+  return { action: open, why: known ? esc(known.text) : "" };
 }
 
-function homeSlowAttention(state, harnesses) {
-  var items = [];
+function homePausedItem(r) {
+  var stop = (r.flow && r.flow.stop) || {}, q = r.quota_recovery || {}, how = pauseResume(r.pause, r.session_id);
+  var why = r.pause.kind === "quota"
+    ? (typeof r.pause.reset_at === "number" ? "It reached a usage limit, which " + pauseResetText(r.pause.reset_at).replace(/^reset passed/, "was reset") + "."
+      : "It waits for a usage limit" + (q.reason ? ": " + q.reason : "") + ".")
+    : (stop.step ? homeWords(stop.step) + " " : "A step ") + (PAUSE_KINDS[r.pause.kind] || "paused") + ".";
+  why += " Stopped " + fmt.when(r.updated_at) + ".";
+  var action = "", more = "";
+  if (r.dashboard_operation) {
+    var resume = homeResume(r, r.resume_check);
+    action = resume.action;
+    more = resume.why;
+  } else {
+    // Started in a terminal: the dashboard cannot resume it, the command can.
+    more = '<span data-resume="' + esc(how.resume) + '">' + esc(homeCap(how.text)) + ": " + homeCommand(how.command) + "</span>";
+  }
+  return homeNeed("paused:" + r.session_id, "paused",
+    homeSessionLink(r) + " " + (pauseLabel(r.pause) === "interrupted" ? "was interrupted" : "is paused"),
+    esc(why) + (more ? " " + more : "") , action + HOME_RESULT,
+    stop.code ? ' data-code="' + esc(stop.code) + '"' : "");
+}
+
+function homeCrashedItem(r) {
+  var died = dashboardCrashPill(r);
+  if (!died) {
+    return homeNeed("crashed:" + r.session_id, "crashed", homeSessionLink(r) + " crashed",
+      "Its process is gone and the work never finished. Last seen " + esc(fmt.when(r.updated_at)) + ".", homeOpen(r, "Open"));
+  }
+  // A dashboard flow whose dashboard died mid-step: what the crash proof found, and Resume
+  // when it holds (the read model's facts; nothing judged here).
+  var crash = dashboardCrash(r), check = crash.resume, resume = homeResume(r, check);
+  return homeNeed("crashed:" + r.session_id, "crashed", homeSessionLink(r) + " " + homeState("crashed", died.label),
+    (crash.step ? "Step " + esc(homeWords(crash.step)) + " never settled. " : "") +
+    (check && check.available === true ? "Its processes were proved gone. " + resume.why
+      : check && check.available === false ? "It cannot resume yet: " + resume.why
+      : "Checking: the dashboard that ran it may still be running."),
+    (check && check.available === false ? homeOpen(r, "What to do", "?focus=resume") : resume.action) + HOME_RESULT,
+    check && check.code ? ' data-code="' + esc(check.code) + '"' : "");
+}
+
+/* A running flow step the live view judges near or past its silence limit (#867): the reader's
+ * own silence_state, never a judgement made here. */
+function homeQuietItem(r) {
+  var live = r.in_flight;
+  if (!live || (live.silence_state !== "warn" && live.silence_state !== "over")) return null;
+  var over = live.silence_state === "over";
+  var limit = live.tool_in_flight ? live.tool_silence_limit_sec : live.silence_limit_sec;
+  var quiet = typeof live.idle_sec === "number" ? Math.floor(live.idle_sec / 60) + " min" : "some time";
+  var most = typeof limit === "number" ? Math.round(limit / 60) + " min" : null;
+  return homeNeed("quiet:" + r.session_id, over ? "quiet-over" : "quiet", homeSessionLink(r) + " has been quiet for " + esc(quiet),
+    (live.step ? "Step " + esc(homeWords(live.step)) + ". " : "") + (over
+      ? "This is past its silence limit" + (most ? " of " + esc(most) : "") + "."
+      : "Garuda stops the step" + (most ? " after " + esc(most) + " of silence" : " if it stays silent") + "."), homeOpen(r, "Open"));
+}
+
+/* What needs the user from the sessions: {items, folds, count}. A row older than a day is in a
+ * fold and not counted: it would keep "3 things need you" true for ever. */
+function homeSessionNeeds(state, o) {
+  var out = { items: [], folds: [], count: 0 };
+  function add(rows, kind, make) {
+    var pairs = rows.map(function (r) { return { row: r, item: make(r) }; }).filter(function (pair) { return pair.item; });
+    var items = [];
+    homeFoldOld(items, pairs, kind);
+    items.forEach(function (item) { (/^fold:/.test(item.key) ? out.folds : out.items).push(item); });
+    out.count += pairs.filter(function (pair) { return !(Date.now() - new Date(pair.row.updated_at).getTime() > HOME_FOLD_AGE_MS); }).length;
+    var list = o.attention[kind];
+    if (list && list.total > list.items.length) {
+      out.folds.push(homeNeed("more:" + kind, "more", esc(homePlural(list.total - list.items.length, "more " + (HOME_FOLD_WORDS[kind] || kind))),
+        "They are in Activity.", '<a class="btn" href="#/activity">Open the list</a>'));
+    }
+  }
+  add(o.attention.paused.items.filter(function (r) { return r.pause.resume !== "automatic"; }), "paused", homePausedItem);
+  o.running.items.map(homeQuietItem).forEach(function (item) { if (item) { out.items.push(item); out.count += 1; } });
+  add(o.attention.crashed.items, "crashed", homeCrashedItem);
+  // A session that waits for an approval is that approval's card; only one with none is a row.
+  add(o.attention.waiting.items.filter(function (r) { return !r.approvals_live; }), "waiting", function (r) {
+    return homeNeed("waiting:" + r.session_id, "waiting", homeSessionLink(r) + " is waiting",
+      "No approval is pending for it. Last seen " + esc(fmt.when(r.updated_at)) + ".", homeOpen(r, "Open"));
+  });
+  return out;
+}
+
+function homeHarnessItem(h) {
+  var name = homeHarnessName(h.id), command = h.card && h.card.login_command;
+  var roles = homeList(h.roles) + (h.roles.length === 1 ? " uses it." : " use it.");
+  if (!h.card || h.unavailable) {
+    var reason = h.card ? h.card.unavailable_reason : null;
+    return homeNeed("harness:" + h.id, "harness", '<a class="home-name" href="#/providers">' + esc(name) + "</a> " +
+      (h.card ? "is not available" : "is not in the runtime catalog"), esc(homeCap(roles)) + (reason ? " " + esc(homeCap(reason)) + "." : ""),
+      h.card ? '<a class="btn" href="#/connections">Set it up</a>' : '<a class="btn" href="#/runtimes">See runtimes</a>');
+  }
+  var from = esc(homeCap(roles)) + ' <span data-login="logged_out">' + esc(homeCap(h.reading.checkedAt ? "checked " + homeEpochWhen(h.reading.checkedAt) : "check time unknown")) + ".</span>";
+  var action = "";
+  if (command && canWrite()) {
+    action = '<button type="button" class="btn" data-home-login="' + esc(h.id) + '">Log in<span class="visually-hidden"> to ' + esc(name) + "</span></button>";
+  } else if (command) {
+    from += " Log in from a terminal: " + homeCommand(command);
+  } else {
+    action = '<a class="btn" href="#/connections">How to log in</a>';
+  }
+  return homeNeed("harness:" + h.id, "harness", '<a class="home-name" href="#/providers">' + esc(name) + "</a> is logged out", from, action);
+}
+
+function homeSlowNeeds(state, harnesses) {
+  var items = (harnesses || []).filter(function (h) { return h.unavailable || h.loggedOut; }).map(homeHarnessItem);
   if (state.setup) {
-    // Harness errors are listed per harness below, from the same records as Harness health.
+    // Harness errors are the rows above, from the same records.
     var errors = (state.setup.diagnostics || []).filter(function (d) {
       return d.level === "error" && String(d.code || "").indexOf("harness.") !== 0;
     });
     if (errors.length) {
-      items.push(homeRow("config", "config",
-        '<span class="pill failed">configuration</span> <a class="home-name" href="#/setup">' +
-        esc(homePlural(errors.length, "configuration error")) + "</a>" +
-        '<span class="home-what"><code>' + esc(errors[0].code) + "</code> " + esc(fmt.truncate(errors[0].message, 140)) +
-        (errors.length > 1 ? " · and " + esc(errors.length - 1) + " more" : "") + "</span>" +
-        '<span class="home-age">checked ' + esc(fmt.when(new Date(state.setupAt).toISOString())) + "</span>"));
+      items.push(homeNeed("config", "config", "Your configuration has " + esc(homePlural(errors.length, "error")),
+        esc(fmt.truncate(errors[0].message, 140)), '<a class="btn" href="#/setup">Open Setup</a>', ' data-code="' + esc(errors[0].code) + '"'));
     }
   }
-  (harnesses || []).forEach(function (h) {
-    if (!h.unavailable && !h.loggedOut) return;
-    var problem = !h.card ? "is not in the runtime catalog" : (h.unavailable ? "is unavailable" : "is logged out");
-    items.push(homeRow("harness:" + h.id, "harness",
-      '<span class="pill failed">harness</span> <a class="home-name" href="#/providers">' + esc(h.id) + "</a>" +
-      '<span class="home-what">' + esc(problem) + " · used by " + esc(h.roles.join(", ")) + "</span>" +
-      '<span class="home-age">' + esc(h.loggedOut && !h.unavailable ? homeLoginText(h.reading)
-        : "checked " + fmt.when(new Date(state.providersAt).toISOString())) + "</span>"));
-  });
   return items;
+}
+
+/* Every need, most pressing first: {items, count}. */
+function homeNeeds(state, harnesses) {
+  var o = state.overview, items = [], count = 0, folds = [], asked = homeApprovals(state);
+  if (asked) {
+    // An answered request stays listed until its run has read the answer: shown, not counted.
+    var open = asked.filter(function (a) { return !state.answered[homeApprovalKey(a)]; });
+    asked.filter(function (a) { return state.answered[homeApprovalKey(a)] || open.indexOf(a) < HOME_APPROVALS; })
+      .forEach(function (a) { items.push(homeApprovalItem(state, a)); });
+    count += open.length;
+    if (open.length > HOME_APPROVALS) {
+      items.push(homeNeed("approvals", "approvals", esc(homePlural(open.length - HOME_APPROVALS, "more approval")) + " waiting",
+        "They are answered one by one.", '<a class="btn" href="#/inbox">Open Approvals</a>'));
+    }
+  } else if (o && state.inboxError && o.approvals.waiting) {
+    items.push(homeNeed("approvals", "approvals", esc(homePlural(o.approvals.waiting, "approval")) + " waiting",
+      "They could not be shown here.", '<a class="btn" href="#/inbox">Open Approvals</a>'));
+    count += o.approvals.waiting;
+  }
+  var sessions = o ? homeSessionNeeds(state, o) : { items: [], folds: [], count: 0 }, slow = homeSlowNeeds(state, harnesses);
+  // A pause first (the user can end it now), then logins and configuration, then what died.
+  var rest = sessions.items.filter(function (i) { return /^paused:/.test(i.key); }).concat(slow,
+    sessions.items.filter(function (i) { return !/^paused:/.test(i.key); }));
+  count += sessions.count + slow.length;
+  if (rest.length > HOME_NEEDS + 1) {
+    var more = rest.splice(HOME_NEEDS);
+    folds.push({ key: "fold:rest", html: '<li class="need home-row home-fold" data-key="fold:rest" data-kind="rest"><details class="home-fold-details" data-fold="rest"><summary>' +
+      more.length + ' more</summary><ul class="needs home-fold-list">' + more.map(function (i) { return i.html; }).join("") + "</ul></details></li>" });
+  }
+  return { items: items.concat(rest, folds, sessions.folds), count: count };
+}
+
+/* --- working now: one strip per run ---------------------------------------------------------- */
+
+/* A flow waits when every session at work in its step does. */
+function homeWaits(r) {
+  var kids = r.children || [];
+  return listStateLabel(r) === "waiting" || (kids.length > 0 && kids.every(function (c) { return listStateLabel(c) === "waiting"; }));
+}
+
+function homeFlightState(r) {
+  var label = homeWaits(r) && !r.pause ? "waiting" : listStateLabel(r), p = r.progress, step = p ? homeWords(p.step) : "";
+  if (r.pause) return ["paused", "Paused, " + pauseResume(r.pause, r.session_id).text];
+  if (label === "waiting") return ["waiting", [r].concat(r.children || []).some(function (x) { return x.approvals_live; }) ? "Waiting for your answer" : "Waiting"];
+  if (label === "queued") return ["queued", r.queue && r.queue.position ? "Number " + r.queue.position + " in the queue" : "In the queue"];
+  if (label !== "working") return ["unknown", homeWords(label || "unknown")];
+  var tasks = homeStepsOf(r).reduce(function (n, s) { return n + (s.state === "running" ? s.tasks.filter(function (t) { return t === "running"; }).length : 0); }, 0);
+  return ["running", !step ? "Working" : tasks > 1 ? step + " with " + tasks + " agents" : "Working on " + step + (p.attempt > 1 ? ", attempt " + p.attempt : "")];
+}
+
+/* A flow's steps for the strip, with the states of the agents working in the current one. */
+function homeStepsOf(r) {
+  var steps = (r.flow && r.flow.steps) || [], waiting = homeWaits(r);
+  return steps.map(function (s) {
+    var mine = (r.children || []).filter(function (c) { return c.flow_step && c.flow_step.step === s.id; });
+    var tasks = s.tasks && s.tasks.length ? s.tasks : s.state === "running" && mine.length > 1
+      ? mine.map(function (c) { return { working: "running", waiting: "waiting", queued: "queued" }[listStateLabel(c)] || "unknown"; }) : [];
+    return { name: homeWords(s.id), state: s.state === "running" && waiting ? "waiting" : s.state, tasks: tasks };
+  });
+}
+
+/* "Step 3 of 5, Build": the strip's words where it cannot be drawn. */
+function homeStepText(r) {
+  return r.progress ? "Step " + r.progress.index + " of " + r.progress.total + ", " + homeWords(r.progress.step) : "";
+}
+
+/* Who is at work: the sessions a running flow's step launched (linked by their recorded
+ * `flow_step`, or the flow's live view naming them), each with its harness and model. A step
+ * with an approval waiting on you says so, as Needs you and Sessions do, unless the flow's
+ * own line says it already (`said`). */
+function homeChildrenHtml(children, said) {
+  if (!children || !children.length) return "";
+  var shown = children.slice(0, 4);
+  return '<ul class="home-children">' + shown.map(function (c) {
+    var label = listStateLabel(c);
+    return '<li class="home-child" data-session="' + esc(c.session_id) + '"><a href="#/sessions/' + encodeURIComponent(c.session_id) + '">' + esc(homeWho(c)) + "</a>" +
+      (label === "working" || label === said ? "" : " " + homeState(label === "waiting" || label === "queued" ? label : "unknown", label)) + "</li>";
+  }).join("") + (children.length > shown.length ? '<li class="home-child">and ' + (children.length - shown.length) + " more</li>" : "") + "</ul>";
+}
+
+function homeFlight(r, twice) {
+  var word = homeFlightState(r), task = fmt.truncate(firstLine(r.task), 120), name = homeName(r), live = r.in_flight;
+  var at = new Date(r.created_at).getTime(), clock = word[0] !== "queued" && word[0] !== "paused";
+  var now = [];  // the live view's own facts; nothing when it has none
+  if (live && !live.paused && live.running !== false) {
+    if (typeof live.turns === "number") now.push("turn " + live.turns);
+    if (live.last_activity_at) now.push("last activity " + fmt.when(live.last_activity_at));
+  }
+  return { key: (r.pause ? "paused:" : "run:") + r.session_id, html: '<li class="flight home-row" data-key="' + (r.pause ? "paused:" : "run:") + esc(r.session_id) + '" data-kind="' + (r.pause ? "paused" : "running") + '">' +
+    '<div class="flight-what"><p class="flight-name">' + homeSessionLink(r) + (twice ? ' <code>' + esc(String(r.session_id).slice(0, 8)) + "</code>" : "") + "</p>" +
+    '<p class="flight-task">' + esc(task && task !== name ? task : "") + "</p>" +
+    '<p class="flight-state">' + homeState(word[0], word[1]) + "</p></div>" +
+    '<div class="strip" data-keep></div>' +
+    '<div class="flight-time">' + (!clock ? "<b></b>" : isNaN(at) ? "<b>unknown</b>elapsed"
+      : '<b data-keep data-clock="up" data-at="' + at + '"></b>elapsed') + "</div>" +
+    '<div class="flight-who">' + (r.kind === "flow" ? homeChildrenHtml(r.children, word[0]) : '<ul class="home-children"><li class="home-child">' + esc(homeWho(r)) + "</li></ul>") +
+    (now.length ? '<span class="home-live">' + esc(homeCap(now.join(", "))) + "</span>" : "") + "</div></li>" };
+}
+
+/* The rows of Working now: what runs, then flows on a pause that ends by itself. */
+function homeFlights(o) {
+  var auto = o.attention.paused.items.filter(function (r) { return r.pause.resume === "automatic"; });
+  return o.running.items.concat(auto);
+}
+
+/* Draw each strip at the width it has: its text is never scaled. */
+function homeDrawStrips(state) {
+  var shape = document.querySelector("#home-start .home-shape");
+  if (shape && shape.clientWidth && typeof flowline === "function") {
+    homeSet(shape, flowline([[{ name: "Plan" }], [{ name: "Build" }, { name: "Test" }], [{ name: "Review" }], [{ name: "Result" }]],
+      shape.clientWidth, { label: "The shape of a flow: plan, build and test at the same time, review, result" }));
+  }
+  if (!state.overview || !el("home-running-list")) return;
+  var rows = {};
+  homeFlights(state.overview).forEach(function (r) { rows[(r.pause ? "paused:" : "run:") + r.session_id] = r; });
+  el("home-running-list").querySelectorAll(".flight").forEach(function (node) {
+    var r = rows[node.getAttribute("data-key")], strip = node.querySelector(".strip");
+    if (!r || !strip || !strip.clientWidth || node.hasAttribute("data-gone")) return;
+    var steps = homeStepsOf(r);
+    var html = !steps.length ? "" : typeof flowline === "function"
+      ? flowline(steps.map(function (s) { return [s]; }), strip.clientWidth) : '<p class="flight-step">' + esc(homeStepText(r)) + "</p>";
+    homeSet(strip, html);
+  });
+}
+
+/* --- today -------------------------------------------------------------------------------------- */
+
+function homeUsd(value) { return value > 0 && value < 0.01 ? "under $0.01" : "$" + value.toFixed(2); }
+
+function homeFact(label, value, note) {
+  return "<div><dt>" + esc(label) + "</dt><dd" + (value === "unknown" ? " data-unknown" : "") + ">" + esc(value) + "</dd>" +
+    (note ? '<dd class="fact-note">' + esc(note) + "</dd>" : "") + "</div>";
+}
+
+/* Which harnesses left a figure out. */
+function homeMissing(rows, what) {
+  var names = (rows || []).map(function (r) { return homeHarnessName(r.harness); });
+  return names.length ? homeList(names) + " did not report " + what + ". " : "";
+}
+
+function homeFactsHtml(state) {
+  var t = state.today;
+  if (!t) {
+    if (!state.todayError) return "";
+    return '<dl class="facts">' + ["finished today", "tokens today", "cost today"].map(function (l) { return homeFact(l, "unknown"); }).join("") + "</dl>" +
+      homeError("today's figures", state.todayError, "today");
+  }
+  var f = t.finished, tokens = t.tokens, cost = t.cost, said = t.reported_cost, notes = [];
+  if (f.failed) notes.push(f.failed + " failed");
+  if (f.other) notes.push(f.other + " stopped");
+  var left = homeMissing(t.no_tokens, "tokens");
+  // Nothing recorded is zero only when nothing ran that could have recorded something.
+  var tokenText = tokens.total !== null ? fmt.tokens(tokens.total) : tokens.state === "none" && !left && !t.still_open ? "none" : "unknown";
+  var tokenNote = (tokens.state === "partial" ? "At least: " + homePlural(tokens.unknown_calls, "call") + " recorded no count. " : "") + left;
+  var metered = typeof cost.known_usd === "number" ? cost.known_usd : null, reported = typeof said.known_usd === "number" ? said.known_usd : null;
+  var costLeft = homeMissing(t.no_cost, "a cost");
+  var costText = metered !== null ? homeUsd(metered) : reported !== null ? homeUsd(reported)
+    : cost.state === "none" && said.state === "none" && !costLeft && !t.still_open ? "none" : "unknown";
+  // The harness's own estimate is never added to what Garuda metered (usage-and-limits.md).
+  var costNote = (metered !== null && reported !== null ? "Metered. The harnesses report " + homeUsd(reported) + " more, by their own estimate. "
+    : reported !== null ? "By the harnesses' own estimate. " : "") +
+    (cost.unpriced_records && cost.state !== "none" ? homePlural(cost.unpriced_records, "call") + (cost.unpriced_records === 1 ? " has" : " have") + " no price. " : "") +
+    (said.sessions_unknown && reported !== null && !costLeft ? homePlural(said.sessions_unknown, "report") + (said.sessions_unknown === 1 ? " is" : " are") + " incomplete. " : "") + costLeft;
+  var zone = "", from = new Date(t.since * 1000);
+  try { zone = Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch (e) { /* the browser does not say */ }
+  return '<dl class="facts">' + homeFact("finished today", f.total ? String(f.total) : "none", notes.join(", ")) +
+    homeFact("tokens today", tokenText, tokenNote.trim()) + homeFact("cost today", costText, costNote.trim()) + "</dl>" +
+    '<p class="home-day">Today began at ' + esc(from.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })) +
+    (zone ? ", " + esc(zone.replace(/_/g, " ")) + " time" : ", your time") + ". " +
+    (t.still_open ? "Tokens and cost of " + homePlural(t.still_open, "open run") + " come when " + (t.still_open === 1 ? "it ends. " : "they end. ") : "") +
+    '<a href="#/usage">Usage</a></p>';
+}
+
+/* --- finished ------------------------------------------------------------------------------------ */
+
+function homeEnded(iso) {
+  var at = new Date(iso);
+  if (isNaN(at.getTime())) return "time unknown";
+  var day = homeDayStart();
+  if (at >= day) return at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  day.setDate(day.getDate() - 1);
+  return at >= day ? "Yesterday" : at.toLocaleDateString([], { month: "short", day: "numeric" });
+}
+
+function homeSpan(row) {
+  var ms = new Date(row.updated_at) - new Date(row.created_at);
+  if (!(ms > 0)) return "";
+  return ms < 60000 ? Math.max(1, Math.round(ms / 1000)) + " s" : ms < 3600000 ? Math.round(ms / 60000) + " min"
+    : ms < 86400000 ? (ms / 3600000).toFixed(1) + " h" : Math.round(ms / 86400000) + " days";
+}
+
+var HOME_OUTCOMES = { completed: "Done", failed: "Failed", cancelled: "Stopped", refused: "Refused" };
+
+/* The check's own result beside the outcome: "done" never stands for "checked". */
+function homeVerified(v) {
+  v = v || {};
+  var by = v.authority ? " by " + (v.authority === "user-config" ? "your checks" : v.authority) : "";
+  if (v.status === "passed") return homeState("completed", "Verified" + by);
+  if (v.status === "failed") return homeState("failed", "Verification failed" + (by ? "," + by : ""));
+  return homeState("unknown", v.status === "unavailable" ? "Not verified" : "Verification " + (v.status || "unknown").replace(/_/g, " "));
+}
+
+function homeFinishedItem(r) {
+  var outcome = (r.state && r.state.outcome) || "unknown", name = homeName(r), task = fmt.truncate(firstLine(r.task), 110);
+  var known = Object.prototype.hasOwnProperty.call(HOME_OUTCOMES, outcome);
+  return { key: "recent:" + r.session_id, html: '<li data-key="recent:' + esc(r.session_id) + '"><a class="row-item home-done" href="#/sessions/' + encodeURIComponent(r.session_id) + '">' +
+    homeState(outcome === "refused" ? "failed" : outcome, known ? HOME_OUTCOMES[outcome] : "Outcome " + outcome, ' data-outcome="' + esc(outcome) + '"') +
+    '<span class="row-name">' + esc(name) + '<span class="row-note">' + (task && task !== name ? esc(task) : esc(homeWho(r))) + "</span></span>" +
+    '<span class="home-check">' + homeVerified(r.verification) + "</span>" +
+    '<span class="row-end">' + "<span>" + esc(homeEnded(r.updated_at)) + "</span> <span>" + esc(homeSpan(r)) + "</span></span></a>" + resumeLinkHtml(r) + "</li>" };
 }
 
 /* --- get started: from a fresh install to a first run ---------------------------------------
@@ -459,8 +867,7 @@ function homeNativeModel() {
   return states.every(function (c) { return c.state === "missing_key" || c.state === "subscription"; }) ? "missing" : "unknown";
 }
 
-function homeCommand(text) { return "<code>" + esc(text) + "</code> " + copyButtonHtml(text); }
-
+/* Until a first session exists: one clear action, and the way from a terminal. */
 function homeStartHtml(state) {
   var o = state.overview;
   if (!o || !state.setup || !state.providers || o.sessions_total || (o.unreadable_sessions || {}).count) return "";
@@ -486,101 +893,182 @@ function homeStartHtml(state) {
       (key && !loggedIn ? " Optional with a model key; flows need it." : "");
   var flows = STATE.health && STATE.health.capabilities && STATE.health.capabilities.starter_start;
   var run = homeCommand(HOME_FIRST_RUN) + " Run it in your project's folder" +
-    (flows ? ', or start one from <a href="#/flows">Flows</a>.' : ".");
+    (flows ? ', or start one from <a href="#/start">Start</a>.' : ".");
   function step(name, title, done, html) {
-    return '<li class="home-row" data-step="' + name + '" data-done="' + done + '"><span class="pill ' + (done ? "success" : "unknown") + '">' +
-      (done ? "done" : "to do") + '</span> <strong class="home-name">' + title + '</strong><span class="home-what">' + html + "</span></li>";
+    return '<li data-step="' + name + '" data-done="' + done + '">' + homeState(done ? "completed" : "queued", done ? "Done" : "To do") +
+      "<div><strong>" + title + "</strong><p>" + html + "</p></div></li>";
   }
-  return '<section class="card home-section" aria-labelledby="home-start-h"><h2 id="home-start-h">Get started</h2>' +
-    '<p class="stat-sub">Three steps in a terminal, from install to your first run.</p><ol class="home-list">' +
+  // Nothing to run with yet: connecting comes before starting, so the steps are open.
+  var ready = !!(loggedIn || key) && (roles.length > 0 || key);
+  return '<div class="blank">' + '<div class="home-shape" data-keep></div>' +
+    "<p>" + (flows ? "Pick a flow, say what you want done, and watch the agents work here."
+      : canWrite() ? "This dashboard cannot start a flow on this computer. Start gives you the command for a terminal, and you watch it work here."
+      : "This dashboard is read-only. Start a run in a terminal and watch it work here.") + "</p>" +
+    '<div class="blank-actions">' + (canWrite() ? '<a class="btn btn-primary btn-large" href="#/start">Start your first flow</a>' : "") +
+    (ready ? "" : '<a class="btn btn-large btn-quiet" href="#/connections">Connect a model first</a>') + "</div></div>" +
+    '<details class="home-steps"' + (ready && flows ? "" : " open") + "><summary>From a terminal, in three steps</summary><ol>" +
     step("login", "Log in to a harness", !!(loggedIn || key), login) +
     step("init", "Set up your roles", roles.length > 0, init) +
-    step("run", "Start a first run", false, run) + "</ol></section>";
+    step("run", "Start a first run", false, run) + "</ol></details>";
 }
 
-/* --- rendering ------------------------------------------------------------------------- */
+/* --- the sentence and the page --------------------------------------------------------------------- */
+
+function homeError(what, err, retry) {
+  return '<div class="home-error" role="alert" data-home-error="' + esc(retry) + '">Garuda could not read ' + esc(what) + ": " +
+    esc(err && err.message ? err.message : "no answer") +
+    ' <button type="button" class="btn btn-small" data-home-retry="' + esc(retry) + '">Try again</button></div>';
+}
+
+/* "1 flow is working." and what else is in progress when nothing works. */
+function homeWorkingText(o) {
+  var working = { flow: 0, run: 0 }, waiting = 0, queued = 0;
+  o.running.items.forEach(function (r) {
+    var word = homeFlightState(r)[0];
+    if (word === "running") working[r.kind === "flow" ? "flow" : "run"] += 1;
+    else if (word === "waiting") waiting += 1;
+    else if (word === "queued") queued += 1;
+  });
+  // The server lists 50 at most: beyond that only their number is known, not what each does.
+  if (o.running.items.length >= 50) return "More than " + (o.running.items.length - 1) + " runs are in progress.";
+  var parts = [["flow", working.flow], ["run", working.run]].filter(function (p) { return p[1]; })
+    .map(function (p) { return homePlural(p[1], p[0]); });
+  var total = working.flow + working.run;
+  if (total) return homeList(parts) + (total === 1 ? " is" : " are") + " working.";
+  if (waiting) return homePlural(waiting, "run") + (waiting === 1 ? " is" : " are") + " waiting.";
+  if (queued) return homePlural(queued, "run") + (queued === 1 ? " is" : " are") + " in the queue.";
+  var auto = homeFlights(o).length - o.running.items.length;
+  if (auto) return homePlural(auto, "flow") + (auto === 1 ? " is" : " are") + " paused for now.";
+  return "Nothing is working.";
+}
+
+function homeNeedText(count, checked) {
+  if (count) return "<span>" + homePlural(count, "thing") + (count === 1 ? " needs" : " need") + " you.</span>";
+  return '<span class="quiet">' + (checked === "all" ? "Nothing needs you." : checked === "pending" ? "Checking what needs you…"
+    : "Not everything could be checked.") + "</span>";
+}
+
+/* Under the sentence: that the page is old, or what "nothing needs you" did not cover. */
+function homeSubHtml(state, harnesses, checked) {
+  var old = ["overview", "inbox", "today"].filter(function (key) { return state[key] && state[key + "Error"]; })[0];
+  if (old) {
+    return '<p class="lead-sub home-old" role="alert" data-home-error="' + old + '">This is how it was at ' + esc(new Date(state[old + "At"]).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })) +
+      ". It could not be read again: " + esc(state[old + "Error"].message || "no answer") +
+      ' <button type="button" class="btn btn-small" data-home-retry="all">Try again</button></p>';
+  }
+  if (checked === "all" && !state.setup.roles.length && homeNativeModel() === "missing" && state.overview.sessions_total) {
+    return '<p class="lead-sub">There is no role and no model key, so nothing can run from here. <a href="#/start">Set it up</a></p>';
+  }
+  var unread = (harnesses || []).filter(function (h) { return !h.unavailable && h.reading.state !== "authenticated" && h.reading.state !== "logged_out"; });
+  return unread.length ? '<p class="lead-sub" id="home-unchecked">The login of ' + esc(homeList(unread.map(function (h) { return homeHarnessName(h.id); }))) +
+    (unread.length === 1 ? " was" : " were") + ' not confirmed. <a href="#/connections">Check</a></p>' : "";
+}
+
+function homeSkeletonHtml() {
+  var y = 0, rows = [[52, 46, 12], [38, 46, 34], [60, 40, 0]];
+  return '<span class="visually-hidden">Loading</span><svg class="bone" height="178" aria-hidden="true">' + rows.map(function (r) {
+    var rect = '<rect x="0" y="' + y + '" width="' + r[0] + '%" height="' + r[1] + '" rx="10"/>';
+    y += r[1] + r[2];
+    return rect;
+  }).join("") + "</svg>";
+}
 
 function homeRenderAll(state) {
-  var o = state.overview;
-  var harnesses = homeHarnesses(state);
-  var slowPending = (!state.setup && !state.setupError) || (!state.providers && !state.providersError);
-
-  // Needs attention: session rows first (fast), then configuration and harness rows (slow).
-  var attention = (o ? homeSessionAttention(o) : []).concat(homeSlowAttention(state, harnesses));
-  // Sessions whose records could not be read are left out of every list here; say so.
-  homeSet(el("home-unreadable"), unreadableNote(o));
-  homePatchList(el("home-attention-list"), attention);
-  homeApplyFolds(el("home-attention-list"));
-  var status = [];
-  if (state.overviewError) status.push(homeError("sessions", state.overviewError, "overview"));
-  else if (!o) status.push(homeStatus("pending", "Loading sessions…"));
-  if (state.setupError) status.push(homeError("configuration", state.setupError, "setup"));
-  if (state.providersError) status.push(homeError("harness state", state.providersError, "providers"));
-  if (slowPending) status.push(homeStatus("pending", "Checking configuration and harnesses…"));
-  var start = homeStartHtml(state);
-  homeSet(el("home-start"), start);
-  if (!attention.length && o && !status.length) {
-    // Calm only when it is: with no role and no model key, nothing can run from here.
-    status.push(start ? homeStatus("more", "No run yet: the steps above get you to your first one.")
-      : !state.setup.roles.length && homeNativeModel() === "missing"
-        ? homeStatus("more", 'No session needs you, but this dashboard found no role and no model key to run with · <a href="#/setup">Setup</a>')
-        : homeStatus("calm", "Nothing needs you right now"));
-  } else if (!attention.length && o && !state.overviewError) {
-    status.unshift(homeStatus("calm", "No session needs you."));
-  }
-  homeSet(el("home-attention-status"), status.join(""));
-
-  // Running now.
-  var running = o ? o.running.items.map(function (r) {
-    var p = r.progress;
-    var step = p ? ' · <span class="home-step">step ' + esc(p.index) + " of " + esc(p.total) + " · " + esc(p.step) +
-      (p.attempt > 1 ? " (attempt " + esc(p.attempt) + ")" : "") + "</span>" : "";
-    var label = r.state && r.state.work === "queued" && r.queue ? queueText(r.queue) : listStateLabel(r);
-    return homeRow("run:" + r.session_id, "running",
-      homeSessionLink(r) + (r.kind === "flow" ? ' <span class="pill unknown">flow</span>' : "") +
-      ' <span class="pill ' + (r.state && r.state.work === "working" ? "running" : "unknown") + '" data-state="' + esc(listStateLabel(r)) + '">' +
-      esc(label) + "</span>" +
-      '<span class="home-what stat-sub">' + homeWhoHtml(r) + step + homeLiveText(r.in_flight) + "</span>" +
-      '<span class="home-age">' + esc(homeElapsed(r.created_at)) + "</span>" + homeChildrenHtml(r.children));
-  }) : [];
-  homePatchList(el("home-running-list"), running);
-  el("home-running-count").textContent = o ? String(o.running.total) : "";
-  var runStatus = "";
-  if (state.overviewError) runStatus = homeError("running sessions", state.overviewError, "overview");
-  else if (!o) runStatus = homeStatus("pending", "Loading…");
-  else if (!running.length) {
-    runStatus = homeStatus("calm", "Nothing is running" +
-      (canWrite() ? ' · <a href="#/starters">Starters</a>' +
-        (STATE.health && STATE.health.capabilities && STATE.health.capabilities.chat ? ' · <a href="#/chat">Chat</a>' : "") : ""));
-  } else if (o.running.total > running.length) {
-    runStatus = homeStatus("more", "and " + esc(o.running.total - running.length) + ' more · <a href="#/sessions">Sessions</a>');
-  }
-  homeSet(el("home-running-status"), runStatus);
-
-  // Recent.
-  var recent = o ? o.recent.map(function (r) {
-    var outcome = (r.state && r.state.outcome) || "unknown";
-    return homeRow("recent:" + r.session_id, "recent",
-      homeSessionLink(r) + (r.kind === "flow" ? ' <span class="pill unknown">flow</span>' : "") +
-      '<span class="home-chips">' + chip("outcome", outcome, r.pause ? "chip-pause" : outcomeClass(outcome)) + " " + verificationChip(r.verification) + "</span>" +
-      '<span class="home-what stat-sub">' + homeWhoHtml(r) + (r.pause ? "" : resumeLinkHtml(r)) + "</span>" +
-      '<span class="home-age">' + esc(fmt.when(r.updated_at)) + "</span>");
-  }) : [];
-  homePatchList(el("home-recent-list"), recent);
-  homeSet(el("home-recent-status"), state.overviewError ? homeError("recent sessions", state.overviewError, "overview")
-    : (!o ? homeStatus("pending", "Loading…") : (!recent.length ? homeStatus("calm", "No finished sessions yet.") : "")));
-
-  // Harness health.
-  homePatchList(el("home-harness-list"), harnesses ? homeHarnessItems(harnesses) : []);
-  var hStatus = "";
-  if (state.setupError) hStatus += homeError("the role table", state.setupError, "setup");
-  if (state.providersError) hStatus += homeError("harness state", state.providersError, "providers");
-  if (!hStatus && !harnesses) hStatus = homeStatus("pending", "Checking harnesses…");
-  else if (harnesses && !harnesses.length) {
-    hStatus = homeStatus("calm", (state.setup.roles || []).length
-      ? "Your roles use no external harness." : 'No roles configured · <a href="#/setup">Setup</a>');
-  }
-  homeSet(el("home-harness-status"), hStatus);
-
-  if (o) el("home-updated").textContent = "updated " + new Date(state.overviewAt).toLocaleTimeString();
+  var root = el("home-root");
+  if (!root || HOME !== state) return;
+  homeAnchored(root, function () { homePaint(state, root); });
 }
+
+function homePaint(state, root) {
+  var o = state.overview, harnesses = homeHarnesses(state);
+  var start = homeStartHtml(state);
+  var phase = !o && state.overviewError ? "error" : !o ? "loading" : start ? "first" : "ready";
+  root.setAttribute("data-phase", phase);
+  var busy = homeBusy(root) || homeSettling(state), left = false;
+
+  // What needs the user.
+  var needs = homeNeeds(state, harnesses), list = el("home-attention-list");
+  if (start) {  // the first steps already say how to log in and set up
+    needs.items = needs.items.filter(function (i) { return !/^harness:|^config$/.test(i.key); });
+    needs.count = needs.items.length;
+  }
+  left = homePatchList(list, needs.items, busy, homeNeedGone) || left;
+  if (!(busy && homeBusy(list))) homeApplyFolds(list);
+  var pending = (!state.setup && !state.setupError) || (!state.providers && !state.providersError) || (!state.inbox && !state.inboxError);
+  var failed = state.overviewError || state.inboxError || state.setupError || state.providersError;
+  var checked = pending ? "pending" : failed ? "part" : "all";
+  var status = "";
+  if (!state.inbox && state.inboxError) status += homeError("the approvals", state.inboxError, "inbox");
+  if (state.setupError) status += homeError("your configuration", state.setupError, "setup");
+  if (state.providersError) status += homeError("the harnesses", state.providersError, "providers");
+  if (o && o.approvals.expired) {
+    status += '<p class="home-note">' + esc(homePlural(o.approvals.expired, "request")) + " ran out of time and will be denied.</p>";
+  }
+  homeSet(el("home-attention-status"), status);
+  el("home-attention").hidden = !list.children.length && !status;
+
+  // The sentence, or the shape of it, or that there is none.
+  var lead = el("home-lead");
+  if (phase === "loading") {
+    lead.setAttribute("role", "status");
+    homeSet(lead, homeSkeletonHtml());
+  } else {
+    lead.removeAttribute("role");
+    homeSet(lead, phase === "error" ? '<span class="home-bad">Garuda could not read your runs.</span>'
+      : phase === "first" ? "<span>Nothing has run yet.</span>" : "<span>" + esc(homeWorkingText(o)) + "</span>" + homeNeedText(needs.count, checked));
+  }
+  homeSet(el("home-sub"), phase === "error" ? '<div role="alert" data-home-error="overview"><p class="lead-sub">' + esc(homeCap(state.overviewError.message || "it gave no answer")) +
+      '</p><p class="lead-sub">Work already started keeps going. This page tries again by itself.</p>' +
+      '<div class="blank-actions"><button type="button" class="btn btn-primary btn-large" data-home-retry="all">Try again</button></div></div>'
+    : phase === "ready" ? homeSubHtml(state, harnesses, checked) : "");
+  if (state.needs !== null && needs.count > state.needs && phase === "ready") el("home-said").textContent = homePlural(needs.count, "thing") + (needs.count === 1 ? " needs you" : " need you");
+  if (phase === "ready" && !pending) state.needs = needs.count;
+
+  homeSet(el("home-facts"), phase === "ready" ? homeFactsHtml(state) : "");
+  homeSet(el("home-unreadable"), unreadableNote(o));
+  homeSet(el("home-start"), phase === "loading" ? '<svg class="bone" height="260" aria-hidden="true"><rect width="100%" height="122" rx="18"/><rect y="134" width="100%" height="122" rx="18"/></svg>' : start);
+
+  // Working now.
+  var flights = phase === "ready" ? homeFlights(o) : [], names = {};
+  flights.forEach(function (r) { names[homeName(r)] = (names[homeName(r)] || 0) + 1; });
+  left = homePatchList(el("home-running-list"), flights.slice(0, HOME_FLIGHTS).map(function (r) {
+    return homeFlight(r, names[homeName(r)] > 1);
+  }), busy, homeFlightGone) || left;
+  el("home-running").hidden = !el("home-running-list").children.length;
+  var hidden = phase === "ready" ? Math.max(0, o.running.total - o.running.items.length) + Math.max(0, flights.length - HOME_FLIGHTS) : 0;
+  homeSet(el("home-running-status"), hidden ? '<p class="home-note">And ' + hidden + ' more. <a href="#/activity">All activity</a></p>' : "");
+
+  // Finished. New rows go on top, so the list waits while the user is in it.
+  var recent = el("home-recent-list"), done = phase === "ready" ? (o.finished || o.recent) : [];
+  if (busy && homeBusy(recent)) left = true;
+  else homePatchList(recent, done.slice(0, HOME_FINISHED).map(homeFinishedItem), false);
+  el("home-recent").hidden = !recent.children.length;
+
+  homeDrawStrips(state);
+  state.deferred = left || homeSettling(state);
+  if (!state.deferred) state.settled = {};
+  homeTick(state);
+}
+
+/* --- clicks ---------------------------------------------------------------------------------------- */
+
+function homeClicked(state, event) {
+  var chat = event.target.closest("[data-open-chat]");
+  if (chat) { event.preventDefault(); goToChat(chat.getAttribute("data-open-chat")); return; }
+  var act = event.target.closest(".home-approval button[data-act]");
+  if (act) { homeAnswer(state, act); return; }
+  var login = event.target.closest("#home-attention-list button[data-home-login]");
+  if (login) { openLogin(login.getAttribute("data-home-login"), { onDone: homeLoginFinished }); return; }
+  var retry = event.target.closest("button[data-home-retry]");
+  if (!retry) return;
+  // The message is drawn again even if the next try fails the same way.
+  ["home-attention-status", "home-sub", "home-facts"].forEach(function (id) { el(id).homeHtml = null; });
+  retry.disabled = true;
+  homeRetry(state);
+}
+
+/* The login window's command ended (login_dialog.js): read the harness state again; the row goes if it worked. */
+function homeLoginFinished() { if (HOME) homeLoadSlow(HOME); }
+
+/* A resume was admitted (views_flows.js): the flow moves to Working now on the next read. */
+function homeResumed() { if (HOME) homeLoad(HOME, "/api/overview", "overview"); }

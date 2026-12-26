@@ -304,6 +304,20 @@ def test_a_parallel_members_time_is_its_own_and_never_the_groups(seeded):
     assert done["look:designer"]["finished_at"] is None and done["look:designer"]["sec"] is None
 
 
+@pytest.mark.parametrize("model, shown", [("sonnet", "sonnet"), ("acp:claude", None)])
+def test_a_step_session_without_a_role_is_named_from_its_runtime_segment(model, shown):
+    """Home reads the segment (``session_row``); the picture used to say "unknown"."""
+    from garuda.interfaces.web.flow_picture import _Sessions
+
+    class Store:
+        def load_meta(self, _sid):
+            return {"session_id": SID, "model": model, "state": {"work": "running"},
+                    "runtime_segments": [{"runtime_id": "codex"}, {"runtime_id": "claude"}]}
+
+    found = _Sessions(Store())(SID)
+    assert (found["role"], found["runtime"], found["model"]) == (None, "claude", shown)
+
+
 def test_only_a_flow_has_a_picture():
     SessionStore().begin("plain", task="t", model="m", agent="a", workspace="/tmp/project")
     assert _get("plain").status == 404 and _get("no-such-session").status == 404

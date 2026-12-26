@@ -166,8 +166,8 @@ def reattached(root):
 def _add_every_snapshot(mp):
     real = reported_cost.readings
 
-    def summed(records):
-        return [{**p, "added_usd": p["cost_usd"]} for p in real(records)]
+    def summed(records, *lost):
+        return [{**p, "added_usd": p["cost_usd"]} for p in real(records, *lost)]
 
     mp.setattr(reported_cost, "readings", summed)
 
@@ -312,3 +312,105 @@ def test_cache_reads_nobody_reported_are_unknown():
     assert (mixed["cache_read_tokens"], mixed["cache_read_unknown"], mixed["cache_hit_rate"]) == (40, 1, 0.2)
     # Read more than was sent: this provider counts its cache apart from the input.
     assert measured(call("a", cache_tokens=500))["cache_hit_rate"] is None
+
+
+# --- cost from long before the range --------------------------------------------------------
+
+
+def _recent(*ages_and_costs, session="s1", native="n1", **extra):
+    """Snapshots of one harness session, each ``age`` days before the real now."""
+    import time
+
+    now = time.time()
+    return [snap(session, native, now - age * DAY, cost, **extra) for age, cost in ages_and_costs]
+
+
+def test_a_range_counts_only_what_a_session_added_in_it(store):
+    Ledger().append_many(_recent((40, 5.00), (20, 5.70)))
+    stats = api(store, "range=30d")
+    assert stats["reported_cost"]["known_usd"] == 0.70
+    assert stats["reported_cost"]["state"] == "known"
+    assert stats["overview"]["reported"]["known_usd"] == 0.70
+
+
+def an_old_baseline(root):
+    """A session's earlier figure is found in any month the ledger keeps, and again after the
+    month's file changed; other sessions of that month do not matter."""
+    from garuda.observability import reported_baseline
+
+    ledger, since = Ledger(root / "usage"), NOW - 31 * DAY
+    ledger.append_many([snap("a", "n1", NOW - 390 * DAY, 4.0), snap("b", "n1", NOW - 389 * DAY, 5.0),
+                        snap("x", "other", NOW - 389 * DAY, 90.0), snap("c", "n1", NOW - DAY, 5.7)])
+
+    def known():
+        records, earlier = reported_baseline.read(ledger, since)
+        assert [r["session_id"] for r in records] == ["c"]
+        return report(earlier + records, since, NOW)["known_usd"]
+
+    assert known() == 0.7, "old cost counted again"
+    ledger.append(snap("b", "n1", NOW - 388 * DAY, 5.2))
+    assert known() == 0.5, "stale month"
+
+
+def _no_baseline(mp):
+    from garuda.observability import reported_baseline
+
+    real = reported_baseline.read
+    mp.setattr(reported_baseline, "read", lambda ledger, since: (real(ledger, since)[0], []))
+
+
+def _month_read_once(mp):
+    from garuda.observability import reported_baseline
+
+    real, seen = reported_baseline._month, {}
+    mp.setattr(reported_baseline, "_month", lambda path: seen.setdefault(path, real(path)))
+
+
+@pytest.mark.parametrize("fault", [Fault("no-baseline", _no_baseline, "old cost counted again"),
+                                   Fault("stale-month", _month_read_once, "stale month")],
+                         ids=lambda fault: fault.name)
+def test_an_earlier_figure_is_found_however_old(fault, tmp_path):
+    assert_catches(an_old_baseline, fault, tmp_path)
+
+
+def test_an_older_month_is_parsed_once_and_only_when_it_can_matter(tmp_path, monkeypatch):
+    from garuda.observability import reported_baseline
+
+    ledger, parsed, real = Ledger(tmp_path / "usage"), [], json.loads
+    ledger.append_many([snap("a", "n1", NOW - 90 * DAY, 4.0), snap("a", "n1", NOW - DAY)])
+    monkeypatch.setattr(reported_baseline.json, "loads",
+                        lambda text: parsed.append(text) or real(text))
+    old = lambda: sum(b"4.0" in text for text in parsed if isinstance(text, bytes))  # noqa: E731
+    reported_baseline.read(ledger, NOW - 31 * DAY)
+    assert old() == 0  # nothing in the range reported a cost
+    ledger.append(snap("a", "n1", NOW - 2 * DAY, 4.5))
+    parsed.clear()
+    for _ in range(3):
+        records, earlier = reported_baseline.read(ledger, NOW - 31 * DAY)
+        assert (len(records), [r["cost_usd"] for r in earlier]) == (2, [4.0])
+    assert old() == 1
+
+
+@pytest.mark.parametrize("resumed_in", ["s1", "s2"])
+def test_a_session_whose_start_was_pruned_is_partial_not_counted_in_full(store, resumed_in):
+    """Its first figure left cannot be split into old and new; what it adds later can."""
+    from datetime import datetime, timedelta, timezone
+
+    from garuda.runtime.session import RuntimeSegment
+
+    segment = RuntimeSegment(runtime_id="claude", kind="acp", native_session_id="n1")
+    store.begin("s1", task="t", model="acp:claude", agent="claude", workspace="/tmp",
+                runtime_segment=segment)
+    begun = datetime.now(timezone.utc) - timedelta(days=430)
+    store.update_meta("s1", {"created_at": begun.isoformat()})
+    ledger = Ledger()
+    ledger.append_many(_recent((430, 5.00)))
+    assert len(ledger.prune()) == 1
+    ledger.append_many(_recent((3, 5.70), session=resumed_in))
+    reported = api(store)["reported_cost"]
+    assert (reported["state"], reported["known_usd"]) == ("unknown", None)
+    assert reported["by_session"][0]["running_total_usd"] == 5.70
+    ledger.append_many(_recent((2, 5.90), session=resumed_in) + _recent((1, 1.0), session="new", native="n9"))
+    stats = api(store)
+    for figure in (stats["reported_cost"], stats["overview"]["reported"]):
+        assert (figure["state"], figure["known_usd"]) == ("partial", 1.2)

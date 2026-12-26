@@ -23,6 +23,29 @@ existing routes only (`/api/flows`, `/api/sessions?q=`) and builds rows with
 `textContent`. The approvals sheet answers through the same code as the Approvals
 page, and the button shows no number when it could not check.
 
+## 2026-12-26 — Usage page: the lead figure is one that most sessions reported (#1272)
+
+A token total is misleading when most sessions reported no tokens, so
+`observability/usage_overview.py` scores tokens, metered cost and reported cost
+by the share of sessions each is known for (partly known counts half). Tokens
+lead from one half; below that, the cost that covers more sessions; with neither,
+the number of sessions. Metered and reported cost stay two figures and are never
+summed, although the mockup showed one sum. **Limits** on this page come only from recorded readings
+(`interfaces/web/usage_limits.py`): the limit store, the status Claude Code sends
+with its usage reports, limit stops and the last login check. Opening the page
+runs no process, not even a version check; Refresh stays on Providers. A window
+past its reset time loses its old percentage. **All-time figures** have their own
+route, name the ledger's first date, and are summed once per process and
+append-only file, then only from what was added. `Ledger.records` skips month
+files outside the asked range. The API only gained fields.
+**Cost before the range**: a harness cost is a running total, so a session resumed
+after more than 31 days was counted in full. `observability/reported_baseline.py`
+now finds each session's highest earlier figure in every month kept, parsing only
+the costed snapshot lines and keeping each month's result in memory. If the month
+a session began in has no ledger file, its first figure left adds nothing and the
+sum is marked incomplete. This errs low on purpose: a session begun in a month
+without any usage record, and first used in the next, reads the same way.
+
 ## 2026-12-26 — Dashboard redesign: the flow drawn as a wing (#1267, proposed)
 
 The redesign (epic #1266) uses one drawing, a line that fans out into agents and
@@ -34,6 +57,19 @@ rules and tokens are in `app.css`, the page blocks are divided by issue
 (`docs/development/dashboard-design.md`, "Who owns what"), and existing pages
 keep their components on the new tokens. The maintainer's approval of the mockup
 is still open.
+
+## 2026-12-26 — Home: actions in place, today in the reader's time zone, nothing moves under the hand (#1269)
+
+Home answers approvals, resumes flows and starts logins with the functions of the
+pages they come from; it sends no request of its own. Resume shows only when the
+engine's `resume_check` says yes and this dashboard can start flows. A usage limit
+that ends by itself is under Working now, since the user has nothing to do. Items
+older than a day fold and are not counted, or the sentence would never be calm.
+**Today** begins at the browser's midnight, sent as `since` to `GET /api/today`,
+because the server may be in another time zone. A partial figure names what it
+lacks; a harness's own cost estimate is never added to the metered cost. While
+something is hovered or focused no item changes place. Harness health left Home:
+problems are items there, the rest is on Providers.
 
 ## 2026-12-26 — The flow picture draws only what a flow recorded (#1270)
 
@@ -52,6 +88,36 @@ headline figures, two figures in a harness node, each with its own "at least". A
 session with no cost makes the figure of its kind short; when its runtime is not
 known, both. Earlier tries count for the role and
 harness that ran them. A quota stop is drawn as paused, not failed.
+
+## 2026-12-26 — Start page writes no settings (#1274)
+
+Start adds no server route: it reads `/api/flows` and `/api/connections` and
+starts through the existing preview and start requests, one click for both, with
+one operation id per preview so a retry cannot start twice. Choosing a model per
+role in the browser was left out. The user's `garuda.yaml` has comments and an
+order the user cares about, PyYAML loses both, and Garuda has no editor that
+changes one value in place; a rewrite of the whole file from a web page is not a
+small, safe change. The page never offers `garuda init` over a file that only
+fails to parse, because that command replaces the file.
+
+## 2026-12-26 — Log in and log out of every harness from the dashboard (#1274)
+
+The dashboard runs only commands a vendor documents and only from the manifest.
+New: `codex login --device-auth` (Codex 0.171.0 `--help`), `opencode auth
+login|logout` (OpenCode 2.3.2 `--help`), `omp auth-broker logout` (omp 19.8.14).
+Goose (`goose configure`) and Pi (`/login`, `/logout` inside its app) document no
+command a page can run, so their cards show the vendor's steps; Garuda never
+deletes a credential file to sign someone out. A menu is answered by the name of
+an option, checked on the screen before Enter; the browser never sends keys. A
+question for an API key or a password is refused, whatever the page sends.
+`login.status` is a second kind of login check, for OpenCode and Cursor: it runs
+only on **Check now** and after a login or logout, and never stops a run, because
+OpenCode works without an account and Cursor's check has not been tried on every
+launch path. The check decides what an action did: a logout that exits 0 while
+the check still says logged in is a failure. A logout while unfinished work uses
+the harness is refused by the server until the request says `while_running`.
+A vendor's search field in a menu can only be typed into, not erased: under
+`TERM=dumb` Node ignores backspace.
 
 ## 2026-12-26 — Harness-reported cost is counted by what each report adds; Claude 0.110.1 turns are metered (#1271)
 
@@ -2715,6 +2781,7 @@ Architecture, decisions, discoveries, and conventions are committed. Current tas
   audited, TTY prompt) plus a persisted session with the ACP segment, child
   record, and baseline/delta. An ACP run is recorded `completed`, not
   `success`: Garuda does not verify its result.
+
 ## 2026-09-28 — Handoff targets are recorded from launch
 
 - A handoff target's child is recorded `prepared` right after its process is launched, bound to the handoff attempt because its segment exists only after the acknowledgement: it is written only while the handoff is `prepared` for that `target_runtime` (checked inside the locked write), and the runtime is appended to an append-only `prepared_targets` list so a later attempt naming another target cannot unbind it. `bind_session` promotes that record in place to `live`; a changed identity refuses the bind, which returns ownership to the source.
@@ -2833,6 +2900,7 @@ Architecture, decisions, discoveries, and conventions are committed. Current tas
 - EOF cleanup cancels pending turns and closes sessions/writers under a bound.
   Native server sessions retain and close the MCP manager returned by setup so
   editor disconnects do not leak subprocess resources.
+
 ## 2026-09-26 — P1 model role bindings (issue #79, part of #74)
 
 - `prepare_agent_run` is the single binding-resolution point returning `PreparedNativeRun`; `--model` is the explicit reasoning alias and parser defaults are `None` so omission never masks profile/project/global bindings.
@@ -3755,7 +3823,6 @@ Actual CLI cases and observed model factory requests own the regression proof.
 - Existing model/effort, lease, readonly/no-edits, tool and completion owners
   remain unchanged. Source bodies stay out of role/execution identity records.
 
-
 ## 2026-10-05 — Configurable agent definitions acceptance is complete (#141)
 
 - All Set H children are closed, including the teams bridge (#172) and
@@ -3769,7 +3836,6 @@ Actual CLI cases and observed model factory requests own the regression proof.
   permission guardrails are not physical confinement. No new authority or
   runtime capability is introduced by this completion record.
 
-
 ## 2026-10-06 — Consult quiescence shares deadline supervision (#291)
 
 Async quiescence and child futures use the same deadline, cancellation and
@@ -3780,7 +3846,6 @@ before capture and dispatch refuse further work after synchronous preparation
 consumes the budget. These checks do not physically interrupt synchronous
 Python/preflight, and reap grace is additional bounded cleanup time. Existing
 typed quiescence errors and child crash/publication owners stay unchanged.
-
 
 ## 2026-10-06 — Verified recovery aliases group project usage (#293)
 
@@ -3817,7 +3882,6 @@ a completed borrow after receipt publication. Unknown cleanup quarantines the
 root and retains ownership; abandoned loans require operator cleanup, with no
 automatic reclaim or hostile same-process Python protection claim.
 
-
 ## 2026-10-07 — Starter examples and first-run authority prerequisites (#309)
 
 The reconnect project has one canonical ordinary-code source under
@@ -3837,7 +3901,6 @@ proves confinement. Host no-edits detection never silently replaces a read-only
 ACP boundary. Starter naming and the five journeys reuse role/flow owners;
 recipes remain custom prompt sequences with their existing whole-recipe lease.
 
-
 ## 2026-10-08 — Review aliases use the admitted trusted registry (#310)
 
 Role resolution retains its non-executing trusted runtime registry as transient
@@ -3854,7 +3917,6 @@ Explicit waivers stay `policy: waived`; an unresolved configured set is null
 with decision unknown and a diagnostic, while actual identity evidence remains
 visible. Readiness consumes this same owner through its resolved role plans;
 no second starter algorithm, discovery, login or model call is introduced.
-
 
 ## 2026-10-08 — Read-only Starters dashboard boundary (#314)
 
@@ -3928,7 +3990,6 @@ Persistent-shell cancellation closes the owned process group before releasing it
 command lock; the next command gets a fresh shell, and unconfirmed cleanup refuses
 reuse. No permission check is described as a confinement boundary.
 
-
 ## 2026-10-22 — Path policy scope and explicit access refusals
 
 Relative path patterns apply to workspace-relative lexical and physical paths,
@@ -3942,7 +4003,6 @@ Lazy dispatch binds the selected tool to one screened call without changing the
 run's direct tool inventory. Persistent shell cleanup retries unproved exit,
 closes retained pipes after confirmed exit, and signals process groups only while
 the shell has no recorded exit status. These remain runtime guardrails, not confinement.
-
 
 ## 2026-10-22 — Raw shell refusals survive lexical uncertainty
 
@@ -3962,7 +4022,6 @@ whatever is running in the pane, so their history references require approval
 even behind allow prefixes. Panes require tmux 3.2 or newer (`new-session -e`);
 start refuses an older reported version instead of failing on an option error.
 
-
 ## 2026-10-22 — Adapter identity for proven role options
 
 Built-in Claude Code and Codex manifests parse the adapter's own `--version`
@@ -3978,7 +4037,6 @@ the account and carries no credential; Claude Code on macOS needs it to find
 its own Keychain login. Garuda still never reads, copies or forwards vendor
 tokens or provider API keys.
 
-
 ## 2026-10-22 — A resume never completes an unapproved review
 
 Flow resume skips steps with receipts, but a reviewed step counts as finished
@@ -3987,7 +4045,6 @@ requested after the last round, or a reviewer that never ran stops the resume
 with `flow.review_unresolved`; it is never replayed or treated as reviewed.
 Reviewer prompts state the exact block format the parser accepts, and the parser
 stays strict instead of guessing at Markdown or prose.
-
 
 ## 2026-10-23 — External roles run in an authorized harness mode
 
@@ -4014,7 +4071,6 @@ occupancy, a harness-estimated cost, a reported model); it is never summed or
 counted as a turn. Claude Code and Codex login is read from each CLI's own
 status command, and only the conclusion is kept.
 
-
 ## 2026-10-24 — Inference transports leave MCP execution to Garuda
 
 The LiteLLM adapter passes ordinary function schemas and returns model tool
@@ -4029,7 +4085,6 @@ tests cover schema forwarding, returned tool calls and absence of the flag on
 the provider wire. Pinned and newest dependency jobs must retain this proof
 because the flag is an upstream integration detail.
 
-
 ## 2026-10-24 — Foreground completion waits for operation publication
 
 A foreground starter projects terminal completion only when its bound launch
@@ -4037,7 +4092,6 @@ intent has published the terminal phase. Parent completion metadata can precede
 that publication and does not alone finish the operation. Stale admitted reads
 remain nonterminal; a missing or unproved owner retains uncertainty. Status
 reads project existing evidence without advancing intents or replaying work.
-
 
 ## 2026-10-24 — Quota continuation is an opt-in, evidence-gated flow owner
 
@@ -4229,7 +4283,6 @@ keeps its `(error, bare_text)` contract. A committed four-page HTML corpus with
 independent expected text/section ranges measures extraction fidelity offline;
 the HTTP transport tests exercise urllib validation with in-memory sockets.
 
-
 ## 2026-11-06 — Reviewed notes retain provenance and retrieve on demand (#371)
 
 - Ledger v2 adds optional evidence references, workspace-relative source SHA-256
@@ -4344,7 +4397,6 @@ refuse, and newly listed tools wait for a new run. A server the startup barrier
 stops is stopped before its verdict is published, so a handshake that finishes
 in the same instant can never mark it ready.
 
-
 ## 2026-11-18 — Model cancellation retains earlier billed attempts (#503)
 
 The native transport carries earlier attempts through cancellation. Only a
@@ -4402,7 +4454,6 @@ queued between turns as labelled advice that cannot grant permissions,
 verify work or replace review. Notes are capped per run and deduplicated, and
 a failed or busy advisor changes nothing. Plan-ready and candidate-ready
 checkpoints, and spend shared with the run-tree gate, are follow-ups.
-
 
 ## 2026-11-10 — Advisor checkpoints preserve completion and lifecycle ownership (#385)
 
@@ -5168,7 +5219,6 @@ Consult children remain excluded: live text would bypass their post-run
 workspace guard's withholding/quarantine decision. Collection children are
 auxiliary maintenance and retain their separate accounting without forwarding.
 No changes to child semantics, SDK defaults, editing-worker activation or SSE.
-
 
 ## 2026-11-18 — Stability checks require a permitted, completed repeat (#501)
 
@@ -6691,7 +6741,6 @@ inheritance, provenance, `garuda agent show` and digests rely on it.
 
 close records no evidence and claims nothing. An evidence failure is reported,
 never raised; since #928 it settles the session `failed` (see that entry).
-
 
 ## 2026-12-05: A handoff whose workspace evidence fails settles `failed` (#928)
 

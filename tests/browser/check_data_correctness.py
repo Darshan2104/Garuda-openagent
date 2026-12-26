@@ -18,7 +18,7 @@ import os
 import tempfile
 from pathlib import Path
 
-from browser_support import launch
+from browser_support import launch, open_usage_details
 from playwright.sync_api import expect, sync_playwright
 
 BASE = os.environ.get("GARUDA_CHECK_BASE", "http://127.0.0.1:8897/")
@@ -139,6 +139,7 @@ with sync_playwright() as p:
 
     # --- usage ---------------------------------------------------------------------------------
     page.goto(f"{BASE}#/usage?range=30d", wait_until="load")
+    open_usage_details(page)
     page.wait_for_selector("#usage-tiles")
     check("ACP turns read not metered", text(page, "#tile-acp") == "not metered",
           text(page, "#tile-acp"))

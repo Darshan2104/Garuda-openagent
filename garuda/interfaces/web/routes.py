@@ -1291,7 +1291,9 @@ def _usage(request: Request, ctx: DashboardContext, _match) -> Response:
     import time as _time
 
     from garuda.core import usage_stats
-    from garuda.observability import reported_cost
+    from garuda.interfaces.web import usage_limits
+    from garuda.interfaces.web.overview import active_sessions
+    from garuda.observability import reported_baseline, reported_cost, usage_overview
     from garuda.observability.ledger import Ledger
 
     name = _usage_range(request)
@@ -1305,16 +1307,68 @@ def _usage(request: Request, ctx: DashboardContext, _match) -> Response:
         aliases = verified_aliases(ctx.store.root)
     except ProjectIdentityError:
         return invalid("Project identity recovery cannot be verified; usage grouping is unavailable.")
-    records = list(Ledger().records(since=now - 31 * 86400))
+    ledger = Ledger()
+    records, earlier = reported_baseline.read(ledger, now - 31 * 86400)
+    metas = ctx.store.list_sessions(limit=None, unreadable=[])
+    lost = reported_baseline.lost_starts(metas, ledger)
     payload = usage_stats.stats(records, name, now, project_aliases=aliases)
     # The harnesses' own cost figures, beside the metered cost and never in it (#1271).
     reported = payload["reported_cost"] = reported_cost.report(
-        records, *usage_stats.window(name, now), project_aliases=aliases)
-    _name_projects(payload["by_project"] + reported["by_project"], ctx.store, aliases)
+        earlier + records, *usage_stats.window(name, now), project_aliases=aliases, lost=lost)
+    _name_projects(payload["by_project"] + reported["by_project"], metas, aliases)
+    # What the page shows at a glance (#1272).
+    payload["overview"] = usage_overview.overview(
+        earlier + records, *usage_stats.window(name, now), lost=lost)
+    payload["active_sessions"] = active_sessions(metas)
+    payload["limits"] = usage_limits.limits(records, _recorded_logins(ctx), now=now)
+    payload["ledger_empty"] = not ledger.has_records()
     return ok(annotate_usage_unknowns(payload, records, name, now, project_aliases=aliases))
 
 
-def _name_projects(rows: list[dict], store, aliases: dict[str, str]) -> None:
+def _recorded_logins(ctx: DashboardContext) -> dict[str, dict]:
+    """The recorded login checks; none when the runtime settings cannot be read, which the
+    Setup page reports and which must not hide the ledger."""
+    from garuda.interfaces.web.runtimes import login_checks
+
+    try:
+        return login_checks(ctx.extra, str(ctx.workspace))
+    except Exception:
+        logger.warning("login checks unavailable for the usage page", exc_info=True)
+        return {}
+
+
+@route("GET", r"/api/usage/history")
+def _usage_history(request: Request, ctx: DashboardContext, _match) -> Response:
+    """All-time figures over what the ledger keeps, with the date it begins (#1272)."""
+    from garuda.observability.usage_history import history
+
+    return ok(history().figures())
+
+
+@route("GET", r"/api/today")
+def _today(request: Request, ctx: DashboardContext, _match) -> Response:
+    """What finished, and the tokens and cost recorded, since the reader's day began (#1269)."""
+    import time as _time
+
+    from garuda.interfaces.web.today import today, valid_since
+    from garuda.observability import reported_baseline
+    from garuda.observability.ledger import Ledger
+
+    now = _time.time()
+    since = valid_since(request.first("since"), now)
+    if since is None:
+        return invalid("`since` must be when your day began, in epoch seconds, at most 27 hours ago.")
+    unreadable: list[str] = []
+    metas = ctx.store.list_sessions(limit=None, unreadable=unreadable)
+    ledger = Ledger()
+    records, earlier = reported_baseline.read(ledger, now - 31 * 86400)
+    lost = reported_baseline.lost_starts(metas, ledger)
+    payload = projecting_all(
+        lambda chunk: today(chunk, records, since, now, earlier=earlier, lost=lost), metas, unreadable)
+    return ok({**payload, "unreadable_sessions": unreadable_report(unreadable)})
+
+
+def _name_projects(rows: list[dict], metas: list[dict], aliases: dict[str, str]) -> None:
     """Add each project's folder name (``project``), from the sessions recorded in it.
 
     The name only, never the path; two projects of one name keep a piece of their id, and a
@@ -1323,7 +1377,7 @@ def _name_projects(rows: list[dict], store, aliases: dict[str, str]) -> None:
 
     wanted = {row["project_id"] for row in rows}
     names: dict[str, str] = {}
-    for meta in store.list_sessions(limit=None, unreadable=[]) if wanted - {"unknown"} else []:
+    for meta in metas if wanted - {"unknown"} else []:
         project, path = meta.get("project_id"), meta.get("project_path")
         if isinstance(project, str) and isinstance(path, str) and Path(path).name:
             names.setdefault(aliases.get(project, project), Path(path).name)
@@ -1426,14 +1480,25 @@ def _providers(request: Request, ctx: DashboardContext, _match) -> Response:
     """One card per harness and per API provider: limits with their source and time,
     observed use "through Garuda only". Reads records; starts nothing."""
     from garuda.interfaces.web import providers
-    from garuda.interfaces.web.runtimes import list_runtimes, registry_from_context
+    from garuda.interfaces.web.runtimes import list_runtimes, registry_from_context, with_login_actions
 
     registry = registry_from_context(ctx.extra, str(ctx.workspace))
-    entries = list_runtimes(registry=registry, memo=ctx.discovery)
+    # Copies: the login commands (Home's Log in button) must not reach the memoized records.
+    entries = with_login_actions(
+        [dict(e) for e in list_runtimes(registry=registry, memo=ctx.discovery)], registry)
     payload = providers.cards(entries, {m.runtime_id: m for m in registry.manifests})
     payload["native_models"] = providers.native_models(
         default_model=ctx.live.default_model if ctx.live else None)
     return ok(payload)
+
+
+@route("GET", r"/api/connections")
+def _connections(request: Request, ctx: DashboardContext, _match) -> Response:
+    """One card per subscription or harness: signed in or not, limits, how to log in and out,
+    how to install it, who uses it. Reads records; runs no login check."""
+    from garuda.interfaces.web.connections import connections
+
+    return ok(connections(ctx))
 
 
 @route("POST", r"/api/providers/refresh")
@@ -1471,7 +1536,7 @@ def _runtime_detail(request: Request, ctx: DashboardContext, match) -> Response:
 # Write mode plus the request gate every route already passed (loopback Host, same-origin
 # Origin, the capability token): the same authority as every other mutating dashboard
 # action. The browser names a runtime id and nothing else; the command is the trusted
-# manifest's `login.argv` / `login.logout_argv` (runtime_login.py).
+# manifest's `login.argv` / `login.logout_argv` / `login.device_argv` (runtime_login.py).
 
 _LOGIN_ID = re.compile(r"[0-9a-f]{32}\Z")
 
@@ -1501,7 +1566,10 @@ def _login_body(request: Request) -> tuple[dict, Response | None]:
 
 @route("POST", r"/api/runtimes/(?P<rid>[A-Za-z0-9._-]+)/login")
 def _runtime_login_start(request: Request, ctx: DashboardContext, match) -> Response:
-    """Run the runtime's documented login (or logout) command under a dashboard terminal."""
+    """Run the runtime's documented login (or logout) command under a dashboard terminal.
+
+    A logout while unfinished work uses the harness is refused with that work named, until
+    the body says ``while_running: true``: the page asks again, with the names in the question."""
     from garuda.interfaces.web.runtime_login import LoginRefused
     from garuda.interfaces.web.runtimes import registry_from_context
 
@@ -1509,8 +1577,10 @@ def _runtime_login_start(request: Request, ctx: DashboardContext, match) -> Resp
     if refusal is not None:
         return refusal
     body = request.json_body()
-    if not isinstance(body, dict) or set(body) - {"action"}:
-        return invalid("The body may carry only `action` (login or logout).")
+    if not isinstance(body, dict) or set(body) - {"action", "while_running"} \
+            or not isinstance(body.get("while_running", False), bool):
+        return invalid("The body may carry only `action` (login, logout or device-login) and "
+                       "`while_running` (true or false).")
     action = body.get("action", "login")
     registry = registry_from_context(ctx.extra, str(ctx.workspace))
     manifest = next((m for m in registry.manifests if m.runtime_id == match["rid"]), None)
@@ -1520,6 +1590,15 @@ def _runtime_login_start(request: Request, ctx: DashboardContext, match) -> Resp
         return error("runtime_disabled",
                      f"{manifest.runtime_id} is disabled in your global settings "
                      "(disabled_runtimes); enable it there to log in or out from here.", status=409)
+    if action == "logout" and not body.get("while_running", False):
+        from garuda.interfaces.web.connections import in_use
+
+        busy = in_use(ctx, manifest.runtime_id)
+        if busy:
+            names = ", ".join(sorted({run["name"] for run in busy})[:5])
+            return error("runtime_in_use",
+                         f"{manifest.runtime_id} is in use by {names}. Logging out can make that "
+                         "work fail.", status=409)
     try:
         return ok(_logins(ctx).start(manifest, action), status=201)
     except LoginRefused as exc:
@@ -1545,7 +1624,8 @@ def _runtime_login_status(request: Request, ctx: DashboardContext, match) -> Res
 
 @route("POST", r"/api/runtimes/(?P<rid>[A-Za-z0-9._-]+)/login/input")
 def _runtime_login_input(request: Request, ctx: DashboardContext, match) -> Response:
-    """One line typed by the user, written to the login command's terminal as input."""
+    """The user's answer to the login command: exactly one of `text` (a typed line),
+    `choose` (an option of the menu on its screen) or `search` (that menu's filter)."""
     from garuda.interfaces.web.runtime_login import LoginRefused
 
     refusal = requires_write(ctx, "logging in to a runtime")
@@ -1555,7 +1635,13 @@ def _runtime_login_input(request: Request, ctx: DashboardContext, match) -> Resp
     if bad is not None:
         return bad
     try:
-        return ok(_logins(ctx).send_input(match["rid"], body["login_id"], body.get("text")))
+        logins = _logins(ctx)
+        send = {"text": logins.send_input, "choose": logins.choose, "search": logins.search}
+        given = set(body) - {"login_id"}
+        if len(given) != 1 or not given <= set(send):
+            return invalid("Send exactly one of `text`, `choose` or `search`.")
+        answer = given.pop()
+        return ok(send[answer](match["rid"], body["login_id"], body[answer]))
     except LoginRefused as exc:
         return _login_refusal(exc)
 

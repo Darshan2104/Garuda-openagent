@@ -480,11 +480,10 @@ with sync_playwright() as p:
         if not badge or not badge.is_visible() or badge.inner_text().strip() != "1":
             problems.append("the top bar did not show that the chat is waiting for an approval")
         page.click(".place[data-place='start']")
-        page.wait_for_selector("#nav-chat")
-        own = page.query_selector("#nav-chat-count")
-        if not own or not own.is_visible() or own.inner_text().strip() != "1":
+        page.wait_for_selector("#start-waiting:not([hidden]) a")
+        if "1 approval waits in Chat" not in page.inner_text("#start-waiting"):
             problems.append("Start did not show that the chat is waiting for an approval")
-        page.click("#nav-chat")
+        page.click("#start-waiting a")
         card = wait_for_card(page, 5000)
         if not card:
             problems.append("the pending approval was not shown on returning to Chat")

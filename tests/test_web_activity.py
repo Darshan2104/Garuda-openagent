@@ -110,6 +110,21 @@ def test_a_steps_session_is_listed_inside_its_flow_until_asked_for(tmp_path):
     assert page["flows"] == [{"name": "pair", "count": 1}]
 
 
+def test_a_flow_whose_step_asks_the_user_needs_the_user(tmp_path):
+    """The step is inside its flow, so only the flow's row can say that someone must answer."""
+    store = SessionStore(root=tmp_path / "sessions")
+    working = {**session_state.started(DEAD), "owner": None}
+    run(store, "flow", kind="flow", state=working)
+    run(store, "other", kind="flow", state=working)
+    run(store, "step", state={**working, "work": "waiting"},
+        flow_step={"flow_session": "flow", "step": "check", "attempt": 1})
+    page = get(store)
+    assert {r["session_id"]: r["activity"]["status"] for r in page["rows"]} == {
+        "flow": "waiting", "other": "working"}
+    assert page["counts"] == {"waiting": 1, "working": 1}
+    assert ids(get(store, "status=waiting")) == ["flow"]
+
+
 def test_the_status_filter_means_what_it_means_on_runs(tmp_path):
     store = SessionStore(root=tmp_path / "sessions")
     crash(store, "crashed")

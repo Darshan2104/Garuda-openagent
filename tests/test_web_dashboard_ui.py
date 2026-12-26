@@ -338,7 +338,7 @@ out.waiting = context.homeChildrenHtml([step]);
 out.working = context.homeChildrenHtml([Object.assign({}, step, {approvals_live: 0})]);
 """)
     assert 'data-state="waiting">waiting</span>' in out["waiting"]
-    assert 'data-state="working">working</span>' in out["working"]
+    assert 'data-session="c1"' in out["working"] and "waiting" not in out["working"]
 
 
 def test_usage_median_line_reads_as_a_sentence():

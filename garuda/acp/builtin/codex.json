@@ -14,6 +14,7 @@
     "flow": "user-cli",
     "instructions": "Run `codex login` with ChatGPT, then select this runtime.",
     "argv": ["codex", "login"],
-    "logout_argv": ["codex", "logout"]
+    "logout_argv": ["codex", "logout"],
+    "device_argv": ["codex", "login", "--device-auth"]
   }
 }

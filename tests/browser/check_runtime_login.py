@@ -1,13 +1,13 @@
-"""Drive the Runtimes page's Log in in Chrome: the row button, the streamed panel, cancel.
+"""Drive the Runtimes page's Log in in Chrome: the row button, the sign-in window, cancel.
 
 The dashboard under test runs with a PATH of only a stub vendor CLI and the base system
 (run_checks.py), so no real login command can be found, let alone run. Its ``stublogin``
 runtime's manifest names ``garuda-stub-login login``, which prints a sign-in URL and a
 device code, then asks for the code the browser would show.
 
-Asserts what only a browser can get wrong: the button is on the row, the panel streams
-the command's output with the URL as a link and the code with a Copy button, the input
-line is enabled only once the command asks, a correct answer turns the row's login pill
+Asserts what only a browser can get wrong: the button is on the row, the shared
+window (login_dialog.js) shows the code with a Copy button and the command's redacted output
+under Details, the field is there only once the command asks, a correct answer turns the row's login pill
 authenticated, Cancel (and leaving the page) stops a login, and a read-only dashboard
 disables the buttons. Fails on any console error or page error, like every other check.
 """
@@ -65,9 +65,9 @@ with sync_playwright() as p:
     check("logout offered where documented",
           row.locator('[data-rt-login="stublogin"][data-action="logout"]').count() == 1)
     # A harness with no documented login command shows its guidance, not a button.
-    opencode = page.locator("#rt-table tbody tr", has=page.locator('a[data-rt="opencode"]'))
-    check("no button without a documented command", opencode.locator("[data-rt-login]").count() == 0)
-    check("guidance instead", "OpenCode" in (opencode.locator(".rt-login-guidance").text_content() or ""))
+    goose = page.locator("#rt-table tbody tr", has=page.locator('a[data-rt="goose"]'))
+    check("no button without a documented command", goose.locator("[data-rt-login]").count() == 0)
+    check("guidance instead", "Goose" in (goose.locator(".rt-login-guidance").text_content() or ""))
     claude = page.locator("#rt-table tbody tr", has=page.locator('a[data-rt="claude"]'))
     reason = claude.locator(".rt-unavailable-reason").text_content() or ""
     check("unavailable row names the missing adapter", reason == "adapter not found: claude-agent-acp",
@@ -75,51 +75,46 @@ with sync_playwright() as p:
     row.scroll_into_view_if_needed()
     page.screenshot(path=str(SHOTS / "runtime-login-row.png"))
 
-    # --- log in: streamed panel, link, code, input on request ---------------------------
+    # --- log in: the shared window, its details, input on request ------------------------
     login_button.click()
-    card = page.locator("#rt-login-card")
-    expect(card).to_be_visible()
-    expect(card.locator("code").first).to_have_text("garuda-stub-login login")
-    link = page.locator("#rt-login-links a").first
-    expect(link).to_have_attribute("href", STUB_URL, timeout=15000)
-    check("link opens a new tab safely", link.get_attribute("rel") == "noopener noreferrer"
-          and link.get_attribute("target") == "_blank")
-    expect(page.locator("#rt-login-output a")).to_have_attribute("href", STUB_URL)
-    expect(page.locator("#rt-login-codes .rt-code-value")).to_have_text("GARU-DA42")
-    check("secret redacted in the stream",
-          "stub-secret-token" not in (page.text_content("#rt-login-output") or ""))
-    expect(page.locator("#rt-login-input")).to_be_enabled(timeout=15000)
-    check("other rows wait while a login runs",
-          page.locator('#rt-table [data-rt-login]:not([disabled])').count() == 0)
-    page.locator("#rt-login-codes [data-copy-code]").click()
-    expect(page.locator("#rt-login-codes [data-copy-code]")).to_have_text("Copied")
-    check("code copied", page.evaluate("navigator.clipboard.readText()") == "GARU-DA42")
+    dialog = page.locator("#login-dialog")
+    expect(dialog).to_be_visible()
+    link = page.locator("#login-open")
+    link_shown = page.locator('#login-steps a, #login-steps [data-copy-value]')
+    expect(page.locator("#login-code")).to_have_text("GARU-DA42", timeout=15000)
+    # The stub's page is on this computer (127.0.0.1): never offered as the page to open.
+    check("this computer's own address is no sign-in page", link.count() == 0 and link_shown.count() == 1)
+    expect(page.locator("#login-text")).to_be_enabled(timeout=15000)
+    page.locator("#login-details summary").click()
+    expect(page.locator("#login-command")).to_have_text("garuda-stub-login login")
+    check("the command's own words are under Details", STUB_URL in page.text_content("#login-output"))
+    check("secret redacted in the stream", "stub-secret-token" not in page.text_content("#login-output"))
     page.screenshot(path=str(SHOTS / "runtime-login-panel.png"))
 
-    page.fill("#rt-login-input", "stub-ok")
+    page.fill("#login-text", "stub-ok")
     page.keyboard.press("Enter")
-    expect(page.locator("#rt-login-state [data-login-state]")).to_have_attribute(
-        "data-login-state", "succeeded", timeout=20000)
+    expect(dialog).to_have_attribute("data-login-state", "succeeded", timeout=20000)
+    expect(dialog).to_have_attribute("data-phase", "done", timeout=20000)
     row = page.locator("#rt-table tbody tr", has=page.locator('a[data-rt="stublogin"]'))
     expect(row.locator("[data-login]")).to_have_attribute("data-login", "authenticated", timeout=15000)
-    check("echoed answer masked", "stub-ok" not in (page.text_content("#rt-login-output") or ""))
+    check("echoed answer masked", "stub-ok" not in page.text_content("#login-output"))
     page.screenshot(path=str(SHOTS / "runtime-login-success.png"))
-    page.click("#rt-login-dismiss")
-    expect(page.locator("#rt-login-card")).to_have_count(0)
+    page.click('[data-login-act="done"]')
+    expect(dialog).not_to_be_visible()
 
     # --- cancel ---------------------------------------------------------------------------
     page.locator('[data-rt-login="stublogin"][data-action="login"]').click()
-    expect(page.locator("#rt-login-input")).to_be_enabled(timeout=15000)
-    page.click("#rt-login-cancel")
-    expect(page.locator("#rt-login-state [data-login-state]")).to_have_attribute(
-        "data-login-state", "cancelled", timeout=20000)
-    check("cancel says so", "cancelled from the dashboard" in (page.text_content("#rt-login-result") or ""))
+    expect(page.locator("#login-text")).to_be_enabled(timeout=15000)
+    page.click("#login-cancel")
+    expect(dialog).to_have_attribute("data-login-state", "cancelled", timeout=20000)
+    expect(dialog).to_have_attribute("data-phase", "done", timeout=20000)
+    check("cancel says so", "Cancelled" in dialog.inner_text() and "still logged in" in dialog.inner_text())
     page.screenshot(path=str(SHOTS / "runtime-login-cancelled.png"))
-    page.click("#rt-login-dismiss")
+    page.click('[data-login-act="done"]')
 
     # --- leaving the page stops the login ----------------------------------------------------
     page.locator('[data-rt-login="stublogin"][data-action="login"]').click()
-    expect(page.locator("#rt-login-input")).to_be_enabled(timeout=15000)
+    expect(page.locator("#login-text")).to_be_enabled(timeout=15000)
     page.goto(f"{BASE}#/runs", wait_until="networkidle")
     state = {}
     for _ in range(50):

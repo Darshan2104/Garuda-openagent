@@ -11,7 +11,7 @@ import os
 import tempfile
 from pathlib import Path
 
-from browser_support import count_is, launch, text_contains
+from browser_support import count_is, launch, open_usage_details, text_contains
 from playwright.sync_api import sync_playwright
 
 BASE = os.environ.get("GARUDA_CHECK_BASE", "http://127.0.0.1:8897/")
@@ -207,6 +207,7 @@ with sync_playwright() as p:
 
     # --- usage statistics (F.3) ---------------------------------------------------------------
     page.goto(f"{BASE}#/usage?range=24h", wait_until="load")
+    open_usage_details(page)
     page.wait_for_selector("#share-table")
     page.wait_for_selector("#usage-spend")
     # Spend snapshots arrive on their own request after the card renders (5e5781b4), so wait
@@ -224,7 +225,7 @@ with sync_playwright() as p:
           and "$0" not in page.locator("#tile-cost").inner_text(), page.locator("#tile-cost").inner_text())
     check("the units are labelled apart", "ACP turn" in page.locator("#usage-note").evaluate("e => e.parentElement.innerText"))
     check("a statement that stats are never a routing input", "never used to choose" in page.locator("#usage-note").inner_text())
-    check("the active range is highlighted", page.locator('a[data-range="24h"].btn-primary').count() == 1)
+    check("the active range is highlighted", page.locator('a[data-range="24h"][aria-current]').count() == 1)
     with page.expect_download() as download:
         page.click("#export-csv")
     exported = Path(download.value.path()).read_text()
@@ -232,7 +233,7 @@ with sync_playwright() as p:
           exported[:60])
     check("the export holds the four calls", len(exported.strip().splitlines()) - 1 >= 4)
     page.click('a[data-range="30d"]')
-    page.wait_for_selector('a[data-range="30d"].btn-primary')
+    page.wait_for_selector('a[data-range="30d"][aria-current]')
     page.screenshot(path=str(SHOTS / "usage.png"))
 
     # --- setup (F.4) ---------------------------------------------------------------------------

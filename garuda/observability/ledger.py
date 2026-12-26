@@ -262,8 +262,15 @@ class Ledger:
 
     def records(self, *, since: float | None = None, until: float | None = None,
                 kind: str | None = None) -> Iterator[dict]:
-        """Every readable record in time order of files; torn or alien lines are skipped."""
+        """Every readable record in time order of files; torn or alien lines are skipped.
+
+        A record is always in the file of its own month (:meth:`append_many`), so a month
+        outside the range is not read at all."""
+        first = month_of(since) if since is not None else ""
+        last = month_of(until) if until is not None else "9999-99"
         for path in self.files():
+            if not first <= path.stem <= last:
+                continue
             try:
                 lines = path.read_text(encoding="utf-8").splitlines()
             except OSError:
@@ -283,6 +290,16 @@ class Ledger:
                 if kind is not None and record.get("kind") != kind:
                     continue
                 yield record
+
+    def has_records(self) -> bool:
+        """Whether any month file holds something, without reading one."""
+        for path in self.files():
+            try:
+                if path.stat().st_size:
+                    return True
+            except OSError:
+                continue
+        return False
 
     def malformed_lines(self) -> int:
         count = 0

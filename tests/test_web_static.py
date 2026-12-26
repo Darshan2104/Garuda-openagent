@@ -208,7 +208,10 @@ const ledger = {note: "ledger loaded", measures: {native_calls: 7, acp_turns: 0,
   excluded: {snapshots: 0, reason: "none"},
   median: {tokens_per_native_call: null, native_call_duration_ms: null},
   work_type_share: {unit: "native calls", denominator: 7, excluded_acp_turns: 0, rows: []},
-  harness_model: [], daily: [], by_role: [], by_origin: [], by_project: []};
+  harness_model: [], daily: [], by_role: [], by_origin: [], by_project: [],
+  limits: [], active_sessions: 0, overview: {lead: "none", native: false, harnesses: [], models: [],
+    buckets: [], bucket_seconds: 86400, tokens: {state: "none"}, metered: {state: "none"},
+    reported: {state: "none"}}};
 const hostile = '<img src=x onerror="window.__pwned=1">';
 let finishSessions;
 const sessions = new Promise(resolve => { finishSessions = resolve; });
@@ -217,6 +220,7 @@ const context = vm.createContext({sessionStorage: {getItem: () => ""}, location:
   document, fetch: path => {
     if (path === "/api/usage?range=7d") return Promise.resolve(response(true, 200, ledger));
     if (path === "/api/sessions?limit=200") return sessions;
+    if (path === "/api/usage/history") return Promise.resolve(response(false, 503, {error: {message: hostile}}));
     throw new Error("unexpected request " + path);
   }});
 for (const name of ["core.js", "charts.js", "views_sessions.js", "views_usage.js"]) {
@@ -239,6 +243,7 @@ for (const name of ["core.js", "charts.js", "views_sessions.js", "views_usage.js
     assert "Could not load usage" not in rendered["html"]
     snapshot_html = "".join(node["innerHTML"] for node in rendered["nodes"].values())
     assert "spend snapshots unavailable" in snapshot_html
+    assert "All-time figures could not be read" in rendered["nodes"]["usage-history"]["innerHTML"]
     assert "No recorded spend snapshots." not in snapshot_html
     assert "&lt;img" in snapshot_html
     assert "<img" not in snapshot_html

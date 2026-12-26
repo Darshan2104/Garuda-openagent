@@ -10,7 +10,9 @@ So each snapshot counts only for what it adds to the highest figure its harness 
 had reported before, whichever Garuda session or adapter version reported that. The parts
 of one harness session add up to its highest figure and never to more. A figure that goes
 down (the harness started counting again) adds nothing and marks the sum as incomplete:
-too low is possible then, too high is not.
+too low is possible then, too high is not. The same holds for the first figure left of a
+session whose earlier reports are gone from the ledger (``lost``): how much of it is old is
+unknown, so it counts for nothing and marks the sum as incomplete.
 
 These are the harness's own estimates. Garuda did not meter or price them; they are kept
 apart from the ledger's metered cost and are never added to it.
@@ -18,7 +20,7 @@ apart from the ledger's metered cost and are never added to it.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Collection, Iterable
 from datetime import datetime, timezone
 from typing import Any
 
@@ -39,7 +41,8 @@ def harness_session(row: dict) -> tuple[str, str]:
     return adapter, segment.removeprefix(f"{adapter}:{row.get('adapter_version')}:")
 
 
-def _cost(row: dict) -> float | None:
+def cost_of(row: dict) -> float | None:
+    """The running total a snapshot reports, or ``None`` when it says nothing usable."""
     cost = row.get("cost_usd")
     if not isinstance(cost, (int, float)) or isinstance(cost, bool) or cost < 0:
         return None
@@ -48,21 +51,26 @@ def _cost(row: dict) -> float | None:
     return float(cost)
 
 
-def readings(records: Iterable[dict]) -> list[dict]:
+def readings(records: Iterable[dict], lost: Collection[str] = ()) -> list[dict]:
     """Every snapshot in time order with ``added_usd``, the part of its cost no earlier one had
-    (``None`` when it reported no cost), and ``exact``, whether that part is the whole of it."""
+    (``None`` when it reported no cost), and ``exact``, whether that part is the whole of it.
+
+    ``lost`` names the Garuda or harness sessions whose earlier snapshots are gone
+    (:func:`~garuda.observability.reported_baseline.lost_starts`)."""
     rows = [r for r in records if r.get("kind") == SNAPSHOT
             and isinstance(r.get("time"), (int, float))]
     high: dict[tuple, float] = {}
     out = []
     for row in sorted(rows, key=lambda r: r["time"]):
-        unit, cost = harness_session(row), _cost(row)
+        unit, cost = harness_session(row), cost_of(row)
         before = high.get(unit, 0.0)
+        gap = (cost is not None and unit not in high
+               and (row.get("session_id") in lost or unit[1] in lost))
         if cost is not None:
             high[unit] = max(before, cost)
         out.append({"row": row, "unit": unit, "session": row.get("session_id") or ":".join(unit),
-                    "cost_usd": cost, "added_usd": None if cost is None else max(0.0, cost - before),
-                    "dropped": cost is not None and cost < before,
+                    "cost_usd": cost, "added_usd": None if cost is None or gap else max(0.0, cost - before),
+                    "dropped": gap or (cost is not None and cost < before),
                     "exact": cost is not None and not row.get("cost_partial")})
     return out
 
@@ -106,12 +114,14 @@ def _session_row(session: str, parts: list[dict]) -> dict[str, Any]:
 
 
 def report(records: Iterable[dict], start: float, end: float, *,
-           project_aliases: dict[str, str] | None = None) -> dict[str, Any]:
-    """The reported cost of ``[start, end)``. ``records`` should begin before ``start``: an
-    earlier snapshot of a session that goes on inside the range is what keeps the cost
-    from before the range out of it."""
+           project_aliases: dict[str, str] | None = None,
+           lost: Collection[str] = ()) -> dict[str, Any]:
+    """The reported cost of ``[start, end)``. ``records`` must hold the highest earlier
+    snapshot of a session that goes on inside the range
+    (:func:`~garuda.observability.reported_baseline.read`): it is what keeps the cost from
+    before the range out of it. ``lost`` is as for :func:`readings`."""
     aliases = project_aliases or {}
-    parts = [p for p in readings(records) if start <= p["row"]["time"] < end]
+    parts = [p for p in readings(records, lost) if start <= p["row"]["time"] < end]
     sessions: dict[str, list[dict]] = {}
     for part in parts:
         sessions.setdefault(part["session"], []).append(part)

@@ -156,6 +156,10 @@ supporting words, never for something that needs the user.
   <p class="lead-unit">tokens recorded in the last 7 days</p></header>
 ```
 
+The lead figure must be true of most of what it counts. When a measure is unknown for most
+sessions, another one leads (`observability/usage_overview.py`), and a figure that leaves
+something out says so in a `.lead-sub` under it.
+
 A page with a figure still has an `h1` with the page's name, at `--fs-section` size.
 
 **Facts.** Two to four figures in a row, without boxes; metered and reported cost take
@@ -306,23 +310,54 @@ and search all read it. A `.place` link names in `data-owns` the route sections 
 that belong to it, and in `data-words` other words search finds it by. A `.subnav` holds one
 `.nav-link` per page inside a place.
 
-#### Putting one page in for a place
+#### Rules for a place's page
 
-Until #1273 and #1274 land, Activity, Start and Connections lead to today's pages with a
-`.subnav` between them. To swap in the one page, for example Activity:
+Every place opens a page of its own (`views_start.js`, `views_activity.js`,
+`views_connections.js`, ...), and the pages inside a place link back to it (`#/activity`).
 
-1. In `router.js`, take `activity` out of the `openPlace()` route and add your own:
-   `[/^#\/activity(?:\?.*)?$/, function () { return activityView(); }]`.
-2. In `index.html`, set the place's `href` to `#/activity` and delete its `<nav class="subnav">`.
-   Leave `data-owns` as it is, so old links still mark the place.
-3. Keep the routes of the old pages. `#/sessions` and `#/runs` may call the new view;
-   `#/sessions/<id>` and `#/runs/<id>` must still open that run.
-4. Update `ROUTES` and `click_checks` in `tests/browser/check_navigation.py`.
+- Keep the routes of older pages: `#/sessions` and `#/runs` open Activity, and `#/sessions/<id>`
+  and `#/runs/<id>` still open that run. `check_navigation.py` lists them (`ROUTES`).
+- While a page loads, its skeleton holds an element with the class `loading` (it may be visually
+  hidden): the browser checks wait for it to go.
+- `#nav-chat` must exist for as long as `views_chat.js` marks waiting chats on it.
 
-Do 1 and 2 together: an `href` of `#/activity` while the route is still `openPlace()` leads
-nowhere. `#nav-chat` must exist for as long as `views_chat.js` marks waiting chats on it. A page
-opened from a place links to its list with the place's address (`#/activity`), which works before
-and after the swap.
+### Logging in and out from any page
+
+`openLogin(runtimeId, {action, onDone, name})` in `static/login_dialog.js` is the one way to
+offer a login. It opens a modal window over the current page, runs the harness's own documented
+command and ends in plain words. Any page that reports a logged-out harness calls it:
+
+```js
+openLogin("codex", { action: "login", onDone: function () { reloadMyRows(); } });
+```
+
+- `action`: `"login"` (default), `"logout"` (asks first) or `"switch"` (out, then in).
+- `onDone(session)` runs when a command ended and the login was checked again. Read your data
+  again there; do not infer the state from the session.
+- It needs no element on the page, and handles read-only mode, a missing program and a harness
+  without a command itself, so the caller shows one **Log in** button and nothing else.
+- `loginBusy()` says whether a command is running. Leaving the page stops it.
+- `commandLine(text)` and `copyButton(text, label)` in the same file draw a command with **Copy**;
+  one listener serves every `[data-copy-value]` button.
+
+A state on Connections is what the last check said. A harness without a check reads "Unknown",
+never logged in or out, and a logout counts only when the check agrees.
+
+### A page that updates under the user's hand
+
+Home (`views_home.js`) is the example; use the same rules on any page that polls.
+
+- Change nodes in place and keep the element for what is still the same thing (`homeMorph`).
+  Two controls that do different things are never turned into each other.
+- While a control is hovered or has the keyboard's focus, nothing changes place. New items go
+  last, and one that is over stays, with its buttons off and a sentence that says so.
+- When nothing is held but the page is scrolled, scroll by what was added above.
+- After an action, its card stays in its place for a few seconds and says how it ended; the
+  focus is on the card.
+- An action on Home runs the code of the page it comes from: `answerInboxApproval`,
+  `requestFlowResume`, `openLogin`. Do not add a second request for the same thing.
+- Buttons for an approval say **Allow** and **Deny** everywhere.
+- After a good read, a failed one keeps the page and says from when it is.
 
 ### Page layouts
 

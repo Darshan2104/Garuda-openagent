@@ -213,8 +213,11 @@ def _record(script, out: Path, adapter_side: Path) -> int:
 def test_recording_a_replay_gives_the_same_recording(source, tmp_path):
     assert _record(_script(), tmp_path / "out", source) == 0
     again = tmp_path / "out" / source.parent.name / source.name
-    assert replay_agent.read_recording(str(again))[1] == \
-        replay_agent.read_recording(str(source))[1]
+    now, then = (replay_agent.read_recording(str(path))[1] for path in (again, source))
+    # Each side's own order: Garuda's next request may cross an update nobody waits for.
+    for side in ("garuda", "agent"):
+        assert [f for f in now if f["from"] == side] == [f for f in then if f["from"] == side]
+    assert len(now) == len(then)
     assert session_replay.expected_path(again).read_text() == \
         session_replay.expected_path(source).read_text()
 

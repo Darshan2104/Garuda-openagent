@@ -98,7 +98,9 @@ def _default_model_credential(monkeypatch):
 _SHIPPED_PROBES = frozenset(
     argv[0]
     for path in (Path(__file__).resolve().parents[1] / "garuda" / "acp" / "builtin").glob("*.json")
-    for argv in [(json.loads(path.read_text()).get("auth_probe") or {}).get("argv") or []]
+    for manifest in [json.loads(path.read_text())]
+    for probe in (manifest.get("auth_probe"), (manifest.get("login") or {}).get("status"))
+    for argv in [(probe or {}).get("argv") or []]
     if argv)
 
 
