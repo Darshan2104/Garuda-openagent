@@ -69,7 +69,7 @@ def wider_than_page(page) -> list:
 def open_page(context, base, route):
     page = throttle(context.new_page())
     page.goto(base + "#t=" + TOKEN)
-    settle(page, "() => !document.getElementById('token-panel') && document.querySelector('.nav-link.active')")
+    settle(page, "() => !document.getElementById('token-panel') && document.querySelector('.place[aria-current]')")
     page.goto(base + route)
     return page
 
@@ -234,7 +234,8 @@ def main() -> None:
         names = page.eval_on_selector_all("#flow-cards .flow-card", "els => els.map(e => e.dataset.flow)")
         check("the library lists user, project and packaged flows",
               {"two-step", "review-loop", "fan-out", "team-flow", "plan-only", "pair"} <= set(names), str(names))
-        check("the Flows tab is active", page.locator('.nav-link.active[data-nav="flows"]').count() == 1)
+        check("Flows is marked, in Start", page.locator('.nav-link[aria-current][data-nav="flows"]').count() == 1
+              and page.locator('.place[aria-current][data-place="start"]').count() == 1)
         two = page.locator('[data-flow="two-step"]')
         check("a two-step flow shows each step with its role and harness",
               two.locator(".flow-compact li").count() == 2 and "scout → native/scout/model" in two.inner_text(),

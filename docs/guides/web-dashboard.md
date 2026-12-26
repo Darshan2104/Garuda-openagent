@@ -220,7 +220,7 @@ the page you were on.
 |---|---|---|
 | Start a configured flow | **Flows**, pick the flow, fill **Task**, **Preview**, then **Start flow** | Write mode on Linux; elsewhere **Copy** the `garuda flow run` command |
 | Run a task as a role, or ask a role a question | **Starters** → **Run a task as a chosen role** (**Start run**) or **Ask a configured role a question** (**Ask role**) | Write mode on Linux; elsewhere copy the command |
-| Answer an approval | **Approvals** (the tab's red count), or the operation panel on the session page | Write mode |
+| Answer an approval | **Approvals** (the count in the top bar), or the operation panel on the session page | Write mode |
 | Resume a stopped dashboard flow | The flow's session page → **Resume** | Write mode, the dashboard that started it ([Resume a dashboard flow](#resume-a-dashboard-flow)) |
 | Stop a background session | **Sessions** → the session → **Stop** | Write mode; a foreground flow or run started here has no Stop, only stopping the dashboard ends it |
 | Talk to an agent | **Chat** | Write mode, and a model key, a local model alias with `api_base`, or a logged-in external harness picked under **Runtimes** in the Model picker ([Chat on a runtime](#chat-on-a-runtime)) |
@@ -234,19 +234,25 @@ whether each is logged in.
 
 ## Pages
 
-| Page | Route | What it's for |
-|---|---|---|
-| Overview | `#/` (also `#/overview`) | The landing page: what needs you, what is running, what finished last, and the health of the harnesses your roles use |
-| Flows | `#/flows`, `#/flows/<name>?workspace=N` | Every flow you can run (yours, the project's, the packaged examples): its pipeline, readiness, a preview, and an owned Linux start in write mode |
-| Starters | `#/starters`, `#/starters/<id>` | Five packaged journeys, configured readiness, preview/copy, and owned Linux flow starts in write mode |
-| Runs | `#/runs` | Traces and metrics of what each agent did: turns, tool calls, diffs, tokens, cost, models used, consults |
-| Sessions | `#/sessions` | State, queue, approvals and control for each session (flow, Stop) |
-| Approvals | `#/inbox` | Every waiting approval; Allow or Deny |
-| Usage | `#/usage` | Totals and breakdowns from the usage ledger; CSV or JSON export |
-| Setup | `#/setup` | Roles, flows, agents, where each value came from, diagnostics |
-| Providers | `#/providers` | Each harness and API provider: install, login, limits |
-| Runtimes | `#/runtimes` | Runtime health, handoffs and recovery |
-| Chat | `#/chat` | A conversation with the native agent or a logged-in external harness (not in `--read-only`) |
+The top bar has five places. A place with more than one page shows them in a
+small switch at the top of the page. On a phone the places are a bar at the
+bottom of the screen.
+
+| Place | Page | Route | What it's for |
+|---|---|---|---|
+| Home | Overview | `#/` (also `#/overview`) | The landing page: what needs you, what is running, what finished last, and the health of the harnesses your roles use |
+| Start | Flows | `#/flows`, `#/flows/<name>?workspace=N` | Every flow you can run (yours, the project's, the packaged examples): its pipeline, readiness, a preview, and an owned Linux start in write mode |
+| Start | Starters | `#/starters`, `#/starters/<id>` | Five packaged journeys, configured readiness, preview/copy, and owned Linux flow starts in write mode |
+| Start | Chat | `#/chat` | A conversation with the native agent or a logged-in external harness (not in `--read-only`) |
+| Activity | Sessions | `#/sessions` | State, queue, approvals and control for each session (flow, Stop) |
+| Activity | Runs | `#/runs` | Traces and metrics of what each agent did: turns, tool calls, diffs, tokens, cost, models used, consults |
+| Usage | Usage | `#/usage` | Totals and breakdowns from the usage ledger; CSV or JSON export |
+| Connections | Setup | `#/setup` | Roles, flows, agents, where each value came from, diagnostics |
+| Connections | Providers | `#/providers` | Each harness and API provider: install, login, limits |
+| Connections | Runtimes | `#/runtimes` | Runtime health, handoffs and recovery |
+| (top bar) | Approvals | `#/inbox` | Every waiting approval; Allow or Deny |
+
+`#/start`, `#/activity` and `#/connections` open the first page of that place.
 
 ## Finding your way
 
@@ -255,11 +261,24 @@ under its title: Runs for what an agent did, Sessions for what state it is in
 and what you can do about it. Every run row links to its session and every
 session row to its trace.
 
-The **Approvals** tab shows a red count whenever a request is waiting, so a
-parked approval is visible from every page. The count is a read-only poll of
-`/api/inbox` every 20 seconds and pauses while the tab is hidden. On a window
-too narrow for every tab (a phone, a split screen), the tabs fold into one menu
-button that names the current page and carries the same count; `Esc` closes it.
+**Approvals** is a button in the top bar of every page. It shows how many
+requests wait for you, or **No approvals**; when the last check failed it says
+only **Approvals**, because the number is not known. Press it to read and answer
+the requests without leaving the page: **Allow** and **Deny** work as they do on
+the [Approvals](#approvals) page, which the panel links to. The count is a
+read-only poll of `/api/inbox` every 20 seconds and pauses while the browser tab
+is hidden.
+
+**Search** (`Cmd+K` on a Mac, `Ctrl+K` elsewhere, or the button) jumps to a
+page, a flow or a run. Type part of a name or a task, move with the arrow keys
+and press `Enter`; `Esc` closes it. It also knows pages by other words, such as
+"cost" for Usage and "login" for Providers. Runs are searched among all your
+sessions, not only recent ones; flows are those of the workspaces this dashboard
+may use (the first six). If flows or runs cannot be loaded, that part says so and
+offers **Try again**, and the rest keeps working.
+
+The **?** button lists the keyboard shortcuts and says whether this dashboard may
+change anything, its version and its port.
 
 If the dashboard stops answering, one banner says **Can't reach the
 dashboard — is `garuda web` still running? Retrying…** and retries with a
@@ -276,15 +295,17 @@ finishes; a refusal shows the dashboard's message and error code.
 
 | Key | Does |
 |---|---|
-| `1`–`9`, `0` | Switch to the nth tab (`0` is the tenth, Runtimes); `?` lists them |
+| `Cmd+K` or `Ctrl+K` | Search pages, flows and runs, also while typing in a field |
+| `1`–`5` | Home, Start, Activity, Usage, Connections |
 | `c` | Chat (write mode) |
-| `/` | Focus the page's search field |
+| `a` | Show approvals |
+| `/` | Go to the page's search field; on a page without one, open the search |
 | `r` | Reload the current view, except Chat or a view with unsubmitted edits |
 | `t` | Toggle light and dark |
 | `?` | Show or hide the shortcut list |
-| `Esc` | Close the list or leave a field |
+| `Esc` | Close what is open, or leave a field |
 
-Keys do nothing while you are typing in a field or holding Cmd, Ctrl or Alt.
+The other keys do nothing while you are typing in a field or holding Cmd, Ctrl or Alt.
 Reload stays disabled after an edited field loses focus, until its inputs are
 successfully submitted or you navigate away.
 
@@ -1597,8 +1618,8 @@ A tool call that needs approval shows a card just above the message box, on
 screen wherever you are in the thread, with **Allow** and
 **Deny**, the same words as everywhere else on the dashboard. The chat's poll is
 also its heartbeat: while a turn runs or an approval waits, it keeps going when
-the tab is in the background or you are on another dashboard page (the Chat
-tab then shows a count). The same holds for every chat the tab has open:
+the tab is in the background or you are on another dashboard page (the
+approvals button then shows a count, and so does Chat inside Start). The same holds for every chat the tab has open:
 **New chat** inside a chat starts another without dropping the first, and while
 you work in one, the others that wait for an answer are listed above it with a
 link back (and marked in the New chat page's list of open chats). An approval
@@ -1624,7 +1645,7 @@ means "answer recorded", not "the tool will run": the broker checks the
 session, request digest, nonce, expiry and permission ceiling, and records one
 decision.
 
-- The header counts what can still be answered, as the tab's red count does;
+- The header counts what can still be answered, as the count in the top bar does;
   expired requests are listed apart under **Expired** (the broker denies them).
   A request whose owner, the process that would act on the answer, is proved
   gone (a dashboard or step that was killed) is not listed or counted anywhere,

@@ -75,7 +75,7 @@ def main() -> None:
             page = throttle(context.new_page())
             page.on("request", lambda r: health.append(time.monotonic()) if r.url.endswith("/api/health") else None)
             page.goto(dashboard.base + "#t=" + TOKEN)
-            settle(page, "() => !document.getElementById('token-panel') && document.querySelector('.nav-link.active')")
+            settle(page, "() => !document.getElementById('token-panel') && document.querySelector('.place[aria-current]')")
             page.goto(dashboard.base + "#/sessions")
             settle(page, "() => !!document.querySelector('#view h1')")
 

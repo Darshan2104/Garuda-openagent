@@ -402,7 +402,8 @@ def suite(workdir: Path, shots: Path, *, owned_starts: bool) -> list[str]:
         port = dashboard(root / "sessions", "web-shell.log", read_only=False, extra_env=env)
         # The list check first: the shell check's sweep must not change what it counts.
         listed = run_check("check_runs_list.py", port, shots, env)
-        return run_check("check_shell.py", port, shots, env) and listed
+        moved = run_check("check_navigation.py", port, shots, env)
+        return run_check("check_shell.py", port, shots, env) and moved and listed
 
     # --- read-only starters, with real ACP/flow/acceptance history ------------
     def starters():
@@ -530,7 +531,7 @@ def suite(workdir: Path, shots: Path, *, owned_starts: bool) -> list[str]:
         ("check_consults.py", lambda: seeded("con", "check_consults.py", "--consults")),
         ("check_overview.py", overview),
         ("check_data_correctness.py", data_correctness),
-        ("check_runs_list.py + check_shell.py", shell),
+        ("check_runs_list.py + check_navigation.py + check_shell.py", shell),
         ("check_runs_charts.py", runs_charts),
         ("check_scenarios.py", starters),
         ("check_flows.py", flows),
