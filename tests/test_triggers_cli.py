@@ -180,7 +180,8 @@ def test_a_flow_that_is_refused_is_recorded_and_told(home, tmp_path):
     row = wait_for("start_failed")
     assert row["code"] == "triggers.flow_refused" and "no flow named 'nothere'" in row["reason"]
     deadline = time.monotonic() + 30
-    while not out.exists() and time.monotonic() < deadline:
+    # The shell makes the file before `cat` fills it; the last newline says it is whole.
+    while not (out.exists() and out.read_text().endswith("\n")) and time.monotonic() < deadline:
         time.sleep(0.1)
     (told,) = [json.loads(line) for line in out.read_text().splitlines() if line]
     assert (told["event"], told["trigger"], told["trigger_event"], told["flow_id"]) == (
