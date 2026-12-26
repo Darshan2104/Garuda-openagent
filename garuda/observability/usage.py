@@ -98,6 +98,24 @@ def _clean(records: list[dict]) -> list[dict]:
     return out
 
 
+def session_context(meta: dict, session_id: str, root_id: str, origin: str = "run") -> dict:
+    """Who a session's usage belongs to: its root, origin, project, role and flow step."""
+    context = {"root_id": root_id, "origin": origin if session_id == root_id else "subagent",
+               "project_id": meta.get("project_id")}
+    role = meta.get("role")
+    # RolePlan.record() stores the role's name under "name".
+    context["role"] = role.get("name") if isinstance(role, dict) else None
+    step = meta.get("flow_step")
+    if isinstance(step, dict):
+        context["flow_step"] = step.get("step")
+        context["attempt"] = step.get("attempt")
+        if session_id == root_id:
+            context["origin"] = "flow"
+    if meta.get("origin") == "consult":
+        context["origin"] = "consult"
+    return context
+
+
 class NativeUsageObserver:
     """Writes the ledger records for an event store's model calls as they happen."""
 
@@ -114,27 +132,12 @@ class NativeUsageObserver:
         cached = self._context.get(session_id)
         if cached is not None and cached.get("project_id"):
             return cached
-        context = {"root_id": self._root_id,
-                   "origin": "run" if session_id == self._root_id else "subagent"}
-        if self._origin != "run" and session_id == self._root_id:
-            context["origin"] = self._origin
         try:
             meta = self._store.load_meta(session_id)
         except Exception:
             meta = {}
-        context["project_id"] = meta.get("project_id")
-        role = meta.get("role")
-        # RolePlan.record() stores the role's name under "name".
-        context["role"] = role.get("name") if isinstance(role, dict) else None
-        step = meta.get("flow_step")
-        if isinstance(step, dict):
-            context["flow_step"] = step.get("step")
-            context["attempt"] = step.get("attempt")
-            if session_id == self._root_id:
-                context["origin"] = "flow"
-        if meta.get("origin") == "consult":
-            context["origin"] = "consult"
-        context["harness"] = "native"
+        context = {**session_context(meta, session_id, self._root_id, self._origin),
+                   "harness": "native"}
         self._context[session_id] = context
         return context
 
@@ -219,11 +222,15 @@ def record_fallback_start(store, session_id: str, *, ledger: Ledger | None = Non
 def record_turn_acp_usage(store, session_id: str, events, *, runtime_id: str,
                           adapter_version: str, segment: str,
                           confined: bool = False) -> list[dict]:
-    """Record the last usage report among one ACP turn's normalized events, and
-    fold all of them into the session's ``usage_summary`` (#832).
+    """Record the last usage report among some ACP turns' normalized events, and
+    fold all of them into the session's ``usage_summary`` (#832). A proved adapter's
+    turns also get their token counts recorded, one record per turn (#1271).
 
-    The CLI and the SDK both account an external turn this way. Never raises.
+    The CLI and the SDK both account an external turn this way. Never raises. Returns
+    the snapshot's records.
     """
+    _record_turn_tokens(store, session_id, events, runtime_id=runtime_id,
+                        adapter_version=adapter_version, segment=segment, confined=confined)
     reports = [e.payload["usage"] for e in events  # a report with no valid field is none
                if e.kind.value == "message" and isinstance(e.payload.get("usage"), dict)
                and e.payload["usage"]]
@@ -235,12 +242,58 @@ def record_turn_acp_usage(store, session_id: str, events, *, runtime_id: str,
     limits = [report["rate_limit"] for report in reports if isinstance(report.get("rate_limit"), dict)]
     if limits and "rate_limit" not in usage:
         usage = {**usage, "rate_limit": limits[-1]}
+    # So does the running cost of a turn that ended before its next one arrived (#1271).
+    costs = [report["cost_usd"] for report in reports if "cost_usd" in report]
+    if costs and "cost_usd" not in usage:
+        usage = {**usage, "cost_usd": costs[-1], "cost_partial": True}
     # Every report of the turn, summarized into the session (#832): the ledger
     # keeps only the last one, and the peak context would be lost.
     record_usage_summary(store, session_id, segment, reports)
     return record_acp_usage(store, session_id, runtime_id=runtime_id,
                             adapter_version=adapter_version, segment=segment, usage=usage,
                             confined=confined)
+
+
+def _record_turn_tokens(store, session_id: str, events, *, runtime_id: str, adapter_version: str,
+                        segment: str, confined: bool) -> None:
+    """One ledger delta per prompt among ``events``. A turn's id is the runtime's own random
+    segment id plus its turn number, so a turn presented twice is written once and turn 1
+    after a ``session/load`` is not mistaken for the first turn 1."""
+    from garuda.observability.acp_usage import (
+        AcpUsageNormalizer,
+        UsageReport,
+        policy_for,
+        turn_counters,
+    )
+
+    try:
+        if policy_for(runtime_id, adapter_version) != "per_turn":
+            return
+        turns: list[dict] = []
+        model = None
+        for event in events:
+            payload = event.payload
+            if event.kind.value == "outbound_prompt":
+                tenure = (payload.get("agent_segment") or {}).get("id")
+                turns.append({"id": f"{tenure}:{event.turn}" if tenure else None, "model": model,
+                              "turn": event.turn, "counters": {}})
+            elif turns and event.kind.value == "message" and isinstance(payload.get("usage"), dict):
+                model = turns[-1]["model"] = payload["usage"].get("model") or model
+            elif turns and event.kind.value == "lifecycle" and event.turn == turns[-1]["turn"] \
+                    and payload.get("turn_usage"):
+                turns[-1]["counters"] = turn_counters(payload["turn_usage"])
+        meta = store.load_meta(session_id)
+        check = ledger_module.SCHEMA[ledger_module.DELTA]
+        context = {k: v for k, v in session_context(meta, session_id, session_id).items()
+                   if v is not None and check[k](v)}
+        AcpUsageNormalizer(Ledger()).ingest_turns([UsageReport(
+            source=f"{runtime_id}:{adapter_version}:{segment}"[:128], adapter=runtime_id,
+            adapter_version=adapter_version, kind="per_turn", turn_id=turn["id"],
+            counters=turn["counters"], observed_at=time.time(), session_id=session_id,
+            project_id=meta.get("project_id"), harness=runtime_id, model=turn["model"],
+            confined=confined) for turn in turns], context)
+    except Exception:
+        logger.warning("acp turn tokens not recorded", exc_info=True)
 
 
 def record_acp_usage(store, session_id: str, *, runtime_id: str, adapter_version: str,
@@ -259,7 +312,7 @@ def record_acp_usage(store, session_id: str, *, runtime_id: str, adapter_version
             context_used=usage.get("context_used"), context_size=usage.get("context_size"),
             observed_at=time.time(), session_id=session_id, project_id=meta.get("project_id"),
             harness=runtime_id, model=usage.get("model"), confined=confined,
-            rate_limit=usage.get("rate_limit"))
+            rate_limit=usage.get("rate_limit"), cost_partial=bool(usage.get("cost_partial")))
         return AcpUsageNormalizer(ledger or Ledger()).ingest(report)
     except Exception:
         logger.warning("acp usage not recorded", exc_info=True)
@@ -382,12 +435,14 @@ def reported_usage(session_id: str, *, ledger: Ledger | None = None,
     accounting or a spend cap. Never raises: an unreadable ledger reads as ``None``.
     """
     try:
+        from garuda.observability.reported_cost import harness_session
+
         rows = records if records is not None else (ledger or Ledger()).records()
-        latest: dict[str, dict] = {}
+        latest: dict[tuple, dict] = {}
         for row in rows:
             if row.get("kind") != ledger_module.SNAPSHOT or row.get("session_id") != session_id:
                 continue
-            segment = str(row.get("segment") or row.get("source") or "")
+            segment = harness_session(row)
             if segment not in latest or (row.get("time") or 0) >= (latest[segment].get("time") or 0):
                 latest[segment] = row
     except Exception:
@@ -403,7 +458,8 @@ def reported_usage(session_id: str, *, ledger: Ledger | None = None,
         "source": "adapter_reported",
         "note": "reported by the harness adapter; not metered or priced by Garuda",
         "cost_usd": round(sum(costs), 8) if costs else None,
-        "cost_complete": bool(costs) and len(costs) == len(reports),
+        "cost_complete": bool(costs) and len(costs) == len(reports)
+        and not any(r.get("cost_partial") for r in reports),
         "models": sorted({r["model"] for r in reports if r.get("model")}),
         "harness": last.get("harness"),
         "adapter_version": last.get("adapter_version"),

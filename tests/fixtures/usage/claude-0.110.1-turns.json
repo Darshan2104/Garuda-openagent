@@ -1,0 +1,297 @@
+{
+ "adapter": "@agentclientprotocol/claude-agent-acp",
+ "adapter_version": "0.110.1",
+ "captured": "2026-12-26",
+ "model": "haiku",
+ "what": "One Claude Code session, four one-line turns without tools. Turns 1 and 2 ran in one adapter process; turns 3 and 4 in a new process after session/load of the same session. Account limits were removed; nothing else was changed.",
+ "turns": [
+  {
+   "process": 1,
+   "usage_updates": [
+    {
+     "sessionUpdate": "usage_update",
+     "used": 23740,
+     "size": 1000000,
+     "_meta": {
+      "_claude/model": "claude-haiku-5-5"
+     }
+    },
+    {
+     "sessionUpdate": "usage_update",
+     "used": 23741,
+     "size": 1000000,
+     "_meta": {
+      "_claude/model": "claude-haiku-5-5"
+     }
+    },
+    {
+     "sessionUpdate": "usage_update",
+     "used": 23741,
+     "size": 1000000,
+     "_meta": {
+      "_claude/model": "claude-haiku-5-5"
+     }
+    },
+    {
+     "sessionUpdate": "usage_update",
+     "used": 23741,
+     "size": 1000000,
+     "cost": {
+      "amount": 0.0024272900000000004,
+      "currency": "USD"
+     },
+     "_meta": {
+      "_claude/model": "claude-haiku-5-5"
+     }
+    }
+   ],
+   "response": {
+    "stopReason": "end_turn",
+    "usage": {
+     "inputTokens": 2,
+     "outputTokens": 3,
+     "cachedReadTokens": 12219,
+     "cachedWriteTokens": 11517,
+     "totalTokens": 23741
+    },
+    "_meta": {
+     "quota": {
+      "token_count": {
+       "totalTokens": 23741,
+       "inputTokens": 2,
+       "cachedInputTokens": 12219,
+       "cachedWriteTokens": 11517,
+       "outputTokens": 3,
+       "reasoningOutputTokens": 0
+      },
+      "model_usage": [
+       {
+        "model": "claude-haiku-5-5",
+        "token_count": {
+         "totalTokens": 23741,
+         "inputTokens": 2,
+         "cachedInputTokens": 12219,
+         "cachedWriteTokens": 11517,
+         "outputTokens": 3,
+         "reasoningOutputTokens": 0
+        }
+       }
+      ]
+     }
+    }
+   }
+  },
+  {
+   "process": 1,
+   "usage_updates": [
+    {
+     "sessionUpdate": "usage_update",
+     "used": 24591,
+     "size": 1000000,
+     "_meta": {
+      "_claude/model": "claude-haiku-5-5"
+     }
+    },
+    {
+     "sessionUpdate": "usage_update",
+     "used": 24675,
+     "size": 1000000,
+     "_meta": {
+      "_claude/model": "claude-haiku-5-5"
+     }
+    },
+    {
+     "sessionUpdate": "usage_update",
+     "used": 24675,
+     "size": 1000000,
+     "cost": {
+      "amount": 0.00300204,
+      "currency": "USD"
+     },
+     "_meta": {
+      "_claude/model": "claude-haiku-5-5"
+     }
+    }
+   ],
+   "response": {
+    "stopReason": "end_turn",
+    "usage": {
+     "inputTokens": 2,
+     "outputTokens": 88,
+     "cachedReadTokens": 23735,
+     "cachedWriteTokens": 850,
+     "totalTokens": 24675
+    },
+    "_meta": {
+     "quota": {
+      "token_count": {
+       "totalTokens": 24675,
+       "inputTokens": 2,
+       "cachedInputTokens": 23735,
+       "cachedWriteTokens": 850,
+       "outputTokens": 88,
+       "reasoningOutputTokens": 0
+      },
+      "model_usage": [
+       {
+        "model": "claude-haiku-5-5",
+        "token_count": {
+         "totalTokens": 25867,
+         "inputTokens": 1184,
+         "cachedInputTokens": 23735,
+         "cachedWriteTokens": 850,
+         "outputTokens": 98,
+         "reasoningOutputTokens": 0
+        }
+       }
+      ]
+     }
+    }
+   }
+  },
+  {
+   "process": 2,
+   "usage_updates": [
+    {
+     "sessionUpdate": "usage_update",
+     "used": 26014,
+     "size": 1000000,
+     "_meta": {
+      "_claude/model": "claude-haiku-5-5"
+     }
+    },
+    {
+     "sessionUpdate": "usage_update",
+     "used": 26131,
+     "size": 1000000,
+     "_meta": {
+      "_claude/model": "claude-haiku-5-5"
+     }
+    },
+    {
+     "sessionUpdate": "usage_update",
+     "used": 26131,
+     "size": 1000000,
+     "_meta": {
+      "_claude/model": "claude-haiku-5-5"
+     }
+    },
+    {
+     "sessionUpdate": "usage_update",
+     "used": 26131,
+     "size": 1000000,
+     "cost": {
+      "amount": 0.0035940900000000003,
+      "currency": "USD"
+     },
+     "_meta": {
+      "_claude/model": "claude-haiku-5-5"
+     }
+    }
+   ],
+   "response": {
+    "stopReason": "end_turn",
+    "usage": {
+     "inputTokens": 2,
+     "outputTokens": 124,
+     "cachedReadTokens": 24585,
+     "cachedWriteTokens": 1420,
+     "totalTokens": 26131
+    },
+    "_meta": {
+     "quota": {
+      "token_count": {
+       "totalTokens": 26131,
+       "inputTokens": 2,
+       "cachedInputTokens": 24585,
+       "cachedWriteTokens": 1420,
+       "outputTokens": 124,
+       "reasoningOutputTokens": 0
+      },
+      "model_usage": [
+       {
+        "model": "claude-haiku-5-5",
+        "token_count": {
+         "totalTokens": 26131,
+         "inputTokens": 2,
+         "cachedInputTokens": 24585,
+         "cachedWriteTokens": 1420,
+         "outputTokens": 124,
+         "reasoningOutputTokens": 0
+        }
+       }
+      ]
+     }
+    }
+   }
+  },
+  {
+   "process": 2,
+   "usage_updates": [
+    {
+     "sessionUpdate": "usage_update",
+     "used": 29938,
+     "size": 1000000,
+     "_meta": {
+      "_claude/model": "claude-haiku-5-5"
+     }
+    },
+    {
+     "sessionUpdate": "usage_update",
+     "used": 29940,
+     "size": 1000000,
+     "_meta": {
+      "_claude/model": "claude-haiku-5-5"
+     }
+    },
+    {
+     "sessionUpdate": "usage_update",
+     "used": 29940,
+     "size": 1000000,
+     "cost": {
+      "amount": 0.00464184,
+      "currency": "USD"
+     },
+     "_meta": {
+      "_claude/model": "claude-haiku-5-5"
+     }
+    }
+   ],
+   "response": {
+    "stopReason": "end_turn",
+    "usage": {
+     "inputTokens": 2,
+     "outputTokens": 3,
+     "cachedReadTokens": 26005,
+     "cachedWriteTokens": 3930,
+     "totalTokens": 29940
+    },
+    "_meta": {
+     "quota": {
+      "token_count": {
+       "totalTokens": 29940,
+       "inputTokens": 2,
+       "cachedInputTokens": 26005,
+       "cachedWriteTokens": 3930,
+       "outputTokens": 3,
+       "reasoningOutputTokens": 0
+      },
+      "model_usage": [
+       {
+        "model": "claude-haiku-5-5",
+        "token_count": {
+         "totalTokens": 29940,
+         "inputTokens": 2,
+         "cachedInputTokens": 26005,
+         "cachedWriteTokens": 3930,
+         "outputTokens": 3,
+         "reasoningOutputTokens": 0
+        }
+       }
+      ]
+     }
+    }
+   }
+  }
+ ]
+}

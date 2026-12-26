@@ -106,6 +106,8 @@ SCHEMA: dict[str, dict[str, Any]] = {
                  for n in v) and len(set(v)) == len(v)},
     SNAPSHOT: {**_COMMON, **_TOKENS, "segment": _opt_token, "source": _opt_token,
                "context_used": _count, "context_size": _count, "cumulative": _flag,
+               # The cost is from an earlier report of the same run: what came after is unknown.
+               "cost_partial": _flag,
                "delta_unavailable": _opt_token, "report_id": _opt_token, "seq": _count,
                "confined": _flag,
                # The harness's latest account limit snapshot (#824), validated upstream.
