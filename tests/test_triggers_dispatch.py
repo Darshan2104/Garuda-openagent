@@ -5,6 +5,7 @@ hand-over (``take`` and ``finish``). ``Host.crash_at`` stops the program at one
 exact write, before or after it reached the disk.
 """
 
+import dataclasses
 import json
 import os
 import threading
@@ -594,6 +595,25 @@ def test_a_changed_on_during_a_poll_drops_what_the_old_one_found(host):
     with here.store.edit("audit") as document:
         document["on_digest"] = "another"
     assert dispatch.record_poll(here.store, trigger, state, poll, here.now) == []
+
+
+def test_a_queued_event_does_not_start_under_a_changed_on(host, monkeypatch):
+    """Its key and facts belong to the old source settings, e.g. another repository."""
+    trigger = make(FeedSource(Event("one", "1")), overlap="queue_one")
+    here = host(trigger, runs=(None, "completed"))
+    here.ended = False
+    monkeypatch.setattr(ownership, "owner_liveness", lambda owner: not here.ended)
+    here.tick()
+    trigger.source.events += [Event("two", "2")]
+    here.tick()
+    changed = dataclasses.replace(trigger, on_digest="another", source=FeedSource())
+    here.ended = True
+    assert dispatch.start_next(here.store, changed, now=here.now, spawn=here.spawn) is None
+    here.triggers["audit"] = changed
+    here.tick()
+    assert [(r["key"], r["state"], r["code"]) for r in here.rows()][1:] == [
+        ("two", "skipped", "changed")]
+    assert here.ran == ["one"]
 
 
 # -- history and event data --------------------------------------------------------------------

@@ -128,7 +128,7 @@ stop its flow.
 | `stopped` | The flow stopped; the code says why |
 | `start_failed` | The flow could not start, for example because the folder is gone |
 | `uncertain` | The flow's process ended (a crash, a power cut) and nothing says how the flow went. Look at the flow and the folder yourself |
-| `skipped` | It did not run; the code says why: `missed`, `overlap`, `daily_limit`, `paused` |
+| `skipped` | It did not run; the code says why: `missed`, `overlap`, `daily_limit`, `paused`, `disabled`, `changed` (you edited its `on` while it waited), `removed` |
 
 **The same event never starts two flows.** Garuda writes the event down before
 it starts anything. If the computer crashes and Garuda cannot prove what

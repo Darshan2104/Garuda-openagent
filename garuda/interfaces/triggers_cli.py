@@ -48,7 +48,7 @@ def _when(at) -> str:
 def _enable(root: Path, args) -> int:
     from garuda.runtime import strict_store as ss
     from garuda.triggers import dispatch, settings, timer
-    from garuda.triggers.store import TriggerStore, active
+    from garuda.triggers.store import TriggerStore
 
     settings.refuse_project_block(Path.cwd())
     configured, store, now = settings.load(), TriggerStore(root), time.time()
@@ -58,9 +58,8 @@ def _enable(root: Path, args) -> int:
         for name in {*configured, *store.names()}:
             try:
                 with store.edit(name) as document:
-                    for row in active(document, "queued"):
-                        dispatch.skip(document, row, now, "disabled", "triggers were turned off")
-                    dispatch.reset(document, configured.get(name), now)
+                    dispatch.reset(document, configured.get(name), now, "disabled",
+                                   "triggers were turned off")
             except ss.CorruptRecord as exc:
                 print(f"[garuda] {name} will not run: {exc}", file=sys.stderr)
     status = timer.TIMER.install(root, backend=args.backend or timer.default_backend())
@@ -232,7 +231,7 @@ def _pause(root: Path, args) -> int:
             dispatch.pause(document, now, by="user", reason="paused by you")
         else:
             document["paused"], document["failures"] = None, 0
-            dispatch.reset(document, trigger, now)
+            dispatch.reset(document, trigger, now, "paused", "resumed from now on")
     print(f"[garuda] {args.name} is paused; a run that already started goes on" if pausing
           else f"[garuda] {args.name} runs again from now on")
     return 0

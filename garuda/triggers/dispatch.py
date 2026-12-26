@@ -116,11 +116,19 @@ def pause(document: dict, now: float, *, by: str, reason: str) -> None:
         skip(document, row, now, "paused", "the trigger was paused before this started")
 
 
-def reset(document: dict, trigger: Trigger | None, now: float) -> None:
-    """Start the source from now: what happened before is not run."""
+def reset(document: dict, trigger: Trigger | None, now: float, code: str, reason: str) -> None:
+    """Start the source from now: what happened before, a queued event too, is not run."""
+    for row in active(document, "queued"):
+        skip(document, row, now, code, reason)
     document["source_state"] = trigger.source.baseline(trigger.spec, now) if trigger else None
     document["on_digest"] = trigger.on_digest if trigger else None
     document["note"] = None
+
+
+def _follow_settings(document: dict, trigger: Trigger, now: float) -> None:
+    """After an edit of ``on``, an event the old one found means nothing to the new one."""
+    if document["on_digest"] != trigger.on_digest:
+        reset(document, trigger, now, "changed", "the trigger's `on` changed before this started")
 
 
 def _claim(document: dict, trigger: Trigger, event: Event, now: float) -> Claim:
@@ -153,8 +161,7 @@ def accept(store: TriggerStore, trigger: Trigger, event: Event, *, now: float | 
     _require_enabled(store.root)
     with store.edit(trigger.name) as document:
         settle(document, now)
-        if document["on_digest"] != trigger.on_digest:
-            reset(document, trigger, now)
+        _follow_settings(document, trigger, now)
         return _claim(document, trigger, event, now)
 
 
@@ -170,11 +177,8 @@ def prepare_poll(store: TriggerStore, trigger: Trigger, now: float) -> tuple[boo
         # A file caught half-saved loses a trigger for a moment; a trigger that was
         # really taken out and put back starts afresh.
         if absent is not None and not 0 <= now - absent <= 600:
-            for row in active(document, "queued"):
-                skip(document, row, now, "removed", "the trigger was taken out of the settings")
-            reset(document, trigger, now)
-        if document["on_digest"] != trigger.on_digest:
-            reset(document, trigger, now)
+            reset(document, trigger, now, "removed", "the trigger was taken out of the settings")
+        _follow_settings(document, trigger, now)
         return document["paused"] is None, document["source_state"]
 
 
@@ -208,8 +212,7 @@ def claim_manual(store: TriggerStore, trigger: Trigger, *, now: float | None = N
                           f"{trigger.name}` turns it on again")
         if busy := active(document):
             raise Refused("triggers.busy", f"run {busy[0]['id']} of {trigger.name} has not ended")
-        if document["on_digest"] != trigger.on_digest:
-            reset(document, trigger, now)
+        _follow_settings(document, trigger, now)
         return _claim(document, trigger,
                       Event(f"manual:{uuid.uuid4()}", "started by hand"), now)
 
@@ -244,6 +247,8 @@ def start_next(store: TriggerStore, trigger: Trigger, *, now: float | None = Non
         return None
     with store.edit(trigger.name) as document:
         settle(document, now)
+        if document["on_digest"] != trigger.on_digest:
+            return None  # edited since the claim: the next tick settles it
         queued = active(document, "queued")
         if not queued or document["paused"] or active(document, "starting", "running"):
             return None

@@ -1316,7 +1316,8 @@ redacts it, cuts it to 16,000 characters and fences it after the user's task),
 A listener that is told of events calls `dispatch.accept(store, trigger, event)`,
 which returns once the event is on disk and says whether it was new, then
 `dispatch.start_next(store, trigger)`; the next tick starts it if the listener dies
-in between. Ids of the last 4,096 started and 4,096 other events are remembered
+in between. It must read the settings again for every event (`settings.load()`): after
+an edit of `on`, waiting events of the old one are skipped as `changed`. Ids of the last 4,096 started and 4,096 other events are remembered
 after they leave the history.
 
 ## `scenarios/` — packaged starters, compilation and owned flow admission
