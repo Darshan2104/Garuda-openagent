@@ -11,7 +11,7 @@ harness did.
 | You want to | Use | Section |
 |---|---|---|
 | See what ran and what it cost | Dashboard **Usage** page | [The usage ledger](#the-usage-ledger) |
-| See how close a subscription is to its limit | Dashboard **Providers** page | [Provider limits](#provider-limits) |
+| See how close a subscription is to its limit | Dashboard **Usage** page; **Providers** to refresh it | [Provider limits](#provider-limits) |
 | Stop a native run at a budget | `--max-run-tokens`, `--max-run-cost-usd` | [Spend caps](#spend-caps-on-a-native-run) |
 | Limit how many runs are active at once | `capacity:` in `settings.yaml` | [Runtime capacity](#runtime-capacity) |
 | See what a Claude Code or Codex step did | `observability.trace_detail` | [Study traces](#study-traces) |
@@ -83,9 +83,10 @@ reports no model shows the requested one.
 
 ### Read it
 
-- Dashboard **Usage** page: totals for the last 24 hours, 7 days or 30 days, by
-  work type, harness and model, role, origin and project, and the cost the
-  harnesses reported. Native calls,
+- Dashboard **Usage** page: one large figure for the last 24 hours, 7 days or 30
+  days, the cost, the split by model, your limits and the activity per day.
+  Under **Details**: tables by work type, harness and model, role, origin and
+  project. See the [dashboard guide](../guides/web-dashboard.md#usage). Native calls,
   harness turns and snapshots are different units and are never added
   together. **Export CSV / JSON** downloads the fixed fields.
 - Dashboard HTTP API: `GET /api/usage?range=7d` and
@@ -139,6 +140,10 @@ their source and age.
   Reading the page changes nothing.
 - Observed use is labelled *through Garuda only*: use outside Garuda draws on
   the same quota.
+
+The **Usage** page shows the last recorded reading of each harness you use. For
+Claude Code that is the status and reset time it sends with its usage reports;
+it sends no percentage.
 
 A fresh, reached limit is what lets a role's `fallback:` skip a harness; see
 [Routing and handoff](routing-and-handoff.md#skip-a-harness-at-its-limit).

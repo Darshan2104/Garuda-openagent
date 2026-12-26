@@ -297,9 +297,11 @@ with sync_playwright() as p:
             '.diag[data-code="config.missing"] button.copy-fix').get_attribute("data-copy") == "garuda init")
         check("the browser tab names the page", empty.title() == "Setup · Garuda", empty.title())
         empty.evaluate("location.hash = '#/usage'")
-        empty.wait_for_selector("#usage-tiles")
-        check("empty usage tables say so", empty.locator("#view table").count() == 0
-              and text(empty, "#view").count("No usage in this range.") >= 4)
+        empty.wait_for_selector("#usage-blank")
+        check("an empty usage page says so, with a next step and no zeros",
+              empty.locator("#view table, .lead-figure").count() == 0
+              and "No usage recorded yet" in text(empty, "#usage-blank")
+              and empty.locator("#usage-blank a.btn-primary").count() == 1)
         empty.evaluate("location.hash = '#/runs/%zz'")
         empty.wait_for_selector("#no-such-view")
         empty.reload(wait_until="load")

@@ -11,7 +11,7 @@ import os
 import tempfile
 from pathlib import Path
 
-from browser_support import launch
+from browser_support import launch, open_usage_details
 from playwright.sync_api import sync_playwright
 
 BASE = os.environ.get("GARUDA_CHECK_BASE", "http://127.0.0.1:8899/")
@@ -97,6 +97,7 @@ with sync_playwright() as p:
 
     # --- usage: grouped by origin, adding up to the total --------------------------------------------------------
     page.goto(f"{BASE}#/usage?range=24h", wait_until="load")
+    open_usage_details(page)
     page.wait_for_selector("#origin-table")
     origin = {r.inner_text().split("\t")[0]: r.inner_text().split("\t") for r in page.locator("#origin-table tbody tr").all()}
     check("usage is grouped by origin", set(origin) == {"run", "consult"}, str(origin))

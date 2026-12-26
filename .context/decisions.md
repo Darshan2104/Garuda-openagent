@@ -1,5 +1,21 @@
 # Durable decisions
 
+## 2026-12-26 — Usage page: the lead figure is one that most sessions reported (#1272)
+
+A token total is misleading when most sessions reported no tokens, so
+`observability/usage_overview.py` scores tokens, metered cost and reported cost
+by the share of sessions each is known for (partly known counts half). Tokens
+lead from one half; below that, the cost that covers more sessions; with neither,
+the number of sessions. Metered and reported cost stay two figures and are never
+summed, although the mockup showed one sum. **Limits** on this page come only from recorded readings
+(`interfaces/web/usage_limits.py`): the limit store, the status Claude Code sends
+with its usage reports, limit stops and the last login check. Opening the page
+runs no process, not even a version check; Refresh stays on Providers. A window
+past its reset time loses its old percentage. **All-time figures** have their own
+route, name the ledger's first date, and are summed once per process and
+append-only file, then only from what was added. `Ledger.records` skips month
+files outside the asked range. The API only gained fields.
+
 ## 2026-12-26 — Dashboard redesign: the flow drawn as a wing (#1267, proposed)
 
 The redesign (epic #1266) uses one drawing, a line that fans out into agents and

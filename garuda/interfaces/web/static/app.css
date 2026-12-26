@@ -1613,7 +1613,7 @@ tr.session-row[data-pause] { --row-c: var(--st-pause-dot); }
 .usage-history dd small { display: block; font-size: var(--fs-small); font-weight: 400; letter-spacing: 0; color: var(--muted); }
 .usage-details { border-top: 1px solid var(--border); }
 .usage-details > summary { padding: var(--s3) 0; font-weight: 600; cursor: pointer; }
-.usage-export { display: flex; flex-wrap: wrap; gap: var(--s2); }
+.usage-export { display: flex; flex-wrap: wrap; gap: var(--s2); margin-bottom: var(--s2); }
 @media (max-width: 1240px) { .usage-top { grid-template-columns: minmax(0, 1fr); } .usage-top > .facts { justify-content: flex-start; } }
 @media (max-width: 900px) { .usage-grid { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 760px) {
