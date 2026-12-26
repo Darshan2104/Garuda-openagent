@@ -20,6 +20,17 @@ function costText(cost) {
   return fmt.cost(cost.known_usd) + (cost.state === "partial" ? " known + " + cost.unpriced_records + " unpriced" : "");
 }
 
+/* What the harnesses said their sessions cost: their own estimate, so it has its own line and
+ * is never added to the metered cost above it. */
+function reportedCostHtml(reported) {
+  if (!reported || reported.state === "none") return "";
+  var text = "Reported by the harness: " + (reported.state === "partial" ? "at least " : "") +
+    (reported.state === "unknown" ? "unknown" : fmt.cost(reported.known_usd)) + " from " + reported.sessions +
+    " session" + (reported.sessions === 1 ? "" : "s") +
+    (reported.state === "partial" ? ", " + reported.sessions_unknown + " incomplete" : "");
+  return '<div class="stat-sub" id="tile-cost-reported" title="' + esc(reported.note) + '">' + esc(text) + "</div>";
+}
+
 /* Tokens as the ledger recorded them. The statistics sum missing counts as 0, so the server
  * says per row whether its records carried any (`tokens_state`); unknown is never 0. */
 function tokensText(m) {
@@ -111,7 +122,8 @@ function usageView(range) {
       '<div class="tile"><div class="tile-label">Native calls</div><div class="tile-value" id="tile-native">' + esc(s.measures.native_calls) + "</div></div>" +
       acpTurnsTile(s) +
       '<div class="tile"><div class="tile-label">Tokens</div><div class="tile-value" id="tile-tokens">' + tileFigureHtml(tokensText(s.measures)) + "</div></div>" +
-      '<div class="tile"><div class="tile-label">Cost</div><div class="tile-value" id="tile-cost">' + tileFigureHtml(costText(s.measures.cost)) + "</div></div></div>" +
+      '<div class="tile"><div class="tile-label">Cost</div><div class="tile-value" id="tile-cost">' + tileFigureHtml(costText(s.measures.cost)) + "</div>" +
+      reportedCostHtml(s.reported_cost) + "</div></div>" +
       '<p class="stat-sub" id="usage-excluded">Left out: ' + esc(s.excluded.snapshots) + " snapshot(s) — " + esc(s.excluded.reason) +
       ". Median per native call: " + esc(medianCallText(s)) + ".</p>" +
       '<div class="card"><h2>Work type share</h2><p class="stat-sub">Share of ' + esc(share.unit) + " (" + esc(share.denominator) + "); " +

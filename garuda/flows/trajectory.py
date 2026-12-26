@@ -71,6 +71,7 @@ def steps_reported_usage(view: dict, rows: list[dict] | None = None) -> dict:
     :func:`~garuda.observability.usage.reported_usage` reads it. The harnesses'
     own figures, labelled as such: never added to Garuda's metered usage.
     """
+    from garuda.observability.reported_cost import readings
     from garuda.observability.usage import reported_usage
 
     ids: list[str] = []
@@ -90,7 +91,9 @@ def steps_reported_usage(view: dict, rows: list[dict] | None = None) -> dict:
         return {**out, "coverage": "ledger_unreadable", "reporting_sessions": None,
                 "cost_usd": None, "cost_complete": False, "models": []}
     reports = [report for sid in ids if (report := reported_usage(sid, records=rows))]
-    costs = [r["cost_usd"] for r in reports if isinstance(r.get("cost_usd"), (int, float))]
+    # Two sessions that continued one harness session share its running total (#1271).
+    costs = [part["added_usd"] for part in readings(rows)
+             if part["session"] in ids and part["added_usd"] is not None]
     return {**out, "coverage": "complete", "reporting_sessions": len(reports),
             "cost_usd": round(sum(costs), 8) if costs else None,
             "cost_complete": bool(costs) and all(r.get("cost_complete") for r in reports),

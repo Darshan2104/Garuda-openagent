@@ -43,8 +43,11 @@ from garuda.observability.ledger import DELTA, SNAPSHOT, Ledger
 
 POLICIES = ("snapshot_only", "per_turn", "cumulative")
 #: Adapter versions whose usage semantics have been proved: ``{(adapter, version): policy}``.
-#: Empty on purpose — both captured adapters report ``usage_update`` as ``unknown``.
-PROVED: dict[tuple[str, str], str] = {}
+#: Evidence for Claude 0.110.1 (#1271): ``tests/fixtures/usage/claude-0.110.1-turns.json``,
+#: four turns, two of them after ``session/load`` in a new process. The ``usage`` of each
+#: ``session/prompt`` response is that turn's own; its reported *cost* is a running total
+#: and never enters a delta (:mod:`garuda.observability.reported_cost`).
+PROVED: dict[tuple[str, str], str] = {("claude", "0.110.1"): "per_turn"}
 COUNTERS = ("input_tokens", "output_tokens", "cache_tokens", "cost_usd")
 
 
@@ -72,6 +75,24 @@ class UsageReport:
     #: The latest account limit the harness reported (#824): ``status``, ``resets_at``
     #: (epoch seconds) and ``rate_limit_type``, as validated by ``rate_limit_fields``.
     rate_limit: dict | None = None
+    #: ``counters["cost_usd"]`` is from an earlier report than the last one.
+    cost_partial: bool = False
+
+
+def turn_counters(usage: dict | None) -> dict:
+    """A turn's reported counts (``acp.protocol.turn_usage_fields``) as ledger counters.
+
+    Native ``input_tokens`` include what was read from and written to the prompt cache, so
+    the cache counts are added to the harness's input, which leaves them out. Counts that
+    do not add up to the reported total are of unknown meaning, and give nothing."""
+    if not usage:
+        return {}
+    read, write = usage.get("cache_read_tokens"), usage.get("cache_write_tokens")
+    prompt = usage["input_tokens"] + (read or 0) + (write or 0)
+    if prompt + usage["output_tokens"] != usage["total_tokens"]:
+        return {}
+    return {"input_tokens": prompt, "output_tokens": usage["output_tokens"],
+            "total_tokens": usage["total_tokens"], "cache_tokens": read}
 
 
 def _digest(*parts) -> str:
@@ -115,6 +136,7 @@ class AcpUsageNormalizer:
             report_id=report.report_id, seq=report.seq, delta_unavailable=unavailable,
             rate_limit_status=limit.get("status"), rate_limit_resets_at=limit.get("resets_at"),
             rate_limit_type=limit.get("rate_limit_type"),
+            cost_partial=True if report.cost_partial else None,
             **{k: report.counters.get(k) for k in COUNTERS})
         return {k: v for k, v in record.items() if v is not None}
 
@@ -127,6 +149,22 @@ class AcpUsageNormalizer:
         return {k: v for k, v in record.items() if v is not None}
 
     # --- ingest ----------------------------------------------------------------------
+
+    def ingest_turns(self, reports: list[UsageReport], context: dict) -> list[dict]:
+        """One delta per turn, when the exact adapter version is proved to report per turn.
+
+        The turn's running figures (context, cost) are a separate :meth:`ingest`, so these
+        reports carry token counts only. A turn that reported none still gets its record,
+        with no counts: a range with one reads partial, not complete. ``context`` holds who
+        ran the turn (role, origin, flow step)."""
+        records = [{**context, **self._delta(report, report.counters, 0, "turn"),
+                    **{k: v for k, v in report.counters.items() if v is not None}}
+                   for report in reports
+                   if report.kind == "per_turn" and report.turn_id
+                   and self._policy(report.adapter, report.adapter_version) == "per_turn"]
+        if records:
+            self._ledger.append_many(records)
+        return records
 
     def ingest(self, report: UsageReport) -> list[dict]:
         """Record what ``report`` may become; returns the records it stands for.
