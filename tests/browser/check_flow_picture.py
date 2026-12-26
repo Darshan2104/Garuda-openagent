@@ -430,6 +430,21 @@ def main() -> int:
               "unknown" in words(node("role|")) and "model unknown" in words(node("harness|"))
               and page.locator("#flow-figures dd[data-unknown]").all_inner_texts() == ["unknown", "unknown"])
 
+        # --- metered and reported cost stay two figures ---------------------------------------
+        for width in (1440, 390):
+            visit("ship", width)
+            figures = words("#flow-figures")
+            check(f"two costs, each with its own words at {width}", "metered cost" in figures and "reported cost" in figures
+                  and "$0.19" in figures and "$3.39" in figures, figures)
+            whole = page.locator("#flow-page").evaluate("n => n.textContent + [...n.querySelectorAll('[aria-label]')].map(e => e.getAttribute('aria-label')).join(' ')")
+            check(f"their sum is nowhere on the picture at {width}", "3.58" not in whole)
+        visit("linear")
+        figures = words("#flow-figures")
+        check("one kind of cost is one figure", "reported cost" in figures and "metered" not in figures
+              and "at least" in figures, figures)
+        visit("manyroles")
+        check("a whole figure still says that other work has no cost", "some work has no cost" in words("#flow-figures"))
+
         # --- forty tasks: the finished ones are one node that lists them ----------------------
         visit("forty")
         check("few enough nodes to read", page.evaluate(GEOMETRY)["count"] < 30)
@@ -512,6 +527,7 @@ def main() -> int:
         check("the flow ends in place", page.wait_for_selector('.wing[aria-label*="Done"]', timeout=20000) is not None
               and page.evaluate("document.querySelector('svg.wing').__mark === 1"))
         check("the picture says what did not run", "not run" in words(node("step|release-note")))
+        check("a role with work that never ran says so", "1 not run" in words(node("role|writer")), words(node("role|writer")))
         check("nothing ticks when it is over", page.locator("[data-tick]").count() == 0)
         page.wait_for_timeout(700)
         asked.clear()

@@ -196,17 +196,16 @@ function flowFiguresHtml(flow, now) {
   var tasks = flowAllTasks(flow), steps = (flow.groups || []), usage = flow.usage || {}, end = typeof flow.finished_at === "number" ? flow.finished_at : null;
   var sec = typeof flow.started_at !== "number" ? null : flow.active ? now - flow.started_at : end === null ? null : end - flow.started_at;
   var doneSteps = steps.filter(function (g) { return flowDone(g) === g.length; }).length;
-  var both = usage.metered_usd !== null && usage.reported_usd !== null;
-  var cost = (usage.metered_usd || 0) + (usage.reported_usd || 0), priced = usage.metered_usd !== null || usage.reported_usd !== null;
-  var costNote = both ? flowUsd(usage.metered_usd) + " metered, " + flowUsd(usage.reported_usd) + " reported" : usage.reported_usd !== null ? "reported by the harness" : "";
-  if (priced && usage.cost_state === "partial") costNote = "at least; some work has no cost" + (costNote ? "; " + costNote : "");
+  var costs = flowCosts(usage);
   var none = usage.tokens_state === "none";
   return '<dl class="facts">' +
     fact("time", sec === null ? "unknown" : flow.active ? flowTicking("span", sec, 1) : flowSpan(sec), flow.active ? "elapsed" : "from start to end", "", sec === null) +
     fact("steps", doneSteps + " of " + steps.length, steps.length === 1 ? "step done" : "steps done") +
     (tasks.length ? fact("tasks", flowDone(tasks) + " of " + tasks.length, "tasks done") : "") +
     fact("tokens", usage.tokens === null || none ? (none ? "none yet" : "unknown") : flowTokens(usage.tokens), "tokens", usage.tokens === null ? (none ? "" : "not reported") : usage.tokens_state === "partial" ? "at least; not all reported" : "", usage.tokens === null) +
-    fact("cost", priced ? flowUsd(cost) : none ? "none yet" : "unknown", "cost", priced ? costNote : none ? "" : "not reported", !priced) + "</dl>";
+    (costs.length ? costs.map(function (c) {
+      return fact("cost " + c.kind, flowUsd(c.usd), c.kind + " cost", c.partial ? "at least" : usage.cost_state === "partial" && costs.length === 1 ? "some work has no cost" : "");
+    }).join("") : fact("cost", none ? "none yet" : "unknown", "cost", none ? "" : "not reported", true)) + "</dl>";
 }
 
 /* Read out when it changes: which steps work or need something, and how the flow ended. */
@@ -360,7 +359,7 @@ function flowListHtml(flow, now) {
     var h = flow.harnesses[key], mine = works.filter(function (w) { return w.work.harness === key; });
     if (!mine.length) return "";
     return '<li data-key="' + esc(key) + '"><span class="state" data-state="' + flowMix(mine) + '">' + esc(FLOW_STATES[flowMix(mine)]) + "</span><b>" + esc(h.name) + ", " + esc(h.model || "model unknown") +
-      '</b><span></span><span class="who">' + esc(flowUsageLine(h.usage)) + "</span></li>";
+      '</b><span></span><span class="who">' + esc(flowUsageLines(h.usage).join(", ")) + "</span></li>";
   }).join("");
   return '<ol class="flow-list" aria-label="Steps">' + (flow.groups || []).map(function (group, i) {
     var state = flowStateOf(group.map(function (s) { return s.state; }));

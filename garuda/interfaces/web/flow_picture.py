@@ -23,7 +23,8 @@ is ``null``, and the page prints "unknown"::
                    "planned_members": [{"part", "role", "harness"}]}
     TASK = WORK + {"id", "name", "round", "agent", "text"}
     USAGE = {"sessions": int, "tokens": int | null, "tokens_state": COVER,
-             "metered_usd", "reported_usd": float | null, "cost_state": COVER}
+             "metered_usd", "reported_usd": float | null,         # two kinds, never added
+             "metered_partial", "reported_partial": bool, "cost_state": COVER}
     COVER = "known" | "partial" | "unknown" | "none"                  # none: nothing ran yet
 
 ``STATE`` is one of the design system's: running, waiting, queued, completed, failed, crashed,
@@ -489,13 +490,15 @@ def _untold(work: dict) -> int:
 
 
 class _Usage:
-    """Tokens and cost by session, from the usage ledger."""
+    """Tokens and cost by session, from the usage ledger. ``runtime`` names a session's
+    runtime: it tells which of the two costs a session without any is missing from."""
 
-    def __init__(self, rows: list[dict] | None, wanted: set[str]):
+    def __init__(self, rows: list[dict] | None, wanted: set[str], runtime):
         from garuda.observability.ledger import DELTA, NATIVE, SNAPSHOT
         from garuda.observability.reported_cost import readings
 
         self.found: dict[str, dict[str, Any]] = {}
+        self._runtime = runtime
         for row in rows or []:
             # A native step's subagents have sessions of their own under its root.
             sid = next((s for s in (row.get("session_id"), row.get("root_id")) if s in wanted), None)
@@ -511,7 +514,7 @@ class _Usage:
                 mine["tokens"] = (mine["tokens"] or 0) + total
             if row["kind"] == NATIVE:
                 if row.get("cost_usd") is None:
-                    mine["cost_exact"] = False
+                    mine["metered_exact"] = False
                 else:
                     mine["metered"] = (mine["metered"] or 0) + row["cost_usd"]
         units: dict[str, dict] = {}
@@ -523,14 +526,15 @@ class _Usage:
             if part["added_usd"] is not None:
                 mine["reported"] = (mine["reported"] or 0) + part["added_usd"]
             if part["dropped"]:
-                mine["cost_exact"] = False
+                mine["reported_exact"] = False
         for sid, seen in units.items():
             if not all(seen.values()):
-                self.found[sid]["cost_exact"] = False
+                self.found[sid]["reported_exact"] = False
 
     def _of(self, sid: str) -> dict:
         return self.found.setdefault(sid, {"tokens": None, "tokens_exact": True, "metered": None,
-                                           "reported": None, "cost_exact": True})
+                                           "reported": None, "metered_exact": True,
+                                           "reported_exact": True})
 
     def total(self, sessions, untold: int = 0) -> dict:
         ids = set(sessions)
@@ -542,11 +546,22 @@ class _Usage:
 
         with_tokens = [r for r in rows if r["tokens"] is not None]
         priced = [r for r in rows if r["metered"] is not None or r["reported"] is not None]
+        costs = {}
+        unpriced = [self._runtime(sid) for sid in ids
+                    if self.found.get(sid, {}).get("metered") is None
+                    and self.found.get(sid, {}).get("reported") is None]
+        for kind, others in (("metered", lambda r: r in (None, "native")),
+                             ("reported", lambda r: r != "native")):
+            amount = add(kind)
+            short = untold > 0 or any(others(r) for r in unpriced) \
+                or not all(r[f"{kind}_exact"] for r in rows)
+            costs.update({f"{kind}_usd": amount, f"{kind}_partial": amount is not None and short})
         return {"sessions": len(ids), "tokens": add("tokens"),
                 "tokens_state": _cover(len(with_tokens), all(r["tokens_exact"] for r in rows),
                                        len(ids) + untold),
-                "metered_usd": add("metered"), "reported_usd": add("reported"),
-                "cost_state": _cover(len(priced), all(r["cost_exact"] for r in rows),
+                **costs,
+                "cost_state": _cover(len(priced), all(r["metered_exact"] and r["reported_exact"]
+                                                      for r in rows),
                                      len(ids) + untold)}
 
 
@@ -611,7 +626,8 @@ def picture(store, session_id: str, *, asked: bool = False, now: float | None = 
         state = "waiting"
     usage = _Usage(_ledger_rows(), {sid for nodes in groups for node in nodes
                                     for sid in node["sessions"]}
-                   | {sid for ids in drawing.used.values() for sid in ids})
+                   | {sid for ids in drawing.used.values() for sid in ids},
+                   lambda sid: drawing.sessions(sid).get("runtime"))
 
     def priced(work: dict) -> dict:
         return {**{k: v for k, v in work.items() if k != "sessions"},

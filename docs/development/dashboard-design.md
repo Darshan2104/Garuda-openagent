@@ -158,12 +158,13 @@ supporting words, never for something that needs the user.
 
 A page with a figure still has an `h1` with the page's name, at `--fs-section` size.
 
-**Facts.** Two to four figures in a row, without boxes. The note is where partial or reported
+**Facts.** Two to four figures in a row, without boxes; metered and reported cost take
+one each, and are never added. The note is where partial or reported
 figures say so. An unknown figure is the word "unknown" with `data-unknown`.
 
 ```html
-<dl class="facts"><div><dt>cost</dt><dd>$31.70</dd>
-  <dd class="fact-note">$18.42 metered, $13.28 reported</dd></div>
+<dl class="facts"><div><dt>metered cost</dt><dd>$18.42</dd></div>
+  <div><dt>reported cost</dt><dd>$13.28</dd><dd class="fact-note">at least</dd></div>
   <div><dt>cost</dt><dd data-unknown>unknown</dd></div></dl>
 ```
 
@@ -226,7 +227,8 @@ strip). #1270 owns `static/flow_picture.js` and gives both to the other pages:
 
 `static/views_flow.js` is the flow page around it: figures, details panel, phone list, polling.
 What nobody recorded is `null` in the answer and "unknown" on the page. A sum with a gap has a
-`+` in a node and "at least" in words. Metered and reported cost stay two numbers in the details.
+`+` in a node and "at least" in words. Metered and reported cost are never added: two facts, and two figures
+in a node and in the details, each with its own "at least" (`flowCosts`).
 
 A page that lands before that file calls it only when `typeof flowline === "function"`, and
 shows "step 3 of 5, Build" as text otherwise.
@@ -236,7 +238,8 @@ Layout of the full picture, left to right: a spine with one station per group of
 station. Each role and each harness-and-model pair is drawn once, however many steps use it.
 
 - Compute positions from the width the page gives, and draw at that size: text is never scaled.
-- Step and role nodes are 44 high, tasks 27 in two columns, harness nodes 64. The space a row
+- Step and role nodes are 44 high, tasks 27 in two columns, harness nodes 64, or 80 when one has both tokens and
+  a cost to show. The space a row
   of tasks takes is 32. Column widths are shares of the width with a minimum; the gap before
   Roles is the widest, because lines cross there.
 - A line from a step without tasks runs level past the Tasks column and bends after it, so it

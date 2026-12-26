@@ -1446,7 +1446,8 @@ garuda web --allow-workspace .    # then Sessions, and open a flow
   Every node also says its state in words.
 - **Figures.** Time, steps and tasks done, tokens and cost stand above the picture. *At least*,
   or a `+`, means that some work reported nothing. *Unknown* means that nobody recorded it: it
-  is never a zero. *Reported* cost is the harness's own estimate, *metered* cost is Garuda's.
+  is never a zero. *Metered* cost is counted by Garuda and
+  *reported* cost is the harness's own estimate. They are two figures and are never added.
 - **Details.** Pick any node to follow it: its lines stay and the rest steps back. The panel
   shows its state, time, role, harness and model, tokens and cost, the reason of a stop, earlier
   tries, and a link to its session. Pick it again, or press Escape, to see everything.

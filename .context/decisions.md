@@ -12,8 +12,10 @@ before a later step runs; it is a plan, never evidence, and a resume keeps the
 first one. A launch record is now also written for the sessions of parallel,
 delegate and orchestrate steps, so their role and usage are known while they
 run. Crash resume still refuses such a record: it has no supervisor identity.
-**Cost.** The page's headline adds metered and reported cost and says how much is
-which; everywhere else the two stay apart. Earlier tries count for the role and
+**Cost.** Metered and harness-reported cost are never added, as in #1271: two
+headline figures, two figures in a harness node, each with its own "at least". A
+session with no cost makes the figure of its kind short; when its runtime is not
+known, both. Earlier tries count for the role and
 harness that ran them. A quota stop is drawn as paused, not failed.
 
 ## 2026-12-26 — Harness-reported cost is counted by what each report adds; Claude 0.110.1 turns are metered (#1271)

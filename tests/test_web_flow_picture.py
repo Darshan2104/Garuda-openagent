@@ -175,6 +175,34 @@ def test_a_usage_record_finds_its_role_through_its_session(tmp_path, monkeypatch
     assert_catches(scenario, fault, tmp_path)
 
 
+def test_metered_and_reported_cost_are_two_figures_each_with_its_own_gap():
+    """One flow, 0.19 metered and 1.00 reported: 1.19 is nowhere, in the answer or the drawing."""
+    flow = seeds.Flow(SID, "solo", "t", [*SOLO, ("test", "role", ["tester"])], ago=400)
+    flow.ran("plan", "planner", 300, 10, reported=1.0)
+    flow.ran("test", "tester", 200, 10, tokens=5000, metered=0.19)
+    usage = _picture(SID)["usage"]
+    assert (usage["metered_usd"], usage["reported_usd"]) == (0.19, 1.0)
+    assert (usage["metered_partial"], usage["reported_partial"], usage["cost_state"]) == (False, False, "known")
+    flow.ran("fix", "coder", 100, 10)  # a harness that reported nothing: only that figure is short
+    picture = _picture(SID)
+    usage = picture["usage"]
+    assert (usage["metered_partial"], usage["reported_partial"], usage["cost_state"]) == (False, True, "partial")
+    assert 1.19 not in [v for v in usage.values() if isinstance(v, float)]
+    one = picture["harnesses"]["claude/opus"]["usage"]
+    one.update(metered_usd=0.19, tokens=7000)  # both kinds on one node
+    svg = _draw(picture)["svg"]
+    assert "$0.19 metered, $1.00 reported" in svg and "1.19" not in svg
+
+
+def test_work_with_no_session_on_record_leaves_both_costs_short():
+    usage = view._Usage([], {"a"}, lambda sid: None)
+    usage.found["a"] = {"tokens": None, "tokens_exact": True, "metered": 1.0, "reported": 2.0,
+                        "metered_exact": True, "reported_exact": True}
+    assert usage.total({"a"})["metered_partial"] is False
+    short = usage.total({"a"}, untold=1)
+    assert short["metered_partial"] and short["reported_partial"]
+
+
 def test_a_ledger_that_cannot_be_read_makes_usage_unknown(monkeypatch):
     from garuda.observability.ledger import Ledger
 

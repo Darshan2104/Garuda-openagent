@@ -323,27 +323,28 @@ function flowTokensText(usage) {
   return (usage.tokens_state === "partial" ? "at least " : "") + flowTokens(usage.tokens);
 }
 
+/* The two costs, each on its own: what Garuda metered and what a harness said of itself are
+ * different kinds of figure. They are never added. */
+function flowCosts(usage) {
+  return ["metered", "reported"].filter(function (kind) { return usage && typeof usage[kind + "_usd"] === "number"; })
+    .map(function (kind) { return { kind: kind, usd: usage[kind + "_usd"], partial: !!usage[kind + "_partial"] }; });
+}
+
 function flowCostText(usage) {
   if (!usage || usage.cost_state === "none") return "nothing yet";
   var parts = [];
-  if (usage.metered_usd !== null) parts.push(flowUsd(usage.metered_usd) + " metered");
-  if (usage.reported_usd !== null) parts.push(flowUsd(usage.reported_usd) + " reported");
-  return parts.length ? (usage.cost_state === "partial" ? "at least " : "") + parts.join(", ") : "unknown";
+  flowCosts(usage).forEach(function (c) { parts.push((c.partial ? "at least " : "") + flowUsd(c.usd) + " " + c.kind); });
+  return parts.length ? parts.join(", ") : "unknown";
 }
 
-/* One short line for a harness node. */
-function flowUsageLine(usage) {
-  if (!usage) return "usage unknown";
-  if (!usage.sessions) return "not started";
-  var parts = [], cost = [];
-  if (usage.tokens !== null) parts.push(flowTokens(usage.tokens) + (usage.tokens_state === "partial" ? "+" : "") + " tokens");
-  if (usage.metered_usd !== null) cost.push(usage.metered_usd);
-  if (usage.reported_usd !== null) cost.push(usage.reported_usd);
-  if (cost.length) {
-    var sum = cost.reduce(function (a, b) { return a + b; }, 0);
-    parts.push(flowUsd(sum) + (usage.cost_state === "partial" ? "+" : "") + (!parts.length && usage.reported_usd !== null ? " reported" : ""));
-  }
-  return parts.length ? parts.join(", ") : "usage not reported";
+/* The usage of a harness in short lines: its tokens, then its costs. */
+function flowUsageLines(usage) {
+  if (!usage) return ["usage unknown"];
+  if (!usage.sessions) return ["not started"];
+  var lines = [], costs = flowCosts(usage).map(function (c) { return flowUsd(c.usd) + (c.partial ? "+" : "") + " " + c.kind; });
+  if (usage.tokens !== null) lines.push(flowTokens(usage.tokens) + (usage.tokens_state === "partial" ? "+" : "") + " tokens");
+  if (costs.length) lines.push(costs.join(", "));
+  return lines.length ? lines : ["usage not reported"];
 }
 
 /* --- the full picture ------------------------------------------------------- */
@@ -492,7 +493,9 @@ function wingLayout(flow, width) {
     Object.keys(want).forEach(function (k) { want[k] /= n[k]; });
     return wingCrossings(pairs1, sourceY, pos) + wingCrossings(pairs2, pos, want);
   });
-  bottom = Math.max(bottom, WING.top + roleList.length * (WING.node + 14) - 14, WING.top + harnessList.length * (WING.harness + 16) - 16);
+  // One height for all: a line more when some harness has both tokens and a cost to show.
+  var hh = WING.harness + (harnessList.some(function (k) { return flowUsageLines(k.spec.usage).length > 1; }) ? 16 : 0);
+  bottom = Math.max(bottom, WING.top + roleList.length * (WING.node + 14) - 14, WING.top + harnessList.length * (hh + 16) - 16);
   wingPlace(roleList, WING.node, 14, bottom);
   var roleY = {};
   roleList.forEach(function (r) {
@@ -501,12 +504,12 @@ function wingLayout(flow, width) {
   second.forEach(function (e) { harnesses[e.to].ys[e.from] = roleY[e.from]; });
   harnessList.forEach(function (k) { k.want = mean(k.ys); });
   wingOrder(harnessList, function (pos) { return wingCrossings(pairs2, roleY, pos); });
-  wingPlace(harnessList, WING.harness, 16, bottom);
-  harnessList.forEach(function (k) { k.x = hx; k.w = hw; k.h = WING.harness; k.state = flowMix(k.works); add(k); });
+  wingPlace(harnessList, hh, 16, bottom);
+  harnessList.forEach(function (k) { k.x = hx; k.w = hw; k.h = hh; k.state = flowMix(k.works); add(k); });
 
   // Ports, then the lines themselves.
   first.forEach(function (e) { e.toY = roleY[e.to]; });
-  second.forEach(function (e) { e.fromY = roleY[e.from]; e.toY = byId[e.to].y + WING.harness / 2; });
+  second.forEach(function (e) { e.fromY = roleY[e.from]; e.toY = byId[e.to].y + hh / 2; });
   wingPorts(first, "out", "from", "to"); wingPorts(first, "in", "to", "from");
   wingPorts(second, "out", "from", "to"); wingPorts(second, "in", "to", "from");
   function port(top, h, part) { return top + 6 + (h - 12) * part; }
@@ -587,7 +590,8 @@ function flowRoleWords(works) {
   });
   if (next === works.length) return "not started";
   if (out.length) return out.join(", ");
-  return works.some(function (w) { return flowBetween(w.work); }) ? "between turns" : next ? next + " next" : "done";
+  return works.some(function (w) { return flowBetween(w.work); }) ? "between turns" :
+    next ? next + (works.some(function (w) { return w.work.word === "Not run"; }) ? " not run" : " next") : "done";
 }
 
 function wingNodeLabel(flow, n, now) {
@@ -660,7 +664,9 @@ function wingNode(flow, n, now, follow) {
     } else {
       name = n.spec.name || "unknown";
       sub = fitted(n.spec.model || "model unknown", inner, FLOW_FONT.small);
-      third = wingText("", x + 29, y + 52, fitted(flowUsageLine(n.spec.usage), inner, FLOW_FONT.small));
+      flowUsageLines(n.spec.usage).forEach(function (line, i) {
+        third += wingText("", x + 29, y + 52 + i * 16, fitted(line, inner, FLOW_FONT.small));
+      });
       var spent = flowTimeOf(n.works, now);
       if (spent.known) {
         clock = spent.rate ? flowClock(spent.sec) : flowSpan(spent.sec);
