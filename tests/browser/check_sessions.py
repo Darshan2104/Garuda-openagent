@@ -120,7 +120,8 @@ with sync_playwright() as p:
     check("the review is its own badge", "review: approved" in page.locator("#flow-review").inner_text()
           and "not verification" in page.locator("#flow-review").inner_text())
     facts = page.locator("#session-facts")
-    check("verification does not borrow the review", "Not yet" in facts.locator('[data-fact="verification"]').inner_text()
+    check("verification does not borrow the review: a working flow has none yet", facts.locator('[data-fact="verification"]').count() == 0
+          and "Still working" in facts.locator('[data-fact="outcome"]').inner_text()
           and "approved" in facts.locator('[data-fact="review"]').inner_text(), facts.inner_text())
     steps = page.locator("#flow-detail .pipe-step")
     check("the flow is a pipeline of its steps in order", steps.count() == 2

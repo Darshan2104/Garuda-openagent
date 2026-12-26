@@ -378,13 +378,15 @@ def main() -> int:
                 and "reused" not in newest.locator('tr.orch-task[data-task="r1-guide"]').inner_text())
             shot("resumed")
             visit("plain")
-            check("a session without the step has no card and no host", page.locator(
-                ".orch, #session-orchestrate-host").count() == 0)
+            check("a session without the step has no card and no host", page.locator(".orch").count() == 0
+                  and page.locator("#session-orchestrate-host").inner_html() == "")
             page.goto(f"{BASE}#/runs/{flow}", wait_until="load")
             check("the trace page sums it up too", count_is(page, ".orch-attempt-line", 1))
             visit_trace = page.inner_text("#view")
             check("the trace shows the task table, like the session page",
                   page.locator(".orch tr.orch-task").count() > 0, str(page.locator(".orch").count()))
+            page.click("#run-tab-details")
+            visit_trace = page.inner_text("#view")
             check("Measured says the figure is only the lead's first prompt",
                   "lead's first prompt only" in visit_trace)
             check("nothing left this dashboard", all(url.startswith(BASE) for url in asked),

@@ -434,12 +434,12 @@ def main() -> int:
               const stepPill = step && step.querySelector('.pipe-head > .pill');
               const marker = el => el ? getComputedStyle(el, '::before').backgroundImage : '';
               return { text: pill && pill.textContent, state: pill && pill.dataset.state,
-                       marker: marker(pill), reason: (document.querySelector('#session-pause') || {}).textContent,
+                       marker: marker(pill), reason: (document.querySelector('#run-headline') || {}).textContent,
                        pause: step && step.dataset.pause, stepCls: stepPill && stepPill.className,
                        stepMarker: marker(stepPill),
                        cause: (document.querySelector('#session-cause') || {dataset: {}}).dataset.state };
             }""")
-            check(f"paused flow at {width}px: the header says paused", head["text"] == "paused"
+            check(f"paused flow at {width}px: the header says paused", head["text"] == "Paused"
                   and head["state"] == "paused", str(head))
             check(f"paused flow at {width}px: with its reason", "deadline" in (head["reason"] or ""), str(head))
             check(f"paused flow at {width}px: the stopped step is marked paused by attribute",

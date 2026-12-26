@@ -93,12 +93,19 @@ PICTURE = {"session_id": ASK["session_id"], "state": "waiting", "active": True, 
            "usage": {"sessions": 0, "tokens": None, "tokens_state": "none", "metered_usd": None,
                      "reported_usd": None, "cost_state": "none"}}
 
+CONVERSATION = {"session": SESSION, "selected": {}, "lanes": [], "agent": None, "links": {},
+                "consults": {"summary": {"count": 0, "by_status": {}}, "entries": []},
+                "models_used": {"source": "ledger", "label": None, "rows": [], "by_origin": {}, "snapshots": [],
+                                "totals": None}}
+
 
 def session_page(page, *, width_shots=True) -> None:
     """The session page a Flows start lands on, with its operation panel (stubbed session row)."""
     page.route(f"**/api/sessions/{ASK['session_id']}", lambda route: route.fulfill(json=SESSION))
     # The page's flow picture (#1270) reads the same made-up session; it recorded no steps.
     page.route(f"**/api/sessions/{ASK['session_id']}/picture", lambda route: route.fulfill(json=PICTURE))
+    # ...and its Details read what the conversation used: nothing was recorded here either.
+    page.route(f"**/api/sessions/{ASK['session_id']}/conversation", lambda route: route.fulfill(json=CONVERSATION))
     page.goto(BASE + f"#/sessions/{ASK['session_id']}?operation={OPERATION}")
     panel = page.locator("#session-operation-host")
     expect(panel.locator("[data-flow-approval]")).to_have_count(2, timeout=20_000)

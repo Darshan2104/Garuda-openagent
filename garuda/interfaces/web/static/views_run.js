@@ -61,7 +61,7 @@ function loadSessionDetail(page, id, prefixChecked) {
     if (routeParams().focus === "resume" && el("session-resume")) el("session-resume").scrollIntoView({ block: "center" });
     // Landed here from a dashboard start: the operation and its approvals. A running flow this
     // dashboard owns shows them without the link's ?operation= too: they are answered here.
-    var operation = routeParams().operation || ownedOperationToWatch(row);
+    var operation = page.operation = routeParams().operation || ownedOperationToWatch(row);
     if (operation) startSessionOperation(page, operation);
     return row.kind === "flow" ? undefined : loadRunLog(page);
   }, function (err) {
@@ -105,7 +105,7 @@ function mountRunPage(page) {
   render(
     '<div class="run-page" id="run-root">' +
     '<div class="run-top"><div class="run-lead"><div id="session-head"></div>' +
-    '<div id="session-operation-host"></div><div id="session-approvals-host"></div>' +
+    '<div id="session-operation-host"></div>' + runAsksShell() +
     '<div id="session-result-host"></div><div class="run-actions" id="run-actions"></div></div>' +
     '<aside class="panel run-facts" aria-label="How it ended"><dl id="session-facts"></dl></aside></div>' +
     '<div class="run-bar"><div class="segments" role="tablist" aria-label="This run" id="run-tabs">' + runTabs(page).map(function (t) {
@@ -118,10 +118,11 @@ function mountRunPage(page) {
       '<button type="button" class="btn btn-small" id="run-failures">Show failures only</button></div>' +
       '<div id="starter-result-host"></div><div id="session-live-step-host"></div><div id="session-orchestrate-host"></div>' +
       '<div id="run-summary"></div><div id="run-all" hidden>' +
-      (flow ? '<div id="session-flow-host"></div><div id="session-measure-host"></div>' : '<div id="run-trace"></div>') + "</div>") +
+      (flow ? '<div id="session-flow-host"></div>' : '<div id="run-trace"></div>') + "</div>") +
     (flow ? panel("picture", '<div id="flow-picture-host"></div>') : "") +
     panel("files", '<div id="run-files-body"></div>') +
     panel("details", '<div class="session-grid"><div id="session-overview-host"></div><div id="session-usage-host"></div>' +
+      (flow ? '<div id="session-measure-host"></div>' : "") +
       '<div id="conversation-host"></div><div id="starter-evidence-host"></div><div id="session-evidence-body" class="session-evidence"></div>' +
       '<div id="run-raw"></div></div>') + "</div>");
   var root = el("run-root");
@@ -196,6 +197,12 @@ function onRunClick(page, event) {
   if (STATE.sessionPage !== page) return;
   var target = event.target, button = target.closest("button, a");
   onSessionHeadClick(page, event);
+  if (button && button.hasAttribute("data-act") && button.closest("#session-approvals")) {
+    var ask = button.closest(".need");
+    ask.focus({ preventScroll: true });  // the buttons are disabled next, which would drop the focus
+    answerInboxApproval(ask, button.getAttribute("data-act") === "allow");
+    return;
+  }
   if (button) {
     var tab = button.getAttribute("data-tab"), view = button.getAttribute("data-view");
     if (tab) {
@@ -239,7 +246,7 @@ function paintRunTop(page) {
   }
   setPageTitle(runName(row));
   morphInto(el("session-head"), sessionHeadHtml(page));
-  morphInto(el("session-approvals-host"), sessionApprovalsHtml(row));
+  paintRunAsks(page);
   morphInto(el("session-result-host"), sessionResultHtml(row, row.output_withheld ? null : page.artifacts, page));
   morphInto(el("run-actions"), runActionsHtml(page));
   morphInto(el("session-facts"), runFactsHtml(row, page.payload));
@@ -360,7 +367,7 @@ function runStatus(row) {
   if (dashboardCrash(row) || row.crashed) return "crashed";
   if (row.pause) return "paused";
   if (state.work === "queued") return "queued";
-  if (state.work === "waiting" || (state.work === "working" && row.approvals_live > 0)) return "waiting";
+  if (state.work === "waiting" || (state.work === "working" && (runAsked(row) > 0 || (row.steps_asking || []).length))) return "waiting";
   if (isActive(state)) return "working";
   return ACTIVITY_STATUS[state.outcome] ? state.outcome : "no_outcome";
 }
@@ -383,7 +390,11 @@ function runHeadline(row, payload) {
     return ["Working" + (took ? " for " + took : "") + ".", !row.flow ? "" : at && at.step
       ? "Step" + place + " " + at.step + (at.attempt > 1 ? ", attempt " + at.attempt : "") + "." : "Between steps."];
   }
-  if (status === "waiting") return ["It is waiting for you.", row.approvals_live ? plural(row.approvals_live, "approval") + " to answer." : ""];
+  if (status === "waiting") {
+    var asking = row.steps_asking || [], asked = runAsked(row);
+    return ["It is waiting for you.", asking.length === 1 && asking[0].step ? "Step " + asking[0].step + " needs an answer."
+      : asked ? plural(asked, "question") + " to answer." : ""];
+  }
   if (status === "queued") return ["Waiting its turn.", row.queue && row.queue.position ? "Number " + row.queue.position + " in the queue." : ""];
   if (status === "paused") {
     var step = row.flow && row.flow.stop && row.flow.stop.step;
@@ -412,16 +423,55 @@ function sessionHeadHtml(page) {
                     : isLive(row) ? '<span class="meta" id="session-sync">updates by itself</span>' : "") + "</p>";
 }
 
-function sessionApprovalsHtml(row) {
-  var approvals = row.approvals || [];
-  if (!approvals.length) return "";
-  var live = approvals.filter(function (a) { return !a.expired; }).length;
-  return '<section class="need" data-kind="approval" id="session-approvals-panel"><h2 class="need-title">' + plural(live, "approval") + " waiting for you" +
-    (approvals.length > live ? ' <span class="meta">(' + esc(approvals.length - live) + " expired)</span>" : "") + "</h2>" +
-    '<ul id="session-approvals">' + approvals.map(function (a) {
-      return "<li><code>" + esc(a.action) + '</code> <span class="meta">' + esc(a.family) + ", at most " + esc(a.ceiling) +
-        (a.expired ? "; expired, so it will be denied" : "") + "</span></li>";
-    }).join("") + '</ul><div class="need-actions"><a class="btn btn-primary btn-large" href="#/inbox">Answer in Approvals</a></div></section>';
+/* Questions someone can still answer: this session's own and, for a flow, its steps'. */
+function runAsked(row) {
+  return (row.steps_asking || []).reduce(function (n, s) { return n + s.live; }, row.approvals_live || 0);
+}
+
+function runAsksShell() {
+  return '<section id="session-approvals-panel" aria-label="Questions for you" hidden><ul id="session-approvals"></ul><p id="session-approvals-note" class="meta"></p></section>';
+}
+
+/* The requests themselves, with the digest each answer is bound to, come from /api/inbox and are
+ * drawn and answered by the approvals sheet's own code. A card stays the same node until its
+ * request is gone. */
+function paintRunAsks(page) {
+  var panel = el("session-approvals-panel"), row = page.row, count = isLive(row) ? runAsked(row) : 0;
+  var expired = isLive(row) ? (row.approvals_pending || 0) - (row.approvals_live || 0) : 0;
+  if (!count) page.asks = null;
+  var asks = page.asks, shown = asks && asks.items;
+  syncApprovalCards(el("session-approvals"), shown || [], sheetNeedHtml);
+  var note = !count ? "" : asks && asks.error ? "The question could not be loaded: " + esc(apiErrorText(asks.error)) + ' <a href="#/inbox">Open Approvals</a>'
+    : !shown ? "Loading the question…" : "";
+  // A step can wait on something this dashboard cannot answer: its own page says what.
+  if (isLive(row)) (row.steps_asking || []).forEach(function (s) {
+    if (!s.live) note += (note ? " " : "") + 'Its question cannot be answered here. <a href="#/sessions/' + encodeURIComponent(s.session_id) + '">Open step ' + esc(s.step || "") + "</a>";
+  });
+  if (expired > 0) note += (note ? " " : "") + esc(plural(expired, "older request")) + " ran out of time and will be denied.";
+  if (el("session-approvals-note").innerHTML !== note) el("session-approvals-note").innerHTML = note;
+  // The operation panel above shows the asks of the run it watches itself.
+  panel.hidden = !note && !(shown && shown.length);
+  if (count && page.asksRow !== row) { page.asksRow = row; readRunAsks(page); }
+}
+
+/* Once for each read of the row: the list is this run's part of what waits. */
+function readRunAsks(page) {
+  api("/api/inbox").then(function (payload) {
+    if (STATE.sessionPage !== page || !page.row) return;
+    var ids = {};
+    [{ session_id: page.row.session_id }].concat(page.row.steps_asking || []).forEach(function (s) { ids["$" + s.session_id] = true; });
+    page.asks = { items: openApprovals(payload).filter(function (a) {
+      if (a.source === "dashboard-operation" && a.operation_id === page.operation) return false;
+      return ids["$" + a.session_id] || (a.covers || []).some(function (c) { return ids["$" + c.session_id]; });
+    }) };
+    // As on the approvals sheet: an ask listed here is kept alive by the app-level watcher.
+    page.asks.items.forEach(function (a) { if (a.source === "dashboard-operation") watchOperation(a.owner); });
+    keepScrollPosition(function () { paintRunAsks(page); });
+  }, function (err) {
+    if (isSuperseded(err) || STATE.sessionPage !== page) return;
+    page.asks = { items: page.asks && page.asks.items, error: err };
+    paintRunAsks(page);
+  });
 }
 
 /* The result a person reads first: the agent's own last message, or what the flow's last step
@@ -520,6 +570,9 @@ var RUN_CAUSES = {
   plan_failed: { short: "It made no plan.", text: "The planning phase did not produce a plan.", fix: "Say more about what you want, then start it again." }
 };
 
+/* Recorded, but only that it failed: no more a reason than nothing is. */
+var RUN_SAYS_NOTHING = Object.assign(Object.create(null), { error: true, failed: true, unknown: true });
+
 function runCause(code) {
   return Object.prototype.hasOwnProperty.call(RUN_CAUSES, code) ? RUN_CAUSES[code] : null;
 }
@@ -558,7 +611,7 @@ function runWhy(row, payload) {
   why.cause = said.cause;
   why.fix = why.next;
   if (stop && stop.step) why.short = "It stopped at step " + stop.step + ".";
-  why.none = !row.crashed && !row.pause && !code && !why.recorded && !(row.flow && row.flow.state === "interrupted");
+  why.none = !row.crashed && !row.pause && (!code || RUN_SAYS_NOTHING[code]) && !why.recorded && !(row.flow && row.flow.state === "interrupted");
   if (row.crashed && !(row.ownership && row.ownership.reconciliation && row.ownership.reconciliation.path)) why.link = ["#/runtimes", "Open recovery"];
   return why;
 }
@@ -625,12 +678,13 @@ function runFactsHtml(row, payload) {
     note = done + " of " + plural(steps.length, "step") + " finished";
   } else if (status === "crashed") note = "its process is gone";
   else if (status === "completed") note = "the run's own record";
-  var outcome = state.outcome ? (state.outcome === "cancelled" ? "Stopped" : state.outcome[0].toUpperCase() + state.outcome.slice(1)) : isLive(row) ? "Not over yet" : "Not recorded";
+  var outcome = state.outcome ? (state.outcome === "cancelled" ? "Stopped" : state.outcome[0].toUpperCase() + state.outcome.slice(1)) : isLive(row) ? (status === "waiting" ? "Waiting for you" : "Still working") : "Not recorded";
   var verdict = row.verification || {}, checked = RUN_CHECKED[verdict.status];
   var review = flow && flow.review, self = row.self_check, cost = runCost(row, payload), spent = runSpent(row);
   var html = runFact("outcome", "Outcome", row.pause ? "paused" : state.outcome ? word[1] : isLive(row) ? word[1] : "unknown", row.pause ? "Paused" : outcome, note) +
-    runFact("verification", "Verification", checked ? checked[1] : "unknown", checked ? checked[0] : isLive(row) ? "Not yet" : "Not verified",
-      checked ? (verdict.authority ? "checked by " + verdict.authority : "") : isLive(row) ? "" : "no check result was recorded");
+    // Nothing to say about checks while it works; from its end on, always its own fact.
+    (isLive(row) && !checked ? "" : runFact("verification", "Verification", checked ? checked[1] : "unknown", checked ? checked[0] : "Not verified",
+      checked ? (verdict.authority ? "checked by " + verdict.authority : "") : "no check result was recorded"));
   if (self) html += runFact("self-check", "Self-check", null, String(self.status).replace(/_/g, " "), "the agent's own check, not verification");
   if (review) html += runFact("review", "Review", null, reviewLabel(review), "advice from another agent, not verification");
   html += runFact("cost", "Cost", null, cost[0], cost[1]) +
@@ -985,7 +1039,7 @@ function sessionOverviewHtml(row) {
     (task ? '<div id="session-task"><pre class="task-full">' + esc(task) + "</pre>" +
       (sent && sent !== task ? "<details><summary>Show the exact text the agents get</summary><pre class=\"task-full\">" + esc(sent) + "</pre></details>" : "") + "</div>"
       : '<p class="meta" id="session-task">Task not recorded.</p>') +
-    '<p id="session-identity">' + esc(identityText(row)) + (row.agent ? ", agent " + esc(row.agent) : "") + "</p>" +
+    '<p id="session-identity">' + (row.kind === "flow" ? "Flow " + esc((row.flow || {}).name || "name not recorded") : esc(identityText(row)) + (row.agent ? ", agent " + esc(row.agent) : "")) + "</p>" +
     '<p class="meta" id="session-where">' + esc(row.workspace || "workspace not recorded") + (row.branch ? " @ " + esc(row.branch) : "") +
     (row.isolation && row.isolation !== "shared" ? " (" + esc(row.isolation) + ")" : "") + (row.queue ? ", queue: " + esc(queueText(row.queue)) : "") + "</p>" +
     '<p class="meta" id="session-times">' + times + "</p>" +
@@ -1001,10 +1055,10 @@ function sessionUsageHtml(row, streamable) {
 }
 
 function sessionEvidenceHtml(row) {
-  var state = row.state || {};
+  var state = row.state || {}, over = !isLive(row);
   return '<div class="card evidence-block"><h2>State</h2><div class="chips" id="session-state-facts">' +
-    chip("process", state.process) + chip("work", state.work) + chip("outcome", state.outcome || "not recorded", outcomeClass(state.outcome)) +
-    verificationChip(row.verification) + selfCheckChip(row.self_check) + chip("queue", row.queue ? queueText(row.queue) : "none") + "</div></div>" +
+    chip("process", state.process) + chip("work", state.work) + (over || state.outcome ? chip("outcome", state.outcome || "not recorded", outcomeClass(state.outcome)) : "") +
+    (over || RUN_CHECKED[(row.verification || {}).status] ? verificationChip(row.verification) : "") + selfCheckChip(row.self_check) + chip("queue", row.queue ? queueText(row.queue) : "none") + "</div></div>" +
     [failureEvidenceHtml(row.failure_evidence), ownershipHtml(row.ownership), artifactProjectionHtml(row.artifacts)].filter(Boolean).map(function (html) {
       return '<div class="card">' + html + "</div>";
     }).join("");

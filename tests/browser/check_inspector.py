@@ -530,6 +530,7 @@ with sync_playwright() as p:
     if "3 of 4 attempts measured" not in total_text or "$0.0617" not in total_text \
             or "incomplete" not in total_text or api_measures["total"]["reported_cost_usd"] != 0.0616536:
         problems.append(f"the flow total does not match the receipts' measures: {total_text!r}")
+    page.click("#run-tab-details")
     note_node = page.query_selector("#flow-measure-note")
     note = note_node.inner_text() if note_node else ""
     for honest in ("estimate", "occupancy, not billable", "not meter", "not recorded"):

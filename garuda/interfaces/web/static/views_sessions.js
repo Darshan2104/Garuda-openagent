@@ -1349,7 +1349,7 @@ function recordedFailureSentence(row) {
       ? "; the flow resumes when the harness is available."
       : "; it does not resume the flow from this state (garuda recovery status says why).");
   } else if (row.kind === "flow") next = "Next: open the failed step's session below to see what it did.";
-  else if (row.event_log && (row.event_log.native || row.event_log.external)) next = "Next: open the Trace to see the turn where it went wrong, then start it again.";
+  else if (row.event_log && (row.event_log.native || row.event_log.external)) next = "Next: look in its timeline for where it went wrong, then start it again.";
   else next = "Next: start the task again; this session recorded no event log to inspect.";
   return { cause: cause, next: next };
 }

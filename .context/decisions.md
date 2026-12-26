@@ -1,5 +1,17 @@
 # Durable decisions
 
+## 2026-12-27 — One Activity list and one page per run (#1273)
+
+Runs and Sessions showed the same store twice. `GET /api/activity` now gives one
+list with one status word per run; old runs without an outcome and flow steps are
+counted and left out until asked for, and a search looks through all of them. The
+Runs table and charts stay as **Numbers** (`#/runs`). `#/sessions/<id>` and
+`#/runs/<id>` open one page (`static/views_run.js`), on the summary or on every
+turn, so every old link keeps its meaning. A failure is explained only from a
+recorded code or text (`runWhy`); a code without words is shown as recorded, and
+no reason is said to be no reason. While a run works the page has no verification
+fact; from its end on, outcome and verification are always two.
+
 ## 2026-12-26 — Dashboard navigation: five places, one table in index.html (#1268)
 
 The 11 tabs became five places (Home, Start, Activity, Usage, Connections), with

@@ -469,7 +469,7 @@ def crash_leg(browser) -> None:
         start = context.request.get(dashboard.base + "api/scenario-operations/" + start_id, headers=headers).json()
         assert start.get("resumed_by") == resume_id, start
         page.goto(dashboard.base + f"#/sessions/{session}")
-        expect(page.locator("#session-label")).to_have_text("completed", timeout=20_000)
+        expect(page.locator("#session-label")).to_have_text("Done", timeout=20_000)
         page.screenshot(path=str(SHOTS / "owned-crash-resumed.png"), full_page=True)
         assert not errors, errors
         context.close()
