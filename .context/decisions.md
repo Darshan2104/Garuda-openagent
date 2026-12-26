@@ -59,6 +59,24 @@ lacks; a harness's own cost estimate is never added to the metered cost. While
 something is hovered or focused no item changes place. Harness health left Home:
 problems are items there, the rest is on Providers.
 
+## 2026-12-26 — The flow picture draws only what a flow recorded (#1270)
+
+`GET /api/sessions/<id>/picture` (`interfaces/web/flow_picture.py`) is a pure read
+for the flow page and Home. Usage records name a session, never a role, so the
+role comes from the step session's own record; a receipt comes before it and the
+plan after it. What none of them says is null, and "unknown" on the page.
+**Two additions to the record.** A flow writes `flow_plan` at its start (step
+kind, role, harness and configured model), because the configuration may change
+before a later step runs; it is a plan, never evidence, and a resume keeps the
+first one. A launch record is now also written for the sessions of parallel,
+delegate and orchestrate steps, so their role and usage are known while they
+run. Crash resume still refuses such a record: it has no supervisor identity.
+**Cost.** Metered and harness-reported cost are never added, as in #1271: two
+headline figures, two figures in a harness node, each with its own "at least". A
+session with no cost makes the figure of its kind short; when its runtime is not
+known, both. Earlier tries count for the role and
+harness that ran them. A quota stop is drawn as paused, not failed.
+
 ## 2026-12-26 — Harness-reported cost is counted by what each report adds; Claude 0.110.1 turns are metered (#1271)
 
 A captured Claude Code session (adapter 0.110.1, Haiku, two turns, then

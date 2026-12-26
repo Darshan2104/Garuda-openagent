@@ -1271,6 +1271,7 @@ A session's page leads with the work, and keeps the evidence below:
   A completed multi-step flow shows what its last step wrote (for example the plan
   or the review); each **out:** name in its pipeline opens that step's text. A flow
   that stopped says why once, with the command that resumes it.
+- For a flow, the [flow picture](#the-flow-picture) comes first.
 - For a flow, a vertical pipeline of its steps: who ran each (role → harness
   and model), its status, attempts with their duration, workspace change and a
   link to each attempt's session, the artifacts it passed on, and the review
@@ -1461,6 +1462,37 @@ A queue that can't be read shows as `unknown`, not as empty. A session row's
 **≥** when some calls reported none); without one, usage and cost read `unknown`.
 The Usage page has the totals, and a session's detail adds `reported_usage`, what an external harness's adapter
 reported (see [Sessions](../harness/sessions.md#external-harness-sessions)).
+
+### The flow picture
+
+A flow's page opens with a picture of the whole flow, while it runs and after it has finished.
+Read it from left to right: the **steps**, the **tasks** a lead agent handed out, the **roles**
+that do them, and the **harness and model** each role runs on. Steps on the same branch run at
+the same time.
+
+```bash
+garuda web --allow-workspace .    # then Sessions, and open a flow
+```
+
+- **Now.** What works is solid blue with its own clock. What needs you is orange, paused is
+  violet, failed is red, crashed is a diamond, and what has not started has a dashed border.
+  Every node also says its state in words.
+- **Figures.** Time, steps and tasks done, tokens and cost stand above the picture. *At least*,
+  or a `+`, means that some work reported nothing. *Unknown* means that nobody recorded it: it
+  is never a zero. *Metered* cost is counted by Garuda and
+  *reported* cost is the harness's own estimate. They are two figures and are never added.
+- **Details.** Pick any node to follow it: its lines stay and the rest steps back. The panel
+  shows its state, time, role, harness and model, tokens and cost, the reason of a stop, earlier
+  tries, and a link to its session. Pick it again, or press Escape, to see everything.
+- **Many tasks.** Above 24 tasks the finished ones become one node, such as **32 done**. Pick it
+  to list them. A failed task always keeps its own node.
+- **Keyboard.** Tab reaches every node and the arrow keys walk between them. Enter picks one. A
+  screen reader hears its name, state, role, harness and model.
+- **Phone.** Under 860 px the picture is a list with the same facts.
+
+The picture updates every three seconds and stops when the flow is over. For steps that have not
+started it shows the roles that were configured when the flow began. A flow started by an older
+Garuda has no such record, so its later steps show no role until they run.
 
 ## Chat
 
@@ -1981,6 +2013,7 @@ The main routes:
 | `GET /api/sessions` | Newest first: `limit` an integer >= 1 (default 100, capped at 500), `offset` >= 0, `q` (search) and `state` (a state label) filter across every session. `sessions` holds each row: the four facts, the derived `crashed` label, `pause` (why a stopped flow is paused on a resumable stop, or `null`), queue position, worker, approvals waiting (`approvals_pending`, of which `approvals_live` not expired), agent digest, resume provenance; with `total`, `matched`, `counts` (per state label, after the search), `next_offset` and `unreadable_sessions` |
 | `GET /api/sessions/<id>` | One session, with pending approvals (counted as on its list row and in the inbox), `approval_summary` (every ask: `requested`, `allowed`, `denied`, `by_outcome`, and `pending` while one can still be answered), its stored `final_message`, `files_changed`, `ended_at`/`duration_ms`, `starter_origin` and, for a flow, its steps, attempts, review outcome and `flow_progress`; `flow.orchestrate` holds the task table of a flow with an `orchestrate` step and is absent otherwise |
 | `GET /api/sessions/<id>/stream` | Live events as server-sent events (the session page polls `/api/runs/<id>/tail` instead) |
+| `GET /api/sessions/<id>/picture` | What the flow picture draws: steps, tasks, roles, harnesses and usage, unrecorded values as `null`. 404 for a session that is not a flow |
 | `GET /api/sessions/<id>/conversation` | The Models used, links and lanes data |
 | `POST /api/sessions/<id>/cancel` | Stop a background session (write) |
 | `GET /api/overview` | Home's sessions, selected from every session: crashed, waiting and paused sessions (each list `items`, at most 50, and `total`), running sessions with a flow's in-flight step and `flow.steps` (each step's `id`, `state` and `tasks`), `recent` (the last 8 finished sessions), `finished` (the last 8 finished runs, without the sessions of flow steps and consults, and without paused flows), `resume_check` on the newest paused flows a dashboard started, and approval counts (`waiting` includes `live`, the asks this dashboard holds for flows it started) |

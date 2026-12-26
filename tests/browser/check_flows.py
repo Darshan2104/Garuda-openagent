@@ -88,9 +88,17 @@ SESSION = {"session_id": ASK["session_id"], "name": "two-step", "label": "runnin
            "approvals": [], "starter_origin": False, "runtime": "native"}
 
 
+PICTURE = {"session_id": ASK["session_id"], "state": "waiting", "active": True, "started_at": None, "now": 0,
+           "steps_known": True, "groups": [], "harnesses": {}, "roles": {},
+           "usage": {"sessions": 0, "tokens": None, "tokens_state": "none", "metered_usd": None,
+                     "reported_usd": None, "cost_state": "none"}}
+
+
 def session_page(page, *, width_shots=True) -> None:
     """The session page a Flows start lands on, with its operation panel (stubbed session row)."""
     page.route(f"**/api/sessions/{ASK['session_id']}", lambda route: route.fulfill(json=SESSION))
+    # The page's flow picture (#1270) reads the same made-up session; it recorded no steps.
+    page.route(f"**/api/sessions/{ASK['session_id']}/picture", lambda route: route.fulfill(json=PICTURE))
     page.goto(BASE + f"#/sessions/{ASK['session_id']}?operation={OPERATION}")
     panel = page.locator("#session-operation-host")
     expect(panel.locator("[data-flow-approval]")).to_have_count(2, timeout=20_000)

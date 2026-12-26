@@ -48,6 +48,7 @@ from typing import Any
 
 from garuda.flows import artifacts as art
 from garuda.flows import measure, patch_change, prompting, protections, stray_changes
+from garuda.flows.plan_record import step_plan
 from garuda.workspace.confined_acp import Confinement, ConfinementRefused, require_image
 
 JOURNAL = "journal.jsonl"
@@ -2436,6 +2437,7 @@ class FlowRunner:
         self.store.update_meta(self.flow_session, {
             "kind": "flow", "flow": {"name": self.name, "steps": [s["id"] for s in
                                                                  self.steps]},
+            "flow_plan": step_plan(self.steps, self.resolved.config),
             "flow_state": "running",
             **({"flow_resume_request": request_reference} if request_reference is not None else {}),
             "review_policies": [{"step": s["id"], "reviewer": s["review"]["by"],

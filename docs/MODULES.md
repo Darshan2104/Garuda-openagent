@@ -1158,6 +1158,14 @@ adds `flow.orchestrate` to `GET /api/sessions/<id>` from the same progress recor
 plan and summary, every text and list bounded. `static/views_orchestrate.js` draws it
 and patches the page in place (`morphInto`), so opened notes, scroll and focus stay.
 
+The flow picture (#1270) is `interfaces/web/flow_picture.py`: `picture` answers
+`GET /api/sessions/<id>/picture` from the read model's flow view, launch records, step
+sessions and the usage ledger (`_Sessions` finds the role of a usage record's session).
+`flows/plan_record.py` writes the plan it draws for later steps (`flow_plan`).
+`static/flow_picture.js` draws it (`flowline`, `wing`, `wingUpdate`) and
+`static/views_flow.js` is the page around it. The browser check is
+`tests/browser/check_flow_picture.py`; its `seed` also feeds `tests/test_web_flow_picture.py`.
+
 Read-only roles (#1239, `orchestrate.read_only`) may lead and take `paths: []` tasks.
 `session_plans` asks the engine's `_check_confinement_image` for each harness one, so a
 role with neither an image nor the separated tier stops with
