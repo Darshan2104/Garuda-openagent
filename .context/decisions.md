@@ -1,5 +1,16 @@
 # Durable decisions
 
+## 2026-12-26 — Start page writes no settings (#1274)
+
+Start adds no server route: it reads `/api/flows` and `/api/connections` and
+starts through the existing preview and start requests, one click for both, with
+one operation id per preview so a retry cannot start twice. Choosing a model per
+role in the browser was left out. The user's `garuda.yaml` has comments and an
+order the user cares about, PyYAML loses both, and Garuda has no editor that
+changes one value in place; a rewrite of the whole file from a web page is not a
+small, safe change. The page never offers `garuda init` over a file that only
+fails to parse, because that command replaces the file.
+
 ## 2026-12-26 — Log in and log out of every harness from the dashboard (#1274)
 
 The dashboard runs only commands a vendor documents and only from the manifest.

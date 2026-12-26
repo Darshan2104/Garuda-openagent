@@ -125,10 +125,10 @@ More: [Setup](#setup) shows where each configuration value came from,
     calls, diffs, tokens, cost and the models used. Every run row links to
     its session, and every session row to its trace.
 
-4.  **Check your setup**
+4.  **Check your logins**
 
-    **Providers** shows whether each harness and API provider is installed and
-    logged in. **Setup** shows your roles, flows and agents.
+    **Connections** shows which subscriptions are logged in, and logs you in
+    or out of each one (in write mode).
 
 5.  **Restart in write mode to act**
 
@@ -140,8 +140,8 @@ More: [Setup](#setup) shows where each configuration value came from,
     ```
 
     Now **Approvals** has Allow and Deny, **Chat** is available, and
-    **Flows** → pick a flow → **Preview** → **Start flow** starts a flow on
-    Linux (elsewhere, **Copy** the `garuda flow run` command).
+    **Start** takes a task and starts a flow on Linux (elsewhere it copies the
+    `garuda flow run` command). See [Start](#start).
 
 </div>
 
@@ -218,7 +218,9 @@ the page you were on.
 
 | To | Go to | Needs |
 |---|---|---|
-| Start a configured flow | **Flows**, pick the flow, fill **Task**, **Preview**, then **Start flow** | Write mode on Linux; elsewhere **Copy** the `garuda flow run` command |
+| Start something, step by step | **Start**: describe the task, pick who does it, fix what is missing, press **Start** | Write mode on Linux; elsewhere **Copy command** |
+| Log in to or out of a subscription | **Connections** | Write mode |
+| Start a flow with checks and sources | **Flows**, pick the flow, fill **Task**, **Preview**, then **Start flow** | Write mode on Linux; elsewhere **Copy** the `garuda flow run` command |
 | Run a task as a role, or ask a role a question | **Starters** → **Run a task as a chosen role** (**Start run**) or **Ask a configured role a question** (**Ask role**) | Write mode on Linux; elsewhere copy the command |
 | Answer an approval | **Approvals** (the count in the top bar), or the operation panel on the session page | Write mode |
 | Resume a stopped dashboard flow | The flow's session page → **Resume** | Write mode, the dashboard that started it ([Resume a dashboard flow](#resume-a-dashboard-flow)) |
@@ -229,30 +231,33 @@ the page you were on.
 
 A flow started here runs its steps on the harnesses its roles name (Claude
 Code, Codex, OpenCode and so on), so install and log in to them first
-([Vendor setup](external-harnesses.md#vendor-setup)); **Providers** shows
+([Vendor setup](external-harnesses.md#vendor-setup)); **Connections** shows
 whether each is logged in.
 
 ## Pages
 
-The top bar has five places. A place with more than one page shows them in a
-small switch at the top of the page. On a phone the places are a bar at the
+The top bar has five places. Start and Connections each have one page that
+covers the usual case and links to detailed pages; on those, and in Activity, a
+small switch at the top moves between the pages of the place. On a phone the places are a bar at the
 bottom of the screen.
 
 | Place | Page | Route | What it's for |
 |---|---|---|---|
 | Home | Overview | `#/` (also `#/overview`) | The landing page: what needs you, what is running, what finished last, and the health of the harnesses your roles use |
+| Start | Start | `#/start`, `#/start?flow=<name>&workspace=N` | Describe a task, pick who does it, see what is missing, start it or copy the command ([Start](#start)) |
 | Start | Flows | `#/flows`, `#/flows/<name>?workspace=N` | Every flow you can run (yours, the project's, the packaged examples): its pipeline, readiness, a preview, and an owned Linux start in write mode |
 | Start | Starters | `#/starters`, `#/starters/<id>` | Five packaged journeys, configured readiness, preview/copy, and owned Linux flow starts in write mode |
 | Start | Chat | `#/chat` | A conversation with the native agent or a logged-in external harness (not in `--read-only`) |
 | Activity | Sessions | `#/sessions` | State, queue, approvals and control for each session (flow, Stop) |
 | Activity | Runs | `#/runs` | Traces and metrics of what each agent did: turns, tool calls, diffs, tokens, cost, models used, consults |
 | Usage | Usage | `#/usage` | Totals and breakdowns from the usage ledger; CSV or JSON export |
+| Connections | Connections | `#/connections` | Every subscription: logged in or not, log in, log out, limits, install steps ([Connections](#connections)) |
 | Connections | Setup | `#/setup` | Roles, flows, agents, where each value came from, diagnostics |
 | Connections | Providers | `#/providers` | Each harness and API provider: install, login, limits |
 | Connections | Runtimes | `#/runtimes` | Runtime health, handoffs and recovery |
 | (top bar) | Approvals | `#/inbox` | Every waiting approval; Allow or Deny |
 
-`#/start`, `#/activity` and `#/connections` open the first page of that place.
+`#/activity` opens the first page of that place.
 
 ## Finding your way
 
@@ -391,6 +396,36 @@ show an inline error with **Retry** if they fail; the rest of the page stays
 usable. The page refreshes every 10 seconds (Setup and Providers every
 minute) while the tab is visible, updates rows in place, and has no control
 that changes anything.
+
+## Start
+
+The shortest way from a task to agents at work. Open `#/start`.
+
+1. **Say what should get done** in the big field. What you type is kept in this
+   tab until it starts.
+2. **Pick who does it.** Each card is one of your flows, a packaged example,
+   **One agent** (a role does the task, nobody reviews it), **Ask a question** (a
+   role reads and answers) or **Just chat**. Its drawing is the shape of the flow:
+   a dot is a step, dots side by side work at the same time. What needs setup
+   first is under **more, after some setup**.
+3. **Read the panel.** It names the workspace, each role with its tool and model,
+   and whether that tool is ready. **Log in** opens the vendor's sign-in right
+   there ([how it works](#log-in-to-a-runtime)); **Install** leads to Connections.
+   Anything else that is missing is under **Before it can start** with the command
+   or the setting that fixes it. A login that was never checked does not stop you;
+   it is tried when the work starts, and **Check now** asks the tools.
+4. **Press the button.** On Linux in write mode it says **Start**: the page asks the
+   server for a fresh preview, starts exactly that one, and opens its session.
+   Everywhere else it says **Copy command**, and the command is shown: paste it in
+   a terminal.
+
+On a fresh install, with no roles yet, the page shows the setup instead: connect a
+tool, run `garuda init --flows pair` in a terminal, come back. A `garuda.yaml` that
+cannot be read is reported as that, with its message, and nothing is offered.
+
+**Steps, checks and more options** opens the flow's own page with your task filled
+in, for sources, checks and the full preview. The page writes no settings: which
+model a role uses is changed in `garuda.yaml`.
 
 ## Flows
 

@@ -1,10 +1,11 @@
 """Fake vendor CLIs and one configuration for the Connections and Start checks (#1274).
 
-    GARUDA_GLOBAL_SETTINGS=<file> python seed_connections.py ROOT
+    GARUDA_GLOBAL_SETTINGS=<file> python seed_connections.py ROOT [--fresh]
 
 Writes ROOT/bin with a stand-in for each harness (never a real vendor command; run the
 dashboard with that directory, /usr/bin and /bin as its whole PATH and ROOT/home as HOME),
 the user's roles beside the settings file, and one flow at work on Codex in ROOT/sessions.
+With ``--fresh`` only the stand-ins are written: no roles, limits or runs.
 Each stand-in keeps "logged in" as an empty marker file in HOME. How each one behaves:
 
 * claude: logged in; its login prints a link and asks for the code (``demo-ok``).
@@ -197,6 +198,7 @@ def write_limits() -> None:
 if __name__ == "__main__":
     root = Path(sys.argv[1])
     write_clis(root)
-    write_config()
-    write_limits()
-    write_running_flow(root / "sessions")
+    if "--fresh" not in sys.argv:
+        write_config()
+        write_limits()
+        write_running_flow(root / "sessions")

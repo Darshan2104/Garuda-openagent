@@ -23,7 +23,7 @@ function connRank(card) {
 function connectionsView() {
   render('<header class="lead"><h1 class="visually-hidden">Connections</h1><svg class="bone" height="104" aria-hidden="true">' +
     '<rect width="46%" height="46" rx="10"/><rect y="58" width="60%" height="46" rx="10"/></svg></header>' +
-    '<div role="status"><span class="visually-hidden">Loading</span></div><svg class="bone" height="150" aria-hidden="true">' +
+    '<div role="status"><span class="visually-hidden loading">Loading</span></div><svg class="bone" height="150" aria-hidden="true">' +
     '<rect width="49.4%" height="150" rx="18"/><rect x="50.6%" width="49.4%" height="150" rx="18"/></svg>');
   return connLoad();
 }
