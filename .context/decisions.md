@@ -7684,3 +7684,26 @@ and a completed flow's journal is never reopened. CI logs and comments are
 untrusted: filtered by author, bounded, redacted and fenced to the reviewed
 step's first attempt only; the reviewer never sees them. Rounds are capped and
 each must change the pushed tree. This is a guardrail, not a sandbox.
+
+## 2026-12-26: a drafted flow is untrusted text and a person's yes is the only way in (#1278)
+
+`garuda flow new` asks one of the user's roles for a flow and treats the answer
+as untrusted. Only one flow and new roles are read from it. A new role may name
+only a harness and model the user's `garuda.yaml` already has, may not have more
+permission than the user's own roles on that harness, and may not set approvals,
+a fallback, consult or an agent. The real loader, the `config check` role rows
+and `FlowRunner.check_roles` (the engine's own start refusals, without a launch)
+must all pass; one repair gets the exact errors. The flow goes to the user file
+only, a name in use (user, project or packaged) is refused, and there is no
+`--yes`: without a terminal nothing is written. A yes covers exactly what was
+shown, so the file is read again before the write and any change refuses. A yes
+may turn on `approvals.signoff_steps` or `approvals.parallel_edits` (shown
+first, refused when the user set it to false); `settings.yaml` is never written.
+The preview's powers come from Garuda's role rules, and a role it cannot judge
+"can do everything". The session gets an empty folder, so it may use the
+separated read-only tier without the user's opt-in, which exists for steps that
+read a workspace; a native role gets no tools. The skill is package data of
+`garuda/flow_authoring`, not a default skill, so ordinary runs do not carry it.
+The eval (`evals/flow-authoring`) judges a flow by running it with the fake
+agent, never by a model or by reading the YAML's style, and never runs a command
+an answer names. Models are measured by hand; CI grades stored answers.

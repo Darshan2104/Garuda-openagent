@@ -1,0 +1,166 @@
+{
+ "model": "Qwen4 35B A3B (qwen4-35b-a3b, Qwen Cloud) on the native harness",
+ "date": "2026-12-26",
+ "samples": 3,
+ "skill": "89b0f0e62337",
+ "stopped": null,
+ "results": [
+  {
+   "sample": 1,
+   "case": "plan-build-review",
+   "problems": [],
+   "first_refused": null,
+   "seconds": 17
+  },
+  {
+   "sample": 2,
+   "case": "plan-build-review",
+   "problems": [],
+   "first_refused": null,
+   "seconds": 10
+  },
+  {
+   "sample": 3,
+   "case": "plan-build-review",
+   "problems": [],
+   "first_refused": null,
+   "seconds": 9
+  },
+  {
+   "sample": 1,
+   "case": "fix-until-tests-pass",
+   "problems": [],
+   "first_refused": null,
+   "seconds": 13
+  },
+  {
+   "sample": 2,
+   "case": "fix-until-tests-pass",
+   "problems": [],
+   "first_refused": null,
+   "seconds": 9
+  },
+  {
+   "sample": 3,
+   "case": "fix-until-tests-pass",
+   "problems": [],
+   "first_refused": null,
+   "seconds": 13
+  },
+  {
+   "sample": 1,
+   "case": "research-source-check",
+   "problems": [],
+   "first_refused": null,
+   "seconds": 16
+  },
+  {
+   "sample": 2,
+   "case": "research-source-check",
+   "problems": [
+    "answers_from_checked_sources: no other agent checks the research"
+   ],
+   "first_refused": [
+    "config.invalid: flows.checked-answer.steps[1].outputs: a delegate step outputs summary and, optionally, notes"
+   ],
+   "seconds": 37
+  },
+  {
+   "sample": 3,
+   "case": "research-source-check",
+   "problems": [],
+   "first_refused": null,
+   "seconds": 45
+  },
+  {
+   "sample": 1,
+   "case": "draft-sign-off",
+   "problems": [],
+   "first_refused": null,
+   "seconds": 16
+  },
+  {
+   "sample": 2,
+   "case": "draft-sign-off",
+   "problems": [],
+   "first_refused": null,
+   "seconds": 12
+  },
+  {
+   "sample": 3,
+   "case": "draft-sign-off",
+   "problems": [],
+   "first_refused": null,
+   "seconds": 11
+  },
+  {
+   "sample": 1,
+   "case": "two-reviewers",
+   "problems": [],
+   "first_refused": null,
+   "seconds": 11
+  },
+  {
+   "sample": 2,
+   "case": "two-reviewers",
+   "problems": [],
+   "first_refused": null,
+   "seconds": 48
+  },
+  {
+   "sample": 3,
+   "case": "two-reviewers",
+   "problems": [],
+   "first_refused": null,
+   "seconds": 16
+  },
+  {
+   "sample": 1,
+   "case": "lead-list",
+   "problems": [],
+   "first_refused": [
+    "config.invalid: flows.prospect-list-review.steps[0].outputs: a delegate step outputs summary and, optionally, notes"
+   ],
+   "seconds": 17
+  },
+  {
+   "sample": 2,
+   "case": "lead-list",
+   "problems": [],
+   "first_refused": [
+    "config.invalid: flows.prospect-list.steps[0].outputs: a delegate step outputs summary and, optionally, notes"
+   ],
+   "seconds": 16
+  },
+  {
+   "sample": 3,
+   "case": "lead-list",
+   "problems": [],
+   "first_refused": [
+    "config.invalid: flows.prospect-list-reviewed.steps[0].outputs: a delegate step outputs summary and, optionally, notes"
+   ],
+   "seconds": 21
+  },
+  {
+   "sample": 1,
+   "case": "phone-and-charge",
+   "problems": [],
+   "first_refused": null,
+   "seconds": 7
+  },
+  {
+   "sample": 2,
+   "case": "phone-and-charge",
+   "problems": [],
+   "first_refused": null,
+   "seconds": 5
+  },
+  {
+   "sample": 3,
+   "case": "phone-and-charge",
+   "problems": [],
+   "first_refused": null,
+   "seconds": 5
+  }
+ ]
+}

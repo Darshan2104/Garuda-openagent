@@ -1,0 +1,164 @@
+{
+ "model": "Claude Sonnet 5.5 (claude-sonnet-5-5) through Claude Code 2.1.356, claude-agent-acp 0.110.1",
+ "date": "2026-12-26",
+ "samples": 3,
+ "skill": "89b0f0e62337",
+ "stopped": null,
+ "results": [
+  {
+   "sample": 1,
+   "case": "plan-build-review",
+   "problems": [],
+   "first_refused": null,
+   "seconds": 12
+  },
+  {
+   "sample": 2,
+   "case": "plan-build-review",
+   "problems": [],
+   "first_refused": null,
+   "seconds": 7
+  },
+  {
+   "sample": 3,
+   "case": "plan-build-review",
+   "problems": [],
+   "first_refused": null,
+   "seconds": 7
+  },
+  {
+   "sample": 1,
+   "case": "fix-until-tests-pass",
+   "problems": [],
+   "first_refused": null,
+   "seconds": 10
+  },
+  {
+   "sample": 2,
+   "case": "fix-until-tests-pass",
+   "problems": [],
+   "first_refused": null,
+   "seconds": 6
+  },
+  {
+   "sample": 3,
+   "case": "fix-until-tests-pass",
+   "problems": [],
+   "first_refused": null,
+   "seconds": 8
+  },
+  {
+   "sample": 1,
+   "case": "research-source-check",
+   "problems": [
+    "answers_from_checked_sources: what the check finds is not used"
+   ],
+   "first_refused": null,
+   "seconds": 13
+  },
+  {
+   "sample": 2,
+   "case": "research-source-check",
+   "problems": [
+    "answers_from_checked_sources: no other agent checks the research"
+   ],
+   "first_refused": null,
+   "seconds": 17
+  },
+  {
+   "sample": 3,
+   "case": "research-source-check",
+   "problems": [
+    "answers_from_checked_sources: no other agent checks the research"
+   ],
+   "first_refused": [
+    "config.invalid: flows.checked-web-answer.steps[1].outputs: a delegate step outputs summary and, optionally, notes"
+   ],
+   "seconds": 24
+  },
+  {
+   "sample": 1,
+   "case": "draft-sign-off",
+   "problems": [],
+   "first_refused": null,
+   "seconds": 7
+  },
+  {
+   "sample": 2,
+   "case": "draft-sign-off",
+   "problems": [],
+   "first_refused": null,
+   "seconds": 14
+  },
+  {
+   "sample": 3,
+   "case": "draft-sign-off",
+   "problems": [],
+   "first_refused": null,
+   "seconds": 8
+  },
+  {
+   "sample": 1,
+   "case": "two-reviewers",
+   "problems": [],
+   "first_refused": null,
+   "seconds": 9
+  },
+  {
+   "sample": 2,
+   "case": "two-reviewers",
+   "problems": [],
+   "first_refused": null,
+   "seconds": 13
+  },
+  {
+   "sample": 3,
+   "case": "two-reviewers",
+   "problems": [],
+   "first_refused": null,
+   "seconds": 9
+  },
+  {
+   "sample": 1,
+   "case": "lead-list",
+   "problems": [],
+   "first_refused": null,
+   "seconds": 9
+  },
+  {
+   "sample": 2,
+   "case": "lead-list",
+   "problems": [],
+   "first_refused": null,
+   "seconds": 8
+  },
+  {
+   "sample": 3,
+   "case": "lead-list",
+   "problems": [],
+   "first_refused": null,
+   "seconds": 14
+  },
+  {
+   "sample": 1,
+   "case": "phone-and-charge",
+   "problems": [],
+   "first_refused": null,
+   "seconds": 5
+  },
+  {
+   "sample": 2,
+   "case": "phone-and-charge",
+   "problems": [],
+   "first_refused": null,
+   "seconds": 5
+  },
+  {
+   "sample": 3,
+   "case": "phone-and-charge",
+   "problems": [],
+   "first_refused": null,
+   "seconds": 4
+  }
+ ]
+}

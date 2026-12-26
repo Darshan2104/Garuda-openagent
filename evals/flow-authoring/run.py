@@ -64,6 +64,8 @@ def main() -> int:
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--samples", type=int, default=3)
     parser.add_argument("--case", action="append", choices=sorted(BY_ID))
+    parser.add_argument("--model-name", help="The exact model to record, when the role names an "
+                                             "alias (default: the role's harness and model)")
     parser.add_argument("--no-held-out", action="store_true",
                         help="Leave out the cases kept unseen while the skill is tuned")
     args = parser.parse_args()
@@ -71,7 +73,8 @@ def main() -> int:
     args.out.mkdir(parents=True, exist_ok=False)
     cases = [c for c in CASES if (not args.case or c.id in args.case)
              and not (args.no_held_out and c.held_out)]
-    report = {"model": " · ".join(v for v in (plan.runtime_id, plan.model_id) if v),
+    report = {"model": args.model_name or " · ".join(
+        v for v in (plan.runtime_id, plan.model_id) if v),
               "date": dt.date.today().isoformat(), "samples": args.samples,
               "skill": hashlib.sha256(skill.text().encode()).hexdigest()[:12],
               "stopped": None, "results": []}
