@@ -54,7 +54,6 @@ class Draft:
     #: ``flows`` switches the user must turn on in settings.yaml before a run.
     switches: tuple[str, ...] = ()
     notes: str = ""
-    advice: list[dict] = field(default_factory=list)
     resolved: gy.Resolved | None = None
     #: The whole new garuda.yaml, and whether it had to be written out afresh.
     text: str = ""
@@ -87,7 +86,7 @@ def prompt(request: str, setup: Setup, *, name: str | None = None) -> str:
 How to answer:
 - Give exactly one ```yaml block. It holds `flows:` with one flow and, only if you need new roles, `roles:` with just the new ones. No other top-level key.
 - {f"Name the flow {name}." if name else "Give the flow a short, new name in lower-case-with-hyphens."}
-- After the block, add at most three short plain sentences for the user: what you assumed, or what the flow will not do.
+- After the block, add at most three short plain sentences for the user: what you assumed, and anything asked for that the flow will not do. Leave out settings and commands; Garuda explains those.
 - If a flow cannot do the main thing the request asks for, give no YAML. Answer with one line that starts with `{REFUSAL}` and says in plain words what is not possible and what a flow could do instead.
 - You have no tools and need none. Do not ask questions; the answer is final."""
 
@@ -106,7 +105,7 @@ You already answered this once. Garuda checked that answer and refused it.
 {listed}
 </problems>
 
-Answer again in full, as described above, with every problem fixed. Change nothing else."""
+Answer again in full, as described above, with every problem fixed. Garuda names the first problem it meets, so go through the rest of the flow with the guide too. Change nothing that is right."""
 
 
 # --- reading the answer --------------------------------------------------------------------
@@ -151,7 +150,7 @@ def read(answer: str) -> tuple[dict, str]:
         raise Problems([f"the block is not valid YAML: {exc}"]) from exc
     if not isinstance(doc, dict):
         raise Problems(["the YAML block must hold `flows:` with one flow"])
-    return doc, printable(_BLOCK.sub("", text).strip())[:1000]
+    return doc, printable(text[_BLOCK.search(text).end():].strip())[:1000]
 
 
 # --- checking it -----------------------------------------------------------------------------
@@ -227,7 +226,7 @@ def _role_problems(draft: Draft, setup: Setup) -> list[str]:
     mine = replace(draft.resolved, config={
         **draft.resolved.config,
         "roles": {k: v for k, v in draft.resolved.config["roles"].items() if k in used}})
-    rows, external = _role_rows(mine, prepare_runtime_catalog(setup.workspace), probe=False,
+    rows, _external = _role_rows(mine, prepare_runtime_catalog(setup.workspace), probe=False,
                                 probe_plan=None)
     found = [f"roles.{row['role']}: {row['detail']}" for row in rows if row["status"] == ERROR]
     if found:
@@ -245,12 +244,6 @@ def _role_problems(draft: Draft, setup: Setup) -> list[str]:
             return [f"step {exc.step}: {exc}"]
         except (gy.GarudaConfigError, RegistryError) as exc:
             return [str(exc)]
-    from garuda.config import flow_advice
-    from garuda.interfaces.config_check import flow_advice_rows
-
-    only = replace(draft.resolved, config={**draft.resolved.config,
-                                           "flows": {draft.name: draft.flow}})
-    draft.advice = flow_advice_rows(only, external, protections_on=flow_advice.protections_on())
     return []
 
 

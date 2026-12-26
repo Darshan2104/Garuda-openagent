@@ -146,6 +146,7 @@ def _new(args, *, confirmed, interactive) -> int:
     print(f"[garuda] added {draft.name} to {target} (the old file is {backup})")
     if switches:
         print("\n".join(switches))
+    print("[garuda] `garuda config check` has tips for it, for example time limits")
     print(f'[garuda] nothing was started. Run it with: garuda flow run {draft.name} -t "YOUR TASK"')
     return 0
 

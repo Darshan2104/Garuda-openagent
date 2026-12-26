@@ -61,6 +61,7 @@ class Home:
         self.config = self.agent / "garuda.yaml"
         self.bin = folder / "bin"
         self.log = folder / "prompts.jsonl"
+        folder.mkdir(parents=True, exist_ok=True)
         self.agent.mkdir(parents=True)
         self.bin.mkdir()
         self.config.write_text((HERE / "home.yaml").read_text(encoding="utf-8"), encoding="utf-8")
@@ -236,9 +237,9 @@ def read(answer: str, home: Home, *, name: str | None = None) -> drafts.Draft:
         return drafts.check(answer, mine, home.config.read_text(encoding="utf-8"), name=name)
 
 
-def grade(case: Case, answer: str, folder: Path) -> list[str]:
-    """The problems of ``answer``; none is a pass. ``folder`` must not exist yet."""
-    folder.mkdir(parents=True)
+def grade(case: Case, answer: str, folder: Path, *, until: str | None = None) -> list[str]:
+    """The problems of ``answer``; none is a pass. ``folder`` must not exist yet, or be empty.
+    With ``until`` no further scenario runs once a problem holds that text."""
     home = Home(folder)
     try:
         draft = read(answer, home)
@@ -255,5 +256,7 @@ def grade(case: Case, answer: str, folder: Path) -> list[str]:
     trial = Trial(home, draft)
     problems: list[str] = []
     for scenario in case.scenarios:
+        if until and any(until in problem for problem in problems):
+            break
         problems += [f"{scenario.__name__}: {line}" for line in scenario(trial)]
     return problems

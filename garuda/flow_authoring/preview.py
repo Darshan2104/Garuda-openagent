@@ -40,8 +40,8 @@ def step_facts(draft: Draft, setup: Setup, step: dict) -> tuple[str, Powers]:
         command = run if isinstance(run, str) else " ".join(run)
         where = f" (in {step['check']['cwd']})" if step["check"].get("cwd") else ""
         return "Garuda runs a command, no agent", Powers(
-            "the command can change files", f"runs on your computer: {command}{where}",
-            "the command can use the network")
+            run=f"runs on your computer: {command}{where}",
+            edit="its command can change files", web="its command can use the network")
     if "parallel" in step:
         agents = [_agent(draft, setup, role, no_edits=True) for role in step["parallel"]]
         return "at the same time: " + ", ".join(a for a, _ in agents), _join([p for _, p in agents])
@@ -104,9 +104,10 @@ def lines(draft: Draft, setup: Setup, target) -> list[str]:
         what, can = step_facts(draft, setup, step)
         out.append(f"  {number}. {step['id']}: {what}")
         out += [f"       {line}" for line in _flow_of(step)]
-        found = [text for text in (can.edit, can.run, can.web) if text]
-        warnings += [f"  ! {step['id']}: {text}" for text in found]
-        if not found:
+        found = [text for text in (can.run, can.edit, can.web) if text]
+        if found:
+            warnings.append(f"  ! {step['id']}: {'; '.join(found)}")
+        else:
             calm.append(step["id"])
     out += ["", "What it can touch:"]
     out += warnings
@@ -123,14 +124,6 @@ def lines(draft: Draft, setup: Setup, target) -> list[str]:
     if draft.switches:
         out += ["", "Before its first run you must turn on, in settings.yaml: "
                 + ", ".join(f"flows.{key}" for key in draft.switches)]
-    tips: dict[str, list[dict]] = {}
-    for item in draft.advice:
-        tips.setdefault(item["code"], []).append(item)
-    if tips:
-        out += ["", "Tips (it runs without them):"]
-        for items in tips.values():
-            where = ", ".join(dict.fromkeys(i["step"] for i in items if i.get("step")))
-            out.append(f"  {where or draft.name}: {items[0]['fix']}")
     if draft.notes:
         out += ["", "The model's own notes (Garuda did not check them):"]
         out += [f"  | {line}" for line in draft.notes.splitlines() if line.strip()]

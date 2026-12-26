@@ -157,6 +157,8 @@ names. The packaged `plan-build-review` plans, builds and reviews one change.
 |---|---|
 | `garuda flow list` | The flows you can run here, with their roles |
 | `garuda flow list --json` | The same as JSON |
+| `garuda flow new "Plan it, build it, then have another agent review it"` | Describe a workflow; it is drafted, checked, shown, and added after your yes |
+| `garuda flow skill --install claude` | Teach Claude Code (or `codex`, `garuda`) to write flows |
 | `garuda config show --flow plan-build-review` | Print one flow, to copy into your `garuda.yaml` |
 | `garuda config show --flow pair --json` | The same as JSON |
 | `garuda flow run plan-only -t "Plan how to add pagination"` | Plan only; nothing is edited |

@@ -1183,6 +1183,24 @@ a flow's design, never errors, and never change the exit code. See
 | `dashboard.read_only` | The dashboard was started with `--read-only`, so it lists a flow's start as unavailable and shows the command to copy instead. | Start `garuda web` without `--read-only` to start flows from the dashboard. |
 | `chat.too_many` | The dashboard already has 8 conversations open on external harnesses and refused to open another (HTTP 429). | Close a conversation you no longer need, then start the new one. |
 
+### Creating a flow from a description
+
+`garuda flow new` and `garuda flow skill` print `Error: CODE: message` and exit 2. None of these changed a file.
+
+| Code | Meaning | What to do |
+|---|---|---|
+| `flow.description_missing` | There is no description, or an empty one. | Give it in quotes, or with `-f FILE`. |
+| `flow.description_unreadable` | The file given with `-f` cannot be read as text. | Check the path and that it is a UTF-8 text file. |
+| `flow.no_roles` | Your user `garuda.yaml` has no roles, and a flow is made of roles. | Run `garuda init`. |
+| `flow.name_taken` | A user, project or packaged flow already has the name given with `--name`. | Pick another name; `garuda flow list` shows the taken ones. |
+| `flow.author_unavailable` | None of your roles can write the draft read-only. The message gives the reason for each. | Name a native, Claude Code or Codex role with `--role`, or give the harness a Docker image. |
+| `flow.draft_failed` | The role gave no answer, for example at a login or usage limit. | Run `garuda doctor`, or use another `--role`. |
+| `flow.draft_invalid` | The draft was still refused after one correction. The lines above the error say why. | Say more about who does what, or use a stronger role. |
+| `flow.new_requires_confirmation` | The draft is fine, but there is no terminal to say yes in. | Run it in a terminal, or copy the YAML yourself. |
+| `flow.config_changed` | `garuda.yaml` changed while the question was open. | Run the command again. |
+| `flow.config_not_written` | The file could not be written. | Check its permissions. |
+| `flow.skill_not_installed` | A different copy of the skill is already there, or the folder cannot be written. | Move your copy away, then install again. |
+
 ### Flow start and configuration
 
 These refusals come before a flow's first step. The CLI prints `Error: CODE: message` and exits 2.

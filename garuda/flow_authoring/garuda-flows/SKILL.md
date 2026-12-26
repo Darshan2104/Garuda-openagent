@@ -27,7 +27,7 @@ flows:
         role: coder
         inputs: [plan]
         outputs: [patch]
-        prompt: Follow the plan and run the tests you touch.
+        prompt: Follow the plan. End with what you changed and why.
         review: {by: reviewer, max_rounds: 2}
       - {id: review, role: reviewer, inputs: [plan, patch], outputs: [review], prompt: "Check every item of the plan in the code."}
 ```
@@ -54,7 +54,7 @@ Keys of a flow: `description`, `steps`, and optionally `isolation: worktree` (wo
 
 ## Roles and what they may do
 
-Use the roles that exist, by name. Check what each may do before you give it a job: a role that asks before every change cannot edit in a flow, because nobody answers.
+Use the roles that exist, by name. Check what each may do before you give it a job: a role that asks before every change cannot edit in a flow, because nobody answers. The same goes for commands: only a role that may run commands can run tests or a build. When none can, let a `check` step run the command, or leave the running to the user and say so.
 
 Define a new role only when no existing one fits. Copy `harness` and `model_id` from an existing role; never write a model name that is not there. Set `permissions`: `readonly` (changes nothing), `smart` (may edit files) or `auto` (also runs commands and more on its own judgement).
 
@@ -86,15 +86,23 @@ If the user says nothing may be changed, every step must be read-only and no ste
 `{id: approve, signoff: {artifact: notes, max_rounds: 2}}`
 - Only `id` and `signoff`. The step just before it must be a `role` step without `review` that outputs that artifact: `plan`, `notes` or `summary`.
 - If the person rejects with a note, that step runs again, `max_rounds` times at most.
-- Not together with `check` or `on_result` in one flow.
 
 **`check`**: Garuda runs a command, no agent. It passes when the command exits with 0.
 `{id: test, check: {run: "make test", timeout_min: 20}, outputs: [findings], on_result: {check.failed: fix}, max_hops: 3}`
 - Use the exact command the user gave. Never make one up: if none is known, use a review instead.
 - May set only `id`, `check`, `outputs: [findings]`, `on_result` and `max_hops`. Without `on_result`, a failure stops the flow.
-- Not in a flow with `review`, `parallel`, `delegate` or `signoff`.
 
 **`orchestrate`**: `{id: solve, orchestrate: {lead: ROLE, agents: {writer: "What it does", checker: {role: ROLE, prompt: "What it does"}}, max_rounds: 3, max_parallel: 3}}`. It outputs `[summary]`.
+
+## What goes together in one flow
+
+First decide who has the last word, because one flow has room for one of these endings:
+
+- **A command decides** (`check`, `on_result`): then no `review`, `parallel`, `delegate` or `signoff` anywhere in the flow.
+- **An agent decides** (`review`, which must be the last step): a `signoff` may come earlier, for example on the plan or a draft. No `check`.
+- **A person decides** (`signoff` at or near the end): agents can still read and criticise before it, through `findings`. No `check`, and no `review` on the step it waits for.
+
+If the request wants two of them, take the one that matters most, let agents do the rest as plain steps, and tell the user what you left out.
 
 ## Send work back: the review loop
 
@@ -148,7 +156,11 @@ flows:
 ## Mistakes that get a flow refused or make it useless
 
 - An input no earlier step outputs, or a made-up type such as `report`, `draft` or `sources`.
+- A step id as an input, such as `inputs: [draft-quiz]`. Write the type, or `{type: notes, from: draft-quiz}`.
+- `check` in a flow that also has `review: {by: ...}`. See "What goes together".
 - `review` on a step while the last step is not the reviewer, or the last step lacks `outputs: [review]`.
+- Telling a role that cannot run commands to run the tests and report. It will be refused, or worse, guess.
+- `outputs: [review]` on a last step while no step has `review: {by: ...}`. Its "send back" then sends nothing back. Add the loop, or give a `summary`.
 - Asking for "send it back" and writing a plain second step that only comments: use a review loop.
 - Two kinds in one step, such as `role` with `check`.
 - `parallel` with roles that are not `permissions: readonly`.

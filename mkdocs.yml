@@ -166,6 +166,7 @@ nav:
       - Start here:
           - Your first flow: workflows/first-flow.md
           - Use your subscriptions: workflows/subscriptions.md
+          - Create a flow from a description: workflows/describe-a-flow.md
           - Build your own workflow: workflows/build-your-own.md
       - Define:
           - Roles: workflows/roles.md
@@ -219,6 +220,7 @@ nav:
           - SpreadsheetBench: evaluation/spreadsheet-bench.md
           - PDF and OfficeQA: evaluation/pdf-officeqa.md
           - Dual-model routing: evaluation/dual-model-routing.md
+          - Flow authoring: evaluation/flow-authoring.md
   - SDK:
       - sdk/index.md
       - Run the harness: sdk/harness.md

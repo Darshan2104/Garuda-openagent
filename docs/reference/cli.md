@@ -581,6 +581,40 @@ garuda flow list --json
 | `--workspace DIR` | Project (default `.`) |
 | `--json` | One object per flow: `name`, `source`, `description`, `steps`, `roles`, `missing_roles` |
 
+### `garuda flow new`
+
+Describe a workflow in plain words; one of your roles drafts it, read-only,
+Garuda checks it, and it is added to your user `garuda.yaml` only after a yes in
+a terminal. [Create a flow from a description](../workflows/describe-a-flow.md)
+explains the preview and the errors.
+
+```bash
+garuda flow new "Plan the change, build it, then have another agent review it"
+garuda flow new -f description.md --role planner --name weekly-report
+```
+
+| Flag | Use |
+|---|---|
+| `DESCRIPTION` | What the flow should do; asked for in a terminal when left out |
+| `-f FILE`, `--file FILE` | Read the description from a file |
+| `--role ROLE` | Your role that writes the draft (default: `defaults.role`, else `planner`, `lead`, `coder`, then any other that can) |
+| `--name NAME` | The new flow's name (default: the draft names it) |
+| `--workspace DIR` | Project whose flow names count as taken too (default `.`) |
+
+Exit `0` when the flow was added or you said no, `1` when the agent says a flow
+cannot do it, `2` for any refusal (`Error: CODE: message`). Only the first
+changes a file. There is no `--yes`.
+
+### `garuda flow skill`
+
+Print the guide an agent needs to write flows, or install it as a skill for
+Garuda, Claude Code or Codex. A copy that differs is never overwritten
+(`flow.skill_not_installed`).
+
+```bash
+garuda flow skill --install claude
+```
+
 ### `garuda flow run`
 
 Run a flow by name. Each step runs as its role; step `limits`
