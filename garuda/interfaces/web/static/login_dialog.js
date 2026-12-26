@@ -192,7 +192,9 @@ function loginHost(url) {
 
 function loginRunsText(runs) {
   var names = runs.map(function (r) { return r.name; }).filter(function (n, i, all) { return all.indexOf(n) === i; });
-  var text = names.slice(0, 3).join(", ") + (names.length > 3 ? " and " + (names.length - 3) + " more" : "");
+  var shown = names.slice(0, 3);
+  if (names.length > 3) shown.push((names.length - 3) + " more");
+  var text = shown.length > 1 ? shown.slice(0, -1).join(", ") + " and " + shown[shown.length - 1] : shown.join("");
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 

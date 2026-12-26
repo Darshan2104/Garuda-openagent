@@ -46,7 +46,6 @@ def providers(route):
     for card in body["harnesses"]:
         if card["id"] in ("claude", "codex"):
             card["available"] = True
-            card["login_command"] = {"claude": "claude auth login", "codex": "codex login"}[card["id"]]
             card["login"] = {"state": "authenticated" if card["id"] == "claude" else "logged_out",
                              "checked_at": time.time() - 600}
     route.fulfill(response=response, json=body)

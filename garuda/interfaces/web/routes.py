@@ -1454,10 +1454,12 @@ def _providers(request: Request, ctx: DashboardContext, _match) -> Response:
     """One card per harness and per API provider: limits with their source and time,
     observed use "through Garuda only". Reads records; starts nothing."""
     from garuda.interfaces.web import providers
-    from garuda.interfaces.web.runtimes import list_runtimes, registry_from_context
+    from garuda.interfaces.web.runtimes import list_runtimes, registry_from_context, with_login_actions
 
     registry = registry_from_context(ctx.extra, str(ctx.workspace))
-    entries = list_runtimes(registry=registry, memo=ctx.discovery)
+    # Copies: the login commands (Home's Log in button) must not reach the memoized records.
+    entries = with_login_actions(
+        [dict(e) for e in list_runtimes(registry=registry, memo=ctx.discovery)], registry)
     payload = providers.cards(entries, {m.runtime_id: m for m in registry.manifests})
     payload["native_models"] = providers.native_models(
         default_model=ctx.live.default_model if ctx.live else None)

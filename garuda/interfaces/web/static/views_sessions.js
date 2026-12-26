@@ -2439,13 +2439,13 @@ function answerInboxApproval(item, allow) {
   }).then(function () {
     item.removeAttribute("data-busy");
     item.setAttribute("data-state", "recorded");
-    result.textContent = "answer recorded — the broker decides";
+    result.textContent = "answer recorded; the run picks it up next";
     if (typeof refreshInboxBadge === "function") refreshInboxBadge();
     if (!inbox || STATE.inbox !== inbox) return;
     // The request stays pending on disk until the broker decides; this page has answered it.
     inbox.answered[item.__key] = true;
     paintInboxCount(inbox);
-    toast("Answer recorded — the broker decides");
+    toast("Answer recorded; the run picks it up next");
     setTimeout(function () {
       if (STATE.inbox !== inbox) return;
       item.remove();
