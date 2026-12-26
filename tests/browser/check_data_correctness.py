@@ -143,6 +143,10 @@ with sync_playwright() as p:
     check("ACP turns read not metered", text(page, "#tile-acp") == "not metered",
           text(page, "#tile-acp"))
     check("the adapter reports are counted, not summed", "1 adapter report" in text(page, "#tile-acp-sub"))
+    reported = text(page, "#tile-cost-reported")
+    check("the harness's own cost is shown, apart from the metered one",
+          reported == "Reported by the harness: $0.0200 from 1 session"
+          and "0.02" not in text(page, "#tile-cost"), reported)
     tokens = text(page, "#tile-tokens")
     check("unrecorded tokens read unknown, not 0", tokens == "unknown", tokens)
     check("usage table headers sit over their values", aligned(header_alignment(page, "#harness-model-table")),

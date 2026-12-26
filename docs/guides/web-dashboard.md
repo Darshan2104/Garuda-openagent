@@ -1673,6 +1673,11 @@ tokens and duration per native call.
 - **Unknown tokens are never zero either.** Calls that recorded no token count
   read *unknown*, and a mixed row shows the known sum beside how many calls
   recorded none.
+- **The harness's own cost has its own line** in the Cost tile, for example
+  *Reported by the harness: $0.0200 from 1 session*. It is the harness's
+  estimate, counted once per harness session even after a resume, and never added
+  to the metered cost. See
+  [Cost reported by the harness](../features/usage-and-limits.md#cost-reported-by-the-harness).
 - **ACP turns read *not metered*** while external harnesses' usage is recorded
   only as adapter snapshots (running figures, never summed); the tile counts
   those reports and the sessions that sent them.
@@ -1923,7 +1928,7 @@ The main routes:
 | `GET /api/overview` | The Overview's session sections, selected from every session: crashed, waiting and paused sessions (each list `items`, at most 50, and `total`), running sessions with a flow's in-flight step, the last 8 finished, and approval counts (`waiting` includes `live`, the asks this dashboard holds for flows it started) |
 | `GET /api/inbox` | Every pending approval across every session, with the digest an answer must bind (`approvals`, from the session files, as the CLI reads them), and `live`: the asks this dashboard holds for flows and runs it started, each with its `owner`, `digest`, operation, session and the broker's timeout and grace; listing them refreshes no heartbeat |
 | `POST /api/sessions/<id>/approvals/<approval>` | Answer one: `{"allow": true, "digest": "…"}` (write) |
-| `GET /api/usage?range=24h\|7d\|30d` | Usage statistics |
+| `GET /api/usage?range=24h\|7d\|30d` | Usage statistics. `measures` and every table row carry `cache_read_tokens` (`null` when no call reported it), `cache_read_unknown` (calls that did not) and `cache_hit_rate`. `reported_cost` holds the external harnesses' own cost figures: `state` (`none`, `unknown`, `partial`, `known`), `known_usd`, `sessions` and `sessions_unknown`, in total and per `harness_model`, `daily`, `by_project` and `by_session` |
 | `GET /api/usage/export?range=…&format=csv\|json` | Usage export |
 | `GET /api/providers`, `POST /api/providers/refresh` | Provider cards and `native_models` (credential state per configured model); refresh (write) |
 | `GET /api/setup` | The Setup view |

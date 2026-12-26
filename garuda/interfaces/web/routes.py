@@ -1247,6 +1247,7 @@ def _usage(request: Request, ctx: DashboardContext, _match) -> Response:
     import time as _time
 
     from garuda.core import usage_stats
+    from garuda.observability import reported_cost
     from garuda.observability.ledger import Ledger
 
     name = _usage_range(request)
@@ -1262,7 +1263,10 @@ def _usage(request: Request, ctx: DashboardContext, _match) -> Response:
         return invalid("Project identity recovery cannot be verified; usage grouping is unavailable.")
     records = list(Ledger().records(since=now - 31 * 86400))
     payload = usage_stats.stats(records, name, now, project_aliases=aliases)
-    _name_projects(payload["by_project"], ctx.store, aliases)
+    # The harnesses' own cost figures, beside the metered cost and never in it (#1271).
+    reported = payload["reported_cost"] = reported_cost.report(
+        records, *usage_stats.window(name, now), project_aliases=aliases)
+    _name_projects(payload["by_project"] + reported["by_project"], ctx.store, aliases)
     return ok(annotate_usage_unknowns(payload, records, name, now, project_aliases=aliases))
 
 
@@ -1306,10 +1310,10 @@ def annotate_usage_unknowns(payload: dict, records: list[dict], range_name: str,
     records that carry no token field at all give, row for row, how many of each row's
     units are unknown; every row gets ``tokens_state`` (none/unknown/partial/known).
 
-    ACP usage is recorded as adapter snapshots (running figures, never summed) until an
-    adapter version's semantics are proved (``observability.acp_usage.PROVED`` is empty),
-    so ``acp_turns`` is 0 by construction. ``acp_reports`` counts the snapshots and the
-    sessions that sent them, so the page can say what it does not meter instead of "0".
+    ACP usage is recorded as adapter snapshots (running figures, never summed), and per turn
+    only for an adapter version proved to report per turn (``observability.acp_usage.PROVED``).
+    ``acp_reports`` counts the snapshots and the sessions that sent them, so the page can say
+    what it does not meter instead of "0".
     """
     from garuda.core import usage_stats
 
@@ -1333,6 +1337,8 @@ def annotate_usage_unknowns(payload: dict, records: list[dict], range_name: str,
         "per_turn_metered": bool(payload["measures"].get("acp_turns")),
         "note": "external harnesses' usage reports are adapter snapshots (running figures); "
                 "Garuda does not meter them per turn until an adapter version is proved",
+        "turn_tokens_note": "a turn's tokens are those of the harness's main agent: work of its "
+                            "own subagents is in the reported cost but not in these counts",
     }
     return payload
 

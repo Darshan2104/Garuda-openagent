@@ -158,6 +158,8 @@ A JSON-RPC error from the harness becomes a typed exception in `garuda/acp/proto
 
 Usage is a snapshot, not a bill. `_on_usage` keeps only plain numbers: context used and size, a USD cost when the harness reports one, the model name (Claude), and Claude's rate-limit snapshot (status, reset, window). After each turn, `record_turn_acp_usage` in `garuda/observability/usage.py` stores the turn's last report on the session and folds all of them into a `usage_summary`. It runs even when the turn failed, so a failed turn keeps the cost its harness reported.
 
+The reported cost is a running total, so `garuda/observability/reported_cost.py` counts only what each report adds to the highest one before it. The answer to `session/prompt` can also carry the turn's token counts. They are recorded per turn only for adapter versions listed in `PROVED` (`garuda/observability/acp_usage.py`), each with captured evidence.
+
 ### 9. Close
 
 `AcpProcess.close` terminates the whole process group: SIGTERM, a 5-second grace, SIGKILL, a 3-second grace, then a bounded check that no member remains. Repeated closes share one cleanup result. The docstring is careful here too: this is a cleanup guardrail, not confinement. A descendant that starts its own session has left the group.

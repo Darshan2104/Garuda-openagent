@@ -115,7 +115,14 @@
     "approval_denied": false,
     "raw_stop_reason": "end_turn",
     "state": "completed",
-    "stop_reason": "end_turn"
+    "stop_reason": "end_turn",
+    "turn_usage": {
+     "cache_read_tokens": 12335,
+     "cache_write_tokens": 10916,
+     "input_tokens": 2,
+     "output_tokens": 4,
+     "total_tokens": 23257
+    }
    },
    "turn": 1
   },
