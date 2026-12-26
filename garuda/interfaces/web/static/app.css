@@ -1654,6 +1654,16 @@ tr.session-row[data-pause] { --row-c: var(--st-pause-dot); }
 
 /* --- #1270 flow page and picture layout: begin --- */
 /* flow_picture.js (new), views_orchestrate.js */
+/* The strip: states the shared part does not name. */
+.flowline .station[data-state="queued"] { stroke: var(--st-queue-dot); }
+.flowline .station[data-state="crashed"] { fill: var(--st-crash-dot); stroke: none; }
+.flowline .station[data-state="paused"] { stroke: none; }
+.flowline .station[data-state="cancelled"] { fill: var(--st-unknown-dot); stroke: none; }
+.flowline .station[data-state="unknown"] { stroke: var(--st-unknown-dot); stroke-dasharray: 2 2; }
+.flowline text[data-state="failed"] { fill: var(--st-fail); font-weight: 600; }
+.flowline text[data-state="crashed"] { fill: var(--st-crash); font-weight: 600; }
+.flowline text[data-state="paused"] { fill: var(--st-pause); font-weight: 600; }
+.wing-edge[data-state="crashed"] { stroke: var(--st-crash-dot); stroke-width: 2; stroke-dasharray: none; opacity: 1; }
 /* --- #1270: end --- */
 
 /* --- #1272 Usage: begin --- */
