@@ -115,8 +115,16 @@ class _Sessions:
             meta = self._store.load_meta(session_id)
             role, state = _dict(meta.get("role")), _dict(meta.get("state"))
             over = state.get("work") is not None and state["work"] not in ACTIVE_WORK
-            return {"role": role.get("name"), "runtime": role.get("runtime_id"),
-                    "model": role.get("model_id") or reported_model(meta),
+            # A session started without a role still records its runtime segments: the same
+            # place ``session_row`` reads, so Home and the picture name one harness.
+            segments = _list(meta.get("runtime_segments"))
+            segment = _dict(segments[-1]) if segments else {}
+            asked = meta.get("model")
+            if not isinstance(asked, str) or asked.startswith("acp:"):
+                asked = None  # ``acp:<harness>`` names the harness, not a model
+            return {"role": role.get("name"),
+                    "runtime": role.get("runtime_id") or segment.get("runtime_id"),
+                    "model": role.get("model_id") or reported_model(meta) or asked,
                     "started_at": _epoch(meta.get("created_at")),
                     "ended_at": _epoch(meta.get("updated_at")) if over else None,
                     "outcome": state.get("outcome") if over else None}
