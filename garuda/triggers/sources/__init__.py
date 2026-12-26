@@ -57,6 +57,9 @@ class Source:
     """The interface. Only ``name``, :meth:`parse` and :meth:`describe` are required."""
 
     name: str
+    #: Why ``garuda triggers run`` cannot start this source's triggers, for a flow that is
+    #: useless without a real event; None when it can.
+    not_by_hand: str | None = None
 
     def parse(self, raw):
         """The validated settings under ``on.<name>``; ``ValueError`` refuses them."""
@@ -87,6 +90,11 @@ class Source:
         """The folder the flow runs in; called once, in the flow's own process, just
         before it starts. An exception is a run that could not start."""
         return workspace
+
+    def docker_only(self, spec, event: Event) -> bool:
+        """Whether this event's flow may run only in Docker. ``garuda flow run`` then
+        checks every step before the first one starts, and refuses the flow otherwise."""
+        return False
 
     def add_commands(self, subparsers) -> None:
         """Add ``garuda triggers`` subcommands. Each sets ``source_command`` to a

@@ -122,7 +122,9 @@ class FlowExecutionService:
         attempt gets the fenced feedback. None is every other run, unchanged.
 
         ``trigger`` (:mod:`garuda.triggers.runner` only, #1279) names the trigger and
-        event that started the flow; the session records it and nothing else changes.
+        event that started the flow; the session records it. With ``docker_only: True`` in
+        it the flow is refused, now and on a resume, unless all of it runs in Docker
+        (:mod:`garuda.flows.docker_only`, #1280). Nothing else changes.
         """
         # Only a run that waits out its stops here has a process behind flow.infra_wait.
         self._infra_waiter = bool(wait_for_quota)
@@ -780,6 +782,9 @@ class FlowExecutionService:
         if not rerun_checks:  # a check phase run again launches no step; its checks ask
             await _refuse_missing_docker(request)
 
+        started_by = trigger if not resumed else self.store.load_meta(flow_session).get("trigger")
+        docker_only = isinstance(started_by, dict) and started_by.get("docker_only") is True
+
         async def execute(path, session, execution, worktree):
             runner = engine.FlowRunner(self.store, path, name, flow, resolved, task=task,
                                        launcher=launch_step, flow_session=session,
@@ -823,6 +828,10 @@ class FlowExecutionService:
                                else "delegate or retrying flows")}
                     else:
                         runner.quota_recovery = candidate
+            if docker_only:  # a fork's pull request (#1280), on a resume too
+                from garuda.flows.docker_only import require_docker
+
+                await asyncio.to_thread(require_docker, runner, request)
             if rerun_checks:
                 if request is None:
                     raise engine.FlowStopped("flow.verification_reconciliation_required",

@@ -1,10 +1,15 @@
 # Triggers
 
-Run a flow by itself at a time you choose, with a history, limits and a message when it could not start.
+Run a flow by itself at a time you choose or when something happens, with a history, limits and a message when it could not start.
 
 A trigger says "when this happens, run this flow". You write it once in your
 own settings file, turn triggers on, and Garuda starts the flow with nobody
-watching. Today a trigger can be a schedule: a time of day, or every few hours.
+watching. It can start on:
+
+- **a schedule**: a time of day, or every few hours;
+- **[GitHub](#github-pull-requests-and-issues)**: a pull request or an issue is opened,
+  updated or labelled;
+- **[a webhook](#start-a-flow-from-a-webhook)**: another service sends a web request.
 
 ```mermaid
 flowchart LR
@@ -22,6 +27,8 @@ flowchart LR
 
 - A nightly review of yesterday's commits.
 - A dependency check every Monday morning.
+- A review of each pull request your team opens.
+- A look at a failed CI run or a monitoring alert, as soon as it is reported.
 - Any flow you now start from your own cron line, but want to see in one place
   and never have running twice.
 
@@ -79,7 +86,7 @@ and `garuda flow show FLOW_ID` says which trigger started the flow.
 
 | Key | Meaning |
 |---|---|
-| `on` | What starts it. One source: `schedule` |
+| `on` | What starts it. One of `schedule`, [`github`](#github-pull-requests-and-issues) and [`webhook`](#start-a-flow-from-a-webhook) |
 | `flow` | The flow's name, as `garuda flow list` shows it in that folder |
 | `task` | The task the flow gets |
 | `workspace` | The folder it runs in: a full path, or one that starts with `~/` |
@@ -99,6 +106,150 @@ Under `on.schedule`, set `at` or `every`:
 Trigger names use lower-case letters, digits, `-` and `_`. One mistake anywhere
 in the block refuses the whole block: nothing starts until you fix it, and
 `garuda doctor` names the problem.
+
+## GitHub pull requests and issues
+
+Start a flow when somebody you name opens, updates or labels a pull request or
+an issue. Garuda asks GitHub about once a minute through the
+[GitHub CLI](https://cli.github.com) (`gh`), with the login you already have.
+It needs no public address, and it stores no token.
+
+```yaml title="~/.agent/settings.yaml"
+triggers:
+  review-prs:
+    on:
+      github:
+        repo: owner/name
+        event: pull_request.opened
+        authors: [alice, bob]
+    flow: dual-review
+    task: "Review this pull request."
+    workspace: ~/code/name
+    overlap: queue_one
+```
+
+`workspace` is your clone of that repository. Run `gh auth status` once to see
+that `gh` is logged in. The timer has no variables from your shell, so a login
+that is only in `GH_TOKEN` does not work here.
+
+| Key under `on.github` | Meaning |
+|---|---|
+| `repo` | `owner/name` on github.com |
+| `event` | `pull_request.opened`, `pull_request.updated` (new commits), `pull_request.labeled`, `issue.opened` or `issue.labeled` |
+| `authors` | Required. The GitHub logins whose pull requests or issues may start the flow. An app is written with its ending, such as `"dependabot[bot]"` |
+| `label` | The label to wait for. Required for the two `labeled` events, and only used there |
+| `forks` | `true` also accepts pull requests from forks, in Docker only. Default `false`. See [Pull requests from forks](#pull-requests-from-forks) |
+
+### What starts a run
+
+- **The first look only records what is there.** Turning a trigger on never
+  starts work for an old pull request, issue or label. For `updated`, a
+  repository with hundreds of open pull requests takes a few minutes to record;
+  `garuda triggers list` says so until it is done.
+- **One run for each event.** For `updated` that is one run for each new last
+  commit: several pushes between two looks count as one. Adding a label again
+  after it was taken off is a new event.
+- **Comments never start a flow**, and Garuda posts nothing back to GitHub.
+- `garuda triggers run` does not work for these triggers, because there is no
+  pull request or issue to run on.
+
+An event that does not start a flow is still in `garuda triggers history`, as
+`skipped`, with one of these codes:
+
+| Code | Why |
+|---|---|
+| `author_not_listed` | The author of the pull request or issue is not in `authors` |
+| `fork` | It comes from a fork, and `forks` is not `true` |
+| `label_removed` | The label was taken off again before Garuda looked |
+| `closed` | It was closed before Garuda looked |
+| `reopened` | An old pull request was opened again. Its next new commit starts a run |
+| `too_many_labels` | One pull request or issue got over 100 labels between two looks |
+
+The usual limits count too: with `overlap: skip`, a second pull request that
+comes while a flow still runs is skipped for good. `queue_one` lets one wait.
+
+### Which files the flow sees
+
+For a pull request, Garuda fetches the exact commit of the event into its own
+Git worktree and runs the flow there. Your checkout, your branches and your
+uncommitted changes stay as they are. Leave `isolation` out: the pull request
+already has a folder of its own. For an issue, the flow runs in `workspace`, or
+in a worktree of it with `isolation: worktree`.
+
+- The flow, the roles and the checks come from **your** files: your user
+  `garuda.yaml` and the one in your clone. A `garuda.yaml` in the pull request
+  is not used.
+- Garuda runs no Git hook while it fetches and checks out, and no filter such as
+  Git LFS, so LFS files stay small pointer files. Submodules are not fetched.
+- The title, text, author and address of the event reach the flow as data inside
+  a fence, marked as untrusted, cut to 16,000 characters and with secrets taken
+  out. They also name the commit the pull request is compared with, so an agent
+  can run `git diff BASE...HEAD`.
+
+**Cleanup.** The folders are in `worktrees/` beside your `settings.yaml`. Each
+new checkout removes those of the same clone that are older than 7 days, are not
+in use and have no changes. One with changes in it stays until you remove it:
+`git worktree list` in your clone shows it, and `git worktree remove PATH`
+removes it.
+
+!!! warning "The people in `authors` can run code on your computer"
+    A flow that tests or builds a pull request runs that pull request's code as
+    you. A coding agent may also read settings and instructions from its files.
+    The fence helps a model to see what is data; it does not stop a
+    determined author. List only people you would give this computer to. Anyone who
+    can push to an author's branch counts as that author.
+
+### Pull requests from forks
+
+With `forks: true` a pull request from a fork may start the flow, if its author
+is in `authors` **and** the whole flow runs in Docker. Garuda checks this before
+the first step and tries the Docker image. If anything would run on your computer,
+nothing starts, and the history says `flow.docker_required` and names the step.
+
+What runs in Docker is a read-only step on an external harness with an image. So:
+
+- every role is read-only (`permissions: readonly` or `write_policy: no-edits`),
+  runs on a harness such as Claude Code or Codex, and has no `fallback`;
+- the harness has `confinement.image` in your user `garuda.yaml`: see
+  [Read-only roles run in Docker](../workflows/roles.md#read-only-roles-run-in-docker);
+- the flow has no `check`, `delegate` or `orchestrate` step.
+
+A review flow such as `dual-review` can meet this. A flow that changes files
+cannot. In the container the folder is not a working Git checkout, so the
+agent sees the files and the text of the pull request but cannot run `git diff`.
+
+### When the checkout fails
+
+A run that cannot get its files is `start_failed`, and the reason has one of
+these codes:
+
+| Code | What to do |
+|---|---|
+| `pull.not_a_checkout` | Set `workspace` to the top folder of a Git clone |
+| `pull.wrong_repository` | No remote of that clone is `repo`. Set `workspace` to the right clone, or add the remote |
+| `pull.fetch_failed` | Git could not fetch the commit; the message says why. Try `gh auth status` |
+
+### When GitHub does not answer
+
+If GitHub asks Garuda to slow down, the trigger waits as long as GitHub says,
+or a minute, then two, up to an hour. `garuda triggers list` shows it:
+
+```text
+  note: rate limited by GitHub until 10:40
+```
+
+Without a network, the last look is shown as a problem and the next minute tries
+again. Nothing that happened in between is lost.
+
+### Trigger or GitHub Action?
+
+| | A trigger | The [GitHub Action](github-action.md) |
+|---|---|---|
+| Runs on | Your own computer, while it is awake | GitHub's computers, always |
+| Uses | Your subscriptions, tools and any flow | A key you store in the repository |
+| Starts from | Pull requests and issues of the authors you list | A label on an issue |
+| Gives you | The flow's result in Garuda, on your computer | A reviewed pull request |
+| Pick it for | Reviewing your team's pull requests with what you already pay for | Turning issues into pull requests for a whole team |
 
 ## Commands
 
