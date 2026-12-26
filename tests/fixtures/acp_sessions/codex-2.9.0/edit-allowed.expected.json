@@ -1,0 +1,219 @@
+{
+ "approvals": [
+  {
+   "action": "Edit files [acp perm-int-0; kind=edit; call=exec-id-2; request=cc913c678bb2a626]",
+   "answer": "allow"
+  }
+ ],
+ "artifacts": {},
+ "events": [
+  {
+   "kind": "lifecycle",
+   "payload": {
+    "state": "started",
+    "task": "edit-allowed"
+   },
+   "turn": 0
+  },
+  {
+   "kind": "outbound_prompt",
+   "payload": {
+    "agent_segment": {
+     "digest": null,
+     "id": "<random>",
+     "kind": "acp_execution",
+     "name": "codex",
+     "native_session_id": "id-1",
+     "reported_agent": "@agentclientprotocol/codex-acp",
+     "reported_version": "2.9.0",
+     "runtime": "codex"
+    },
+    "chars": 155,
+    "digest": "a19b79ac551e04198c181bcc50e7dcf229d2591695283f8d6828858ba9f32a7c",
+    "kind": "request_text",
+    "status": "attempted"
+   },
+   "turn": 1
+  },
+  {
+   "kind": "message",
+   "payload": {
+    "acp_update": "available_commands_update",
+    "text": ""
+   },
+   "turn": 1
+  },
+  {
+   "kind": "message",
+   "payload": {
+    "acp_update": "config_option_update",
+    "text": ""
+   },
+   "turn": 1
+  },
+  {
+   "kind": "message",
+   "payload": {
+    "acp_update": "config_option_update",
+    "text": ""
+   },
+   "turn": 1
+  },
+  {
+   "kind": "message",
+   "payload": {
+    "acp_update": "session_info_update",
+    "text": ""
+   },
+   "turn": 1
+  },
+  {
+   "kind": "tool_call",
+   "payload": {
+    "kind": "edit",
+    "status": "in_progress",
+    "title": "Editing files",
+    "tool_call_id": "exec-id-2"
+   },
+   "turn": 1
+  },
+  {
+   "kind": "tool_result",
+   "payload": {
+    "new_text": "two\n",
+    "old_text": "one\n",
+    "path": "/workspace/notes.txt",
+    "status": "diff",
+    "tool_call_id": "exec-id-2"
+   },
+   "turn": 1
+  },
+  {
+   "kind": "message",
+   "payload": {
+    "acp_update": "session_info_update",
+    "text": ""
+   },
+   "turn": 1
+  },
+  {
+   "kind": "approval_request",
+   "payload": {
+    "action": "Edit files [acp perm-int-0; kind=edit; call=exec-id-2; request=cc913c678bb2a626]",
+    "approval_id": "perm-int-0",
+    "options": [
+     {
+      "kind": "allow_once",
+      "name": "Yes, proceed",
+      "option_id": "allow_once"
+     },
+     {
+      "kind": "allow_always",
+      "name": "Yes, and don't ask again for these files",
+      "option_id": "allow_for_session"
+     },
+     {
+      "kind": "reject_once",
+      "name": "No, and tell Codex what to do differently",
+      "option_id": "cancel"
+     }
+    ],
+    "tool_call_id": "exec-id-2"
+   },
+   "turn": 1
+  },
+  {
+   "kind": "message",
+   "payload": {
+    "acp_update": "session_info_update",
+    "text": ""
+   },
+   "turn": 1
+  },
+  {
+   "kind": "tool_result",
+   "payload": {
+    "content": "",
+    "status": "completed",
+    "tool_call_id": "exec-id-2"
+   },
+   "turn": 1
+  },
+  {
+   "kind": "message",
+   "payload": {
+    "acp_update": "usage_update",
+    "text": "",
+    "usage": {
+     "context_size": 258400,
+     "context_used": 14200
+    }
+   },
+   "turn": 1
+  },
+  {
+   "kind": "message",
+   "payload": {
+    "chunk": "done"
+   },
+   "turn": 1
+  },
+  {
+   "kind": "message",
+   "payload": {
+    "acp_update": "usage_update",
+    "text": "",
+    "usage": {
+     "context_size": 258400,
+     "context_used": 14229
+    }
+   },
+   "turn": 1
+  },
+  {
+   "kind": "message",
+   "payload": {
+    "acp_update": "session_info_update",
+    "text": ""
+   },
+   "turn": 1
+  },
+  {
+   "kind": "message",
+   "payload": {
+    "acp_update": "session_info_update",
+    "text": ""
+   },
+   "turn": 1
+  },
+  {
+   "kind": "lifecycle",
+   "payload": {
+    "approval_denied": false,
+    "raw_stop_reason": "end_turn",
+    "state": "completed",
+    "stop_reason": "end_turn"
+   },
+   "turn": 1
+  },
+  {
+   "kind": "lifecycle",
+   "payload": {
+    "state": "closed"
+   },
+   "turn": 1
+  }
+ ],
+ "reply": "done",
+ "stop": {
+  "approval_denied": false,
+  "error": null,
+  "message": null,
+  "state": "idle",
+  "stop_reason": "end_turn"
+ },
+ "usage": {
+  "context_size": 258400,
+  "context_used": 14229
+ }
+}

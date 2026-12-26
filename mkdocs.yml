@@ -257,6 +257,7 @@ nav:
           - Development guide: development/development.md
           - Writing these docs: development/docs-style.md
           - Browser checks: development/browser-checks.md
+          - Session recordings: development/session-recordings.md
           - Dashboard design: development/dashboard-design.md
           - omp ACP conformance: development/omp-acp-conformance.md
           - Major changes: major-changes.md

@@ -1,0 +1,262 @@
+{
+ "approvals": [
+  {
+   "action": "sed -i '' 's/one/two/' notes.txt [acp perm-int-0; kind=execute; call=exec-id-3; request=cb69e420bc4784c4]",
+   "answer": "allow"
+  }
+ ],
+ "artifacts": {},
+ "events": [
+  {
+   "kind": "lifecycle",
+   "payload": {
+    "state": "started",
+    "task": "command-allowed"
+   },
+   "turn": 0
+  },
+  {
+   "kind": "outbound_prompt",
+   "payload": {
+    "agent_segment": {
+     "digest": null,
+     "id": "<random>",
+     "kind": "acp_execution",
+     "name": "codex",
+     "native_session_id": "id-1",
+     "reported_agent": "@agentclientprotocol/codex-acp",
+     "reported_version": "2.9.0",
+     "runtime": "codex"
+    },
+    "chars": 100,
+    "digest": "4d22cd1d9a388322baabe147fb6794403cf2779af172b985e5a9f9b714a3f0d7",
+    "kind": "request_text",
+    "status": "attempted"
+   },
+   "turn": 1
+  },
+  {
+   "kind": "message",
+   "payload": {
+    "acp_update": "available_commands_update",
+    "text": ""
+   },
+   "turn": 1
+  },
+  {
+   "kind": "message",
+   "payload": {
+    "acp_update": "config_option_update",
+    "text": ""
+   },
+   "turn": 1
+  },
+  {
+   "kind": "message",
+   "payload": {
+    "acp_update": "config_option_update",
+    "text": ""
+   },
+   "turn": 1
+  },
+  {
+   "kind": "message",
+   "payload": {
+    "acp_update": "session_info_update",
+    "text": ""
+   },
+   "turn": 1
+  },
+  {
+   "kind": "tool_call",
+   "payload": {
+    "kind": "read",
+    "locations": [
+     "/workspace/notes.txt"
+    ],
+    "status": "in_progress",
+    "title": "Read file '/workspace/notes.txt'",
+    "tool_call_id": "exec-id-2"
+   },
+   "turn": 1
+  },
+  {
+   "kind": "tool_result",
+   "payload": {
+    "content": "",
+    "status": "completed",
+    "tool_call_id": "exec-id-2"
+   },
+   "turn": 1
+  },
+  {
+   "kind": "message",
+   "payload": {
+    "acp_update": "usage_update",
+    "text": "",
+    "usage": {
+     "context_size": 258400,
+     "context_used": 14181
+    }
+   },
+   "turn": 1
+  },
+  {
+   "kind": "message",
+   "payload": {
+    "acp_update": "usage_update",
+    "text": "",
+    "usage": {
+     "context_size": 258400,
+     "context_used": 14251
+    }
+   },
+   "turn": 1
+  },
+  {
+   "kind": "message",
+   "payload": {
+    "acp_update": "session_info_update",
+    "text": ""
+   },
+   "turn": 1
+  },
+  {
+   "kind": "tool_call",
+   "payload": {
+    "command": "sed -i '' 's/one/two/' notes.txt",
+    "kind": "execute",
+    "status": "in_progress",
+    "title": "sed -i '' 's/one/two/' notes.txt",
+    "tool_call_id": "exec-id-3"
+   },
+   "turn": 1
+  },
+  {
+   "kind": "approval_request",
+   "payload": {
+    "action": "sed -i '' 's/one/two/' notes.txt [acp perm-int-0; kind=execute; call=exec-id-3; request=cb69e420bc4784c4]",
+    "approval_id": "perm-int-0",
+    "options": [
+     {
+      "kind": "allow_once",
+      "name": "Yes, proceed",
+      "option_id": "allow_once"
+     },
+     {
+      "kind": "allow_always",
+      "name": "Yes, and don't ask again for commands that start with `sed -i '' s/one/two/ notes.txt`",
+      "option_id": "accept_execpolicy_amendment"
+     },
+     {
+      "kind": "reject_once",
+      "name": "No, and tell Codex what to do differently",
+      "option_id": "cancel"
+     }
+    ],
+    "tool_call_id": "exec-id-3"
+   },
+   "turn": 1
+  },
+  {
+   "kind": "message",
+   "payload": {
+    "acp_update": "session_info_update",
+    "text": ""
+   },
+   "turn": 1
+  },
+  {
+   "kind": "tool_result",
+   "payload": {
+    "content": "",
+    "status": "completed",
+    "tool_call_id": "exec-id-3"
+   },
+   "turn": 1
+  },
+  {
+   "kind": "message",
+   "payload": {
+    "acp_update": "usage_update",
+    "text": "",
+    "usage": {
+     "context_size": 258400,
+     "context_used": 14356
+    }
+   },
+   "turn": 1
+  },
+  {
+   "kind": "message",
+   "payload": {
+    "chunk": "done"
+   },
+   "turn": 1
+  },
+  {
+   "kind": "message",
+   "payload": {
+    "chunk": "."
+   },
+   "turn": 1
+  },
+  {
+   "kind": "message",
+   "payload": {
+    "acp_update": "usage_update",
+    "text": "",
+    "usage": {
+     "context_size": 258400,
+     "context_used": 14385
+    }
+   },
+   "turn": 1
+  },
+  {
+   "kind": "message",
+   "payload": {
+    "acp_update": "session_info_update",
+    "text": ""
+   },
+   "turn": 1
+  },
+  {
+   "kind": "message",
+   "payload": {
+    "acp_update": "session_info_update",
+    "text": ""
+   },
+   "turn": 1
+  },
+  {
+   "kind": "lifecycle",
+   "payload": {
+    "approval_denied": false,
+    "raw_stop_reason": "end_turn",
+    "state": "completed",
+    "stop_reason": "end_turn"
+   },
+   "turn": 1
+  },
+  {
+   "kind": "lifecycle",
+   "payload": {
+    "state": "closed"
+   },
+   "turn": 1
+  }
+ ],
+ "reply": "done.",
+ "stop": {
+  "approval_denied": false,
+  "error": null,
+  "message": null,
+  "state": "idle",
+  "stop_reason": "end_turn"
+ },
+ "usage": {
+  "context_size": 258400,
+  "context_used": 14385
+ }
+}

@@ -14,6 +14,7 @@ from pathlib import Path
 
 import pytest
 
+from garuda.acp import replay_agent
 from garuda.acp.catalog import adapter_for_discovered, builtin_manifest_dicts, discover
 from garuda.runtime import LifecycleState
 from garuda.runtime.registry import parse_global_manifests
@@ -26,17 +27,41 @@ def _by_id():
     return {m.runtime_id: m for m in parse_global_manifests(builtin_manifest_dicts())}
 
 
+def _as_recording(capture: dict, cwd: Path) -> list[dict]:
+    """The capture's results as a session recording: what omp answered to `initialize`
+    and `session/new`, and its silence after `session/cancel` on an idle session."""
+    session = capture["session_new_result"]["sessionId"]
+    frames = [
+        ("garuda", {"id": 1, "method": "initialize", "params": {
+            "protocolVersion": 1, "clientCapabilities": {},
+            "clientInfo": {"name": "garuda", "version": "0.1.0"}}}),
+        ("agent", {"id": 1, "result": capture["initialize_result"]}),
+        ("garuda", {"id": 2, "method": "session/new",
+                    "params": {"cwd": str(cwd), "mcpServers": []}}),
+        ("agent", {"id": 2, "result": capture["session_new_result"]}),
+        *(("agent", {"method": "session/update", "params": {"sessionId": session, "update": u}})
+          for u in capture["session_new_notifications"]),
+        ("garuda", {"method": "session/cancel", "params": {"sessionId": session}}),
+    ]
+    return [{"harness": "omp"},
+            *({"from": side, "message": {"jsonrpc": "2.0", **message}} for side, message in frames)]
+
+
 def _omp_shim(tmp_path, monkeypatch) -> Path:
     """An executable `omp` on PATH: `--version` prints omp's banner, `acp` replays."""
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
-    log = tmp_path / "methods.log"
+    log = tmp_path / "report.jsonl"
+    recording = tmp_path / "omp.jsonl"
+    capture = json.loads(CAPTURE.read_text(encoding="utf-8"))
+    recording.write_text("".join(
+        json.dumps(line) + "\n" for line in _as_recording(capture, tmp_path / "ws")))
     shim = bin_dir / "omp"
     shim.write_text(
         "#!/bin/sh\n"
         'if [ "$1" = "--version" ]; then echo "omp/18.16.0"; exit 0; fi\n'
         'if [ "$1" = "acp" ]; then\n'
-        f'  exec "{sys.executable}" -I "{FIXTURES / "replay_agent.py"}" "{CAPTURE}" "{log}"\n'
+        f'  exec "{sys.executable}" -I "{replay_agent.__file__}" "{recording}" "{log}"\n'
         "fi\n"
         "exit 2\n",
         encoding="utf-8",
@@ -95,7 +120,7 @@ async def test_recorded_omp_handshake_runs_the_production_no_prompt_lifecycle(
 ):
     """Discover, launch the discovered path, start, cancel while idle, close.
 
-    The replay answers with omp's captured results; the method log proves the
+    The replay answers with omp's captured results; its report proves the
     lifecycle sent no prompt, no authenticate and no option change.
     """
     log = _omp_shim(tmp_path, monkeypatch)
@@ -117,8 +142,9 @@ async def test_recorded_omp_handshake_runs_the_production_no_prompt_lifecycle(
         assert adapter.state is LifecycleState.CLOSED
     finally:
         await adapter.close()
-    assert log.read_text(encoding="utf-8").split() == [
-        "initialize", "session/new", "session/cancel",
+    assert [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()] == [
+        {"received": "initialize"}, {"received": "session/new"}, {"received": "session/cancel"},
+        {"complete": True},
     ]
 
 
