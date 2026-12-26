@@ -298,7 +298,7 @@ def narrow(page, name):
         if width > 390:
             # Name the culprits: the innermost elements reaching past the viewport.
             wide = page.evaluate("""() => Array.from(document.querySelectorAll('body *'))
-                .filter(n => !n.closest('.nav') && n.getBoundingClientRect().right > 391
+                .filter(n => !n.closest('.places') && n.getBoundingClientRect().right > 391
                              && !Array.from(n.children).some(c => c.getBoundingClientRect().right > 391))
                 .slice(0, 4).map(n => n.tagName.toLowerCase() + (n.id ? '#' + n.id : '')
                     + (n.className && typeof n.className === 'string' ? '.' + n.className.split(' ')[0] : '')
@@ -470,15 +470,20 @@ with sync_playwright() as p:
 
     # --- another dashboard page keeps the heartbeat ----------------------------
     if card and pending_count(page) == 1:
-        page.click("a[data-nav='runs']")
+        page.click(".place[data-place='activity']")
         page.wait_for_timeout(int(grace * 1000) + 3000)
         alive = pending_count(page)
         print(f"pending after {grace + 3}s on another page: {alive}")
         if alive != 1:
             problems.append("navigating to another page stopped the heartbeat and denied the ask")
-        badge = page.query_selector("#nav-chat-count")
+        badge = page.query_selector("#nav-inbox-count")  # on every page; Chat's own is in Start
         if not badge or not badge.is_visible() or badge.inner_text().strip() != "1":
-            problems.append("the nav did not show that the chat is waiting for an approval")
+            problems.append("the top bar did not show that the chat is waiting for an approval")
+        page.click(".place[data-place='start']")
+        page.wait_for_selector("#nav-chat")
+        own = page.query_selector("#nav-chat-count")
+        if not own or not own.is_visible() or own.inner_text().strip() != "1":
+            problems.append("Start did not show that the chat is waiting for an approval")
         page.click("#nav-chat")
         card = wait_for_card(page, 5000)
         if not card:
@@ -678,10 +683,10 @@ with sync_playwright() as p:
     page.fill("#chat-task", "clean once more")
     page.click("#chat-send")
     page.wait_for_timeout(100)
-    page.click("a[data-nav='runs']")
+    page.click(".place[data-place='activity']")
     parked = wait_server(page, pending_count)
     page.unroute("**/api/chat/*/turn")
-    print("\nthird ask parked while the user is on Runs:", parked)
+    print("\nthird ask parked while the user is on Activity:", parked)
     if parked != 1:
         problems.append("the third ask did not park (or was reaped while the tab was open)")
     page.close()

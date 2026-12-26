@@ -149,62 +149,18 @@ html { scroll-padding-top: calc(var(--topbar) + var(--s3)); }
 
 /* ===== layout */
 
-.topbar {
-  position: sticky; top: 0; z-index: 20; display: flex; align-items: center; gap: var(--s5);
-  height: var(--topbar); padding: 0 var(--s6); border-bottom: 1px solid var(--border);
-  background: color-mix(in srgb, var(--surface) 92%, transparent); backdrop-filter: saturate(1.4) blur(8px);
-}
-.brand { display: flex; align-items: center; gap: var(--s2); flex: none; }
-.brand-mark {
-  display: inline-grid; place-items: center; width: 26px; height: 26px; border-radius: 7px;
-  background: var(--accent); color: var(--on-accent); font-size: 12px; line-height: 1;
-}
-.brand-name { font-weight: 650; font-size: 15px; letter-spacing: -0.01em; }
 .badge {
   font: 600 10.5px/1 var(--sans); text-transform: uppercase; letter-spacing: 0.06em; white-space: nowrap;
   padding: 4px 7px; border-radius: 999px; background: var(--surface-2); color: var(--muted);
   border: 1px solid var(--border);
 }
 .badge.rw { color: var(--st-wait); background: var(--st-wait-bg); border-color: transparent; }
-/* The tabs keep their width (they never run under the version text: "Chatv1.2.0" at 1280 px
- * in read-write mode); the version text gives way instead, then hides (media queries). */
-.nav { display: flex; align-items: center; gap: 2px; margin-right: auto; flex: none; height: 100%; }
-.nav-link {
-  position: relative; height: 34px; line-height: 34px; padding: 0 10px;
-  border-radius: var(--radius); white-space: nowrap; color: var(--muted); text-decoration: none;
-  font-weight: 500; transition: background var(--fast) var(--ease), color var(--fast) var(--ease);
-}
-.nav-link:hover { background: var(--surface-2); color: var(--text); }
-.nav-link.active { color: var(--text); font-weight: 600; }
-.nav-link.active::after {
-  content: ""; position: absolute; left: 10px; right: 10px; bottom: -11px; height: 2px;
-  border-radius: 2px 2px 0 0; background: var(--accent);
-}
 .nav-count {
   display: inline-block; margin-left: 6px; vertical-align: 1px; min-width: 18px; padding: 2px 5px;
   border-radius: 999px; background: var(--st-wait); color: var(--surface); text-align: center;
   font: 600 10.5px/1.2 var(--sans); font-variant-numeric: tabular-nums;
 }
-/* Narrow windows: one menu button naming the page (media queries). */
-.nav-menu {
-  display: none; align-items: center; gap: var(--s2); margin-right: auto; height: 34px; padding: 0 12px;
-  background: var(--surface); color: var(--text); border: 1px solid var(--border-strong);
-  border-radius: var(--radius); font: 600 14px var(--sans); cursor: pointer;
-}
-.nav-menu:hover { background: var(--surface-2); }
-.nav-menu-icon { color: var(--muted); font-size: 15px; }
-.topbar-right { display: flex; align-items: center; gap: var(--s2); flex: 0 1 auto; min-width: 0; }
 .meta { color: var(--muted); font-size: 12.5px; font-variant-numeric: tabular-nums; }
-.topbar-right .meta { font: 11.5px var(--mono); margin-right: var(--s1); }
-#version-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.topbar-right .theme-toggle { flex: none; }
-.theme-toggle {
-  display: inline-grid; place-items: center; width: 32px; height: 32px; padding: 0; cursor: pointer;
-  background: transparent; color: var(--muted); border: 1px solid transparent; border-radius: var(--radius);
-  font: 600 14px var(--sans);
-}
-.theme-toggle:hover { background: var(--surface-2); color: var(--text); border-color: var(--border); }
-
 /* The app-wide connection banner. */
 .conn-banner {
   position: sticky; top: var(--topbar); z-index: 19; display: flex; flex-wrap: wrap; align-items: center;
@@ -1557,7 +1513,139 @@ tr.session-row[data-pause] { --row-c: var(--st-pause-dot); }
  * Write between your own two lines, media queries included; shared parts change above. */
 
 /* --- #1268 top bar, places, quick search, approvals sheet: begin --- */
-/* index.html, router.js, core.js */
+:root { --topbar: 64px; --bottombar: 0px; --subnav: 48px; }
+.topbar {
+  position: sticky; top: 0; z-index: 20; display: flex; align-items: center; gap: var(--s5);
+  height: var(--topbar); padding: 0 var(--s8);
+  background: color-mix(in srgb, var(--bg) 90%, transparent); backdrop-filter: blur(10px);
+}
+.garuda-mark {
+  display: flex; flex: none; align-items: center; gap: 9px; border-radius: var(--radius);
+  color: var(--text); text-decoration: none; font-weight: 650; font-size: 16px; letter-spacing: -0.02em;
+}
+.garuda-mark:hover { color: var(--text); }
+.garuda-mark svg { width: 30px; height: 26px; overflow: visible; }
+.garuda-mark path { fill: none; stroke: var(--accent); stroke-width: 2.3; stroke-linecap: round; }
+.garuda-mark circle { fill: var(--accent); }
+.places { display: flex; gap: 2px; margin-right: auto; }
+.place {
+  display: flex; align-items: center; height: 38px; padding: 0 13px; border-radius: 10px;
+  color: var(--muted); text-decoration: none; font-weight: 500; font-size: 14.5px;
+}
+.place:hover { color: var(--text); background: var(--surface-3); }
+.place[aria-current] { color: var(--text); font-weight: 600; background: var(--surface); }
+.place svg { display: none; width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.bar-end { display: flex; align-items: center; gap: 6px; }
+.bar-end .badge { margin-right: var(--s2); }
+.bar-btn {
+  display: inline-flex; flex: none; align-items: center; justify-content: center; gap: var(--s2); height: 38px; padding: 0 var(--s3);
+  border: 0; border-radius: 10px; background: transparent; color: var(--muted); font: 500 13.5px var(--sans); white-space: nowrap; cursor: pointer;
+}
+.bar-btn:hover { background: var(--surface-3); color: var(--text); }
+.bar-btn svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
+.bar-icon { width: 38px; padding: 0; }
+.find-btn { background: var(--surface-3); }
+.find-btn:hover { background: var(--border); }
+.find-btn kbd { background: var(--surface); }
+.approvals-btn { gap: 0.3em; font-variant-numeric: tabular-nums; }
+.approvals-btn[data-waiting] { background: var(--st-wait); color: var(--surface); font-weight: 600; }
+.approvals-btn[data-waiting]:hover { background: color-mix(in srgb, var(--st-wait) 88%, var(--text)); }
+.approvals-btn[aria-current]:not([data-waiting]) { background: var(--surface); color: var(--text); }
+/* The pages inside a place, on the page's own left edge. */
+.subnav { max-width: 1480px; margin: 0 auto; padding: var(--s3) var(--s8) 0; }
+.subnav[hidden] { display: none; }
+/* Chat fills what the bars leave. */
+.subnav:not([hidden]) ~ .view .chat-page { min-height: calc(100dvh - var(--topbar) - var(--subnav) - var(--bottombar) - var(--s6) - var(--s4)); }
+
+/* Quick search. */
+.finder {
+  width: min(620px, calc(100vw - 24px)); max-height: 76vh; margin-top: 12vh; padding: 0; border: 0; border-radius: var(--radius-xl);
+  overflow: hidden; background: var(--surface); color: var(--text); box-shadow: var(--shadow-2);
+}
+.finder[open] { display: flex; flex-direction: column; }
+:is(.finder, .sheet)::backdrop { background: color-mix(in srgb, #0a1113 45%, transparent); }
+#finder-input {
+  flex: none; width: 100%; padding: 18px 22px; border: 0; border-bottom: 1px solid var(--border); border-radius: 0;
+  background: transparent; box-shadow: none; font-size: 18px;
+}
+/* The field has the focus for as long as the search is open; its edge shows it. */
+#finder-input:focus { outline: none; border-bottom-color: var(--focus); box-shadow: inset 0 -1px 0 var(--focus); }
+#finder-hits { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: var(--s2); }
+#finder-hits, .hit-group { margin: 0; list-style: none; }
+.hit-group { padding: 0; }
+#finder-hits li { margin: 0; }
+.hit-title { padding: 10px 14px var(--s1); font-size: var(--fs-small); color: var(--muted); }
+.hit-wait { padding: 9px 14px; font-size: 14px; color: var(--muted); }
+.hit { display: flex; align-items: center; justify-content: space-between; gap: var(--s4); padding: 9px 14px; border-radius: 10px; cursor: pointer; }
+.hit:hover { background: var(--surface-2); }
+.hit[aria-selected="true"] { background: var(--accent-tint); box-shadow: inset 0 0 0 1.5px var(--accent); }
+.hit-text { min-width: 0; }
+.hit-name, .hit-sub { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; unicode-bidi: isolate; }
+.hit-name { font-size: 14.5px; font-weight: 500; }
+.hit-sub { font-size: var(--fs-small); color: var(--muted); }
+.hit-end { display: flex; flex: none; align-items: center; gap: var(--s3); font-size: 13px; color: var(--muted); }
+.finder-foot {
+  display: flex; flex: none; align-items: center; justify-content: space-between; gap: var(--s3);
+  padding: var(--s2) var(--s3) var(--s2) 22px; border-top: 1px solid var(--border); font-size: var(--fs-small); color: var(--muted);
+}
+
+/* Approvals sheet. */
+.sheet {
+  width: min(440px, 100vw); height: 100vh; height: 100dvh; max-width: none; max-height: none; margin: 0 0 0 auto; padding: var(--s6);
+  border: 0; background: var(--bg); color: var(--text); box-shadow: var(--shadow-2);
+}
+.sheet .section-head { align-items: center; }
+.sheet .section-head h2:focus { outline: none; }  /* a landing place for the focus, not a control */
+.sheet-note { margin: 0 0 var(--s4); color: var(--muted); }
+.sheet-all { margin: var(--s5) 0 0; }
+.sheet-need { overflow-wrap: anywhere; }
+.sheet-need pre { max-height: 40vh; overflow: auto; white-space: pre-wrap; }
+.sheet-need[data-state="recorded"] { background: var(--surface); box-shadow: none; }
+.sheet-need[data-state="recorded"] .btn { display: none; }
+.keys-about { margin: var(--s4) 0 0; padding: var(--s3) 8px 0; border-top: 1px solid var(--border); font-size: 13px; }
+
+@media (max-width: 1240px) {
+  .topbar { gap: var(--s3); }
+  .find-btn { width: 38px; padding: 0; }
+  .find-btn :is(span, kbd) { display: none; }
+}
+@media (max-width: 960px) {
+  .topbar { padding: 0 var(--s4); }
+  .topbar .badge, .garuda-name { display: none; }  /* the mode is also in Help */
+  .place { padding: 0 var(--s2); }
+}
+@media (max-width: 900px) { .subnav { padding-inline: var(--s4); } }
+/* Phone: the places are a bar at the bottom. No backdrop-filter above it: that would trap it. */
+@media (max-width: 760px) {
+  :root { --topbar: 56px; --bottombar: calc(65px + env(safe-area-inset-bottom, 0px)); --subnav: 58px; }
+  html { scroll-padding-bottom: calc(var(--bottombar) + var(--s3)); }
+  body { padding-bottom: var(--bottombar); }
+  .topbar { gap: var(--s2); background: var(--bg); backdrop-filter: none; }
+  .bar-end { gap: var(--s1); margin-left: auto; }
+  .bar-btn { height: 44px; }
+  :is(.bar-icon, .find-btn) { width: 40px; }
+  .places {
+    position: fixed; z-index: 30; left: 0; right: 0; bottom: 0; gap: 0; margin: 0;
+    height: var(--bottombar); padding: 6px 6px calc(6px + env(safe-area-inset-bottom, 0px));
+    background: var(--surface); border-top: 1px solid var(--border);
+  }
+  .place { flex: 1 1 0; flex-direction: column; justify-content: center; gap: 2px; min-width: 0; height: 52px; padding: 0; font-size: 11.5px; }
+  .place, .place[aria-current], .place:hover { background: none; }
+  .place[aria-current] { color: var(--accent); }
+  .place svg { display: block; }
+  .subnav .segments { display: flex; }
+  .subnav .segments > a { flex: 1; min-height: 40px; line-height: 40px; text-align: center; }
+  .toast { bottom: calc(var(--bottombar) + var(--s3)); }
+  .chat-dock { bottom: var(--bottombar); max-height: calc(100vh - var(--topbar) - var(--bottombar)); }
+  .finder { max-height: calc(100dvh - 24px); margin-top: var(--s3); }
+  .hit { min-height: 48px; }
+  .hit-end .hit-note { display: none; }
+  .finder-foot > span { display: none; }
+  .finder-foot { justify-content: flex-end; }
+  :is(.finder-foot, .sheet .section-head) .btn { min-height: 44px; padding: 0 var(--s4); }
+  .sheet { padding: var(--s4); }
+}
+@media (max-width: 340px) { .bar-btn { padding: 0 var(--s2); } :is(.bar-icon, .find-btn) { width: 34px; padding: 0; } }
 /* --- #1268: end --- */
 
 /* --- #1269 Home: begin --- */
@@ -1644,28 +1732,7 @@ tr.session-row[data-pause] { --row-c: var(--st-pause-dot); }
   :is(.sessions-table, .runs-table) thead th { position: sticky; top: var(--topbar); z-index: 2; }
 }
 @media (max-width: 1100px) { .trajectory.with-lane { grid-template-columns: minmax(0, 1fr); } }
-/* Just above it every tab is in the bar, with no room left for the version text. */
-@media (min-width: 1221px) and (max-width: 1340px) { #version-label { display: none; } }
-/* Below 1220 px the tabs open from the menu button as a sheet. */
-@media (max-width: 1220px) {
-  .nav-menu { display: inline-flex; }
-  .nav {
-    display: none; position: absolute; top: calc(100% + 1px); left: 0; right: 0; height: auto; margin: 0;
-    flex-direction: column; align-items: stretch; padding: var(--s2) var(--s3) var(--s3);
-    background: var(--surface); border-bottom: 1px solid var(--border); box-shadow: var(--shadow-2);
-    max-height: calc(100vh - var(--topbar)); overflow-y: auto; animation: fade var(--fast) var(--ease);
-  }
-  .topbar.nav-open .nav { display: flex; box-shadow: var(--shadow-2), 0 0 0 100vmax rgba(8, 10, 14, 0.38); clip-path: inset(0 0 -100vh 0); }
-  .topbar.nav-open { background: var(--surface); backdrop-filter: none; }
-  .nav-link { display: block; height: 44px; line-height: 44px; padding: 0 var(--s3); font-size: 15px; }
-  .nav-link .nav-count { float: right; margin-top: 13px; }
-  .nav-link.active { background: var(--accent-tint); color: var(--accent); }
-  .nav-link.active::after { left: 0; right: auto; top: 10px; bottom: 10px; width: 3px; height: auto; border-radius: 0 2px 2px 0; }
-  .nav-link:focus-visible { outline-offset: -2px; }
-}
 @media (max-width: 900px) {
-  .topbar { gap: var(--s3); padding: 0 var(--s4); }
-  #version-label { display: none; }
   .view { padding: var(--s5) var(--s4) 48px; }
 }
 /* Runs at phone width: each row a card of labelled cells. */
@@ -1751,9 +1818,6 @@ tr.session-row[data-pause] { --row-c: var(--st-pause-dot); }
   .flow-row .flow-note { grid-column: 2; }
 }
 @media (max-width: 480px) {
-  .topbar { gap: var(--s2); padding: 0 var(--s3); }
-  .brand-name { display: none; }
-  .topbar-right { gap: 2px; }
   h1 { font-size: 20px; }
   input:is([type="search"], [type="text"], [type="url"]) { min-width: 0; width: 100%; }
   .filters > * { flex: 1 1 100%; }
@@ -1766,5 +1830,3 @@ tr.session-row[data-pause] { --row-c: var(--st-pause-dot); }
   .pipe-detail { grid-template-columns: minmax(0, 1fr); }
   .live-fact { grid-template-columns: minmax(0, 1fr); gap: 0; }
 }
-/* 320 px, or 400% zoom: the mode is on the pages that depend on it. */
-@media (max-width: 360px) { #mode-badge { display: none; } }

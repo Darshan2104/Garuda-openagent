@@ -74,9 +74,9 @@ with sync_playwright() as p:
     page.wait_for_selector("#home-running-list li")
     check("the token URL lands on the overview", page.evaluate("location.hash") == "#/",
           page.evaluate("location.hash"))
-    check("Overview is the first tab and active",
-          page.locator(".nav-link").first.inner_text() == "Overview"
-          and page.locator('.nav-link.active[data-nav="overview"]').count() == 1)
+    check("Home is the first place and marked",
+          page.locator(".place").first.inner_text() == "Home"
+          and page.locator('.place[data-place="home"][aria-current="page"]').count() == 1)
     check("sessions render while setup is still loading",
           len(held) == 1 and "Checking configuration and harnesses" in text(page, "#home-attention-status")
           and "Checking harnesses" in text(page, "#home-harness-status"))
@@ -229,13 +229,13 @@ with sync_playwright() as p:
     after = len([u for u in requests if re.search(r"/api/(overview|setup|providers)", u)])
     check("no overview poller survives navigating away", after == before, f"{after - before} requests")
 
-    # --- shortcuts: 1 is the overview, 2 the next tab -----------------------------------------
+    # --- shortcuts: 1 is Home, 2 the next place -----------------------------------------------
     page.locator("body").click(position={"x": 5, "y": 300})
     page.keyboard.press("1")
     page.wait_for_function("location.hash === '#/'")
     page.keyboard.press("2")
     page.wait_for_function("location.hash === '#/flows'")
-    check("number keys follow the new tab order", True)
+    check("number keys follow the places", True)
 
     # --- an empty answer in read-only mode offers no start links ------------------------------
     page.route("**/api/overview", lambda route: route.fulfill(json={

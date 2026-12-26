@@ -2336,8 +2336,9 @@ function inboxView() {
   return Promise.resolve();
 }
 
-/* Make `list` hold exactly `items`, in order, reusing the card already there for each one. */
-function syncApprovalCards(list, items) {
+/* Make `list` hold exactly `items`, in order, reusing the card already there for each one.
+ * `rowHtml` draws a new one (default: this page's card; the approvals sheet has its own). */
+function syncApprovalCards(list, items, rowHtml) {
   var existing = {};
   Array.prototype.forEach.call(list.children, function (li) { existing[li.__key] = li; });
   var previous = null;
@@ -2346,7 +2347,7 @@ function syncApprovalCards(list, items) {
     var node = existing[key];
     if (!node) {
       var holder = document.createElement("ul");
-      holder.innerHTML = approvalRowHtml(a);
+      holder.innerHTML = (rowHtml || approvalRowHtml)(a);
       node = holder.firstElementChild;
       node.__key = key;
     }

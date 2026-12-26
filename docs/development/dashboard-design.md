@@ -274,13 +274,40 @@ a role or harness in use is only tinted. A line has the state of the work it lea
 - Five places: Home, Start, Activity, Usage, Connections. A flow or a run belongs to the place
   its list is in, and that place stays marked with `aria-current="page"`.
 - Approvals is a button in the top bar on every page and width: solid waiting colour with the
-  count, or a quiet "No approvals". It opens a sheet with the same `.need` items and a link to
+  count, a quiet "No approvals", or only "Approvals" when the last check failed. It opens a sheet with the same `.need` items and a link to
   `#/inbox`.
 - Search is a `dialog` opened by Cmd/Ctrl+K and a button: a combobox over pages, flows and
   recent runs; arrows move, Enter opens, Escape closes.
 - Phone: the five places are a bar fixed at the bottom with an icon and a word each; the top
   bar keeps the mark, approvals, search and theme. A parent with `backdrop-filter` traps a
-  fixed child, so the top bar has none on a phone. The mode badge stays reachable.
+  fixed child, so the top bar has none on a phone. The mode badge hides below 960 px; Help
+  (`?`) always says the mode in words.
+- `--topbar`, `--bottombar` (0 above phone width) and `--subnav` are the heights the shell
+  takes; anything sticky or full-height subtracts them.
+- A single-key shortcut never acts while search or the sheet is open.
+
+`index.html` is the one table of places and pages; the bar, the marks, the number keys, the help
+and search all read it. A `.place` link names in `data-owns` the route sections (`#/<section>`)
+that belong to it, and in `data-words` other words search finds it by. A `.subnav` holds one
+`.nav-link` per page inside a place.
+
+#### Putting one page in for a place
+
+Until #1273 and #1274 land, Activity, Start and Connections lead to today's pages with a
+`.subnav` between them. To swap in the one page, for example Activity:
+
+1. In `router.js`, take `activity` out of the `openPlace()` route and add your own:
+   `[/^#\/activity(?:\?.*)?$/, function () { return activityView(); }]`.
+2. In `index.html`, set the place's `href` to `#/activity` and delete its `<nav class="subnav">`.
+   Leave `data-owns` as it is, so old links still mark the place.
+3. Keep the routes of the old pages. `#/sessions` and `#/runs` may call the new view;
+   `#/sessions/<id>` and `#/runs/<id>` must still open that run.
+4. Update `ROUTES` and `click_checks` in `tests/browser/check_navigation.py`.
+
+Do 1 and 2 together: an `href` of `#/activity` while the route is still `openPlace()` leads
+nowhere. `#nav-chat` must exist for as long as `views_chat.js` marks waiting chats on it. A page
+opened from a place links to its list with the place's address (`#/activity`), which works before
+and after the swap.
 
 ### Logging in and out from any page
 
@@ -326,7 +353,7 @@ Four pages can be built at the same time if each stays in its own files and in i
 
 | Issue | Block in `app.css` | Files |
 |---|---|---|
-| #1268 | `#1268` | `index.html`, `router.js`, `core.js` |
+| #1268 | `#1268` | `index.html`, `router.js`, `core.js`, `quick_search.js`, `approvals_sheet.js` |
 | #1269 | `#1269` | `views_home.js` |
 | #1270 | `#1270` | `flow_picture.js` (new), `views_orchestrate.js` |
 | #1272 | `#1272` | `views_usage.js` |
@@ -392,4 +419,6 @@ classes this way; its own rules live in its one marked block.
 - `tests/browser/check_design.py`: on every route, no sideways scroll at 390 px, no unstyled
   pill, chips on one line, a focus ring on everything Tab reaches, and a paused flow drawn as
   paused.
+- `tests/browser/check_navigation.py`: every old link opens its page with its place marked, every
+  page is reached by clicking, search by keyboard alone with slow and failed reads, the sheet.
 - `tests/test_web_static.py`: the CSP and the static file list.
