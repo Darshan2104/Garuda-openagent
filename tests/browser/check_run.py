@@ -14,6 +14,7 @@ import json
 import os
 import sys
 import tempfile
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -21,7 +22,7 @@ BASE = os.environ.get("GARUDA_CHECK_BASE", "http://127.0.0.1:8897/")
 TOKEN = os.environ.get("GARUDA_CHECK_TOKEN", "check-token")
 SHOTS = Path(os.environ.get("GARUDA_CHECK_SHOTS", tempfile.mkdtemp(prefix="garuda-check-")))
 
-DONE, FAILED, SILENT, LIVE = (f"d000000{i}-0000-4000-8000-000000000000" for i in range(1, 5))
+DONE, FAILED, SILENT, LIVE, ASKING, STEP = (f"d000000{i}-0000-4000-8000-000000000000" for i in range(1, 7))
 HOSTILE = '<img src=x onerror="window.__pwned=1">'
 BEGAN = datetime.now(timezone.utc) - timedelta(minutes=30)
 
@@ -76,6 +77,32 @@ def seed(sessions: Path) -> None:
            end="max_turns", final="I got halfway.")
     native(SILENT, "no-word", [[read(1)]], end="error")
     native(LIVE, "still-going", [[("bash", {"command": f"step {n}"}, "ok", False)] for n in range(1, 4)], live=True)
+
+
+def ask(sessions: Path) -> None:
+    """A flow at work whose step waits for an answer. This process publishes the request, so
+    it owns it and stays alive for as long as the check reads the page."""
+    from garuda.acp.approval_channel import FileApprovalChannel
+    from garuda.acp.broker import ApprovalRequest
+    from garuda.core.sessions import SessionStore
+    from garuda.flows import engine, launches
+    from garuda.runtime import session_state
+
+    store, now = SessionStore(sessions), session_state.started()
+    for sid, name, model, more in (
+            (ASKING, "check-the-docs", "flow", {"kind": "flow", "flow": {"name": "docs", "steps": ["read", "check"]},
+                                                "flow_state": "running", "state": now, "created_at": BEGAN.isoformat()}),
+            (STEP, "check-step", "gpt-5", {"state": {**now, "work": "waiting"}, "flow_step": {
+                "flow_session": ASKING, "step": "check", "attempt": 1}})):
+        store.begin(sid, task="Find old commands", model=model, agent="build", workspace="/work/app", name=name)
+        store.update_meta(sid, more)
+    directory = engine.flow_dir(store, ASKING)
+    directory.mkdir(parents=True, exist_ok=True)
+    engine._append(directory / engine.JOURNAL, {"event": "intent", "index": 1, "step": "check", "attempt": 1, "at": BEGAN.isoformat()})
+    launches.write(directory, "check", 1, {"session_id": STEP, "started_at": BEGAN.isoformat()})
+    FileApprovalChannel(store.session_dir(STEP) / "approvals", STEP).publish(
+        ApprovalRequest("a1", f"bash(npm publish {HOSTILE})", "terminal", "codex", STEP),
+        ceiling="smart", expires_at=time.time() + 1500)
 
 
 def add_turn(sessions: Path, number: int) -> None:
@@ -210,6 +237,45 @@ def main() -> int:
         check("focus, node, open group and scroll stay", kept == [True] * 4, str(kept))
         check("it says only that it is still working", "Still working" in page.locator("#session-facts").inner_text()
               and page.locator('[data-fact="verification"]').count() == 0)
+
+        # --- a flow whose step asks: the question is the first thing on the flow's page --------------------------
+        ask(sessions)
+        rw = os.environ["GARUDA_CHECK_RW_BASE"]
+        for base, answer in ((BASE, "#session-approvals .need-actions"), (rw, '#session-approvals [data-act="allow"]')):
+            page.goto(f"{base}#t={TOKEN}", wait_until="load")
+            page.reload(wait_until="load")  # a page of its own: the check above made this one taller
+            for width, height in ((1440, 900), (390, 844)):
+                page.set_viewport_size({"width": width, "height": height})
+                page.goto(f"{base}#/setup", wait_until="load")
+                page.goto(f"{base}#/sessions/{ASKING}", wait_until="load")
+                page.wait_for_selector("#session-approvals .need")
+                kind = f"{'read-only' if base == BASE else 'write'} at {width}"
+                said = page.locator("#run-headline").inner_text()
+                check(f"{kind}: headline and state say it needs an answer", "waiting for you" in said and "check needs an answer" in said
+                      and page.locator("#session-label").inner_text() == "Needs you", said)
+                check(f"{kind}: the request and its answer are in the first screen", in_view(answer)
+                      and in_view("#session-approvals pre") and "npm publish" in page.locator("#session-approvals pre").inner_text())
+                check(f"{kind}: it links to the step and is text", page.locator(
+                    f'#session-approvals a[href="#/sessions/{STEP}"]').count() == 1 and page.evaluate("!window.__pwned"))
+                check(f"{kind}: no sideways scroll", page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
+                if base == BASE:
+                    check(f"{kind}: no button it would refuse", page.locator("#session-approvals button").count() == 0)
+                for scheme in ("light", "dark"):
+                    page.emulate_media(color_scheme=scheme)
+                    page.wait_for_timeout(400)  # the colours fade over
+                    page.screenshot(path=str(SHOTS / f"run-asking-{'ro' if base == BASE else 'rw'}-{width}-{scheme}.png"))
+                page.emulate_media(color_scheme="light")
+        page.evaluate("window.__card = document.querySelector('#session-approvals .need')")
+        page.wait_for_timeout(6000)
+        check("the card is the same node after updates", page.evaluate("window.__card.isConnected"))
+        page.click('#session-approvals [data-act="deny"]')
+        check("Deny is recorded, and the focus stays on the card", settle(page, """() => {
+            const n = document.querySelector('#session-approvals .need');
+            return !!n && (n.dataset.state === 'recorded' && document.activeElement === n); }"""))
+        answers = list((sessions / STEP / "approvals").rglob("*"))
+        check("the step's own request got the answer", any(f.name == "a1.answer.json" and json.loads(f.read_text()).get("allow") is False for f in answers), str(answers))
+        page.goto(f"{BASE}#t={TOKEN}", wait_until="load")
+        page.set_viewport_size({"width": 1440, "height": 900})
 
         # --- the old addresses -----------------------------------------------------------------------------------
         for route, ready in ((f"#/runs/{DONE}", ".turn"), (f"#/runs/{DONE}?turn=2", ".turn.open"),

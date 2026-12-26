@@ -539,7 +539,9 @@ def suite(workdir: Path, shots: Path, *, owned_starts: bool) -> list[str]:
         sessions.mkdir()
         seed(str(HERE / "check_run.py"), "--seed", str(sessions))
         port = dashboard(sessions, "web-run-page.log")
-        return run_check("check_run.py", port, shots, {"GARUDA_CHECK_SESSIONS": str(sessions)})
+        rw_port = dashboard(sessions, "web-run-page-rw.log", read_only=False)
+        return run_check("check_run.py", port, shots, {"GARUDA_CHECK_SESSIONS": str(sessions),
+                                                       "GARUDA_CHECK_RW_BASE": f"http://127.0.0.1:{rw_port}/"})
 
     # --- a flow's step in flight: the shared live view, rendered ----------------
     def live_step():

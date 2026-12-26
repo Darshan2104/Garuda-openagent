@@ -1329,8 +1329,10 @@ what you opened stay.
   consult without a receipt reads **no receipt** and its changes read
   **unknown**. The question and answer are never stored or shown.
 
-- **Waiting for you** stands at the top when the run has pending approvals, with
-  a link that answers them.
+- When the run, or a step of the flow, waits for an answer, the headline says
+  **It is waiting for you.** and names the step. The request stands under it with
+  **Allow** and **Deny**; its name leads to the step. A read-only dashboard shows
+  the same request and says to answer in the terminal.
 - A role run started from **Starters** stores no result on its own session (its
   runtime reads `flow`): its page shows its step session's final message and
   files, with a link to that session (`result_from` in the session's JSON).
@@ -1575,11 +1577,11 @@ start whose model has no credential is refused before any session, workspace
 lease or request (`400 model_credential_missing`), and the page shows the
 message with the ways out instead of opening a chat whose first turn would fail
 with a provider error. The model a chat shows, in the chat API, the chat list,
-its session record and the Sessions pages, is the one its turns call: for
+its session record and its run's page, is the one its turns call: for
 **Default**, what the bindings resolved to, not the built-in. If the previous chat is
 no longer open on the server (ended, reclaimed after sitting unwatched, or the
 dashboard restarted), the page says so instead of opening a new one; its
-transcript stays in Runs.
+transcript stays in Activity.
 
 ### Chat on a runtime
 

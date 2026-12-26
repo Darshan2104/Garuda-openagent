@@ -6,6 +6,7 @@ counts say one status; and a run is called working only while it is.
 """
 
 import json
+import time
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -123,6 +124,42 @@ def test_a_flow_whose_step_asks_the_user_needs_the_user(tmp_path):
         "flow": "waiting", "other": "working"}
     assert page["counts"] == {"waiting": 1, "working": 1}
     assert ids(get(store, "status=waiting")) == ["flow"]
+
+
+def test_a_flows_own_page_names_the_step_that_asks(tmp_path):
+    """The request is in the step's files; the flow's page must not say it is just working."""
+    from types import SimpleNamespace
+
+    from garuda.acp.approval_channel import FileApprovalChannel
+    from garuda.acp.broker import ApprovalRequest
+    from garuda.interfaces.web.operation_approvals import add_step_questions
+
+    store = SessionStore(root=tmp_path / "sessions")
+    working = session_state.started()
+    ctx = SimpleNamespace(store=store)
+
+    def step(sid, flow, **state):
+        run(store, sid, state={**working, **state}, flow_step={"flow_session": flow, "step": sid, "attempt": 1})
+
+    def asking(flow="flow"):
+        return add_step_questions(ctx, {"session_id": flow, "kind": "flow", "state": working})["steps_asking"]
+
+    def ask(sid, expires_in):
+        FileApprovalChannel(store.session_dir(sid) / "approvals", sid).publish(
+            ApprovalRequest("a1", "bash(make)", "terminal", "codex", sid), ceiling="smart",
+            expires_at=time.time() + expires_in)
+
+    run(store, "flow", kind="flow", state=working)
+    step("build", "flow")
+    step("elsewhere", "other-flow")
+    ask("elsewhere", 600)
+    assert asking() == []
+    ask("build", 600)
+    step("parked", "flow", work="waiting")
+    assert sorted(asking(), key=lambda s: s["step"]) == [
+        {"session_id": "build", "step": "build", "live": 1}, {"session_id": "parked", "step": "parked", "live": 0}]
+    done = {"session_id": "flow", "kind": "flow", "state": {"work": "done"}}
+    assert add_step_questions(ctx, done) == done
 
 
 def test_the_status_filter_means_what_it_means_on_runs(tmp_path):

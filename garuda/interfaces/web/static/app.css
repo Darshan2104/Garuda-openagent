@@ -950,7 +950,8 @@ a.row-item:hover { background: var(--surface); color: var(--text); }
 }
 .session-stop-area .btn + .btn { margin-left: 6px; }
 #session-approvals-panel { margin-bottom: var(--s4); }
-#session-approvals-panel ul { margin: 6px 0 10px; padding-left: 18px; overflow-wrap: anywhere; }
+#session-approvals { display: grid; gap: var(--s3); max-width: 680px; margin: 0; padding: 0; list-style: none; }
+#session-approvals-note:empty { display: none; }
 #session-facts { gap: 6px var(--s5); margin: 0 0 var(--s2); }
 #session-facts .chip { font-size: 13px; }
 .session-final { margin-top: var(--s3); }

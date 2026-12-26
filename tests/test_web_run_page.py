@@ -167,3 +167,28 @@ console.log(JSON.stringify({facts: words(context.runFactsHtml(flow, null)), stat
     assert "outcome:" not in out["state"].split("Failure")[0]
     assert "Flow ship" in out["overview"] and "flow · flow" not in out["overview"] and "agent build" not in out["overview"]
     assert out["headline"][1] == "Step 1 of 1: a."
+
+
+# --- a flow whose step asks -------------------------------------------------------------------
+
+
+def _asking_scenario(_root) -> None:
+    out = _page(r"""
+const flow = more => row(null, Object.assign({kind: "flow", runtime: "flow", flow: {name: "docs", steps: []}}, more));
+const said = r => ({status: context.runStatus(r), line: context.runHeadline(r, null).join(" ")});
+console.log(JSON.stringify({
+  asks: said(flow({steps_asking: [{session_id: "s-2", step: "check", live: 1}]})),
+  elsewhere: said(flow({steps_asking: [{session_id: "s-2", step: "check", live: 0}]})),
+  free: said(flow({steps_asking: []})),
+  died: context.runStatus(flow({crashed: true, steps_asking: [{session_id: "s-2", step: "check", live: 1}]}))}));""")
+    for case in ("asks", "elsewhere"):
+        assert out[case] == {"status": "waiting", "line": "It is waiting for you. Step check needs an answer."}, (
+            f"a waiting flow reads as working: {out[case]}")
+    assert out["free"]["status"] == "working" and out["died"] == "crashed"
+
+
+def test_a_flow_whose_step_asks_says_that_it_waits(tmp_path):
+    assert_catches(_asking_scenario, Fault(
+        "the page looks at the flow's own requests only",
+        _plant("""runStatus = (was => row => was(Object.assign({}, row, {steps_asking: []})))(runStatus);"""),
+        "reads as working"), tmp_path)

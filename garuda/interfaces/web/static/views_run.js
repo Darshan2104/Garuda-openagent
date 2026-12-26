@@ -61,7 +61,7 @@ function loadSessionDetail(page, id, prefixChecked) {
     if (routeParams().focus === "resume" && el("session-resume")) el("session-resume").scrollIntoView({ block: "center" });
     // Landed here from a dashboard start: the operation and its approvals. A running flow this
     // dashboard owns shows them without the link's ?operation= too: they are answered here.
-    var operation = routeParams().operation || ownedOperationToWatch(row);
+    var operation = page.operation = routeParams().operation || ownedOperationToWatch(row);
     if (operation) startSessionOperation(page, operation);
     return row.kind === "flow" ? undefined : loadRunLog(page);
   }, function (err) {
@@ -105,7 +105,7 @@ function mountRunPage(page) {
   render(
     '<div class="run-page" id="run-root">' +
     '<div class="run-top"><div class="run-lead"><div id="session-head"></div>' +
-    '<div id="session-operation-host"></div><div id="session-approvals-host"></div>' +
+    '<div id="session-operation-host"></div>' + runAsksShell() +
     '<div id="session-result-host"></div><div class="run-actions" id="run-actions"></div></div>' +
     '<aside class="panel run-facts" aria-label="How it ended"><dl id="session-facts"></dl></aside></div>' +
     '<div class="run-bar"><div class="segments" role="tablist" aria-label="This run" id="run-tabs">' + runTabs(page).map(function (t) {
@@ -197,6 +197,12 @@ function onRunClick(page, event) {
   if (STATE.sessionPage !== page) return;
   var target = event.target, button = target.closest("button, a");
   onSessionHeadClick(page, event);
+  if (button && button.hasAttribute("data-act") && button.closest("#session-approvals")) {
+    var ask = button.closest(".need");
+    ask.focus({ preventScroll: true });  // the buttons are disabled next, which would drop the focus
+    answerInboxApproval(ask, button.getAttribute("data-act") === "allow");
+    return;
+  }
   if (button) {
     var tab = button.getAttribute("data-tab"), view = button.getAttribute("data-view");
     if (tab) {
@@ -240,7 +246,7 @@ function paintRunTop(page) {
   }
   setPageTitle(runName(row));
   morphInto(el("session-head"), sessionHeadHtml(page));
-  morphInto(el("session-approvals-host"), sessionApprovalsHtml(row));
+  paintRunAsks(page);
   morphInto(el("session-result-host"), sessionResultHtml(row, row.output_withheld ? null : page.artifacts, page));
   morphInto(el("run-actions"), runActionsHtml(page));
   morphInto(el("session-facts"), runFactsHtml(row, page.payload));
@@ -361,7 +367,7 @@ function runStatus(row) {
   if (dashboardCrash(row) || row.crashed) return "crashed";
   if (row.pause) return "paused";
   if (state.work === "queued") return "queued";
-  if (state.work === "waiting" || (state.work === "working" && row.approvals_live > 0)) return "waiting";
+  if (state.work === "waiting" || (state.work === "working" && (runAsked(row) > 0 || (row.steps_asking || []).length))) return "waiting";
   if (isActive(state)) return "working";
   return ACTIVITY_STATUS[state.outcome] ? state.outcome : "no_outcome";
 }
@@ -384,7 +390,11 @@ function runHeadline(row, payload) {
     return ["Working" + (took ? " for " + took : "") + ".", !row.flow ? "" : at && at.step
       ? "Step" + place + " " + at.step + (at.attempt > 1 ? ", attempt " + at.attempt : "") + "." : "Between steps."];
   }
-  if (status === "waiting") return ["It is waiting for you.", row.approvals_live ? plural(row.approvals_live, "approval") + " to answer." : ""];
+  if (status === "waiting") {
+    var asking = row.steps_asking || [], asked = runAsked(row);
+    return ["It is waiting for you.", asking.length === 1 && asking[0].step ? "Step " + asking[0].step + " needs an answer."
+      : asked ? plural(asked, "question") + " to answer." : ""];
+  }
   if (status === "queued") return ["Waiting its turn.", row.queue && row.queue.position ? "Number " + row.queue.position + " in the queue." : ""];
   if (status === "paused") {
     var step = row.flow && row.flow.stop && row.flow.stop.step;
@@ -413,16 +423,55 @@ function sessionHeadHtml(page) {
                     : isLive(row) ? '<span class="meta" id="session-sync">updates by itself</span>' : "") + "</p>";
 }
 
-function sessionApprovalsHtml(row) {
-  var approvals = row.approvals || [];
-  if (!approvals.length) return "";
-  var live = approvals.filter(function (a) { return !a.expired; }).length;
-  return '<section class="need" data-kind="approval" id="session-approvals-panel"><h2 class="need-title">' + plural(live, "approval") + " waiting for you" +
-    (approvals.length > live ? ' <span class="meta">(' + esc(approvals.length - live) + " expired)</span>" : "") + "</h2>" +
-    '<ul id="session-approvals">' + approvals.map(function (a) {
-      return "<li><code>" + esc(a.action) + '</code> <span class="meta">' + esc(a.family) + ", at most " + esc(a.ceiling) +
-        (a.expired ? "; expired, so it will be denied" : "") + "</span></li>";
-    }).join("") + '</ul><div class="need-actions"><a class="btn btn-primary btn-large" href="#/inbox">Answer in Approvals</a></div></section>';
+/* Questions someone can still answer: this session's own and, for a flow, its steps'. */
+function runAsked(row) {
+  return (row.steps_asking || []).reduce(function (n, s) { return n + s.live; }, row.approvals_live || 0);
+}
+
+function runAsksShell() {
+  return '<section id="session-approvals-panel" aria-label="Questions for you" hidden><ul id="session-approvals"></ul><p id="session-approvals-note" class="meta"></p></section>';
+}
+
+/* The requests themselves, with the digest each answer is bound to, come from /api/inbox and are
+ * drawn and answered by the approvals sheet's own code. A card stays the same node until its
+ * request is gone. */
+function paintRunAsks(page) {
+  var panel = el("session-approvals-panel"), row = page.row, count = isLive(row) ? runAsked(row) : 0;
+  var expired = isLive(row) ? (row.approvals_pending || 0) - (row.approvals_live || 0) : 0;
+  if (!count) page.asks = null;
+  var asks = page.asks, shown = asks && asks.items;
+  syncApprovalCards(el("session-approvals"), shown || [], sheetNeedHtml);
+  var note = !count ? "" : asks && asks.error ? "The question could not be loaded: " + esc(apiErrorText(asks.error)) + ' <a href="#/inbox">Open Approvals</a>'
+    : !shown ? "Loading the question…" : "";
+  // A step can wait on something this dashboard cannot answer: its own page says what.
+  if (isLive(row)) (row.steps_asking || []).forEach(function (s) {
+    if (!s.live) note += (note ? " " : "") + 'Its question cannot be answered here. <a href="#/sessions/' + encodeURIComponent(s.session_id) + '">Open step ' + esc(s.step || "") + "</a>";
+  });
+  if (expired > 0) note += (note ? " " : "") + esc(plural(expired, "older request")) + " ran out of time and will be denied.";
+  if (el("session-approvals-note").innerHTML !== note) el("session-approvals-note").innerHTML = note;
+  // The operation panel above shows the asks of the run it watches itself.
+  panel.hidden = !note && !(shown && shown.length);
+  if (count && page.asksRow !== row) { page.asksRow = row; readRunAsks(page); }
+}
+
+/* Once for each read of the row: the list is this run's part of what waits. */
+function readRunAsks(page) {
+  api("/api/inbox").then(function (payload) {
+    if (STATE.sessionPage !== page || !page.row) return;
+    var ids = {};
+    [{ session_id: page.row.session_id }].concat(page.row.steps_asking || []).forEach(function (s) { ids["$" + s.session_id] = true; });
+    page.asks = { items: openApprovals(payload).filter(function (a) {
+      if (a.source === "dashboard-operation" && a.operation_id === page.operation) return false;
+      return ids["$" + a.session_id] || (a.covers || []).some(function (c) { return ids["$" + c.session_id]; });
+    }) };
+    // As on the approvals sheet: an ask listed here is kept alive by the app-level watcher.
+    page.asks.items.forEach(function (a) { if (a.source === "dashboard-operation") watchOperation(a.owner); });
+    keepScrollPosition(function () { paintRunAsks(page); });
+  }, function (err) {
+    if (isSuperseded(err) || STATE.sessionPage !== page) return;
+    page.asks = { items: page.asks && page.asks.items, error: err };
+    paintRunAsks(page);
+  });
 }
 
 /* The result a person reads first: the agent's own last message, or what the flow's last step
@@ -629,7 +678,7 @@ function runFactsHtml(row, payload) {
     note = done + " of " + plural(steps.length, "step") + " finished";
   } else if (status === "crashed") note = "its process is gone";
   else if (status === "completed") note = "the run's own record";
-  var outcome = state.outcome ? (state.outcome === "cancelled" ? "Stopped" : state.outcome[0].toUpperCase() + state.outcome.slice(1)) : isLive(row) ? "Still working" : "Not recorded";
+  var outcome = state.outcome ? (state.outcome === "cancelled" ? "Stopped" : state.outcome[0].toUpperCase() + state.outcome.slice(1)) : isLive(row) ? (status === "waiting" ? "Waiting for you" : "Still working") : "Not recorded";
   var verdict = row.verification || {}, checked = RUN_CHECKED[verdict.status];
   var review = flow && flow.review, self = row.self_check, cost = runCost(row, payload), spent = runSpent(row);
   var html = runFact("outcome", "Outcome", row.pause ? "paused" : state.outcome ? word[1] : isLive(row) ? word[1] : "unknown", row.pause ? "Paused" : outcome, note) +
