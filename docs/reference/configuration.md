@@ -658,6 +658,7 @@ project) each one is refused with `config.conflict` and a pointer to
 | `mcp_merge` | Refused; stays in `settings.yaml`. |
 | `browser` | Refused; stays in the global `settings.yaml` (see [browser](#browser-in-settingsyaml)). |
 | `notify` | Refused; stays in the global `settings.yaml` (see [notify](#notify-in-settingsyaml)). |
+| `triggers` | Refused; stays in the global `settings.yaml` (see [triggers](#triggers-in-settingsyaml)). |
 | `publish` | Refused; stays in the global `settings.yaml` (see [publish and follow](#publish-and-follow-in-settingsyaml)). |
 | `follow` | Refused; stays in the global `settings.yaml` (see [publish and follow](#publish-and-follow-in-settingsyaml)). |
 
@@ -691,6 +692,7 @@ explains it. `garuda doctor` validates the file and reports a bad value as
 | `observability.trace_detail` | `metadata` (default) or `commands`: how much of an external harness's run the saved trail keeps. Your settings only; an unknown value keeps `metadata` | [Study traces](../features/usage-and-limits.md#study-traces) |
 | `browser` | Turns on the `browser` tool | [browser](#browser-in-settingsyaml) |
 | `notify` | Tells you when a flow stops or waits | [notify](#notify-in-settingsyaml) |
+| `triggers` | Flows that start by themselves, on a schedule | [triggers](#triggers-in-settingsyaml) |
 | `publish`, `follow` | `garuda flow publish` and `garuda flow follow` | [publish and follow](#publish-and-follow-in-settingsyaml) |
 | `flows.branching`, `flows.check_steps` | Result routing and check steps in flows | [flows.branching](#flowsbranching-in-settingsyaml) |
 | `flows.keep_awake` | Keep the machine awake while a flow runs | [flows.keep_awake](#flowskeep_awake-in-settingsyaml) |
@@ -726,6 +728,7 @@ observability:
 | `GARUDA_SERVE_TOKEN` | Bearer token for `garuda serve` when `--token` is not passed |
 | `GARUDA_WEB_TOKEN` | Token for `garuda web`; without it each start makes a new random one |
 | `GARUDA_RECOVERY_ROOT` | The private store of [`garuda recovery`](cli.md#quota-recovery); export it before enabling recovery and before starting flows |
+| `GARUDA_TRIGGERS_ROOT` | The private folder of [`garuda triggers`](cli.md#triggers); set it before `garuda triggers enable` |
 | `GARUDA_NOTIFY_EVENT`, `GARUDA_NOTIFY_FLOW` | Set by Garuda in the environment of a [`notify.command`](#notify-in-settingsyaml); not read by Garuda |
 
 ## browser (in settings.yaml)
@@ -788,6 +791,40 @@ notify:
   is ignored, and in a `garuda.yaml` it is refused with `config.conflict`.
 - An invalid entry is reported by `garuda doctor` as `settings.invalid`; a flow
   treats it as off (with a warning) and is never stopped by it.
+
+## triggers (in settings.yaml)
+
+Start a flow by itself when something happens. Only the global settings file
+(`~/.agent/settings.yaml`, or `GARUDA_GLOBAL_SETTINGS`) counts, and nothing runs
+until `garuda triggers enable`. How to use it: [Triggers](../features/triggers.md).
+
+```yaml
+# ~/.agent/settings.yaml
+triggers:
+  nightly-audit:
+    on: {schedule: {at: "09:00", days: [mon, tue, wed, thu, fri]}}
+    flow: dual-review
+    task: "Review yesterday's commits for bugs. Do not change files."
+    workspace: ~/code/my-app
+    isolation: worktree
+```
+
+| Key | Meaning |
+|---|---|
+| `triggers.<name>` | Lower-case letters, digits, `-` and `_`, at most 64. |
+| `on.schedule.at` | A 24-hour local time in quotes. `at` or `every` is required, not both. |
+| `on.schedule.days` | With `at`: a list from `mon`, `tue`, `wed`, `thu`, `fri`, `sat`, `sun` (default: all). |
+| `on.schedule.every` | `5m` to `7d`, in `m`, `h` or `d`. |
+| `on.schedule.missed` | `skip` (default) or `run_once`: one run for all that were missed. |
+| `flow`, `task`, `workspace` | Required. `workspace` is a full path or starts with `~/`. |
+| `isolation` | `shared` or `worktree` (default: the flow's own). |
+| `overlap` | `skip` (default) or `queue_one`. |
+| `daily_limit` | Most runs in any 24 hours, 1 to 1000 (default 24). |
+
+- Unknown or repeated keys and any invalid value refuse the whole block;
+  `garuda doctor` reports it as `settings.invalid`.
+- A `triggers` key in a project's `settings.yaml` is refused with
+  `triggers.project_file`, and in a `garuda.yaml` with `config.conflict`.
 
 ## publish and follow (in settings.yaml)
 

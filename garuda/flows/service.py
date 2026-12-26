@@ -108,7 +108,8 @@ class FlowExecutionService:
                   starter_record: dict | None = None,
                   checks: tuple[str, ...] | None = None,
                   isolation: str | None = None, wait_for_quota: bool = False,
-                  on_quota_wait=None, follow: dict | None = None) -> FlowExecutionResult:
+                  on_quota_wait=None, follow: dict | None = None,
+                  trigger: dict | None = None) -> FlowExecutionResult:
         """Run a flow; ``isolation`` overrides the flow's own (default ``shared``).
 
         With ``wait_for_quota`` (the CLI's checked runs), a checked flow stopped by a
@@ -119,12 +120,16 @@ class FlowExecutionService:
         ``follow`` (``garuda flow follow`` only, #1139) is ``{"origin", "round",
         "feedback"}``: the new flow records its link and its reviewed step's first
         attempt gets the fenced feedback. None is every other run, unchanged.
+
+        ``trigger`` (:mod:`garuda.triggers.runner` only, #1279) names the trigger and
+        event that started the flow; the session records it and nothing else changes.
         """
         # Only a run that waits out its stops here has a process behind flow.infra_wait.
         self._infra_waiter = bool(wait_for_quota)
         outcome = await self._execute(name, task, workspace, starter_record=starter_record,
                                       checks=checks, isolation=isolation,
-                                      **({"follow": follow} if follow is not None else {}))
+                                      **({"follow": follow} if follow is not None else {}),
+                                      **({"trigger": trigger} if trigger is not None else {}))
         if not wait_for_quota:
             return outcome
         return await self._quota_waits(outcome.flow.flow_session, outcome, on_quota_wait)
@@ -716,7 +721,8 @@ class FlowExecutionService:
                        saved_request=None, rerun_checks: bool = False,
                        isolation: str | None = None, crash: dict | None = None,
                        quota_continued: bool = False,
-                       follow: dict | None = None) -> FlowExecutionResult:
+                       follow: dict | None = None,
+                       trigger: dict | None = None) -> FlowExecutionResult:
         from garuda.config_sources import SourceCapture
         from garuda.flows.launch import launch_step
         from garuda.flows.quota_recovery import FlowRecovery
@@ -788,6 +794,7 @@ class FlowExecutionService:
             runner.quota_continued = quota_continued
             runner.infra_waiter = self._infra_waiter
             runner.on_started = self.on_started
+            runner.trigger_record = trigger
             if follow is not None and not resumed:
                 runner.flow_follow = {"origin": follow["origin"], "round": follow["round"]}
                 runner.follow_feedback = follow["feedback"]

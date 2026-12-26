@@ -1701,6 +1701,20 @@ Editing workers and `fan_out_editing_workers` exist only in the Python API (`Loc
 | `flow.approval_parked` | A flow notification event: a flow step parked an approval and waits for an answer. | Answer it: `garuda approvals list`, then `garuda approvals answer`, or the dashboard. |
 | `notify.configured` | `garuda doctor`: flow notifications are on; the line names the sinks (never the URL). | Nothing to do; `garuda notify test` sends a test event. |
 | `notify.off` | `garuda doctor`: no `notify` entry in the global settings file, so flows notify nobody. Informational. | Add [`notify`](configuration.md#notify-in-settingsyaml) if you want to be told when a flow stops or waits. |
+| `trigger.start_failed` | A [trigger](../features/triggers.md#when-something-goes-wrong) notification event: its flow could not start. Also `trigger.uncertain`, `trigger.paused`, `trigger.held` and `trigger.settings_invalid`. | `garuda triggers history NAME` gives the reason. |
+| `triggers.disabled` | Triggers are off, so nothing was started. | Run `garuda triggers enable`. |
+| `triggers.paused` | The trigger is paused, by you or after three failures in a row. | Fix the cause, then `garuda triggers resume NAME`. |
+| `triggers.busy` | A run of this trigger has not ended; only one runs at a time. | Wait for it, or stop its flow. |
+| `triggers.unknown` | No trigger has that name. | `garuda triggers list` shows the names. |
+| `triggers.project_file` | A project's `settings.yaml` has a `triggers` block. A project file cannot create a trigger. | Remove it there; write the triggers you want in your own global `settings.yaml`. |
+| `triggers.not_started` | The process for a run could not be started, or did not begin in time. No flow ran. | Read the run's log beside the trigger's record; `garuda triggers run NAME` tries again. |
+| `triggers.no_identity` | The process for a run could not read its own start time, so it ran nothing. | Check that `ps` (macOS) or `/proc` (Linux) works, then try again. |
+| `triggers.flow_refused` | `garuda flow run` refused the run; the reason follows it. | Fix the reason, then `garuda triggers test NAME`. |
+| `triggers.uncertain` | The run's process ended and nothing says how the flow went. It is not started again. | Look at the flow (`garuda flow show FLOW`) and the folder; then `garuda triggers run NAME` if you want another run. |
+| `triggers.record_unusable` | A trigger's record cannot be read or written, so it starts nothing. | Free disk space, or look at the file `garuda triggers list` names and move it away. |
+| `triggers.timer_broken` | `garuda doctor`: triggers are on, but the timer is not installed as it should be. | Run `garuda triggers enable` again. |
+| `triggers.tick_stale` | `garuda doctor`: the timer is installed but has not run for ten minutes. | Wait a minute after the computer wakes; else run `garuda triggers enable` again. |
+| `triggers.tick_problem` | `garuda doctor`: the timer's last look had a problem, which the line names. | Fix what it names. |
 | `cleanup.uncertain` | Closing an external harness process or its consult host failed, so Garuda cannot prove it exited. Recorded in the session's failure evidence (`garuda runtime support`, the dashboard's session details). | Run `garuda runtime recover --session S`; if it names a surviving process, stop it and run the command again. |
 
 ## Still stuck?

@@ -22,9 +22,9 @@ programs and HTTP clients.
   Codex flows needs the host Codex ACP adapter version 2.1.1.
 - **`jq` and `curl`** for the JSON and HTTP examples.
 
-!!! note "Garuda has no general scheduler"
-    The only scheduled job Garuda installs is the hourly quota-recovery check.
-    To run a task on your own timetable, call the CLI from cron or CI as in
+!!! note "To run a flow on a schedule, use triggers"
+    [Triggers](../features/triggers.md) run a flow at a time of day or every few hours.
+    To run anything else on your own timetable, call the CLI from cron or CI as in
     [Use Garuda in scripts and CI](#use-garuda-in-scripts-and-ci).
 
 ## Recipes on this page

@@ -362,6 +362,9 @@ is configured (`notify.configured` or `notify.off`), naming sinks only.
 | `flow.signoff_wait` | The flow waits for you to sign off on an artifact (`garuda flow signoff`). | `flow.signoff_wait` |
 | `flow.approval_parked` | A flow step parked an approval and waits for an answer. | none |
 
+[Triggers](../features/triggers.md#when-something-goes-wrong) send their own `trigger.*`
+events to the same place, for a run that could not start.
+
 Every payload is the same JSON, built from identifiers only. It never carries
 the task, agent text, stop messages or file contents:
 

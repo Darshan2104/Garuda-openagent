@@ -292,7 +292,7 @@ def deliver(settings: Settings, body: dict) -> list[dict]:
 
 def _run_command(settings: Settings, body: dict) -> None:
     env = {**os.environ, "GARUDA_NOTIFY_EVENT": str(body.get("event")),
-           "GARUDA_NOTIFY_FLOW": str(body.get("flow_id"))}
+           "GARUDA_NOTIFY_FLOW": str(body.get("flow_id") or "")}
     try:
         completed = subprocess.run(list(settings.command), input=json.dumps(body).encode(),
                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
