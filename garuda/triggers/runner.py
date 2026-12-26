@@ -59,7 +59,10 @@ def _run(row: dict, link: Link) -> int:
     launch = row["launch"]
     source = sources.get(launch["source"])
     event = sources.Event(row["key"], row["summary"], data=row["data"], facts=row["facts"])
-    workspace = source.workspace(source.parse(launch["on"]), event, launch["workspace"])
+    spec = source.parse(launch["on"])
+    if source.docker_only(spec, event):
+        link.record["docker_only"] = True
+    workspace = source.workspace(spec, event, launch["workspace"])
     args = _flow_args(launch, workspace,
                       event_text.task_with_event(launch["task"], launch["source"], row["data"]))
     args.trigger_link = link

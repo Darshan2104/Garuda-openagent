@@ -216,6 +216,7 @@ it is about `garuda.yaml` flows. **Both** means it applies to either.
 | You want to | Go to |
 |---|---|
 | Run a flow every night on your own computer | [Triggers](triggers.md) |
+| Review your team's pull requests on your own computer | [Triggers from GitHub](triggers.md#github-pull-requests-and-issues) |
 | Run Garuda in a GitHub Actions job or a script | [CI and scripts](ci-and-scripts.md) |
 | Turn a labelled issue into a reviewed pull request | [GitHub Action](github-action.md) |
 | Let a flow that hit a Claude Code or Codex limit continue on its own | [Scheduled recovery](scheduled-recovery.md) |

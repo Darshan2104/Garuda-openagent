@@ -7707,3 +7707,21 @@ for a person or a limit does not; three in a row pause the trigger. On macOS the
 default timer is a LaunchAgent, since cron cannot use the login keychain the
 harnesses' logins live in. The timer code is shared with quota recovery
 (`garuda/runtime/user_timer.py`), whose files, messages and behavior did not change.
+
+## 2026-12-26: a pull request starts a flow only for a listed author, and a fork only in Docker (#1280)
+
+GitHub triggers poll through the user's `gh` login; Garuda reads no token and posts
+nothing back. `authors` is required and means the author of the pull request or issue,
+not who pushed or labelled. Everything GitHub sends except ids, numbers and commits is a
+stranger's text: it goes only into the fenced event data, never into a command, a
+summary or a path. Unlisted authors, forks, and labels or pull requests that were gone
+again are recorded as skipped events, without their text. `forks: true` is not a
+promise in the docs but a refusal in the flow service: the flow starts, and resumes,
+only when each step is a read-only external role with a confinement image that passed the
+preflight, and no check runs on the host (`flow.docker_required`). So fork flows cannot
+edit files. The commit in the event is what is checked out, by its id, in a detached
+worktree of the user's clone; no ref moves, and hooks and filter commands are off. Its
+checkouts are removed after 7 days when nothing changed in them, never with work in them.
+`opened` has no commit in its key, since a pull request is opened once; `updated` has the
+head commit and `labeled` the id of the label event. A trigger that was just turned on
+takes GitHub's own clock as its start, so a wrong local clock starts nothing old.

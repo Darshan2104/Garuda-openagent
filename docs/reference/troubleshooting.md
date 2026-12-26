@@ -1190,6 +1190,7 @@ These refusals come before a flow's first step. The CLI prints `Error: CODE: mes
 | Code | Meaning | What to do |
 |---|---|---|
 | `flow.unknown` | No flow with that name is available here (packaged, user or project `garuda.yaml`). The dashboard reports it when a starter's flow is gone. | Run `garuda flow list` for the names, or define the flow under `flows:` in `garuda.yaml`. |
+| `flow.docker_required` | A [trigger](../features/triggers.md#pull-requests-from-forks) started the flow for a pull request from a fork, and something in the flow would run on your computer. The message names it. Nothing started. | Give the flow only read-only roles on a harness with `confinement.image`, or set `forks: false`. |
 | `flow.missing_roles` | The flow names roles that your `garuda.yaml` does not define. The message lists them. | Define the missing roles in `garuda.yaml`; `garuda init` proposes them. |
 | `flow.limits_invalid` | A step's `limits.deadline_min`, `silence_min` or `tool_silence_min` is not a positive number. Loading `garuda.yaml` normally refuses this first as `config.invalid`. | Fix the named `limits` key in `garuda.yaml`, then run the flow again. |
 | `flow.long_run_invalid` | A step's `long_run` has a key that is not a positive number, or `session_hours` longer than `max_hours`. Loading `garuda.yaml` normally refuses this first as `config.invalid`. | Fix the named `long_run` key in `garuda.yaml`, then run the flow again. |
@@ -1705,6 +1706,7 @@ Editing workers and `fan_out_editing_workers` exist only in the Python API (`Loc
 | `triggers.disabled` | Triggers are off, so nothing was started. | Run `garuda triggers enable`. |
 | `triggers.paused` | The trigger is paused, by you or after three failures in a row. | Fix the cause, then `garuda triggers resume NAME`. |
 | `triggers.busy` | A run of this trigger has not ended; only one runs at a time. | Wait for it, or stop its flow. |
+| `triggers.needs_event` | `garuda triggers run` was used on a GitHub trigger, which needs a real pull request or issue. Nothing was started or counted as a failure. | Open or update a pull request; `garuda triggers test NAME` shows what would run. |
 | `triggers.unknown` | No trigger has that name. | `garuda triggers list` shows the names. |
 | `triggers.project_file` | A project's `settings.yaml` has a `triggers` block. A project file cannot create a trigger. | Remove it there; write the triggers you want in your own global `settings.yaml`. |
 | `triggers.not_started` | The process for a run could not be started, or did not begin in time. No flow ran. | Read the run's log beside the trigger's record; `garuda triggers run NAME` tries again. |
