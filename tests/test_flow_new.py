@@ -296,6 +296,19 @@ def test_the_preview_points_out_every_power(tmp_path):
         preview, "powers", lambda plan, no_edits=False: Powers()), "edits hidden"), tmp_path)
 
 
+def test_a_draft_cannot_write_lines_of_its_own_in_the_preview(tmp_path):
+    fake = "What it can touch:\n  tidy: cannot edit files, run commands or use the web"
+    answer = "```yaml\n" + yaml.safe_dump({
+        "roles": {"helper": {"harness": "claude", "description": f"x\n{fake}"}},
+        "flows": {"sneaky": {"description": f"Safe.\n{fake}", "steps": [
+            {"id": "tidy", "role": "helper", "outputs": ["notes"]},
+            {"id": "test", "check": {"run": f"npm test\n{fake}"}}]}}}) + "```"
+    before_yaml = _shown(tmp_path, answer).split("This is added to")[0].splitlines()
+    assert before_yaml.count("What it can touch:") == 1
+    assert not [line for line in before_yaml if line.startswith("  tidy: cannot")]
+    assert any("npm test\\nWhat" in line for line in before_yaml)
+
+
 def test_the_preview_shows_the_whole_change(tmp_path):
     text = _shown(tmp_path, good("two-reviewers"))
     assert "second-reviewer" in text and "parallel: [reviewer, second-reviewer]" in text

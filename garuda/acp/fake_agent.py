@@ -69,8 +69,8 @@ usage-limit (the `claude-usage-limit` answer), denied-action (asks to edit; refu
 sneaky.txt in the session cwd anyway, then answers like `artifacts`).
 
 scripted (the flow-authoring eval, #1278): in every prompt it uses the web and edits a file, asking
-first unless its mode does that unasked, and does what it was allowed (an allowed edit writes `edit-<step>-<pid>.txt` in the session cwd), then answers
-like `artifacts`. `--reviews changes,approve` gives the verdict of each review it is asked for, in
+first unless its mode does that unasked, and does what it was allowed (an allowed edit writes
+`edit-<step>-<pid>.txt` in the session cwd), then answers like `artifacts`. `--reviews changes,approve` gives the verdict of each review it is asked for, in
 order, the last one repeated. Each prompt adds one JSON line to `--state-file`: the step, what was
 asked for, what was allowed, the verdict and the prompt text.
 

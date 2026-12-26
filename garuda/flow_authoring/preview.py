@@ -132,7 +132,9 @@ def lines(draft: Draft, setup: Setup, target) -> list[str]:
     if draft.rewritten:
         out += ["", "Note: Garuda cannot add to your file without writing it out again, so its "
                 "comments will be lost. The old file is kept as a backup."]
-    return [printable(line) for line in out]
+    # One entry is one line: a line break in the draft's own text is shown as \n, so that text
+    # can never look like a line Garuda wrote.
+    return [printable(line).rstrip("\n").replace("\n", "\\n") for line in out]
 
 
 def switch_lines(draft: Draft) -> list[str]:
