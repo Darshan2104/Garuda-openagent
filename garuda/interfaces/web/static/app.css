@@ -1658,9 +1658,8 @@ tr.session-row[data-pause] { --row-c: var(--st-pause-dot); }
 .flow-harnesses { margin-top: var(--s4); }
 .flow-harnesses > h2 { margin: 0; font-size: var(--fs-section); }
 @media (max-width: 1380px) { .flow-stage { grid-template-columns: minmax(0, 1fr) 248px; } .flow-aside.panel { padding: var(--s4); } }
-@media (max-width: 1240px) { .flow-stage { grid-template-columns: minmax(0, 1fr); } .flow-aside { position: static; max-height: none; } }
-/* A folded round of 32 tasks scrolls in the panel instead of pushing the page down. */
-.flow-aside .flow-now { max-height: 440px; overflow-y: auto; }
+@media (max-width: 1240px) { .flow-stage { grid-template-columns: minmax(0, 1fr); } .flow-aside { position: static; max-height: none; }
+  .flow-aside .flow-now { max-height: 440px; overflow-y: auto; } }  /* 32 folded tasks scroll here, not the page */
 /* One long step name scrolls its own table, never the page. */
 .session-grid > * { min-width: 0; }
 /* --- #1270: end --- */
