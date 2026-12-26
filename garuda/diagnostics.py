@@ -38,6 +38,20 @@ REGISTRY: dict[str, str] = {
     "notify.off": "Optional: add `notify` to your global settings.yaml to be told when a flow "
                   "stops or waits.",
     "notify.configured": "Nothing to do; `garuda notify test` sends a test event.",
+    "triggers.off": "Optional: `garuda triggers enable` turns on the triggers in your global "
+                    "settings.yaml.",
+    "triggers.ok": "Nothing to do; `garuda triggers list` shows each trigger.",
+    "triggers.timer_broken": "Run `garuda triggers enable` again to repair the timer, or "
+                             "`garuda triggers disable` to turn it off.",
+    "triggers.tick_stale": "Wait a minute if the computer was just turned on; otherwise run "
+                           "`garuda triggers enable` again and read `triggers/triggers.log` "
+                           "beside your settings.yaml.",
+    "triggers.tick_problem": "Fix what the message names; `garuda triggers list` shows the "
+                             "result of the next tick.",
+    "triggers.attention": "Read `garuda triggers history {name}`; `garuda triggers resume {name}` "
+                          "turns a paused trigger on again.",
+    "triggers.project_file": "Remove `triggers` from {file}; write the ones you want in your own "
+                             "global settings.yaml.",
     "keep_awake.available": "Nothing to do; `flows.keep_awake` in settings.yaml turns it on or off.",
     "keep_awake.unavailable": "Install {tool} to keep the machine awake during flows, or leave "
                               "`flows.keep_awake` off.",

@@ -161,7 +161,8 @@ garuda --version
 ### Uninstall
 
 If you turned on [scheduled recovery](../features/scheduled-recovery.md), run
-`garuda recovery disable` first; it removes the scheduled job. Then remove the
+`garuda recovery disable` first, and `garuda triggers disable` if you turned on
+[triggers](../features/triggers.md); they remove the scheduled jobs. Then remove the
 program the way you installed it:
 
 === "uv tool"

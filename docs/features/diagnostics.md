@@ -117,12 +117,16 @@ collection, hooks, runtimes and more) and reports problems there as
 `settings.invalid` with the key and a hint. It never runs configured hooks. A
 login check that timed out is reported as such, never as "logged out".
 
-Doctor also reports two optional flow helpers, as information only:
+Doctor also reports optional flow helpers. The first two are information only:
 
 | Code | Meaning |
 |---|---|
 | `notify.off`, `notify.configured` | Whether you have set up [notifications](../workflows/run-watch-resume.md#get-told-when-a-flow-stops-or-waits) for a flow that stops or waits. `garuda notify test` sends a test event |
 | `keep_awake.available`, `keep_awake.unavailable` | Whether a sleep inhibitor was found and whether [`flows.keep_awake`](../workflows/run-watch-resume.md#keep-the-machine-awake) is on |
+| `triggers.off`, `triggers.ok` | Whether [triggers](triggers.md) are on, and when their timer last ran |
+| `triggers.timer_broken`, `triggers.tick_stale`, `triggers.tick_problem` | Triggers are on, but the timer is not installed as it should be (an error), has not run for ten minutes, or its last look had a problem |
+| `triggers.attention` | A trigger paused itself, its record cannot be read, or it cannot be told how its last run ended |
+| `triggers.project_file` | This project's `settings.yaml` has a `triggers` block; it is not used (an error) |
 
 ## `garuda config show`
 

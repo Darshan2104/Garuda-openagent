@@ -7685,6 +7685,66 @@ untrusted: filtered by author, bounded, redacted and fenced to the reviewed
 step's first attempt only; the reviewer never sees them. Rounds are capped and
 each must change the pushed tree. This is a guardrail, not a sandbox.
 
+## 2026-12-26: a trigger starts work with nobody watching, at most once per event (#1279)
+
+`triggers:` is read from the user's global `settings.yaml` only and does nothing
+until `garuda triggers enable`; until then `garuda triggers run` refuses too. One bad
+entry refuses the whole block. **At most once, not at least once:** an event is
+claimed on disk before anything starts, a launched process must take it over under
+the trigger's lock before it touches the flow, and nothing moves an event back. So a
+crash before the launch loses nothing, an event nobody took over is a proved
+`start_failed`, and a dead process whose flow session does not say how it ended is
+`uncertain`; neither is started again by itself. All of a trigger's state is one
+document, so claim and cursor cannot disagree; a document that cannot be read holds
+its trigger, because it may hold a claim, and no other trigger. The flow runs through
+`garuda flow run`'s own parser and `run_flow`, so it has the same checks and
+permissions, and a trigger approves nothing. Event data from outside is redacted and
+cut before it is stored and fenced after the user's task. Sources are one file each
+behind `garuda/triggers/sources/__init__.py` and only find events. `missed` belongs to
+the schedule source, because no other source can miss a time. A completed run resets
+the failure count; `stopped`, `start_failed` and `uncertain` count, a flow that waits
+for a person or a limit does not; three in a row pause the trigger. On macOS the
+default timer is a LaunchAgent, since cron cannot use the login keychain the
+harnesses' logins live in. The timer code is shared with quota recovery
+(`garuda/runtime/user_timer.py`), whose files, messages and behavior did not change.
+
+## 2026-12-26: a pull request starts a flow only for a listed author, and a fork only in Docker (#1280)
+
+GitHub triggers poll through the user's `gh` login; Garuda reads no token and posts
+nothing back. `authors` is required and means the author of the pull request or issue,
+not who pushed or labelled. Everything GitHub sends except ids, numbers and commits is a
+stranger's text: it goes only into the fenced event data, never into a command, a
+summary or a path. Unlisted authors, forks, and labels or pull requests that were gone
+again are recorded as skipped events, without their text. `forks: true` is not a
+promise in the docs but a refusal in the flow service: the flow starts, and resumes,
+only when each step is a read-only external role with a confinement image that passed the
+preflight, and no check runs on the host (`flow.docker_required`). So fork flows cannot
+edit files. The commit in the event is what is checked out, by its id, in a detached
+worktree of the user's clone; no ref moves, and hooks and filter commands are off. Its
+checkouts are removed after 7 days when nothing changed in them, never with work in them.
+`opened` has no commit in its key, since a pull request is opened once; `updated` has the
+head commit and `labeled` the id of the label event. A trigger that was just turned on
+takes GitHub's own clock as its start, so a wrong local clock starts nothing old.
+
+## 2026-12-26: webhooks are received on a local address, and proved before they are read (#1281)
+
+`garuda triggers serve` binds a loopback address only; a tunnel is the user's choice.
+So the peer address and `Host` prove nothing (every request comes through the tunnel)
+and are not checked: the trigger's secret is the whole gate, and `Origin` is refused.
+A secret is random, made by `garuda triggers webhook NAME`, shown once, and kept in one
+owner-only file for all triggers, outside settings and trigger records. One file, so that
+looking a name up takes as long whether or not it exists. `--new-secret` replaces it at
+once, with no time in which both work: a leaked secret must stop now, and a sender that
+is refused meanwhile can send again. Without proof every request gets one answer after
+the same work, and shares one count for all names; a proved sender has 60 requests a
+minute for each trigger, refused ones included. The limits are kept in memory, the
+repeats on disk. A delivery id is part of the event's key, so it is scoped to its
+trigger; a body without one is keyed by its hash and the time it first came, written
+before the event, not by a clock window that a repeat could straddle. A request that
+does not match `when`, and GitHub's `ping`, are answered and not recorded. Known limit
+of GitHub's format: the signature covers the body, not the delivery id or a time, so
+someone who can read a signed request could send it again under a new id. Hence HTTPS.
+
 ## 2026-12-26: real ACP turns are recorded once and replayed in CI (#1277)
 
 `scripts/record_acp_session.py` (opt-in, a real login, never CI) saves both sides of

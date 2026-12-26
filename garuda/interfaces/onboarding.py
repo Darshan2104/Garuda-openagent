@@ -116,6 +116,9 @@ def _global_settings_diagnostics() -> list[Diagnostic]:
     from garuda.flows.notify import parse_notify_settings
 
     check("notify", lambda: parse_notify_settings(settings.get("notify")))
+    from garuda.triggers import settings as triggers
+
+    check("triggers", triggers.load)
     from garuda.flows import orchestrate, protections
     from garuda.flows.branching import parse_flows_settings
 
@@ -412,6 +415,7 @@ def doctor_report(workspace, *, runtimes=(), login_run=None) -> list[Diagnostic]
     if resolved is not None:
         out += readonly_tier_diagnostics(resolved.config.get("harnesses", {}))
     out += _notify_diagnostics()
+    out += _trigger_diagnostics(workspace)
     out.append(_keep_awake_diagnostic())
     out += _state_diagnostics()
     return out
@@ -455,6 +459,18 @@ def _notify_diagnostics() -> list[Diagnostic]:
     return [diagnostic("notify.configured",
                        f"notify: {' and '.join(settings.sinks)} configured; "
                        "`garuda notify test` sends a test event")]
+
+
+def _trigger_diagnostics(workspace) -> list[Diagnostic]:
+    """Whether triggers are on and their timer really runs (#1279)."""
+    from garuda.triggers import view
+    from garuda.triggers.store import default_root
+
+    try:
+        return view.diagnostics(workspace, default_root())
+    except Exception as exc:  # a report never stops the other checks
+        return [diagnostic("triggers.timer_broken", f"triggers cannot be checked: {exc}",
+                           level="error")]
 
 
 def _keep_awake_diagnostic() -> Diagnostic:

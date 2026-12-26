@@ -108,7 +108,8 @@ class FlowExecutionService:
                   starter_record: dict | None = None,
                   checks: tuple[str, ...] | None = None,
                   isolation: str | None = None, wait_for_quota: bool = False,
-                  on_quota_wait=None, follow: dict | None = None) -> FlowExecutionResult:
+                  on_quota_wait=None, follow: dict | None = None,
+                  trigger: dict | None = None) -> FlowExecutionResult:
         """Run a flow; ``isolation`` overrides the flow's own (default ``shared``).
 
         With ``wait_for_quota`` (the CLI's checked runs), a checked flow stopped by a
@@ -119,12 +120,18 @@ class FlowExecutionService:
         ``follow`` (``garuda flow follow`` only, #1139) is ``{"origin", "round",
         "feedback"}``: the new flow records its link and its reviewed step's first
         attempt gets the fenced feedback. None is every other run, unchanged.
+
+        ``trigger`` (:mod:`garuda.triggers.runner` only, #1279) names the trigger and
+        event that started the flow; the session records it. With ``docker_only: True`` in
+        it the flow is refused, now and on a resume, unless all of it runs in Docker
+        (:mod:`garuda.flows.docker_only`, #1280). Nothing else changes.
         """
         # Only a run that waits out its stops here has a process behind flow.infra_wait.
         self._infra_waiter = bool(wait_for_quota)
         outcome = await self._execute(name, task, workspace, starter_record=starter_record,
                                       checks=checks, isolation=isolation,
-                                      **({"follow": follow} if follow is not None else {}))
+                                      **({"follow": follow} if follow is not None else {}),
+                                      **({"trigger": trigger} if trigger is not None else {}))
         if not wait_for_quota:
             return outcome
         return await self._quota_waits(outcome.flow.flow_session, outcome, on_quota_wait)
@@ -716,7 +723,8 @@ class FlowExecutionService:
                        saved_request=None, rerun_checks: bool = False,
                        isolation: str | None = None, crash: dict | None = None,
                        quota_continued: bool = False,
-                       follow: dict | None = None) -> FlowExecutionResult:
+                       follow: dict | None = None,
+                       trigger: dict | None = None) -> FlowExecutionResult:
         from garuda.config_sources import SourceCapture
         from garuda.flows.launch import launch_step
         from garuda.flows.quota_recovery import FlowRecovery
@@ -774,6 +782,9 @@ class FlowExecutionService:
         if not rerun_checks:  # a check phase run again launches no step; its checks ask
             await _refuse_missing_docker(request)
 
+        started_by = trigger if not resumed else self.store.load_meta(flow_session).get("trigger")
+        docker_only = isinstance(started_by, dict) and started_by.get("docker_only") is True
+
         async def execute(path, session, execution, worktree):
             runner = engine.FlowRunner(self.store, path, name, flow, resolved, task=task,
                                        launcher=launch_step, flow_session=session,
@@ -788,6 +799,7 @@ class FlowExecutionService:
             runner.quota_continued = quota_continued
             runner.infra_waiter = self._infra_waiter
             runner.on_started = self.on_started
+            runner.trigger_record = trigger
             if follow is not None and not resumed:
                 runner.flow_follow = {"origin": follow["origin"], "round": follow["round"]}
                 runner.follow_feedback = follow["feedback"]
@@ -816,6 +828,10 @@ class FlowExecutionService:
                                else "delegate or retrying flows")}
                     else:
                         runner.quota_recovery = candidate
+            if docker_only:  # a fork's pull request (#1280), on a resume too
+                from garuda.flows.docker_only import require_docker
+
+                await asyncio.to_thread(require_docker, runner, request)
             if rerun_checks:
                 if request is None:
                     raise engine.FlowStopped("flow.verification_reconciliation_required",

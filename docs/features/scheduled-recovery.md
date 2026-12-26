@@ -18,11 +18,9 @@ flowchart LR
   click stop "../../workflows/recovery/#usage-limits" "Usage limits"
 ```
 
-!!! note "This is the only scheduler Garuda ships"
-    Garuda has no general cron or timetable feature. `garuda recovery` only
-    continues quota-stopped flows. To run a task or a flow on your own
-    schedule, call the CLI from cron, CI or another job runner: see
-    [CI and scripts](ci-and-scripts.md).
+!!! note "This only continues stopped flows"
+    `garuda recovery` only continues quota-stopped flows. To run a flow on your
+    own schedule, use [triggers](triggers.md).
 
 ## When to use it
 
@@ -284,9 +282,9 @@ check the recorded tick times.
 
     ---
 
-    Run a task or a flow from cron or CI.
+    Run a flow every night or every few hours.
 
-    [:octicons-arrow-right-24: CI and scripts](ci-and-scripts.md)
+    [:octicons-arrow-right-24: Triggers](triggers.md)
 
 </div>
 

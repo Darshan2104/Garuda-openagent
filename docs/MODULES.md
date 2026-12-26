@@ -691,7 +691,11 @@ configuration without constructing provider clients or starting tools;
 
 ## `runtime/` — harness boundary
 
-`recovery_schedule.py` atomically publishes the owner-only wrapper and version-1
+`user_timer.py` is one timer Garuda installs for the user (a marked crontab block or
+a macOS LaunchAgent, its wrapper and its persisted enablement). Quota recovery and
+triggers each describe theirs with a `UserTimer`. `recovery_schedule.py` is
+recovery's; what follows describes both files together. It
+atomically publishes the owner-only wrapper and version-1
 settings under `strict_store.exclusive_lock`, keeps the absolute current Python
 entrypoint (including a virtualenv symlink), resolves Codex and operator
 authority paths, and owns only the exact marked user-cron block at minute 27.
@@ -1267,6 +1271,82 @@ resumed step. Completed receipts and review rounds remain authoritative; no
 transcript or completed action is replayed. With recovery enabled, the engine
 projects explicit `unsupported` state for owned flows; the service does the
 same for check-protected and parallel flows.
+
+## `triggers/` — flows that start by themselves
+
+`settings.py` parses the `triggers:` block of the global `settings.yaml` (a plain
+read, like `notify`), whole or not at all, and refuses a project's block.
+`store.py` keeps one document per trigger, replaced atomically under that trigger's
+`strict_store` lock: the claimed events, the source's cursor, the failure count and
+the notices to send change in one write. `dispatch.py` is the shared part: claim an
+event once, overlap, daily limit, start, settle, pause. `tick.py` is the minute
+look (`timer.py` installs it); `runner.py` is the process a flow runs in, through
+`garuda flow run`'s own parser and `run_flow`. `view.py` is what the CLI and
+`garuda doctor` show.
+
+An event moves one way: `queued` (claimed; nothing launched) → `starting` (written
+with a new token before a process is launched) → `running` (that process took it
+over under the lock, with its pid and start identity) → an end. Only `take` lets a
+flow begin, and it succeeds once. So `starting` proves that no flow ran and may be
+closed as `start_failed`; a dead owner of a `running` event is settled from the
+flow's own session, else `uncertain`. No step moves an event back.
+
+### Adding a source
+
+A source is one file, `garuda/triggers/sources/<name>.py`, that exports `SOURCE`. It
+is found by its file name (`on: {<name>: ...}`), so no shared file lists it. It
+finds events and never starts, limits or records anything.
+
+| `Source` method | Must |
+|---|---|
+| `parse(raw)` | Validate `on.<name>`; raise `ValueError` for anything unclear |
+| `describe(spec)` | Say it in one line for `garuda triggers list` |
+| `baseline(spec, now)` | Optional. The state to start from when the trigger is new, its `on` changed, or it comes back from a pause. `None`: the first `poll` takes it and returns no events |
+| `poll(spec, state, now)` | Optional. Return `Poll(events, state, note)`. Called without a lock; must bound its own time to 30 seconds. An exception keeps the old state |
+| `next_run(spec, state, now)` | Optional. When the next event is due |
+| `workspace(spec, event, workspace)` | Optional. The folder the flow runs in, asked in the flow's process just before it starts. An exception is a run that could not start |
+| `docker_only(spec, event)` | Optional, default false. True: `garuda flow run` refuses the flow (`flow.docker_required`) unless every step and check of it runs in Docker, now and on a resume |
+| `add_commands(subparsers)` | Optional. More `garuda triggers` subcommands; each sets `source_command`, a function of the parsed arguments that returns the exit code |
+
+An `Event` has a stable `key` (the same thing always gives the same one), a
+`summary` of identifiers, optional `data` (text from outside: the shared code
+redacts it, cuts it to 16,000 characters and fences it after the user's task),
+`facts` (small JSON values that `workspace` needs back; never shown to an agent) and
+`refused` (`(code, reason)`: recorded in the history, never started).
+
+A listener that is told of events calls `dispatch.accept(store, trigger, event)`,
+which returns once the event is on disk and says whether it was new, then
+`dispatch.start_next(store, trigger)`; the next tick starts it if the listener dies
+in between. It must read the settings again for every event (`settings.load()`): after
+an edit of `on`, waiting events of the old one are skipped as `changed`. Ids of the last 4,096 started and 4,096 other events are remembered
+after they leave the history.
+
+### The GitHub source
+
+`sources/github.py` reads pages of pull requests or issues, newest first, from GitHub's
+GraphQL API with `gh api graphql` (an argument list, fixed host). Its state is a position
+in GitHub's own time, plus the last commit of each open pull request for `updated`. What
+does not fit in one poll is read by the next ones from a saved page cursor, and the
+position moves only when a look is complete. `workspace/pull_requests.py` fetches an
+event's commit by its id and adds a detached worktree with hooks and filters off; its
+docstring has the cleanup rule. `flows/docker_only.py` is the check behind
+`docker_only`: `FlowExecutionService` calls it on the very configuration the flow then
+runs with, and the session's `trigger.docker_only` makes a resume call it again. A linked
+worktree reads the main checkout's `garuda.yaml`, so a pull request cannot change its flow.
+
+### Webhooks
+
+`sources/webhook.py` holds the settings (`when`), the exact match and the two
+commands. `listener.py` is the HTTP side of `garuda triggers serve`: a local address
+only, one request per connection, time limits for the whole head and the whole body,
+and when too many connections are being read the oldest is dropped. `webhooks.py`
+decides what a request means, without sockets: the secrets file, the proof (before
+anything is parsed, with the same work and answer for a name that does not exist),
+the allowances, the event's key, then `dispatch.accept`. The answer goes out after
+that; `start_next` runs in a thread of its own. All secrets are in one owner-only file,
+`<root>/webhook/secrets.json`. The first time of a body without a delivery id is
+written to `triggers/<name>/webhook.json` before the event, so the ten-minute rule
+gives the same key after a crash.
 
 ## `scenarios/` — packaged starters, compilation and owned flow admission
 
