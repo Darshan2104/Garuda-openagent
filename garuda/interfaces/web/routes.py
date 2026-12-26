@@ -1249,7 +1249,7 @@ def _usage(request: Request, ctx: DashboardContext, _match) -> Response:
     from garuda.core import usage_stats
     from garuda.interfaces.web import usage_limits
     from garuda.interfaces.web.overview import active_sessions
-    from garuda.observability import reported_cost, usage_overview
+    from garuda.observability import reported_baseline, reported_cost, usage_overview
     from garuda.observability.ledger import Ledger
 
     name = _usage_range(request)
@@ -1264,15 +1264,17 @@ def _usage(request: Request, ctx: DashboardContext, _match) -> Response:
     except ProjectIdentityError:
         return invalid("Project identity recovery cannot be verified; usage grouping is unavailable.")
     ledger = Ledger()
-    records = list(ledger.records(since=now - 31 * 86400))
+    records, earlier = reported_baseline.read(ledger, now - 31 * 86400)
+    metas = ctx.store.list_sessions(limit=None, unreadable=[])
+    lost = reported_baseline.lost_starts(metas, ledger)
     payload = usage_stats.stats(records, name, now, project_aliases=aliases)
     # The harnesses' own cost figures, beside the metered cost and never in it (#1271).
     reported = payload["reported_cost"] = reported_cost.report(
-        records, *usage_stats.window(name, now), project_aliases=aliases)
-    metas = ctx.store.list_sessions(limit=None, unreadable=[])
+        earlier + records, *usage_stats.window(name, now), project_aliases=aliases, lost=lost)
     _name_projects(payload["by_project"] + reported["by_project"], metas, aliases)
     # What the page shows at a glance (#1272).
-    payload["overview"] = usage_overview.overview(records, *usage_stats.window(name, now))
+    payload["overview"] = usage_overview.overview(
+        earlier + records, *usage_stats.window(name, now), lost=lost)
     payload["active_sessions"] = active_sessions(metas)
     payload["limits"] = usage_limits.limits(records, _recorded_logins(ctx), now=now)
     payload["ledger_empty"] = not ledger.has_records()

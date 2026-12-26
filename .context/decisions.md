@@ -15,6 +15,13 @@ past its reset time loses its old percentage. **All-time figures** have their ow
 route, name the ledger's first date, and are summed once per process and
 append-only file, then only from what was added. `Ledger.records` skips month
 files outside the asked range. The API only gained fields.
+**Cost before the range**: a harness cost is a running total, so a session resumed
+after more than 31 days was counted in full. `observability/reported_baseline.py`
+now finds each session's highest earlier figure in every month kept, parsing only
+the costed snapshot lines and keeping each month's result in memory. If the month
+a session began in has no ledger file, its first figure left adds nothing and the
+sum is marked incomplete. This errs low on purpose: a session begun in a month
+without any usage record, and first used in the next, reads the same way.
 
 ## 2026-12-26 — Dashboard redesign: the flow drawn as a wing (#1267, proposed)
 

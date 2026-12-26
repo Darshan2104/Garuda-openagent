@@ -276,10 +276,6 @@ def trajectory(store, flow_session: str, meta: dict | None = None, *,
     attempts.sort(key=lambda a: launched.get((a["step"], a["attempt"]), len(journal)))
     durations = [a["duration_ms"] for a in attempts if type(a.get("duration_ms")) is int]
     checked = verification(store, flow_session, meta)
-    costs = [cost for a in attempts
-             for usage in [((a.get("session") or {}).get("usage") or {})]
-             for cost in [(usage.get("reported") or {}).get("cost_usd")]
-             if isinstance(cost, (int, float))]
     return {
         "schema": SCHEMA, "version": VERSION, "flow_session": flow_session,
         "name": view["name"], "state": view["state"],
@@ -302,7 +298,9 @@ def trajectory(store, flow_session: str, meta: dict | None = None, *,
             "timed_attempts": len(durations),
             "duration_ms": sum(durations) if durations else None,
             # The harnesses' own figures, labelled as such; never Garuda's accounting.
-            "reported_cost_usd": round(sum(costs), 8) if costs else None,
+            # Each harness session once, also when two attempts or members share one.
+            "reported_cost_usd": steps_reported_usage(view, rows)["cost_usd"]
+            if rows is not None else None,
             "verification": checked["status"],
             "checks": len(checked["checks"]),
             # The receipts' per-attempt measures, totalled (#832).

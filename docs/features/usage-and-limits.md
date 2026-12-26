@@ -66,6 +66,12 @@ to the metered cost.
 - The figure is a running total, also after the session is resumed. Garuda
   counts only what each report adds, so a resumed session, or one harness
   session shared by two Garuda sessions, is counted once.
+- A range counts only what a session added in that range. For a session you
+  resumed after a long break, Garuda looks up its earlier cost in every month the
+  ledger keeps. If that month is gone, the split into old and new cost is not
+  known: the first figure after the break is left out, and the total reads
+  **at least** or **unknown**. It can be too low, never too high. Garuda sees
+  the gap from the session's own record, so deleting that record as well hides it.
 - A session with several harness sessions (after a rotation, for example) adds
   them up.
 - A session whose harness gave no cost reads **unknown**. A run that stopped

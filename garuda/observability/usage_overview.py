@@ -18,7 +18,7 @@ Pure functions over records: nothing is read, started or written here.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Collection, Iterable
 from datetime import datetime, timezone
 from typing import Any
 
@@ -143,13 +143,14 @@ def speed(records: Iterable[dict], calls: int = SPEED_CALLS) -> dict | None:
             "records": len(latest), "last_at": latest[-1]["time"]}
 
 
-def overview(records: Iterable[dict], start: float, end: float) -> dict[str, Any]:
-    """The glance figures of ``[start, end)``. ``records`` should begin before ``start``, as for
+def overview(records: Iterable[dict], start: float, end: float, *,
+             lost: Collection[str] = ()) -> dict[str, Any]:
+    """The glance figures of ``[start, end)``. ``records`` and ``lost`` are as for
     :func:`reported_cost.report`."""
     records = list(records)
     rows = [r for r in records if r.get("kind") in (NATIVE, DELTA, SNAPSHOT)
             and isinstance(r.get("time"), (int, float)) and start <= r["time"] < end]
-    parts = [p for p in reported_cost.readings(records) if start <= p["row"]["time"] < end]
+    parts = [p for p in reported_cost.readings(records, lost) if start <= p["row"]["time"] < end]
     metered = {(session_of(r), harness_of(r)) for r in rows if r["kind"] == DELTA}
     unmetered = {(session_of(r), harness_of(r)) for r in rows if r["kind"] == SNAPSHOT} - metered
 
