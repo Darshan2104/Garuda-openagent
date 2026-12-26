@@ -225,7 +225,7 @@ with sync_playwright() as p:
     page.wait_for_timeout(300)
     deep_sid, was = deep.get_attribute("data-sid"), page.evaluate("scrollY")
     deep.locator("a.run-link").click()
-    page.wait_for_selector("#trace-status")
+    page.wait_for_selector("#session-label", state="attached")
     page.go_back()
     settle(page, "n => document.querySelectorAll('#runs-table tbody tr').length === n", FIB)
     back = settle(page, """s => { const r = document.querySelector(`tr[data-sid="${s}"]`);

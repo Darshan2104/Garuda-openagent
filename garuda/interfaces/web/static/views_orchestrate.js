@@ -205,7 +205,7 @@ function orchAttemptHtml(attempt, step, newest, told) {
       esc(orchCount(reused.tasks || 0, "task")) + " reused from attempt " + esc(reused.from) + "</p>" : "") +
     (stop ? '<div class="notice' + (!newest ? "" : attempt.paused ? " paused" : " err") + '" data-key="stop" data-code="' + esc(stop.code) +
       '"><div class="notice-title">' + (attempt.paused ? "Paused" : "Stopped") + ": <code>" + esc(stop.code) + '</code></div><div class="notice-body">' +
-      (told ? 'Why, and how to go on: see <a href="#session-cause" data-scroll-to="session-cause">Result</a>.'
+      (told ? 'Why, and how to go on: see <a href="#session-cause" data-scroll-to="session-cause">What to do</a>.'
         : codeText(humanStamps(orchStopText(stop)))) + "</div></div>" : "") +
     orchSummaryHtml(attempt) + orchPlanHtml(attempt) +
     (rounds.length

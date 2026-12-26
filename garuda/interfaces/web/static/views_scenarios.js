@@ -512,9 +512,9 @@ function wireOperationApprovals(host, after) {
   });
 }
 
-/* The starter card. With `split` (the session page) it returns the result and next action
+/* The starter card. With `split` (the run page) it returns the result and next action
  * apart from the coverage, integrity, identities and receipts, which that page keeps under
- * "Details and evidence"; the session page already shows the state chips, so only the review
+ * Details; the run page already shows the state chips, so only the review
  * chip stays. Without it it is one card. */
 function starterResultHtml(row, split) {
   var state = row.state || {}, coverage = row.coverage || {}, action = row.next_action || {};

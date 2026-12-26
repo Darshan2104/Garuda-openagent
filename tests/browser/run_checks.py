@@ -489,6 +489,14 @@ def suite(workdir: Path, shots: Path, *, owned_starts: bool) -> list[str]:
         port = dashboard(sessions, "web-unreadable.log")
         return run_check("check_unreadable.py", port, shots)
 
+    # --- the run page: the result first, then what it did ------------------------
+    def run_page():
+        sessions = workdir / "run-page-sessions"
+        sessions.mkdir()
+        seed(str(HERE / "check_run.py"), "--seed", str(sessions))
+        port = dashboard(sessions, "web-run-page.log")
+        return run_check("check_run.py", port, shots, {"GARUDA_CHECK_SESSIONS": str(sessions)})
+
     # --- a flow's step in flight: the shared live view, rendered ----------------
     def live_step():
         sessions = workdir / "live-step-sessions"
@@ -525,6 +533,7 @@ def suite(workdir: Path, shots: Path, *, owned_starts: bool) -> list[str]:
     sections = [
         ("check_inspector.py", inspector),
         ("check_unreadable.py", unreadable),
+        ("check_run.py", run_page),
         ("check_live_step.py", live_step),
         ("check_orchestrate.py", orchestrate),
         ("check_flow_picture.py", flow_picture),

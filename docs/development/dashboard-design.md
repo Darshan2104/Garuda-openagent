@@ -225,7 +225,7 @@ strip). #1270 owns `static/flow_picture.js` and gives both to the other pages:
   `opts.since` the seconds since the answer came, for the clocks.
 - `flowSteps(flow)` makes the strip's `steps` from the same answer, so both drawings agree.
 
-`static/views_flow.js` is the flow page around it: figures, details panel, phone list, polling.
+`static/views_flow.js` is the Picture tab around it: figures, details panel, phone list, polling.
 What nobody recorded is `null` in the answer and "unknown" on the page. A sum with a gap has a
 `+` in a node and "at least" in words. Metered and reported cost are never added: two facts, and two figures
 in a node and in the details, each with its own "at least" (`flowCosts`).
@@ -339,6 +339,23 @@ Page width up to 1440 with a 32 gutter. Below 900 px every layout is one column.
 | Start | Task field first, then flow cards drawn with their shape; what is ready, Start and the command in a panel (340) | The panel comes last |
 | Connections | Lead ("3 of 4 are ready."), what needs a login first; two columns; model per role below | One column |
 
+### The run page
+
+`views_run.js` is the one page of a run (`#/sessions/<id>`, `#/runs/<id>`). It owns the top, the
+tabs, the summary timeline, Files and Details, and mounts parts of the other files:
+`views_trajectory.js` draws every turn, `views_sessions.js` the flow's attempts, the step in
+flight and the evidence blocks, `views_flow.js` the picture.
+
+- The top is one read of the session's row. `runStatus` gives the one status word Activity uses;
+  `runHeadline` says it; `runFactsHtml` keeps outcome and verification as two `data-fact` entries.
+- `runWhy` is the only place that explains a failure. `RUN_CAUSES` maps recorded codes to a
+  sentence, a fix and a page to open. Add a code there only when Garuda records it
+  (`tests/test_web_run_page.py` checks that). With no recorded reason the page says so.
+- `runLogRows` groups the turns: calls of one kind in a row are one row, a failure never joins one.
+- Every update goes through `morphInto`, which keeps the nodes. What the reader opened, the tab
+  and the view are kept in `STATE.sessionPage`, the tab and view also in the address.
+- A tab that is closed is not drawn (Files, Picture) or keeps its nodes (Timeline, Details).
+
 ### Who owns what
 
 Four pages can be built at the same time if each stays in its own files and in its own block of
@@ -350,7 +367,7 @@ Four pages can be built at the same time if each stays in its own files and in i
 | #1269 | `#1269` | `views_home.js` |
 | #1270 | `#1270` | `flow_picture.js`, `views_flow.js` (new), `views_orchestrate.js` |
 | #1272 | `#1272` | `views_usage.js` |
-| #1273 | `#1273` | `views_activity.js` (new), `views_runs.js`, `views_sessions.js`, `views_trajectory.js` |
+| #1273 | `#1273` | `views_activity.js`, `views_run.js` (new), `views_runs.js`, `views_sessions.js`, `views_trajectory.js` |
 | #1274 | `#1274` | `views_start.js`, `views_connections.js` (new), `views_flows.js`, `views_scenarios.js`, `views_runtimes.js` |
 
 - A new file needs one `<script>` line in `index.html`, in its own issue's change; keep it next

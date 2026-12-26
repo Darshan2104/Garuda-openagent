@@ -288,7 +288,7 @@ td[data-th="Approvals"] .pill, .diagnostics .pill.running {
   font: 500 12px/18px var(--sans); color: var(--text); margin-right: 10px;
 }
 .chip-k { color: var(--muted); font-weight: 400; }
-.chips > .chip, .s-facts .chip, :is(#flow-review, #flow-quota-recovery, .attempt-head) .chip { margin-right: 0; }
+.chips > .chip, :is(#flow-review, #flow-quota-recovery, .attempt-head) .chip { margin-right: 0; }
 .chip[data-chip]::before { display: none; margin-right: 6px; }
 .chip:is([data-chip="outcome"], [data-chip="verification"], [data-chip="self-check"], [data-chip="review"],
   [data-chip^="coverage"], [data-chip="status"], [data-chip="flow"], [data-chip="readiness"],
@@ -980,12 +980,8 @@ a.row-item:hover { background: var(--surface); color: var(--text); }
 .session-grid .flow, .session-grid .starter-result { margin-top: 0; }
 .session-grid h3 { margin: var(--s4) 0 6px; }
 .session-overview { margin-top: 0; }
-:is(.session-overview, #session-result) .stat-label, .block-label, .section-label, .live-fact dt {
+.block-label, .section-label, .live-fact dt {
   font: 600 11px/1.2 var(--sans); text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted);
-}
-.session-overview .task-preview {
-  margin: 4px 0 var(--s3); font-size: 16px; line-height: 1.45; font-weight: 500;
-  white-space: pre-wrap; overflow-wrap: anywhere; max-width: 100ch;
 }
 .session-overview .task-full { max-height: 360px; }
 .session-line { margin: 4px 0 0; overflow-wrap: anywhere; font-size: 13.5px; }
@@ -1006,17 +1002,8 @@ a.row-item:hover { background: var(--surface); color: var(--text); }
 .session-final .final-text { margin-top: 6px; max-height: 320px; font: 13.5px/1.55 var(--sans); }
 #session-files { margin-top: var(--s3); }
 .file-list { margin: 6px 0 0; padding-left: 18px; columns: 2 240px; font-size: 12px; overflow-wrap: anywhere; }
-.session-cause {
-  margin-top: var(--s3); padding: 10px 14px; border-radius: var(--radius); --c-dot: var(--st-fail-dot);
-  background: color-mix(in srgb, var(--c-dot) var(--tint), var(--surface)); box-shadow: inset 3px 0 0 var(--c-dot);
-}
-.session-cause[data-state="paused"] { --c-dot: var(--st-pause-dot); }
-.session-cause p { margin: 2px 0; }
-.session-cause :is(.err-text, .pause-text) { font-weight: 600; }
 .err-text { color: var(--st-fail); }
-.pause-text { color: var(--st-pause); }
 .stop-confirm { display: inline-flex; gap: 6px; align-items: center; flex-wrap: wrap; }
-.live-status { display: flex; gap: var(--s2); align-items: center; flex-wrap: wrap; }
 
 /* --- trace pages: a column of regions; the gap spaces them, so an empty one takes no room */
 .trace-page { display: flex; flex-direction: column; gap: var(--s4); overflow-anchor: none; }
@@ -1026,7 +1013,6 @@ a.row-item:hover { background: var(--surface); color: var(--text); }
 .trace-page .live-card, .trace-page > div > .notice { margin-bottom: 0; }
 .trace-page > div > .notice + .notice { margin-top: 10px; }
 .trace-page :is(.grid + .grid, .grid + .card, .card + .card) { margin-top: 0; }
-.trace-status { display: inline-flex; gap: var(--s2); align-items: center; }
 .trace-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px var(--s4); margin: 0 0 var(--s3); font-size: 13px; }
 :is(.trace-facts, .pipe-detail) dt { color: var(--muted); }
 :is(.trace-facts, .pipe-detail) dd { margin: 0; overflow-wrap: anywhere; }
@@ -1151,7 +1137,6 @@ a.row-item:hover { background: var(--surface); color: var(--text); }
 .raw-event { grid-column: 1 / -1; display: grid; gap: var(--s2); justify-items: start; }
 .raw-event pre { width: 100%; max-height: 420px; margin: 0; }
 .log-code { color: var(--muted); font-size: 11.5px; }
-#flow-refresh-meta:empty { display: none; }
 
 /* Flow trace: the Measured table. */
 #flow-measure .measure-name { font-weight: 500; }

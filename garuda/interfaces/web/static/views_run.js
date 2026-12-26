@@ -118,10 +118,11 @@ function mountRunPage(page) {
       '<button type="button" class="btn btn-small" id="run-failures">Show failures only</button></div>' +
       '<div id="starter-result-host"></div><div id="session-live-step-host"></div><div id="session-orchestrate-host"></div>' +
       '<div id="run-summary"></div><div id="run-all" hidden>' +
-      (flow ? '<div id="session-flow-host"></div><div id="session-measure-host"></div>' : '<div id="run-trace"></div>') + "</div>") +
+      (flow ? '<div id="session-flow-host"></div>' : '<div id="run-trace"></div>') + "</div>") +
     (flow ? panel("picture", '<div id="flow-picture-host"></div>') : "") +
     panel("files", '<div id="run-files-body"></div>') +
     panel("details", '<div class="session-grid"><div id="session-overview-host"></div><div id="session-usage-host"></div>' +
+      (flow ? '<div id="session-measure-host"></div>' : "") +
       '<div id="conversation-host"></div><div id="starter-evidence-host"></div><div id="session-evidence-body" class="session-evidence"></div>' +
       '<div id="run-raw"></div></div>') + "</div>");
   var root = el("run-root");
@@ -520,6 +521,9 @@ var RUN_CAUSES = {
   plan_failed: { short: "It made no plan.", text: "The planning phase did not produce a plan.", fix: "Say more about what you want, then start it again." }
 };
 
+/* Recorded, but only that it failed: no more a reason than nothing is. */
+var RUN_SAYS_NOTHING = Object.assign(Object.create(null), { error: true, failed: true, unknown: true });
+
 function runCause(code) {
   return Object.prototype.hasOwnProperty.call(RUN_CAUSES, code) ? RUN_CAUSES[code] : null;
 }
@@ -558,7 +562,7 @@ function runWhy(row, payload) {
   why.cause = said.cause;
   why.fix = why.next;
   if (stop && stop.step) why.short = "It stopped at step " + stop.step + ".";
-  why.none = !row.crashed && !row.pause && !code && !why.recorded && !(row.flow && row.flow.state === "interrupted");
+  why.none = !row.crashed && !row.pause && (!code || RUN_SAYS_NOTHING[code]) && !why.recorded && !(row.flow && row.flow.state === "interrupted");
   if (row.crashed && !(row.ownership && row.ownership.reconciliation && row.ownership.reconciliation.path)) why.link = ["#/runtimes", "Open recovery"];
   return why;
 }
@@ -625,12 +629,13 @@ function runFactsHtml(row, payload) {
     note = done + " of " + plural(steps.length, "step") + " finished";
   } else if (status === "crashed") note = "its process is gone";
   else if (status === "completed") note = "the run's own record";
-  var outcome = state.outcome ? (state.outcome === "cancelled" ? "Stopped" : state.outcome[0].toUpperCase() + state.outcome.slice(1)) : isLive(row) ? "Not over yet" : "Not recorded";
+  var outcome = state.outcome ? (state.outcome === "cancelled" ? "Stopped" : state.outcome[0].toUpperCase() + state.outcome.slice(1)) : isLive(row) ? "Still working" : "Not recorded";
   var verdict = row.verification || {}, checked = RUN_CHECKED[verdict.status];
   var review = flow && flow.review, self = row.self_check, cost = runCost(row, payload), spent = runSpent(row);
   var html = runFact("outcome", "Outcome", row.pause ? "paused" : state.outcome ? word[1] : isLive(row) ? word[1] : "unknown", row.pause ? "Paused" : outcome, note) +
-    runFact("verification", "Verification", checked ? checked[1] : "unknown", checked ? checked[0] : isLive(row) ? "Not yet" : "Not verified",
-      checked ? (verdict.authority ? "checked by " + verdict.authority : "") : isLive(row) ? "" : "no check result was recorded");
+    // Nothing to say about checks while it works; from its end on, always its own fact.
+    (isLive(row) && !checked ? "" : runFact("verification", "Verification", checked ? checked[1] : "unknown", checked ? checked[0] : "Not verified",
+      checked ? (verdict.authority ? "checked by " + verdict.authority : "") : "no check result was recorded"));
   if (self) html += runFact("self-check", "Self-check", null, String(self.status).replace(/_/g, " "), "the agent's own check, not verification");
   if (review) html += runFact("review", "Review", null, reviewLabel(review), "advice from another agent, not verification");
   html += runFact("cost", "Cost", null, cost[0], cost[1]) +
@@ -985,7 +990,7 @@ function sessionOverviewHtml(row) {
     (task ? '<div id="session-task"><pre class="task-full">' + esc(task) + "</pre>" +
       (sent && sent !== task ? "<details><summary>Show the exact text the agents get</summary><pre class=\"task-full\">" + esc(sent) + "</pre></details>" : "") + "</div>"
       : '<p class="meta" id="session-task">Task not recorded.</p>') +
-    '<p id="session-identity">' + esc(identityText(row)) + (row.agent ? ", agent " + esc(row.agent) : "") + "</p>" +
+    '<p id="session-identity">' + (row.kind === "flow" ? "Flow " + esc((row.flow || {}).name || "name not recorded") : esc(identityText(row)) + (row.agent ? ", agent " + esc(row.agent) : "")) + "</p>" +
     '<p class="meta" id="session-where">' + esc(row.workspace || "workspace not recorded") + (row.branch ? " @ " + esc(row.branch) : "") +
     (row.isolation && row.isolation !== "shared" ? " (" + esc(row.isolation) + ")" : "") + (row.queue ? ", queue: " + esc(queueText(row.queue)) : "") + "</p>" +
     '<p class="meta" id="session-times">' + times + "</p>" +
@@ -1001,10 +1006,10 @@ function sessionUsageHtml(row, streamable) {
 }
 
 function sessionEvidenceHtml(row) {
-  var state = row.state || {};
+  var state = row.state || {}, over = !isLive(row);
   return '<div class="card evidence-block"><h2>State</h2><div class="chips" id="session-state-facts">' +
-    chip("process", state.process) + chip("work", state.work) + chip("outcome", state.outcome || "not recorded", outcomeClass(state.outcome)) +
-    verificationChip(row.verification) + selfCheckChip(row.self_check) + chip("queue", row.queue ? queueText(row.queue) : "none") + "</div></div>" +
+    chip("process", state.process) + chip("work", state.work) + (over || state.outcome ? chip("outcome", state.outcome || "not recorded", outcomeClass(state.outcome)) : "") +
+    (over || RUN_CHECKED[(row.verification || {}).status] ? verificationChip(row.verification) : "") + selfCheckChip(row.self_check) + chip("queue", row.queue ? queueText(row.queue) : "none") + "</div></div>" +
     [failureEvidenceHtml(row.failure_evidence), ownershipHtml(row.ownership), artifactProjectionHtml(row.artifacts)].filter(Boolean).map(function (html) {
       return '<div class="card">' + html + "</div>";
     }).join("");

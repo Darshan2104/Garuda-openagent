@@ -1163,8 +1163,14 @@ The flow picture (#1270) is `interfaces/web/flow_picture.py`: `picture` answers
 sessions and the usage ledger (`_Sessions` finds the role of a usage record's session).
 `flows/plan_record.py` writes the plan it draws for later steps (`flow_plan`).
 `static/flow_picture.js` draws it (`flowline`, `wing`, `wingUpdate`) and
-`static/views_flow.js` is the page around it. The browser check is
+`static/views_flow.js` is the tab around it on the run page. The browser check is
 `tests/browser/check_flow_picture.py`; its `seed` also feeds `tests/test_web_flow_picture.py`.
+
+Activity and the run page (#1273): `interfaces/web/activity.py` answers `GET /api/activity`
+(one status word per run, filters, old runs without an outcome folded and counted) and
+`static/views_activity.js` lists it; `static/views_run.js` is the one page of a run, over
+`GET /api/sessions/<id>` and `/api/runs/<id>`. Browser checks: `tests/browser/check_activity.py`
+and `check_run.py`.
 
 Read-only roles (#1239, `orchestrate.read_only`) may lead and take `paths: []` tasks.
 `session_plans` asks the engine's `_check_confinement_image` for each harness one, so a

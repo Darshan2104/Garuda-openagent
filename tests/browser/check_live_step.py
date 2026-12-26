@@ -534,7 +534,7 @@ def main() -> int:
               "no silence limit is set" in quiet_text and "within its limit" not in quiet_text, quiet_text)
 
         # --- a finished flow's measures on its session page ----------------------------------
-        page.goto(f"{BASE}#/sessions/{FLOW_DONE}?view=all", wait_until="load")
+        page.goto(f"{BASE}#/sessions/{FLOW_DONE}?tab=details", wait_until="load")
         check("the session page shows the Measured table", count_is(page, "#session-measure-host #flow-measure tr.measure-row", 2)
               and "flow total" in page.locator("#flow-measure").inner_text().lower())
         check("no live block once the flow finished", page.locator("#flow-live").count() == 0)
@@ -633,7 +633,7 @@ def main() -> int:
                                     ("live-step", f"#/sessions/{FLOW_LIVE}?view=all"),
                                     ("live-trace", f"#/runs/{FLOW_LIVE}"),
                                     ("live-paused", f"#/sessions/{FLOW_PAUSED}?view=all"),
-                                    ("live-measured", f"#/sessions/{FLOW_DONE}?view=all"),
+                                    ("live-measured", f"#/sessions/{FLOW_DONE}?tab=details"),
                                     ("live-overview", "#/"), ("live-sessions", "#/sessions")):
                     page.goto(f"{BASE}{hash_}", wait_until="load")
                     ready = {"live-step": "#flow-live", "live-trace": "#flow-live", "live-paused": "#session-pause-block",
