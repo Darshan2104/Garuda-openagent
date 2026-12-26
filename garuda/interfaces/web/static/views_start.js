@@ -14,6 +14,7 @@
 var START = null;  // the page's state; null until it is opened
 var START_TASK_KEY = "garuda_start_task";
 var START_CHAT_KEY = "garuda_chat_first";  // read once by the next chat (views_chat.js)
+var START_WAITING_HTML = '<p class="start-waiting" id="start-waiting" role="status" hidden></p>';
 var START_READONLY_GUIDE = "https://darshan2104.github.io/Garuda-openagent/workflows/roles/#read-only-roles-run-in-docker";
 // What the two starters send, and the role each prefers.
 var START_STARTERS = {
@@ -138,13 +139,14 @@ function startRender() {
   var later = state.choices.later, grid = function (rows) {
     return '<div class="picks">' + rows.map(function (c) { return startCardHtml(c, picked); }).join("") + "</div>";
   };
-  render('<header class="lead"><h1 class="lead-line">What should get done?</h1></header>' + startConfigErrorHtml(state) +
+  render('<header class="lead"><h1 class="lead-line">What should get done?</h1></header>' + startConfigErrorHtml(state) + START_WAITING_HTML +
     '<div class="start-grid"><form id="start-form" novalidate><label class="visually-hidden" for="start-task">Describe the task</label>' +
     '<textarea id="start-task" class="ask" data-field="task" rows="3" placeholder="Add a dark theme to the settings page, with tests"></textarea>' +
     '<div role="radiogroup" aria-labelledby="start-who"><h2 id="start-who">Who does it</h2>' + (state.choices.ready.length ? grid(state.choices.ready) : '<p class="meta">No flow is ready yet. Pick one below to see what it needs.</p>') +
     (later.length ? '<details class="start-later"' + (later.indexOf(picked) !== -1 || !state.choices.ready.length ? " open" : "") + "><summary>" + later.length + " more, after some setup</summary>" + grid(later) + "</details>" : "") +
     "</div>" + startMoreHtml(state) + "</form>" +
     '<aside class="panel start-panel" id="start-panel" aria-label="What is chosen"></aside></div>');
+  startWaitingPaint(startWaitingCount());
   var task = el("start-task");
   task.value = chatStore(START_TASK_KEY) || "";
   task.addEventListener("input", function () {
@@ -167,6 +169,18 @@ function startMoreHtml(state) {
     (STATE.health && STATE.health.capabilities.chat ? ' <a href="#/chat">Just chat with one agent</a>' : "") + "</p>";
 }
 
+/* Approvals of chats this tab keeps alive while another page is on screen. */
+function startWaitingPaint(count) {
+  var node = el("start-waiting");
+  if (!node) return;
+  node.hidden = !count;
+  node.innerHTML = count ? '<span class="state" data-state="waiting">' + (count === 1 ? "1 approval waits" : count + " approvals wait") + ' in Chat</span> <a class="btn btn-small" href="#/chat">Open Chat</a>' : "";
+}
+
+function startWaitingCount() {
+  return waitingChats().reduce(function (sum, chat) { return sum + chat.approvals.length; }, 0);
+}
+
 function startParams(state) {
   var pick = state.pick || "";
   return { workspace: state.workspace || null, flow: pick.indexOf("flow:") === 0 ? pick.slice(5) : null, with: pick.indexOf("flow:") === 0 ? null : pick };
@@ -185,7 +199,7 @@ function startSetupRender(state) {
   var cards = state.connections.connections, ready = cards.filter(function (c) { return c.state === "ready"; });
   var here = cards.filter(function (c) { return c.state !== "not_installed" && c.state !== "off"; });
   render('<header class="lead"><h1 class="lead-line"><span>Set up once,</span> then start.</h1><p class="lead-sub">Garuda hands your task to coding tools you already pay for. It needs one of them, and to know which one does what.</p></header>' +
-    startConfigErrorHtml(state) + '<ol class="login-steps start-setup" id="start-setup"><li><p><b>Connect a tool</b></p>' +
+    START_WAITING_HTML + '<ol class="login-steps start-setup" id="start-setup"><li><p><b>Connect a tool</b></p>' +
     (ready.length ? '<p><span class="state" data-state="completed">' + esc(connNames(ready)) + (ready.length === 1 ? " is" : " are") + " logged in</span></p>"
       : here.length ? "<p>" + esc(connNames(here)) + (here.length === 1 ? " is" : " are") + " installed. Log in, or check whether you already are.</p>"
       : "<p>None is installed yet. Connections has the command for each one.</p>") +
@@ -193,6 +207,7 @@ function startSetupRender(state) {
     "<li><p><b>Let Garuda propose who does what</b></p><p>Open a terminal and run this. It finds your tools, shows what it would write, and asks before it writes.</p>" +
     commandLine("garuda init --flows pair") + '</li><li><p><b>Come back here</b></p><p><button type="button" class="btn" id="start-again">I ran it, check again</button></p></li></ol>' +
     startMoreHtml(state));
+  startWaitingPaint(startWaitingCount());
   el("start-again").addEventListener("click", function () {
     guardAction(this, function () {
       return startLoad().then(function () { if (el("start-setup")) toast("Garuda found no roles yet. Run the command in step 2 first."); });

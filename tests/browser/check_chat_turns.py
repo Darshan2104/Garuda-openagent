@@ -250,7 +250,7 @@ with sync_playwright() as p:
     page.click(".place[data-place='activity']")
     settle(page, "() => !document.querySelector('#chat-form, #view .loading')")
     page.click(".place[data-place='start']")
-    page.click("#nav-chat")
+    page.click("#view a[href='#/chat']")
     page.wait_for_selector("#chat-form", timeout=10_000)
     settle(page, "() => document.querySelectorAll('#chat-rows .chat-turn').length >= 2")
     if not (last_turn(page)["activity"] or {}).get("open"):

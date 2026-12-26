@@ -761,6 +761,7 @@ function setChatNavCount() {
   if (badge.textContent !== String(count)) refreshInboxBadge();
   badge.textContent = String(count);
   badge.hidden = count === 0;
+  startWaitingPaint(count);  // Start shows it too (views_start.js)
   badge.title = count + " chat approval" + (count === 1 ? "" : "s") + " waiting";
 }
 
