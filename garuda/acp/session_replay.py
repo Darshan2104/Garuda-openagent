@@ -46,9 +46,10 @@ REPLAY_TIMEOUT = 30.0
 @dataclass(frozen=True)
 class Scenario:
     """``prompt`` is what a new recording asks; a replay asks what its recording asked,
-    so better words here never spoil an old one. ``allow`` answers every approval. ``cancel`` cancels the turn at its first
-    text. ``shown`` tells from a result whether the turn did what the scenario is
-    for: a recording that does not show it is worthless and is not written."""
+    so better words here never spoil an old one. ``allow`` answers every approval.
+    ``cancel`` cancels the turn at its first text. ``shown`` tells from a result whether
+    the turn did what the scenario is for: a recording that does not show it is
+    worthless and is not written."""
 
     name: str
     prompt: str

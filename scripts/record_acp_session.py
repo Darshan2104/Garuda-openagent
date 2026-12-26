@@ -8,8 +8,9 @@ Opt-in and never run by CI: ``record`` sends one real prompt on your own login. 
    directions in order;
 3. checks the turn did what the scenario is for;
 4. redacts paths, e-mail addresses, token-shaped text, ids, your account and its
-   limits, and the lists of your own commands and of the models your plan offers, and **refuses to write** if anything that looks like a
-   secret, your user name, your computer's name or a home path is still there;
+   limits, and the lists of your own commands and of the models your plan offers, and
+   **refuses to write** if anything that looks like a secret, your user name, your
+   computer's name or a home path is still there;
 5. writes ``<out>/<harness>-<adapter version>/<scenario>.jsonl`` and its stored result.
 
 Then read the whole recording yourself before you commit it: a pattern cannot know
