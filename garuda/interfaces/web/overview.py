@@ -109,6 +109,21 @@ def _nest_steps(running: list[dict]) -> list[dict]:
     return top
 
 
+def active_sessions(metas: list[dict]) -> int:
+    """How many sessions are working or waiting now, counted like the Overview's running list:
+    not the crashed ones, and a flow's step sessions as part of their flow."""
+    from garuda.runtime.session_state import ACTIVE_WORK, effective_state, is_crashed
+
+    live = {}
+    for meta in metas:
+        state = effective_state(meta)
+        if state.get("work") in ACTIVE_WORK and not is_crashed(state):
+            live[meta.get("session_id")] = meta
+    steps = [meta.get("flow_step") for meta in live.values()]
+    return sum(1 for step in steps
+               if not (isinstance(step, dict) and step.get("flow_session") in live))
+
+
 def _listing(rows: list[dict]) -> dict[str, Any]:
     return {"items": rows[:LIST_CAP], "total": len(rows)}
 
