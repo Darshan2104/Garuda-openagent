@@ -206,11 +206,12 @@ def crash_leg(page) -> None:
     held_row = page.locator(f'.home-row[data-key="crashed:{HELD}"]')
     expect(held_row).to_be_visible(timeout=20_000)
     check("Overview: under Needs attention as 'stopped (dashboard died) · Resume'",
-          "stopped (dashboard died)" in held_row.inner_text() and "its processes were proved gone" in held_row.inner_text()
-          and held_row.locator(f'a.resume-link[href="#/sessions/{HELD}?focus=resume"]').count() == 1, held_row.inner_text())
+          "stopped (dashboard died)" in held_row.inner_text() and "Its processes were proved gone" in held_row.inner_text()
+          and held_row.locator(f'button[data-resume-flow="{HELD}"]').count() == 1, held_row.inner_text())
     fails_row = page.locator(f'.home-row[data-key="crashed:{FAILS}"]')
     check("Overview: a failed proof shows its code and links to what to do, no Resume",
-          "flow.interrupted_unsettled" in fails_row.inner_text() and fails_row.locator("a.resume-link").count() == 0
+          fails_row.get_attribute("data-code") == "flow.interrupted_unsettled"
+          and "cannot resume yet" in fails_row.inner_text() and fails_row.locator("button[data-resume-flow]").count() == 0
           and fails_row.locator(f'a[href="#/sessions/{FAILS}?focus=resume"]').count() == 1, fails_row.inner_text())
     shots(page, "crash-overview")
     page.goto(BASE + "#/sessions")
@@ -398,9 +399,9 @@ def main() -> None:
         page.route("**/api/overview", overview)
         page.route(re.compile(r".*/api/sessions(\?.*)?$"), sessions)
         page.goto(BASE + "#/")
-        link = page.locator(f'#view a.resume-link[href="#/sessions/{SID}?focus=resume"]')
+        link = page.locator(f'#home-attention-list [data-key="paused:{SID}"] button[data-resume-flow="{SID}"]')
         expect(link.first).to_be_visible(timeout=20_000)
-        check("the Overview's paused row links to the Resume block, without a CLI command",
+        check("Home's paused row has the Resume button itself, without a CLI command",
               "garuda flow resume" not in page.locator(f'.home-row[data-key="paused:{SID}"]').inner_text())
         shots(page, "overview")
         page.goto(BASE + "#/sessions")

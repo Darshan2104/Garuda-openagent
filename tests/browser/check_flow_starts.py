@@ -431,7 +431,7 @@ def crash_leg(browser) -> None:
         page.goto(dashboard.base + "#/")
         row = page.locator(f'.home-row[data-key="crashed:{session}"]')
         expect(row).to_contain_text("stopped (dashboard died)", timeout=20_000)
-        expect(row.locator("a.resume-link")).to_have_count(1)
+        expect(row.locator(f'button[data-resume-flow="{session}"]')).to_have_count(1)
         running = page.locator("#home-running")
         if running.count():
             assert session not in running.inner_html(), "a dead dashboard's flow is listed as running"

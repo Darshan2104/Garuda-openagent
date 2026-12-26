@@ -154,6 +154,9 @@ def cards(entries: list[dict], manifests: dict, *, ledger: Ledger | None = None,
             "available": entry.get("available"), "version": entry.get("version"),
             "login": _login_block(manifest, now) if manifest is not None
             else {"state": "not_checked", "checked_at": None},
+            # What Home's "Log in" needs (#1269): the documented command, or why there is none.
+            "login_command": entry.get("login_command"),
+            "unavailable_reason": entry.get("unavailable_reason"),
             "limits": _limits_block(entry, limits, events, now),
             "observed_use": observed_use(mine, now),
         })

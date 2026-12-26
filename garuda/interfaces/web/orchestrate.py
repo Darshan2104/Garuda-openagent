@@ -322,6 +322,43 @@ def _attempt(flow_dir: Path, texts: _Texts, step: str, number: int, projected: d
     return out
 
 
+#: A task record's status as the page's state words; anything else is ``unknown``.
+_TASK_STATE = {"done": "completed", "failed": "failed", "quota": "paused", "running": "running",
+               "waiting": "queued", "unfinished": "cancelled"}
+TASK_STATES_MAX = 200
+
+
+def task_states(flow_dir: Path, step: str, attempt: int, *, running: bool) -> list[str]:
+    """The state of every task one orchestrate attempt has been given, in order, for the
+    strip on Home (#1269): the rules of :func:`_rounds` without its texts. ``[]`` for a step
+    of another kind, or when nothing is recorded or readable."""
+    from garuda.flows import orchestrate
+    from garuda.flows.delegate import progress_path, read_progress
+
+    try:
+        rows = read_progress(progress_path(flow_dir, step, attempt))
+        if not any(row.get("event") == "start" and isinstance(row.get("orchestrate"), dict)
+                   for row in rows):
+            return []
+        copies = {row.get("label") for row in rows if row.get("event") == "copy"
+                  and isinstance(row.get("label"), str)}
+        out = []
+        for _turn, seen in sorted(orchestrate._turns(rows).items()):
+            if seen["lead"].get("decision") != "tasks":
+                continue
+            for task in seen["lead"].get("tasks") or []:
+                if not isinstance(task, dict):
+                    continue
+                row = seen["tasks"].get(task.get("id"))
+                status = row.get("status") if row is not None else \
+                    "unfinished" if not running else \
+                    "running" if task.get("id") in copies else "waiting"
+                out.append(_TASK_STATE.get(status, "unknown"))
+        return out[:TASK_STATES_MAX]
+    except Exception:  # noqa: BLE001 - a damaged record draws the step without its tasks
+        return []
+
+
 def add_view(store, row: dict) -> dict:
     """``row`` (the read model's session) with ``flow.orchestrate`` when the flow has one."""
     flow = row.get("flow")

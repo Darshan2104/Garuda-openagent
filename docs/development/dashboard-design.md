@@ -336,6 +336,22 @@ openLogin("codex", { action: "login", onDone: function () { reloadMyRows(); } })
 A state on Connections is what the last check said. A harness without a check reads "Unknown",
 never logged in or out, and a logout counts only when the check agrees.
 
+### A page that updates under the user's hand
+
+Home (`views_home.js`) is the example; use the same rules on any page that polls.
+
+- Change nodes in place and keep the element for what is still the same thing (`homeMorph`).
+  Two controls that do different things are never turned into each other.
+- While a control is hovered or has the keyboard's focus, nothing changes place. New items go
+  last, and one that is over stays, with its buttons off and a sentence that says so.
+- When nothing is held but the page is scrolled, scroll by what was added above.
+- After an action, its card stays in its place for a few seconds and says how it ended; the
+  focus is on the card.
+- An action on Home runs the code of the page it comes from: `answerInboxApproval`,
+  `requestFlowResume`, `openLogin`. Do not add a second request for the same thing.
+- Buttons for an approval say **Allow** and **Deny** everywhere.
+- After a good read, a failed one keeps the page and says from when it is.
+
 ### Page layouts
 
 Page width up to 1440 with a 32 gutter. Below 900 px every layout is one column.

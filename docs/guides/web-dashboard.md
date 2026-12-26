@@ -16,7 +16,7 @@ against it.
 
     What needs you, what is running and what finished last, on one page.
 
-    [:octicons-arrow-right-24: Overview](#overview)
+    [:octicons-arrow-right-24: Home](#home)
 
 -   :material-play-circle-outline: **Start and resume flows**
 
@@ -113,11 +113,11 @@ More: [Setup](#setup) shows where each configuration value came from,
     (`http://127.0.0.1:8787/#t=…`) and opens your browser. Open that exact
     URL. Read-only mode shows everything and changes nothing.
 
-2.  **Read the Overview**
+2.  **Read Home**
 
-    The landing page lists what needs you (waiting approvals, crashed or
-    paused sessions), what is running, what finished last, and the health of
-    the harnesses your roles use.
+    The landing page says in one sentence what is working and what needs you.
+    Below it are the things you can do now, each with its button, then the
+    running flows, today's figures and what finished last.
 
 3.  **Open one run**
 
@@ -186,9 +186,9 @@ printed link carries the port it actually bound.
     locally.
 
 The command prints a URL with a one-time token (`http://127.0.0.1:8787/#t=…`);
-open that exact URL. It opens on the **Overview**. Right after it starts listening,
-the dashboard reads every session record and runs the harness discovery the
-Overview's own requests would run, in the background (it never delays startup,
+open that exact URL. It opens on **Home**. Right after it starts listening,
+the dashboard reads every session record and runs the harness discovery
+Home's own requests would run, in the background (it never delays startup,
 and stops on shutdown), so the first page is fast. Press Ctrl-C (or send it
 SIGTERM, as `kill` and service managers do) to stop it: the
 dashboard finishes the flow and chat operations it owns, prints
@@ -227,7 +227,7 @@ the page you were on.
 | Stop a background session | **Sessions** → the session → **Stop** | Write mode; a foreground flow or run started here has no Stop, only stopping the dashboard ends it |
 | Talk to an agent | **Chat** | Write mode, and a model key, a local model alias with `api_base`, or a logged-in external harness picked under **Runtimes** in the Model picker ([Chat on a runtime](#chat-on-a-runtime)) |
 | Hand a session off or recover one | **Runtimes** | Write mode for prepare and recovery |
-| Watch runs, usage and setup | **Overview**, **Runs**, **Sessions**, **Usage**, **Setup**, **Providers** | Also read-only |
+| Watch runs, usage and setup | **Home**, **Runs**, **Sessions**, **Usage**, **Setup**, **Providers** | Also read-only |
 
 A flow started here runs its steps on the harnesses its roles name (Claude
 Code, Codex, OpenCode and so on), so install and log in to them first
@@ -243,7 +243,7 @@ bottom of the screen.
 
 | Place | Page | Route | What it's for |
 |---|---|---|---|
-| Home | Overview | `#/` (also `#/overview`) | The landing page: what needs you, what is running, what finished last, and the health of the harnesses your roles use |
+| Home | Home | `#/` (also `#/overview`) | The landing page: what needs you with its button, what is running, today's figures and what finished last |
 | Start | Start | `#/start`, `#/start?flow=<name>&workspace=N` | Describe a task, pick who does it, see what is missing, start it or copy the command ([Start](#start)) |
 | Start | Flows | `#/flows`, `#/flows/<name>?workspace=N` | Every flow you can run (yours, the project's, the packaged examples): its pipeline, readiness, a preview, and an owned Linux start in write mode |
 | Start | Starters | `#/starters`, `#/starters/<id>` | Five packaged journeys, configured readiness, preview/copy, and owned Linux flow starts in write mode |
@@ -342,60 +342,72 @@ switches. On a phone each table row becomes a card of labelled values, and
 neither the page nor a table inside it scrolls sideways (only code, diffs and
 raw payloads may).
 
-## Overview
+## Home
 
-`#/` answers "what is happening, and does anything need me?" in four sections.
-On a fresh install a **Get started** list comes first: log in to a harness, run
-`garuda init`, start a first run, each with a command to copy and ticked once
-done. It goes away with your first session.
+`#/` answers "what is happening, and does anything need me?" It opens with one
+sentence, for example **1 flow is working. 3 things need you.** On a fresh
+install it says **Nothing has run yet.** instead, with one button to start your
+first flow (where this dashboard can start one) and the three steps from a
+terminal: log in, `garuda init`, a first run. They go away with your first
+session.
 
-- **Needs attention** lists only what applies, each with its age and a link to
-  where you act: approvals waiting (with expired ones counted apart, since they
-  will be denied) → **Approvals**; sessions whose worker **crashed** and
-  sessions **waiting** on an approval → the session; a dashboard-started flow
-  whose dashboard was killed mid-step, as **stopped (dashboard died)** with the
-  step that never settled and what the crash proof found (**its processes were
-  proved gone · Resume**, or the refusal's code linking to what to do) → the
-  session's Resume block; flows **paused** on a
-  resumable stop (a usage-limit pause, shown as **paused: usage limit, resets
-  13:24 (in 12 min)** when the harness reported its reset, then how it ends:
-  **resumes automatically after the reset**, or the `garuda flow resume <id>`
-  command to run after it; a quota
-  wait recorded by quota recovery; a step's own
-  deadline or silence limit, or a long step's own pause: no measurable
-  progress, its turn budget used, or its harness refusing to continue) → the
-  session; a running flow step the live view judges near its silence limit
-  (**quiet for 17 min, limit 20 — the watchdog will stop the step**) or past
-  it; configuration errors →
-  **Setup**; a harness a role uses that is unavailable, logged out or not in
-  the runtime catalog → **Providers**. With nothing to show it says
-  **Nothing needs you right now**, unless it found no role and no model key,
-  so no run could start. Crashed, waiting and paused rows past the newest three
-  of a kind, or older than a day, fold into one line per kind (**12 more crashed
-  sessions**, **3 crashed sessions older than a day**),
-  newest first; expanding it shows every one, nothing is hidden or deleted,
-  and an expanded fold stays expanded across refreshes.
-- **Running now**: queued, working and waiting sessions with runtime, role,
-  model, state and elapsed time; a flow shows the step its journal says is in
-  flight (**step 1 of 2 · code**) and no step when none is, with that step's
-  turn and last activity from the flow's live view. The step's own session is
-  listed under its flow, linked by what it recorded (its `flow_step`, or the
-  flow's live view naming it), not as a second unrelated row.
-- **Recent**: the last eight finished sessions, each with its short id and the
-  start of its task, with outcome and verification
-  as separate chips (a review is never shown as verification).
-- **Harness health**: one row per harness your roles or their fallbacks use,
-  with availability and the last recorded login reading and its age (`login
-  not checked` until one exists).
+### What needs you
 
-The session sections come from one fast read, `GET /api/overview`, which
-selects from every session rather than the newest page of the Sessions list, so an old crashed or
-waiting session is never missed. Configuration and harness rows come from
-the slower Setup and Providers reads, load separately with a placeholder, and
-show an inline error with **Retry** if they fail; the rest of the page stays
-usable. The page refreshes every 10 seconds (Setup and Providers every
-minute) while the tab is visible, updates rows in place, and has no control
-that changes anything.
+Each item says what happened and has its action on it:
+
+| Item | What you can do here |
+|---|---|
+| A run waits for an approval | Read the exact action, then **Allow** or **Deny**. It is the same answer the [Approvals](#approvals) page sends, bound to the request you read. Two are shown in full; more lead to Approvals |
+| A flow is **paused** on a limit of its own (deadline, silence, turns, no progress) or on a usage limit you must resume after | **Resume**, when Garuda's own check says it can continue. A flow started in a terminal shows its `garuda flow resume <id>` command to copy |
+| A flow **stopped (dashboard died)** | **Resume** once its processes were proved gone, else **What to do** |
+| A harness your roles use is logged out | **Log in**: the sign-in opens over this page, as on [Connections](#connections). A harness that is not available leads to its setup |
+| Your configuration has an error | **Open Setup** |
+| A step is quiet near its silence limit, or past it | **Open** |
+| A session crashed, or waits with no approval | **Open** |
+
+A flow that waits for a usage limit and resumes by itself is not in this list; it
+is under **Working now**. Rows past the newest few of a kind, or older than a
+day, fold into one line (**3 crashed sessions older than a day**). Nothing is
+hidden, but what is older than a day is not counted in the sentence.
+
+A read-only dashboard has no buttons here. Each item says what to do instead: how
+to start the dashboard so it can answer, or the command to run. Resuming from the
+dashboard also needs Linux; on other systems the item says so.
+
+If a login was never checked, or a read failed, the page says that. It says
+**Nothing needs you.** only when everything was checked.
+
+### Working now
+
+One strip per run: its name and task, what it is doing, its steps drawn as
+points on a line (done, working, waiting for you, still to come), and how long
+it has run. Below the line are the harness and model at work, its turn and its
+last activity. A step's own session belongs to its flow and has no row of its own.
+
+### Today
+
+How many runs finished today, their tokens and their cost. "Today" is **your**
+day: it begins at midnight where your browser is, also when the dashboard runs on
+another machine, and the page prints that time zone. A flow counts as one run.
+
+A figure that is not whole says why: which harness did not report tokens or a
+cost, how many calls have no price, how many open runs are not in it yet. Nothing
+recorded is **unknown**, never 0. The cost a harness estimates by itself is never
+added to the cost Garuda metered; it is named beside it. See
+[Usage and limits](../features/usage-and-limits.md).
+
+### Finished
+
+The newest finished runs, with outcome and verification as two separate words (a
+review is never shown as verification).
+
+### How the page updates
+
+While the tab is visible it reads runs every 10 seconds, approvals every 5, today's
+figures every 30 and harnesses every minute. While your pointer or the keyboard is on something, nothing
+changes place: a new item goes last, and one that is over stays and says so. An
+answered approval stays a moment, so no other button slides under your pointer. If
+the server stops answering, the page keeps what it had and says from when it is.
 
 ## Start
 
@@ -516,7 +528,7 @@ starter's preview and authority digests with one operation id, reused on a retry
 
 **Approvals** lists a flow's asks beside the session-file requests (marked
 **dashboard flow**, linking to the session) and counts them in the nav badge and
-the Overview. The step's own file request for the same ask is shown and counted
+on Home. The step's own file request for the same ask is shown and counted
 once, as this one. Such an approval is held by this dashboard, not a session file:
 an answer is the decision at once, bound to the ask's owner and digest, so any tab
 that lists it may answer it. Every run a tab started or opened stays watched from
@@ -537,8 +549,8 @@ A flow a dashboard started is resumed only from a write-mode dashboard. When it
 stopped on a resumable stop (a pause, an interruption, a usage limit after its
 reset), its session page shows **Resume** in its Result. The confirmation says
 which step runs again. Before a usage limit's reset the button is disabled, with
-the time it becomes available. The Overview's paused rows and the Sessions list
-link to the same button.
+the time it becomes available. Home's paused rows have the same button, and
+the Sessions list links to it.
 
 Stopping the dashboard while a step runs is safe: the step is recorded as
 interrupted, and after a restart **Resume** runs it again. After a hard kill
@@ -679,8 +691,8 @@ disabled with the time it becomes available.
 
 The start's operation panel then says **Resumed by** the resume operation. A
 flow quarantined by a resume that could not prove its workers closed says so.
-The Overview's paused rows and the Sessions list link to that block
-(**Resume**). A flow run from the CLI keeps its `garuda flow resume` command.
+Home's paused rows have the same **Resume** button, and the Sessions list
+links to that block. A flow run from the CLI keeps its `garuda flow resume` command.
 
 If the dashboard's server was killed (SIGKILL, OOM) or the machine rebooted
 while a step ran, the restarted dashboard offers **Resume** once the crash
@@ -690,7 +702,7 @@ block shows the refusal and what is uncertain.
 Such a flow is still recorded running, so the read model says so in its own
 fact (`dashboard_operation.dashboard_died`, with `crash`: the step and attempt
 that never settled and the read-only proof's answer): the page, the Sessions
-list and the Overview call it **stopped (dashboard died)**, never running or
+list and Home call it **stopped (dashboard died)**, never running or
 crashed. Its Result says "The dashboard stopped without settling step `<id>`
 (attempt N); its processes were proved gone, so Resume runs it again." and
 offers **Resume**; when the proof fails it shows the refusal's own message in
@@ -701,7 +713,7 @@ FLOW_ID`), then **Resume** again.
 While the dashboard that ran it may still be alive (the proof has no answer
 yet; it is cached for a few seconds per flow state) the block says it is
 checking and that dashboard may still be running, offers nothing, and the page
-asks again; the Overview says **checking: the dashboard that ran it may still
+asks again; Home says **checking: the dashboard that ran it may still
 be running**.
 
 A resume whose own dashboard died before it ran any step is shown refused with
@@ -1380,7 +1392,7 @@ The pause is said once, there: a paused flow has no live step card (it is not
 running), the pipeline's paused step reads **paused — usage limit, see
 Result**, its stopped attempt reads **stopped on a usage limit — see Result**
 in the pause style (the raw stop code in its tooltip; the red callout is for
-failures only), and the header, the flow trace, the Overview's paused rows and
+failures only), and the header, the flow trace, Home's paused rows and
 the Sessions list keep one line each.
 
 A flow paused on its own pause (a usage limit, a deadline, silence, no
@@ -1464,7 +1476,7 @@ one model.
 A session whose record is damaged (a `meta.json` that isn't a JSON object, an
 `updated_at` that isn't text, a file the dashboard can't read, or a field whose
 wrong type stops its row from being built) is left out of the Runs, Sessions,
-Approvals and Overview lists, and each page says **N sessions could not be
+Approvals and Home lists, and each page says **N sessions could not be
 read**, naming each one with a link to its page; that page says in one sentence
 what is wrong with the record (`session_unreadable`) instead of failing.
 
@@ -2004,7 +2016,8 @@ The main routes:
 | `GET /api/sessions/<id>/stream` | Live events as server-sent events (the session page polls `/api/runs/<id>/tail` instead) |
 | `GET /api/sessions/<id>/conversation` | The Models used, links and lanes data |
 | `POST /api/sessions/<id>/cancel` | Stop a background session (write) |
-| `GET /api/overview` | The Overview's session sections, selected from every session: crashed, waiting and paused sessions (each list `items`, at most 50, and `total`), running sessions with a flow's in-flight step, the last 8 finished, and approval counts (`waiting` includes `live`, the asks this dashboard holds for flows it started) |
+| `GET /api/overview` | Home's sessions, selected from every session: crashed, waiting and paused sessions (each list `items`, at most 50, and `total`), running sessions with a flow's in-flight step and `flow.steps` (each step's `id`, `state` and `tasks`), `recent` (the last 8 finished sessions), `finished` (the last 8 finished runs, without the sessions of flow steps and consults, and without paused flows), `resume_check` on the newest paused flows a dashboard started, and approval counts (`waiting` includes `live`, the asks this dashboard holds for flows it started) |
+| `GET /api/today?since=<epoch seconds>` | Home's figures since the reader's day began (`since`, at most 27 hours ago): `finished`, `tokens` (`state` is `none`, `unknown`, `partial` or `known`), metered `cost`, the harnesses' own `reported_cost` kept apart, `no_tokens` and `no_cost` (the harnesses that left a figure out), and `still_open` |
 | `GET /api/inbox` | Every pending approval across every session, with the digest an answer must bind (`approvals`, from the session files, as the CLI reads them), and `live`: the asks this dashboard holds for flows and runs it started, each with its `owner`, `digest`, operation, session and the broker's timeout and grace; listing them refreshes no heartbeat |
 | `POST /api/sessions/<id>/approvals/<approval>` | Answer one: `{"allow": true, "digest": "…"}` (write) |
 | `GET /api/usage?range=24h\|7d\|30d` | Usage statistics. `measures` and every table row carry `cache_read_tokens` (`null` when no call reported it), `cache_read_unknown` (calls that did not) and `cache_hit_rate`. `reported_cost` holds the external harnesses' own cost figures: `state` (`none`, `unknown`, `partial`, `known`), `known_usd`, `sessions` and `sessions_unknown`, in total and per `harness_model`, `daily`, `by_project` and `by_session` |

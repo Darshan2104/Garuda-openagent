@@ -359,6 +359,18 @@ def suite(workdir: Path, shots: Path, *, owned_starts: bool) -> list[str]:
             env["GARUDA_CHECK_SESSIONS"] = str(sessions)
         return run_check(check, port, shots, env)
 
+    # --- Home over an ordinary day: answering, resuming and logging in from it, updates --
+    def home():
+        root = workdir / "home"
+        sessions = root / "sessions"
+        env = {"GARUDA_GLOBAL_SETTINGS": str(root / "settings.yaml")}
+        seed(str(HERE / "seed_home.py"), str(sessions), env=env)
+        port = dashboard(sessions, "web-home.log", read_only=False, extra_env=env)
+        ro_port = dashboard(sessions, "web-home-ro.log", extra_env=env)
+        return run_check("check_home.py", port, shots,
+                         {**env, "GARUDA_CHECK_SESSIONS": str(sessions),
+                          "GARUDA_CHECK_RO_BASE": f"http://127.0.0.1:{ro_port}/"})
+
     # --- overview: the landing page, over more than 200 sessions, and an empty store --
     def overview():
         sessions = workdir / "overview" / "sessions"
@@ -553,6 +565,7 @@ def suite(workdir: Path, shots: Path, *, owned_starts: bool) -> list[str]:
         # consults: nested lanes, rollups, setup and usage by origin
         ("check_consults.py", lambda: seeded("con", "check_consults.py", "--consults")),
         ("check_overview.py", overview),
+        ("check_home.py", home),
         ("check_data_correctness.py", data_correctness),
         ("check_runs_list.py + check_navigation.py + check_shell.py", shell),
         ("check_runs_charts.py", runs_charts),
