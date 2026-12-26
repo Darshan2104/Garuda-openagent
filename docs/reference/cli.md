@@ -1009,6 +1009,40 @@ garuda triggers tick
 |---|---|
 | `--root PATH` | Private trigger store for this command |
 
+### `garuda triggers serve`
+
+Receive webhooks for the triggers with `on: {webhook: ...}`, until you stop it. It
+listens on this computer only: another address is refused with `triggers.not_local`.
+See [Start a flow from a webhook](../features/triggers.md#start-a-flow-from-a-webhook).
+
+```bash
+garuda triggers serve
+garuda triggers serve --port 9000
+```
+
+| Flag | Use |
+|---|---|
+| `--host ADDRESS` | Local address (default `127.0.0.1`) |
+| `--port N` | Port (default `8775`) |
+| `--root PATH` | Private trigger store for this command |
+
+### `garuda triggers webhook`
+
+Print a webhook trigger's address. The first time it also makes the secret and
+shows it, once.
+
+```bash
+garuda triggers webhook ci-failed
+garuda triggers webhook ci-failed --new-secret
+```
+
+| Flag | Use |
+|---|---|
+| `NAME` | The trigger's name |
+| `--new-secret` | Replace the secret; the old one stops working at once |
+| `--port N` | The listener's port, for the printed address (default `8775`) |
+| `--root PATH` | Private trigger store for this command |
+
 ## Configuration and setup
 
 ### `garuda init`

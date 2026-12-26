@@ -1709,6 +1709,11 @@ Editing workers and `fan_out_editing_workers` exist only in the Python API (`Loc
 | `triggers.needs_event` | `garuda triggers run` was used on a GitHub trigger, which needs a real pull request or issue. Nothing was started or counted as a failure. | Open or update a pull request; `garuda triggers test NAME` shows what would run. |
 | `triggers.unknown` | No trigger has that name. | `garuda triggers list` shows the names. |
 | `triggers.project_file` | A project's `settings.yaml` has a `triggers` block. A project file cannot create a trigger. | Remove it there; write the triggers you want in your own global `settings.yaml`. |
+| `triggers.not_webhook` | `garuda triggers webhook` was given a trigger that does not start on a webhook. | Name one with `on: {webhook: ...}`. |
+| `triggers.not_local` | `garuda triggers serve` was given a `--host` that others can reach. | Leave `--host` out and [use a tunnel](../features/triggers.md#reach-it-from-the-internet). |
+| `webhook.unauthorized` | The listener refused a request: no such webhook trigger, or the secret or signature is missing or wrong. The answer never says which. | Check the name in the address and the secret; `garuda triggers webhook NAME --new-secret` makes a new one. |
+| `webhook.too_many` | More than 60 requests in a minute for one trigger, or that many without a valid secret. | Send fewer; `Retry-After` says when to try again. |
+| `webhook.unavailable` | The listener cannot read the file with the secrets, or others can read it too. | Its output names the problem. If others could read it, `chmod 600` it and make new secrets with `--new-secret`. |
 | `triggers.not_started` | The process for a run could not be started, or did not begin in time. No flow ran. | Read the run's log beside the trigger's record; `garuda triggers run NAME` tries again. |
 | `triggers.no_identity` | The process for a run could not read its own start time, so it ran nothing. | Check that `ps` (macOS) or `/proc` (Linux) works, then try again. |
 | `triggers.flow_refused` | `garuda flow run` refused the run; the reason follows it. | Fix the reason, then `garuda triggers test NAME`. |

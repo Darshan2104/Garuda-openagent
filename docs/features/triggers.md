@@ -1,10 +1,15 @@
 # Triggers
 
-Run a flow by itself at a time you choose, with a history, limits and a message when it could not start.
+Run a flow by itself at a time you choose or when something happens, with a history, limits and a message when it could not start.
 
 A trigger says "when this happens, run this flow". You write it once in your
 own settings file, turn triggers on, and Garuda starts the flow with nobody
-watching. Today a trigger can be a schedule: a time of day, or every few hours.
+watching. It can start on:
+
+- **a schedule**: a time of day, or every few hours;
+- **[GitHub](#github-pull-requests-and-issues)**: a pull request or an issue is opened,
+  updated or labelled;
+- **[a webhook](#start-a-flow-from-a-webhook)**: another service sends a web request.
 
 ```mermaid
 flowchart LR
@@ -22,6 +27,8 @@ flowchart LR
 
 - A nightly review of yesterday's commits.
 - A dependency check every Monday morning.
+- A review of each pull request your team opens.
+- A look at a failed CI run or a monitoring alert, as soon as it is reported.
 - Any flow you now start from your own cron line, but want to see in one place
   and never have running twice.
 
@@ -79,7 +86,7 @@ and `garuda flow show FLOW_ID` says which trigger started the flow.
 
 | Key | Meaning |
 |---|---|
-| `on` | What starts it. One source: `schedule` |
+| `on` | What starts it. One of `schedule`, [`github`](#github-pull-requests-and-issues) and [`webhook`](#start-a-flow-from-a-webhook) |
 | `flow` | The flow's name, as `garuda flow list` shows it in that folder |
 | `task` | The task the flow gets |
 | `workspace` | The folder it runs in: a full path, or one that starts with `~/` |
@@ -293,6 +300,167 @@ on: {schedule: {at: "09:00", missed: run_once}}
 
 Daylight saving: a time that the clock skips runs once, an hour later. A time
 that comes twice runs once, the first time.
+
+## Start a flow from a webhook
+
+Any service that can send a web request (CI, a form, a monitoring alert, Zapier)
+can start a flow. You run a small listener on your own computer; the
+service sends it JSON.
+
+```yaml title="~/.agent/settings.yaml"
+triggers:
+  ci-failed:
+    on: {webhook: {when: {status: failed}}}
+    flow: plan-build-review
+    task: "Find out why this CI run failed and fix it."
+    workspace: ~/code/my-app
+    isolation: worktree
+```
+
+```bash
+garuda triggers enable                # once, as for every trigger
+garuda triggers webhook ci-failed     # prints the address, and makes the secret
+garuda triggers serve                 # listens on 127.0.0.1, port 8775
+```
+
+Try it from the same computer, with the secret you were shown:
+
+```bash
+curl -X POST http://127.0.0.1:8775/hooks/ci-failed \
+  -H "Authorization: Bearer $SECRET" -H "Content-Type: application/json" \
+  -d '{"status": "failed", "run": 7}'
+```
+
+```text title="What you should see"
+{"status": "queued", "event": "fef688bd62022488"}
+```
+
+`when` is optional. Each field must be at the top level of the JSON and have
+exactly that value and type: `1` is not `"1"`. A request that does not match is
+answered with `ignored` and starts nothing. `on: {webhook: {}}` takes every request.
+
+The JSON reaches the flow after your task, marked as data from outside, cut to
+16,000 characters and with known kinds of secrets removed. It cannot choose the
+flow, the folder, the model or the permissions.
+
+### The secret
+
+Each trigger has its own random secret. It is shown **once**, when it is made, and
+kept in `triggers/webhook/secrets.json`, which only you can read. Never write it in
+`settings.yaml`: Garuda refuses it there. A sender proves itself in one of two ways:
+
+- `Authorization: Bearer SECRET`, or
+- `X-Hub-Signature-256: sha256=...`, the HMAC-SHA256 of the body. GitHub does this
+  by itself when you give it the secret.
+
+Lost it, or did it leak? Make a new one. The old one stops working at once, also in a
+listener that is running, so give the new one to the service straight away:
+
+```bash
+garuda triggers webhook ci-failed --new-secret
+```
+
+### Reach it from the internet
+
+The listener refuses any address that is not local, so nobody outside can reach it
+until you open a tunnel. With [Tailscale Funnel](https://tailscale.com/kb/1223/funnel),
+which gives you an HTTPS address:
+
+```bash
+tailscale funnel --bg 8775
+```
+
+The address for the service is then
+`https://YOUR-COMPUTER.YOUR-TAILNET.ts.net/hooks/ci-failed`. A Cloudflare tunnel to
+`http://127.0.0.1:8775` works in the same way.
+
+!!! warning "Open the tunnel to this port only"
+    Never point a public tunnel at `garuda web` or `garuda serve`. Use an HTTPS
+    address, because a bearer secret can be read on plain HTTP.
+
+On GitHub, open **Settings → Webhooks → Add webhook**, paste the address and the
+secret, and choose the content type `application/json`. GitHub's first `ping` gets
+`ignored`: the secret works.
+
+### What the service is told
+
+| Answer | Meaning |
+|---|---|
+| `202` | The event is on disk. `event` is its id in `garuda triggers history`; the flow runs separately. `skipped` instead of `queued`: the trigger is paused or its last run has not ended |
+| `200` `repeat` | This event came before; `event` is the first one's id. Nothing new starts |
+| `200` `ignored` | It does not match `when`, or it is a GitHub ping |
+| `401` | No such webhook, or a wrong secret. The answer is the same for both, so nobody can guess your trigger names |
+| `400`, `404`, `405`, `408`, `411`, `413`, `415`, `431` | Not a complete JSON `POST` with a `Content-Length`, or a body over 1 MiB |
+| `403` | It came from a page in a browser |
+| `429` | More than 60 requests in a minute for this trigger, refused ones counted too. Requests without the secret have a count of their own and never use up the sender's |
+| `503` | Not stored: triggers are off, your settings have a mistake, or the disk is full. Send it again |
+
+**The same event sent twice starts one flow.** Garuda knows an event by
+the `X-GitHub-Delivery` or `Idempotency-Key` header. Without one, the same body
+within ten minutes is a repeat.
+
+### Keep the listener running
+
+`garuda triggers enable` does not start the listener. Let your system do it. Use the
+full path that `command -v garuda` prints, and a `PATH` that has your harnesses.
+
+=== "Linux (systemd)"
+
+    ```ini title="~/.config/systemd/user/garuda-webhooks.service"
+    [Unit]
+    Description=Garuda webhooks
+
+    [Service]
+    ExecStart=%h/.local/bin/garuda triggers serve
+    Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+    Restart=always
+    RestartSec=5
+    # Without this line, a restart also stops the flows the listener started.
+    KillMode=process
+
+    [Install]
+    WantedBy=default.target
+    ```
+
+    ```bash
+    systemctl --user daemon-reload
+    systemctl --user enable --now garuda-webhooks
+    loginctl enable-linger "$USER"      # keep it running when you log out
+    journalctl --user -u garuda-webhooks
+    ```
+
+=== "macOS (LaunchAgent)"
+
+    ```xml title="~/Library/LaunchAgents/local.garuda-webhooks.plist"
+    <?xml version="1.0" encoding="UTF-8"?>
+    <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+    <plist version="1.0">
+    <dict>
+      <key>Label</key><string>local.garuda-webhooks</string>
+      <key>ProgramArguments</key>
+      <array>
+        <string>/Users/YOU/.local/bin/garuda</string>
+        <string>triggers</string>
+        <string>serve</string>
+      </array>
+      <key>EnvironmentVariables</key>
+      <dict>
+        <key>PATH</key><string>/Users/YOU/.local/bin:/opt/homebrew/bin:/usr/bin:/bin</string>
+      </dict>
+      <key>RunAtLoad</key><true/>
+      <key>KeepAlive</key><true/>
+      <key>StandardOutPath</key><string>/Users/YOU/Library/Logs/garuda-webhooks.log</string>
+      <key>StandardErrorPath</key><string>/Users/YOU/Library/Logs/garuda-webhooks.log</string>
+    </dict>
+    </plist>
+    ```
+
+    ```bash
+    launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/local.garuda-webhooks.plist
+    ```
+
+If you moved Garuda's folders with `GARUDA_*` settings, set the same ones there. A
+flow that the listener started goes on when the listener stops or restarts.
 
 ## When something goes wrong
 

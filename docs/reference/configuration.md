@@ -692,7 +692,7 @@ explains it. `garuda doctor` validates the file and reports a bad value as
 | `observability.trace_detail` | `metadata` (default) or `commands`: how much of an external harness's run the saved trail keeps. Your settings only; an unknown value keeps `metadata` | [Study traces](../features/usage-and-limits.md#study-traces) |
 | `browser` | Turns on the `browser` tool | [browser](#browser-in-settingsyaml) |
 | `notify` | Tells you when a flow stops or waits | [notify](#notify-in-settingsyaml) |
-| `triggers` | Flows that start by themselves, on a schedule | [triggers](#triggers-in-settingsyaml) |
+| `triggers` | Flows that start by themselves: on a schedule, from GitHub or from a webhook | [triggers](#triggers-in-settingsyaml) |
 | `publish`, `follow` | `garuda flow publish` and `garuda flow follow` | [publish and follow](#publish-and-follow-in-settingsyaml) |
 | `flows.branching`, `flows.check_steps` | Result routing and check steps in flows | [flows.branching](#flowsbranching-in-settingsyaml) |
 | `flows.keep_awake` | Keep the machine awake while a flow runs | [flows.keep_awake](#flowskeep_awake-in-settingsyaml) |
@@ -816,6 +816,12 @@ triggers:
 | `on.schedule.days` | With `at`: a list from `mon`, `tue`, `wed`, `thu`, `fri`, `sat`, `sun` (default: all). |
 | `on.schedule.every` | `5m` to `7d`, in `m`, `h` or `d`. |
 | `on.schedule.missed` | `skip` (default) or `run_once`: one run for all that were missed. |
+| `on.github.repo` | `owner/name` on github.com. |
+| `on.github.event` | `pull_request.opened`, `pull_request.updated`, `pull_request.labeled`, `issue.opened` or `issue.labeled`. |
+| `on.github.label` | The label's name. Required for the `labeled` events and used only there. |
+| `on.github.authors` | Required: 1 to 100 GitHub logins whose pull requests or issues may start the flow. |
+| `on.github.forks` | `false` (default) or `true`: also take pull requests from forks, in a flow that runs only in Docker. |
+| `on.webhook.when` | Optional: 1 to 20 top-level fields of the JSON body with the exact value each must have (text, number, `true`, `false` or `null`). `on: {webhook: {}}` takes every request. A secret is refused here. |
 | `flow`, `task`, `workspace` | Required. `workspace` is a full path or starts with `~/`. |
 | `isolation` | `shared` or `worktree` (default: the flow's own). |
 | `overlap` | `skip` (default) or `queue_one`. |

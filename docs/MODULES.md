@@ -1334,6 +1334,20 @@ docstring has the cleanup rule. `flows/docker_only.py` is the check behind
 runs with, and the session's `trigger.docker_only` makes a resume call it again. A linked
 worktree reads the main checkout's `garuda.yaml`, so a pull request cannot change its flow.
 
+### Webhooks
+
+`sources/webhook.py` holds the settings (`when`), the exact match and the two
+commands. `listener.py` is the HTTP side of `garuda triggers serve`: a local address
+only, one request per connection, time limits for the whole head and the whole body,
+and when too many connections are being read the oldest is dropped. `webhooks.py`
+decides what a request means, without sockets: the secrets file, the proof (before
+anything is parsed, with the same work and answer for a name that does not exist),
+the allowances, the event's key, then `dispatch.accept`. The answer goes out after
+that; `start_next` runs in a thread of its own. All secrets are in one owner-only file,
+`<root>/webhook/secrets.json`. The first time of a body without a delivery id is
+written to `triggers/<name>/webhook.json` before the event, so the ten-minute rule
+gives the same key after a crash.
+
 ## `scenarios/` — packaged starters, compilation and owned flow admission
 
 `catalog.py` loads strict version-1 definitions, briefs and example inputs from

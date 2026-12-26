@@ -258,6 +258,8 @@ Docs: [Triggers](../features/triggers.md).
 | `garuda triggers history nightly-audit` | Its runs and skipped events, newest first |
 | `garuda triggers pause nightly-audit` | Stop one; `garuda triggers resume nightly-audit` turns it on again |
 | `garuda triggers disable` | Turn all of them off |
+| `garuda triggers serve` | Receive webhooks on this computer, for triggers with `on: {webhook: {}}` |
+| `garuda triggers webhook ci-failed` | Print a webhook trigger's address; the first time, make its secret |
 
 ### Approvals
 

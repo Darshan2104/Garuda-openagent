@@ -111,8 +111,8 @@ it is about `garuda.yaml` flows. **Both** means it applies to either.
 
     <span class="gd-pill">Workflows</span>
 
-    Run a flow every night or every few hours, once each time, with a history
-    and a message when it could not start.
+    Run a flow on a schedule, for a GitHub pull request or issue, or from a
+    webhook: once each time, with a history and a message when it could not start.
 
     [:octicons-arrow-right-24: Set one up](triggers.md)
 
