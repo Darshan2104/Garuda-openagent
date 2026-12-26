@@ -601,6 +601,13 @@ def main() -> int:
     shots.mkdir()
     print(f"working directory: {workdir}")
     started = time.monotonic()
+    # Whatever a section does not isolate itself lands here, never in the user's ~/.agent:
+    # the usage ledger lives beside the settings file.
+    own = workdir / "garuda-home"
+    own.mkdir()
+    os.environ["GARUDA_GLOBAL_SETTINGS"] = str(own / "settings.yaml")
+    os.environ["GARUDA_SESSIONS_DIR"] = str(own / "sessions")
+    os.environ["GARUDA_LEASES_DIR"] = str(own / "leases")
 
     if args.owned_starts_only:
         if sys.platform != "linux":
