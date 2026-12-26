@@ -32,13 +32,13 @@ function startView() {
 }
 
 function startLoad() {
-  var state = START;
+  var state = START, here = viewGuard();  // a preview is a POST: it answers after the page is left
   return Promise.all([
     api("/api/flows?workspace=" + encodeURIComponent(state.workspace)),
     // Without it the flows still show; every login then reads "not checked".
     api("/api/connections").catch(function (err) { if (isSuperseded(err) || err.status === 401) throw err; return null; })
   ]).then(function (both) {
-    if (START !== state) return;
+    if (START !== state || !here()) return;
     state.flows = both[0];
     state.connections = both[1] || { connections: [], keys: [], roles: null, can_write: false };
     var names = startRoleNames(state);
@@ -49,9 +49,9 @@ function startLoad() {
       return startCheck(state, kind);
     }) : []);
   }).then(function () {
-    if (START === state) startRender();
+    if (START === state && here()) startRender();
   }, function (err) {
-    if (isSuperseded(err) || START !== state) return;
+    if (isSuperseded(err) || START !== state || !here()) return;
     if (err.status === 401) { render(tokenRequiredPanel()); return; }
     render('<section class="blank" data-kind="error"><h1 class="visually-hidden">Start</h1><h2>Your flows could not be read</h2><p>' + esc(apiErrorText(err)) +
       '</p><div class="blank-actions"><button type="button" class="btn btn-primary btn-large" id="start-retry">Try again</button></div></section>');

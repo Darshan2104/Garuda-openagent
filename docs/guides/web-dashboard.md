@@ -346,8 +346,8 @@ raw payloads may).
 
 `#/` answers "what is happening, and does anything need me?" It opens with one
 sentence, for example **1 flow is working. 3 things need you.** On a fresh
-install it says **Nothing has run yet.** instead, with one button to start your
-first flow (where this dashboard can start one) and the three steps from a
+install it says **Nothing has run yet.** instead, with a button to [Start](#start)
+(in write mode) and the three steps from a
 terminal: log in, `garuda init`, a first run. They go away with your first
 session.
 

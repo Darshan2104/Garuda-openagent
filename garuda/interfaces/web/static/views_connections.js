@@ -190,7 +190,8 @@ function connRender(payload) {
   var check = el("conn-check");
   if (check) check.addEventListener("click", function () {
     guardAction(check, function () {
-      return api("/api/providers/refresh", { method: "POST", body: {} }).then(connLoad).then(function () {
+      var here = viewGuard();
+      return api("/api/providers/refresh", { method: "POST", body: {} }).then(function () { return here() && connLoad(); }).then(function () {
         if (el("conn-check")) { el("conn-check").focus(); el("conn-check-note").textContent = "Checked just now."; }
       });
     }, { busy: "Checking", errorTarget: "conn-check-note" });

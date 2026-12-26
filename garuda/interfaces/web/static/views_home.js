@@ -902,10 +902,10 @@ function homeStartHtml(state) {
   var ready = !!(loggedIn || key) && (roles.length > 0 || key);
   return '<div class="blank">' + '<div class="home-shape" data-keep></div>' +
     "<p>" + (flows ? "Pick a flow, say what you want done, and watch the agents work here."
-      : canWrite() ? "This dashboard cannot start a flow on this computer. Start one in a terminal and watch it work here."
+      : canWrite() ? "This dashboard cannot start a flow on this computer. Start gives you the command for a terminal, and you watch it work here."
       : "This dashboard is read-only. Start a run in a terminal and watch it work here.") + "</p>" +
-    '<div class="blank-actions">' + (flows ? '<a class="btn btn-primary btn-large" href="#/start">Start your first flow</a>' : "") +
-    (ready ? "" : '<a class="btn btn-large' + (flows ? " btn-quiet" : "") + '" href="#/setup">Connect a model first</a>') + "</div></div>" +
+    '<div class="blank-actions">' + (canWrite() ? '<a class="btn btn-primary btn-large" href="#/start">Start your first flow</a>' : "") +
+    (ready ? "" : '<a class="btn btn-large btn-quiet" href="#/connections">Connect a model first</a>') + "</div></div>" +
     '<details class="home-steps"' + (ready && flows ? "" : " open") + "><summary>From a terminal, in three steps</summary><ol>" +
     step("login", "Log in to a harness", !!(loggedIn || key), login) +
     step("init", "Set up your roles", roles.length > 0, init) +
@@ -957,11 +957,11 @@ function homeSubHtml(state, harnesses, checked) {
       ' <button type="button" class="btn btn-small" data-home-retry="all">Try again</button></p>';
   }
   if (checked === "all" && !state.setup.roles.length && homeNativeModel() === "missing" && state.overview.sessions_total) {
-    return '<p class="lead-sub">There is no role and no model key, so nothing can run from here. <a href="#/setup">Open Setup</a></p>';
+    return '<p class="lead-sub">There is no role and no model key, so nothing can run from here. <a href="#/start">Set it up</a></p>';
   }
   var unread = (harnesses || []).filter(function (h) { return !h.unavailable && h.reading.state !== "authenticated" && h.reading.state !== "logged_out"; });
   return unread.length ? '<p class="lead-sub" id="home-unchecked">The login of ' + esc(homeList(unread.map(function (h) { return homeHarnessName(h.id); }))) +
-    (unread.length === 1 ? " was" : " were") + ' not confirmed. <a href="#/providers">Check</a></p>' : "";
+    (unread.length === 1 ? " was" : " were") + ' not confirmed. <a href="#/connections">Check</a></p>' : "";
 }
 
 function homeSkeletonHtml() {

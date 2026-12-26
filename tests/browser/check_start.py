@@ -130,6 +130,24 @@ with sync_playwright() as p:
     check("arrow keys choose, and the panel follows", after != before
           and page.inner_text(f'[data-pick="{after}"] b') == page.inner_text("#start-panel h2"), after)
 
+    # --- leaving while it reads: a late answer never draws over the next page ------------------------------
+    held = []
+    page.route("**/api/scenarios/preview", lambda route: held.append(route))
+    page.reload(wait_until="load")
+    for _ in range(50):
+        if held:
+            break
+        page.wait_for_timeout(100)
+    page.evaluate("location.hash = '#/usage'")
+    page.wait_for_timeout(300)
+    for route in held:
+        route.continue_()
+    page.unroute("**/api/scenarios/preview")
+    page.wait_for_timeout(700)
+    check("a late answer does not draw over the next page", bool(held) and page.locator("#start-form").count() == 0)
+    page.goto(f"{BASE}#/start?flow=pair", wait_until="networkidle")
+    page.wait_for_selector(".pick")
+
     # --- a logged-out tool: log in here, and carry on -----------------------------------------------------
     (HOME / "claude-in").unlink()
     pick(page, "flow:pair")
