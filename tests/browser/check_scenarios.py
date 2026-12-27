@@ -182,7 +182,7 @@ def main():
         expect(page.locator("#starter-evidence")).to_contain_text("not reported")
         # The Result is the plan itself, and the task is what the user typed: the brief the
         # agents get is one click away.
-        expect(page.locator('#session-final [data-artifact="plan"] pre')).to_have_text(
+        expect(page.locator('#session-final [data-artifact="plan"] .chat-md')).to_have_text(
             Path(MANIFEST["artifact"]).read_text())
         page.locator("#run-tab-details").click()
         sent = page.locator("#session-task details")
@@ -194,7 +194,7 @@ def main():
         page.locator('#run-timeline [data-view="all"]').click()
         opened = page.locator('details.artifact-text[data-key^="artifact:"]').first
         opened.locator("summary").click()
-        expect(opened.locator("pre")).to_be_visible()
+        expect(opened.locator(".agent-text")).to_be_visible()
         page.screenshot(path=str(SHOTS / "starters-plan-result.png"), full_page=True)
         page.locator("#starter-implement").click()
         expect(page.locator('[data-field="variant"]')).to_have_value("pair")

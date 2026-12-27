@@ -323,17 +323,18 @@ def main() -> int:
             check("the lead's summary is shown at the end", text_contains(
                 page, '[data-key="summary"][data-by="lead"]', "CSV export is in src/export/csv.py"))
             check("the flow's process ended well", process.wait(timeout=90) == 0)
-            toggle = page.locator('[data-key="plan"] [data-text-toggle]')
-            if toggle.count():
-                page.evaluate("document.querySelector('.orch-plan').open = true")
-                toggle.click()
-                shown = page.locator(".orch-plan pre.text-original")
-                check("the original text is one click away", shown.is_visible()
-                      and not page.locator(".orch-plan .chat-md").is_visible())
-                toggle.click()
-                check("and the formatted text comes back", not shown.is_visible())
-            else:
-                check("a formatted plan offers its original text", False)
+            # The first plan is a list; the latest is plain words, with nothing to switch.
+            first = page.locator(".orch-plan-earlier").first
+            first.locator("summary").click()
+            toggle, shown = first.locator("[data-text-toggle]"), first.locator("pre.text-original")
+            toggle.click()
+            check("the original text is one click away", shown.is_visible()
+                  and shown.inner_text().startswith("1. Add the CSV")
+                  and not first.locator(".chat-md").is_visible())
+            toggle.click()
+            check("and the formatted text comes back", not shown.is_visible())
+            check("a text without formatting offers no switch",
+                  page.locator('[data-key="plan"] [data-text-toggle]').count() == 0)
             check("the Result card points to the lead's summary", text_contains(
                 page, "#session-final", "The final answer is the lead's summary below."))
             check("the attempt is done and its work applied", count_is(page, '.orch-attempt[data-state="done"]', 1)
