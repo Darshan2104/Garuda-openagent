@@ -274,7 +274,7 @@ has a diagram of each one and a table to help you pick:
 | `dual-review` | reviewer and second-reviewer in parallel, then a lead merges their findings ([diagram](../workflows/starters.md#dual-review)) | No |
 | `team-build` | planner → coder → qa and second-reviewer in parallel → coder fixes, and reviewer reviews the fix once ([diagram](../workflows/starters.md#team-build)) | Yes (the coder) |
 | `gated-build` | planner → your sign-off on the plan → coder, reviewed by reviewer (who gets the plan and the patch); needs `approvals.signoff_steps: true` ([Gated build](../workflows/starters.md#gated-build)) | Yes (the coder) |
-| `split-build-review` | a lead splits the task, up to three coders edit their own parts at the same time and Garuda combines their changes, reviewed by reviewer (up to two rounds); needs `approvals.parallel_edits: true` and a `lead` role, CLI only ([Split build and review](../workflows/starters.md#split-build-review)) | Yes (the coders) |
+| `split-build-review` | a lead splits the task, up to three coders edit their own parts at the same time and Garuda combines their changes, reviewed by reviewer (up to two rounds); needs `approvals.parallel_edits: true` and a `lead` role; `--check` and dashboard starts also need `approvals.owned_delegate: true` ([Split build and review](../workflows/starters.md#split-build-review)) | Yes (the coders) |
 | `orchestrate` | a lead decides turn by turn which agent does what and Garuda applies the accepted changes once, reviewed by reviewer (up to two rounds); needs `flows.orchestrate: true` in your user `settings.yaml` and a `lead` role ([Orchestrate](../workflows/starters.md#orchestrate)) | Yes (the agents) |
 
 ```mermaid
@@ -548,7 +548,8 @@ flows:
   runs several read-only reviewers on one snapshot at once; a later step
   receives all their findings. External members must be `permissions: readonly`
   roles with a [confinement image](#keep-a-role-from-changing-anything), and a
-  checked flow refuses a group (`flow.parallel_verification_unavailable`). See
+  checked flow refuses a group (`flow.parallel_verification_unavailable`)
+  unless `approvals.owned_shapes` is on. See
   [Flow steps](../workflows/defining-flows.md#steps).
 
 **Watch for**
@@ -644,6 +645,7 @@ garuda run --role coder -t "Use the consult tool to ask the planner which edge c
   For a capped run, inspect the asker's session for the shared spend snapshot;
   each consult child's events and receipt retain its own usage, and its metadata
   omits the shared `spend_gate` snapshot.
+
 **Watch for**
 
 - Native targets work everywhere. An external target runs only inside the
@@ -989,7 +991,7 @@ child requests. For full requester identity and its ceiling fingerprint:
 garuda approvals list latest --json
 ```
 
-Queued asks remain available there and in the dashboard inbox,
+Queued asks remain available there and on the dashboard's **Approvals** page,
 answerable by id and digest. Every allow rechecks root and requester ceilings;
 identical actions from siblings require separate answers. There is no remembered
 or always-allow grant.
@@ -1167,7 +1169,7 @@ garuda sessions discard-worker SESSION CANDIDATE_ID
 
 `ownership.editing_workers` lists this parent's worker IDs, repository paths,
 state, cleanup evidence and repository retention, with the inspected storage
-root. The dashboard session's Ownership section shows the same inventory.
+root. The Ownership section on the run's page in the dashboard, under **Details**, shows the same inventory.
 Inspection returns at most 128 receipts belonging to this session and reads at
 most 64 KiB per receipt, takes no locks, runs no Git and changes nothing. Valid
 receipts of other sessions do not consume this session's bound. Discovery visits

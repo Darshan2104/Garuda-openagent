@@ -653,7 +653,7 @@ Spend: native_run_tree; caps: tokens=400000, USD=2; settled tokens: 1200; reserv
     never zero. Known settled dollars remain visible as a labelled lower bound,
     including when outstanding reservations or contradictory uncertainty counters or
     inheritance indicate unknown cost.
-    The dashboard Sessions and Usage views show these caps, settled/reserved tokens,
+    A run's page in the dashboard (under **Details**) and the Usage page show these caps, settled/reserved tokens,
     unknown-cost counts, inheritance and the `native_run_tree` scope. Usage shows
     snapshots from up to 200 recent sessions separately from its rolling-window
     ledger totals: resumed trees overlap, so snapshot rows must not be summed.

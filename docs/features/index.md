@@ -227,13 +227,15 @@ it is about `garuda.yaml` flows. **Both** means it applies to either.
 | Find out why a first run fails | [Diagnostics](diagnostics.md) |
 | Watch runs and answer approvals in a browser | [Web dashboard](../guides/web-dashboard.md) |
 
-## Garuda has no general scheduler
+## What Garuda runs by itself
 
-!!! note "One scheduled job, and only one"
-    The only scheduled job Garuda installs is the hourly quota-recovery check.
-    Garuda does not run tasks on a timetable by itself. To run a task or a
-    flow on your own schedule, call the CLI from cron, a CI system or any job
-    runner. See [CI and scripts](ci-and-scripts.md).
+!!! note "Two timers, both off until you turn them on"
+    `garuda triggers enable` starts your flows on a schedule or from GitHub
+    ([Triggers](triggers.md)). `garuda recovery enable` checks once an hour for
+    flows that wait for a usage limit
+    ([Scheduled recovery](scheduled-recovery.md)). To run a single task on a
+    timetable, or to use your own scheduler, call the CLI from cron, a CI system
+    or any job runner. See [CI and scripts](ci-and-scripts.md).
 
 ## Next steps
 

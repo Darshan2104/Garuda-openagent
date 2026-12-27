@@ -25,7 +25,7 @@ A usage limit is not a failure of the work, so Garuda treats it as a pause. It r
 
 - The harness's usage-limit error is typed when it arrives (`harness.limit_reached`), with the reset time if the harness reported one.
 - A Claude step that hits its limit stops the flow with `flow.quota_wait`. A Codex step stops with `flow.step_failed`, and Garuda then proves the exhaustion with Codex's own account read.
-- `garuda recovery enable` installs one hourly entry (user crontab, or a macOS LaunchAgent) that runs `garuda recovery tick`. This is the only thing recovery schedules; Garuda has no general scheduler.
+- `garuda recovery enable` installs one hourly entry (user crontab, or a macOS LaunchAgent) that runs `garuda recovery tick`. This is the only thing recovery schedules. Flows that start by themselves have a timer of their own ([Triggers](../features/triggers.md)).
 - Each tick continues at most one waiting flow, through the normal flow resume path. Completed steps are not run again.
 - If anything changed while the flow waited (configuration, account, workspace, receipts), the continuation is blocked rather than run.
 
@@ -60,7 +60,7 @@ Either way the stop is settled like any other: the step's receipt is written, an
 
 ## Step 3: the stop is recorded for recovery
 
-Recovery is opt-in. A flow is enrolled only when recovery is enabled at the moment it starts. `FlowExecutionService` in `garuda/flows/service.py` then attaches a `FlowRecovery` to the runner, unless the flow is check-protected (`--check`) or has a parallel group, a delegate step, a sign-off step, a step with `retries`, or a branching step (`on_result` or a check step). Those flows get a recovery status of `unsupported` instead.
+Recovery is opt-in. A flow is enrolled only when recovery is enabled at the moment it starts. `FlowExecutionService` in `garuda/flows/service.py` then attaches a `FlowRecovery` to the runner, unless the flow is check-protected (`--check`) or has a parallel group, a delegate step, an orchestrate step, a sign-off step, a step with `retries`, or a branching step (`on_result` or a check step). Those flows get a recovery status of `unsupported` instead.
 
 **Admission.** When an enrolled flow starts, `FlowRecovery.admit` in `garuda/flows/quota_recovery.py` records what the continuation must later match: a digest of the resolved configuration, the configuration source files, each role's resolved plan, and, if any role uses Codex, the Codex account digest and CLI version from its account read. A flow with no Codex or Claude role is marked `unsupported`.
 

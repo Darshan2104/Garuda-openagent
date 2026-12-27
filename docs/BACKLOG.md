@@ -13,7 +13,7 @@ The rule that makes this useful: nothing here is marked done. If you fix it,
 delete it. A ledger that mixes open and closed items cannot tell you what is left
 without re-auditing the code, which is what the archived ledgers turned into.
 
-Last verified against code: 2026-11-17 (session ownership, evidence and approvals entries).
+Last verified against code: 2026-12-27 (the entries under Open work).
 
 **The measurement constraint, stated once because it governs the whole file.**
 There is no budget for repeated-trial (multi-seed) benchmark runs. Every score
@@ -242,7 +242,8 @@ append-only evidence that no classification reads, so a cancel recorded just
 before a crash does not change how the session restarts.
 
 **ACP harnesses get no API-key or custom config-dir passthrough.** The adapter
-child environment is `PATH`/`HOME`/`LANG` only (`acp/client.py::_child_env`),
+child environment is `PATH`, `HOME`, `USER`, `LANG` and Garuda's own lineage
+token only (`acp/client.py::child_environment`),
 and manifests reject `env`. A user who authenticates a vendor CLI only through
 `CODEX_API_KEY`/`ANTHROPIC_API_KEY`, or keeps its config under a custom
 `CODEX_HOME`/`CLAUDE_CONFIG_DIR`, cannot use the shipped adapters. A fix would
@@ -346,14 +347,15 @@ summarized, and `metrics`/`mode`/`acceptance` reach `meta.json`
 (`tests/test_run_observability.py`). Two things a trajectory still cannot see:
 
 - **`tool_result` is overloaded.** The steering failure-streak marker reuses it with a
-  completely different payload (`{failure_streak, steered, turn}`, no `tool_call_id`),
+  completely different payload (`{failure_streak, steered, level, turn}`, no `tool_call_id`),
   so a consumer filtering `type == "tool_result"` sees a phantom result. Fixing it
   properly means a new `EventType.STEERING`, which changes the log vocabulary and would
   strand readers of the ~16 existing harbor job trees; readers must discriminate on the
-  absent `tool_call_id` either way, so the wart is cheaper than the migration. Five more
-  steering note kinds (`CONTINUE_NUDGE`, `REPEAT_NUDGE`, `TASK_COMPLETE_STUCK_NUDGE`,
-  `CONTEXT_WARNING_NUDGE`, `turn_budget_notice`) emit nothing at all, so "the agent was
-  nudged for repetition on turn 14" is not answerable.
+  absent `tool_call_id` either way, so the wart is cheaper than the migration.
+- **Five steering note kinds emit nothing at all**: `CONTINUE_NUDGE`, `REPEAT_NUDGE`,
+  `TASK_COMPLETE_STUCK_NUDGE`, `CONTEXT_WARNING_NUDGE` and `turn_budget_notice`. So "the
+  agent was nudged for repetition on turn 14" is not answerable. Repeated failures and a
+  run of answers without a tool call are recorded, as `repeated_failure` events.
 
 ## Before the next benchmark run
 

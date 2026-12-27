@@ -1,6 +1,6 @@
 # Start and drive a flow from the dashboard
 
-`garuda web` serves a local dashboard. From its **Flows** page you can start
+`garuda web` serves a local dashboard. From its **Flows** page (under **Start**) you can start
 a flow from your `garuda.yaml`, watch each step live, answer the approvals its
 steps ask for, and resume the flow if it stops. This example's flow is a
 Sonnet coder reviewed by an Opus reviewer whose change requests come to the
@@ -43,29 +43,30 @@ token every request is refused.
 
 ## Drive the flow
 
-1. **Providers**: check that Claude Code shows as installed and logged in.
-2. **Flows**: pick the `~/garuda-reconnect` workspace and open
+1. **Connections**: check that Claude Code shows as installed and logged in.
+2. **Start**, then **Flows**: pick the `~/garuda-reconnect` workspace and open
    `dashboard-build`. The card lists its steps and roles and whether it can
    start here.
 3. Type the **Task** (for example "Add observable
    disconnected/reconnecting/connected status to RetryClient, with tests").
    Optionally add **Sources** and **Explicit checks**, one per line, such as
    `python -m pytest -q`.
-4. **Preview**, then **Start flow**. The page opens the flow's session with
-   an operation panel that follows each step.
+4. **Preview**, then **Start flow**. The browser opens the flow's own page,
+   which follows each step.
 5. When the reviewer asks to run or change something, the request appears on
-   the panel and on the **Approvals** page. **Allow** or **Deny** it within 5
+   that page and on the **Approvals** page. **Allow** or **Deny** it within 5
    minutes; no answer counts as a denial.
-6. When the flow ends, the session page shows each step, the review and the
+6. When the flow ends, its page shows each step, the review and the
    verification. `garuda flow show latest` prints the same in a terminal.
 7. If the flow stops (a failed step, a usage limit, or Ctrl-C on
-   `garuda web`), open its session and press **Resume**. A dashboard-started
+   `garuda web`), open it from **Activity** and press **Resume**. A dashboard-started
    flow is resumed only from the dashboard: `garuda flow resume` refuses it
    with `flow.operation_managed`.
 
-A flow with a parallel group, `isolation: worktree`, or `retries` together
-with checks cannot start from the dashboard; the card says why and offers the
-`garuda flow run` command instead.
+A flow with `isolation: worktree` cannot start from the dashboard, and one with a
+parallel group, or with `retries` together with checks, starts only when
+`approvals.owned_shapes: true` is set in your user `garuda.yaml`. Otherwise the
+card says why and offers the `garuda flow run` command instead.
 
 ## Expected result
 

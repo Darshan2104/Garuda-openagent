@@ -26,7 +26,7 @@ inputs:
     required: false
     default: claude
   model:
-    description: Model for the planner and coder (claude default `sonnet`; codex default the harness's own).
+    description: Model for the planner and coder (claude default `sonnet`). On codex, set it with `reviewer-model` for flows that review.
     required: false
     default: ""
   reviewer-model:

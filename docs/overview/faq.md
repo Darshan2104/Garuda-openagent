@@ -145,7 +145,11 @@ Check it with `garuda config check --probe`, then run it with
 [packaged flows](../workflows/starters.md#packaged-flows) you can run as they
 are.
 
-Rather not write the steps? In a **dynamic workflow** you list the agents and a
+Rather not write the file? `garuda flow new "…"` drafts a flow from a plain
+description, checks it and adds it after your yes: [Create a flow from a
+description](../workflows/describe-a-flow.md).
+
+Rather not decide the steps? In a **dynamic workflow** you list the agents and a
 lead agent decides who does what: [Build a dynamic workflow](../use-cases/dynamic-workflow.md).
 
 ### What is the difference between a role, an agent definition and a profile?
@@ -225,8 +229,8 @@ Docker workspace for anything untrusted.
 The task text and whatever the agent reads (file contents, command output) go
 to the model provider or harness vendor you chose. Garuda never reads or
 copies your harness logins; it launches the vendor's adapter, which uses
-them. OpenTelemetry export is optional and off unless you install and enable
-it.
+them. OpenTelemetry export is off: it runs only in a Python program that installs it
+and turns it on.
 
 ### Is my code sent anywhere?
 

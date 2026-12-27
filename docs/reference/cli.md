@@ -66,9 +66,9 @@ runs from a checkout.
 
     Commands that run Garuda's own model loop (`garuda run` without a role or
     `--runtime`, `garuda chat`, `garuda serve`, `garuda recipe run`,
-    `garuda runtime resume`, and dashboard conversations) need a provider API
-    key. A Claude Code or Codex subscription is not one: those run through a
-    `garuda.yaml` role or `--runtime` on an external harness over ACP. See the
+    `garuda runtime resume`, and dashboard conversations on a native model) need
+    a provider API key. A Claude Code or Codex subscription is not one: those
+    run through a `garuda.yaml` role or `--runtime` on an external harness over ACP. See the
     [feature index](features.md#native-loop-or-external-harness).
 
 ## Exit codes
@@ -616,6 +616,10 @@ Garuda, Claude Code or Codex. A copy that differs is never overwritten
 garuda flow skill --install claude
 ```
 
+| Flag | Use |
+|---|---|
+| `--install AGENT` | Install the guide as a skill for `garuda`, `claude` or `codex`, in that agent's own user skills folder. Without it, the guide is printed |
+
 ### `garuda flow run`
 
 Run a flow by name. Each step runs as its role; step `limits`
@@ -975,6 +979,7 @@ garuda triggers test nightly-audit
 
 | Flag | Use |
 |---|---|
+| `NAME` | The trigger's name |
 | `--root PATH` | Private trigger store for this command |
 
 ### `garuda triggers run`
@@ -989,6 +994,7 @@ garuda triggers run nightly-audit
 
 | Flag | Use |
 |---|---|
+| `NAME` | The trigger's name |
 | `--root PATH` | Private trigger store for this command |
 
 ### `garuda triggers history`
@@ -1002,6 +1008,7 @@ garuda triggers history nightly-audit --limit 5
 
 | Flag | Use |
 |---|---|
+| `NAME` | The trigger's name |
 | `--limit N` | Most events to list (default 20) |
 | `--json` | The same as JSON |
 | `--root PATH` | Private trigger store for this command |
@@ -1016,6 +1023,7 @@ garuda triggers pause nightly-audit
 
 | Flag | Use |
 |---|---|
+| `NAME` | The trigger's name |
 | `--root PATH` | Private trigger store for this command |
 
 ### `garuda triggers resume`
@@ -1028,6 +1036,7 @@ garuda triggers resume nightly-audit
 
 | Flag | Use |
 |---|---|
+| `NAME` | The trigger's name |
 | `--root PATH` | Private trigger store for this command |
 
 ### `garuda triggers tick`
@@ -1381,8 +1390,9 @@ garuda memory search "retry policy" --limit 3
 ### `garuda web`
 
 Serve the local dashboard (alias: `garuda dashboard`). Without `--read-only`
-it can also start flows and starters and hold native conversations (API key
-needed for conversations). See the [Web dashboard guide](../guides/web-dashboard.md#start-the-dashboard).
+it can also start flows and starters (on Linux), answer approvals, log in to and
+out of harnesses, and hold conversations with a native model (API key or local
+model) or a logged-in external harness. See the [Web dashboard guide](../guides/web-dashboard.md#start-the-dashboard).
 
 ```bash
 garuda web --read-only
@@ -1394,7 +1404,7 @@ garuda web --allow-workspace . --max-permission smart --no-browser
 | `--port N` | Port (default `8787`) |
 | `--sessions-dir DIR` | Read runs from here instead of the configured sessions root |
 | `--agents-dir DIR` | Directory with custom agent profiles |
-| `--read-only` | Serve the run history only: no conversations, starts or answers |
+| `--read-only` | Show every page and change nothing: no conversations, starts, answers or logins |
 | `--allow-workspace DIR` | A directory the agent may work in (repeatable; default: the current directory) |
 | `--max-permission MODE` | Loosest posture a browser request may ask for: `readonly`, `smart` (default), `auto` or `yolo` |
 | `--web-model MODEL` | Default model for dashboard conversations (unset honours bindings) |

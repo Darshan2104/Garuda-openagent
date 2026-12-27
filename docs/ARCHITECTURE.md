@@ -280,7 +280,8 @@ A task flows through these in order. Following this list top to bottom is the
 fastest way to learn the system.
 
 1. **Entry** — `interfaces/main.py` (CLI), `interfaces/server.py` + `jobs.py`
-   (job-queue server), `sdk/software_agent.py` (library). Task-running entries
+   (job-queue server), `sdk/software_agent.py` (library), `triggers/runner.py` (a
+   flow nobody is watching, through `garuda flow run`'s own path). Task-running entries
    resolve a task, a model, and a workspace. The `eval dual-model report` CLI
    is deliberately different: it is a read-only consumer of completed native
    session evidence and never constructs a model or provider client.
@@ -363,7 +364,7 @@ fastest way to learn the system.
    based on reported spend. Legacy missing snapshots retain unknown prior spend.
    `core/read_model.py` projects persisted spend limits, scope, settled/reserved
    tokens, unknown-cost provenance and resume inheritance into session rows for
-   CLI inspection and dashboard Sessions/Usage views. It validates snapshots
+   CLI inspection and the dashboard's run page and Usage page. It validates snapshots
    without mutation: absent spend is `null`, malformed spend is `unreadable`,
    and unknown cost retains known settled dollars only as a labelled lower bound.
    An opt-in `core/advisor.py` reuses consult admission and between-turn steering.
@@ -721,7 +722,9 @@ fastest way to learn the system.
    filesystem/probe helper. Authorization is durable before command delivery;
    terminal receipts require actual descendant closure. Lost publication or
    cleanup evidence stops the parent's heartbeat and retains quarantine.
-   macOS and Docker check execution remain unavailable at this new boundary;
+   For a `mode: docker` check the same Linux owner supervises the `docker run`
+   client, and Garuda removes the container; check execution on macOS remains
+   unavailable at this boundary;
    synchronous acceptance APIs retain their existing behavior. A private flow
    evidence store can now retain full parent-baseline deltas at supplied settled
    attempt boundaries, including paths later restored and both rename paths.
@@ -1264,6 +1267,55 @@ the selected categories and the exact diagnostic JSON together. The reference
 digest includes the actual store and session directory identities, preventing
 cross-session/store confirmation when redaction makes two previews identical.
 
+## Orchestrate steps
+
+An `orchestrate` step (`flows/orchestrate.py`, off unless the user sets
+`flows.orchestrate`) lets a lead session decide turn by turn which agent does what.
+The agents edit, and the workspace still has one writer: every session works in its own
+copy, Garuda captures and proves each change, combines the accepted ones in an
+integration copy, and applies the result to the workspace once at the end. A copy
+separates edits; it is not confinement. `orchestrate_owned.py` runs the same step with
+owned workers in checked and dashboard flows, `orchestrate_native.py` holds what a
+native-loop session needs, and `orchestrate_review.py` binds the step to a reviewer.
+
+## Flows that start by themselves
+
+`triggers/` starts a flow on a schedule, a GitHub pull request or issue, or a webhook.
+Triggers are defined only in the user's own `settings.yaml`; a project file cannot add
+one. A source finds events and starts nothing. `dispatch.py` claims each event on disk
+before anything launches, applies the limits and starts the flow at most once; an event
+whose fate cannot be proved ends `uncertain` and is not started again. `tick.py` runs
+every minute from a timer in the user's crontab or LaunchAgents
+(`runtime/user_timer.py`, shared with quota recovery). `listener.py` receives webhooks
+on a local address only, and `webhooks.py` proves a request before parsing it. The flow
+itself runs through `garuda flow run`'s own path, so a trigger grants no permission and
+approves nothing.
+
+## Flows drafted from a description
+
+`garuda flow new` asks one of the user's roles, without edits or approvals, for a flow
+(`flow_authoring/`). The answer is untrusted text: Garuda takes only one flow and new
+roles within the user's harnesses, models and permissions, checks them with the real
+loader, shows what each step can do, and writes `garuda.yaml` only after a yes.
+
+## The dashboard
+
+`garuda web` is a set of pages over the read models the CLI uses. The server
+(`interfaces/web/`) is the standard library's HTTP server with pure route functions; the
+pages (`interfaces/web/static/`) are plain scripts without a build step. The navigation
+has five places: Home, Start, Activity, Usage and Connections. A run has one page,
+whichever link opened it. A page reads recorded facts and shows an unknown as unknown;
+metered cost and the cost a harness reported are never added together. Starting work,
+answering an approval, logging in and recovering are separate requests that the server
+checks again and refuses on a read-only dashboard.
+
+## Recorded harness sessions
+
+`acp/session_replay.py` replays short, real Claude Code and Codex turns through
+`AcpRuntime` with `acp/replay_agent.py` in the harness's place, and compares what Garuda
+made of them with a stored result. CI therefore needs no harness, login or model. See
+[Session recordings](development/session-recordings.md).
+
 ## Where to change what
 
 | Goal | Start here |
@@ -1275,6 +1327,8 @@ cross-session/store confirmation when redaction makes two previews identical.
 | Support a new environment | implement `workspace/protocol.py`, register in `factory.py` |
 | Change eval behavior | `eval/harbor_adapter.py` — note it pins `mode="eval"` on purpose |
 | Wire something for every entry point | `agents/setup.py` |
+| Change the dashboard | `interfaces/web/` for the routes and reads, `interfaces/web/static/` for the pages ([design](development/dashboard-design.md)) |
+| Change what a drafted flow may contain | `flow_authoring/draft.py` |
 | Start flows on a new kind of event | one file in `triggers/sources/` ([the interface](MODULES.md#adding-a-source)) |
 
 Setup resolves unsupported definitions for structural field names/provenance

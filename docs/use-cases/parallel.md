@@ -150,8 +150,8 @@ garuda sessions show docstrings --json | jq '.ownership | {owner, waiting: .prog
   releases it after it proves that no process the owner started survives.
   When quota recovery owns the session (`owner_scheduled`, or `blocked` on a
   quota-recovery state) the path is `garuda recovery status`, which only reports.
-- Inspection starts, stops and repairs nothing, and the dashboard's session
-  page shows the same view and adds no controls.
+- Inspection starts, stops and repairs nothing, and the dashboard's page
+  for the run shows the same view and adds no controls.
 
 **Watch for**
 
@@ -461,12 +461,13 @@ garuda web
 
 | Page | What you see |
 |---|---|
-| **Overview** (`#/`) | Where it opens: approvals waiting, crashed, waiting and paused sessions, what is running now (a flow's current step), the last results, and the harnesses your roles use. |
-| **Sessions** (`#/sessions`) | Every session's state, runtime, role and model, outcome and verification, queue position, branch, and approvals waiting. A session page streams live events and, for a flow, shows its steps and review. **Stop** cancels a background session. |
-| **Approvals** (`#/inbox`) | Every waiting approval, with Allow and Deny. |
-| **Runs** (`#/runs`) | Traces and metrics of what each agent did, with charts of tokens, duration and cost per run. Hover a run's column for its values; a click opens the run. |
-| **Setup** (`#/setup`) | Your roles, flows and agents, where each value came from, and diagnostics with a fix for each. Read-only. |
-| **Runtimes** (`#/runtimes`) | Runtime health, handoffs and recovery, with **Log in** and **Log out** for harnesses whose login command Garuda knows. |
+| **Home** (`#/`) | Where it opens: what needs you, what is working now (a flow's current step), today's totals and what finished last. |
+| **Start** (`#/start`) | Your flows, the packaged starters and chat. |
+| **Activity** (`#/activity`) | Every run in one list: its state, what waits for you, and **Stop** for a background run. A run's page streams live events and, for a flow, shows its steps, its review and a **Picture** of the whole flow. |
+| **Activity**, then **Numbers** (`#/runs`) | Metrics of what each agent did, with charts of tokens, duration and cost per run. |
+| **Approvals** (`#/inbox`, a button in the top bar) | Every waiting approval, with Allow and Deny. |
+| **Usage** (`#/usage`) | Tokens, cost and limits. |
+| **Connections** (`#/connections`) | Every harness with its login, and **Log in** and **Log out** where the vendor has a command. **Setup** (`#/setup`), **Providers** and **Runtimes** open from here: your roles, flows and agents with a fix for each problem, limit readings, and runtime health, handoffs and recovery. |
 
 `garuda web --read-only` shows the same pages without Stop, Allow or Deny
 buttons. More in the [Web dashboard guide](../guides/web-dashboard.md).
@@ -482,7 +483,7 @@ how close a subscription is to its limit.
 garuda web --read-only
 ```
 
-Open **Usage** (`#/usage`) and **Providers** (`#/providers`).
+Open **Usage** (`#/usage`), and **Providers** (`#/providers`) under **Connections**.
 
 **What happens**
 
@@ -498,7 +499,7 @@ Open **Usage** (`#/usage`) and **Providers** (`#/providers`).
   re-reads the status without sending a prompt.
   A partially known cost window shows the known subtotal and the number of
   unpriced records.
-- A run's own page lists the **models used** for that run, and **consults** if
+- A run's own page lists, under **Details**, the **models used** for that run, and **consults** if
   it asked other roles questions.
 - The ledger is one owner-only file per month in `~/.agent/usage/`, kept for
   13 months. It holds identities and counts only.

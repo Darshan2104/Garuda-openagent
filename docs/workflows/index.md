@@ -153,6 +153,15 @@ counts as verified.
 
     [:octicons-arrow-right-24: Build one](build-your-own.md)
 
+-   :material-text-box-edit: **Create a flow from a description**
+
+    ---
+
+    Say what you want in plain words. `garuda flow new` drafts the flow and
+    writes nothing without your yes.
+
+    [:octicons-arrow-right-24: Describe a flow](describe-a-flow.md)
+
 </div>
 
 ### Define
@@ -316,9 +325,10 @@ and external steps mix freely in one flow. See
 
 !!! note "A flow is sequential"
     A parallel group runs read-only reviewers side by side, and a delegate
-    step runs web-research workers side by side. The only parallel editing
-    inside one flow is a delegate step with `mode: edit`, off by default
-    ([Parallel editing](defining-flows.md#parallel-editing)). To have several
+    step runs web-research workers side by side. Parallel editing inside one
+    flow is a delegate step with `mode: edit`
+    ([Parallel editing](defining-flows.md#parallel-editing)) or an
+    [orchestrate step](orchestrate.md), both off by default. To have several
     agents edit the same files, run separate sessions in their own worktrees
     (`garuda run --bg --isolation worktree`).
 

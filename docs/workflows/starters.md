@@ -271,9 +271,11 @@ flowchart LR
 - **Edits code:** no
 - **Opt-in setting:** none
 - **Run:** `garuda flow run dual-review -t "Review the uncommitted retry changes in client.py"`
-- **Runs from a terminal only:** a checked run (`--check`) stops when it
-  reaches the group (`flow.parallel_verification_unavailable`), and a
-  dashboard start refuses it.
+- **Runs from:** a terminal. A checked run (`--check`, Linux) and a dashboard
+  start also need `approvals.owned_shapes: true`
+  ([Parallel groups](checked-flows.md#parallel-groups)); without it a checked
+  run refuses the group (`flow.parallel_verification_unavailable`) and so does
+  a dashboard start.
 
 The reviewers get only your task, so say there what to review. They see the
 workspace as it is, uncommitted changes included. See
@@ -464,9 +466,11 @@ flowchart TD
 - **Edits code:** yes (the coder, in `build` and `fix`)
 - **Opt-in setting:** none
 - **Run:** `garuda flow run team-build -t "Add rate limiting to the API client"`
-- **Runs from a terminal only:** a checked run (`--check`) stops when it
-  reaches the group (`flow.parallel_verification_unavailable`), and a
-  dashboard start refuses it.
+- **Runs from:** a terminal. A checked run (`--check`, Linux) and a dashboard
+  start also need `approvals.owned_shapes: true`
+  ([Parallel groups](checked-flows.md#parallel-groups)); without it a checked
+  run refuses the group (`flow.parallel_verification_unavailable`) and so does
+  a dashboard start.
 
 The final review has no fix round (`max_rounds: 0`). A second fix would have
 to read the QA and second-review findings after the first fix changed the
@@ -704,9 +708,9 @@ garuda starter result FLOW_ID --json
 | `--question` | `ask-role` (required) |
 | `--source PATH` | Files or `session:NAME` sources, hashed into the request |
 | `--role` | `ask-role`, `run-with-role` |
-| `--variant pair --plan-artifact FLOW:STEP:ATTEMPT` | `build-review` from an earlier validated plan |
+| `--variant pair --plan-artifact FLOW:STEP:ATTEMPT` | `build-review` from an earlier validated plan; `plan-feedback` takes it without `--variant` |
 | `--flow` | `run-flow` |
-| `--name`, `--bg`, `--isolation`, `--check` | Run-kind starters only |
+| `--name`, `--bg`, `--isolation`, `--check` | `run-with-role`; `ask-role` takes only `--name`, and `run-flow` only `--check` |
 
 The flow starters (`plan-change`, `plan-feedback`, `build-review`) take no
 execution options: `--check`, `--name`, `--bg` and `--isolation` refuse with
@@ -746,12 +750,15 @@ Repeated `--check` options join the effective checks.
 garuda web --read-only --allow-workspace .
 ```
 
-Choose **Starters**, fill the fields, then **Preview command** and **Copy
+Choose **Start**, then **Starters**, fill the fields, then **Preview command** and **Copy
 command**. On Linux, a write-mode dashboard
 (`garuda web --allow-workspace . --max-permission smart`) also shows **Start
 flow** when the flow is ready and fits the permission ceiling. The dashboard
-refuses flows it cannot own: a `worktree` isolation, parallel groups, delegate
-steps (`research`, `split-build-review`), and a `long_run` step on a native role. See
+refuses flows it cannot own: a `worktree` isolation, a sign-off or check step, and a
+`long_run` step on a native role. Parallel groups and `on_result` routes need
+`approvals.owned_shapes: true`, and delegate steps (`research`,
+`split-build-review`) need `approvals.owned_delegate: true`. See
+[When a flow is copy-only](../guides/web-dashboard.md#when-a-flow-is-copy-only) and
 [Web dashboard → Starters](../guides/web-dashboard.md#starters).
 
 ## With the native harness

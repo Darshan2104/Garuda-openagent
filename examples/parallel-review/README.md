@@ -10,9 +10,12 @@ build (coder) ──▶ audit: security ┐
 ```
 
 A parallel group in a `garuda.yaml` flow is always a group of **read-only
-reviewers** of one snapshot of the workspace. Garuda has no parallel editing
-fan-out inside a flow; to have several agents edit at once, run separate
-sessions in their own worktrees (`garuda run --bg --isolation worktree`, see
+reviewers** of one snapshot of the workspace. To have several agents edit at
+once inside a flow, use a delegate step with `mode: edit`
+([Parallel editing](../../docs/workflows/defining-flows.md#parallel-editing)) or an
+[orchestrate step](../../docs/workflows/orchestrate.md); both are off by default. Or
+run separate sessions in their own worktrees
+(`garuda run --bg --isolation worktree`, see
 [Worktree sessions](../../docs/harness/sessions.md#worktree-sessions)).
 
 ## Prerequisites
@@ -46,8 +49,10 @@ garuda flow show latest
 ```
 
 Run it without `--check` and without a `checks:` key in your `garuda.yaml`: a
-checked flow refuses parallel groups (`flow.parallel_verification_unavailable`).
-The dashboard cannot start it either; it offers the command to copy. Run your
+checked flow refuses parallel groups (`flow.parallel_verification_unavailable`),
+and the dashboard only offers the command to copy. On Linux,
+`approvals.owned_shapes: true` in your user `garuda.yaml` allows both
+([Parallel groups](../../docs/workflows/checked-flows.md#parallel-groups)). Run your
 tests yourself after the flow, or check the result with
 `garuda sessions merge` on a worktree flow.
 

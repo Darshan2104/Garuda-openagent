@@ -125,7 +125,7 @@ with the full path of the value before anything starts. A `version` other than
 | `check_limits` | Time limits for checks | [Checked flows](checked-flows.md#check-time-limits) | [check_limits](../reference/configuration.md#check_limits) |
 | `consults` | Limits on one role asking another | [Roles](roles.md#consults) | [consults](../reference/configuration.md#consults) |
 | `sessions` | Default isolation for `garuda run`, checkpoint retention | [Long-running steps](long-running-steps.md#worktree-isolation-and-checkpoints) | [sessions](../reference/configuration.md#sessions) |
-| `approvals` | How long a parked approval waits, and the opt-in switches `signoff_steps`, `parallel_edits`, `owned_delegate` and `confined_copies` ([How layers combine](#how-layers-combine)) | [Run, watch and resume](run-watch-resume.md#approvals) | [approvals](../reference/configuration.md#approvals) |
+| `approvals` | How long a parked approval waits, and the opt-in switches `signoff_steps`, `parallel_edits`, `owned_delegate`, `owned_shapes` and `confined_copies` ([How layers combine](#how-layers-combine)) | [Run, watch and resume](run-watch-resume.md#approvals) | [approvals](../reference/configuration.md#approvals) |
 
 ## Role keys
 
@@ -146,11 +146,12 @@ with the full path of the value before anything starts. A `version` other than
 |---|---|---|---|
 | `description` | flow | Shown in `garuda flow list` and the dashboard | [Defining a flow](defining-flows.md) |
 | `isolation` | flow | `shared` or `worktree` | [Isolation](defining-flows.md#isolation-shared-or-worktree) |
-| `infra_wait` | flow | `true` waits out network, provider and harness-crash failures (off by default) | [Infrastructure failures](recovery.md#infrastructure-failures-network-provider-harness-exit) |
+| `infra_wait` | flow | `true` waits out network, provider and harness-crash failures; default from `flows.protections`, else off | [Infrastructure failures](recovery.md#infrastructure-failures-network-provider-harness-exit) |
 | `steps` | flow | 1 to 32 steps | [Steps](defining-flows.md#steps) |
 | `id` | step | The step's name | [Steps](defining-flows.md#steps) |
 | `role` / `parallel` | step | One role, or a group of read-only reviewers | [Parallel groups](defining-flows.md#parallel-groups) |
 | `delegate` (`lead`, `worker`, `citer`, `mode`, `max_workers`, `max_rounds`) | step | A lead role hands tasks to parallel workers: web research, or editing with `mode: edit` (needs `approvals.parallel_edits`) | [Delegate steps](defining-flows.md#delegate-steps), [Parallel editing](defining-flows.md#parallel-editing) |
+| `orchestrate` (`lead`, `agents`, `max_rounds`, `max_parallel`) | step | A lead agent splits the task and hands the parts to the agents you list; needs `flows.orchestrate` in `settings.yaml` | [Dynamic workflows](orchestrate.md) |
 | `signoff` (`artifact`, `timeout_min`, `max_rounds`) | step | Wait for a person to approve an artifact; needs `approvals.signoff_steps` | [Sign-off steps](defining-flows.md#sign-off-steps) |
 | `check` (`run`, `cwd`, `env`, `timeout_min`) | step | Run a command with no agent and branch on pass or fail; needs `flows.branching` and `flows.check_steps` in `settings.yaml` | [Check steps](defining-flows.md#check-steps-run-a-command-and-branch-on-pass-or-fail) |
 | `requirements_gate` | step (a parallel group that reads a plan) | `true` stops the flow when a plan requirement is unmet in the group's combined requirements table (off by default) | [Combined requirements](defining-flows.md#combined-requirements) |

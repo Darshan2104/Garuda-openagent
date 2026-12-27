@@ -241,8 +241,8 @@ garuda flow export latest --out trace.jsonl
   `sessions show ID` prints a step's full record.
 - `flow export` writes the whole trajectory as JSON lines.
 
-`garuda web` shows the same flow on the dashboard's Flows and Sessions pages,
-with each step's live status; see [Web dashboard](../guides/web-dashboard.md).
+`garuda web` shows the same flow in the dashboard: open it from **Activity**. Its
+**Picture** tab shows each step's live status; see [Web dashboard](../guides/web-dashboard.md).
 
 ## When a flow stops
 

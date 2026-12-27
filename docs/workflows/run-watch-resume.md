@@ -413,14 +413,17 @@ the task, agent text, stop messages or file contents:
 garuda web --allow-workspace . --max-permission auto
 ```
 
-The dashboard's Flows page lists your flows, starts one (on Linux), follows
-each step live, shows approvals and resumes a stopped dashboard flow. A flow
+The dashboard's **Flows** page, under **Start**, lists your flows and starts one
+(on Linux). **Activity** lists every run; open a flow there to follow each step
+live, see its [picture](../guides/web-dashboard.md#the-flow-picture), answer its
+approvals and resume a stopped dashboard flow. A flow
 started from the dashboard is resumed only from the dashboard. Flows with
 `isolation: worktree` cannot start there. Flows with a delegate step need
-`approvals.owned_delegate`, and flows with a parallel group or checked flows
-with `retries` need `approvals.owned_shapes`
-([approvals settings](../reference/configuration.md#approvals)). Otherwise the
-page offers the `garuda flow run` command instead. A session page shows a delegate attempt's lead, worker and
+`approvals.owned_delegate`, and flows with a parallel group or `on_result`, or
+checked flows with `retries`, need `approvals.owned_shapes`
+([approvals settings](../reference/configuration.md#approvals)). A flow with a
+sign-off step or a check step cannot start there. In each of these cases the
+page offers the `garuda flow run` command instead. A flow's page shows a delegate attempt's lead, worker and
 citer roles, each round's workers with their status and reason, the lead's
 sessions and the citation pass. See
 [Web dashboard → Flows](../guides/web-dashboard.md#flows).
@@ -448,7 +451,7 @@ The command exits 130 after Ctrl-C and 143 after SIGTERM, and
   flow ([details](recovery.md#interruptions-and-quarantine)). An interruption
   between two steps leaves nothing quarantined.
 - A flow started from the dashboard stops when the dashboard stops; resume
-  it from its session page.
+  it from its page there.
 
 `garuda sessions cancel FLOW_ID` (or `garuda recovery cancel FLOW_ID`) revokes
 a pending quota-recovery continuation of a stopped flow.

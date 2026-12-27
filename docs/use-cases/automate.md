@@ -218,7 +218,7 @@ native harness.
         or unsafe to open. For a delivered inline result, `omitted_view_bytes`
         describes bytes left out of its retained message. Stored-artifact descriptors
         describe their stored representation, rather than every later preview.
-        The dashboard session page shows the same states. The 14-day buffer policy is best effort, not a retrieval deadline.
+        A run's page in the dashboard shows the same states. The 14-day buffer policy is best effort, not a retrieval deadline.
         Older `.txt` buffers have `unknown` completeness and producer provenance;
         their current size and digest are labelled `observed` rather than invented
         as historical facts. Older version-1 typed child references already contain

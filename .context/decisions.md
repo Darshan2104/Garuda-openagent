@@ -46,7 +46,7 @@ a session began in has no ledger file, its first figure left adds nothing and th
 sum is marked incomplete. This errs low on purpose: a session begun in a month
 without any usage record, and first used in the next, reads the same way.
 
-## 2026-12-26 — Dashboard redesign: the flow drawn as a wing (#1267, proposed)
+## 2026-12-26 — Dashboard redesign: the flow drawn as a wing (#1267)
 
 The redesign (epic #1266) uses one drawing, a line that fans out into agents and
 folds back, for the live picture, the Home strip, flow cards and empty pages.
@@ -55,8 +55,8 @@ already means a state; a solid colour block now only means "working". Models in
 charts have their own `--series-*` colours, separate from states. The shared
 rules and tokens are in `app.css`, the page blocks are divided by issue
 (`docs/development/dashboard-design.md`, "Who owns what"), and existing pages
-keep their components on the new tokens. The maintainer's approval of the mockup
-is still open.
+keep their components on the new tokens. Merged on
+2026-12-27 with the rest of the epic.
 
 ## 2026-12-26 — Home: actions in place, today in the reader's time zone, nothing moves under the hand (#1269)
 
