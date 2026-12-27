@@ -138,19 +138,18 @@ def _row(store, meta: dict, queue_index: dict, *, active: bool) -> dict[str, Any
     return row
 
 
-def _nest_steps(running: list[dict]) -> list[dict]:
+def _nest_steps(running: list[dict], inside: dict[str, str]) -> list[dict]:
     """A running flow's in-flight step session listed under its flow, not beside it.
 
-    Only recorded links: the step session's own ``flow_step.flow_session``, or the flow's
-    live view naming the step session (``in_flight.session_id``). A step session whose flow
+    Only recorded links: ``inside`` (session -> the flow it worked in, ``today.flow_of``), or
+    the flow's live view naming the step session (``in_flight.session_id``). A step session whose flow
     is not itself listed as running stays a row of its own."""
     flows = {row["session_id"]: row for row in running if row.get("kind") == "flow"}
     by_child = {row["in_flight"]["session_id"]: row for row in flows.values()
                 if isinstance(row.get("in_flight"), dict) and row["in_flight"].get("session_id")}
     top = []
     for row in running:
-        link = row.get("flow_step") or {}
-        parent = flows.get(link.get("flow_session")) or by_child.get(row["session_id"])
+        parent = flows.get(inside.get(row["session_id"])) or by_child.get(row["session_id"])
         if parent is not None and parent is not row:
             parent.setdefault("children", []).append(row)
         else:
@@ -161,6 +160,7 @@ def _nest_steps(running: list[dict]) -> list[dict]:
 def active_sessions(metas: list[dict]) -> int:
     """How many sessions are working or waiting now, counted like the Overview's running list:
     not the crashed ones, and a flow's step sessions as part of their flow."""
+    from garuda.interfaces.web.today import flow_of
     from garuda.runtime.session_state import ACTIVE_WORK, effective_state, is_crashed
 
     live = {}
@@ -168,9 +168,7 @@ def active_sessions(metas: list[dict]) -> int:
         state = effective_state(meta)
         if state.get("work") in ACTIVE_WORK and not is_crashed(state):
             live[meta.get("session_id")] = meta
-    steps = [meta.get("flow_step") for meta in live.values()]
-    return sum(1 for step in steps
-               if not (isinstance(step, dict) and step.get("flow_session") in live))
+    return sum(1 for meta in live.values() if flow_of(meta) not in live)
 
 
 def _listing(rows: list[dict]) -> dict[str, Any]:
@@ -179,7 +177,7 @@ def _listing(rows: list[dict]) -> dict[str, Any]:
 
 def overview(store, *, queue=None, now: float | None = None) -> dict[str, Any]:
     from garuda.core import read_model
-    from garuda.interfaces.web.today import part_of_other
+    from garuda.interfaces.web.today import flow_of, part_of_other
     from garuda.runtime.session_state import ACTIVE_WORK, effective_state, is_crashed
 
     now = time.time() if now is None else now
@@ -189,6 +187,7 @@ def overview(store, *, queue=None, now: float | None = None) -> dict[str, Any]:
     index = read_model._queue_index(queue)
     crashed: list[dict] = []
     running: list[dict] = []
+    inside: dict[str, str] = {}
     waiting: list[dict] = []
     paused: list[dict] = []
     recent: list[dict] = []
@@ -202,6 +201,8 @@ def overview(store, *, queue=None, now: float | None = None) -> dict[str, Any]:
                 crashed.append(row)
             else:
                 running.append(row)
+                if (parent := flow_of(meta)) is not None:
+                    inside[row["session_id"]] = parent
             if row["approvals_live"]:
                 approvals["sessions"] += 1
             # Counted like the inbox counts them; a crashed session is listed once, as crashed.
@@ -231,7 +232,7 @@ def overview(store, *, queue=None, now: float | None = None) -> dict[str, Any]:
         "approvals": approvals,
         "attention": {"crashed": _listing(crashed), "waiting": _listing(waiting),
                       "paused": _listing(paused)},
-        "running": _listing(_nest_steps(running)),
+        "running": _listing(_nest_steps(running, inside)),
         "recent": recent,
         "finished": finished,
     }

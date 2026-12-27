@@ -1359,6 +1359,7 @@ a.row-item:hover { background: var(--surface); color: var(--text); }
 .orch-block h3 { margin: 0 0 2px; }
 .orch-plan > summary .stat-sub { font-weight: 400; }
 .orch-text { margin-top: 6px; }
+.orch-block[data-key="summary"] .orch-text { max-height: none; }
 .orch-plan .orch-text { max-height: 240px; }
 .orch-table :is(th, td) { white-space: normal; overflow-wrap: anywhere; vertical-align: top; }
 .orch-table tbody th { background: none; color: var(--text); }
@@ -1845,9 +1846,15 @@ a.row-item:hover { background: var(--surface); color: var(--text); }
 .run-result { display: grid; gap: var(--s4); justify-items: start; min-width: 0; }
 .run-final { width: 100%; max-width: 74ch; min-width: 0; }
 .run-final[data-folded] { max-height: 176px; overflow: hidden; mask-image: linear-gradient(#000 70%, transparent); }
-.run-final pre { max-height: 420px; overflow: auto; }
+.run-final .final-text { max-height: 420px; overflow: auto; }
 .run-from { margin: 0 0 var(--s1); font-size: var(--fs-small); color: var(--muted); }
-.chat-md.run-said { padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none; font-size: 16px; }
+.agent-text { min-width: 0; }
+.agent-text > .chat-md { max-width: 80ch; padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none; }
+.agent-text > pre { max-height: none; margin: 0; padding: 0; border: 0; background: none; overflow: visible; }
+.agent-text:is(.orch-text, .boxed) { max-height: 420px; padding: var(--s3) var(--s4); overflow: auto; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-2); }
+.run-said > .chat-md { font-size: 16px; }
+.text-toggle { margin-top: var(--s2); }
+:root:not([data-text="original"]) .text-original, :root[data-text="original"] .text-formatted:not(:only-child) { display: none; }
 .run-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); }
 .run-actions > .btn { min-height: 44px; }
 .run-fix { width: 100%; max-width: 680px; padding: var(--s5) var(--s6); border-radius: var(--radius-xl); background: var(--st-fail-bg); overflow-wrap: anywhere; }

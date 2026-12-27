@@ -380,3 +380,30 @@ def test_the_drawing_is_the_same_for_the_same_flow_and_escapes_every_name(seeded
 
 def test_shared_roles_and_models_cross_as_little_as_they_can(seeded):
     assert _draw(_picture(seeded["manyroles"]))["crossings"] <= 2
+
+
+def test_a_cost_only_the_session_recorded_is_still_told():
+    from garuda.interfaces.web.flow_picture import _Usage
+
+    told = {"a": (0.5, True), "b": (0.25, False)}
+    usage = _Usage([], {"a", "b", "c"}, lambda _sid: "claude", lambda sid: told.get(sid, (None, True)))
+    assert usage.total({"a"})["reported_usd"] == 0.5 and usage.total({"a"})["cost_state"] == "known"
+    both = usage.total({"a", "b"})
+    assert both["reported_usd"] == 0.75 and both["reported_partial"] and both["cost_state"] == "partial"
+    assert usage.total({"c"})["cost_state"] == "unknown" and usage.total({"a"})["tokens"] is None
+
+
+def test_a_sessions_own_summary_is_its_reported_usage_when_the_ledger_has_none(tmp_path, monkeypatch):
+    from garuda.core import read_model
+    from garuda.core.sessions import SessionStore
+    from garuda.observability.usage import reported_usage_line
+
+    monkeypatch.setenv("GARUDA_GLOBAL_SETTINGS", str(tmp_path / "home" / "settings.yaml"))
+    store = SessionStore(tmp_path / "sessions")
+    store.begin("s", task="t", model="acp:claude/opus", agent="claude", workspace=str(tmp_path))
+    assert read_model.session(store, "s")["reported_usage"] is None
+    store.update_meta("s", {"usage_summary": {"version": 1, "segments": [
+        {"segment": "x", "reports": 2, "cost_usd": 0.61, "model": "claude-opus-5-6"}]}})
+    told = read_model.session(store, "s")["reported_usage"]
+    assert told["cost_usd"] == 0.61 and told["cost_complete"] is True
+    assert "USD 0.61" in reported_usage_line(told)

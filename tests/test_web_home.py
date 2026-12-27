@@ -306,3 +306,20 @@ health(false, "read-write"); out.mac = context.homeResume(row, yes);
     for case in ("no", "unknown", "readOnly", "mac"):
         assert "data-resume-flow" not in out[case]["action"], case
     assert out["no"]["why"] and "--read-only" in out["readOnly"]["why"] and "Linux" in out["mac"]["why"]
+
+
+def test_an_agent_working_in_a_flows_copy_belongs_to_that_flow():
+    from garuda.interfaces.web.overview import _nest_steps
+    from garuda.interfaces.web.today import flow_of, part_of_other
+
+    agent = {"session_id": "a", "workspace": "/h/.agent/sessions/f/flow/copies/0c1d/work"}
+    assert flow_of(agent) == "f" and part_of_other(agent)
+    assert flow_of({"session_id": "a", "flow_step": {"flow_session": "g", "step": "s"},
+                    "workspace": agent["workspace"]}) == "g"
+    for workspace in ("/h/project", "/h/flow/copies", "/h/x/flow/copies/", None, 3):
+        assert flow_of({"session_id": "a", "workspace": workspace}) is None
+    # A flow started inside a copy is not its own part.
+    assert flow_of({"session_id": "f", "workspace": agent["workspace"]}) is None
+    flow, own = {"session_id": "f", "kind": "flow"}, {"session_id": "z"}
+    top = _nest_steps([flow, {"session_id": "a"}, own], {"a": "f"})
+    assert top == [flow, own] and flow["children"] == [{"session_id": "a"}]

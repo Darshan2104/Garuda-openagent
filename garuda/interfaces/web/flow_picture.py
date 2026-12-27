@@ -109,6 +109,7 @@ class _Sessions:
 
     def _read(self, session_id: str) -> dict:
         from garuda.core.read_model import reported_model
+        from garuda.observability.usage import usage_summary
         from garuda.runtime.session_state import ACTIVE_WORK
 
         try:
@@ -122,7 +123,9 @@ class _Sessions:
             asked = meta.get("model")
             if not isinstance(asked, str) or asked.startswith("acp:"):
                 asked = None  # ``acp:<harness>`` names the harness, not a model
+            told = usage_summary(meta) or {}
             return {"role": role.get("name"),
+                    "reported": (told.get("cost_usd"), told.get("cost_complete") is True),
                     "runtime": role.get("runtime_id") or segment.get("runtime_id"),
                     "model": role.get("model_id") or reported_model(meta) or asked,
                     "started_at": _epoch(meta.get("created_at")),
@@ -499,9 +502,12 @@ def _untold(work: dict) -> int:
 
 class _Usage:
     """Tokens and cost by session, from the usage ledger. ``runtime`` names a session's
-    runtime: it tells which of the two costs a session without any is missing from."""
+    runtime: it tells which of the two costs a session without any is missing from.
+    ``told``: the cost in a session's own record and whether it is complete, for a session
+    the ledger has no reported cost of (its usage went to another ledger, or none)."""
 
-    def __init__(self, rows: list[dict] | None, wanted: set[str], runtime):
+    def __init__(self, rows: list[dict] | None, wanted: set[str], runtime,
+                 told=lambda sid: (None, True)):
         from garuda.observability.ledger import DELTA, NATIVE, SNAPSHOT
         from garuda.observability.reported_cost import readings
 
@@ -538,6 +544,12 @@ class _Usage:
         for sid, seen in units.items():
             if not all(seen.values()):
                 self.found[sid]["reported_exact"] = False
+        for sid in wanted:
+            if self.found.get(sid, {}).get("reported") is not None:
+                continue
+            cost, complete = told(sid)
+            if cost is not None:
+                self._of(sid).update(reported=cost, reported_exact=complete)
 
     def _of(self, sid: str) -> dict:
         return self.found.setdefault(sid, {"tokens": None, "tokens_exact": True, "metered": None,
@@ -635,7 +647,8 @@ def picture(store, session_id: str, *, asked: bool = False, now: float | None = 
     usage = _Usage(_ledger_rows(), {sid for nodes in groups for node in nodes
                                     for sid in node["sessions"]}
                    | {sid for ids in drawing.used.values() for sid in ids},
-                   lambda sid: drawing.sessions(sid).get("runtime"))
+                   lambda sid: drawing.sessions(sid).get("runtime"),
+                   lambda sid: drawing.sessions(sid).get("reported") or (None, True))
 
     def priced(work: dict) -> dict:
         return {**{k: v for k, v in work.items() if k != "sessions"},

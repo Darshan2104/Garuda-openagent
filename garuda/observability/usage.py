@@ -473,6 +473,20 @@ def reported_usage(session_id: str, *, ledger: Ledger | None = None,
     }
 
 
+def recorded_usage(meta: dict) -> dict | None:
+    """:func:`usage_summary` in the shape of :func:`reported_usage`, for a session whose
+    reports are not in this ledger; what the summary does not hold is ``None``."""
+    told = usage_summary(meta)
+    if told is None:
+        return None
+    return {"source": told["source"],
+            "note": "reported by the harness adapter; not metered or priced by Garuda",
+            "cost_usd": told["cost_usd"], "cost_complete": told["cost_complete"],
+            "models": told["models"], "harness": None, "adapter_version": None,
+            "context_used": told["last_context_used"], "context_size": told["context_size"],
+            "confined": None, "segments": told["segments"]}
+
+
 def reported_usage_line(reported: dict | None) -> str:
     """One human line for :func:`reported_usage`."""
     if not reported:

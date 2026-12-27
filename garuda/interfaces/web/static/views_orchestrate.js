@@ -3,7 +3,7 @@
  * Draws `row.flow.orchestrate` (garuda/interfaces/web/orchestrate.py) as it is: per attempt,
  * what runs now, the lead's plan and summary, and every task by round. The page has no other
  * source and works for a flow started in a terminal. Task texts, notes, plan, summary and file
- * names are written by agents: always escaped text, never markup or links. The page is patched
+ * names are written by agents: escaped, and formatted only by `agentTextHtml`, never as HTML or links. The page is patched
  * in place (`morphInto`), so an opened note, its scroll position, the focus and a selection
  * survive every live update. */
 
@@ -36,7 +36,7 @@ function orchTextHtml(text, label, key) {
   if (!text) return "";
   if (text.unavailable) return '<p class="stat-sub">' + esc(label) + ": the recorded text is missing or does not match its digest.</p>";
   if (text.omitted) return '<p class="stat-sub">' + esc(label) + ": not shown, this page already holds as much text as it may. It is stored in the flow's session.</p>";
-  return '<pre class="orch-text" data-key="' + esc(key) + '" tabindex="0" role="region" aria-label="' + esc(label) + '">' + esc(text.text) + "</pre>" +
+  return agentTextHtml(text.text, { cls: "orch-text", key: key, label: label, noLinks: true }) +
     (text.cut ? '<p class="stat-sub">Cut here: ' + esc(text.chars) + " characters in all.</p>" : "");
 }
 

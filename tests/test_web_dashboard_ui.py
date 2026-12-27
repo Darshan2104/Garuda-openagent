@@ -546,3 +546,37 @@ out.chat = context.approvalRowHtml(Object.assign({chat: {chat_id: "c1", permissi
     assert "abab" not in out["bare"] and "ceiling" not in out["bare"] and "first" in out["bare"]
     assert "permission smart" in out["chat"] and "message: now &lt;b&gt;" in out["chat"]
     assert 'data-open-chat="c1"' in out["chat"] and "first" not in out["chat"]
+
+
+def test_an_agents_text_is_formatted_with_the_original_beside_it():
+    out = run_node(r"""
+const text = '<garuda-artifact type="summary">\n**Next** `a.html` [x](https://e.test)\n</garuda-artifact>';
+out.linked = context.agentTextHtml(text);
+out.plain = context.agentTextHtml(text, {noLinks: true, key: "k", label: "L"});
+out.simple = context.agentTextHtml("just words\n\nand <b>more</b>");
+out.fenced = context.withoutArtifactMarks('```\n<garuda-artifact type="x">\n```\n</garuda-artifact>');
+""")
+    for html in (out["linked"], out["plain"]):
+        drawn, original = html.split('<pre class="text-original">')
+        assert "<strong>Next</strong>" in drawn and "<code>a.html</code>" in drawn
+        assert "garuda-artifact" not in drawn
+        assert original.startswith("&lt;garuda-artifact type=") and "**Next**" in original
+        assert "data-text-toggle" in original
+    assert '<a href="https://e.test"' in out["linked"] and "<a " not in out["plain"]
+    assert 'data-key="k"' in out["plain"] and 'role="region" aria-label="L"' in out["plain"]
+    # Nothing to switch between, so no button; and never the agent's own tags.
+    assert "data-text-toggle" not in out["simple"] and "<b>" not in out["simple"]
+    assert out["fenced"] == '```\n<garuda-artifact type="x">\n```'
+
+
+def test_files_an_orchestrate_step_applied_count_as_the_flows():
+    out = run_node(r"""
+const attempt = (status, paths) => ({applied: {status, paths}, rounds: [{tasks: [
+  {status: "done", changed: ["a.py", "b.py"]}, {status: "failed", changed: ["no.py"]}]}]});
+const of = (attempts) => context.runTaskFiles({flow: {orchestrate: [{step: "s", attempts}]}});
+out.applied = of([attempt("refused", 9), attempt("applied", 3)]);
+out.none = of([attempt("refused", 9)]);
+out.plain = context.runTaskFiles({});
+""")
+    assert out["applied"] == {"names": ["a.py", "b.py"], "total": 3}
+    assert out["none"] == out["plain"] == {"names": [], "total": 0}

@@ -271,7 +271,7 @@ def main() -> int:
             check("its tasks run", all(becomes(t, "running") for t in ("r1-writer", "r1-guide", "r1-survey")))
             check("who runs what is named", "codex/gpt-5.5-codex" in page.locator(
                 'tr.orch-task[data-task="r1-writer"]').inner_text())
-            check("the plan is shown, open", page.locator(".orch-plan[open] pre").inner_text().startswith("1. Add the CSV"))
+            check("the plan is shown, open", page.locator(".orch-plan[open] .chat-md").inner_text().startswith("Add the CSV"))
             let("r1-writer")
             check("a finished task shows its files", becomes("r1-writer", "done") and "and 1 more" in page.locator(
                 'tr.orch-task[data-task="r1-writer"]').inner_text())
@@ -284,14 +284,15 @@ def main() -> int:
             page.focus(notes + " > summary")
             page.keyboard.press("Enter")
             check("the keyboard opens the notes", settle(page, "s => document.querySelector(s).open", notes))
-            pre = notes + ' pre[data-key="notes-text"]'
+            pre = notes + ' [data-key="notes-text"]'
             page.keyboard.press("Tab")
             check("the keyboard reaches the notes' text", page.evaluate(
                 "s => document.activeElement === document.querySelector(s)", pre))
             page.click(".orch-plan > summary")  # the user closes the plan
             page.focus(pre)
             page.evaluate("""s => { const pre = document.querySelector(s); pre.scrollTop = 200; window.__pre = pre;
-              const range = document.createRange(); range.setStart(pre.firstChild, 20); range.setEnd(pre.firstChild, 60);
+              const words = document.createTreeWalker(pre, NodeFilter.SHOW_TEXT).nextNode();
+              const range = document.createRange(); range.setStart(words, 2); range.setEnd(words, 8);
               getSelection().removeAllRanges(); getSelection().addRange(range);
               window.__selected = String(getSelection()); }""", pre)
             shot("round-1")
@@ -306,7 +307,7 @@ def main() -> int:
             let("lead-2")
             check("the next round is added below", count_is(page, "tbody.orch-round", 2)
                   and page.locator("tbody.orch-round").last.get_attribute("data-round") == "2")
-            check("the latest plan replaced the first", settle(page, """() => document.querySelector('.orch-plan pre')
+            check("the latest plan replaced the first", settle(page, """() => document.querySelector('.orch-plan .chat-md')
               .textContent.startsWith('Round 1 left')"""))
             kept = page.evaluate("""s => { const pre = document.querySelector(s); return {
               same: pre === window.__pre, open: pre.closest('details').open, scroll: pre.scrollTop,
@@ -322,6 +323,17 @@ def main() -> int:
             check("the lead's summary is shown at the end", text_contains(
                 page, '[data-key="summary"][data-by="lead"]', "CSV export is in src/export/csv.py"))
             check("the flow's process ended well", process.wait(timeout=90) == 0)
+            toggle = page.locator('[data-key="plan"] [data-text-toggle]')
+            if toggle.count():
+                page.evaluate("document.querySelector('.orch-plan').open = true")
+                toggle.click()
+                shown = page.locator(".orch-plan pre.text-original")
+                check("the original text is one click away", shown.is_visible()
+                      and not page.locator(".orch-plan .chat-md").is_visible())
+                toggle.click()
+                check("and the formatted text comes back", not shown.is_visible())
+            else:
+                check("a formatted plan offers its original text", False)
             check("the Result card points to the lead's summary", text_contains(
                 page, "#session-final", "The final answer is the lead's summary below."))
             check("the attempt is done and its work applied", count_is(page, '.orch-attempt[data-state="done"]', 1)

@@ -1488,7 +1488,7 @@ async def run_acp_task(
         show(events)
         # The agent's own words, bounded: what a brief of this session reports
         # as its output (B.7). Never a transcript.
-        reply = _reply_of(events)
+        reply = _said(events)
         if reply:
             store.update_meta(session_id, {"final_message": reply[-2000:]})
         outcome = {
@@ -1636,6 +1636,22 @@ def _reply_of(events) -> str:
         str(e.payload.get("chunk") or "") for e in events
         if e.kind.value == "message" and "thought" not in e.payload
     )
+
+
+def _said(events) -> str:
+    """The reply for a person to read: what the agent said before and after a tool call are
+    two paragraphs. ``_reply_of`` keeps the exact text, which output blocks are read from."""
+    out, worked = "", False
+    for e in events:
+        if e.kind.value == "tool_call":
+            worked = True
+        chunk = _reply_of([e])
+        if not chunk:
+            continue
+        if worked and out and not out[-1].isspace() and not chunk[0].isspace():
+            out += "\n\n"
+        out, worked = out + chunk, False
+    return out
 
 
 def _turn_context(events) -> tuple[int | None, int | None]:

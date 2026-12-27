@@ -1359,8 +1359,12 @@ what you opened stay.
   gave no usable summary the card says **Garuda wrote this summary, not the lead**.
   Once the flow completes, the result points to that summary.
   Every attempt is listed, newest first; tasks a resume kept say **reused from
-  attempt 1**. What agents wrote is shown as plain text, never as markup or links,
-  and long texts are cut with their full length named.
+  attempt 1**. What agents wrote is formatted (headings, lists, bold, code), never as
+  HTML or links, and long texts are cut with their full length named. **Files** lists
+  what the agents changed.
+- **Show original text** under anything an agent wrote switches to the exact text it
+  recorded, and **Show formatted text** switches back. The choice applies to every such
+  text and your browser remembers it.
 - **Step in flight**, for a flow whose step is running now (the live view's
   `running`; an open attempt whose process is gone shows no card and no quiet
   line): the attempt, when it started and for how long, who runs it (role →
@@ -1882,7 +1886,8 @@ Goose, Pi and oh-my-pi. Open `#/connections`.
   [What the window does](#log-in-to-a-runtime).
 - **Check now** asks each tool again. Opening the page never does.
 - Tools that are missing are listed under **Not on this computer** with the vendor's install
-  command and a **Copy** button.
+  command and a **Copy** button. **Its connector for Garuda is not installed** means the tool
+  itself is there, and only the program Garuda starts it through is missing.
 - **API keys** says whether the key of each model you set up for Garuda's own agent is set, and
   the line that sets it. Keys are never typed into the page.
 - **Which model each role uses** lists your roles. Change them in `garuda.yaml`.

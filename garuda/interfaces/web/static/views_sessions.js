@@ -313,7 +313,7 @@ function attemptOutputsHtml(attempt, step, artifacts) {
   return '<div class="stat-sub attempt-outputs">out: ' + attempt.outputs.map(function (ref, i) {
     return known[i] === null ? "<span>" + esc(artifactText(ref)) + "</span>" :
       '<details class="artifact-text" data-key="' + esc("artifact:" + step + ":" + attempt.attempt + ":" + ref.type) + '"><summary>' + esc(artifactText(ref)) +
-      '</summary><pre tabindex="0">' + esc(known[i]) + "</pre></details>";
+      "</summary>" + agentTextHtml(known[i], { cls: "boxed", label: ref.type }) + "</details>";
   }).join(" ") + "</div>";
 }
 
@@ -326,7 +326,7 @@ function flowOutputHtml(row, artifacts) {
     var shown = attempt.outputs.map(function (ref) {
       var text = artifactContent(artifacts, steps[i].id, attempt.attempt, ref.type);
       return text === null ? "" : '<div class="session-final" data-artifact="' + esc(ref.type) + '"><div class="stat-label">' + esc(ref.type) +
-        ' <span class="stat-sub">written by step ' + esc(steps[i].id) + "</span></div>" + '<pre class="final-text" tabindex="0">' + esc(text) + "</pre></div>";
+        ' <span class="stat-sub">written by step ' + esc(steps[i].id) + "</span></div>" + agentTextHtml(text, { cls: "final-text", label: ref.type }) + "</div>";
     }).join("");
     return shown;
   }

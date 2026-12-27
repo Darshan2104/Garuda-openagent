@@ -481,7 +481,7 @@ function sessionResultHtml(row, artifacts, page) {
   if (row.output_withheld) note = "The output was withheld; it is not shown here.";
   else if (row.final_message && !(why && saysSame(runWhy(row, page && page.payload), row.final_message))) {
     said = '<p class="run-from">' + (status === "completed" ? "What the agent" + (row.kind === "flow" ? "s said they did" : " said it did") : "The agent's last message") + "</p>" +
-      '<div class="chat-md run-said">' + chatMarkdown(row.final_message) + "</div>";
+      agentTextHtml(row.final_message, { cls: "run-said" });
   } else if (isLive(row)) {
     note = status === "queued" ? "It has not started. The result appears here when it finishes." : "The result appears here when it finishes.";
   } else if (status === "completed") {
@@ -496,7 +496,8 @@ function sessionResultHtml(row, artifacts, page) {
     // A role run's parent stores no result of its own: this is its step session's.
     ? '<p class="meta" id="session-result-from">From its step session: <a href="#/sessions/' + encodeURIComponent(from.session_id) + '">step ' +
       esc(from.step || "unknown") + ", attempt " + esc(from.attempt) + "</a>.</p>" : "";
-  var long = said && (said.length > RUN_FOLD_CHARS || said.split("\n").length > 9);
+  var read = said.replace(/<pre class="text-original">[^<]*<\/pre>/g, "");  // hidden behind its button
+  var long = read && (read.length > RUN_FOLD_CHARS || read.split("\n").length > 9);
   var open = !long || (page && page.unfolded);
   return '<section class="run-result" id="session-result" data-outcome="' + esc(state.outcome || "none") + '">' + why +
     (said ? '<div id="session-final" class="run-final"' + (open ? "" : " data-folded") + ">" + said + "</div>" +
@@ -689,7 +690,7 @@ function runFactsHtml(row, payload) {
   if (review) html += runFact("review", "Review", null, reviewLabel(review), "advice from another agent, not verification");
   html += runFact("cost", "Cost", null, cost[0], cost[1]) +
     runFact("time", "Time", null, spent === null ? "unknown" : durationText(spent), row.ended_at ? "ended " + fmt.when(row.ended_at) : isLive(row) ? "so far" : "its end was not recorded");
-  return html + (flow ? "" : runFact("ran-on", "Ran on", null, harnessName(row.runtime || "native"), [row.model, row.role && row.role.name ? "role " + row.role.name : ""].filter(Boolean).join(", ")));
+  return html + (flow ? "" : runFact("ran-on", "Ran on", null, harnessName(row.runtime || "native"), [String(row.model || "").replace(/^acp:[^\/]*\/?/, ""), row.role && row.role.name ? "role " + row.role.name : ""].filter(Boolean).join(", ")));
 }
 
 /* [figure, whose figure it is]. Metered and harness-reported cost are never mixed; what nobody
@@ -950,7 +951,7 @@ function runAttemptHtml(page, step, a, newest, artifacts) {
   var texts = outputs.filter(function (o) { return o.text !== null; });
   return runEventHtml({ key: key, at: esc(runClock(a.started_at, row.created_at)), state: ok ? "" : paused ? "paused" : "failed", what: what, note: note,
     end: typeof a.duration_ms === "number" ? esc(durationText(a.duration_ms)) : "", foldName: "Show what it wrote",
-    fold: texts.length ? (page.open[key] ? texts.map(function (o) { return '<p class="run-from">' + esc(o.ref.type) + ', the agent\'s own text</p><pre tabindex="0">' + esc(o.text) + "</pre>"; }).join("") : true) : "" });
+    fold: texts.length ? (page.open[key] ? texts.map(function (o) { return '<p class="run-from">' + esc(o.ref.type) + ', the agent\'s own text</p>' + agentTextHtml(o.text, { cls: "boxed", label: o.ref.type }); }).join("") : true) : "" });
 }
 
 /* --- files -------------------------------------------------------------------------------------- */
@@ -970,6 +971,21 @@ function runEdits(payload) {
 }
 
 /* Every file known to have changed: the log's edits, the working state's list, the workspace. */
+/* What an orchestrate step's agents changed and Garuda applied to the workspace: the flow's own
+ * record lists no files for it. */
+function runTaskFiles(row) {
+  var out = { names: [], total: 0 };
+  orchList(row.flow && row.flow.orchestrate).forEach(function (entry) {
+    var done = orchList(entry.attempts).filter(function (a) { return a.applied && a.applied.status === "applied"; })[0];
+    if (!done) return;
+    out.total += typeof done.applied.paths === "number" ? done.applied.paths : 0;
+    orchList(done.rounds).forEach(function (round) { orchList(round.tasks).forEach(function (task) {
+      if (task.status === "done") out.names = out.names.concat(orchList(task.changed));
+    }); });
+  });
+  return out;
+}
+
 function runChanged(page) {
   var files = Object.assign({}, runEdits(page.payload));
   function add(path, kind) {
@@ -977,12 +993,15 @@ function runChanged(page) {
     files[key] = Object.assign({ path: path, steps: [] }, files[key], kind ? { kind: kind } : {});
   }
   ((page.row.files_changed || {}).files || []).forEach(function (path) { add(path); });
+  runTaskFiles(page.row).names.forEach(function (path) { add(path); });
   ((page.diff || {}).files || []).forEach(function (f) { if (!f.preexisting) add(f.path, f.kind); });
   return Object.keys(files).sort().map(function (key) { return files[key]; });
 }
 
 function runFileCount(page) {
-  return Math.max(runChanged(page).length, (page.row.files_changed || {}).total || 0);
+  // What was applied in the end: a file one task wrote and a later one removed is only listed.
+  var told = runTaskFiles(page.row).total, own = (page.row.files_changed || {}).total || 0;
+  return told ? Math.max(told, own) : Math.max(runChanged(page).length, own);
 }
 
 /* The workspace's own difference from where the run began; read once, when Files is opened. */
@@ -1001,7 +1020,7 @@ function readRunDiff(page) {
 }
 
 function runFilesHtml(page) {
-  var files = runChanged(page), row = page.row, diff = page.diff, total = (row.files_changed || {}).total || 0;
+  var files = runChanged(page), row = page.row, diff = page.diff, told = runTaskFiles(row), total = Math.max((row.files_changed || {}).total || 0, told.total);
   var list = files.map(function (f) {
     var sum = f.steps.reduce(function (n, i) { var e = runEdited(i.step) || { plus: 0, minus: 0 }; return { plus: n.plus + e.plus, minus: n.minus + e.minus }; }, { plus: 0, minus: 0 });
     var name = "<code>" + esc(f.path) + "</code>" + (f.kind ? ' <span class="meta">' + esc(f.kind) + "</span>" : "") + '<span class="run-end">' + esc(editedText(sum)) + "</span>";
@@ -1012,6 +1031,8 @@ function runFilesHtml(page) {
   var notes = [];
   if (total > files.length) notes.push("The run recorded " + total + " files; " + files.length + " are listed.");
   if (files.some(function (f) { return f.steps.length; })) notes.push("The changes shown are the edits the agent asked for, as its log holds them. A command it ran may have changed more.");
+  if (told.names.length) notes.push("These are the files the flow's agents changed, as their tasks recorded them." +
+    (told.total && files.length > told.total ? " " + told.total + " of them differ in the end; a later task removed or restored the rest." : ""));
   if (diff && diff.error) notes.push("The workspace could not be compared: " + apiErrorText(diff.error));
   else if (diff && !diff.baseline_recorded) notes.push("The workspace was not recorded when this run began, so it cannot be compared with now.");
   else if (diff && (diff.files || []).some(function (f) { return f.kind && !f.preexisting; })) notes.push("Files marked with a kind differ in the workspace now from when the run began; something else may have changed them since.");

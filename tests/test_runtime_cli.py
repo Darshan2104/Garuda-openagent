@@ -1467,3 +1467,19 @@ def test_inspect_of_an_unknown_runtime_is_one_clean_error_line(tmp_path, monkeyp
         assert stop.value.code == 2
         assert captured.out == ""
         assert captured.err == "Error: unknown runtime 'nope'; `garuda runtime list` shows the runtimes\n"
+
+
+def test_what_an_agent_said_around_a_tool_call_is_two_paragraphs():
+    from types import SimpleNamespace as Event
+
+    from garuda.interfaces.runtime_cli import _reply_of, _said
+
+    def event(kind, **payload):
+        return Event(kind=Event(value=kind), payload=payload)
+
+    events = [event("message", chunk="All pass"), event("message", chunk="."),
+              event("message", thought="hm"), event("tool_call", title="run"), event("tool_result"),
+              event("message", chunk="Phone looks clean."), event("tool_call"),
+              event("message", chunk="\nDone.")]
+    assert _said(events) == "All pass.\n\nPhone looks clean.\nDone."
+    assert _reply_of(events) == "All pass.Phone looks clean.\nDone."  # what blocks are read from
