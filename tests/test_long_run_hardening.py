@@ -200,11 +200,20 @@ class _HeartbeatClock:
 
 async def test_a_transient_heartbeat_failure_recovers_and_the_step_finishes(tmp_path, monkeypatch):
     guard = _guard(tmp_path)
-    calls = _failing_writes(guard, monkeypatch, failures=2)
+    clock = _HeartbeatClock(monkeypatch)
+    calls = _failing_writes(guard, monkeypatch, failures=2, clock=clock)
+    started = clock()
+
+    async def step():
+        while len(calls) < 4:  # the next beat only comes after a successful renewal
+            await asyncio.sleep(0)
+        return "done"
+
     guard.start_heartbeat()
     try:
-        assert await guard.race(asyncio.sleep(1.2, result="done")) == "done"
-        assert len(calls) >= 3  # two failed writes, then a renewal
+        assert await asyncio.wait_for(guard.race(step()), 30) == "done"
+        # Two failed writes, a retry that renews, then the next ordinary beat.
+        assert [round(at - started, 3) for at in calls[:4]] == [0.2, 0.25, 0.3, 0.5]
     finally:
         await guard.release()
 
