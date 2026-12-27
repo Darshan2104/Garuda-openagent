@@ -167,6 +167,14 @@ async def test_serving_reports_the_bound_port_not_the_requested_one(tmp_path, mo
     from garuda.interfaces import web as web_module
 
     monkeypatch.delenv(TOKEN_ENV_VAR, raising=False)
+    bound = []
+
+    def recorded(ctx, port):
+        server, got = bind(ctx, port)
+        bound.append(server.server_address[1])
+        return server, got
+
+    monkeypatch.setattr(http, "bind", recorded)
     first = _free_port()
     captured = io.StringIO()
     with socket.socket() as occupied:
@@ -187,4 +195,7 @@ async def test_serving_reports_the_bound_port_not_the_requested_one(tmp_path, mo
         with contextlib.redirect_stdout(captured):
             await run_briefly()
 
-    assert f":{first + 1}/" in captured.getvalue(), captured.getvalue()
+    # The next port up may belong to another test's server, so compare with the port bound.
+    (port,) = bound
+    assert port != first
+    assert f":{port}/" in captured.getvalue(), captured.getvalue()
