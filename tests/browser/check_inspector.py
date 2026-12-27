@@ -283,6 +283,8 @@ with sync_playwright() as p:
     page.set_viewport_size({"width": 1440, "height": 900})
     page.goto(f"{BASE}#/runs/g7-truncated", wait_until="networkidle")
     page.wait_for_selector("#session-cause")
+    # The turns are named once the trace has been read, after the cause itself is drawn.
+    text_contains(page, "#session-cause", "turn 1 (response cut off)")
     cause = page.inner_text("#session-cause")
     print(f"\nfailed run: {' '.join(cause.split())}")
     for said in ("It used every turn it was allowed", "Continue it with more turns", "max_turns", "turn 1 (response cut off)"):
