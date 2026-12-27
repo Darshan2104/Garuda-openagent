@@ -154,7 +154,7 @@ garuda --version
     | `pip install -e ".[docs]"` | PDF and spreadsheet readers |
     | `pip install -e ".[tui]"` | Rich terminal output |
     | `pip install -e ".[eval]"` | Harbor benchmark integration |
-    | `pip install -e ".[observability]"` | OpenTelemetry export |
+    | `pip install -e ".[observability]"` | OpenTelemetry export, for Python programs that turn it on |
     | `pip install -e ".[site]"` | MkDocs, to build these docs |
     | `pip install -e ".[dev]"` | pytest, for contributors |
 

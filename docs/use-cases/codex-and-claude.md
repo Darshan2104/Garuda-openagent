@@ -37,7 +37,7 @@ plans, builds and reviews.
 | [3. The packaged workflows](#3-the-packaged-workflows) | Ask a role, plan a change, build and review it | Yes |
 | [4. Custom flows](#4-custom-flows-codex-and-claude-working-together) | One vendor builds, the other reviews and can send it back | Yes |
 | [5. Switch harness modes](#5-switch-harness-modes) | See what each harness mode allows | Yes |
-| [6. Watch it in the dashboard](#6-watch-it-in-the-dashboard) | Open sessions, flows and usage in a browser | No |
+| [6. Watch it in the dashboard](#6-watch-it-in-the-dashboard) | Open runs, flows and usage in a browser | No |
 | [7. Inspect and recover](#7-inspect-and-recover) | Resume a stopped flow, undo a step's edits | Optional |
 
 !!! note "Tested with"
@@ -492,21 +492,22 @@ garuda web --read-only --allow-workspace ~/garuda-reconnect
 
 Open the printed token URL.
 
-- **Sessions** lists every step session, with its runtime, role and model,
+- **Activity** lists every run, with its runtime, role and model,
   such as `codex · role coder · acp:codex/gpt-5.6-sol`. A flow's page shows
   each step and attempt, the artifacts passed between them, whether each
   attempt changed the workspace, every recorded identity, and the review
-  outcome, such as **approved after 2 rounds**.
-- **Runs**, for a Codex or Claude session, shows an **External harness** card:
+  outcome, such as **approved after 2 rounds**. Its **Picture** tab draws the
+  whole flow.
+- **A Codex or Claude run's page** shows **What Garuda recorded** in its timeline:
   harness and adapter version, role, model, effort, the harness mode that
   ran, the write policy, per-turn counts of message events, tool calls, tool
   results, approval requests and errors, and each approval with its outcome.
-  **Models used** shows the context snapshot each turn reported. For Claude,
+  **Models used**, under **Details**, shows the context snapshot each turn reported. For Claude,
   that includes the model that actually ran (`claude-sonnet-5-5`) and its
   estimated cost. These snapshots were recorded on the older adapter pair
   (see the "Tested with" note at the top); whether 0.110.1 and 2.9.0 report them
   is not yet confirmed.
-- **Setup** shows each role's permissions and write policy, harness mode and
+- **Setup**, under **Connections**, shows each role's permissions and write policy, harness mode and
   agent.
 - **Usage** counts these snapshots as left out, because they report
   occupancy, not billable usage.

@@ -13,7 +13,7 @@ thousand sessions, so without a search they are left out *and counted* in ``fold
 
 * ``stopped``: sessions that ended without recording an outcome more than a day ago. They
   are listed when the status filter asks for them, or with ``fold=0``;
-* ``steps``: a flow step's own session, whose flow is in the store. The flow's page has them.
+* ``steps``: a session inside a flow (a step's own, or an agent's it gave work), whose flow is in the store. The flow's page has them.
   ``steps=1`` lists them.
 
 A search looks through everything. Work that is going on now comes first, then newest first.
@@ -72,6 +72,7 @@ def _facts(meta: dict[str, Any]) -> dict[str, Any] | None:
     ``status`` is ``None`` when it depends on more than the record: the work is recorded as
     going on. A pure function of the record, as ``CachedSessionStore.summaries`` needs."""
     from garuda.core.read_model import flow_pause
+    from garuda.interfaces.web.today import flow_of
     from garuda.runtime.session_state import ACTIVE_WORK, effective_state
 
     try:
@@ -84,7 +85,6 @@ def _facts(meta: dict[str, Any]) -> dict[str, Any] | None:
             status = state.get("outcome")
             status = status if status in STATUSES else "no_outcome"
         flow = meta.get("flow")
-        parent = meta.get("flow_step")
         return {
             "status": status,
             "outcome": state.get("outcome"),
@@ -92,7 +92,7 @@ def _facts(meta: dict[str, Any]) -> dict[str, Any] | None:
             "flow": _name(flow.get("name")) if isinstance(flow, dict) else None,
             "model": model_name(meta),
             "agent": _name(meta.get("agent")),
-            "parent": _name(parent.get("flow_session")) if isinstance(parent, dict) else None,
+            "parent": _name(flow_of(meta)),
             "updated": meta.get("updated_at") or "",
             # A flow a dashboard started may be resumable after a crash: never folded away.
             "owned": isinstance(meta.get("flow_operation"), dict),

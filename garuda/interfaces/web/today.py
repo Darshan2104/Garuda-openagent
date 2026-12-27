@@ -19,6 +19,7 @@ A pure read over the session list and the usage ledger.
 from __future__ import annotations
 
 import math
+import re
 from datetime import datetime
 from typing import Any
 
@@ -39,11 +40,27 @@ def valid_since(text: str | None, now: float) -> float | None:
     return since if math.isfinite(since) and now - MAX_AGE <= since <= now + MAX_AHEAD else None
 
 
-def part_of_other(meta: dict) -> bool:
-    """A flow step's or a consult's own session: work inside another run, not a run of its own."""
+#: Where a flow keeps the copies its delegates and an orchestrate step's agents work in.
+_FLOW_COPY = re.compile(r"/([^/]+)/flow/copies/[^/]")
+
+
+def flow_of(meta: dict) -> str | None:
+    """The flow a session worked inside, or ``None``.
+
+    Its own ``flow_step`` names it. The lead and agents of an orchestrate step and a
+    delegate's workers have no such record: their workspace is a copy the flow keeps in its
+    own session directory, so its path names the flow."""
     step = meta.get("flow_step")
-    return (isinstance(step, dict) and isinstance(step.get("flow_session"), str)) \
-        or meta.get("origin") == "consult"
+    if isinstance(step, dict) and isinstance(step.get("flow_session"), str):
+        return step["flow_session"]
+    workspace = meta.get("workspace")
+    found = _FLOW_COPY.search(workspace) if isinstance(workspace, str) else None
+    return found.group(1) if found and found.group(1) != meta.get("session_id") else None
+
+
+def part_of_other(meta: dict) -> bool:
+    """A session inside a flow, or a consult's: work of another run, not a run of its own."""
+    return flow_of(meta) is not None or meta.get("origin") == "consult"
 
 
 def _epoch(stamp) -> float | None:

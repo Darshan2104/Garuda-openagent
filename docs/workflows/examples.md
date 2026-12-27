@@ -666,7 +666,8 @@ garuda flow run research -t "How do the EU AI Act's obligations for general-purp
 lead hands tasks to the workers, they search the web at the same time, and a
 citation pass adds sources to the summary. It does not use the practice
 repository: run it in any small directory (a Git repository is not needed),
-from a terminal and without `--check`.
+from a terminal and without `--check` (a checked run or a dashboard start needs
+`approvals.owned_delegate: true`).
 
 !!! warning "Cost"
     A research run starts many sessions and costs many times a single run; see
@@ -901,7 +902,7 @@ merges both sets of findings. External parallel members must be
 `permissions: readonly`, so it needs Docker and an image with
 `claude-agent-acp` installed and logged in, named in
 `harnesses.claude.confinement.image`. Run it without `--check`: a checked flow
-refuses parallel groups.
+refuses parallel groups unless `approvals.owned_shapes: true` is set.
 
 ```bash
 garuda flow run fan-out-review -t "Add observable disconnected/reconnecting/connected status to RetryClient, with tests"
@@ -958,8 +959,9 @@ only, and do not use it for the `long_run` step. See
   suite; the outputs in the READMEs come from those runs or from real runs
   where stated. Model names depend on your plan.
 - A configured `checks:` key in your `garuda.yaml` makes every flow checked,
-  which breaks `fix-until-green`, `find-and-fix-team`, `parallel-review` and
-  `research-flow`.
+  which breaks `fix-until-green` and `find-and-fix-team`. It also breaks
+  `parallel-review` unless `approvals.owned_shapes` is on, and `research-flow`
+  unless `approvals.owned_delegate` is on.
 - One user file holds all your roles. Two examples that define a `coder`
   differently cannot both be pasted whole: keep one `coder`, or rename one.
 

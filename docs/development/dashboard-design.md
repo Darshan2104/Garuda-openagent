@@ -13,13 +13,13 @@ rules, which the design must make visible rather than smooth over.
 
 ## The direction: the wing
 
-The dashboard is being rebuilt page by page (epic #1266) towards one idea. **A flow is drawn
+The redesign (epic #1266, merged on 2026-12-27) follows one idea. **A flow is drawn
 as a wing**: one line that fans out into the agents working on it and folds back into one
 result. The same drawing is the live picture, the strip on Home, the shape on a flow's card
 in Start, the empty page and the logo mark.
 
-Status: proposed. The maintainer has not approved the mockup yet; if the direction changes,
-this section and the tokens change with it.
+Home, Start, Activity, Usage, Connections, the run page and the flow picture are built this
+way. If the direction changes, this section and the tokens change with it.
 
 Five rules carry the look. When a choice is open, pick the one that keeps them true.
 
@@ -35,14 +35,15 @@ Five rules carry the look. When a choice is open, pick the one that keeps them t
 5. **Few words.** Plain sentences, sentence case, no uppercase labels. Say it once; put the
    explanation under Details.
 
-Pages not rebuilt yet keep their old components (`.card`, `.tile`, `.pill`, `.chip`), which
+Pages not rebuilt yet (Flows, Starters, Chat, Numbers, Approvals, Setup, Providers and
+Runtimes) keep their old components (`.card`, `.tile`, `.pill`, `.chip`), which
 read the same tokens. A rebuilt page uses the new parts for what is on the surface and may
 keep old components under Details.
 
 ## Principles
 
 - **State is drawn one way everywhere.** A marker with its own colour *and* shape, and the
-  word. Pills, state chips, pipeline markers, row stripes and the Overview's attention rows
+  word. Pills, state chips, pipeline markers, row stripes and Home's attention rows
   all read the same variables, so "waiting" looks the same on every page.
 - **Unknown is visibly unknown.** A hollow grey ring and the word "unknown" or "not
   recorded"; never green, never zero, never blank.
@@ -192,7 +193,7 @@ tinted one. After an answer, replace the content of the same `<li>` and keep foc
   <li class="need" data-kind="approval"><p class="need-title">Allow this command?</p>
     <p class="need-from">Refresh the docs, step Check links, asked 2 minutes ago</p>
     <pre>npm run linkcheck</pre>
-    <div class="need-actions"><button class="btn btn-allow">Approve</button>
+    <div class="need-actions"><button class="btn btn-allow">Allow</button>
       <button class="btn btn-danger">Deny</button></div></li>
   <li class="need" data-size="row"><div><p class="need-title">OpenCode is logged out</p>
     <p class="need-from">The researcher role uses it.</p></div><a class="btn">Log in</a></li>
@@ -372,7 +373,7 @@ Page width up to 1440 with a 32 gutter. Below 900 px every layout is one column.
 | Run that failed | "It did not finish." and why, then a tinted "What to do" with the fix first | Same order |
 | Activity | Filters, then rows | Same order |
 | Start | Task field first, then flow cards drawn with their shape; what is ready, Start and the command in a panel (340) | The panel comes last |
-| Connections | Lead ("3 of 4 are ready."), what needs a login first; two columns; model per role below | One column |
+| Connections | Lead ("3 of 4 are logged in."), what needs a login first; two columns; model per role below | One column |
 
 ### The run page
 
@@ -393,22 +394,22 @@ flight and the evidence blocks, `views_flow.js` the picture.
 
 ### Who owns what
 
-Four pages can be built at the same time if each stays in its own files and in its own block of
-`app.css` (between the `begin` and `end` lines, media queries included).
+The pages were built at the same time, each in its own files and in its own block of
+`app.css` (between the `begin` and `end` lines, media queries included). Keep a change to a
+page inside its block and files.
 
 | Issue | Block in `app.css` | Files |
 |---|---|---|
 | #1268 | `#1268` | `index.html`, `router.js`, `core.js`, `quick_search.js`, `approvals_sheet.js` |
 | #1269 | `#1269` | `views_home.js` |
-| #1270 | `#1270` | `flow_picture.js`, `views_flow.js` (new), `views_orchestrate.js` |
+| #1270 | `#1270` | `flow_picture.js`, `views_flow.js`, `views_orchestrate.js` |
 | #1272 | `#1272` | `views_usage.js` |
-| #1273 | `#1273` | `views_activity.js`, `views_run.js` (new), `views_runs.js`, `views_sessions.js`, `views_trajectory.js` |
-| #1274 | `#1274` | `views_start.js`, `views_connections.js` (new), `views_flows.js`, `views_scenarios.js`, `views_runtimes.js` |
+| #1273 | `#1273` | `views_activity.js`, `views_run.js`, `views_runs.js`, `views_sessions.js`, `views_trajectory.js` |
+| #1274 | `#1274` | `views_start.js`, `views_connections.js`, `login_dialog.js`, `views_flows.js`, `views_scenarios.js`, `views_runtimes.js` |
 
-- A new file needs one `<script>` line in `index.html`, in its own issue's change; keep it next
-  to the file it replaces so that merges stay simple.
-- A route is added by the issue that owns the page; #1268 owns the names of the places, the old
-  links and the shortcuts.
+- A new file needs one `<script>` line in `index.html`, in the same change.
+- The names of the places, the old links and the shortcuts belong to the #1268 files; a page's
+  own route belongs to the page.
 - Tokens and shared parts change in their own small commit, with this page and
   `tests/test_web_contrast.py`, and every open branch merges it.
 - Prefix page classes with the page (`home-`, `usage-`, `run-`, …). `.mark`, `.bar`, `.ev` and

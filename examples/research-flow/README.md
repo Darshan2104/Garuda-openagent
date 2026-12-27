@@ -38,7 +38,8 @@ garuda flow show latest
 ```
 
 Run it from a terminal and without `--check`: a checked or dashboard-started
-flow refuses a delegate step (`flow.delegate_verification_unavailable`).
+flow refuses a delegate step (`flow.delegate_verification_unavailable`) unless
+`approvals.owned_delegate: true` is set in your user `garuda.yaml`.
 
 ## What each role may do
 

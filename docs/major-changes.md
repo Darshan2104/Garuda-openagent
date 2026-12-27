@@ -5,7 +5,9 @@ search:
 
 # Garuda — Major Changes
 
-What was broken, what we did, what it bought us. 2026-06-30 → 2026-08-01.
+What was broken, what we did, what it bought us. 2026-06-30 → 2026-08-01, then
+[the changes of December 2026](#december-2026) that a user sees. The months between
+are not covered here; the git history has them.
 
 This is a retrospective change ledger, not the repository's decision authority.
 Current durable architecture and security decisions live in
@@ -67,6 +69,8 @@ direction, not a result — this task suite is noisy and nothing has been run tw
 
 ## Where this leaves us
 
+The state on 2026-08-01:
+
 Tests 49 → 1,049. `loop.py` 780 → 354 lines. Docs 4,794 → 305 lines. Context budget
 error −24.6% → +4.7%. Contract calls on a 4-task sample 79 → 6, cost $0.348 → $0.145.
 
@@ -76,3 +80,21 @@ hasn't converted to reward anywhere, because the gate can force a check that *ca
 fail but not the check the grader makes; the final turn can nudge but cannot force a
 commit; and **nothing has been run twice** — which is the most valuable next
 experiment.
+
+## December 2026
+
+What changed for a person who uses Garuda. Nothing here was measured as a number.
+
+| What was wrong before | How we fixed it | Impact |
+|---|---|---|
+| The dashboard had eleven tabs, and one run was split over a Runs page and a Sessions page. | Five places: Home, Start, Activity, Usage and Connections. `Cmd+K` or `Ctrl+K` searches pages, flows and runs, and approvals open from every page. One page for each run, with the result first and then Timeline, Picture, Files and Details. Old links still open. `32e121d3`, `56d7a909`, `c257f82f`, `137f28c7` (#1266, #1288 to #1295) | You see what works now and what needs you on one screen, and a run has one address. See the [web dashboard](guides/web-dashboard.md). |
+| A running flow was a list of steps. You could not see at a glance which agent worked on what. | A live picture from the flow to its steps, tasks, roles, harnesses and models. What nobody recorded says "unknown". `7ed3232e` (#1270) | You can follow a flow while it runs, by mouse or keyboard. |
+| Logging in to a coding tool, or changing its account, meant a terminal. | Connections shows every tool with **Log in**, **Log out** and **Switch account**. They run the vendor's own command. A logout asks first when unfinished work needs the tool. `92967688` (#1274) | You can manage your subscriptions from the browser. Garuda still never reads a credential. |
+| Work done by Claude Code showed no tokens per turn, and the cost it reported was not on the Usage page. | Turns of the proved Claude Code adapter version record their tokens. The cost a harness reports has its own figure, counted once per session and never added to the metered cost. `e44645bb`, `e17888da` (#1271, #1272) | Usage covers subscription work too, and says what it does not know. See [Usage, cost and limits](features/usage-and-limits.md). |
+| What an agent wrote was shown as raw text, with its Markdown marks. | It is formatted. **Show original text** switches to the exact recorded text. `071c59d3` | Results and plans are easier to read, and the record is still one click away. |
+| The Chat page could only talk to Garuda's own agent, through a model key. | The model picker also lists the harnesses you are logged in to. `af2310ba` (#1200) | You can chat on a Claude Code or Codex subscription. |
+| A flow started only when a person or their own cron line started it. | [Triggers](features/triggers.md) start a flow on a schedule, from a GitHub pull request or issue, or from a webhook. They have a daily limit and a history, and pause after three failures in a row. `5c3975d1`, `23c6057b`, `75aeed12` (#1279, #1280, #1281) | Flows can run with nobody watching. Triggers are off until you turn them on. |
+| Using Garuda in GitHub Actions meant writing the whole job yourself. | A [GitHub Action](features/github-action.md): label an issue, get a reviewed pull request. `9cbad1c9` (#1229) | One workflow file is enough. Garuda never merges the pull request. |
+| Every flow had fixed steps, decided before the work was understood. | [Dynamic workflows](workflows/orchestrate.md): in an `orchestrate` step a lead agent splits the work into tasks, gives them to other agents and decides the next round. `2b883c69`, `c0c200cc` (#1234) | The plan can change while the work runs, and a stopped step resumes without repeating finished tasks. Off until you set `flows.orchestrate: true`. |
+| Writing a flow meant knowing the `garuda.yaml` keys first. | `garuda flow new` drafts a flow from a plain description. `garuda config check` gives advice on weak flow designs. `01566af7`, `bb1b2b74` (#1278, #1208) | You start from a draft you can read and correct. |
+| The first run needed a clone, a virtual environment and a copied example file. | Install with one `uv tool install` or `pipx install` line, and `garuda init` writes the roles and flows. `33810fd8` (#1225) | No checkout is needed to use Garuda. |

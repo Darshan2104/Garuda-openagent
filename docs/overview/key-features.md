@@ -222,7 +222,8 @@ Several agents on one task. Section: [Workflows](../workflows/index.md).
     ---
 
     A flow is a list of steps. A step is a role, a parallel group, a delegate
-    step (research or edit mode), a sign-off by you, or a check command.
+    step (research or edit mode), an orchestrate step, a sign-off by you, or a
+    check command.
 
     [:octicons-arrow-right-24: Defining a flow](../workflows/defining-flows.md#steps)
 
@@ -234,6 +235,15 @@ Several agents on one task. Section: [Workflows](../workflows/index.md).
     `findings`, `notes` and `summary`. Garuda stores and checks each one.
 
     [:octicons-arrow-right-24: Artifacts](../workflows/defining-flows.md#artifacts-inputs-and-outputs)
+
+-   :material-text-box-plus-outline: **Flows from a description**
+
+    ---
+
+    Say in plain words what you want. `garuda flow new` drafts the flow with
+    one of your roles, checks it, shows it, and adds it after your yes.
+
+    [:octicons-arrow-right-24: Describe a flow](../workflows/describe-a-flow.md)
 
 -   :material-repeat: **Review loops**
 
@@ -431,9 +441,9 @@ Watch, script, diagnose and measure. Section: [Features](../features/index.md).
 
     ---
 
-    A local browser view of sessions, flows, approvals, usage and setup.
-    Preview starters, start or resume flows, log in to a harness, and chat
-    with a native model or a logged-in harness.
+    A local browser view of what needs you, every run and its result, usage
+    and logins. Start or resume flows, answer approvals, log in to a harness,
+    and chat with a native model or a logged-in harness.
 
     [:octicons-arrow-right-24: Web dashboard](../guides/web-dashboard.md) ·
     [Chat on a runtime](../guides/web-dashboard.md#chat-on-a-runtime)
@@ -512,6 +522,15 @@ Watch, script, diagnose and measure. Section: [Features](../features/index.md).
     runner.
 
     [:octicons-arrow-right-24: GitHub Action](../features/github-action.md)
+
+-   :material-timer-play-outline: **Triggers**
+
+    ---
+
+    Start a flow by itself: on a schedule, from a GitHub pull request or
+    issue, or from a webhook. Off unless you turn it on.
+
+    [:octicons-arrow-right-24: Triggers](../features/triggers.md)
 
 -   :material-calendar-clock: **Scheduled recovery**
 
@@ -602,11 +621,13 @@ Garuda from Python code. Section: [Python SDK](../sdk/index.md).
 
 These are known gaps.
 
-Parallel groups (`dual-review`, `team-build`) and step retries run in a
-checked flow or from the dashboard only when you turn on
+A checked flow runs step retries, parallel groups (`dual-review`, `team-build`)
+and `on_result` routes only when you turn on
 [`approvals.owned_shapes`](../reference/configuration.md#approvals) (off by
-default); otherwise they are refused (`flow.parallel_verification_unavailable`,
-`flow.retries_unsupported`). See
+default). A flow started from the dashboard needs it for parallel groups and
+routes. Otherwise they are refused (`flow.retries_unsupported`,
+`flow.parallel_verification_unavailable`, `flow.branching_unsupported`). Check
+steps run in neither. See
 [Retries, parallel groups and branching](../workflows/checked-flows.md#retries-parallel-groups-and-branching).
 
 ## Next steps

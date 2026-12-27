@@ -132,8 +132,10 @@ function connCard(card) {
 }
 
 function connInstall(card) {
+  // Its own tool may be here while the connector Garuda starts it through is not.
+  var missing = card.can_log_in ? "Its connector for Garuda is not installed" : "Not installed";
   return '<li data-conn="' + esc(card.id) + '" data-conn-state="not_installed"><details class="conn-how"><summary><b>' + esc(card.name) + '</b> <span class="meta">' +
-    esc(card.roles.length ? "Not installed. " + connUsers(card) : "Not installed") + "</span></summary>" + installHtml(card) +
+    esc(card.roles.length ? missing + ". " + connUsers(card) : missing) + "</span></summary>" + installHtml(card) +
     (card.can_log_in ? "<p>" + esc(card.name) + " itself is here, so you can already log in.</p>" + connButtons(Object.assign({}, card, { state: card.login.state === "authenticated" ? "ready" : "unknown" })) : "") +
     connManual(card) + "</details></li>";
 }
@@ -172,7 +174,7 @@ function connRender(payload) {
   var counted = here.filter(function (c) { return c.state !== "off"; }), lead = connLead(counted);
   here.sort(function (a, b) { return connRank(a) - connRank(b) || (b.roles.length > 0) - (a.roles.length > 0) || (a.name < b.name ? -1 : 1); });
   away.sort(function (a, b) { return b.roles.length - a.roles.length || (a.name < b.name ? -1 : 1); });
-  render('<header class="lead conn-lead"><h1 class="lead-line"><span>' + esc(lead[0]) + "</span>" + (lead[1] ? "<span" + (lead[2] ? "" : ' class="quiet"') + ">" + esc(lead[1]) + "</span>" : "") + "</h1>" +
+  render('<header class="lead conn-lead"><h1 class="lead-line"><span>' + esc(lead[0]) + "</span>" + (lead[1] ? " <span" + (lead[2] ? "" : ' class="quiet"') + ">" + esc(lead[1]) + "</span>" : "") + "</h1>" +
     (payload.can_write && here.length ? '<div class="conn-check"><button type="button" class="btn" id="conn-check">Check now</button><span class="meta" id="conn-check-note" role="status"></span></div>' : "") + "</header>" +
     (payload.can_write ? "" : '<section class="notice" id="conn-readonly"><div class="notice-title">You can look, but not log in or out</div><div class="notice-body"><p>This dashboard was started in read-only mode. Stop it, then start it again without <code>--read-only</code>:</p>' + commandLine("garuda web") + "</div></section>") +
     (here.length ? '<div class="conns" id="conn-cards">' + here.map(connCard).join("") + "</div>" : "") +

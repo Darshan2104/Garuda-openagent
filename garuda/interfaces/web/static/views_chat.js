@@ -1471,8 +1471,51 @@ var MD_HEADING = /^ {0,3}(#{1,6})[ \t]+(.+?)[ \t#]*$/;
 var MD_RULE = /^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/;
 var MD_MAX_DEPTH = 6;
 
-function chatMarkdown(text) {
-  return mdBlocks(String(text).split(/\r?\n/), 0);
+/* `noLinks`: a link stays the text it was written as. */
+function chatMarkdown(text, noLinks) {
+  return mdBlocks(String(text).split(/\r?\n/), 0, !!noLinks);
+}
+
+/* --- an agent's text on a page ------------------------------------------------
+ * Drawn as Markdown, with a button to the text as it was written: the exact words are the
+ * record. The choice is the reader's, for every such text, and is kept (initAgentText). */
+
+/* Garuda's own block marks (`<garuda-artifact type="summary">`) are for its parser. A line
+ * that is only a mark is dropped, except inside a code block. */
+function withoutArtifactMarks(text) {
+  var fence = null;
+  return String(text).split(/\r?\n/).filter(function (line) {
+    var mark = line.match(MD_FENCE);
+    if (mark && !fence) fence = mark[2];
+    else if (fence && line.trim().length >= fence.length && line.trim() === fence[0].repeat(line.trim().length)) fence = null;
+    return !!fence || !/^\s*<\/?garuda-artifact(?:\s[^<>]*)?>\s*$/.test(line);
+  }).join("\n");
+}
+
+/* `label` and `key` make it a scrollable region the keyboard reaches; `noLinks` as above. */
+function agentTextHtml(text, options) {
+  var o = options || {}, plain = withoutArtifactMarks(text), drawn = chatMarkdown(plain, o.noLinks);
+  // Nothing to choose between when formatting changes nothing.
+  var same = plain === String(text) && !/<(?!\/?p>)/.test(drawn);
+  return '<div class="agent-text' + (o.cls ? " " + o.cls : "") + '"' + (o.key ? ' data-key="' + esc(o.key) + '"' : "") +
+    (o.label ? ' tabindex="0" role="region" aria-label="' + esc(o.label) + '"' : "") + ">" +
+    '<div class="chat-md text-formatted">' + drawn + "</div>" + (same ? "" : '<pre class="text-original">' + esc(text) + "</pre>") + "</div>" +
+    (same ? "" : '<button type="button" class="btn btn-small btn-quiet text-toggle" data-text-toggle' + (o.key ? ' data-key="' + esc(o.key) + '-toggle"' : "") + ">" +
+      '<span class="text-formatted">Show original text</span><span class="text-original">Show formatted text</span></button>');
+}
+
+function initAgentText() {
+  var root = document.documentElement;
+  if (localStorage.getItem("garuda_text") === "original") root.setAttribute("data-text", "original");
+  document.addEventListener("click", function (event) {
+    var button = event.target.closest && event.target.closest("[data-text-toggle]");
+    if (!button) return;
+    var at = button.getBoundingClientRect().top, original = root.getAttribute("data-text") !== "original";
+    if (original) root.setAttribute("data-text", "original"); else root.removeAttribute("data-text");
+    localStorage.setItem("garuda_text", original ? "original" : "formatted");
+    // Every text on the page changed its height: the button stays under the pointer.
+    window.scrollBy(0, button.getBoundingClientRect().top - at);
+  });
 }
 
 function mdIndent(line) { return line.match(/^[ \t]*/)[0].length; }
@@ -1486,7 +1529,7 @@ function mdFenceEnd(lines, start, mark) {
   return lines.length + 1;
 }
 
-function mdBlocks(lines, depth) {
+function mdBlocks(lines, depth, noLinks) {
   var out = "", i = 0;
   while (i < lines.length) {
     var line = lines[i], match;
@@ -1499,19 +1542,19 @@ function mdBlocks(lines, depth) {
     } else if ((match = line.match(MD_HEADING))) {
       // The page already has its h1 and h2.
       var level = Math.min(match[1].length + 2, 6);
-      out += "<h" + level + ">" + mdInline(match[2]) + "</h" + level + ">";
+      out += "<h" + level + ">" + mdInline(match[2], noLinks) + "</h" + level + ">";
       i++;
     } else if (MD_RULE.test(line)) {
       out += "<hr>";
       i++;
     } else if (depth < MD_MAX_DEPTH && MD_ITEM.test(line)) {
-      var list = mdList(lines, i, depth);
+      var list = mdList(lines, i, depth, noLinks);
       out += list.html;
       i = list.next;
     } else {
       var from = i++;
       while (i < lines.length && lines[i].trim() && !mdStartsBlock(lines[i])) i++;
-      out += "<p>" + mdInline(lines.slice(from, i).join("\n")) + "</p>";
+      out += "<p>" + mdInline(lines.slice(from, i).join("\n"), noLinks) + "</p>";
     }
   }
   return out;
@@ -1524,7 +1567,7 @@ function mdStartsBlock(line) {
   return MD_FENCE.test(line) || MD_HEADING.test(line) || MD_RULE.test(line) || !!(item && (item[2] || item[3] === "1"));
 }
 
-function mdList(lines, start, depth) {
+function mdList(lines, start, depth, noLinks) {
   var first = lines[start].match(MD_ITEM), base = first[1].length, ordered = !first[2];
   var items = [], i = start;
   while (i < lines.length) {
@@ -1547,7 +1590,7 @@ function mdList(lines, start, depth) {
       var fence = line.match(MD_FENCE), end = fence ? mdFenceEnd(lines, i, fence[2]) : i + 1;
       for (; i < end && i < lines.length; i++) body.push(lines[i].slice(Math.min(width, mdIndent(lines[i]))));
     }
-    items.push("<li>" + mdBlocks(body, depth + 1) + "</li>");
+    items.push("<li>" + mdBlocks(body, depth + 1, noLinks) + "</li>");
     var next = i;
     while (next < lines.length && !lines[next].trim()) next++;
     if (next < lines.length && MD_ITEM.test(lines[next])) i = next;

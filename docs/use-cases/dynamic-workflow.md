@@ -241,7 +241,7 @@ Steps 1 to 4 call no model. Steps 5 and 7 use your subscription.
     git commit -m "Add temperature conversions"
     ```
 
-    To see the same run in the browser, start the dashboard, open **Sessions** and
+    To see the same run in the browser, start the dashboard, open **Activity** and
     choose the newest row:
 
     ```bash

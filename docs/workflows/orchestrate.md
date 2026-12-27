@@ -326,6 +326,11 @@ external harness without a [Docker image](roles.md#read-only-roles-run-in-docker
 `approvals.confined_copies` is on. Every refusal is
 `flow.orchestrate_unsupported`, before any session starts.
 
+To watch a run in the dashboard, however you started it, open the flow from
+**Activity**. Its [Picture](../guides/web-dashboard.md#the-flow-picture) tab shows the
+lead's tasks as they run, and the **Orchestrated tasks** card shows the lead's plan,
+every task by round and the lead's summary.
+
 ## Limits to know about
 
 - **A copy is not a sandbox.** Sessions run on your machine with your user's

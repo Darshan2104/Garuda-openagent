@@ -720,16 +720,21 @@ observability:
 |---|---|
 | `GARUDA_GLOBAL_SETTINGS` | Read the global settings from this path instead of `~/.agent/settings.yaml`. Your user `garuda.yaml` is read from the same folder |
 | `GARUDA_SESSIONS_DIR` | Keep the session store here instead of `~/.agent/sessions` |
+| `GARUDA_LEASES_DIR` | Keep the workspace leases here instead of `~/.agent/leases`. Sessions that may share a workspace must use the same folder |
 | `GARUDA_REASONING_MODEL`, `GARUDA_MODEL` | The native reasoning model; `GARUDA_REASONING_MODEL` beats the older `GARUDA_MODEL`, and `--model` beats both |
 | `GARUDA_COLLECTION_MODEL` | The native collection model, used only when collection is enabled |
 | `GARUDA_MODEL_MAX_CONCURRENCY` | Cap on concurrent model calls per provider |
 | `GARUDA_TOKEN_PRICES` | Price overrides for cost figures in reports ([details](../harness/models.md#environment-variables)) |
 | `GARUDA_MCP_MERGE` | `1`, `true`, `yes` or `on` merges project and global MCP configs; `0`, `false`, `no` or `off` uses the first file found. Beats `mcp_merge` |
+| `GARUDA_MCP_MAX_DIRECT_TOOLS` | Above this many MCP tools (default 10) an agent searches for a tool instead of getting every schema in its prompt ([details](../harness/mcp.md#many-tools)) |
+| `SERPAPI_API_KEY` | `web_search` uses SerpAPI when this is set, otherwise DuckDuckGo |
+| `DOCKER_HOST` | The Docker host of a `remote` workspace when `--docker-host` is not passed |
 | `GARUDA_SERVE_TOKEN` | Bearer token for `garuda serve` when `--token` is not passed |
 | `GARUDA_WEB_TOKEN` | Token for `garuda web`; without it each start makes a new random one |
 | `GARUDA_RECOVERY_ROOT` | The private store of [`garuda recovery`](cli.md#quota-recovery); export it before enabling recovery and before starting flows |
 | `GARUDA_TRIGGERS_ROOT` | The private folder of [`garuda triggers`](cli.md#triggers); set it before `garuda triggers enable` |
 | `GARUDA_NOTIFY_EVENT`, `GARUDA_NOTIFY_FLOW` | Set by Garuda in the environment of a [`notify.command`](#notify-in-settingsyaml); not read by Garuda |
+| `GARUDA_TRACING`, `OTEL_EXPORTER_OTLP_ENDPOINT` | OpenTelemetry export for a Python program that calls `garuda.observability.configure_tracing()`: `1` turns it on, `console` prints the spans, and the second names the collector. The `garuda` command does not call it |
 
 ## browser (in settings.yaml)
 

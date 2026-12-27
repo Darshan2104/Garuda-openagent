@@ -117,4 +117,4 @@ and [Step limits](../../docs/workflows/long-running-steps.md#step-limits).
 Config validated with `garuda config check`. The flow ran end to end on the
 fake harness in a worktree, with `flow show`, `sessions merge` and
 `remove-worktree` run against it; `tests/test_examples.py` repeats the flow
-run. The dashboard cannot start a worktree flow (`flow.isolation_unsupported`).
+run. The dashboard cannot start a worktree flow (`starter.isolation_unsupported`).

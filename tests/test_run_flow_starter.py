@@ -24,6 +24,7 @@ from garuda.interfaces import scenario_cli
 from garuda.interfaces.main import build_parser, run_flow, task_text
 from garuda.interfaces.web import DashboardConfig, build_context
 from garuda.scenarios import catalog
+from garuda.scenarios import gateway as flow_gateway
 from garuda.scenarios.compile import compile_scenario, compile_with_context
 from garuda.scenarios.gateway import FlowStartGateway
 from garuda.scenarios.pipeline import project, project_static
@@ -639,6 +640,65 @@ async def _preview(ctx, inputs):
     return _body(response)
 
 
+async def test_a_duplicate_start_is_pending_while_the_first_is_being_scheduled(
+        write_context, monkeypatch):
+    """The record is durable before its task exists; that window is not "uncertain"."""
+    ctx = write_context
+    gateway = ctx.flow_starts
+    gateway.admission_wait = .05
+    inputs = {"flow": "mine", "goal": "go", "options": {"checks": ["true"]}}
+    preview = await _preview(ctx, inputs)
+    calls = []
+
+    async def held(_service, plan, context, **kwargs):
+        calls.append(plan.target)
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(FlowExecutionService, "run_prepared", held)
+    both_compiled, prepared, release = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    settled = flow_gateway._settled_call
+    waiting = 0
+
+    async def ordered(call, *args, **kwargs):
+        nonlocal waiting
+        if call != gateway.intents.prepare:
+            return await settled(call, *args, **kwargs)
+        waiting += 1
+        if waiting == 2:
+            both_compiled.set()
+        await both_compiled.wait()
+        record, created = await settled(call, *args, **kwargs)
+        if created:  # the first request, held between its durable record and its task
+            prepared.set()
+            await release.wait()
+        return record, created
+
+    monkeypatch.setattr(flow_gateway, "_settled_call", ordered)
+    operation = str(uuid.uuid4())
+    body = _start_body(preview, operation, starter="run-flow", inputs=inputs)
+    posts = [asyncio.create_task(_call(ctx, "/api/scenarios/start", method="POST", body=body))
+             for _ in range(2)]
+    try:
+        await asyncio.wait_for(prepared.wait(), 20)
+        done, _ = await asyncio.wait(posts, timeout=20, return_when=asyncio.FIRST_COMPLETED)
+        (duplicate,) = done
+        payload = _body(duplicate.result())
+        assert (duplicate.result().status, payload["status"], payload["duplicate"]) == (
+            202, "admission-pending", True)
+        # The duplicate has ended; the first request's mark must outlive it.
+        assert (await gateway.status(operation))["status"] == "admission-pending"
+        assert not await gateway._resettle(operation)
+    finally:
+        release.set()
+    assert sorted(response.status for response in await asyncio.gather(*posts)) == [201, 202]
+    assert not gateway._admitting
+    for _ in range(400):
+        if calls:
+            break
+        await asyncio.sleep(.01)
+    assert calls == ["mine"]
+
+
 async def test_owned_start_is_exactly_once_and_passes_the_explicit_checks(
         write_context, monkeypatch):
     ctx = write_context
@@ -662,7 +722,8 @@ async def test_owned_start_is_exactly_once_and_passes_the_explicit_checks(
              for _ in range(2)]
     await asyncio.wait_for(entered.wait(), 5)
     responses = await asyncio.gather(*posts)
-    assert all(response.status in {201, 202} for response in responses)
+    assert all(response.status in {201, 202} for response in responses), [
+        (response.status, _body(response)) for response in responses]
     assert calls == [("mine", preview["plan"]["task"], ("true",), "smart")]
     conflict = await _call(ctx, "/api/scenarios/start", method="POST", body={
         **body, "inputs": {**inputs, "goal": "another request"}})

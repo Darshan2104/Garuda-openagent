@@ -414,6 +414,7 @@ records were proved (`committed`, `uncommitted`, `not_started`, `none` or
 | `flow.parallel_verification_unavailable` | The flow has a parallel group and `approvals.owned_shapes` is off ([Parallel groups](#parallel-groups)) |
 | `flow.retries_unsupported` | A step sets `retries` and `approvals.owned_shapes` is off ([Retries](#retries-parallel-groups-and-branching)) |
 | `flow.delegate_verification_unavailable` | The flow has a delegate step and `approvals.owned_delegate` is off ([Delegate steps](#delegate-steps-in-a-checked-flow)) |
+| `flow.orchestrate_unsupported` | The flow has an orchestrate step that cannot run here ([Where it runs](orchestrate.md#where-it-runs)) |
 | `flow.copy_confinement_unavailable` | `approvals.confined_copies` is on and this host cannot lock each session to its copy ([Lock each copy](#lock-each-copy-to-its-session)) |
 | `flow.branching_unsupported` | A step uses `on_result` and `approvals.owned_shapes` is off ([Branching](#branching)), or the flow has a [check step](defining-flows.md#check-steps-run-a-command-and-branch-on-pass-or-fail) (whatever the setting). A check step is not verification: it never sets the verdict and never satisfies these checks |
 | `flow.step_backstop` (quarantine) | A step ran past one hour without `limits.deadline_min` ([Step limits](long-running-steps.md#step-limits)) |

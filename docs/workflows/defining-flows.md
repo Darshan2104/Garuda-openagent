@@ -131,15 +131,15 @@ flows:
 
 This flow is valid as written (the external `security` and `tests` roles must
 be `permissions: readonly`; see [Parallel groups](#parallel-groups)). It cannot
-run as a [checked flow](checked-flows.md), because it has a parallel group and
-`retries`.
+run as a [checked flow](checked-flows.md) unless `approvals.owned_shapes` is on,
+because it has a parallel group and `retries`.
 
 ## Steps
 
 | Step key | Meaning |
 |---|---|
-| `id` | The step's name, unique in the flow. Default `<role>-<N>` (`group-<N>` for a group, `delegate-<N>` for a delegate step, `signoff-<N>` for a sign-off step, `check-<N>` for a check step), N being the 1-based position |
-| `role`, `parallel`, `delegate`, `signoff` or `check` | Exactly one: a role name, a list of 1 to 16 roles ([Parallel groups](#parallel-groups)), a lead and a worker role ([Delegate steps](#delegate-steps), or [Parallel editing](#parallel-editing) with `mode: edit`, off by default), a wait for a person ([Sign-off steps](#sign-off-steps), off by default), or a command Garuda runs with no agent ([Check steps](#check-steps-run-a-command-and-branch-on-pass-or-fail), off by default) |
+| `id` | The step's name, unique in the flow. Default `<role>-<N>` (`group-<N>` for a group, `delegate-<N>` for a delegate step, `orchestrate-<N>` for an orchestrate step, `signoff-<N>` for a sign-off step, `check-<N>` for a check step), N being the 1-based position |
+| `role`, `parallel`, `delegate`, `orchestrate`, `signoff` or `check` | Exactly one: a role name, a list of 1 to 16 roles ([Parallel groups](#parallel-groups)), a lead and a worker role ([Delegate steps](#delegate-steps), or [Parallel editing](#parallel-editing) with `mode: edit`, off by default), a lead that splits the task among agents you list ([Dynamic workflows](orchestrate.md), off by default), a wait for a person ([Sign-off steps](#sign-off-steps), off by default), or a command Garuda runs with no agent ([Check steps](#check-steps-run-a-command-and-branch-on-pass-or-fail), off by default) |
 | `inputs` | Artifacts from earlier steps ([Artifacts](#artifacts-inputs-and-outputs)) |
 | `outputs` | Artifacts this step must end its answer with |
 | `write_policy` | `no-edits` makes the step read-only ([Read-only steps](#read-only-steps)) |
@@ -149,11 +149,12 @@ run as a [checked flow](checked-flows.md), because it has a parallel group and
 | `on_result` | The step to run next for a result Garuda measured ([Branch on a step result](#branch-on-a-step-result)) |
 | `max_hops` | 1 to 10: how many times this step's routes may be taken ([Branch on a step result](#branch-on-a-step-result)) |
 | `requirements_gate` | A parallel group that reads a `plan` only. `true` stops the flow when a plan requirement is unmet in the group's combined requirements table; off by default ([Combined requirements](#combined-requirements)) |
+| `repeat_watch` | `true` or `false`: end an ACP step that repeats one failing tool call ([Protections](#protections-flowsprotections)) |
 | `limits`, `long_run` | Deadlines, silence watchdog and a multi-turn loop ([Long-running steps](long-running-steps.md)) |
 
-A flow has 1 to 32 steps and may also set `description`, `isolation`, and
-`limits` and `long_run` as defaults for its steps (a step's own keys override
-them key by key). A step cannot be a flow: nested flows are refused. Every
+A flow has 1 to 32 steps and may also set `description`, `isolation`,
+`infra_wait`, and `limits`, `long_run` and `repeat_watch` as defaults for its
+steps (a step's own keys win; `limits` and `long_run` are merged key by key). A step cannot be a flow: nested flows are refused. Every
 role a step names must exist; a flow that needs an undefined role refuses and
 lists the roles it needs, and `garuda flow list` shows them as
 `undefined roles: …`.
@@ -367,7 +368,8 @@ confinement (`flow.parallel_reviewer_not_readonly` otherwise). A later step
 receives every member's artifact, each labelled with its member
 (`from="audit:security"`). A group cannot be reviewed, retried, `no-edits`,
 `long_run` or given a `prompt`. A checked flow refuses a group
-(`flow.parallel_verification_unavailable`), and so does a dashboard start.
+(`flow.parallel_verification_unavailable`), and so does a dashboard start,
+unless [`approvals.owned_shapes`](checked-flows.md#parallel-groups) is on.
 
 ### Combined requirements
 
@@ -797,9 +799,9 @@ they are refused. A sign-off step sets only `id` and `signoff`.
 
 `retries: N` (0 to 10) runs a plain step again, up to N more times, when it
 failed (`flow.step_failed`), gave no required artifact
-(`flow.output_missing`), or gave one that was too large or malformed. Each
-attempt has its own number and receipt, and a retried attempt's prompt says an
-earlier attempt failed and its edits may already be in the workspace. With
+(`flow.output_missing`), gave one that was too large or malformed, or was cut
+off at an output or request limit (`flow.step_cut_off`). Each attempt has its
+own number and receipt, and a retried attempt's prompt says an earlier attempt failed and its edits may already be in the workspace. With
 [`flows.protections`](#protections-flowsprotections) on, the note also carries
 why the last attempt failed: its stop code and error text, as data
 ([How Garuda assembles the prompt](prompting.md#how-garuda-assembles-the-prompt)).
@@ -860,8 +862,7 @@ sessions too. A checked flow and a flow under quota
 recovery get no automatic retry. `garuda run` parents (CLI or dashboard) and
 queued background runs get nothing. The watchdog applies to ACP sessions only; a
 native step is not covered by it. The automatic retry covers every stop that
-`retries` retries, so a read-only step cut off at the output limit is also retried
-once that stop is retryable (intended).
+`retries` retries, so a read-only step cut off at the output limit is also retried.
 A flow keeps the value it started with: a resume does not read the setting again.
 `garuda flow show` prints `protections: on when started` and what came from it
 (`--json` adds a `protections` object).
@@ -902,7 +903,8 @@ garuda flow show                           # path: build#1 -done-> check#1 -flow
 **Results.** A route is keyed by a result Garuda records itself, never by
 anything the agent says: `done` (the attempt settled with a done receipt), or
 one of the stops `retries` would retry: `flow.step_failed`,
-`flow.output_missing`, `flow.artifact_malformed`, `flow.artifact_too_large`.
+`flow.output_missing`, `flow.artifact_malformed`, `flow.artifact_too_large`,
+`flow.step_cut_off`.
 A stop routes only from an attempt that launched and settled with a receipt.
 Refusals, `flow.no_edits_changed`, interruptions, quota waits and limit stops
 never route; they stop the flow as before. So does `flow.infra_wait` in a flow
@@ -965,9 +967,9 @@ yet: a route could skip the sign-off or re-run the step it approved, and a
 rejection reruns its producer outside the branch path. It is refused when the
 configuration loads (`config.branching_signoff_unsupported`); split the work
 into two flows.
-Deferred to a later version: routing on a review verdict, branching in
-checked and dashboard flows, and showing routes and the path on the dashboard
-(its flow pipeline still draws the steps in list order).
+Deferred to a later version: routing on a review verdict, and showing routes
+and the path on the dashboard (its flow pipeline still draws the steps in list
+order).
 
 ### Check steps: run a command and branch on pass or fail
 
@@ -1149,7 +1151,7 @@ one run; `auto` is not offered for flows. Uncommitted changes in your checkout
 are not carried over, and the repository needs at least one commit and no
 submodules. Each step attempt is checkpointed and can be rolled back; see
 [Worktree isolation and checkpoints](long-running-steps.md#worktree-isolation-and-checkpoints).
-The dashboard cannot start a worktree flow (`flow.isolation_unsupported`).
+The dashboard cannot start a worktree flow (`starter.isolation_unsupported`).
 
 ## Change a packaged flow
 
@@ -1212,17 +1214,19 @@ Notes:
   `garuda config check`.
 - Changing a flow's definition changes its digest. A checked flow refuses to
   resume after its definition changed.
-- A flow is sequential apart from read-only parallel groups and a delegate
-  step's workers. Parallel editing is only a delegate step with `mode: edit`
-  ([Parallel editing](#parallel-editing)), off by default. With
+- A flow is sequential apart from read-only parallel groups, a delegate
+  step's workers and an orchestrate step's agents. Parallel editing is only a
+  delegate step with `mode: edit` ([Parallel editing](#parallel-editing)) or an
+  [orchestrate step](orchestrate.md), both off by default. With
   `flows.branching` on, a step may route to another step on its result
   ([Branch on a step result](#branch-on-a-step-result)), and with
   `flows.check_steps` too, a check step routes on a command's exit status.
 - A sign-off step waits for `garuda flow signoff` and `garuda flow resume`;
   nothing resumes it for you, and the dashboard cannot start or answer it yet.
-- A delegate step runs only from a terminal without checks, only on `claude`
-  roles with `permissions: smart`, and starts many sessions; see
-  [Research flows](research-flows.md#limits-and-refusals).
+- A delegate step runs from a terminal without checks; a checked run or a
+  dashboard start needs `approvals.owned_delegate`. It starts many sessions. A
+  research delegate step runs only on `claude` roles with `permissions: smart`;
+  see [Research flows](research-flows.md#limits-and-refusals).
 - An unattended step answers no approvals: choose
   [harness modes](roles.md#a-roles-harness-mode) and
   [allowed commands](roles.md#commands-a-flow-step-may-run-without-you)

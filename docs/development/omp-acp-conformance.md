@@ -109,7 +109,9 @@ therefore ships `omp` as a built-in manifest with:
 - capabilities `prompt` and `cancel` (the generic ACP contract) and the
   standard mediation warning, plus a warning that names the untested subset;
 - login flow `user-cli` (`omp login`) and no auth probe. Garuda never runs
-  `omp token`, `omp auth` or `omp auth-broker`, and never reads `~/.omp`.
+  `omp token` or `omp auth`, and never reads `~/.omp`. The dashboard's **Log out**
+  runs `omp auth-broker logout`, the manifest's `logout_argv`, and only when you
+  press it. That command was not part of this test.
 
 omp is absent from Garuda's proof-gated tables. Role model, effort and harness
 mode options are refused (`PROVEN_OPTIONS`, `MODE_AUTHORITY`), and resume uses

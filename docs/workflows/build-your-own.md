@@ -355,7 +355,7 @@ flowchart LR
     - `garuda flow show` lists this project's recent flows and their state.
     - `garuda flow show latest` prints the newest flow: each step attempt, the
       review, the checks and, while a step runs, a `live:` line.
-    - `garuda web` starts the dashboard, which shows the same flow on its Flows page.
+    - `garuda web` starts the dashboard, where you open the same flow from **Activity**.
 
     If the flow stopped, the `stopped at step STEP: CODE` line says why, and
     `garuda flow resume latest` continues after the last finished step. See

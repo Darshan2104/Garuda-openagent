@@ -335,7 +335,7 @@ that the model read each supplied source or that its answer is correct. Inspect
 garuda web --read-only --allow-workspace .
 ```
 
-Open the printed token URL and choose **Starters**. Select a journey and
+Open the printed token URL and choose **Start**, then **Starters**. Select a journey and
 workspace, fill its fields, then **Preview command** and **Copy command**.
 Run the copied command explicitly in a terminal. The read-only dashboard never
 shows **Start flow**. The preview shows configured
@@ -361,14 +361,14 @@ revalidates them under the flow lease before the first child. Repeated clicks or
 HTTP retries with the same operation return the same flow. A stale preview is
 refused and asks for a new preview; an interrupted or restarted operation is
 reported from durable evidence and is never automatically replayed. Follow its
-link in **Sessions** for steps, approvals and final evidence. Run-kind journeys
+link to the run's page for steps, approvals and final evidence. Run-kind journeys
 show **Start run** (`run-with-role`) or **Ask role** (`ask-role`) under the same
 rules; they run as one owned parent with one role step. Worktree/auto isolation
 and background queue starts are supported on Linux. Background runs continue
 after dashboard shutdown, with durable approvals in the inbox; see
 [Web dashboard](../guides/web-dashboard.md#starters).
 
-Use **Sessions** to follow the resulting flow or role run. Its starter panel
+Use **Activity** to follow the resulting flow or role run. Its starter panel
 shows recorded identities, artifacts, historical verification, review and
 selected-session coverage separately. A completed validated plan offers
 **Preview implementation of this plan**, which opens the `pair` build form with
@@ -411,8 +411,12 @@ compiled task.
     parallel groups (`starter.parallel_ownership_unavailable`: their members run
     in-process outside the owned worker supervision and approval broker; with
     `approvals.owned_shapes: true` each member runs as its own read-only owned
-    worker instead and the group starts), a
-    `long_run` step on a non-ACP role (`flow.long_run_unsupported`) and step retries
+    worker instead and the group starts), `on_result` routes
+    (`flow.branching_unsupported`, unless `approvals.owned_shapes` is on), a check
+    step (`flow.branching_unsupported`, whatever the setting), a sign-off step
+    (`flow.signoff_unsupported`), a delegate step
+    (`flow.delegate_verification_unavailable`, unless `approvals.owned_delegate` is
+    on), a `long_run` step on a non-ACP role (`flow.long_run_unsupported`) and step retries
     in a checked flow (`flow.retries_unsupported`, as with `--check`, unless
     `approvals.owned_shapes` is on). Run those
     with the equivalent command in a terminal. Step retries without checks run from

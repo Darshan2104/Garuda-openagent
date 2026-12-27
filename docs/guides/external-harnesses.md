@@ -79,7 +79,8 @@ Codex and OpenCode install with npm, so first install
     - Runtime id `claude`. Garuda launches the ACP adapter
       `claude-agent-acp` (package `@agentclientprotocol/claude-agent-acp`),
       which drives your Claude Code install, so you need both.
-    - Running `claude` and using its `/login` command logs in too.
+    - Running `claude` and using its `/login` command logs in too. Log out with
+      `claude auth logout`.
     - Pin the adapter to `0.110.1` (or `0.85.0`) to set a role's model,
       effort and harness mode. On 0.110.1, `haiku` is Haiku 5.5 with effort
       levels and `auto`; on 0.85.0 it is Haiku 4.5, with neither. Consult
@@ -109,7 +110,8 @@ Codex and OpenCode install with npm, so first install
     - Both 2.9.0 and 2.1.1 are proven for role model, effort, and harness mode.
       Use 2.9.0 for `gpt-6.2-sol`. Codex quota-bound recovery and consult
       forwarding are proven only on 2.1.1.
-    - Garuda checks the login with `codex login status`.
+    - Garuda checks the login with `codex login status`. Log out with
+      `codex logout`.
     - Authentication stays in the Codex CLI login. Garuda doesn't pass
       `CODEX_API_KEY` or `CODEX_HOME` to the adapter.
 
@@ -128,6 +130,7 @@ Codex and OpenCode install with npm, so first install
     - OpenCode also works without an account, so Garuda never refuses a run
       for its login. The dashboard's **Check now** reads `opencode auth list`;
       everywhere else its login shows as `unknown`.
+    - Log out with `opencode auth logout`.
     - Authentication and the model stay in OpenCode's own configuration.
       OpenCode names models `provider/model`; Garuda can't select one (see
       [Name the harness and model in garuda.yaml](#name-the-harness-and-model-in-garudayaml)).
@@ -140,7 +143,10 @@ Codex and OpenCode install with npm, so first install
 === "Cursor Agent"
 
     - Launch command: `agent acp`, a Cursor Agent CLI subcommand.
-    - Install and authenticate Cursor Agent, then verify `agent --version`.
+    - Install Cursor Agent, log in with `agent login`, then verify
+      `agent --version`. Log out with `agent logout`.
+    - The dashboard's **Check now** reads `agent status`; everywhere else its
+      login shows as `unknown`.
     - Garuda answers `session/request_permission`. Unsupported blocking
       extensions such as `cursor/ask_question` and `cursor/create_plan` fail
       closed with a method-not-found response.
@@ -148,19 +154,23 @@ Codex and OpenCode install with npm, so first install
 === "Pi"
 
     - Launch command: `pi-acp` from the `pi-acp` package
-      (`npm install -g pi-acp`).
-    - Install the package, authenticate Pi, then verify `pi-acp --version`.
+      (`npm install -g pi-acp`). Pi itself is a separate package
+      (`npm install -g @earendil-works/pi-coding-agent`); you need both.
+    - Log in inside Pi's own app: run `pi` and type `/login` (`/logout` logs
+      out). Then verify `pi-acp --version`.
 
 === "Goose"
 
     - Launch command: `goose acp`, a Goose CLI subcommand.
-    - Install and authenticate Goose, then verify `goose --version`.
+    - Install Goose, run `goose configure` and choose **Configure Providers** to
+      log in, then verify `goose --version`. Goose has no log-out command.
 
 === "oh-my-pi (omp)"
 
     - Launch command: `omp acp`, omp's native stdio ACP subcommand. This is a
       separate runtime from `pi`, which launches `pi-acp`.
-    - Install omp, run `omp login`, then verify `omp --version`. Only
+    - Install omp (`npm install -g @oh-my-pi/pi-coding-agent`), run `omp login`,
+      then verify `omp --version`. Log out with `omp auth-broker logout`. Only
       `omp/18.16.0` was checked.
     - Authentication stays in omp's own store. Garuda never reads `~/.omp` and
       never runs `omp token` or `omp auth`.

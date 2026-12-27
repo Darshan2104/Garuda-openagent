@@ -1252,11 +1252,12 @@ def session(store, session_id: str, *, queue=None) -> dict:
             "source_files", "rewind", "filesystem_restored", "processes_restored", "inherited_evidence", "references",
             "receipt_references", "receipt_reference_coverage",
         )}
-    from garuda.observability.usage import reported_usage
+    from garuda.observability.usage import recorded_usage, reported_usage
 
     # An external harness's own usage/cost report, labelled as such; ``usage``/``cost``
-    # stay Garuda's accounting (#691).
-    row["reported_usage"] = reported_usage(session_id)
+    # stay Garuda's accounting (#691). A session whose reports are not in this ledger still
+    # has their summary in its own record.
+    row["reported_usage"] = reported_usage(session_id) or recorded_usage(meta)
     # The same rule as the list row and the inbox, so the three agree on an ended session.
     row["approvals"] = answerable_approvals(store, row)
     _count_approvals(row, row["approvals"])

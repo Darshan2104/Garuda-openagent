@@ -243,8 +243,9 @@ matches what you have. Not sure? [Choose your path](choose-your-path.md).
 garuda web --allow-workspace .
 ```
 
-The dashboard shows sessions, flows, approvals, usage and setup diagnostics
-([Web dashboard](../guides/web-dashboard.md)).
+The dashboard opens on **Home**: what needs you, what is running and what
+finished. **Activity** lists every run, **Usage** shows tokens and cost, and
+**Connections** shows your logins ([Web dashboard](../guides/web-dashboard.md)).
 
 ## What just happened
 

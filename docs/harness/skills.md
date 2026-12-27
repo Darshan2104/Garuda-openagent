@@ -89,6 +89,10 @@ symlink, and must stay inside its directory.
 When two sources define the same name, the nearer one wins (project, then
 user, then packaged) and the others are recorded as shadowed.
 
+Garuda also has one optional skill, `garuda-flows`, that teaches an agent to write
+flows. It is not loaded unless you install it: `garuda flow skill --install garuda`
+adds it to your user skills ([Describe a flow](../workflows/describe-a-flow.md)).
+
 The packaged `build`, `plan` and `explore` agents are older-format profiles:
 they see **project skills only**. A version 1 agent sees project, user and
 packaged skills by default. To use your `~/.agent/skills/` everywhere, run your

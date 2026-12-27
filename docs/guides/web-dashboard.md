@@ -277,7 +277,7 @@ is hidden.
 **Search** (`Cmd+K` on a Mac, `Ctrl+K` elsewhere, or the button) jumps to a
 page, a flow or a run. Type part of a name or a task, move with the arrow keys
 and press `Enter`; `Esc` closes it. It also knows pages by other words, such as
-"cost" for Usage and "login" for Providers. Runs are searched among all your
+"cost" for Usage and "login" for Connections. Runs are searched among all your
 sessions, not only recent ones; flows are those of the workspaces this dashboard
 may use (the first six). If flows or runs cannot be loaded, that part says so and
 offers **Try again**, and the rest keeps working.
@@ -859,8 +859,8 @@ arguments.
 
 Step `retries` start and resume from the dashboard like `garuda flow run` runs
 them: a plain step that stops with a retryable stop (`flow.step_failed`,
-`flow.output_missing`, `flow.artifact_malformed`, `flow.artifact_too_large`)
-after it launched runs again, each attempt its own owned worker with its own
+`flow.output_missing`, `flow.artifact_malformed`, `flow.artifact_too_large`,
+`flow.step_cut_off`) after it launched runs again, each attempt its own owned worker with its own
 closure proof, intent and receipt, under the same approval broker, lease and
 permission ceiling.
 
@@ -1133,13 +1133,14 @@ it. A cost nobody recorded is left out, never shown as $0.
 
 - **Search** looks at the name, the task, the id and the workspace of every run
   in the store, not only the loaded rows.
-- **Filters** pick the status, the flow and the model. Search and filters are
-  part of the address (`#/activity?q=…&status=…&flow=…&model=…`), so a filtered
-  list survives a reload, can be shared, and Back steps through it.
+- **Filters** pick the status, the flow, the model and the agent. Search and
+  filters are part of the address
+  (`#/activity?q=…&status=…&flow=…&model=…&agent=…`), so a filtered list survives
+  a reload, can be shared, and Back steps through it.
 - **Old crashes stay out of the way.** Runs that stopped long ago without an
-  outcome, and the steps that belong to a flow, are not in the list. One line
-  says how many there are, with a button that shows them. A search always looks
-  through all of them.
+  outcome, and the steps that belong to a flow, are not in the list. A line for
+  each says how many there are, with **Show them** or **List them**. A search
+  always looks through all of them.
 - The list refreshes every 15 seconds while the tab is visible and replaces only
   the rows that changed, so your place and the focus stay. **Show more** loads
   the next 50.
@@ -1359,8 +1360,13 @@ what you opened stay.
   gave no usable summary the card says **Garuda wrote this summary, not the lead**.
   Once the flow completes, the result points to that summary.
   Every attempt is listed, newest first; tasks a resume kept say **reused from
-  attempt 1**. What agents wrote is shown as plain text, never as markup or links,
-  and long texts are cut with their full length named.
+  attempt 1**. What agents wrote is formatted (headings, lists, bold, code), never as
+  HTML or links, and long texts are cut with their full length named. **Files** lists
+  what the agents changed.
+- **Show original text** under anything an agent wrote (a run's result, a step's
+  outputs, a task's notes) switches to the exact text it recorded, and **Show formatted
+  text** switches back. The choice applies to every such text and your browser remembers
+  it. Text that looks the same both ways has no button.
 - **Step in flight**, for a flow whose step is running now (the live view's
   `running`; an open attempt whose process is gone shows no card and no quiet
   line): the attempt, when it started and for how long, who runs it (role →
@@ -1882,7 +1888,8 @@ Goose, Pi and oh-my-pi. Open `#/connections`.
   [What the window does](#log-in-to-a-runtime).
 - **Check now** asks each tool again. Opening the page never does.
 - Tools that are missing are listed under **Not on this computer** with the vendor's install
-  command and a **Copy** button.
+  command and a **Copy** button. **Its connector for Garuda is not installed** means the tool
+  itself is there, and only the program Garuda starts it through is missing.
 - **API keys** says whether the key of each model you set up for Garuda's own agent is set, and
   the line that sets it. Keys are never typed into the page.
 - **Which model each role uses** lists your roles. Change them in `garuda.yaml`.
@@ -2091,6 +2098,7 @@ The main routes:
 | `GET /api/runs`, `GET /api/runs/<id>` | Runs (`q`, `status`, `agent`, `model`; `limit` up to 500 and `offset` page the whole store; the reply carries the true `total` and every `agents` name) and one run's trace. `status` is an outcome, `running`, `waiting`, `queued`, `paused` or `no_outcome`; each run carries `run_state`, and a failed one's trace its `failure_evidence` |
 | `GET /api/runs/<id>/tail` | Poll a run for new events |
 | `GET /api/sessions` | Newest first: `limit` an integer >= 1 (default 100, capped at 500), `offset` >= 0, `q` (search) and `state` (a state label) filter across every session. `sessions` holds each row: the four facts, the derived `crashed` label, `pause` (why a stopped flow is paused on a resumable stop, or `null`), queue position, worker, approvals waiting (`approvals_pending`, of which `approvals_live` not expired), agent digest, resume provenance; with `total`, `matched`, `counts` (per state label, after the search), `next_offset` and `unreadable_sessions` |
+| `GET /api/activity` | The Activity list, work going on now first: `q`, `status`, `flow`, `model` and `agent` filter the whole store; `limit` and `offset` page it; `fold=0` includes old runs without an outcome and `steps=1` the steps inside flows. `rows`, with `total`, `matched`, `counts`, `folded` (how many were left out), `next_offset`, the `flows`, `models` and `agents` to filter by, and `unreadable_sessions` |
 | `GET /api/sessions/<id>` | One session, with pending approvals (counted as on its list row and in the inbox), `approval_summary` (every ask: `requested`, `allowed`, `denied`, `by_outcome`, and `pending` while one can still be answered), its stored `final_message`, `files_changed`, `ended_at`/`duration_ms`, `starter_origin` and, for a flow, its steps, attempts, review outcome and `flow_progress`; `flow.orchestrate` holds the task table of a flow with an `orchestrate` step and is absent otherwise |
 | `GET /api/sessions/<id>/stream` | Live events as server-sent events (the run's page polls `/api/runs/<id>/tail` instead) |
 | `GET /api/sessions/<id>/picture` | What the flow picture draws: steps, tasks, roles, harnesses and usage, unrecorded values as `null`. 404 for a session that is not a flow |

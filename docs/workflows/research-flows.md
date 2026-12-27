@@ -61,7 +61,7 @@ research:
 
 To change it, copy it into your file with `garuda config show --flow research`
 and edit it; a flow of the same name in your file replaces the packaged one.
-Any flow may use a `delegate` step: it is one of the three step kinds
+Any flow may use a `delegate` step: it is one of the step kinds
 ([Defining a flow](defining-flows.md#delegate-steps)).
 
 ## How a round works

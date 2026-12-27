@@ -214,7 +214,8 @@ var THEME_READY = false;
 var BOOT = { seq: 0, pending: false };
 
 function boot() {
-  if (!THEME_READY) { initTheme(); THEME_READY = true; }
+  if (!THEME_READY) { initTheme();
+initAgentText(); THEME_READY = true; }
   var seq = ++BOOT.seq;
   BOOT.pending = true;
   // Health and config together: the chat composer is built from config, and rendering it from

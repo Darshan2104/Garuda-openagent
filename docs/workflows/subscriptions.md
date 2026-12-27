@@ -65,6 +65,11 @@ flow.
 Pick the tab for each subscription you have. Every tab has the same five
 parts: install, log in, check, define a role, choose a model.
 
+You can also log in from a browser: the dashboard's
+[Connections](../guides/web-dashboard.md#connections) page has **Log in**,
+**Log out** and **Switch account** for each harness whose vendor has a command
+for it, and shows the steps to follow for Pi and Goose.
+
 === "Claude Code"
 
     **1. Install** Claude Code and the ACP adapter Garuda launches
@@ -82,6 +87,8 @@ parts: install, log in, check, define a role, choose a model.
     claude auth login
     claude auth status
     ```
+
+    To log out later, run `claude auth logout`.
 
     **3. Check that Garuda sees it.**
 
@@ -139,6 +146,9 @@ parts: install, log in, check, define a role, choose a model.
     codex login status
     ```
 
+    On a machine without a browser, use `codex login --device-auth`. To log
+    out later, run `codex logout`.
+
     **3. Check that Garuda sees it.**
 
     ```bash
@@ -190,6 +200,8 @@ parts: install, log in, check, define a role, choose a model.
     opencode auth list
     ```
 
+    To log out later, run `opencode auth logout`.
+
     **3. Check that Garuda sees it.** The login shows as unknown here; the
     dashboard's **Connections** page can check it.
 
@@ -215,9 +227,9 @@ parts: install, log in, check, define a role, choose a model.
 === "Cursor Agent"
 
     **1. Install** the Cursor Agent CLI by following Cursor's own
-    instructions. Garuda's built-in entry for this harness names no install
-    command; see [Vendor setup](../guides/external-harnesses.md#vendor-setup). Garuda launches `agent acp`, so check
-    that the `agent` command works:
+    instructions; the dashboard's **Connections** page shows the vendor's
+    install command. Garuda launches `agent acp`, so check that the `agent`
+    command works:
 
     ```bash
     agent --version
@@ -228,6 +240,8 @@ parts: install, log in, check, define a role, choose a model.
     ```bash
     agent login
     ```
+
+    To log out later, run `agent logout`.
 
     **3. Check that Garuda sees it.** The login shows as unknown here; the
     dashboard's **Connections** page can check it.
@@ -252,16 +266,17 @@ parts: install, log in, check, define a role, choose a model.
 
 === "Pi"
 
-    **1. Install** the Pi ACP adapter. Garuda launches `pi-acp`.
+    **1. Install** Pi and the ACP adapter Garuda launches (`pi-acp`). You
+    need both.
 
     ```bash
+    npm install -g @earendil-works/pi-coding-agent
     npm install -g pi-acp
     pi-acp --version
     ```
 
-    **2. Log in** to Pi itself, with Pi's own CLI. Garuda's built-in entry
-    for this harness names no login command; see [Vendor setup](../guides/external-harnesses.md#vendor-setup) and
-    Pi's own instructions.
+    **2. Log in** inside Pi's own app. Run `pi` in a terminal, type `/login`
+    and pick your subscription. To log out later, type `/logout` there.
 
     **3. Check that Garuda sees it.** The login shows as unknown.
 
@@ -285,17 +300,23 @@ parts: install, log in, check, define a role, choose a model.
 
 === "Goose"
 
-    **1. Install** the Goose CLI by following Goose's own instructions.
-    Garuda's built-in entry for this harness names no install command; see
-    [Vendor setup](../guides/external-harnesses.md#vendor-setup). Garuda launches `goose acp`, so check that the
-    `goose` command works:
+    **1. Install** the Goose CLI by following Goose's own instructions; the
+    dashboard's **Connections** page shows the vendor's install command.
+    Garuda launches `goose acp`, so check that the `goose` command works:
 
     ```bash
     goose --version
     ```
 
-    **2. Log in** with Goose's own CLI. The built-in entry names no login
-    command either.
+    **2. Log in** from Goose's own setup screen: run this and choose
+    **Configure Providers**.
+
+    ```bash
+    goose configure
+    ```
+
+    Goose has no log-out command. To stop using an account, run the same
+    command and choose another provider.
 
     **3. Check that Garuda sees it.** The login shows as unknown.
 
@@ -319,12 +340,11 @@ parts: install, log in, check, define a role, choose a model.
 
 === "oh-my-pi (omp)"
 
-    **1. Install** omp by following its own instructions. Garuda's built-in
-    entry for this harness names no install command; see
-    [Vendor setup](../guides/external-harnesses.md#vendor-setup). Garuda launches `omp acp`, so check that the `omp`
+    **1. Install** omp. Garuda launches `omp acp`, so check that the `omp`
     command works. This is a separate harness from Pi.
 
     ```bash
+    npm install -g @oh-my-pi/pi-coding-agent
     omp --version
     ```
 
@@ -333,6 +353,8 @@ parts: install, log in, check, define a role, choose a model.
     ```bash
     omp login
     ```
+
+    To log out later, run `omp auth-broker logout`.
 
     **3. Check that Garuda sees it.** The login shows as unknown.
 
@@ -373,14 +395,18 @@ parts: install, log in, check, define a role, choose a model.
 |---|---|---|---|---|
 | Claude Code | `claude` | Yes | Yes | `smart` |
 | Codex | `codex` | Yes | Yes | `smart` |
-| OpenCode | `opencode` | No | No | `auto` |
-| Cursor Agent | `cursor` | No | No | `yolo` |
+| OpenCode | `opencode` | On request | No | `auto` |
+| Cursor Agent | `cursor` | On request | No | `yolo` |
 | Pi | `pi` | No | No | `yolo` |
 | Goose | `goose` | No | No | `yolo` |
 | oh-my-pi | `omp` | No | No | `yolo` |
 
-- **Login check:** Garuda checks the login with `claude auth status --json`
-  and `codex login status`. Every other harness shows its login as `unknown`.
+- **Login check:** *Yes* means Garuda checks the login before a run: with
+  `claude -p /usage` (it calls no model), then `claude auth status --json` when
+  that shows no subscription login, and with `codex login status`. *On request*
+  means only the dashboard's **Connections** page checks it, when you press
+  **Check now** or log in or out there. Everywhere else, and for the other
+  harnesses, the login shows as `unknown`.
 - **Lowest `permissions`:** the lowest level the harness runs under. On
   Claude Code and Codex, `readonly` works too, but needs
   [Docker](roles.md#read-only-roles-run-in-docker).
@@ -556,8 +582,8 @@ Where to read more:
     needs a provider API key or a local model.
 
 ??? question "Can Garuda see my login or my token?"
-    No. Garuda runs the vendor's documented status command (for example
-    `claude auth status --json`) and keeps only the answer: logged in, logged
+    No. Garuda runs the vendor's own command (for example
+    `codex login status`) and keeps only the answer: logged in, logged
     out or unknown. It never reads a credential file and passes no API key
     variable to the harness.
 
