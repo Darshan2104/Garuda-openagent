@@ -75,9 +75,11 @@ RETRIES_UNSUPPORTED = "flow.retries_unsupported"
 RETRIES_UNSUPPORTED_MESSAGE = ("step retries are not supported in checked flows, run parents or "
                                "quota-recovered flows (their evidence and checkpoints assume a "
                                "stopped attempt ends the run); remove retries or run the flow "
-                               "without checks")
+                               "without checks. A checked flow runs them with "
+                               "approvals.owned_shapes: true in your user garuda.yaml")
 
-#: Why a dashboard-owned or checked flow never runs a parallel group.
+#: Why a dashboard-owned or checked flow runs a parallel group only with
+#: ``approvals.owned_shapes: true`` (#1207), which makes each member an owned worker.
 PARALLEL_OWNED_REASON = ("a parallel group runs its members concurrently in-process on a snapshot, "
                          "outside the owned worker supervision, closure proof and dashboard "
                          "approval broker that every owned step attempt needs")
@@ -2544,7 +2546,9 @@ class FlowRunner:
         if not ((checked_cli or dashboard) and owned_delegate_enabled(self.resolved.config)):
             raise FlowStopped(DELEGATE_OWNED_STOP,
                               DELEGATE_OWNED_REASON + f"; run `garuda flow run {self.name}` "
-                              "from a terminal without --check", step=first["id"])
+                              "from a terminal without --check. A checked or dashboard flow runs "
+                              "it with approvals.owned_delegate: true in your user garuda.yaml",
+                              step=first["id"])
         self.owned_delegate = True
         self._confined_copies_gate()
 
@@ -3415,7 +3419,9 @@ class FlowRunner:
             # its closure proof and the approval broker (see .context/decisions.md).
             raise FlowStopped("flow.parallel_verification_unavailable",
                               PARALLEL_OWNED_REASON + f"; run `garuda flow run {self.name}` "
-                              "from a terminal", step=step["id"])
+                              "from a terminal without --check, or set approvals.owned_shapes: "
+                              "true in your user garuda.yaml and start the flow again",
+                              step=step["id"])
         import asyncio
 
         from garuda.flows import infra_wait

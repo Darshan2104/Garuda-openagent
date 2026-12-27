@@ -45,8 +45,8 @@ harness, as do the external members of a parallel group, which must be
   tasks, and Garuda applies the accepted changes once; reviewed by reviewer (up
   to two rounds, ``max_rounds: 1``), who must be independent of both roles.
 
-``dual-review`` and ``team-build`` contain a parallel group, so they cannot run
-checked or from the dashboard. ``research`` and ``split-build-review`` contain a
+``dual-review`` and ``team-build`` contain a parallel group, which runs checked or
+from the dashboard only with ``approvals.owned_shapes: true`` (#1207). ``research`` and ``split-build-review`` contain a
 delegate step, which runs checked or from the dashboard only with
 ``approvals.owned_delegate: true`` (#1172; ``flow.delegate_verification_unavailable``
 otherwise), ``split-build-review`` also needing ``approvals.parallel_edits``.

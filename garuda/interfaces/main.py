@@ -564,7 +564,7 @@ def build_parser():
     web_parser.add_argument(
         "--read-only",
         action="store_true",
-        help="Serve the run history only. Without this the dashboard can also talk to an "
+        help="Show every page and change nothing. Without this the dashboard can also talk to an "
         "agent, which runs tools as you — bounded by --max-permission, which defaults to "
         "asking before anything destructive.",
     )

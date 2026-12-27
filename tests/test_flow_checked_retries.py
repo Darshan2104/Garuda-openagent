@@ -261,10 +261,12 @@ async def test_with_the_setting_off_the_dashboard_blocker_and_digest_are_unchang
         (row,) = [r for r in authority["diagnostics"] if r["code"] == engine.RETRIES_UNSUPPORTED]
         assert row == {
             "code": engine.RETRIES_UNSUPPORTED,
-            "message": ("Step plan sets retries: 2, which a checked flow never runs: its "
-                        "evidence and resume checkpoint assume a stopped attempt ends the run."),
-            "fix": (f"Remove the step's retries or the checks; `garuda flow run {FLOW}` "
-                    "without --check runs them."),
+            "message": ("Step plan sets retries: 2, which a checked flow runs only with "
+                        "approvals.owned_shapes: true: its evidence and resume checkpoint "
+                        "assume a stopped attempt ends the run."),
+            "fix": ("Set approvals.owned_shapes: true in your user garuda.yaml, or remove the "
+                    f"step's retries or the checks; `garuda flow run {FLOW}` without --check "
+                    "runs them."),
             "level": "error"}
     assert absent["authority"]["digest"] == off["authority"]["digest"]
     assert absent["authority"]["diagnostics"] == off["authority"]["diagnostics"]

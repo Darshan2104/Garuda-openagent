@@ -473,7 +473,8 @@ console.log(JSON.stringify({
     assert "Delegate steps run only from the CLI, without checks" in out["start"]
     assert "--check" not in out["start"]
     assert out["copyOnly"] == ("flow.delegate_verification_unavailable: delegate steps run only "
-                               "from the CLI, without checks: garuda flow run research --task go")
+                               "from the CLI, without checks, unless approvals.owned_delegate is "
+                               "true: garuda flow run research --task go")
 
 
 async def test_a_delegate_attempt_renders_its_rounds_workers_and_lead_sessions(tmp_path):

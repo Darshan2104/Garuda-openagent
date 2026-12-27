@@ -33,7 +33,9 @@ from garuda.flows.engine import FlowRunner, FlowStopped, StepResult
 linux = pytest.mark.skipif(sys.platform != "linux", reason="owned flow checks require Linux")
 
 OLD_MESSAGE = (f"{engine.DELEGATE_OWNED_STOP}: {engine.DELEGATE_OWNED_REASON}; run "
-               "`garuda flow run research` from a terminal without --check")
+               "`garuda flow run research` from a terminal without --check. "
+               "A checked or dashboard flow runs it with approvals.owned_delegate: true in your "
+               "user garuda.yaml")
 
 
 def _git(path, *args):

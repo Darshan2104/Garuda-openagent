@@ -272,7 +272,9 @@ confinement image and a Docker executable; it performs no Docker probe.
 
 ### `garuda starter show`
 
-A starter's fields, supported options and readiness.
+A starter's fields, supported options and readiness. `run-flow` has no readiness of
+its own: that depends on the flow you choose, and `garuda starter run run-flow
+--flow NAME --goal TEXT --preview` shows it.
 
 ```bash
 garuda starter show build-review

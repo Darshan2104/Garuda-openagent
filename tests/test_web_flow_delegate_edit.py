@@ -45,12 +45,14 @@ STEP = "build"
 INPUTS = {"flow": FLOW, "goal": "Add the export feature"}
 OLD_REASON = engine.DELEGATE_OWNED_REASON
 OLD_ENGINE = (f"{engine.DELEGATE_OWNED_STOP}: {OLD_REASON}; run "
-              f"`garuda flow run {FLOW}` from a terminal without --check")
+              f"`garuda flow run {FLOW}` from a terminal without --check. "
+              "A checked or dashboard flow runs it with approvals.owned_delegate: true in your user garuda.yaml")
 OLD_AUTHORITY = {
     "code": engine.DELEGATE_OWNED_STOP,
-    "message": (f"Step {STEP} is a delegate step, which a dashboard start never runs: "
-                f"{OLD_REASON}."),
-    "fix": f"Run `garuda flow run {FLOW}` from a terminal, which runs delegate steps.",
+    "message": (f"Step {STEP} is a delegate step, which a dashboard start runs only with "
+                f"approvals.owned_delegate: true: {OLD_REASON}."),
+    "fix": ("Set approvals.owned_delegate: true in your user garuda.yaml, or run "
+            f"`garuda flow run {FLOW}` from a terminal."),
     "level": "error"}
 TASKS = _tasks(_task("api", ["src/api"]), _task("web", ["src/web"]))
 SUMMARY = '<garuda-artifact type="summary">\napi and web changed\n</garuda-artifact>'

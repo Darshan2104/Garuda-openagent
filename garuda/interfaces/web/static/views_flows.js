@@ -180,13 +180,19 @@ function flowCliCommand(name, workspace, task) {
 
 function flowCliOnlyHtml(command, code) {
   return (code === FLOW_DELEGATE_CLI_ONLY ? "Delegate steps run only from the CLI, without checks: " : "Parallel groups run only from the CLI: ") +
-    '<code class="flow-cli-command">' + esc(command) + "</code>";
+    '<code class="flow-cli-command">' + esc(command) + "</code>" + flowSettingHtml(code);
+}
+
+/* The switch that lets the dashboard start this shape after all. */
+function flowSettingHtml(code) {
+  return '<span class="flow-setting">. To start it here, set <code>approvals.' + (code === FLOW_DELEGATE_CLI_ONLY ? "owned_delegate" : "owned_shapes") +
+    ": true</code> in your user <code>garuda.yaml</code>.</span>";
 }
 
 /* A checked flow's retries: the CLI with checks refuses them too, so say what works. */
 function flowCheckedRetriesHtml(command) {
   return "A flow with checks cannot retry steps — remove the checks, or start it from the CLI without checks" +
-    (command ? ': <code class="flow-cli-command">' + esc(command) + "</code>" : ".");
+    (command ? ': <code class="flow-cli-command">' + esc(command) + "</code>" : "") + flowSettingHtml(FLOW_CHECKED_RETRIES);
 }
 
 /* The equivalent command for a checked flow's retries reason, without its `--check`
@@ -746,13 +752,13 @@ function flowCopyOnlyReason(data) {
   var first = ((data.authority || {}).diagnostics || [])[0] ||
     ((data.readiness || {}).diagnostics || []).filter(function (d) { return d.level === "error"; })[0];
   if (first && first.code === FLOW_CHECKED_RETRIES) {
-    return "a flow with checks cannot retry steps — remove the checks or start it from the CLI without checks.";
+    return "a flow with checks cannot retry steps — remove the checks or start it from the CLI without checks. Or set approvals.owned_shapes: true in your user garuda.yaml.";
   }
   if (first && FLOW_CLI_ONLY.indexOf(first.code) !== -1) {
-    return "parallel groups run only from the CLI: " + data.plan.equivalent_command;
+    return "parallel groups run only from the CLI, unless approvals.owned_shapes is true: " + data.plan.equivalent_command;
   }
   if (first && first.code === FLOW_DELEGATE_CLI_ONLY) {
-    return first.code + ": delegate steps run only from the CLI, without checks: " +
+    return first.code + ": delegate steps run only from the CLI, without checks, unless approvals.owned_delegate is true: " +
       flowCommandWithoutChecks(data.plan.equivalent_command, first.code);
   }
   return first ? first.code + ": " + first.fix : "this preview cannot start here.";

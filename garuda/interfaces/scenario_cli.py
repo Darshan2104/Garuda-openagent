@@ -168,9 +168,15 @@ def run(args):
             render(service.list(args.workspace), as_json=args.json)
         elif args.starter_command == 'show':
             entries = load_catalog()
-            # A selecting starter (run-flow) is reachable by id through run, never listed.
-            if args.starter_id not in entries or selects_flow(entries[args.starter_id]):
+            if args.starter_id not in entries:
                 raise StarterError('starter.unknown', 'select an installed starter')
+            if selects_flow(entries[args.starter_id]):
+                # run-flow is never listed, and only a chosen flow has a readiness.
+                render({**asdict(entries[args.starter_id]), 'readiness': None,
+                        'readiness_note': 'Readiness depends on the flow you choose: garuda starter run '
+                                          f'{args.starter_id} --flow NAME --goal TEXT --preview'},
+                       as_json=args.json)
+                return 0
             state = next(row['readiness'] for row in service.list(args.workspace) if row['id'] == args.starter_id)
             render({**asdict(entries[args.starter_id]), 'readiness': state}, as_json=args.json)
         elif args.starter_command == 'result':

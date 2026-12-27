@@ -185,7 +185,8 @@ async def _outcome_or_stop(coro):
 
 
 OLD_MESSAGE = (f"flow.parallel_verification_unavailable: {engine.PARALLEL_OWNED_REASON}; "
-               f"run `garuda flow run {FLOW}` from a terminal")
+               f"run `garuda flow run {FLOW}` from a terminal without --check, or set "
+               "approvals.owned_shapes: true in your user garuda.yaml and start the flow again")
 
 
 @linux

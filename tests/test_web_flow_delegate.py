@@ -39,12 +39,14 @@ RESUME = "/api/scenarios/resume"
 GOAL = "What changed?"
 INPUTS = {"flow": "research", "goal": GOAL}
 OLD_ENGINE = (f"{engine.DELEGATE_OWNED_STOP}: {engine.DELEGATE_OWNED_REASON}; run "
-              "`garuda flow run research` from a terminal without --check")
+              "`garuda flow run research` from a terminal without --check. "
+              "A checked or dashboard flow runs it with approvals.owned_delegate: true in your user garuda.yaml")
 OLD_AUTHORITY = {
     "code": engine.DELEGATE_OWNED_STOP,
-    "message": ("Step research is a delegate step, which a dashboard start never runs: "
-                f"{engine.DELEGATE_OWNED_REASON}."),
-    "fix": "Run `garuda flow run research` from a terminal, which runs delegate steps.",
+    "message": ("Step research is a delegate step, which a dashboard start runs only with "
+                f"approvals.owned_delegate: true: {engine.DELEGATE_OWNED_REASON}."),
+    "fix": ("Set approvals.owned_delegate: true in your user garuda.yaml, or run "
+            "`garuda flow run research` from a terminal."),
     "level": "error"}
 
 
