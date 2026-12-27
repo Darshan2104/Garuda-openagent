@@ -1537,7 +1537,7 @@ These come from `garuda starter list`, `show`, `run` and `example`, and from the
 
 | Code | Meaning | What to do |
 |---|---|---|
-| `starter.unknown` | The starter id is not an installed starter. `starter show` also refuses `run-flow`, which is reachable only through `starter run`. | Run `garuda starter list` and use one of the listed ids. |
+| `starter.unknown` | The starter id is not an installed starter. | Run `garuda starter list` and use one of the listed ids. |
 | `starter.invalid` | Fallback code that `garuda starter ... --json` prints for an error with no code of its own (for example an OS error while reading a file). The message says what failed. | Fix what the message names and run the command again. |
 | `starter.catalog_invalid` | A packaged starter definition failed validation. Starters are read only from the installed package, so this means a damaged or modified installation. | Reinstall Garuda. If it persists, report it with the message. |
 | `starter.input_invalid` | A starter input has the wrong shape: an unknown field, text containing NUL characters, sources that are not a list, an invalid `bg`, `isolation` or `checks` option (at most 16 checks of 2048 characters, without credential text), or a cross-project grant that is not a boolean. | Fix the field the message names. `garuda starter show STARTER` lists the fields the starter takes. |

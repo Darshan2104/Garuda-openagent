@@ -924,7 +924,7 @@ def _check_silences(limits: dict, path: str) -> None:
 
 def auto_step_id(step: dict, index: int) -> str:
     """The id of a step without one: ``ROLE-N`` (``group-N`` for a parallel group,
-    ``delegate-N`` for a delegate step).
+    and the kind's own name for the others, as ``delegate-N``).
 
     A role name near :data:`NAME_MAX` would give an id longer than a step id may
     be, which ``inputs`` could then not name; the role part is cut so the id fits.

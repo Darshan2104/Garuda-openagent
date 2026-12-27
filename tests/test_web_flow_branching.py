@@ -40,11 +40,15 @@ CHECK_STEP = [{"id": "build", "role": "coder", "outputs": ["patch"]},
 
 
 def _blocker(kinds):
+    """``on_result`` alone names the setting that admits it; none admits a check step."""
+    run = f"`garuda flow run {FLOW}` from a terminal without checks."
+    admitted = kinds == "on_result"
     return {"code": branching.UNSUPPORTED_STOP,
             "message": (f"Flow {FLOW} routes on step results ({kinds}), which a dashboard "
-                        "start does not run yet: owned evidence and resume assume steps run "
-                        "in list order."),
-            "fix": f"Run `garuda flow run {FLOW}` from a terminal without checks.",
+                        f"start does not run {'unless approvals.owned_shapes is true' if admitted else 'yet'}"
+                        ": owned evidence and resume assume steps run in list order."),
+            "fix": (f"Set approvals.owned_shapes: true in your user garuda.yaml, or run {run}"
+                    if admitted else f"Run {run}"),
             "level": "error"}
 
 

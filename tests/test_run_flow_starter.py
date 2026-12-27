@@ -132,6 +132,14 @@ def test_run_flow_is_reachable_by_id_but_never_listed(ws, capsys):
         "ask-role", "build-review", "plan-change", "plan-feedback", "run-with-role"]
     args = build_parser().parse_args(["starter", "show", "run-flow", "--workspace", str(ws),
                                       "--json"])
+    assert scenario_cli.run(args) == 0
+    shown = json.loads(capsys.readouterr().out)
+    assert shown["fields"]["flow"]["required"] and shown["fields"]["goal"]["required"]
+    # Only a chosen flow has a readiness, so none is claimed; the note says how to see it.
+    assert shown["readiness"] is None
+    assert "garuda starter run run-flow --flow NAME" in shown["readiness_note"]
+    args = build_parser().parse_args(["starter", "show", "nothing", "--workspace", str(ws),
+                                      "--json"])
     assert scenario_cli.run(args) == 2
     assert json.loads(capsys.readouterr().out)["error"]["code"] == "starter.unknown"
     args = build_parser().parse_args(["starter", "run", "run-flow", "--preview", "--json",

@@ -923,7 +923,7 @@ A flow with a check step stays copy-only whatever the setting
 [Branching](../workflows/checked-flows.md#branching).
 
 With the setting off (the default), a parallel group's reason says "Parallel
-groups run only from the CLI". Its members would run concurrently in-process on a
+groups run only from the CLI" and names the setting. Its members would run concurrently in-process on a
 snapshot, outside the owned worker supervision, closure proof and approval broker
 every owned attempt needs. The equivalent `garuda flow run NAME` command runs
 them.

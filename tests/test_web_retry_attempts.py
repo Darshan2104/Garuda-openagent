@@ -153,6 +153,7 @@ console.log(JSON.stringify({
     assert 'data-start="yes"' in out["yes"]
     assert 'data-reason="flow.retries_unsupported"' in out["checked"]
     assert "A flow with checks cannot retry steps — remove the checks, or start it from the CLI without checks" in out["checked"]
+    assert all("approvals.owned_shapes: true" in out[name] for name in ("checked", "parallel"))
     assert "Parallel groups run only from the CLI" in out["parallel"] and "garuda flow run fan" in out["parallel"]
     assert out["stripped"] == "garuda flow run retry --task go --workspace /w"
     assert out["kept"].endswith("--check ruff")

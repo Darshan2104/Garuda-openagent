@@ -35,13 +35,14 @@ MEMBERS = ["qa", "second"]
 REVIEW = "verdict: approve\nfindings:\n- [minor] could be shorter"
 OLD_BLOCKER = {
     "code": "starter.parallel_ownership_unavailable",
-    "message": (f"Step group is a parallel group, which a dashboard start never runs: "
-                f"{engine.PARALLEL_OWNED_REASON}."),
-    "fix": (f"Run `garuda flow run {FLOW}` from a terminal, which runs parallel groups, or "
-            "make the step sequential for one-click Start."),
+    "message": (f"Step group is a parallel group, which a dashboard start runs only "
+                f"with approvals.owned_shapes: true: {engine.PARALLEL_OWNED_REASON}."),
+    "fix": ("Set approvals.owned_shapes: true in your user garuda.yaml, run "
+            f"`garuda flow run {FLOW}` from a terminal, or make the step sequential."),
     "level": "error"}
 OLD_ENGINE = (f"flow.parallel_verification_unavailable: {engine.PARALLEL_OWNED_REASON}; "
-              f"run `garuda flow run {FLOW}` from a terminal")
+              f"run `garuda flow run {FLOW}` from a terminal without --check, or set "
+              "approvals.owned_shapes: true in your user garuda.yaml and start the flow again")
 
 
 def _config(*, flag=True, checks=False):

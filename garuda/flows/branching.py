@@ -71,13 +71,15 @@ STATE_INVALID_STOP = "flow.branch_state_invalid"
 #: route could skip the sign-off or re-run its producer after the approval, and
 #: a rejection reruns the producer outside the branch path and its hop counts.
 SIGNOFF_UNSUPPORTED_CODE = "config.branching_signoff_unsupported"
-UNSUPPORTED_MESSAGE = ("on_result branching is not supported in checked flows, dashboard or owned "
-                       "starts, run parents or quota-recovered flows (their evidence and "
-                       "checkpoints assume steps run in list order); run the flow with "
-                       "`garuda flow run` without checks")
-#: The same refusal for a flow with a check step (#1138).
-CHECK_UNSUPPORTED_MESSAGE = UNSUPPORTED_MESSAGE.replace(
-    "on_result branching is", "on_result branching and check steps are")
+_UNSUPPORTED = ("{} not supported in checked flows, dashboard or owned "
+                "starts, run parents or quota-recovered flows (their evidence and "
+                "checkpoints assume steps run in list order); run the flow with "
+                "`garuda flow run` without checks")
+UNSUPPORTED_MESSAGE = _UNSUPPORTED.format("on_result branching is") + (
+    ". A checked or dashboard flow runs it with approvals.owned_shapes: true in your user "
+    "garuda.yaml")
+#: The same refusal for a flow with a check step (#1138), which no setting admits.
+CHECK_UNSUPPORTED_MESSAGE = _UNSUPPORTED.format("on_result branching and check steps are")
 
 
 def unsupported_message(steps) -> str:

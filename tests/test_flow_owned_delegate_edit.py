@@ -38,7 +38,9 @@ linux = pytest.mark.skipif(sys.platform != "linux", reason="owned flow checks re
 STEP = "build"
 FLOW = "split"
 OLD_MESSAGE = (f"{engine.DELEGATE_OWNED_STOP}: {engine.DELEGATE_OWNED_REASON}; run "
-               f"`garuda flow run {FLOW}` from a terminal without --check")
+               f"`garuda flow run {FLOW}` from a terminal without --check. "
+               "A checked or dashboard flow runs it with approvals.owned_delegate: true in your "
+               "user garuda.yaml")
 TASKS = _tasks(_task("api", ["src/api"]), _task("web", ["src/web"]))
 SUMMARY = '<garuda-artifact type="summary">\napi and web changed\n</garuda-artifact>'
 APPROVE = "verdict: approve\nfindings:\n- [minor] could be shorter"

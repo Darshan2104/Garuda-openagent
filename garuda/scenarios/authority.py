@@ -130,10 +130,11 @@ def _owned_shape_blockers(name: str, flow: dict, block, *, checked: bool,
                                                    owned_shapes=owned_shapes):
             block(RETRIES_UNSUPPORTED,
                   f"Step {step['id']} sets retries: {step['retries']}, which a checked flow "
-                  "never runs: its evidence and resume checkpoint assume a stopped attempt "
-                  "ends the run.",
-                  f"Remove the step's retries or the checks; `garuda flow run {name}` without "
-                  "--check runs them.")
+                  "runs only with approvals.owned_shapes: true: its evidence and resume "
+                  "checkpoint assume a stopped attempt ends the run.",
+                  "Set approvals.owned_shapes: true in your user garuda.yaml, or remove the "
+                  f"step's retries or the checks; `garuda flow run {name}` without --check "
+                  "runs them.")
     routes = any("on_result" in step for step in flow.get("steps", []))
     checks = any("check" in step for step in flow.get("steps", []))
     if checks or (routes and not owned_shapes):
@@ -142,9 +143,12 @@ def _owned_shape_blockers(name: str, flow: dict, block, *, checked: bool,
         block(UNSUPPORTED_STOP,
               f"Flow {name} routes on step results ("
               + ("on_result or a check step" if checks else "on_result")
-              + "), which a dashboard start does not run yet: owned evidence and resume "
-              "assume steps run in list order.",
-              f"Run `garuda flow run {name}` from a terminal without checks.")
+              + "), which a dashboard start does not run"
+              + (" yet" if checks else " unless approvals.owned_shapes is true")
+              + ": owned evidence and resume assume steps run in list order.",
+              ("" if checks else "Set approvals.owned_shapes: true in your user garuda.yaml, or ")
+              + f"{'Run' if checks else 'run'} `garuda flow run {name}` from a terminal without "
+              "checks.")
     isolation = flow.get("isolation", "shared")
     if isolation != "shared":
         block("starter.isolation_unsupported",
@@ -247,10 +251,11 @@ def flow_authority(plan, context, *, max_permission: str, server_epoch: str,
             from garuda.flows.engine import PARALLEL_OWNED_REASON
 
             block("starter.parallel_ownership_unavailable",
-                  f"Step {step.get('id')} is a parallel group, which a dashboard start never "
-                  f"runs: {PARALLEL_OWNED_REASON}.",
-                  f"Run `garuda flow run {plan.target}` from a terminal, which runs parallel "
-                  "groups, or make the step sequential for one-click Start.")
+                  f"Step {step.get('id')} is a parallel group, which a dashboard start "
+                  f"runs only with approvals.owned_shapes: true: {PARALLEL_OWNED_REASON}.",
+                  "Set approvals.owned_shapes: true in your user garuda.yaml, run "
+                  f"`garuda flow run {plan.target}` from a terminal, or make the step "
+                  "sequential.")
         if step.get("orchestrate"):
             orchestrated = _orchestrate_scope(plan, context, step, index, roles, steps,
                                               max_permission=max_permission,
@@ -417,10 +422,10 @@ def _delegate_scope(plan, context, step: dict, index: int, roles: dict, steps: l
     config = getattr(resolved, "config", None)
     if not owned_delegate_enabled(config):
         block(DELEGATE_OWNED_STOP,
-              f"Step {step.get('id')} is a delegate step, which a dashboard start never "
-              f"runs: {DELEGATE_OWNED_REASON}.",
-              f"Run `garuda flow run {plan.target}` from a terminal, which runs delegate "
-              "steps.")
+              f"Step {step.get('id')} is a delegate step, which a dashboard start "
+              f"runs only with approvals.owned_delegate: true: {DELEGATE_OWNED_REASON}.",
+              "Set approvals.owned_delegate: true in your user garuda.yaml, or run "
+              f"`garuda flow run {plan.target}` from a terminal.")
         return False
     edit = is_edit_delegate(step)
     if edit and not parallel_edits_enabled(config):
